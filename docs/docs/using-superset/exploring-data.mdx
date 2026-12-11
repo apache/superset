@@ -594,7 +594,9 @@ delay that depends on the query, database, and network. The check uses the
 captured execution request. The current-statement shortcut uses the existing
 statement range without changing your selection. While checking,
 **Stop** in the Run area (or its keyboard shortcut) prevents that attempt from
-executing; it does not forcibly cancel a database dry run. The **Query warning**
+executing; it does not stop an earlier query or forcibly cancel a database dry run.
+Leaving the page still requests cancellation of an earlier running query when the connection's
+**Cancel query on window unload event** setting is enabled. The **Query warning**
 popup explains an above-threshold or unavailable estimate and offers **Cancel**
 and **Run anyway**. Errors stop the attempt without executing it.
 

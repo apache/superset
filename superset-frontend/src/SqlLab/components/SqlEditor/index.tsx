@@ -343,7 +343,7 @@ const SqlEditor: FC<Props> = ({
   );
 
   const stopQuery = useCallback(() => {
-    queryRun.cancel();
+    if (queryRun.cancel()) return false;
     if (latestQuery && ['running', 'pending'].indexOf(latestQuery.state) >= 0) {
       dispatch(postStopQuery(latestQuery));
     }
@@ -607,7 +607,8 @@ const SqlEditor: FC<Props> = ({
       latestQuery?.state === 'running'
     ) {
       event.preventDefault();
-      stopQuery();
+      queryRun.cancel();
+      dispatch(postStopQuery(latestQuery));
     }
   });
 

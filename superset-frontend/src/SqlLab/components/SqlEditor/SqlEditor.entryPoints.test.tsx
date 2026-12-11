@@ -17,11 +17,12 @@
  * under the License.
  */
 import type { editors } from '@apache-superset/core';
-import { isFeatureEnabled, FeatureFlag } from '@superset-ui/core';
+import { isFeatureEnabled, FeatureFlag, QueryState } from '@superset-ui/core';
 import { useSelector } from 'react-redux';
 import fetchMock from 'fetch-mock';
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -39,6 +40,8 @@ import {
   queryEditorSetSelectedText,
   setDatabases,
   removeQueryEditor,
+  refreshQueries,
+  startQuery,
   syncQueryEditor,
 } from 'src/SqlLab/actions/sqlLab';
 import type { QueryEditor, SqlLabRootState } from 'src/SqlLab/types';
@@ -252,8 +255,12 @@ beforeEach(() => {
     { data: [], columns: [] },
     { name: 'execution' },
   );
+  fetchMock.delete('glob:*/api/v1/sqllab/warning/*', {}, { name: 'discard' });
 });
-afterEach(() => {
+afterEach(async () => {
+  // Unmount can start an authenticated discard request before fetch is called.
+  await act(async () => cleanup());
+  await fetchMock.callHistory.flush(true);
   fetchMock.clearHistory().removeRoutes();
 });
 
@@ -577,6 +584,161 @@ test('the stop shortcut cancels a pending check and ignores its late result', as
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
+/** Keep an earlier execution in the real store while another Run is assessed. */
+function setupEarlierExecution(state = QueryState.Running) {
+  const store = setup('SELECT 1');
+  const query = {
+    ...successfulQuery,
+    id: 'earlier-execution',
+    sqlEditorId: defaultQueryEditor.id,
+    sql: 'SELECT 0',
+    changed_on: new Date().toISOString(),
+  };
+  act(() => {
+    store.dispatch(startQuery(query));
+    store.dispatch(refreshQueries({ [query.id]: { ...query, state } }));
+  });
+  fetchMock.post('glob:*/api/v1/query/stop', {}, { name: 'stop' });
+  return { store, query };
+}
+
+test.each([
+  ['button', QueryState.Running],
+  ['shortcut', QueryState.Running],
+  ['button', QueryState.Pending],
+] as const)(
+  'Stop via %s cancels the warning check without stopping an earlier %s query',
+  async (method, state) => {
+    let finish!: (body: object) => void;
+    const pending = new Promise<object>(resolve => {
+      finish = resolve;
+    });
+    fetchMock.modifyRoute('check', { response: () => pending });
+    const { store, query } = setupEarlierExecution(state);
+    const editor = screen.getByRole('textbox', { name: 'SQL editor' });
+    fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(estimates()).toHaveLength(1));
+    if (method === 'button') {
+      fireEvent.click(screen.getByRole('button', { name: /Stop$/ }));
+    } else {
+      fireEvent.keyDown(editor, {
+        key: detectOS() === 'MacOS' ? 'x' : 'e',
+        ctrlKey: true,
+      });
+    }
+    await act(async () => {
+      finish({ result: { action: 'proceed' } });
+      await fetchMock.callHistory.flush(true);
+    });
+    const [check] = estimates();
+    const { execution } = JSON.parse(check.options.body as string);
+    expect(execution.client_id).not.toBe(query.id);
+    expect(
+      fetchMock.callHistory
+        .calls('discard')
+        .map(call => new URL(call.url).pathname),
+    ).toEqual([
+      `/api/v1/sqllab/warning/${execution.client_id}`,
+      `/api/v1/sqllab/warning/${execution.client_id}`,
+    ]);
+    expect(fetchMock.callHistory.calls('stop')).toHaveLength(0);
+    expect(store.getState().sqlLab.queries[query.id].state).toBe(state);
+    expect(executions()).toHaveLength(0);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // Once the warning attempt is gone, Stop targets the earlier execution.
+    fireEvent.click(screen.getByRole('button', { name: /Stop$/ }));
+    await waitFor(() =>
+      expect(store.getState().sqlLab.queries[query.id].state).toBe(
+        QueryState.Stopped,
+      ),
+    );
+    const stops = fetchMock.callHistory.calls('stop');
+    expect(stops).toHaveLength(1);
+    expect(JSON.parse(stops[0].options.body as string)).toEqual({
+      client_id: query.id,
+    });
+  },
+);
+
+test.each(['Cancel', 'shortcut'])(
+  '%s dismisses a warning confirmation without stopping an earlier execution',
+  async method => {
+    const { store, query } = setupEarlierExecution();
+    const editor = screen.getByRole('textbox', { name: 'SQL editor' });
+    fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true });
+    const dialog = await screen.findByRole('dialog');
+    if (method === 'Cancel') {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    } else {
+      fireEvent.keyDown(editor, {
+        key: detectOS() === 'MacOS' ? 'x' : 'e',
+        ctrlKey: true,
+      });
+    }
+    await act(async () => fetchMock.callHistory.flush(true));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(fetchMock.callHistory.calls('discard')).toHaveLength(1);
+    expect(fetchMock.callHistory.calls('stop')).toHaveLength(0);
+    expect(store.getState().sqlLab.queries[query.id].state).toBe(
+      QueryState.Running,
+    );
+    expect(executions()).toHaveLength(0);
+  },
+);
+
+test.each([true, false])(
+  'page exit respects cancel_query_on_windows_unload=%s with a warning check pending',
+  async cancelOnUnload => {
+    let finish!: (body: object) => void;
+    const pending = new Promise<object>(resolve => {
+      finish = resolve;
+    });
+    fetchMock.modifyRoute('check', { response: () => pending });
+    const { store, query } = setupEarlierExecution();
+    act(() => {
+      const database =
+        store.getState().sqlLab.databases[defaultQueryEditor.dbId!];
+      store.dispatch(
+        setDatabases([
+          {
+            ...database,
+            extra: JSON.stringify({
+              cancel_query_on_windows_unload: cancelOnUnload,
+            }),
+          },
+        ]),
+      );
+    });
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'SQL editor' }), {
+      key: 'Enter',
+      ctrlKey: true,
+    });
+    await waitFor(() => expect(estimates()).toHaveLength(1));
+    const event = new Event('beforeunload', { cancelable: true });
+    fireEvent(window, event);
+    await act(async () => {
+      finish({ result: warning, prepared_query_id: 'prepared-warning' });
+      await fetchMock.callHistory.flush(true);
+    });
+    expect(event.defaultPrevented).toBe(cancelOnUnload);
+    expect(fetchMock.callHistory.calls('stop')).toHaveLength(
+      cancelOnUnload ? 1 : 0,
+    );
+    expect(store.getState().sqlLab.queries[query.id].state).toBe(
+      cancelOnUnload ? QueryState.Stopped : QueryState.Running,
+    );
+    expect(executions()).toHaveLength(0);
+    if (cancelOnUnload) {
+      expect(fetchMock.callHistory.calls('discard').length).toBeGreaterThan(0);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    } else {
+      expect(fetchMock.callHistory.calls('discard')).toHaveLength(0);
+      expect(screen.getByRole('dialog')).toHaveTextContent(warning.message);
+    }
+  },
+);
+
 test('ordinary autorun retains its existing direct execution path', async () => {
   setup('SELECT 1', 'automatic');
   await waitFor(() => expect(executions()).toHaveLength(1));
@@ -603,7 +765,6 @@ test.each(['disabled', 'proceed', 'confirm', 'close'])(
         ].includes(flag),
       );
     fetchMock.get('glob:*/api/v1/query/*', { count: 0, result: [] });
-    fetchMock.delete('glob:*/api/v1/sqllab/warning/*', 200);
     fetchMock.post('glob:*/tabstateview/*/migrate_query', 200);
     let finishSave!: (value: { id: number }) => void;
     fetchMock.post(

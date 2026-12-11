@@ -93,9 +93,11 @@ export default function useQueryCostWarning(
     }).catch(() => undefined); // Unexecuted records follow normal query-history retention.
   }, []);
   const cancel = useCallback(() => {
-    if (activeAttemptRef.current) discard(activeAttemptRef.current.query);
+    const attempt = activeAttemptRef.current;
     activeAttemptRef.current = undefined;
     setPendingAttempt(undefined);
+    if (attempt) discard(attempt.query);
+    return !!attempt;
   }, [discard]);
   const isCurrent = useCallback(
     (attempt: Attempt) =>
