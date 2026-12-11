@@ -7746,7 +7746,15 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             r for r in user.resources if r["type"] == GuestTokenResourceType.DASHBOARD
         ]
 
-        if not dashboard.embedded:
+        # Materialize the lazy-loaded relationship into a plain list once.
+        # Re-reading ``dashboard.embedded`` on each loop iteration below used
+        # to re-touch the ORM-backed collection; under concurrent requests
+        # sharing the same identity-mapped ``dashboard`` instance, a second
+        # lazy load firing mid-iteration could raise "RuntimeError: deque
+        # mutated during iteration" from SQLAlchemy's loader callables
+        # (Sentry SUPERSET-PYTHON-1DZ9).
+        embedded = list(dashboard.embedded)
+        if not embedded:
             return False
 
         # TODO (embedded): remove this check once uuids are rolled out
@@ -7755,7 +7763,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 return True
 
         for resource in dashboards:
-            if str(resource["id"]) == str(dashboard.embedded[0].uuid):
+            if str(resource["id"]) == str(embedded[0].uuid):
                 return True
         return False
 
