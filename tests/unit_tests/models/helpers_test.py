@@ -6321,6 +6321,69 @@ def test_like_filter_on_adhoc_column_follows_dataset_column_type(
     assert has_cast is expects_cast, str(whereclause)
 
 
+@pytest.mark.parametrize(
+    ("probed_type", "expects_cast"),
+    [("TIME", True), ("TIME WITH TIME ZONE", True), ("VARCHAR", False)],
+)
+@pytest.mark.parametrize("op", ["LIKE", "ILIKE", "NOT LIKE", "NOT ILIKE"])
+def test_like_filter_on_adhoc_expression_follows_probed_type(
+    database: Database, probed_type: str, expects_cast: bool, op: str
+) -> None:
+    """
+    An inline adhoc filter expression that isn't a dataset column (such as
+    ``CAST(ts AS TIME)``) only learns its type from the DB probe. A probed TIME
+    expression is cast to a string for LIKE/ILIKE, a probed string one is not.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="ts", type="TIMESTAMP", is_dttm=True)],
+    )
+
+    def fake_get_columns_description(
+        db: object, catalog: object, schema: object, sql: str
+    ) -> list[dict[str, object]]:
+        spec = table.db_engine_spec.get_column_spec(native_type=probed_type)
+        return [
+            {
+                "column_name": "opens_at",
+                "name": "opens_at",
+                "type": probed_type,
+                "type_generic": spec.generic_type if spec else None,
+                "is_dttm": False,
+            }
+        ]
+
+    with patch(
+        "superset.connectors.sqla.models.get_columns_description",
+        side_effect=fake_get_columns_description,
+    ):
+        result = table.get_sqla_query(
+            columns=["ts"],
+            metrics=[],
+            extras={},
+            filter=[
+                {
+                    "col": AdhocColumn(
+                        label="opens_at",
+                        sqlExpression="CAST(ts AS TIME)",
+                    ),
+                    "op": op,
+                    "val": "09:%",
+                }
+            ],
+            granularity=None,
+            is_timeseries=False,
+            orderby=[],
+        )
+    whereclause: ColumnElement = result.sqla_query.whereclause
+    has_cast = any(isinstance(node, Cast) for node in iterate(whereclause))
+    assert has_cast is expects_cast, str(whereclause)
+
+
 def test_like_filter_on_string_column_does_not_cast(database: Database) -> None:
     """
     LIKE-family filters on plain string columns must not add a redundant cast.
