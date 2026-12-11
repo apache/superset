@@ -125,6 +125,9 @@ PATTERNS = {
         r"^superset-frontend/package(-lock)?\.json$",
         r"^superset-frontend/playwright\.config\.ts$",
         r"^superset-frontend/playwright/tests/.*global-async-query",
+        # What the GAQ specs import: fixtures, page objects and helpers.
+        r"^superset-frontend/playwright/(global-setup\.ts|helpers/|pages/|"
+        r"components/|utils/|tests/dashboard/dashboard-test-helpers\.ts$)",
         r"^superset-frontend/src/middleware/",
         r"^superset-frontend/src/utils/asyncMode\.ts$",
         r"^superset-frontend/src/components/Chart/",
