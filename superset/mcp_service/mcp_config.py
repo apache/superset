@@ -452,7 +452,7 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
         "apply_saved_view",
         # Per-user saved views change with every save.
         "list_saved_views",
-        "save_saved_view",
+        "create_saved_view",
         "set_my_default_saved_view",
         "create_dataset",
         "create_dataset_column",

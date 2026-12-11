@@ -80,17 +80,16 @@ class CreateDashboardSavedViewCommand(BaseCommand):
         assert self._user_id is not None
         assert self._state is not None
         is_default = bool(self._properties.get("is_default", False))
-        if is_default:
-            DashboardSavedViewDAO.clear_default(self._dashboard.id, self._user_id)
         view = DashboardSavedViewDAO.create(
             attributes={
                 "dashboard_id": self._dashboard.id,
                 "user_id": self._user_id,
                 "name": str(self._properties["name"]).strip(),
-                "is_default": is_default,
             }
         )
         view.state = self._state
+        if is_default:
+            DashboardSavedViewDAO.set_default(view)
         return view
 
     def validate(self) -> None:

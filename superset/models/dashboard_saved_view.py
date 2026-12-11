@@ -19,16 +19,19 @@
 from __future__ import annotations
 
 from typing import Any, TypedDict
+from uuid import uuid4
 
 from flask_appbuilder import Model
 from sqlalchemy import (
-    Boolean,
     Column,
     ForeignKey,
     Integer,
+    select,
     String,
     UniqueConstraint,
 )
+from sqlalchemy.orm import column_property
+from sqlalchemy_utils import UUIDType
 
 from superset.models.helpers import AuditMixinNullable, UUIDMixin
 from superset.utils import json
@@ -46,6 +49,35 @@ class DashboardSavedViewState(TypedDict, total=False):
 
     dataMask: dict[str, dict[str, Any]]
     filterNames: dict[str, str]
+
+
+class DashboardSavedViewDefault(Model):
+    """One personal default pointer per user and dashboard.
+
+    Deleting the selected saved view removes the preference, not another view.
+    No ORM backrefs interfere with database cascades for user/dashboard deletion.
+    """
+
+    __tablename__ = "dashboard_saved_view_defaults"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "dashboard_id", name="uq_saved_view_defaults_user_dashboard"
+        ),
+    )
+
+    uuid = Column(UUIDType(binary=True), primary_key=True, default=uuid4)
+    user_id = Column(
+        Integer, ForeignKey("ab_user.id", ondelete="CASCADE"), nullable=False
+    )
+    dashboard_id = Column(
+        Integer, ForeignKey("dashboards.id", ondelete="CASCADE"), nullable=False
+    )
+    saved_view_id = Column(
+        Integer,
+        ForeignKey("dashboard_saved_views.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
 
 
 class DashboardSavedView(  # pylint: disable=too-few-public-methods
@@ -84,7 +116,17 @@ class DashboardSavedView(  # pylint: disable=too-few-public-methods
         index=True,
     )
     name = Column(String(250), nullable=False)
-    is_default = Column(Boolean, nullable=False, default=False)
+    # Preserve the public response contract without storing a flag on each view.
+    is_default = column_property(
+        select(DashboardSavedViewDefault.uuid)
+        .where(
+            DashboardSavedViewDefault.saved_view_id == id,
+            DashboardSavedViewDefault.user_id == user_id,
+            DashboardSavedViewDefault.dashboard_id == dashboard_id,
+        )
+        .correlate_except(DashboardSavedViewDefault)
+        .exists()
+    )
     json_state = Column(MediumText(), nullable=False)
 
     @property

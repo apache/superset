@@ -190,7 +190,7 @@ Dashboard Management:
 - manage_dashboard_markdown: Add, update, or remove markdown/header/divider layout components on a dashboard (requires write access)
 - apply_dashboard_filters: Apply values to a dashboard's existing native filters for the calling user and return a shareable permalink (read access; does NOT change the saved dashboard)
 - list_saved_views: List the calling user's saved views (named personal filter selections) of a dashboard
-- save_saved_view: Save filter selections (an apply_dashboard_filters permalink_key) as a named personal view, optionally the user's default (requires write access to saved views; personal, never changes the dashboard)
+- create_saved_view: Save filter selections (an apply_dashboard_filters permalink_key) as a named personal view, optionally the user's default (requires write access to saved views; personal, never changes the dashboard)
 - apply_saved_view: Apply one of the user's saved views; returns a permalink and the charts' data with the view applied, plus any skipped selections
 - set_my_default_saved_view: Set or clear the view a dashboard opens with for the calling user (requires write access to saved views)
 - remove_chart_from_dashboard: Remove a chart from an existing dashboard (requires write access)
@@ -1004,6 +1004,7 @@ from superset.mcp_service.dashboard.tool import (  # noqa: F401, E402
     add_chart_to_existing_dashboard,
     apply_dashboard_filters,
     apply_saved_view,
+    create_saved_view,
     delete_dashboard,
     duplicate_dashboard,
     generate_dashboard,
@@ -1022,7 +1023,6 @@ from superset.mcp_service.dashboard.tool import (  # noqa: F401, E402
     remove_chart_from_dashboard,
     restore_dashboard,
     restore_dashboard_version,
-    save_saved_view,
     set_my_default_saved_view,
     update_dashboard,
 )

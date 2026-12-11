@@ -43,7 +43,10 @@ appear afterward if selections are skipped. A later filter change or view
 choice is never replaced by this background check.
 
 Deleting the active view returns the applied filters to **Dashboard default**.
-Deleting another view leaves your applied filters unchanged.
+Deleting another view leaves your applied filters unchanged. Deleting your
+**My default** view also clears that preference. The preference is stored
+separately from saved views, with one pointer per user per dashboard; changing
+it does not modify the view's stored selections.
 
 ## When the dashboard changes
 
@@ -59,8 +62,11 @@ substituted for the missing values.
 Saved views are gated by the `DASHBOARD_SAVED_VIEWS` feature flag. They are
 shown only to users with both `can_read` and `can_write` on
 `DashboardSavedView`. They are not available to anonymous users or on embedded
-dashboards, are removed with their dashboard or user, and are not part of
+dashboards, are removed when their dashboard is purged or their user is deleted, and are not part of
 dashboard export and import. The cap is
 `DASHBOARD_SAVED_VIEWS_MAX_PER_USER` (25 by default), per user per dashboard.
 
 :::
+
+Turning the feature flag off keeps saved views and default preferences in the
+metadata database. Downgrading the saved-view migration drops both tables.

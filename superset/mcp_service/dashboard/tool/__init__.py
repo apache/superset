@@ -18,6 +18,7 @@
 from .add_chart_to_existing_dashboard import add_chart_to_existing_dashboard
 from .apply_dashboard_filters import apply_dashboard_filters
 from .apply_saved_view import apply_saved_view
+from .create_saved_view import create_saved_view
 from .delete_dashboard import delete_dashboard
 from .duplicate_dashboard import duplicate_dashboard
 from .generate_dashboard import generate_dashboard
@@ -36,7 +37,6 @@ from .manage_native_filters import manage_native_filters
 from .remove_chart_from_dashboard import remove_chart_from_dashboard
 from .restore_dashboard import restore_dashboard
 from .restore_dashboard_version import restore_dashboard_version
-from .save_saved_view import save_saved_view
 from .set_my_default_saved_view import set_my_default_saved_view
 from .update_dashboard import update_dashboard
 
@@ -53,7 +53,7 @@ __all__ = [
     "apply_dashboard_filters",
     "apply_saved_view",
     "list_saved_views",
-    "save_saved_view",
+    "create_saved_view",
     "set_my_default_saved_view",
     "manage_dashboard_certification",
     "manage_dashboard_markdown",

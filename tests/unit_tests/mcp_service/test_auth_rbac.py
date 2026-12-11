@@ -776,7 +776,7 @@ def test_duplicate_chart_uses_creation_write_capability(
 @pytest.mark.parametrize(
     ("tool_name", "method"),
     [
-        ("save_saved_view", "write"),
+        ("create_saved_view", "write"),
         ("set_my_default_saved_view", "write"),
         ("list_saved_views", "read"),
         ("apply_saved_view", "read"),

@@ -4210,8 +4210,8 @@ class ListSavedViewsResponse(BaseModel):
     error: str | None = Field(None, description="Error message, if any")
 
 
-class SaveSavedViewRequest(DashboardViewReference):
-    """Request schema for save_saved_view."""
+class CreateSavedViewRequest(DashboardViewReference):
+    """Request schema for create_saved_view."""
 
     name: str = Field(
         ...,
@@ -4241,8 +4241,8 @@ class SaveSavedViewRequest(DashboardViewReference):
         return value
 
 
-class SaveSavedViewResponse(BaseModel):
-    """Response schema for save_saved_view."""
+class CreateSavedViewResponse(BaseModel):
+    """Response schema for create_saved_view."""
 
     dashboard_id: int | None = Field(None, description="Dashboard ID")
     view: DashboardViewInfo | None = Field(None, description="The saved view")

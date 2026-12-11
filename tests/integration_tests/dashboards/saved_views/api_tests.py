@@ -232,7 +232,7 @@ def test_concurrent_saved_view_writes(
     dashboard_id = dashboard.id
     owner_id = security_manager.find_user(username="alpha").id
     barrier = Barrier(2)
-    method = "count_for_user" if constraint == "limit" else "clear_default"
+    method = "count_for_user" if constraint == "limit" else "set_default"
     original = getattr(DashboardSavedViewDAO, method)
 
     def overlap(*args: Any, **kwargs: Any) -> Any:
@@ -277,3 +277,78 @@ def test_concurrent_saved_view_writes(
     assert sum(results) == (1 if constraint == "limit" else 2)
     assert len(views) == (1 if constraint == "limit" else 2)
     assert sum(view.is_default for view in views) == 1
+
+
+@with_feature_flags(DASHBOARD_SAVED_VIEWS=True)
+def test_default_pointer_api_contract_and_delete_cascade(
+    dashboard: Dashboard, test_client, login_as
+) -> None:
+    """Computed flags survive list/resolve/update and deletion clears the pointer."""
+    from superset.models.dashboard_saved_view import DashboardSavedViewDefault
+
+    login_as("alpha")
+    first = test_client.post(
+        _url(dashboard),
+        json={"name": "First", "data_mask": _mask("Last week"), "is_default": True},
+    ).json["result"]
+    pointer_uuid = (
+        db.session.query(DashboardSavedViewDefault)
+        .filter_by(dashboard_id=dashboard.id)
+        .one()
+        .uuid
+    )
+    second = test_client.post(
+        _url(dashboard), json={"name": "Second", "data_mask": _mask("Last month")}
+    ).json["result"]
+    assert first["is_default"] is True
+    assert second["is_default"] is False
+    resp = test_client.put(_url(dashboard, second["id"]), json={"is_default": True})
+    assert resp.status_code == 200
+    assert resp.json["result"]["is_default"] is True
+    views = test_client.get(_url(dashboard)).json["result"]
+    assert {v["name"]: v["is_default"] for v in views} == {
+        "First": False,
+        "Second": True,
+    }
+    pointer = (
+        db.session.query(DashboardSavedViewDefault)
+        .filter_by(dashboard_id=dashboard.id)
+        .one()
+    )
+    assert pointer.uuid == pointer_uuid
+    resolved = test_client.get(_url(dashboard, f"{second['id']}/resolved"))
+    assert resolved.status_code == 200
+    assert resolved.json["result"]["view"]["id"] == second["id"]
+    assert resolved.json["result"]["view"]["is_default"] is True
+    assert test_client.delete(_url(dashboard, second["id"])).status_code == 200
+    assert (
+        db.session.query(DashboardSavedViewDefault)
+        .filter_by(dashboard_id=dashboard.id)
+        .count()
+        == 0
+    )
+    remaining = test_client.get(_url(dashboard)).json["result"]
+    assert [v["is_default"] for v in remaining] == [False]
+
+
+def test_default_pointer_migration_constraints(app_context) -> None:
+    """The migrated schema enforces one pointer and cascades its three owners."""
+    from sqlalchemy import inspect
+
+    inspector = inspect(db.engine)
+    assert "is_default" not in {
+        column["name"] for column in inspector.get_columns("dashboard_saved_views")
+    }
+    table = "dashboard_saved_view_defaults"
+    assert inspector.get_pk_constraint(table)["constrained_columns"] == ["uuid"]
+    assert any(
+        set(constraint["column_names"]) == {"user_id", "dashboard_id"}
+        for constraint in inspector.get_unique_constraints(table)
+    )
+    fks = inspector.get_foreign_keys(table)
+    assert {tuple(fk["constrained_columns"]) for fk in fks} == {
+        ("user_id",),
+        ("dashboard_id",),
+        ("saved_view_id",),
+    }
+    assert all(fk["options"]["ondelete"] == "CASCADE" for fk in fks)

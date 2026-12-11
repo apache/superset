@@ -25,13 +25,16 @@ assists people when migrating to a new version.
 ## Next
 
 - Saved dashboard views use the MCP tool names `list_saved_views`,
-  `save_saved_view`, `apply_saved_view`, and `set_my_default_saved_view`, with
+  `create_saved_view`, `apply_saved_view`, and `set_my_default_saved_view`, with
   `superset:saved_view:read` / `superset:saved_view:write` scopes. Installations
   using the earlier preview names must update MCP clients and issue tokens
   with the renamed scopes. Run `superset init` to transfer existing custom-role
   grants from `DashboardSavedViewRestApi` to `DashboardSavedView` and grant
   read/write access to Admin, Alpha, and Gamma. The saved-view cap is per user
-  per dashboard.
+  per dashboard. Personal defaults are stored separately in
+  `dashboard_saved_view_defaults`, uniquely keyed by user and dashboard; deleting
+  the referenced saved view clears the preference. API responses still include
+  the computed `is_default` flag. Both tables are new in this unreleased migration.
 
 - Changing a chart's datasource with `PUT /api/v1/chart/<id>` without supplying
   `query_context` clears its saved query context. Send a context for the new

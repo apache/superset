@@ -523,21 +523,27 @@ def test_views_are_deleted_with_their_dashboard_and_user(
 ):
     from sqlalchemy import text
 
-    from superset.models.dashboard_saved_view import DashboardSavedView
+    from superset.models.dashboard_saved_view import (
+        DashboardSavedView,
+        DashboardSavedViewDefault,
+    )
     from superset.utils.core import override_user
 
     session.execute(text("PRAGMA foreign_keys=ON"))
-    _create("EMEA", {})
+    _create("EMEA", {}, is_default=True)
     with override_user(users[1]):
-        _create("APAC", {})
+        _create("APAC", {}, is_default=True)
 
+    assert session.query(DashboardSavedViewDefault).count() == 2
     session.delete(users[0])
     session.commit()
     assert [view.name for view in session.query(DashboardSavedView)] == ["APAC"]
 
+    assert session.query(DashboardSavedViewDefault).count() == 1
     session.delete(dashboard)
     session.commit()
     assert session.query(DashboardSavedView).count() == 0
+    assert session.query(DashboardSavedViewDefault).count() == 0
 
 
 @pytest.mark.parametrize("operation", ["create", "update", "delete"])
@@ -869,8 +875,7 @@ async def test_clear_default_reads_after_user_lock(
 
     def replace_default(user_id: int) -> None:
         lock_user(user_id)
-        previous.is_default = False
-        newer.is_default = True
+        DashboardSavedViewDAO.set_default(newer)
 
     mocker.patch.object(DashboardSavedViewDAO, "lock_user", side_effect=replace_default)
     ctx = MagicMock()
@@ -935,12 +940,125 @@ def test_clear_default_preserves_other_owners_and_dashboards(
         dashboard_id=101,
         user_id=as_user.id,
         name="Other dashboard",
-        is_default=True,
         json_state="{}",
     )
     session.add(other_view)
+    from superset.daos.dashboard_saved_view import DashboardSavedViewDAO
+
+    DashboardSavedViewDAO.set_default(other_view)
     session.commit()
     ClearDashboardSavedViewDefaultCommand(100).run()
     assert not mine.is_default
     assert other_owner.is_default
     assert other_view.is_default
+
+
+def test_default_pointer_moves_without_mutating_saved_views(
+    dashboard: Any, as_user: Any, session: Session
+) -> None:
+    """The response flag is computed from one pointer, never a stored view flag."""
+    from superset.commands.dashboard.saved_view.update import (
+        UpdateDashboardSavedViewCommand,
+    )
+    from superset.dashboards.saved_views.schemas import serialize_view
+    from superset.mcp_service.dashboard.saved_views import view_info
+    from superset.models.dashboard_saved_view import (
+        DashboardSavedView,
+        DashboardSavedViewDefault,
+    )
+
+    assert "is_default" not in DashboardSavedView.__table__.columns
+    first = _create("First", {}, is_default=True)
+    second = _create("Second", {})
+    pointer_uuid = session.query(DashboardSavedViewDefault).one().uuid
+    original_changed_on = first.changed_on
+    UpdateDashboardSavedViewCommand(100, second.uuid, {"is_default": True}).run()
+    pointer = session.query(DashboardSavedViewDefault).one()
+    assert pointer.uuid == pointer_uuid
+    assert pointer.saved_view_id == second.id
+    assert not serialize_view(first)["is_default"]
+    assert serialize_view(second)["is_default"]
+    assert not view_info(first, []).is_default
+    assert view_info(second, []).is_default
+    assert first.changed_on == original_changed_on
+    # Updating or un-starring a different view must not clear this preference.
+    UpdateDashboardSavedViewCommand(
+        100, first.uuid, {"name": "Renamed", "is_default": False}
+    ).run()
+    assert session.query(DashboardSavedViewDefault).one().saved_view_id == second.id
+    assert second.is_default
+
+
+def test_default_pointer_unique_user_dashboard_constraint(
+    dashboard: Any, as_user: Any, session: Session
+) -> None:
+    """The database rejects two defaults even if application code is bypassed."""
+    from sqlalchemy.exc import IntegrityError
+
+    from superset.models.dashboard_saved_view import DashboardSavedViewDefault
+
+    first = _create("First", {}, is_default=True)
+    second = _create("Second", {})
+    with session.begin_nested() as nested:
+        session.add(
+            DashboardSavedViewDefault(
+                user_id=as_user.id, dashboard_id=100, saved_view_id=second.id
+            )
+        )
+        with pytest.raises(IntegrityError):
+            session.flush()
+        nested.rollback()
+    assert session.query(DashboardSavedViewDefault).one().saved_view_id == first.id
+
+
+def test_deleting_default_view_cascades_pointer_without_promoting_another(
+    dashboard: Any, as_user: Any, session: Session
+) -> None:
+    """A database-level view deletion clears only its associated preference."""
+    from sqlalchemy import delete, text
+
+    from superset.daos.dashboard_saved_view import DashboardSavedViewDAO
+    from superset.models.dashboard_saved_view import (
+        DashboardSavedView,
+        DashboardSavedViewDefault,
+    )
+
+    session.execute(text("PRAGMA foreign_keys=ON"))
+    first = _create("First", {}, is_default=True)
+    second = _create("Second", {})
+    session.execute(delete(DashboardSavedView).where(DashboardSavedView.id == first.id))
+    session.commit()
+    assert session.query(DashboardSavedViewDefault).count() == 0
+    assert DashboardSavedViewDAO.find_default_for_user(100, as_user.id) is None
+    assert not second.is_default
+
+
+def test_view_row_does_not_store_default_flag() -> None:
+    """A personal preference is not a mutable attribute of the saved view row."""
+    from superset.models.dashboard_saved_view import DashboardSavedView
+
+    assert "is_default" not in DashboardSavedView.__table__.columns
+
+
+def test_dashboard_purge_removes_default_pointers_before_saved_views(
+    dashboard: Any, as_user: Any, session: Session
+) -> None:
+    """Explicit purge cleanup owns preferences without relying on FK enforcement."""
+    from flask_appbuilder.security.sqla.models import User
+
+    from superset.commands.deletion_retention.purge_policy import (
+        delete_owned_children,
+        get_purge_policy,
+    )
+    from superset.models.dashboard import Dashboard
+    from superset.models.dashboard_saved_view import (
+        DashboardSavedView,
+        DashboardSavedViewDefault,
+    )
+
+    _create("First", {}, is_default=True)
+    delete_owned_children(session, get_purge_policy(Dashboard), dashboard.id)
+    session.commit()
+    assert session.query(DashboardSavedViewDefault).count() == 0
+    assert session.query(DashboardSavedView).count() == 0
+    assert session.get(User, as_user.id) is not None

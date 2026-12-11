@@ -23,7 +23,10 @@ from sqlalchemy import func
 
 from superset.daos.base import BaseDAO
 from superset.extensions import db
-from superset.models.dashboard_saved_view import DashboardSavedView
+from superset.models.dashboard_saved_view import (
+    DashboardSavedView,
+    DashboardSavedViewDefault,
+)
 
 
 class DashboardSavedViewDAO(BaseDAO[DashboardSavedView]):
@@ -72,18 +75,25 @@ class DashboardSavedViewDAO(BaseDAO[DashboardSavedView]):
 
     @staticmethod
     def find_default_for_user(
-        dashboard_id: int, user_id: int
+        dashboard_id: int, user_id: int, *, for_update: bool = False
     ) -> DashboardSavedView | None:
-        return (
+        """Read the scoped pointer, using a current read for preference writes."""
+        query = (
             db.session.query(DashboardSavedView)
+            .join(
+                DashboardSavedViewDefault,
+                DashboardSavedViewDefault.saved_view_id == DashboardSavedView.id,
+            )
             .filter(
                 DashboardSavedView.dashboard_id == dashboard_id,
                 DashboardSavedView.user_id == user_id,
-                DashboardSavedView.is_default.is_(True),
+                DashboardSavedViewDefault.dashboard_id == dashboard_id,
+                DashboardSavedViewDefault.user_id == user_id,
             )
-            .order_by(DashboardSavedView.changed_on.desc())
-            .first()
         )
+        if for_update:
+            query = query.populate_existing().with_for_update()
+        return query.one_or_none()
 
     @staticmethod
     def count_for_user(dashboard_id: int, user_id: int) -> int:
@@ -125,16 +135,51 @@ class DashboardSavedViewDAO(BaseDAO[DashboardSavedView]):
         )
 
     @staticmethod
-    def clear_default(
-        dashboard_id: int, user_id: int, exclude_id: int | None = None
-    ) -> None:
-        """Unset the user's default view, so at most one view is the default."""
-        query = db.session.query(DashboardSavedView).filter(
-            DashboardSavedView.dashboard_id == dashboard_id,
-            DashboardSavedView.user_id == user_id,
-            DashboardSavedView.is_default.is_(True),
+    def _expire_default_flags(dashboard_id: int, user_id: int) -> None:
+        """Refresh computed flags even when callers retain loaded view objects."""
+        db.session.flush()
+        for view in list(db.session.identity_map.values()):
+            if (
+                isinstance(view, DashboardSavedView)
+                and view.dashboard_id == dashboard_id
+                and view.user_id == user_id
+            ):
+                db.session.expire(view, ["is_default"])
+
+    @staticmethod
+    def set_default(view: DashboardSavedView) -> None:
+        """Point at this view under the caller's user-row lock."""
+        db.session.flush()
+        pointer = (
+            db.session.query(DashboardSavedViewDefault)
+            .filter_by(dashboard_id=view.dashboard_id, user_id=view.user_id)
+            .populate_existing()
+            .with_for_update()
+            .one_or_none()
         )
-        if exclude_id is not None:
-            query = query.filter(DashboardSavedView.id != exclude_id)
-        for view in query.populate_existing().with_for_update().all():
-            view.is_default = False
+        if pointer is None:
+            db.session.add(
+                DashboardSavedViewDefault(
+                    dashboard_id=view.dashboard_id,
+                    user_id=view.user_id,
+                    saved_view_id=view.id,
+                )
+            )
+        else:
+            pointer.saved_view_id = view.id
+        DashboardSavedViewDAO._expire_default_flags(view.dashboard_id, view.user_id)
+
+    @staticmethod
+    def clear_default(
+        dashboard_id: int, user_id: int, view_id: int | None = None
+    ) -> None:
+        """Remove a personal preference, optionally only if it selects this view."""
+        query = db.session.query(DashboardSavedViewDefault).filter_by(
+            dashboard_id=dashboard_id,
+            user_id=user_id,
+        )
+        if view_id is not None:
+            query = query.filter(DashboardSavedViewDefault.saved_view_id == view_id)
+        for pointer in query.populate_existing().with_for_update().all():
+            db.session.delete(pointer)
+        DashboardSavedViewDAO._expire_default_flags(dashboard_id, user_id)

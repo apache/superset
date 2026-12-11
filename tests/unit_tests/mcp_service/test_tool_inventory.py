@@ -75,7 +75,7 @@ TOOL_BUDGETS = {
     "apply_dashboard_filters": 4_100,
     "apply_saved_view": 1_800,
     "list_saved_views": 1_000,
-    "save_saved_view": 1_600,
+    "create_saved_view": 1_600,
     "set_my_default_saved_view": 1_400,
     "create_dataset": 1_800,
     "create_dataset_column": 2_400,

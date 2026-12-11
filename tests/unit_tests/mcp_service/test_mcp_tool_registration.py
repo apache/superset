@@ -56,7 +56,7 @@ EXPECTED_TOOL_OUTPUT_FIELDS = {
     "apply_dashboard_filters": "permalink_key",
     "apply_saved_view": "skipped",
     "list_saved_views": "views",
-    "save_saved_view": "view",
+    "create_saved_view": "view",
     "set_my_default_saved_view": "default_view",
     "create_dataset": "table_name",
     "create_dataset_column": "column",
@@ -164,7 +164,7 @@ MUTATING_TOOLS = {
     "apply_canvas_draft_ops",
     "apply_dashboard_filters",
     "apply_saved_view",
-    "save_saved_view",
+    "create_saved_view",
     "set_my_default_saved_view",
     "commit_canvas_draft",
     "create_canvas",
@@ -1006,3 +1006,13 @@ async def test_version_history_tools_are_registered_and_closed_to_guests() -> No
     instructions: str = get_default_instructions()
     for name in VERSION_HISTORY_TOOLS:
         assert name in instructions
+
+
+@pytest.mark.asyncio
+async def test_create_saved_view_replaces_preview_save_name() -> None:
+    """Clients discover the create-only verb without a preview save alias."""
+    from superset.mcp_service.app import mcp
+
+    names = {tool.name for tool in await mcp.list_tools(run_middleware=False)}
+    assert "create_saved_view" in names
+    assert "save_saved_view" not in names

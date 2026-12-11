@@ -85,18 +85,24 @@ class UpdateDashboardSavedViewCommand(BaseCommand):
         assert self._view
         view = self._view
         default_changed = False
+        if "is_default" in self._properties:
+            previous = DashboardSavedViewDAO.find_default_for_user(
+                view.dashboard_id, view.user_id, for_update=True
+            )
+            was_default = previous is not None and previous.id == view.id
+            default_changed = bool(self._properties["is_default"]) != was_default
         if "name" in self._properties:
             view.name = str(self._properties["name"]).strip()
         if self._state is not None:
             view.state = self._state
         if "is_default" in self._properties:
             is_default = bool(self._properties["is_default"])
-            default_changed = is_default != bool(view.is_default)
             if is_default:
+                DashboardSavedViewDAO.set_default(view)
+            else:
                 DashboardSavedViewDAO.clear_default(
-                    view.dashboard_id, view.user_id, exclude_id=view.id
+                    view.dashboard_id, view.user_id, view_id=view.id
                 )
-            view.is_default = is_default
         return DashboardSavedViewDAO.update(view), default_changed
 
     def validate(self) -> None:

@@ -655,7 +655,7 @@ COMMITTED_WRITE_SPECS: Dict[str, CommittedWriteSpec] = {
     "apply_dashboard_filters": _spec("dashboard"),
     # Like apply_dashboard_filters: the permalink is the result of the call.
     "apply_saved_view": _spec("dashboard"),
-    "save_saved_view": _spec("dashboard"),
+    "create_saved_view": _spec("dashboard"),
     "set_my_default_saved_view": _spec("dashboard"),
     "apply_canvas_draft_ops": _spec("canvas draft", "ops"),
     "commit_canvas_draft": _spec("canvas draft"),

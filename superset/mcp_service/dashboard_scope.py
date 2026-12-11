@@ -1351,7 +1351,7 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         # Saved views hold the user's own selections and return no rows;
         # apply_saved_view is gated in SCOPE_REWRITERS.
         "list_saved_views",
-        "save_saved_view",
+        "create_saved_view",
         "set_my_default_saved_view",
         # Canvases are separate from the scoped dashboard, and their widgets
         # query as the viewer when rendered; these tools return no rows.

@@ -1570,9 +1570,9 @@ async def test_saved_view_names_are_redacted_from_audit_params(proxy: bool) -> N
     }
     params: dict[str, Any] = {"request": request}
     if proxy:
-        params = {"name": "save_saved_view", "arguments": params}
+        params = {"name": "create_saved_view", "arguments": params}
     context = _make_context(
-        name="call_tool" if proxy else "save_saved_view", params=params
+        name="call_tool" if proxy else "create_saved_view", params=params
     )
     with (
         patch("superset.mcp_service.middleware.event_logger") as event_logger,
@@ -1584,7 +1584,7 @@ async def test_saved_view_names_are_redacted_from_audit_params(proxy: bool) -> N
     payload = event_logger.log.call_args.kwargs["curated_payload"]
     logged = payload["params"]
     if proxy:
-        assert payload["mcp_tool"] == "save_saved_view"
+        assert payload["mcp_tool"] == "create_saved_view"
         logged = logged["arguments"]
     assert logged["request"] == {
         "dashboard_id": 3,

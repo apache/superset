@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""add dashboard_saved_views table
+"""add dashboard saved views and personal default pointers
 
 Revision ID: 1cff7a42f8c9
 Revises: 5a779852c303
@@ -23,7 +23,6 @@ Create Date: 2026-12-08 12:00:00.000000
 """
 
 from sqlalchemy import (
-    Boolean,
     Column,
     DateTime,
     Integer,
@@ -55,7 +54,6 @@ def upgrade() -> None:
         Column("dashboard_id", Integer, nullable=False),
         Column("user_id", Integer, nullable=False),
         Column("name", String(250), nullable=False),
-        Column("is_default", Boolean, nullable=False, default=False),
         Column("json_state", MediumText(), nullable=False),
         # AuditMixinNullable columns
         Column("created_on", DateTime, nullable=True),
@@ -103,6 +101,36 @@ def upgrade() -> None:
         ondelete="SET NULL",
     )
 
+    create_table(
+        "dashboard_saved_view_defaults",
+        Column("uuid", UUIDType(binary=True), primary_key=True),
+        Column("user_id", Integer, nullable=False),
+        Column("dashboard_id", Integer, nullable=False),
+        Column("saved_view_id", Integer, nullable=False),
+        UniqueConstraint(
+            "user_id", "dashboard_id", name="uq_saved_view_defaults_user_dashboard"
+        ),
+    )
+    create_index(
+        "dashboard_saved_view_defaults",
+        "ix_dashboard_saved_view_defaults_saved_view_id",
+        ["saved_view_id"],
+    )
+    for column, target in (
+        ("user_id", "ab_user"),
+        ("dashboard_id", "dashboards"),
+        ("saved_view_id", TABLE_NAME),
+    ):
+        create_fks_for_table(
+            foreign_key_name=f"fk_saved_view_defaults_{column}",
+            table_name="dashboard_saved_view_defaults",
+            referenced_table=target,
+            local_cols=[column],
+            remote_cols=["id"],
+            ondelete="CASCADE",
+        )
+
 
 def downgrade() -> None:
+    drop_table("dashboard_saved_view_defaults")
     drop_table(TABLE_NAME)

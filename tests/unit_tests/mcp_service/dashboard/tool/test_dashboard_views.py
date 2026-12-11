@@ -35,8 +35,8 @@ from superset.commands.dashboard.saved_view.resolve import (
 )
 from superset.mcp_service.dashboard.saved_views import chart_filters
 from superset.mcp_service.dashboard.schemas import (
+    CreateSavedViewRequest,
     DashboardData,
-    SaveSavedViewRequest,
 )
 from superset.models.dashboard import Dashboard
 from superset.utils import json
@@ -51,10 +51,10 @@ HELPERS = "superset.mcp_service.dashboard.saved_views"
 
 
 @pytest.mark.parametrize("name", [" ", "\t\n", "\u2003"])
-def test_save_saved_view_rejects_blank_name(name: str) -> None:
+def test_create_saved_view_rejects_blank_name(name: str) -> None:
     """MCP must reject names the REST schema and save dialog refuse."""
     with pytest.raises(ValidationError, match="Name cannot be blank"):
-        SaveSavedViewRequest(dashboard_id=3, name=name)
+        CreateSavedViewRequest(dashboard_id=3, name=name)
 
 
 CONFIGS: list[dict[str, Any]] = [
@@ -161,20 +161,20 @@ async def test_list_saved_views_when_disabled(mcp_server: object) -> None:
 
 
 @pytest.mark.asyncio
-async def test_save_saved_view_from_a_permalink(mcp_server: object) -> None:
+async def test_create_saved_view_from_a_permalink(mcp_server: object) -> None:
     create = Mock()
     create.return_value.run.return_value = _view(name="APAC")
     with (
-        patch(f"{TOOLS}.save_saved_view.get_dashboard", return_value=_dashboard()),
+        patch(f"{TOOLS}.create_saved_view.get_dashboard", return_value=_dashboard()),
         patch(
-            f"{TOOLS}.save_saved_view.get_dashboard_permalink_data_mask",
+            f"{TOOLS}.create_saved_view.get_dashboard_permalink_data_mask",
             return_value={REGION: REGION_MASK},
         ) as read_permalink,
-        patch(f"{TOOLS}.save_saved_view.CreateDashboardSavedViewCommand", create),
+        patch(f"{TOOLS}.create_saved_view.CreateDashboardSavedViewCommand", create),
     ):
         result = await _call(
             mcp_server,
-            "save_saved_view",
+            "create_saved_view",
             {
                 "dashboard_id": "sales",
                 "name": "APAC",
@@ -202,21 +202,21 @@ async def test_save_saved_view_from_a_permalink(mcp_server: object) -> None:
 
 
 @pytest.mark.asyncio
-async def test_save_saved_view_rejects_a_foreign_permalink(
+async def test_create_saved_view_rejects_a_foreign_permalink(
     mcp_server: object,
 ) -> None:
     create = Mock()
     with (
-        patch(f"{TOOLS}.save_saved_view.get_dashboard", return_value=_dashboard()),
+        patch(f"{TOOLS}.create_saved_view.get_dashboard", return_value=_dashboard()),
         patch(
-            f"{TOOLS}.save_saved_view.get_dashboard_permalink_data_mask",
+            f"{TOOLS}.create_saved_view.get_dashboard_permalink_data_mask",
             side_effect=ValueError("Base permalink does not belong to dashboard 3."),
         ),
-        patch(f"{TOOLS}.save_saved_view.CreateDashboardSavedViewCommand", create),
+        patch(f"{TOOLS}.create_saved_view.CreateDashboardSavedViewCommand", create),
     ):
         result = await _call(
             mcp_server,
-            "save_saved_view",
+            "create_saved_view",
             {"dashboard_id": 3, "name": "APAC", "permalink_key": "abc"},
         )
 
@@ -225,17 +225,17 @@ async def test_save_saved_view_rejects_a_foreign_permalink(
 
 
 @pytest.mark.asyncio
-async def test_save_saved_view_reports_a_taken_name(mcp_server: object) -> None:
+async def test_create_saved_view_reports_a_taken_name(mcp_server: object) -> None:
     create = Mock()
     create.return_value.run.side_effect = DashboardSavedViewInvalidError(
         exceptions=[DashboardSavedViewNameExistsValidationError()]
     )
     with (
-        patch(f"{TOOLS}.save_saved_view.get_dashboard", return_value=_dashboard()),
-        patch(f"{TOOLS}.save_saved_view.CreateDashboardSavedViewCommand", create),
+        patch(f"{TOOLS}.create_saved_view.get_dashboard", return_value=_dashboard()),
+        patch(f"{TOOLS}.create_saved_view.CreateDashboardSavedViewCommand", create),
     ):
         result = await _call(
-            mcp_server, "save_saved_view", {"dashboard_id": 3, "name": "APAC"}
+            mcp_server, "create_saved_view", {"dashboard_id": 3, "name": "APAC"}
         )
 
     # Without a permalink the dashboard's default selections are saved.
@@ -485,7 +485,7 @@ def test_saved_view_write_instructions_match_permissions() -> None:
     from superset.mcp_service.app import get_default_instructions
 
     instructions = get_default_instructions()
-    for name in ("save_saved_view", "set_my_default_saved_view"):
+    for name in ("create_saved_view", "set_my_default_saved_view"):
         line = next(
             line for line in instructions.splitlines() if line.startswith(f"- {name}:")
         )

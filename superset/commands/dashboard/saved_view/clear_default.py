@@ -60,11 +60,10 @@ class ClearDashboardSavedViewDefaultCommand(BaseCommand):
         user_id = get_view_owner_id()
         dashboard = get_dashboard(self._dashboard_id_or_slug)
         DashboardSavedViewDAO.lock_user(user_id)
-        cleared = [
-            view.uuid
-            for view in DashboardSavedViewDAO.find_for_user(dashboard.id, user_id)
-            if view.is_default
-        ]
+        view = DashboardSavedViewDAO.find_default_for_user(
+            dashboard.id, user_id, for_update=True
+        )
+        cleared = [view.uuid] if view else []
         DashboardSavedViewDAO.clear_default(dashboard.id, user_id)
         return dashboard, cleared
 
