@@ -116,7 +116,12 @@ function tooltipOf(schema: JsonSchema): string | undefined {
 /** Label tooltip with the info icon the database form uses. */
 function labelTooltip(title: unknown) {
   return typeof title === 'string' && title
-    ? { title, icon: <Icons.InfoCircleOutlined iconSize="s" /> }
+    ? {
+        title,
+        // Focusable so keyboard users can open the tooltip too.
+        trigger: ['hover', 'focus'] as ('hover' | 'focus')[],
+        icon: <Icons.InfoCircleOutlined iconSize="s" tabIndex={0} />,
+      }
     : undefined;
 }
 
@@ -670,6 +675,9 @@ function clearedNumber(schema: JsonSchema): null | undefined {
 export function NumberControl(props: ControlProps) {
   const schema = props.schema as FieldSchema;
   const unit = schema['x-unit'];
+  // Show the default only until the user edits the field: once cleared, a
+  // controlled default would refill the input mid-edit (30 -> "3" -> "30").
+  const [edited, setEdited] = useState(false);
   if (!props.visible) return null;
   return (
     <FormItem
@@ -686,9 +694,11 @@ export function NumberControl(props: ControlProps) {
         value={
           typeof props.data === 'number'
             ? props.data
-            : props.data === undefined && typeof schema.default === 'number'
+            : !edited &&
+                props.data === undefined &&
+                typeof schema.default === 'number'
               ? schema.default
-              : undefined
+              : null
         }
         min={schema.minimum}
         max={schema.maximum}
@@ -696,12 +706,13 @@ export function NumberControl(props: ControlProps) {
         placeholder={exampleOf(schema) || undefined}
         suffix={unit ? unitLabel(unit) : undefined}
         disabled={!props.enabled}
-        onChange={value =>
+        onChange={value => {
+          setEdited(true);
           props.handleChange(
             props.path,
             typeof value === 'number' ? value : clearedNumber(schema),
-          )
-        }
+          );
+        }}
       />
     </FormItem>
   );

@@ -470,6 +470,45 @@ test('an untouched number shows its schema default', () => {
   expect(screen.getByRole('spinbutton', { name: 'Timeout' })).toHaveValue('30');
 });
 
+test.each([undefined, 45])(
+  'replacing a number with initial value %s does not reinsert its default',
+  async initialValue => {
+    const numberSchema: JsonSchema = {
+      type: 'object',
+      properties: {
+        timeout: { type: 'integer', title: 'Timeout', default: 30 },
+      },
+    };
+    const onChange = jest.fn();
+    function NumberForm() {
+      const [data, setData] = useState<Record<string, unknown>>(
+        initialValue === undefined ? {} : { timeout: initialValue },
+      );
+      return (
+        <JsonForms
+          schema={numberSchema}
+          uischema={buildUiSchema(numberSchema)}
+          data={data}
+          renderers={renderers}
+          cells={cellRegistryEntries}
+          onChange={change => {
+            setData(change.data);
+            onChange(change);
+          }}
+        />
+      );
+    }
+    render(<NumberForm />);
+    const input = screen.getByRole('spinbutton', { name: 'Timeout' });
+    expect(input).toHaveValue(String(initialValue ?? 30));
+    await userEvent.type(input, '{End}{Backspace}{Backspace}5', { delay: 50 });
+    expect(input).toHaveValue('5');
+    await waitFor(() =>
+      expect(onChange.mock.calls.at(-1)[0].data).toEqual({ timeout: 5 }),
+    );
+  },
+);
+
 test('clearing a nullable number stores null', async () => {
   const { onChange } = renderForm(
     {
@@ -653,6 +692,25 @@ test('a description that repeats the label shows no tooltip icon', () => {
   expect(
     screen.queryByText('Compute used to run queries.'),
   ).not.toBeInTheDocument();
+});
+
+test('keyboard focus reaches the help icon and reveals its description', async () => {
+  renderForm({
+    type: 'object',
+    properties: {
+      warehouse: {
+        type: 'string',
+        title: 'Warehouse',
+        description: 'Compute used to run queries.',
+      },
+    },
+  });
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+  await userEvent.tab();
+  expect(screen.getByRole('img', { name: 'info-circle' })).toHaveFocus();
+  expect(await screen.findByRole('tooltip')).toHaveTextContent(
+    'Compute used to run queries.',
+  );
 });
 
 test('x-help-visible keeps the description under the field', () => {
