@@ -49,7 +49,7 @@ import {
   UPDATE_COMPONENTS,
 } from 'src/dashboard/actions/dashboardLayout';
 import { DASHBOARD_HEADER_ID } from 'src/dashboard/util/constants';
-import { getUrlParam } from 'src/utils/urlUtils';
+import { getUrlParam, type UrlParam } from 'src/utils/urlUtils';
 import {
   fetchFilterValue,
   fetchPermalinkValue,
@@ -1512,7 +1512,7 @@ test('syncs active tabs to the URL once the permalink hydration lands', async ()
   mockGetUrlParam.mockImplementation((param: UrlParam) =>
     new URLSearchParams(window.location.search).get(param.name),
   );
-  jest.mocked(getPermalinkValue).mockResolvedValueOnce({
+  jest.mocked(fetchPermalinkValue).mockResolvedValueOnce({
     dashboardId: '1',
     state: { activeTabs: ['TAB-saved'], dataMask: {}, anchor: '' },
   });
@@ -1613,13 +1613,13 @@ test('withholds the builder until this load hydrates despite retained Redux stat
   mockGetUrlParam.mockImplementation((param: UrlParam) =>
     new URLSearchParams(window.location.search).get(param.name),
   );
-  type PermalinkValue = Awaited<ReturnType<typeof getPermalinkValue>>;
+  type PermalinkValue = Awaited<ReturnType<typeof fetchPermalinkValue>>;
   let resolvePermalink!: (value: PermalinkValue) => void;
   const permalinkValue: PermalinkValue = {
     dashboardId: '1',
     state: { activeTabs: ['TAB-saved'], dataMask: {}, anchor: '' },
   };
-  jest.mocked(getPermalinkValue).mockReturnValueOnce(
+  jest.mocked(fetchPermalinkValue).mockReturnValueOnce(
     new Promise<PermalinkValue>(resolve => {
       resolvePermalink = resolve;
     }),
@@ -1642,7 +1642,7 @@ test('withholds the builder until this load hydrates despite retained Redux stat
   );
 
   try {
-    await waitFor(() => expect(getPermalinkValue).toHaveBeenCalled());
+    await waitFor(() => expect(fetchPermalinkValue).toHaveBeenCalled());
     expect(screen.queryByText('DashboardBuilder')).not.toBeInTheDocument();
 
     resolvePermalink(permalinkValue);
@@ -1659,13 +1659,13 @@ test('a superseded permalink lookup neither hydrates nor mounts the builder', as
   mockGetUrlParam.mockImplementation((param: UrlParam) =>
     new URLSearchParams(window.location.search).get(param.name),
   );
-  type PermalinkValue = Awaited<ReturnType<typeof getPermalinkValue>>;
+  type PermalinkValue = Awaited<ReturnType<typeof fetchPermalinkValue>>;
   const permalinkValue: PermalinkValue = {
     dashboardId: '1',
     state: { activeTabs: ['TAB-saved'], dataMask: {}, anchor: '' },
   };
   const resolvers: Array<(value: PermalinkValue) => void> = [];
-  jest.mocked(getPermalinkValue).mockImplementation(
+  jest.mocked(fetchPermalinkValue).mockImplementation(
     () =>
       new Promise<PermalinkValue>(resolve => {
         resolvers.push(resolve);
@@ -1717,13 +1717,13 @@ test('a new idOrSlug for the same dashboard id withholds the builder until its l
   mockGetUrlParam.mockImplementation((param: UrlParam) =>
     new URLSearchParams(window.location.search).get(param.name),
   );
-  type PermalinkValue = Awaited<ReturnType<typeof getPermalinkValue>>;
+  type PermalinkValue = Awaited<ReturnType<typeof fetchPermalinkValue>>;
   let resolvePermalink!: (value: PermalinkValue) => void;
   const permalinkValue: PermalinkValue = {
     dashboardId: '1',
     state: { activeTabs: ['TAB-saved'], dataMask: {}, anchor: '' },
   };
-  jest.mocked(getPermalinkValue).mockReturnValueOnce(
+  jest.mocked(fetchPermalinkValue).mockReturnValueOnce(
     new Promise<PermalinkValue>(resolve => {
       resolvePermalink = resolve;
     }),
@@ -1754,7 +1754,7 @@ test('a new idOrSlug for the same dashboard id withholds the builder until its l
     mockUseDashboard.mockReturnValue({ result: mockDashboard, error: null });
     rerender(renderPage('my-slug'));
 
-    await waitFor(() => expect(getPermalinkValue).toHaveBeenCalled());
+    await waitFor(() => expect(fetchPermalinkValue).toHaveBeenCalled());
     expect(screen.queryByText('DashboardBuilder')).not.toBeInTheDocument();
     expect(
       new URLSearchParams(window.location.search).get('active_tabs'),
