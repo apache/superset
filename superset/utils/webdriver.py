@@ -1148,6 +1148,10 @@ class WebDriverPlaywright(WebDriverProxy):
         viewport_width = self._window[0]
         context = browser.new_context(
             bypass_csp=True,
+            # Requests sent through the context (``route.fetch``) do not go
+            # through Chromium, so they only skip certificate checks when the
+            # context is told to, as Chromium is by this flag.
+            ignore_https_errors="--ignore-certificate-errors" in browser_args,
             viewport={
                 "height": viewport_height,
                 "width": viewport_width,

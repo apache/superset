@@ -55,6 +55,10 @@ THttpServer = pytest.importorskip("thrift.server.THttpServer")
 
 OK = ttypes.TStatus(statusCode=ttypes.TStatusCode.SUCCESS_STATUS)
 OPERATION_GUID = b"superset-op-guid"
+# Client read timeout, only so a stale read fails instead of blocking forever.
+# It must outlast a stalled CI runner: if a slow reply times out first, cleanup
+# sends an RPC whose reply read hits the late reply and fires its interrupt.
+CLIENT_TIMEOUT_SECONDS = 30
 
 
 @dataclass
@@ -263,7 +267,9 @@ def hs2_connection_for_mode(
             auth_mechanism="NOSASL",
         )
         # The HTTP transport ignores ``connect(timeout=...)``.
-        conn.service.client._iprot.trans._TBufferedTransport__trans.setTimeout(2000)
+        conn.service.client._iprot.trans._TBufferedTransport__trans.setTimeout(
+            CLIENT_TIMEOUT_SECONDS * 1000
+        )
         try:
             yield mode, handler, conn
         finally:
@@ -281,7 +287,7 @@ def hs2_connection_for_mode(
     conn = connect(
         "127.0.0.1",
         listener.getsockname()[1],
-        timeout=2,
+        timeout=CLIENT_TIMEOUT_SECONDS,
         auth_mechanism="PLAIN" if mode == "sasl" else "NOSASL",
         user="user",
         password="password",  # noqa: S106
