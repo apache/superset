@@ -322,6 +322,48 @@ def test_migrate_query_scopes_the_rebind_to_the_caller(
     assert target.sql_editor_id == (str(tab_state.id) if rebound else "88")
 
 
+def _endpoint_call_args(
+    view_cls: type[TabStateView] | type[TableSchemaView],
+    method_name: str,
+    tab_state: TabState,
+    schema_row: TableSchema | None,
+) -> tuple[list[int | str], dict[str, str]]:
+    """Positional args and form data for invoking a view method directly."""
+    args: list[int | str] = []
+    form: dict[str, str] = {}
+    if view_cls is TabStateView and method_name == "post":
+        form = {"queryEditor": json.dumps({"name": "t", "dbId": 1})}
+    elif view_cls is TabStateView and method_name in {"delete", "activate", "get"}:
+        args = [tab_state.id]
+    elif view_cls is TabStateView and method_name == "put":
+        args = [tab_state.id]
+        form = {"label": '"renamed"'}
+    elif view_cls is TabStateView and method_name == "migrate_query":
+        args = [tab_state.id]
+        form = {"queryId": '"owner-query-1"'}
+    elif view_cls is TabStateView and method_name == "delete_query":
+        args = [tab_state.id, "owner-query-1"]
+    elif view_cls is TableSchemaView and method_name == "post":
+        form = {
+            "table": json.dumps(
+                {
+                    "queryEditorId": tab_state.id,
+                    "dbId": 1,
+                    "schema": "main",
+                    "name": "events",
+                }
+            )
+        }
+    elif view_cls is TableSchemaView and method_name == "delete":
+        assert schema_row is not None
+        args = [schema_row.id]
+    elif view_cls is TableSchemaView and method_name == "expanded":
+        assert schema_row is not None
+        args = [schema_row.id]
+        form = {"expanded": "true"}
+    return args, form
+
+
 @pytest.mark.parametrize(
     "view_cls, method_name",
     [
@@ -368,38 +410,7 @@ def test_unexpected_errors_are_logged_not_returned(
         session.add(schema_row)
         session.commit()
 
-    args: list[int | str] = []
-    form: dict[str, str] = {}
-    if view_cls is TabStateView and method_name == "post":
-        form = {"queryEditor": json.dumps({"name": "t", "dbId": 1})}
-    elif view_cls is TabStateView and method_name in {"delete", "activate", "get"}:
-        args = [tab_state.id]
-    elif view_cls is TabStateView and method_name == "put":
-        args = [tab_state.id]
-        form = {"label": '"renamed"'}
-    elif view_cls is TabStateView and method_name == "migrate_query":
-        args = [tab_state.id]
-        form = {"queryId": '"owner-query-1"'}
-    elif view_cls is TabStateView and method_name == "delete_query":
-        args = [tab_state.id, "owner-query-1"]
-    elif view_cls is TableSchemaView and method_name == "post":
-        form = {
-            "table": json.dumps(
-                {
-                    "queryEditorId": tab_state.id,
-                    "dbId": 1,
-                    "schema": "main",
-                    "name": "events",
-                }
-            )
-        }
-    elif view_cls is TableSchemaView and method_name == "delete":
-        assert schema_row is not None
-        args = [schema_row.id]
-    elif view_cls is TableSchemaView and method_name == "expanded":
-        assert schema_row is not None
-        args = [schema_row.id]
-        form = {"expanded": "true"}
+    args, form = _endpoint_call_args(view_cls, method_name, tab_state, schema_row)
 
     mocker.patch("superset.views.sql_lab.views.get_user_id", return_value=owner_id)
     if view_cls is TabStateView and method_name == "get":
