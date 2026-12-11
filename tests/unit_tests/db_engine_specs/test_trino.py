@@ -3354,6 +3354,21 @@ def test_apply_offset_before_limit_ignores_non_trailing_limit_offset() -> None:
             id="positions-count-every-projection",
         ),
         pytest.param(
+            "SELECT (r).f, count(*) FROM t",
+            "SELECT (r).f, count(*) AS _col1 FROM t",
+            id="field-access-keeps-its-name",
+        ),
+        pytest.param(
+            "SELECT count(*) -- total\nFROM t",
+            "SELECT count(*) AS _col0 -- total\nFROM t",
+            id="comment-beside-projection",
+        ),
+        pytest.param(
+            "SELECT region, count(*), NULL FROM t GROUP BY region",
+            "SELECT region, count(*) AS _col1, NULL FROM t GROUP BY region",
+            id="unanchored-projection-skipped",
+        ),
+        pytest.param(
             "SELECT count(*) FROM nation UNION ALL SELECT count(*) FROM region",
             "SELECT count(*) AS _col0 FROM nation"
             " UNION ALL SELECT count(*) FROM region",

@@ -3482,7 +3482,9 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         positions of the other expressions are then unknown), when it isn't a
         plain SELECT or set operation of SELECTs, when it already uses a name
         like ``<prefix><N>`` (which an added alias could shadow), or when the
-        aliases can't be placed in the text with certainty.
+        aliases can't be placed in the text with certainty. A projection whose
+        place in the text can't be found (``NULL``, ``TRUE``, ``CURRENT_DATE``
+        carry no token positions) is left unaliased; the others still get theirs.
 
         :param sql: The text this statement was parsed from
         :param prefix: The prefix of the engine's positional column names
@@ -3521,7 +3523,9 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         for position, projection in unnamed:
             end = _projection_end(tokens, projection)
             if end is None:
-                return sql
+                # nothing to anchor an alias on (e.g. NULL, TRUE, CURRENT_DATE)
+                del aliases[position]
+                continue
             insertions.append((end, aliases[position]))
 
         aliased = sql
@@ -3548,9 +3552,9 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         except SupersetParseError:
             return False
         dialect = SQLGLOT_DIALECTS.get(self.engine)
-        return len(reparsed) == 1 and reparsed[0].sql(dialect=dialect) == expected.sql(
-            dialect=dialect
-        )
+        return len(reparsed) == 1 and reparsed[0].sql(
+            dialect=dialect, comments=False
+        ) == expected.sql(dialect=dialect, comments=False)
 
     def get_unmodelled_functions(self) -> set[str]:
         """
