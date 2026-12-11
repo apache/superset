@@ -24,10 +24,59 @@ assists people when migrating to a new version.
 
 ## Next
 
+- `PUT /api/v1/chart/<id>` now rejects (422) a `query_context` whose
+  `datasource` does not match the chart's datasource, or the datasource the same
+  request sets via `datasource_id`/`datasource_type`. This check already applied
+  to chart creation and to query-context-only updates. API clients that copy a
+  `query_context` between charts must send one built for the target datasource.
+
+- [43932](https://github.com/apache/superset/pull/43932): `tables.offset` (and `tables_version.offset`) changed from integer to float so fractional-hour timezone offsets such as `3.5` are stored. The dataset API may now return `3.0` where it previously returned `3`, and the migration's downgrade rounds fractional offsets to whole hours.
+
+- Dashboard "Export as Example" (`GET /api/v1/dashboard/<pk>/export_as_example/`)
+  is now gated by its own `can_export_as_example on Dashboard` permission
+  instead of `can_export on Dashboard`. The permission is granted only to the
+  `Admin` role by default, so Alpha, Gamma and other roles that could export a
+  dashboard as YAML can no longer export it as an example. Run `superset init`
+  to create the permission, and grant it to additional roles if needed.
+
+- [46163](https://github.com/apache/superset/pull/46163): Deleting a user who has
+  created or changed anything no longer fails with a foreign key error, from the
+  Users API and from the legacy `/users/delete/<pk>` view alike. Their personal
+  state (favorites, SQL Lab tabs, user attributes, favorite tags) is deleted with
+  them; audit references to them (`created_by`, `changed_by`, `last_saved_by`,
+  the action log, query history, saved-query owner) are cleared and the rows are
+  kept. Admins can edit and delete saved queries that have no owner. Active alerts
+  and reports left with nobody to run them are deactivated; those that still
+  resolve an executor may now run as a different user, such as their creator. A
+  delete is refused (HTTP 422) for your own account, the last active admin, and
+  an account named as a `FixedExecutor` in `ALERT_REPORTS_EXECUTORS`,
+  `THUMBNAIL_EXECUTORS` or `CACHE_WARMUP_EXECUTORS`, or as
+  `SUPERSET_CACHE_WARMUP_USER`.
+
+- [47078](https://github.com/apache/superset/pull/47078): `THEME_DARK = None`,
+  or an empty dict, now disables dark mode even when a theme has been
+  designated as the system dark theme through the UI; previously that database
+  row was served regardless and dark mode stayed available. A deployment that
+  has both will lose the Light / Dark / Match system selector on upgrade, and
+  users who had chosen dark mode are returned to light mode. Define
+  `THEME_DARK` again to keep dark mode available.
+
 - The default Superset Docker image now uses Python 3.12.
 - The project replaces [`pre-commit`](https://pre-commit.com/) hooks with [`prek`](https://prek.j178.dev/) to run pre-commit checks
   during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory
   for reconfiguration.
+
+- [47004](https://github.com/apache/superset/pull/47004): SQL Lab, the query cost
+  estimate and MCP `execute_sql` always pass the `rendered_sql` keyword to
+  `security_manager.raise_for_access`. Custom security managers that override
+  `raise_for_access` without a `rendered_sql` parameter (or `**kwargs`) need to add it.
+- [47004](https://github.com/apache/superset/pull/47004): `Database.get_default_schema_for_query`
+  runs the engine spec's `raise_for_default_schema_change` check (the Postgres search
+  path check) before calling `get_default_schema_for_query` on the engine spec, which
+  no longer does it on `PostgresEngineSpec`. Call the `Database` method rather than the
+  engine spec's. The engine spec method may receive already-rendered SQL, so custom
+  engine specs that override it should not render `query.sql` again; statement checks
+  belong in `raise_for_default_schema_change`.
 
 - [35662](https://github.com/apache/superset/pull/35662): `DatasetDAO.get_table_by_catalog_schema_and_name`
   changed its signature from `(database_id, schema, table_name, catalog=None)` to
@@ -159,6 +208,12 @@ assists people when migrating to a new version.
   `superset.security.session_invalidation`) after a successful `login_user()`;
   otherwise these sessions are rejected: API fetches return 401, while browser
   captures can redirect to login and fail.
+
+- Embedded (guest) dashboard PDF/PNG downloads authenticate the screenshot
+  browser with the guest's own token, sent as the `GUEST_TOKEN_HEADER_NAME` header
+  to the `WEBDRIVER_BASEURL` origin only, instead of a session cookie. A custom
+  `MACHINE_AUTH_PROVIDER_CLASS` that overrides `get_auth_cookies` is no longer
+  consulted for guest users; a `WEBDRIVER_AUTH_FUNC` override still applies to them.
 
 - The MCP service verifies the Redis server certificate and hostname for
   `rediss://` URLs in `MCP_STORE_CONFIG["CACHE_REDIS_URL"]`. Previously
@@ -3422,6 +3477,24 @@ Charts and dashboards using these anchors will compute a different (correct) tim
 - Minimum modulus size of 2048 bit for SHA256 Diffie-Hellman key-exchange algorithm.
 - SHA256/SHA512 Diffie-Hellman key-exchange algorithm.
 - SHA2-based signature with RSA keys.
+
+### Event logger payload redaction
+
+- Event loggers now receive redacted request payloads.
+  `AbstractEventLogger.log_with_context` masks sensitive values in the records
+  it passes to `log()`: values under sensitive key names, the credentials and
+  query values of a connection URI, and the JSON text of `extra`,
+  `engine_params`, `metadata_params`, `templateParams` and `template_params`.
+  Custom loggers should read the redacted `records`. Only `explode=events`
+  batches are expanded into records: any other `explode` selector, and an
+  `events` batch that cannot be decoded as a list of objects, logs identifiers
+  only (path, URL rule, ids, engine and object reference). An accepted
+  `events` batch is no longer copied into `curated_payload`, so a custom
+  logger that lists `events` in `curated_payload_params` no longer finds that
+  key and should read the events from `records`. The built-in loggers,
+  `DBEventLogger` and `StdOutEventLogger`, receive the redacted payloads too;
+  neither reads `events` from `curated_payload`, so the removal of that key does
+  not affect them.
 
 ## 6.1.0
 

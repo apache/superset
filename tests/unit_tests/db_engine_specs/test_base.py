@@ -2872,3 +2872,24 @@ def test_catalog_for_connection_preserves_other_engine_catalogs(
         == catalog
     )
     database.get_all_catalog_names.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    ["", "   ", "-- a comment", "/* a comment */", ";"],
+)
+def test_get_limit_from_sql_no_statements(sql: str) -> None:
+    """
+    SQL with no executable statement (empty editor, whitespace only,
+    comments only, or a bare semicolon) has no limit to extract.
+    Indexing the last parsed statement used to raise ``IndexError``.
+    """
+    from superset.db_engine_specs.postgres import PostgresEngineSpec
+
+    assert PostgresEngineSpec.get_limit_from_sql(sql) is None
+
+
+def test_get_limit_from_sql_with_limit() -> None:
+    from superset.db_engine_specs.postgres import PostgresEngineSpec
+
+    assert PostgresEngineSpec.get_limit_from_sql("SELECT * FROM foo LIMIT 10") == 10
