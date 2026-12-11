@@ -46,6 +46,7 @@ import {
   SAVE_DASHBOARD_FINISHED,
   SET_DASHBOARD_LABELS_COLORMAP_SYNCABLE,
   ensureSyncedLabelsColorMap,
+  persistDashboardLabelsColor,
 } from 'src/dashboard/actions/dashboardState';
 import { DASHBOARD_INFO_UPDATED } from 'src/dashboard/actions/dashboardInfo';
 import { refreshChart } from 'src/components/Chart/chartAction';
@@ -1741,4 +1742,111 @@ test('ensureSyncedLabelsColorMap compares against the metadata current when it r
 
   getLabelsColorMap().reset();
   jest.useRealTimers();
+});
+
+test('ensureSyncedLabelsColorMap drops stale stored labels once all charts have rendered', () => {
+  jest.useFakeTimers();
+  getLabelsColorMap().reset();
+  getLabelsColorMap().addSlice('Alpha', '#111111', 1);
+  getLabelsColorMap().addSlice('Beta', '#222222', 2);
+  const metadata = {
+    map_label_colors: { Alpha: '#111111', LastWeek: '#333333' },
+    label_colors: {},
+  };
+  const { getState, dispatch } = setupLabelsColorSync(metadata);
+
+  ensureSyncedLabelsColorMap(metadata, true)(dispatch, getState);
+  jest.advanceTimersByTime(500);
+
+  expect(storedLabelColors(dispatch)).toEqual({
+    Alpha: '#111111',
+    Beta: '#222222',
+  });
+  expect(dispatch).toHaveBeenCalledWith({
+    type: SET_DASHBOARD_LABELS_COLORMAP_SYNCABLE,
+  });
+
+  getLabelsColorMap().reset();
+  jest.useRealTimers();
+});
+
+test('ensureSyncedLabelsColorMap replaces a map that only has stale labels once all charts have rendered', () => {
+  jest.useFakeTimers();
+  getLabelsColorMap().reset();
+  getLabelsColorMap().addSlice('Alpha', '#111111', 1);
+  const metadata = {
+    map_label_colors: { Alpha: '#111111', LastWeek: '#333333' },
+    label_colors: {},
+  };
+  const { getState, dispatch } = setupLabelsColorSync(metadata);
+
+  ensureSyncedLabelsColorMap(metadata, true)(dispatch, getState);
+  jest.advanceTimersByTime(500);
+
+  expect(storedLabelColors(dispatch)).toEqual({ Alpha: '#111111' });
+
+  getLabelsColorMap().reset();
+  jest.useRealTimers();
+});
+
+test('ensureSyncedLabelsColorMap leaves a synced map alone once all charts have rendered', () => {
+  jest.useFakeTimers();
+  getLabelsColorMap().reset();
+  getLabelsColorMap().addSlice('Alpha', '#111111', 1);
+  getLabelsColorMap().addSlice('Custom', '#999999', 1);
+  const metadata = {
+    map_label_colors: { Alpha: '#111111' },
+    label_colors: { Custom: '#999999' },
+  };
+  const { getState, dispatch } = setupLabelsColorSync(metadata);
+
+  ensureSyncedLabelsColorMap(metadata, true)(dispatch, getState);
+  jest.advanceTimersByTime(500);
+
+  expect(storedLabelColors(dispatch)).toBeUndefined();
+  expect(dispatch).not.toHaveBeenCalledWith({
+    type: SET_DASHBOARD_LABELS_COLORMAP_SYNCABLE,
+  });
+
+  getLabelsColorMap().reset();
+  jest.useRealTimers();
+});
+
+function setupColorPersist(canEdit: boolean) {
+  const state = {
+    ...mockState,
+    dashboardInfo: {
+      id: 1,
+      dash_edit_perm: canEdit,
+      metadata: { map_label_colors: { Alpha: '#111111' } },
+    },
+    dashboardState: {
+      labelsColorMapMustSync: true,
+      sharedLabelsColorsMustSync: false,
+    },
+  };
+  const getState = jest.fn(() => state) as unknown as () => any;
+  const dispatch = jest.fn();
+  return { getState, dispatch };
+}
+
+test('persistDashboardLabelsColor stores the colors for users who can edit', async () => {
+  const { getState, dispatch } = setupColorPersist(true);
+
+  await persistDashboardLabelsColor()(dispatch, getState);
+
+  expect(putStub).toHaveBeenCalledWith(
+    expect.objectContaining({
+      endpoint: '/api/v1/dashboard/1/colors?mark_updated=false',
+    }),
+  );
+});
+
+test('persistDashboardLabelsColor skips the request for users who cannot edit', async () => {
+  const { getState, dispatch } = setupColorPersist(false);
+
+  await persistDashboardLabelsColor()(dispatch, getState);
+
+  expect(putStub).not.toHaveBeenCalled();
+  expect(dispatch).toHaveBeenCalled();
 });

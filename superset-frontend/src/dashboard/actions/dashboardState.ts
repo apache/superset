@@ -1346,14 +1346,17 @@ export const persistDashboardLabelsColor =
   () =>
   async (dispatch: AppDispatch, getState: GetState): Promise<void> => {
     const {
-      dashboardInfo: { id, metadata },
+      dashboardInfo: { id, metadata, dash_edit_perm: canEdit },
       dashboardState: { labelsColorMapMustSync, sharedLabelsColorsMustSync },
     } = getState();
 
     if (labelsColorMapMustSync || sharedLabelsColorsMustSync) {
       dispatch(setDashboardLabelsColorMapSynced());
       dispatch(setDashboardSharedLabelsColorsSynced());
-      storeDashboardColorConfig(id, metadata);
+      // the backend refuses color updates from users who cannot edit
+      if (canEdit) {
+        storeDashboardColorConfig(id, metadata);
+      }
     }
   };
 
@@ -1457,10 +1460,12 @@ export const applyDashboardLabelsColorOnLoad =
  * Ensure that the stored color map matches fresh map.
  *
  * @param metadata - the dashboard metadata
+ * @param forceFresh - when true (all charts have rendered) the stored map is
+ * replaced by the fresh one, dropping labels no chart renders anymore
  * @returns void
  */
 export const ensureSyncedLabelsColorMap =
-  (metadata: JsonObject) =>
+  (metadata: JsonObject, forceFresh = false) =>
   (dispatch: AppDispatch, getState: GetState): void => {
     const syncLabelsColorMap = (): void => {
       const {
@@ -1479,20 +1484,26 @@ export const ensureSyncedLabelsColorMap =
       );
       const freshColorMapEntries =
         getFreshLabelsColorMapEntries(customLabelsColor);
-      const isMapSynced = isLabelsColorMapSynced(
-        fullLabelsColors,
-        freshColorMapEntries,
-        customLabelsColor,
-      );
+      const hasStaleLabels =
+        forceFresh &&
+        Object.keys(fullLabelsColors).some(
+          label => !Object.hasOwn(freshColorMapEntries, label),
+        );
+      const isMapSynced =
+        !hasStaleLabels &&
+        isLabelsColorMapSynced(
+          fullLabelsColors,
+          freshColorMapEntries,
+          customLabelsColor,
+        );
 
       if (!isMapSynced) {
-        // keep stored labels of charts that have not rendered yet (e.g. other tabs)
         dispatch(
           setDashboardMetadata({
-            map_label_colors: {
-              ...fullLabelsColors,
-              ...freshColorMapEntries,
-            },
+            map_label_colors: forceFresh
+              ? freshColorMapEntries
+              : // keep stored labels of charts that have not rendered yet (e.g. other tabs)
+                { ...fullLabelsColors, ...freshColorMapEntries },
           }),
         );
       }

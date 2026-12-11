@@ -323,8 +323,14 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
       prevRenderedChartIds.current = renderedChartIds;
       dispatch(updateDashboardLabelsColor(newRenderedChartIds));
       // new data may have appeared in the map (data changes)
-      // or new slices may have appeared while changing tabs
-      dispatch(ensureSyncedLabelsColorMap(dashboardInfo.metadata));
+      // or new slices may have appeared while changing tabs.
+      // once all charts have rendered, drop labels no chart renders anymore
+      dispatch(
+        ensureSyncedLabelsColorMap(
+          dashboardInfo.metadata,
+          shouldForceFreshSharedLabelsColors,
+        ),
+      );
 
       if (!shouldForceFreshSharedLabelsColors) {
         dispatch(ensureSyncedSharedLabelsColors(dashboardInfo.metadata));
