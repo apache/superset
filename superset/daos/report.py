@@ -353,6 +353,31 @@ class ReportScheduleDAO(BaseDAO[ReportSchedule]):
         )
 
     @staticmethod
+    def find_recent_alert_results(
+        report_schedule: ReportSchedule,
+        limit: int,
+    ) -> list[ReportExecutionLog]:
+        """Find the most recent completed alert observations."""
+        return (
+            db.session.query(ReportExecutionLog)
+            .filter(
+                ReportExecutionLog.report_schedule_id == report_schedule.id,
+                ReportExecutionLog.state.in_([ReportState.SUCCESS, ReportState.NOOP]),
+                or_(
+                    ReportExecutionLog.error_message.is_(None),
+                    ReportExecutionLog.error_message
+                    != REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
+                ),
+            )
+            .order_by(
+                ReportExecutionLog.end_dttm.desc(),
+                ReportExecutionLog.id.desc(),
+            )
+            .limit(limit)
+            .all()
+        )
+
+    @staticmethod
     def find_last_entered_working_log(
         report_schedule: ReportSchedule,
     ) -> ReportExecutionLog | None:
@@ -425,7 +450,11 @@ class ReportScheduleDAO(BaseDAO[ReportSchedule]):
         return last_error_email_log if not report_from_last_email else None
 
     @staticmethod
-    def bulk_delete_logs(model: ReportSchedule, from_date: datetime) -> int | None:
+    def bulk_delete_logs(
+        model: ReportSchedule,
+        from_date: datetime,
+        protected_ids: list[int] | None = None,
+    ) -> int | None:
         # The newest stuck-reset marker is kept regardless of retention: stuck
         # recovery reads it to avoid retrying a failing execution forever, and
         # retention can be shorter than the time to the next scheduled run.
@@ -444,6 +473,8 @@ class ReportScheduleDAO(BaseDAO[ReportSchedule]):
         )
         if latest_marker_id is not None:
             query = query.filter(ReportExecutionLog.id != latest_marker_id)
+        if protected_ids:
+            query = query.filter(ReportExecutionLog.id.notin_(protected_ids))
         return query.delete(synchronize_session="fetch")
 
     @staticmethod

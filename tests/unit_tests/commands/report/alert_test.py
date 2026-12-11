@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from types import SimpleNamespace
 from uuid import uuid4
 
 import numpy as np
@@ -355,6 +356,276 @@ def test_value_handling_with_null_and_nan(
     assert triggered is False
     assert message == expected_message
     assert command._result is None
+
+
+@pytest.mark.parametrize(
+    "previous_values,expected",
+    [
+        ([12.0, 11.0], True),
+        ([12.0, 9.0], False),
+        ([12.0], False),
+        ([12.0, None], False),
+    ],
+)
+def test_operator_validator_requires_consecutive_matching_results(
+    mocker: MockerFixture,
+    previous_values: list[float | None],
+    expected: bool,
+) -> None:
+    mocker.patch(
+        "superset.commands.report.alert.retry_call",
+        side_effect=lambda func, *args, **kwargs: func(*args, **kwargs),
+    )
+    mocker.patch(
+        "superset.commands.report.alert.AlertCommand._execute_query",
+        return_value=pd.DataFrame({"value": [13]}),
+    )
+    find_results = mocker.patch(
+        "superset.commands.report.alert.ReportScheduleDAO.find_recent_alert_results",
+        return_value=[SimpleNamespace(value=value) for value in previous_values],
+    )
+
+    report_schedule_mock = mocker.Mock()
+    report_schedule_mock.validator_type = ReportScheduleValidatorType.OPERATOR
+    report_schedule_mock.validator_config_json = (
+        '{"op": ">", "threshold": 10, "consecutive_checks": 3}'
+    )
+    report_schedule_mock.id = 1
+
+    triggered, message = AlertCommand(
+        report_schedule=report_schedule_mock,
+        execution_id=uuid4(),
+    ).run()
+
+    assert triggered is expected
+    assert message is None
+    find_results.assert_called_once_with(report_schedule_mock, limit=2)
+
+
+@pytest.mark.parametrize(
+    "current_value,previous_values,direction,operator,threshold,expected",
+    [
+        (120.0, [100.0], "increase", ">=", 20, True),
+        (115.0, [100.0], "increase", ">=", 20, False),
+        (75.0, [100.0], "decrease", ">=", 20, True),
+        (90.0, [100.0], "decrease", ">=", 20, False),
+        (-60.0, [-100.0], "increase", ">=", 40, True),
+        (105.0, [100.0], "increase", "<", 10, True),
+        (50.0, [100.0], "increase", "<", 10, False),
+        (150.0, [100.0], "decrease", "<", 10, False),
+        (95.0, [100.0], "decrease", "<", 10, True),
+        (100.0, [100.0], "increase", "<", 10, False),
+        (100.0, [100.0], "decrease", "<", 10, False),
+    ],
+)
+def test_percent_change_validator_compares_single_run(
+    mocker: MockerFixture,
+    current_value: float,
+    previous_values: list[float],
+    direction: str,
+    operator: str,
+    threshold: float,
+    expected: bool,
+) -> None:
+    mocker.patch(
+        "superset.commands.report.alert.retry_call",
+        side_effect=lambda func, *args, **kwargs: func(*args, **kwargs),
+    )
+    mocker.patch(
+        "superset.commands.report.alert.AlertCommand._execute_query",
+        return_value=pd.DataFrame({"value": [current_value]}),
+    )
+    find_results = mocker.patch(
+        "superset.commands.report.alert.ReportScheduleDAO.find_recent_alert_results",
+        return_value=[SimpleNamespace(value=value) for value in previous_values],
+    )
+
+    report_schedule_mock = mocker.Mock(
+        validator_type=ReportScheduleValidatorType.OPERATOR,
+        validator_config_json=(
+            f'{{"op": "{operator}", "threshold": '
+            f'{threshold}, "mode": "percent_change", '
+            f'"direction": "{direction}", "consecutive_checks": 1'
+            "}"
+        ),
+        id=1,
+    )
+
+    result = AlertCommand(report_schedule_mock, uuid4()).run()
+
+    assert result == (expected, None)
+    find_results.assert_called_once_with(report_schedule_mock, limit=1)
+
+
+@pytest.mark.parametrize(
+    "current_value,previous_values,operator,threshold,expected",
+    [
+        (72.0, [85.0, 100.0], ">", 10, True),
+        (72.0, [95.0, 100.0], ">", 10, False),
+        (85.0, [100.0, 70.0], "<", 20, False),
+    ],
+)
+def test_percent_change_validator_requires_consecutive_matching_changes(
+    mocker: MockerFixture,
+    current_value: float,
+    previous_values: list[float],
+    operator: str,
+    threshold: float,
+    expected: bool,
+) -> None:
+    mocker.patch(
+        "superset.commands.report.alert.retry_call",
+        side_effect=lambda func, *args, **kwargs: func(*args, **kwargs),
+    )
+    mocker.patch(
+        "superset.commands.report.alert.AlertCommand._execute_query",
+        return_value=pd.DataFrame({"value": [current_value]}),
+    )
+    find_results = mocker.patch(
+        "superset.commands.report.alert.ReportScheduleDAO.find_recent_alert_results",
+        return_value=[SimpleNamespace(value=value) for value in previous_values],
+    )
+
+    report_schedule_mock = mocker.Mock(
+        validator_type=ReportScheduleValidatorType.OPERATOR,
+        validator_config_json=(
+            f'{{"op": "{operator}", "threshold": {threshold}, '
+            '"mode": "percent_change", '
+            '"direction": "decrease", "consecutive_checks": 2}'
+        ),
+        id=1,
+    )
+
+    result = AlertCommand(report_schedule_mock, uuid4()).run()
+
+    assert result == (expected, None)
+    find_results.assert_called_once_with(report_schedule_mock, limit=2)
+
+
+@pytest.mark.parametrize(
+    "consecutive_checks,previous_values,expected_message",
+    [
+        (1, [], "Not enough previous runs for percent change comparison"),
+        (2, [85.0], "Not enough previous runs for percent change comparison"),
+        (1, [None], "Not enough previous runs for percent change comparison"),
+        (1, [0.0], "Percent change undefined: previous value is 0"),
+    ],
+)
+def test_percent_change_validator_handles_insufficient_and_zero_history(
+    mocker: MockerFixture,
+    consecutive_checks: int,
+    previous_values: list[float | None],
+    expected_message: str,
+) -> None:
+    mocker.patch(
+        "superset.commands.report.alert.retry_call",
+        side_effect=lambda func, *args, **kwargs: func(*args, **kwargs),
+    )
+    mocker.patch(
+        "superset.commands.report.alert.AlertCommand._execute_query",
+        return_value=pd.DataFrame({"value": [120.0]}),
+    )
+    find_results = mocker.patch(
+        "superset.commands.report.alert.ReportScheduleDAO.find_recent_alert_results",
+        return_value=[SimpleNamespace(value=value) for value in previous_values],
+    )
+
+    report_schedule_mock = mocker.Mock(
+        validator_type=ReportScheduleValidatorType.OPERATOR,
+        validator_config_json=(
+            '{"op": ">=", "threshold": 20, "mode": "percent_change", '
+            f'"direction": "increase", "consecutive_checks": {consecutive_checks}'
+            "}"
+        ),
+        id=1,
+    )
+
+    result = AlertCommand(report_schedule_mock, uuid4()).run()
+
+    assert result == (False, expected_message)
+    find_results.assert_called_once_with(report_schedule_mock, limit=consecutive_checks)
+
+
+def test_percent_change_validator_skips_history_for_null_current_value(
+    mocker: MockerFixture,
+) -> None:
+    mocker.patch(
+        "superset.commands.report.alert.retry_call",
+        side_effect=lambda func, *args, **kwargs: func(*args, **kwargs),
+    )
+    mocker.patch(
+        "superset.commands.report.alert.AlertCommand._execute_query",
+        return_value=pd.DataFrame({"value": [None]}),
+    )
+    find_results = mocker.patch(
+        "superset.commands.report.alert.ReportScheduleDAO.find_recent_alert_results"
+    )
+
+    report_schedule_mock = mocker.Mock(
+        validator_type=ReportScheduleValidatorType.OPERATOR,
+        validator_config_json=(
+            '{"op": ">=", "threshold": 20, "mode": "percent_change", '
+            '"direction": "increase", "consecutive_checks": 1}'
+        ),
+        id=1,
+    )
+
+    result = AlertCommand(report_schedule_mock, uuid4()).run()
+
+    assert result == (False, None)
+    find_results.assert_not_called()
+
+
+def test_operator_validator_does_not_query_history_for_single_check(
+    mocker: MockerFixture,
+) -> None:
+    mocker.patch(
+        "superset.commands.report.alert.retry_call",
+        side_effect=lambda func, *args, **kwargs: func(*args, **kwargs),
+    )
+    mocker.patch(
+        "superset.commands.report.alert.AlertCommand._execute_query",
+        return_value=pd.DataFrame({"value": [13]}),
+    )
+    find_results = mocker.patch(
+        "superset.commands.report.alert.ReportScheduleDAO.find_recent_alert_results"
+    )
+    report_schedule_mock = mocker.Mock(
+        validator_type=ReportScheduleValidatorType.OPERATOR,
+        validator_config_json='{"op": ">", "threshold": 10}',
+        id=1,
+    )
+
+    triggered, _ = AlertCommand(report_schedule_mock, uuid4()).run()
+
+    assert triggered is True
+    find_results.assert_not_called()
+
+
+def test_operator_validator_does_not_query_history_when_current_check_fails(
+    mocker: MockerFixture,
+) -> None:
+    mocker.patch(
+        "superset.commands.report.alert.retry_call",
+        side_effect=lambda func, *args, **kwargs: func(*args, **kwargs),
+    )
+    mocker.patch(
+        "superset.commands.report.alert.AlertCommand._execute_query",
+        return_value=pd.DataFrame({"value": [9]}),
+    )
+    find_results = mocker.patch(
+        "superset.commands.report.alert.ReportScheduleDAO.find_recent_alert_results"
+    )
+    report_schedule_mock = mocker.Mock(
+        validator_type=ReportScheduleValidatorType.OPERATOR,
+        validator_config_json=('{"op": ">", "threshold": 10, "consecutive_checks": 3}'),
+        id=1,
+    )
+
+    triggered, _ = AlertCommand(report_schedule_mock, uuid4()).run()
+
+    assert triggered is False
+    find_results.assert_not_called()
 
 
 def test_not_null_validator_with_valid_value_triggers_alert(

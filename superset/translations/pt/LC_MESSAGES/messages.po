@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-10 17:38-0500\n"
 "PO-Revision-Date: 2026-07-17 14:21+0000\n"
 "Last-Translator: José Teixeira <jose.teixeira@douroeci.com>\n"
 "Language: pt\n"
@@ -454,6 +454,10 @@ msgstr "%(rows)d linhas retornadas"
 
 #, python-format
 msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
 msgstr ""
 
 #. i18n: %(suggestion)s is one quoted parameter name.
@@ -6795,6 +6799,9 @@ msgstr "Comum (unidade por pixel com zoom 0)"
 msgid "Comparator option"
 msgstr "Opção de comparador"
 
+msgid "Compare against"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk, zh, zh_TW]
@@ -7062,6 +7069,9 @@ msgstr "Falha na conexão. Verifique suas configurações de conexão."
 
 msgid "Connection looks good!"
 msgstr "A conexão parece boa!"
+
+msgid "Consecutive runs"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -7764,6 +7774,9 @@ msgstr ""
 # uk, zh, zh_TW]
 msgid "Custom time filter plugin"
 msgstr "Plugin de filtro de tempo personalizado"
+
+msgid "Custom time presets"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
@@ -9361,6 +9374,12 @@ msgstr ""
 "geográficos. Use dimensões para categorizar, segmentar e revelar os "
 "detalhes dos seus dados. As dimensões afetam o nível de detalhe da vista."
 
+msgid "Direction"
+msgstr ""
+
+msgid "Direction is required when mode is percent_change"
+msgstr ""
+
 msgid "Directional"
 msgstr "Direcional"
 
@@ -10613,6 +10632,12 @@ msgstr "Introduza uma transformação de valor antes de validar com os dados."
 
 msgid "Enter alert name"
 msgstr "Insira o nome do alerta"
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
+msgstr ""
 
 msgid "Enter duration in seconds"
 msgstr "Insira a duração em segundos"
@@ -12166,6 +12191,9 @@ msgstr "Cor fixa"
 msgid "Fixed point radius"
 msgstr "Raio do ponto fixo"
 
+msgid "Fixed value"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk,
 # zh, zh_TW]
@@ -13614,6 +13642,9 @@ msgstr "Operador cumulativo inválido: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "Código de moeda inválido nas métricas salvas"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -13767,6 +13798,12 @@ msgstr "IDs de guia inválidos:%(tab_ids)s"
 #, fuzzy, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "Valor de filtro temporal inválido para a coluna %(column)s"
+
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -16721,6 +16758,12 @@ msgstr "Nenhum -> Seta"
 # uk, zh, zh_TW]
 msgid "None -> None"
 msgstr "Nenhum -> Nenhum"
+
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -25574,6 +25617,12 @@ msgstr "A função foi duplicada com sucesso."
 msgid "The role has been updated successfully."
 msgstr "A função foi atualizada com sucesso."
 
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -27288,6 +27337,12 @@ msgstr "Este filtro ainda não é aplicado a nenhum gráfico"
 msgid "This filter might be incompatible with current %s"
 msgstr "Este filtro pode ser incompatível com o %s atual"
 
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
 msgid "This folder is currently empty"
@@ -28164,6 +28219,9 @@ msgstr "URI de solicitação de token"
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -28187,6 +28245,10 @@ msgid ""
 msgstr ""
 "Muitas subfatias solicitadas. O máximo permitido é%(max)s, mas foram "
 "solicitados%(count)s."
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -28383,6 +28445,11 @@ msgstr "Alerta de acionamento se..."
 
 msgid "Trigger now"
 msgstr "Acione agora"
+
+msgid ""
+"Trigger only when the comparison is met for this many runs in a row. Only"
+" successful runs are counted."
+msgstr ""
 
 msgid "Trino denied access. Check that the username and password are correct."
 msgstr ""
@@ -32537,6 +32604,9 @@ msgstr "ex. xy12345.us-east-2.aws"
 # sr_Latn]
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "por exemplo, pipeline de CI/CD, script de análise"
+
+msgid "e.g., Last 5 minutes"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,

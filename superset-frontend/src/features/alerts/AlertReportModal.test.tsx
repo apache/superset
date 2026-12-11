@@ -342,6 +342,7 @@ afterEach(() => {
   // Remove test-specific named routes (try/catch — may not exist)
   for (const name of [
     'put-condition',
+    'put-percent-change',
     'put-edit',
     'put-extra-dashboard',
     'create-post',
@@ -660,15 +661,112 @@ test('renders all Alert Condition fields', async () => {
   const database = screen.getByRole('combobox', { name: /database/i });
   const sql = screen.getByRole('textbox');
   const condition = screen.getByRole('combobox', { name: /condition/i });
-  const threshold = screen.getByRole('spinbutton');
+  const [threshold, consecutiveRuns] = screen.getAllByRole('spinbutton');
   expect(database).toBeInTheDocument();
   expect(sql).toBeInTheDocument();
   expect(condition).toBeInTheDocument();
   expect(threshold).toBeInTheDocument();
+  expect(consecutiveRuns).toHaveValue('1');
   // Guard against a double border: passing type="number" leaks onto the inner
   // input and matches the StyledInputContainer input[type='number'] border rule.
   expect(threshold).not.toHaveAttribute('type', 'number');
 });
+
+test('explains that only successful runs count toward consecutive runs', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
+    useRedux: true,
+  });
+  await userEvent.click(screen.getByTestId('alert-condition-panel'));
+  const consecutiveRunsLabel = screen.getByText('Consecutive runs');
+  await userEvent.hover(
+    within(consecutiveRunsLabel.parentElement as HTMLElement).getByTestId(
+      'info-tooltip-icon',
+    ),
+  );
+
+  expect(
+    await screen.findByText(
+      'Trigger only when the comparison is met for this many runs in a row. Only successful runs are counted.',
+    ),
+  ).toBeInTheDocument();
+});
+
+test('compare against defaults to Fixed value without a direction field', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
+    useRedux: true,
+  });
+  await userEvent.click(screen.getByTestId('alert-condition-panel'));
+
+  expect(
+    screen.getByRole('combobox', { name: /compare against/i }),
+  ).toBeInTheDocument();
+  expect(
+    document.querySelector(selectedValueSelector('Fixed value')),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole('combobox', { name: /direction/i }),
+  ).not.toBeInTheDocument();
+});
+
+test('percent change shows direction choices and Fixed value hides them', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
+    useRedux: true,
+  });
+  await userEvent.click(screen.getByTestId('alert-condition-panel'));
+
+  const compareAgainst = screen.getByRole('combobox', {
+    name: /compare against/i,
+  });
+  await comboboxSelect(compareAgainst, 'Percent change', () =>
+    document.querySelector(selectedValueSelector('Percent change')),
+  );
+
+  const direction = screen.getByRole('combobox', { name: /direction/i });
+  expect(direction).toBeInTheDocument();
+  await userEvent.click(direction);
+  expect(await screen.findByText('Increase')).toBeInTheDocument();
+  expect(await screen.findByText('Decrease')).toBeInTheDocument();
+
+  await comboboxSelect(
+    compareAgainst,
+    'Fixed value',
+    () => screen.getAllByText('Fixed value').slice(-1)[0],
+  );
+  expect(
+    screen.queryByRole('combobox', { name: /direction/i }),
+  ).not.toBeInTheDocument();
+});
+
+test('not null hides comparison, direction, and consecutive run controls', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
+    useRedux: true,
+  });
+  await userEvent.click(screen.getByTestId('alert-condition-panel'));
+
+  await comboboxSelect(
+    screen.getByRole('combobox', { name: /compare against/i }),
+    'Percent change',
+    () => document.querySelector(selectedValueSelector('Percent change')),
+  );
+  expect(
+    screen.getByRole('combobox', { name: /direction/i }),
+  ).toBeInTheDocument();
+
+  await comboboxSelect(
+    screen.getByRole('combobox', { name: /condition/i }),
+    'not null',
+    () => screen.getAllByText(/not null/i)[0],
+  );
+
+  expect(
+    screen.queryByRole('combobox', { name: /compare against/i }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('combobox', { name: /direction/i }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByText(/consecutive runs/i)).not.toBeInTheDocument();
+});
+
 test('disables condition threshold if not null condition is selected', async () => {
   render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
     useRedux: true,
@@ -676,7 +774,7 @@ test('disables condition threshold if not null condition is selected', async () 
   await userEvent.click(screen.getByTestId('alert-condition-panel'));
   await screen.findByText(/smaller than/i);
   const condition = screen.getByRole('combobox', { name: /condition/i });
-  const spinButton = screen.getByRole('spinbutton');
+  const [spinButton] = screen.getAllByRole('spinbutton');
   expect(spinButton).toHaveValue('10');
   await comboboxSelect(
     condition,
@@ -685,6 +783,7 @@ test('disables condition threshold if not null condition is selected', async () 
   );
   expect(spinButton).toHaveValue('');
   expect(spinButton).toBeDisabled();
+  expect(screen.getAllByRole('spinbutton')).toHaveLength(1);
 });
 
 // Content Section
@@ -1696,7 +1795,7 @@ test('submit includes conditionNotNull without threshold in alert payload', asyn
   // Wait for the threshold input to become disabled after "not null" selection —
   // in CI the state update from comboboxSelect can lag behind the DOM assertion.
   await waitFor(() => {
-    expect(screen.getByRole('spinbutton')).toBeDisabled();
+    expect(screen.getAllByRole('spinbutton')[0]).toBeDisabled();
   });
 
   // Wait for Save to be enabled and click

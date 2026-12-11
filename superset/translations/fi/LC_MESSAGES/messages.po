@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-10 17:38-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: fi\n"
@@ -475,6 +475,10 @@ msgstr "Palautettu %(rows)d riviä"
 
 #, python-format
 msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
 msgstr ""
 
 #. i18n: %(suggestion)s is one quoted parameter name.
@@ -8316,6 +8320,9 @@ msgstr "Yleinen (yksikkö pikseliä kohti zoomilla 0)"
 msgid "Comparator option"
 msgstr "Vertailija-asetus"
 
+msgid "Compare against"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -8645,6 +8652,9 @@ msgstr "Yhteys epäonnistui, tarkista yhteysasetuksesi."
 #, fuzzy
 msgid "Connection looks good!"
 msgstr "Yhteys toimii!"
+
+msgid "Consecutive runs"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9560,6 +9570,9 @@ msgstr "Mukautetut kentät eivät ole saatavilla aggregoiduissa lämpökartan so
 #, fuzzy
 msgid "Custom time filter plugin"
 msgstr "Mukautettu aikasuodatinlaajennus"
+
+msgid "Custom time presets"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk]
@@ -11697,6 +11710,12 @@ msgstr ""
 "segmentointiin ja yksityiskohtien paljastamiseen. Dimensiot vaikuttavat "
 "näkymän yksityiskohtien tasoon."
 
+msgid "Direction"
+msgstr ""
+
+msgid "Direction is required when mode is percent_change"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -13264,6 +13283,12 @@ msgstr "Anna arvomuunnos ennen dataa vasten validointia."
 #, fuzzy
 msgid "Enter alert name"
 msgstr "Syötä hälytyksen nimi"
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -15215,6 +15240,9 @@ msgstr "Kiinteä väri"
 msgid "Fixed point radius"
 msgstr "Kiinteä pistesäde"
 
+msgid "Fixed value"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -17008,6 +17036,9 @@ msgstr "Virheellinen kumulatiivinen operaattori: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "Virheellinen valuuttakoodi tallennetuissa mittareissa"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -17167,6 +17198,12 @@ msgstr "Virheelliset välilehtitunnukset: %(tab_ids)s"
 #, fuzzy, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "Virheellinen aikasuodattimen arvo sarakkeessa %(column)s"
+
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -20818,6 +20855,12 @@ msgstr "Ei mitään -> Nuoli"
 #, fuzzy
 msgid "None -> None"
 msgstr "Ei mitään -> Ei mitään"
+
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -31712,6 +31755,12 @@ msgstr "Rooli on kopioitu onnistuneesti."
 msgid "The role has been updated successfully."
 msgstr "Rooli on päivitetty onnistuneesti."
 
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -33640,6 +33689,12 @@ msgstr "Tätä suodatinta ei ole vielä otettu käyttöön missään kaaviossa"
 msgid "This filter might be incompatible with current %s"
 msgstr "Tämä suodatin ei välttämättä ole yhteensopiva nykyisen kohteen %s kanssa"
 
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, ja, lv,
 # ru, sk, uk]
 #, fuzzy
@@ -34695,6 +34750,9 @@ msgstr "Tunnuspyyntö-URI"
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -34718,6 +34776,10 @@ msgid ""
 msgstr ""
 "Liian monta aliviipaletta pyydetty. Suurin sallittu määrä on %(max)s, "
 "mutta pyydettiin %(count)s."
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -34968,6 +35030,11 @@ msgstr "Laukaise hälytys, jos..."
 #, fuzzy
 msgid "Trigger now"
 msgstr "Käynnistä nyt"
+
+msgid ""
+"Trigger only when the comparison is met for this many runs in a row. Only"
+" successful runs are counted."
+msgstr ""
 
 msgid "Trino denied access. Check that the username and password are correct."
 msgstr ""
@@ -39807,6 +39874,9 @@ msgstr "esim. xy12345.us-east-2.aws"
 #, fuzzy
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "esim. CI/CD Pipeline, Analytics-skripti"
+
+msgid "e.g., Last 5 minutes"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk]

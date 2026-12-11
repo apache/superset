@@ -18,7 +18,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-10 17:38-0500\n"
 "PO-Revision-Date: 2021-11-16 17:33+0100\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: pl\n"
@@ -434,6 +434,10 @@ msgstr "Liczba zwróconych wierszy: %(rows)d"
 
 #, python-format
 msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
 msgstr ""
 
 #. i18n: %(suggestion)s is one quoted parameter name.
@@ -6103,6 +6107,9 @@ msgstr "Wspólny (jednostka na piksel przy powiększeniu 0)"
 msgid "Comparator option"
 msgstr "Opcja porównania"
 
+msgid "Compare against"
+msgstr ""
+
 msgid ""
 "Compare multiple time series charts (as sparklines) and related metrics "
 "quickly."
@@ -6320,6 +6327,9 @@ msgstr "Połączenie nie powiodło się, sprawdź ustawienia połączenia."
 #, fuzzy
 msgid "Connection looks good!"
 msgstr "Połączenie działa poprawnie!"
+
+msgid "Consecutive runs"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -7001,6 +7011,9 @@ msgstr "Niestandardowe pola są niedostępne w agregowanych komórkach mapy ciep
 
 msgid "Custom time filter plugin"
 msgstr "Niestandardowa wtyczka filtra czasowego"
+
+msgid "Custom time presets"
+msgstr ""
 
 msgid "Custom width of the screenshot in pixels"
 msgstr "Niestandardowa szerokość zrzutu ekranu w pikselach"
@@ -8494,6 +8507,12 @@ msgstr ""
 "szczegóły w swoich danych. Wymiary wpływają na poziom szczegółowości "
 "widoku."
 
+msgid "Direction"
+msgstr ""
+
+msgid "Direction is required when mode is percent_change"
+msgstr ""
+
 #, fuzzy
 msgid "Directional"
 msgstr "Kierunkowy"
@@ -9578,6 +9597,12 @@ msgstr "Wprowadź transformację wartości przed weryfikacją względem danych."
 #, fuzzy
 msgid "Enter alert name"
 msgstr "Wprowadź nazwę alertu"
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
+msgstr ""
 
 msgid "Enter duration in seconds"
 msgstr "Wprowadź czas trwania w sekundach"
@@ -11045,6 +11070,9 @@ msgstr "Stały kolor"
 msgid "Fixed point radius"
 msgstr "Stały promień punktu"
 
+msgid "Fixed value"
+msgstr ""
+
 #, fuzzy
 msgid "Flow"
 msgstr "Przepływ"
@@ -12323,6 +12351,9 @@ msgstr "Nieprawidłowy operator obliczeń narastających: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "Nieprawidłowy kod waluty w zapisanych miarach"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -12440,6 +12471,12 @@ msgstr "Nieprawidłowe identyfikatory kart: %(tab_ids)s"
 #, fuzzy, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "Nieprawidłowa wartość filtra czasowego dla kolumny %(column)s"
+
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -14984,6 +15021,12 @@ msgstr "Brak -> Strzałka"
 
 msgid "None -> None"
 msgstr "Brak -> Brak"
+
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22925,6 +22968,12 @@ msgstr "Pomyślnie zduplikowano rolę."
 msgid "The role has been updated successfully."
 msgstr "Pomyślnie zaktualizowano rolę."
 
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -24523,6 +24572,13 @@ msgstr "Ten filtr nie jest jeszcze zastosowany do żadnych wykresów"
 msgid "This filter might be incompatible with current %s"
 msgstr "Ten filtr może być niezgodny z bieżącymi elementami typu %s"
 
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -25363,6 +25419,9 @@ msgstr "URI żądania tokenu"
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -25386,6 +25445,10 @@ msgid ""
 msgstr ""
 "Zażądano zbyt wielu podwykresów. Maksymalna dozwolona liczba to %(max)s, "
 "ale zażądano %(count)s."
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -25561,6 +25624,11 @@ msgstr "Wyzwól alert, jeśli..."
 #, fuzzy
 msgid "Trigger now"
 msgstr "Uruchom teraz"
+
+msgid ""
+"Trigger only when the comparison is met for this many runs in a row. Only"
+" successful runs are counted."
+msgstr ""
 
 msgid "Trino denied access. Check that the username and password are correct."
 msgstr ""
@@ -29040,6 +29108,9 @@ msgstr "np. xy12345.us-east-2.aws"
 #, fuzzy
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "np. potok CI/CD, skrypt analityczny"
+
+msgid "e.g., Last 5 minutes"
+msgstr ""
 
 msgid "edit mode"
 msgstr "tryb edycji"

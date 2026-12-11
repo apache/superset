@@ -15504,6 +15504,28 @@
       },
       "ValidatorConfigJSON": {
         "properties": {
+          "consecutive_checks": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "direction": {
+            "enum": [
+              "increase",
+              "decrease",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "mode": {
+            "default": "fixed",
+            "enum": [
+              "fixed",
+              "percent_change"
+            ],
+            "type": "string"
+          },
           "op": {
             "description": "The operation to compare with a threshold to apply to the SQL output\n",
             "enum": [
