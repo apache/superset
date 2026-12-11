@@ -694,24 +694,30 @@ test('a description that repeats the label shows no tooltip icon', () => {
   ).not.toBeInTheDocument();
 });
 
-test('keyboard focus reaches the help icon and reveals its description', async () => {
-  renderForm({
-    type: 'object',
-    properties: {
-      warehouse: {
-        type: 'string',
-        title: 'Warehouse',
-        description: 'Compute used to run queries.',
+test.each([
+  { type: 'string' },
+  { type: 'string', enum: ['small', 'large'] },
+] satisfies JsonSchema[])(
+  'keyboard focus reaches help for %j',
+  async fieldSchema => {
+    renderForm({
+      type: 'object',
+      properties: {
+        warehouse: {
+          ...fieldSchema,
+          title: 'Warehouse',
+          description: 'Compute used to run queries.',
+        },
       },
-    },
-  });
-  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
-  await userEvent.tab();
-  expect(screen.getByRole('img', { name: 'info-circle' })).toHaveFocus();
-  expect(await screen.findByRole('tooltip')).toHaveTextContent(
-    'Compute used to run queries.',
-  );
-});
+    });
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    await userEvent.tab();
+    expect(screen.getByRole('img', { name: 'info-circle' })).toHaveFocus();
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'Compute used to run queries.',
+    );
+  },
+);
 
 test('x-help-visible keeps the description under the field', () => {
   renderForm({

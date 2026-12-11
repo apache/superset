@@ -38,6 +38,7 @@ import type {
   ControlElement,
   Layout,
   LayoutProps,
+  OwnPropsOfJsonFormsRenderer,
 } from '@jsonforms/core';
 import {
   Actions,
@@ -824,7 +825,28 @@ const advancedEntry = {
 };
 
 export const renderers = [
-  ...rendererRegistryEntries,
+  ...rendererRegistryEntries.map(({ renderer: Renderer, ...entry }) => ({
+    ...entry,
+    renderer: function VendorHelpRenderer(props: OwnPropsOfJsonFormsRenderer) {
+      const uischema = props.uischema as UISchemaElement & {
+        formItemProps?: Record<string, unknown>;
+      };
+      const formItemProps = uischema?.formItemProps;
+      // Keep the generated UI schema plain data; add the focusable icon only
+      // at the vendor rendering boundary, including plain enums and choices.
+      const withHelp =
+        typeof formItemProps?.tooltip === 'string'
+          ? {
+              ...uischema,
+              formItemProps: {
+                ...formItemProps,
+                tooltip: labelTooltip(formItemProps.tooltip),
+              },
+            }
+          : uischema;
+      return <Renderer {...props} uischema={withHelp} />;
+    },
+  })),
   textEntry,
   nullablePasswordEntry,
   constEntry,
