@@ -21,9 +21,9 @@ import extractUrlParams from './extractUrlParams';
 let locationSpy: jest.SpyInstance;
 
 beforeAll(() => {
-  locationSpy = jest
-    .spyOn(window, 'location', 'get')
-    .mockReturnValue({ search: '?edit=true&abc=123&active_tabs=TAB-first%2CTAB-second' } as Location);
+  locationSpy = jest.spyOn(window, 'location', 'get').mockReturnValue({
+    search: '?edit=true&abc=123&active_tabs=TAB-first%2CTAB-second',
+  } as Location);
 });
 
 afterAll(() => {
