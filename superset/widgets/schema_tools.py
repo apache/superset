@@ -196,7 +196,9 @@ def _prune_object(
                 out_properties[name] = _inline(root, prop)
 
     result: dict[str, Any] = {"type": "object", "properties": out_properties}
-    for key in ("title", "description", "required"):
+    # `oneOf` keeps "exactly one of these" constraints, such as a binding's
+    # one source, which `required` can't say.
+    for key in ("title", "description", "required", "oneOf"):
         if key in node:
             result[key] = node[key]
     # Signal that some optional children were withheld (collapsed) from this

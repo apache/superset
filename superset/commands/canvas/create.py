@@ -112,7 +112,7 @@ class CreateCanvasCommand(CreateMixin, BaseCommand):
 
     @staticmethod
     def _unreadable_bindings(definition: dict[str, Any]) -> dict[str, list[str]]:
-        """Inline props binding a dataset the caller can't read, by props path."""
+        """Inline props binding a source the caller can't read, by props path."""
         denied: dict[str, list[str]] = {}
         for node_id, node in definition["nodes"].items():
             props = node.get("props")
@@ -123,9 +123,9 @@ class CreateCanvasCommand(CreateMixin, BaseCommand):
             except ValueError as ex:
                 denied[f"/nodes/{node_id}/props"] = [str(ex)]
                 continue
-            for dataset_id, path in unreadable.items():
+            for source, path in unreadable.items():
                 pointer = "/".join(("", "nodes", node_id, "props", *path))
-                denied[pointer] = [f"unknown dataset {dataset_id}, or no access to it"]
+                denied[pointer] = [f"unknown {source.label}, or no access to it"]
         return denied
 
     @staticmethod

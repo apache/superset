@@ -29,6 +29,7 @@ import type { ModalTriggerRef } from '@superset-ui/core/components/ModalTrigger'
 import { Icons } from '@superset-ui/core/components/Icons';
 import { Menu, MenuItem } from '@superset-ui/core/components/Menu';
 import type { SupportedLanguage } from '@superset-ui/core/components/CodeSyntaxHighlighter';
+import SemanticRequestView from 'src/explore/components/controls/SemanticRequestView';
 import ViewQuery from 'src/explore/components/controls/ViewQuery';
 import { CanvasWidgetChromeContext } from './widgetChrome';
 
@@ -88,7 +89,10 @@ export interface WithQueryProps {
   /** The query that produced the widget's data, when the user may see it. */
   query?: string;
   language?: string;
-  /** The widget's dataset, `<id>__table`, for opening the query in SQL Lab. */
+  /**
+   * The widget's source, `<id>__table` or `<id>__semantic_view`; a dataset's
+   * query opens in SQL Lab.
+   */
   datasource?: string;
   children: ReactNode;
 }
@@ -122,13 +126,19 @@ export default function WithQuery({
           }
           modalTitle={t('View query')}
           modalBody={
-            <ViewQuery
-              sql={query}
-              datasource={datasource}
-              language={
-                LANGUAGES.find(supported => supported === language) ?? 'sql'
-              }
-            />
+            // ViewQuery reads the id as a dataset's to format the SQL in its
+            // dialect; a provider request is shown as is, like in Explore.
+            datasource.endsWith('__semantic_view') ? (
+              <SemanticRequestView requestText={query} />
+            ) : (
+              <ViewQuery
+                sql={query}
+                datasource={datasource}
+                language={
+                  LANGUAGES.find(supported => supported === language) ?? 'sql'
+                }
+              />
+            )
           }
           draggable
           resizable
