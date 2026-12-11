@@ -24,6 +24,12 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Time comparison with the "Percentage change" calculation type divides by the
+  absolute value of the earlier period, as Big Number with Time Comparison and
+  the Table charts already do. Timeseries charts whose earlier period is negative
+  show the opposite sign from before (previous -100, current -50 is +50%, not
+  -50%). Positive and zero earlier values give the same results as before.
+
 - `PUT /api/v1/chart/<id>` now rejects (422) a `query_context` whose
   `datasource` does not match the chart's datasource, or the datasource the same
   request sets via `datasource_id`/`datasource_type`. This check already applied

@@ -64,6 +64,36 @@ def test_compare_decimal_zero_baseline(
     pd.testing.assert_frame_equal(df, original)
 
 
+@pytest.mark.parametrize("to_value", [float, Decimal])
+@pytest.mark.parametrize("multi_index", [False, True])
+def test_compare_percentage_negative_baseline(
+    to_value: type, multi_index: bool
+) -> None:
+    df = pd.DataFrame(
+        {
+            "current": [to_value(value) for value in ["-50", "-150", "150"]],
+            "previous": [to_value(value) for value in ["-100", "-100", "100"]],
+        }
+    )
+    if multi_index:
+        df.columns = pd.MultiIndex.from_product([df.columns, ["group"]])
+
+    result = pp.compare(
+        df,
+        source_columns=["current"],
+        compare_columns=["previous"],
+        compare_type=PPC.PCT,
+        drop_original_columns=True,
+    )
+    column = f"{PPC.PCT}__current__previous"
+    columns = (
+        pd.MultiIndex.from_tuples([(column, "group")]) if multi_index else [column]
+    )
+    pd.testing.assert_frame_equal(
+        result, pd.DataFrame([0.5, -0.5, 0.5], columns=columns)
+    )
+
+
 def test_compare_decimal_raw_query() -> None:
     """Raw query columns retain Decimals through normalization and comparison."""
     from superset.common.query_object import QueryObject
