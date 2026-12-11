@@ -514,6 +514,33 @@ class OAuth2Error(SupersetErrorException):
         )
 
 
+class OAuth2ProviderUnreachableError(OAuth2Error):
+    """
+    Exception for when the OAuth2 provider can't be reached during a token refresh.
+
+    Network failures (connection resets, timeouts, provider 5xx responses) are an
+    upstream dependency problem rather than a Superset bug, and the stored refresh
+    token is still valid, so this maps to a 424 instead of a 500. Subclasses
+    ``OAuth2Error`` so existing handlers keep treating it as an OAuth2 failure.
+    """
+
+    status = 424
+
+    def __init__(self) -> None:
+        SupersetErrorException.__init__(
+            self,
+            SupersetError(
+                message=(
+                    "Unable to reach the OAuth2 provider to refresh the access "
+                    "token. Please try again later."
+                ),
+                error_type=SupersetErrorType.OAUTH2_REDIRECT_ERROR,
+                level=ErrorLevel.WARNING,
+                extra={"error": "OAuth2 provider unreachable"},
+            ),
+        )
+
+
 class OAuth2RejectedError(SupersetErrorException):
     """
     Exception for when the OAuth2 callback itself can't be completed.

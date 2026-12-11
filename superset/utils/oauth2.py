@@ -28,6 +28,7 @@ from typing import Any, Callable, Iterator, TYPE_CHECKING, TypeGuard, TypeVar
 
 import backoff
 import jwt
+import requests
 from flask import current_app as app, g, url_for
 from marshmallow import EXCLUDE, fields, post_load, Schema, validate
 from sqlalchemy.orm import Session
@@ -38,6 +39,7 @@ from superset.distributed_lock import DistributedLock
 from superset.exceptions import (
     AcquireDistributedLockFailedException,
     OAuth2Error,
+    OAuth2ProviderUnreachableError,
     OAuth2TokenRefreshError,
 )
 from superset.superset_typing import OAuth2ClientConfig, OAuth2State
@@ -236,6 +238,18 @@ def _refresh_oauth2_token_locked(  # noqa: C901
             if force:
                 token_session.commit()  # pylint: disable=consider-using-transaction
             raise OAuth2TokenRefreshError() from None
+        except requests.exceptions.RequestException as ex:
+            # Network failures talking to the provider (connection reset, timeout,
+            # provider 5xx) are expected infrastructure noise; the refresh token
+            # may still be valid, so keep it and surface a typed 4xx.
+            logger.warning(
+                "OAuth2 token refresh could not reach provider: database_id=%s "
+                "engine=%s error_type=%s",
+                database_id,
+                db_engine_spec.engine,
+                type(ex).__name__,
+            )
+            raise OAuth2ProviderUnreachableError() from None
         # Engine specs can delegate to arbitrary provider clients that do not share an
         # exception base class. Sanitize every other provider-boundary failure while
         # preserving the refresh token for a later retry.
