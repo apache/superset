@@ -48,7 +48,9 @@ import MarkdownModeDropdown from 'src/dashboard/components/menu/MarkdownModeDrop
 import WithPopoverMenu from 'src/dashboard/components/menu/WithPopoverMenu';
 import { resolveTransitiveChildIds } from 'src/dashboard/components/nativeFilters/dependencyGraph';
 import {
-  getClearedValue,
+  getCascadeStagedValue,
+  isCascadeExempt,
+  requestCascadeReinit,
   withNativeFilterProvenance,
 } from 'src/dashboard/components/nativeFilters/utils';
 import type { LayoutItem, RootState } from 'src/dashboard/types';
@@ -492,16 +494,20 @@ function Markdown({
       const linked = Object.entries(filters).filter(([filterId]) =>
         Object.prototype.hasOwnProperty.call(nativeFilters.filters, filterId),
       );
-      // Like FilterBar, a parent whose extraFormData changes clears its
-      // dependent filters. The linked masks are applied after, so a
-      // dependent the link sets still ends up with the link's value.
+      // Like FilterBar, a parent whose extraFormData changes re-initializes
+      // its dependent filters, except time filters. The linked masks are
+      // applied after, so a dependent the link sets still ends up with the
+      // link's value.
       const clearedIds = new Set<string>();
       linked.forEach(([filterId, dataMask]) => {
         const applied = appliedDataMask[filterId]?.extraFormData;
         if (isEqual(applied, dataMask.extraFormData ?? applied)) return;
         resolveTransitiveChildIds(filterId, nativeFilters.filters).forEach(
           childId => {
-            if (appliedDataMask[childId]) {
+            if (
+              appliedDataMask[childId] &&
+              !isCascadeExempt(nativeFilters.filters[childId])
+            ) {
               clearedIds.add(childId);
             }
           },
@@ -520,16 +526,18 @@ function Markdown({
               ...appliedDataMask[childId].filterState,
               // extractLabel prefers a label over the value.
               label: undefined,
-              value: getClearedValue(
-                child.filterType,
-                child.controlValues?.defaultToFirstItem,
-              ),
+              value: getCascadeStagedValue(child),
             },
           }),
         );
       });
       linked.forEach(([filterId, dataMask]) =>
         dispatch(updateDataMask(filterId, { ...dataMask, id: filterId })),
+      );
+      // FilterBar re-initializes the cleared dependents the link does not set.
+      const linkedIds = new Set(linked.map(([filterId]) => filterId));
+      requestCascadeReinit(
+        [...clearedIds].filter(childId => !linkedIds.has(childId)),
       );
     },
     [dashboardId, dashboardSlug, dispatch, editMode, store],

@@ -40,6 +40,7 @@ import {
   NativeFilterTarget,
   ChartCustomization,
   ChartCustomizationDivider,
+  stringifyWithBigInt,
 } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import { Constants } from '@superset-ui/core/components';
@@ -70,16 +71,21 @@ import {
 } from 'src/dashboard/util/sharedFilterStateHold';
 import { isChartCustomization } from '../FiltersConfigModal/utils';
 import {
-  checkIsApplyDisabled,
   clearedCustomizationTarget,
+  getApplyState,
+  isEmptyFilterValue,
   getAppliedFilterLogPayload,
   getFiltersToApply,
   isRequiredFirst,
 } from './utils';
 import { extractLabel } from '../selectors';
 import {
+  getCascadeStagedValue,
   getClearedValue,
+  hasDefaultToResolve,
+  isCascadeExempt,
   isHiddenSemanticCustomization,
+  subscribeCascadeReinit,
   withNativeFilterProvenance,
 } from '../utils';
 import { FiltersBarProps } from './types';
@@ -139,7 +145,7 @@ const publishDataMask = debounce(
     });
 
     const nativeFiltersCacheKey = getUrlParam(URL_PARAMS.nativeFiltersKey);
-    const dataMask = JSON.stringify(dataMaskSelected);
+    const dataMask = stringifyWithBigInt(dataMaskSelected);
 
     // The key of a shared link whose state could not be loaded is never
     // updated in place; a new key is created so the link keeps its state.
@@ -288,8 +294,16 @@ const FilterBar: FC<FiltersBarProps> = ({
   const [clearAllTriggers, setClearAllTriggers] = useState<
     Record<string, boolean>
   >({});
-  const [cascadeClearTriggers, setCascadeClearTriggers] = useState<
-    Record<string, boolean>
+  // Descendants waiting to re-initialize against the options their parent's
+  // new value scopes. Held here rather than inside the plugin, so it survives
+  // the plugin unmounting -- an errored query, an orientation switch, or a
+  // descendant whose tab is not open yet.
+  // Counted, not flagged. A second parent change can arrive while a child is
+  // still resolving the first, and a flag already set to true would hand the
+  // plugin no change to act on -- leaving it to drop a search, and to resolve
+  // its default, against whatever the previous round asked for.
+  const [cascadeReinitTriggers, setCascadeReinitTriggers] = useState<
+    Record<string, number>
   >({});
   const [initializedFilters, setInitializedFilters] = useState<Set<string>>(
     new Set(),
@@ -299,10 +313,10 @@ const FilterBar: FC<FiltersBarProps> = ({
   // so a tab that is not visible never keeps a selection its parent no longer
   // allows.
   const cascadeClearedIdsRef = useRef<Set<string>>(new Set());
-  // defaultToFirstItem descendants whose cleared (undefined) value was
-  // applied before their re-scoped options loaded. The first option they
-  // resolve to is applied as soon as it arrives, so the control never shows a
-  // selection the charts are not using.
+  // Descendants whose cleared (undefined) value was applied before their
+  // re-scoped options loaded. The default they resolve to is applied as soon
+  // as it arrives, so the control never shows a selection the charts are not
+  // using.
   const awaitingReseedIdsRef = useRef<Set<string>>(new Set());
   const [hasClearedChartCustomizations, setHasClearedChartCustomizations] =
     useState(false);
@@ -318,20 +332,25 @@ const FilterBar: FC<FiltersBarProps> = ({
         const appliedDataMask = dataMaskApplied[filter.id];
         const isFirstTimeInitialization = !initializedFilters.has(filter.id);
 
-        // A cascade-cleared defaultToFirstItem filter whose cleared value was
-        // applied before its new options loaded commits the first option it
-        // resolves to, instead of waiting for a second Apply.
+        // A cascade-cleared filter whose cleared value was applied before its
+        // new options loaded commits the default it resolves to, instead of
+        // waiting for a second Apply.
         const isAwaitingReseed = awaitingReseedIdsRef.current.has(filter.id);
+        // A filter only joins that set while a cascade is staging it, so an
+        // empty applied value here means "still the cascade's staging, not
+        // resolved yet" -- whichever empty value its type stages.
+        const appliedIsStillStaged = isEmptyFilterValue(
+          appliedDataMask?.filterState?.value,
+        );
         const resolvesAppliedReseed =
           isAwaitingReseed &&
-          appliedDataMask?.filterState?.value === undefined &&
-          dataMask.filterState?.value !== undefined &&
+          appliedIsStillStaged &&
+          !isEmptyFilterValue(dataMask.filterState?.value) &&
           !!dataMask.extraFormData &&
           Object.keys(dataMask.extraFormData).length > 0;
         if (
           resolvesAppliedReseed ||
-          (isAwaitingReseed &&
-            appliedDataMask?.filterState?.value !== undefined)
+          (isAwaitingReseed && !appliedIsStillStaged)
         ) {
           awaitingReseedIdsRef.current.delete(filter.id);
         }
@@ -412,11 +431,20 @@ const FilterBar: FC<FiltersBarProps> = ({
         const prevValue = prevMask?.filterState?.value;
         const prevExtra = prevMask?.extraFormData;
         const nextExtra = baseDataMask.extraFormData;
-        // Filters configured with defaultToFirstItem auto-select their first
-        // option on load. That seed is initialization, not a dependency
-        // change, and must not clear descendants. Persisted values reach the
-        // applied state through the sync effect rather than this callback, so
-        // any other first emission is a genuine user selection.
+        // A filter resolving its own default is initialization, not a
+        // dependency change, and must not clear descendants: either a
+        // defaultToFirstItem filter auto-selecting on load, or a descendant
+        // resolving its default after this same parent change cleared it.
+        // Persisted values reach the applied state through the sync effect
+        // rather than this callback, so any other first emission is a genuine
+        // user selection.
+        // Deliberately narrow: a cascade stages exactly this state (no previous
+        // value) for every child that has a default, so widening it to those
+        // would also classify a value the user picks on one while its options
+        // reload as initialization -- and that child's own descendants would
+        // keep selections the pick may exclude. A filter resolving its
+        // configured default emits clauses its descendants then re-scope
+        // against, which is the cost of telling the two apart from here.
         const isAutoSeedInit =
           prevValue === undefined && !!filter.controlValues?.defaultToFirstItem;
         // A filter being (re)initialized from persisted state re-emits its own
@@ -447,6 +475,7 @@ const FilterBar: FC<FiltersBarProps> = ({
             const childMask = draft[childId];
             if (!childMask) return;
             const childFilter = filters[childId];
+            if (isCascadeExempt(childFilter)) return;
             const childInScope = inScopeFilterIds.has(childId);
             childMask.extraFormData = withNativeFilterProvenance(
               { extraFormData: {} },
@@ -454,18 +483,23 @@ const FilterBar: FC<FiltersBarProps> = ({
               childFilter?.targets?.[0],
             ).extraFormData;
             cascadeClearedIdsRef.current.add(childId);
+            // A child is re-initialized rather than emptied: it holds a latch
+            // until its plugin reports what its default resolves to against
+            // the newly scoped options, and a child with nothing to resolve
+            // settles empty when it consumes that latch.
+            //
+            // Only a defaultToFirstItem child stages `undefined` while it
+            // waits, because its own init effect reads that as "not
+            // initialized yet" and is what seeds the first option of the new
+            // scope. Everything else stages the cleared value, so whatever the
+            // latch does not reach -- an unopened tab, a reload, a refetch
+            // that fails -- is left saying "empty" rather than "uninitialized,
+            // apply your default against whichever options are on hand".
             const { filterState } = childMask;
             if (filterState) {
               const childIsRequired =
                 !!childFilter?.controlValues?.enableEmptyFilter;
-              // A defaultToFirstItem child stages undefined (not null) so the
-              // Select plugin's init effect re-seeds the first option of the
-              // newly-scoped set: clearing it to null would leave it empty even
-              // though its whole purpose is to resolve to the first value.
-              filterState.value = getClearedValue(
-                childFilter?.filterType,
-                childFilter?.controlValues?.defaultToFirstItem,
-              );
+              filterState.value = getCascadeStagedValue(childFilter);
               // Out-of-scope descendants are staged Apply-safe: an error
               // status would disable Apply one tab away. Apply still commits
               // their cleared mask (see cascadeClearedIdsRef), so the other
@@ -473,16 +507,19 @@ const FilterBar: FC<FiltersBarProps> = ({
               filterState.validateStatus =
                 childInScope && childIsRequired ? 'error' : undefined;
             }
-            // Only in-scope Select children consume a visual clear trigger.
-            // Range/Time descendants sync their cleared state from the staged
-            // value, and an unconsumed trigger would fire later if the filter
-            // were edited into a Select.
-            if (childInScope && childFilter?.filterType === 'filter_select') {
-              setCascadeClearTriggers(prev => ({
-                ...prev,
-                [childId]: true,
-              }));
-            }
+            // Every non-exempt child gets the latch, default or not. Besides
+            // resolving a default it is also what tells the plugin to drop the
+            // view state the parent's old value scoped: a pending search
+            // debounce, a server-side search term, the text still in the box.
+            // A child with no default consumes it by settling empty.
+            //
+            // Set whether or not the child is on screen: an out-of-scope one
+            // consumes it when its tab brings it back, and until then nothing
+            // is mounted to.
+            setCascadeReinitTriggers(prev => ({
+              ...prev,
+              [childId]: (prev[childId] ?? 0) + 1,
+            }));
           });
         }
 
@@ -537,7 +574,7 @@ const FilterBar: FC<FiltersBarProps> = ({
     }
   }, [dashboardId, filters, previousDashboardId, setDataMaskSelected]);
 
-  const dataMaskAppliedText = JSON.stringify(dataMaskApplied);
+  const dataMaskAppliedText = stringifyWithBigInt(dataMaskApplied);
   const prevDataMaskAppliedRef = useRef(dataMaskApplied);
 
   useEffect(() => {
@@ -581,6 +618,43 @@ const FilterBar: FC<FiltersBarProps> = ({
 
     prevDataMaskAppliedRef.current = dataMaskApplied;
   }, [dataMaskApplied, setDataMaskSelected, dashboardId, previousDashboardId]);
+
+  // Dependents a Markdown link cleared in the applied state, mapped to whether
+  // they have a default to resolve.
+  const pendingLinkReinitRef = useRef<Map<string, boolean>>(new Map());
+  useEffect(
+    () =>
+      subscribeCascadeReinit(filterIds => {
+        filterIds.forEach(filterId => {
+          pendingLinkReinitRef.current.set(
+            filterId,
+            hasDefaultToResolve(filters[filterId]),
+          );
+        });
+      }),
+    [filters],
+  );
+
+  // Runs after the sync above has copied the link's applied state into the
+  // selection, so the latch is only set once the plugins see the parent's new
+  // value and the staged dependents, not the selection being replaced. The
+  // dependents are already applied, so those with a default commit what they
+  // resolve to as soon as it arrives, as after an Apply.
+  useEffect(() => {
+    const linkReinit = pendingLinkReinitRef.current;
+    if (!linkReinit.size) return;
+    pendingLinkReinitRef.current = new Map();
+    linkReinit.forEach((hasDefault, filterId) => {
+      if (hasDefault) awaitingReseedIdsRef.current.add(filterId);
+    });
+    setCascadeReinitTriggers(prev => {
+      const next = { ...prev };
+      linkReinit.forEach((_, filterId) => {
+        next[filterId] = (next[filterId] ?? 0) + 1;
+      });
+      return next;
+    });
+  }, [dataMaskApplied]);
 
   useEffect(() => {
     // embedded users can't persist filter combinations
@@ -630,8 +704,8 @@ const FilterBar: FC<FiltersBarProps> = ({
       if (dataMask) {
         if (
           cascadeClearedIdsRef.current.has(filterId) &&
-          dataMask.filterState?.value === undefined &&
-          filters[filterId]?.controlValues?.defaultToFirstItem
+          isEmptyFilterValue(dataMask.filterState?.value) &&
+          hasDefaultToResolve(filters[filterId])
         ) {
           awaitingReseedIdsRef.current.add(filterId);
         }
@@ -805,8 +879,8 @@ const FilterBar: FC<FiltersBarProps> = ({
     });
   }, []);
 
-  const handleCascadeClearComplete = useCallback((filterId: string) => {
-    setCascadeClearTriggers(prev => {
+  const handleCascadeReinitComplete = useCallback((filterId: string) => {
+    setCascadeReinitTriggers(prev => {
       const newTriggers = { ...prev };
       delete newTriggers[filterId];
       return newTriggers;
@@ -833,12 +907,31 @@ const FilterBar: FC<FiltersBarProps> = ({
       return !hasValue;
     }) || false;
 
-  const checkResult = checkIsApplyDisabled(
-    visibleDataMaskSelected,
-    visibleDataMaskApplied,
-    filtersInScope.filter(isNativeFilter),
-    nativeFilterValues,
-  );
+  // Memoized because the names reach ActionButtons through a memo of its own:
+  // a fresh array identity every render would rebuild the action buttons on
+  // every render of the bar.
+  const { isDisabled: checkResult, missingRequiredFilterNames } =
+    useMemo(() => {
+      const applyState = getApplyState(
+        visibleDataMaskSelected,
+        visibleDataMaskApplied,
+        filtersInScope.filter(isNativeFilter),
+        nativeFilterValues,
+      );
+      return {
+        isDisabled: applyState.isDisabled,
+        // Named so the Apply button can say which filters are holding it back; a
+        // dependent filter emptied under "More filters" is otherwise invisible.
+        missingRequiredFilterNames: applyState.missingRequiredFilters.map(
+          filter => filter.name,
+        ),
+      };
+    }, [
+      filtersInScope,
+      nativeFilterValues,
+      visibleDataMaskApplied,
+      visibleDataMaskSelected,
+    ]);
 
   const isApplyDisabled =
     (checkResult &&
@@ -859,6 +952,7 @@ const FilterBar: FC<FiltersBarProps> = ({
         isApplyDisabled={isApplyDisabled}
         chartCustomizationItems={visibleChartCustomizationValues}
         hasOutOfScopeRequiredFilters={hasOutOfScopeRequiredFilters}
+        missingRequiredFilterNames={missingRequiredFilterNames}
       />
     ),
     [
@@ -870,6 +964,7 @@ const FilterBar: FC<FiltersBarProps> = ({
       isApplyDisabled,
       visibleChartCustomizationValues,
       hasOutOfScopeRequiredFilters,
+      missingRequiredFilterNames,
     ],
   );
 
@@ -889,8 +984,8 @@ const FilterBar: FC<FiltersBarProps> = ({
         }
         clearAllTriggers={clearAllTriggers}
         onClearAllComplete={handleClearAllComplete}
-        cascadeClearTriggers={cascadeClearTriggers}
-        onCascadeClearComplete={handleCascadeClearComplete}
+        cascadeReinitTriggers={cascadeReinitTriggers}
+        onCascadeReinitComplete={handleCascadeReinitComplete}
       />
     ) : verticalConfig ? (
       <Vertical
@@ -912,8 +1007,8 @@ const FilterBar: FC<FiltersBarProps> = ({
         mobileMode={verticalConfig.mobileMode}
         clearAllTriggers={clearAllTriggers}
         onClearAllComplete={handleClearAllComplete}
-        cascadeClearTriggers={cascadeClearTriggers}
-        onCascadeClearComplete={handleCascadeClearComplete}
+        cascadeReinitTriggers={cascadeReinitTriggers}
+        onCascadeReinitComplete={handleCascadeReinitComplete}
       />
     ) : null;
 

@@ -32,6 +32,7 @@ import {
   EXTRA_FORM_DATA_OVERRIDE_KEYS,
   ExtraFormData,
   Filter,
+  Filters,
   getChartMetadataRegistry,
   QueryFormData,
   ExtraFormDataOverride,
@@ -48,20 +49,63 @@ import getBootstrapData from '../../../utils/getBootstrapData';
 
 // Canonical cleared value for a filter of a given type. Range filters stage
 // [null, null] (bare null is ignored by RangeFilterPlugin's sync effect),
-// everything else stages null so the select plugin treats it as a cleared
-// value rather than an uninitialized one that re-applies defaults. A
-// defaultToFirstItem stage is one exception: it resolves to the first option
-// of its new scope and must stage undefined for the select's init effect to
-// re-seed it.
-export const getClearedValue = (
-  filterType?: string,
-  defaultToFirstItem?: boolean,
-) =>
-  defaultToFirstItem
+// everything else stages null, which every plugin reads as "cleared" rather
+// than as the uninitialized state that re-applies defaults.
+export const getClearedValue = (filterType?: string) =>
+  filterType === 'filter_range' ? [null, null] : null;
+
+// A time range is not scoped by anything a parent filter selects, so a parent
+// change has no opinion about it and leaves a dependent time filter alone
+// instead of discarding a choice the user made deliberately.
+const CASCADE_EXEMPT_FILTER_TYPES = new Set(['filter_time']);
+
+export const isCascadeExempt = (filter: Filters[string] | undefined) =>
+  !!filter &&
+  'filterType' in filter &&
+  CASCADE_EXEMPT_FILTER_TYPES.has(filter.filterType ?? '');
+
+// Whether a filter has a default to resolve, and so is re-initialized by a
+// parent change rather than emptied: either the first option of its newly
+// scoped set, or a configured default. An all-null value is how a range filter
+// spells "no default", so it does not count as one.
+export const hasDefaultToResolve = (filter: Filters[string] | undefined) => {
+  if (!filter || !('filterType' in filter)) return false;
+  if (filter.controlValues?.defaultToFirstItem) return true;
+  const configuredDefault = filter.defaultDataMask?.filterState?.value;
+  if (configuredDefault == null) return false;
+  return (
+    !Array.isArray(configuredDefault) ||
+    (configuredDefault.length > 0 &&
+      !configuredDefault.every(entry => entry === null))
+  );
+};
+
+// The value a parent change stages on a dependent while it re-initializes.
+// Only a defaultToFirstItem filter stages `undefined`, which its own init
+// effect reads as "not initialized yet" and seeds from the first option of
+// the new scope; everything else stages the cleared value.
+export const getCascadeStagedValue = (filter: Filters[string] | undefined) =>
+  filter?.controlValues?.defaultToFirstItem
     ? undefined
-    : filterType === 'filter_range'
-      ? [null, null]
-      : null;
+    : getClearedValue(filter?.filterType);
+
+// A Markdown link applies native filters straight to the applied state, with
+// no Apply step. It announces the dependents it cleared here, so FilterBar,
+// which owns the plugins' re-initialization latch, re-initializes them the way
+// it does after a cascade of its own.
+const cascadeReinitListeners = new Set<(filterIds: string[]) => void>();
+
+export const requestCascadeReinit = (filterIds: string[]) =>
+  cascadeReinitListeners.forEach(listener => listener(filterIds));
+
+export const subscribeCascadeReinit = (
+  listener: (filterIds: string[]) => void,
+) => {
+  cascadeReinitListeners.add(listener);
+  return () => {
+    cascadeReinitListeners.delete(listener);
+  };
+};
 
 export const isHiddenSemanticCustomization = (
   item: ChartCustomization | ChartCustomizationDivider,

@@ -20,6 +20,7 @@ import { act, render, screen, fireEvent } from 'spec/helpers/testing-library';
 import rison from 'rison';
 import { getMockStore } from 'spec/fixtures/mockStore';
 import { dashboardLayout as mockLayout } from 'spec/fixtures/mockDashboardLayout';
+import { subscribeCascadeReinit } from 'src/dashboard/components/nativeFilters/utils';
 import MarkdownConnected from './Markdown';
 
 // spec/helpers/shim.tsx stubs the markdown pipeline with a raw-text echo;
@@ -47,12 +48,17 @@ const defaultProps = {
   addDangerToast: jest.fn(),
 };
 
-const configuredFilter = (id: string, cascadeParentIds: string[] = []) => ({
+const configuredFilter = (
+  id: string,
+  cascadeParentIds: string[] = [],
+  overrides: object = {},
+) => ({
   id,
   filterType: 'filter_select',
   cascadeParentIds,
   targets: [{}],
   controlValues: {},
+  ...overrides,
 });
 
 const linkTo = (masks: Record<string, { id: string; filterState: object }>) =>
@@ -80,6 +86,16 @@ const setupLink = async (
         'NATIVE_FILTER-C': configuredFilter('NATIVE_FILTER-C', [
           'NATIVE_FILTER-A',
         ]),
+        'NATIVE_FILTER-T': configuredFilter(
+          'NATIVE_FILTER-T',
+          ['NATIVE_FILTER-A'],
+          { filterType: 'filter_time' },
+        ),
+        'NATIVE_FILTER-F': configuredFilter(
+          'NATIVE_FILTER-F',
+          ['NATIVE_FILTER-A'],
+          { controlValues: { defaultToFirstItem: true } },
+        ),
       },
     },
     dataMask: {
@@ -92,6 +108,16 @@ const setupLink = async (
         id: 'NATIVE_FILTER-C',
         filterState: { value: ['stale'], label: 'stale' },
         extraFormData: { filters: [{ col: 'c', op: 'IN', val: ['stale'] }] },
+      },
+      'NATIVE_FILTER-T': {
+        id: 'NATIVE_FILTER-T',
+        filterState: { value: 'Last week' },
+        extraFormData: { time_range: 'Last week' },
+      },
+      'NATIVE_FILTER-F': {
+        id: 'NATIVE_FILTER-F',
+        filterState: { value: ['first'] },
+        extraFormData: { filters: [{ col: 'f', op: 'IN', val: ['first'] }] },
       },
     },
   });
@@ -141,6 +167,42 @@ test('clears the dependents of a changed parent filter', async () => {
   expect(child.filterState.value).toBeNull();
   expect(child.filterState.label).toBeUndefined();
   expect(child.extraFormData).toEqual({});
+});
+
+test('leaves a dependent time filter alone', async () => {
+  const { store, link } = await setupLink(sameDashboardHref);
+  fireEvent.click(link);
+  expect(store.getState().dataMask['NATIVE_FILTER-T']).toEqual({
+    id: 'NATIVE_FILTER-T',
+    filterState: { value: 'Last week' },
+    extraFormData: { time_range: 'Last week' },
+  });
+});
+
+test('stages a defaultToFirstItem dependent as uninitialized', async () => {
+  const { store, link } = await setupLink(sameDashboardHref);
+  fireEvent.click(link);
+  const child = store.getState().dataMask['NATIVE_FILTER-F'];
+  expect(child.filterState.value).toBeUndefined();
+  expect(child.extraFormData).toEqual({});
+});
+
+test('asks the filter bar to re-initialize the cleared dependents the link does not set', async () => {
+  const listener = jest.fn();
+  const unsubscribe = subscribeCascadeReinit(listener);
+  const { link } = await setupLink(
+    linkTo({
+      'NATIVE_FILTER-A': maskA,
+      'NATIVE_FILTER-C': {
+        id: 'NATIVE_FILTER-C',
+        filterState: { value: ['linked'] },
+      },
+    }),
+  );
+  fireEvent.click(link);
+  unsubscribe();
+  expect(listener).toHaveBeenCalledTimes(1);
+  expect(listener).toHaveBeenCalledWith(['NATIVE_FILTER-F']);
 });
 
 test('applies a dependent filter value that the link sets', async () => {
