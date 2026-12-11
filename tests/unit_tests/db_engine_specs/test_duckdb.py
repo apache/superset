@@ -16,7 +16,8 @@
 # under the License.
 
 from datetime import datetime
-from typing import Optional
+from pathlib import Path
+from typing import Optional, TYPE_CHECKING
 
 import pytest
 from pytest_mock import MockerFixture
@@ -26,6 +27,9 @@ from superset.utils.core import GenericDataType
 from tests.conftest import with_config
 from tests.unit_tests.db_engine_specs.utils import assert_convert_dttm
 from tests.unit_tests.fixtures.common import dttm  # noqa: F401
+
+if TYPE_CHECKING:
+    from superset.models.core import Database
 
 
 @pytest.mark.parametrize(
@@ -556,3 +560,44 @@ def test_motherduck_metadata() -> None:
     assert metadata["logo"] == "motherduck.png"
     assert "duckdb-engine" in metadata["pypi_packages"]
     assert metadata["homepage_url"] == "https://motherduck.com/"
+
+
+def _keyed_duckdb_database(path: Path) -> "Database":
+    """
+    A DuckDB ``Database`` backed by a file with a ``customers`` table and an
+    ``orders`` table that has a primary key, a foreign key to ``customers``
+    and a secondary index on ``status``.
+    """
+    from sqlalchemy import create_engine, text
+
+    from superset.models.core import Database
+
+    engine = create_engine(f"duckdb:///{path}")
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE customers (id INTEGER PRIMARY KEY)"))
+        conn.execute(
+            text(
+                "CREATE TABLE orders ("
+                "id INTEGER PRIMARY KEY, "
+                "customer_id INTEGER REFERENCES customers(id), "
+                "status VARCHAR)"
+            )
+        )
+        conn.execute(text("CREATE INDEX ix_orders_status ON orders (status)"))
+    engine.dispose()
+
+    return Database(database_name="duck", sqlalchemy_uri=f"duckdb:///{path}")
+
+
+def test_get_pk_constraint(tmp_path: Path) -> None:
+    """
+    ``Database.get_pk_constraint`` reflects the primary key of a DuckDB table.
+    ``get_table_metadata`` uses it to tag primary key columns.
+    """
+    from superset.sql.parse import Table
+
+    database = _keyed_duckdb_database(tmp_path / "keys.duckdb")
+
+    pk = database.get_pk_constraint(Table("orders"))
+
+    assert pk["constrained_columns"] == ["id"]

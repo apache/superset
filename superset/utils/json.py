@@ -16,7 +16,6 @@
 # under the License.
 import copy
 import decimal
-import json
 import logging
 import math
 import re
@@ -111,13 +110,8 @@ def base_json_conv(obj: Any) -> Any:  # noqa: C901
                 return obj.decode("utf-16")
             except Exception:  # pylint: disable=broad-except
                 return "[bytes]"
-    # Check if the object is naturally serializable by json standard
-    # library, if yes, return the object itself as the json compatible version
-    try:
-        json.dumps(obj)
-    except TypeError as e:
-        raise TypeError(f"Unserializable object {obj} of type {type(obj)}") from e
-    return obj
+
+    raise TypeError(f"Unserializable object {obj} of type {type(obj)}")
 
 
 def json_iso_dttm_ser(obj: Any, pessimistic: bool = False) -> Any:
