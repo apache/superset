@@ -35,6 +35,7 @@ from superset_core.semantic_layers.types import (
     Dimension,
     Filter,
     Metric,
+    Operator,
     SemanticQuery,
     SemanticResult,
 )
@@ -454,3 +455,64 @@ def test_time_offset_queries_skip_the_unreachable_dashboard_filter(
         {"region"},
         {"region"},
     ]
+
+
+def test_time_range_stays_when_another_dashboard_clause_on_its_column_is_skipped(
+    client: FlaskClient,
+    full_api_access: None,
+    provider: MagicMock,
+) -> None:
+    """Skipping is per clause: the column's time range still constrains."""
+    response: TestResponse = client.post(
+        "/api/v1/chart/data",
+        json=_request(
+            [
+                {"col": "ordered_at", "op": "IS NOT NULL", "isExtra": True},
+                {
+                    "col": "ordered_at",
+                    "op": "TEMPORAL_RANGE",
+                    "val": "2025-10-01 : 2025-11-01",
+                    "isExtra": True,
+                },
+            ]
+        ),
+    )
+
+    assert response.status_code == 200, response.json
+    sent: list[Filter] = [
+        flt
+        for flt in _sent_query(provider).filters or ()
+        if isinstance(flt, Filter) and flt.column == ORDERED_AT
+    ]
+    assert sent
+    assert Operator.IS_NOT_NULL not in {flt.operator for flt in sent}
+    assert response.json is not None
+    result: dict[str, Any] = response.json["result"][0]
+    assert result["rejected_filter_columns"] == ["ordered_at"]
+    assert {"column": "ordered_at"} in result["applied_filters"]
+
+
+@pytest.mark.parametrize(
+    "limit",
+    [{"series_limit": 0}, {"series_limit": 1}],
+    ids=["no limit", "no series columns"],
+)
+def test_inactive_ranking_metric_does_not_narrow_reachability(
+    client: FlaskClient,
+    full_api_access: None,
+    provider: MagicMock,
+    limit: dict[str, Any],
+) -> None:
+    """A saved ranking metric only counts when a series-limit query runs."""
+    provider.features = REACHABILITY | {SemanticViewFeature.GROUP_LIMIT}
+    response: TestResponse = client.post(
+        "/api/v1/chart/data",
+        json=_request(
+            [{"col": "region", "op": "IN", "val": ["East"], "isExtra": True}],
+            series_limit_metric="margin",
+            **limit,
+        ),
+    )
+
+    assert response.status_code == 200, response.json
+    provider.get_compatible_dimensions.assert_called_once_with({TOTAL}, set())
