@@ -235,6 +235,10 @@ class DatasourceDAO(BaseDAO[Datasource]):
             literal(None).label("schema"),
         ).select_from(sv_table)
 
+        # A Core select escapes the soft-delete listener, so hide archived
+        # views explicitly, as the dataset half does above.
+        sv_q = sv_q.where(sv_table.c.deleted_at.is_(None))
+
         if not security_manager.can_access_all_datasources():
             perms = security_manager.user_view_menu_names("datasource_access")
             sv_q = sv_q.join(

@@ -220,6 +220,24 @@ def test_quote_formulas_leaves_other_braced_text_alone(value: str) -> None:
     assert cell.data_type == "s"
 
 
+def test_df_to_excel_keeps_url_like_strings_verbatim() -> None:
+    """
+    URL-like values are text, not links: as links, a URL over Excel's length
+    limit is dropped and mailto:/internal: values lose their prefix.
+    """
+    values = [
+        "https://example.com/" + "a" * 2100,
+        "mailto:someone@example.com",
+        "internal:Sheet2!A1",
+    ]
+    df = pd.DataFrame({"cell": values})
+
+    sheet = load_workbook(io.BytesIO(df_to_excel(df, index=False))).active
+
+    assert [row[0].value for row in sheet.iter_rows(min_row=2)] == values
+    assert all(row[0].hyperlink is None for row in sheet.iter_rows(min_row=2))
+
+
 def test_document_properties_are_neutral() -> None:
     """
     Test that exported workbooks do not carry identifying document properties.
@@ -345,9 +363,7 @@ def test_apply_column_types_with_duplicate_column_labels() -> None:
 
 
 def test_quote_formulas_with_duplicate_column_labels() -> None:
-    """
-    Test that formulas are quoted even when column labels are duplicated.
-    """
+    """A label lookup can select both columns as a DataFrame."""
     df = pd.DataFrame(
         [["=SUM(A1:A2)", "@SUM(A1:A2)", "normal"]],
         columns=["dupe", "dupe", "other"],
@@ -356,6 +372,37 @@ def test_quote_formulas_with_duplicate_column_labels() -> None:
     result = quote_formulas(df)
 
     assert result.iloc[0].tolist() == ["'=SUM(A1:A2)", "'@SUM(A1:A2)", "normal"]
+
+
+def test_quote_formulas_with_categorical_dtype() -> None:
+    """Categorical string columns must not reach the workbook as formulas.
+
+    A ``CategoricalDtype`` column is neither an object nor a string dtype,
+    so dtype-based quoting skipped it and XlsxWriter stored a leading-``=``
+    category as a live formula cell. The CSV writer already escapes
+    categorical columns for exactly this reason.
+    """
+    df = pd.DataFrame(
+        {
+            "label": pd.Categorical(["=2+2", "plain", "+1+1"]),
+            "value": [1, 2, 3],
+        }
+    )
+    sheet = load_workbook(io.BytesIO(df_to_excel(df, index=False))).active
+    assert sheet["A2"].value == "'=2+2"
+    assert sheet["A2"].data_type == "s"
+    assert sheet["A3"].value == "plain"
+    assert sheet["A4"].value == "'+1+1"
+    assert sheet["A4"].data_type == "s"
+
+
+def test_quote_formulas_preserves_unmodified_category_dtype() -> None:
+    """Preserve category values and dtype when nothing needs quoting."""
+    # Mapping would infer an integer dtype even though the values stay the same.
+    categories = pd.Index([1, 2], dtype=object)
+    df = pd.DataFrame({"label": pd.Categorical.from_codes([0, 1], categories)})
+
+    pd.testing.assert_frame_equal(quote_formulas(df.copy()), df)
 
 
 def test_quote_formulas_with_dedicated_string_dtype() -> None:

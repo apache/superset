@@ -39,6 +39,7 @@ export default function buildQuery(formData: QueryFormData) {
       timeseriesLimitMetric: timeseries_limit_metric,
       order_desc,
       fallbackToFirstMetric: true,
+      datasource: formData.datasource,
     });
     return [
       {
