@@ -344,7 +344,7 @@ test('action buttons respect user permissions', async () => {
   // Setup API with full admin permissions
   setupApiPermissions(['can_read', 'can_write', 'can_export', 'can_duplicate']);
 
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
 
   mockDatasetListEndpoints({ result: [dataset], count: 1 });
 
@@ -360,7 +360,7 @@ test('action buttons respect user permissions', async () => {
 
   // Verify specific action buttons are present
   const deleteButton = within(row!).queryByTestId('delete');
-  const exportButton = within(row!).queryByTestId('upload');
+  const exportButton = within(row!).queryByTestId('download');
 
   expect(deleteButton).toBeInTheDocument();
   expect(exportButton).toBeInTheDocument();
@@ -370,7 +370,7 @@ test('read-only user sees no delete or duplicate buttons in row', async () => {
   // Setup API with read-only permissions
   setupApiPermissions(['can_read']);
 
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
 
   mockDatasetListEndpoints({ result: [dataset], count: 1 });
 
@@ -422,7 +422,7 @@ test('write user sees edit, delete, and export actions', async () => {
   expect(deleteButton).toBeInTheDocument();
 
   // Should have export button
-  const exportButton = within(row!).getByTestId('upload');
+  const exportButton = within(row!).getByTestId('download');
   expect(exportButton).toBeInTheDocument();
 
   // Should have edit button (user is editor)
@@ -439,7 +439,7 @@ test('export-only user has no Actions column (no write/duplicate permissions)', 
   // Note: Export action alone doesn't render Actions column - it's in toolbar/bulk select
   setupApiPermissions(['can_read', 'can_export']);
 
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
 
   mockDatasetListEndpoints({ result: [dataset], count: 1 });
 
@@ -463,7 +463,7 @@ test('export-only user has no Actions column (no write/duplicate permissions)', 
   const duplicateButton = within(row!).queryByTestId('copy');
   expect(duplicateButton).not.toBeInTheDocument();
 
-  const exportButton = within(row!).queryByTestId('upload');
+  const exportButton = within(row!).queryByTestId('download');
   expect(exportButton).not.toBeInTheDocument();
 });
 
@@ -471,8 +471,8 @@ test('user with can_duplicate sees duplicate button only for virtual datasets', 
   // Setup API with duplicate permission
   setupApiPermissions(['can_read', 'can_duplicate']);
 
-  const physicalDataset = mockDatasets[0]; // kind: 'physical'
-  const virtualDataset = mockDatasets[1]; // kind: 'virtual'
+  const [physicalDataset] = mockDatasets; // kind: 'physical'
+  const [, virtualDataset] = mockDatasets; // kind: 'virtual'
 
   mockDatasetListEndpoints({
     result: [physicalDataset, virtualDataset],

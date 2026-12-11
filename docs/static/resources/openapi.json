@@ -4686,7 +4686,7 @@
             "type": "boolean"
           },
           "offset": {
-            "type": "integer"
+            "type": "number"
           },
           "order_by_choices": {
             "items": {
@@ -6684,7 +6684,7 @@
           },
           "offset": {
             "description": "Dataset offset.",
-            "type": "integer"
+            "type": "number"
           },
           "order_by_choices": {
             "description": "List of order by columns.",
@@ -7370,7 +7370,7 @@
           },
           "offset": {
             "nullable": true,
-            "type": "integer"
+            "type": "number"
           },
           "order_by_choices": {
             "readOnly": true
@@ -8062,7 +8062,7 @@
           },
           "offset": {
             "nullable": true,
-            "type": "integer"
+            "type": "number"
           },
           "partition_column": {
             "maxLength": 250,
@@ -13138,6 +13138,23 @@
         },
         "type": "object"
       },
+      "SubjectResponse1": {
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "img": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "SubjectRestApi.get": {
         "properties": {
           "active": {
@@ -14802,6 +14819,12 @@
           },
           "url": {
             "type": "string"
+          },
+          "viewers": {
+            "items": {
+              "$ref": "#/components/schemas/SubjectResponse1"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -17751,6 +17774,10 @@
                     "description": "JSON map of secret values for masked encrypted_extra fields. Each key is a database file path and the value is a map of JSONPath expressions to secret values. For example: `{\"databases/db.yaml\": {\"$.credentials_info.secret\": \"foo\"}}`.",
                     "type": "string"
                   },
+                  "ignore_unknown_fields": {
+                    "description": "skip fields this Superset version doesn't recognise; skipped fields are returned in `warnings`",
+                    "type": "boolean"
+                  },
                   "overwrite": {
                     "description": "overwrite existing assets? Defaults to ``true`` for backwards compatibility. When ``false``, the import fails if any of the assets already exist.",
                     "type": "boolean"
@@ -17790,6 +17817,13 @@
                   "properties": {
                     "message": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "description": "fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"
@@ -19831,6 +19865,10 @@
                     "format": "binary",
                     "type": "string"
                   },
+                  "ignore_unknown_fields": {
+                    "description": "skip fields this Superset version doesn't recognise; skipped fields are returned in `warnings`",
+                    "type": "boolean"
+                  },
                   "overwrite": {
                     "description": "overwrite existing charts?",
                     "type": "boolean"
@@ -19866,6 +19904,13 @@
                   "properties": {
                     "message": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "description": "fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"
@@ -22359,6 +22404,10 @@
                     "format": "binary",
                     "type": "string"
                   },
+                  "ignore_unknown_fields": {
+                    "description": "skip fields this Superset version doesn't recognise; skipped fields are returned in `warnings`",
+                    "type": "boolean"
+                  },
                   "overwrite": {
                     "description": "overwrite existing dashboards?",
                     "type": "boolean"
@@ -22398,6 +22447,13 @@
                   "properties": {
                     "message": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "description": "fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"
@@ -25426,6 +25482,10 @@
                     "format": "binary",
                     "type": "string"
                   },
+                  "ignore_unknown_fields": {
+                    "description": "skip fields this Superset version doesn't recognise; skipped fields are returned in `warnings`",
+                    "type": "boolean"
+                  },
                   "overwrite": {
                     "description": "overwrite existing databases?",
                     "type": "boolean"
@@ -25461,6 +25521,13 @@
                   "properties": {
                     "message": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "description": "fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"
@@ -27842,6 +27909,10 @@
                     "format": "binary",
                     "type": "string"
                   },
+                  "ignore_unknown_fields": {
+                    "description": "skip fields this Superset version doesn't recognise; skipped fields are returned in `warnings`",
+                    "type": "boolean"
+                  },
                   "overwrite": {
                     "description": "overwrite existing datasets?",
                     "type": "boolean"
@@ -27885,6 +27956,13 @@
                   "properties": {
                     "message": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "description": "fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"
@@ -33761,6 +33839,10 @@
                     "format": "binary",
                     "type": "string"
                   },
+                  "ignore_unknown_fields": {
+                    "description": "skip fields this Superset version doesn't recognise; skipped fields are returned in `warnings`",
+                    "type": "boolean"
+                  },
                   "overwrite": {
                     "description": "overwrite existing saved queries?",
                     "type": "boolean"
@@ -33796,6 +33878,13 @@
                   "properties": {
                     "message": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "description": "fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"
@@ -41281,6 +41370,10 @@
                     "format": "binary",
                     "type": "string"
                   },
+                  "ignore_unknown_fields": {
+                    "description": "skip fields this Superset version doesn't recognise; skipped fields are returned in `warnings`",
+                    "type": "boolean"
+                  },
                   "overwrite": {
                     "type": "string"
                   }
@@ -41299,6 +41392,13 @@
                   "properties": {
                     "message": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "description": "fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"

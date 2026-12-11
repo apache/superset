@@ -93,6 +93,7 @@ Everything you need to contribute to the Apache Superset project. This section i
 
 - **[User Documentation](https://superset.apache.org/docs/intro)** - Using Superset
 - **[API Documentation](/developer-docs/api)** - REST API reference
+- **[Updating chart query contexts](./chart-query-context.md)** - Saving chart queries when changing datasources
 - **[Configuration Guide](https://superset.apache.org/admin-docs/configuration/configuring-superset)** - Setup and configuration
 
 ### Important Files
