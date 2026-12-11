@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -25,9 +27,13 @@ from superset.commands.database.exceptions import (
     DatabaseTestConnectionFailedError,
     InvalidParametersError,
 )
+from superset.commands.database.ssh_tunnel.exceptions import (
+    SSHTunnelHostKeyVerificationError,
+)
 from superset.commands.database.validate import ValidateDatabaseParametersCommand
 from superset.constants import PASSWORD_MASK
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+from superset.exceptions import OAuth2RedirectError
 from superset.utils import json
 from tests.unit_tests.conftest import with_feature_flags
 
@@ -1469,3 +1475,110 @@ def test_validate_mssql_edit_with_additional_parameter(
     ValidateDatabaseParametersCommand(properties).run()
 
     database.set_sqlalchemy_uri.assert_called_once_with(expected_uri)
+
+
+def test_command_engine_creation_failure(mocker: MockerFixture) -> None:
+    """
+    An error raised while building/connecting the SQLAlchemy engine itself
+    (not just while pinging it) is surfaced as a connection-test failure
+    instead of propagating as an unhandled exception.
+    """
+    user = mocker.MagicMock()
+    user.email = "alice@example.org"
+    mocker.patch("superset.db_engine_specs.gsheets.g", user=user)
+    mocker.patch("superset.db_engine_specs.gsheets.create_engine")
+
+    database = mocker.MagicMock()
+    database.is_oauth2_enabled.return_value = False
+    database.db_engine_spec.needs_oauth2.return_value = False
+    database.db_engine_spec.extract_errors.return_value = [
+        SupersetError(
+            error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+            message="Could not connect to the endpoint URL.",
+            level=ErrorLevel.ERROR,
+            extra={"engine_name": "athena"},
+        )
+    ]
+    database.get_sqla_engine.return_value.__enter__.side_effect = Exception(
+        "Could not connect to the endpoint URL."
+    )
+
+    DatabaseDAO = mocker.patch("superset.commands.database.validate.DatabaseDAO")  # noqa: N806
+    DatabaseDAO.build_db_for_connection_test.return_value = database
+
+    properties = {
+        "engine": "gsheets",
+        "driver": "gsheets",
+        "catalog": {"test": "https://example.org/"},
+    }
+    command = ValidateDatabaseParametersCommand(properties)
+    with pytest.raises(DatabaseTestConnectionFailedError) as excinfo:
+        command.run()
+    assert excinfo.value.errors == [
+        SupersetError(
+            error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+            message="Could not connect to the endpoint URL.",
+            level=ErrorLevel.ERROR,
+            extra={"engine_name": "athena"},
+        )
+    ]
+
+
+def test_command_with_oauth2_real_check_for_oauth2(mocker: MockerFixture) -> None:
+    """
+    A ping failure on an OAuth2-enabled database returns (so the database can be
+    saved) even when ``get_sqla_engine`` wraps the engine in ``check_for_oauth2``,
+    which would otherwise replace the driver error with an OAuth2RedirectError.
+    """
+    mocker.patch("superset.db_engine_specs.gsheets.create_engine")
+    database = mocker.MagicMock()
+    database.is_oauth2_enabled.return_value = True
+    database.db_engine_spec.needs_oauth2.side_effect = lambda ex: (
+        str(ex) == "OAuth2 needed"
+    )
+
+    @contextmanager
+    def get_sqla_engine() -> Iterator[Any]:
+        engine = mocker.MagicMock()
+        engine.dialect.do_ping.side_effect = Exception("OAuth2 needed")
+        try:
+            yield engine
+        except Exception as ex:
+            raise OAuth2RedirectError("https://example.org/auth", "tab", "uri") from ex
+
+    database.get_sqla_engine.side_effect = get_sqla_engine
+
+    DatabaseDAO = mocker.patch("superset.commands.database.validate.DatabaseDAO")  # noqa: N806
+    DatabaseDAO.build_db_for_connection_test.return_value = database
+
+    properties = {
+        "engine": "gsheets",
+        "driver": "gsheets",
+        "catalog": {"test": "https://example.org/"},
+    }
+    ValidateDatabaseParametersCommand(properties).run()
+
+
+def test_command_engine_creation_superset_exception_passthrough(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Typed Superset errors raised while setting up the engine keep their type.
+    """
+    mocker.patch("superset.db_engine_specs.gsheets.create_engine")
+    database = mocker.MagicMock()
+    database.is_oauth2_enabled.return_value = False
+    database.get_sqla_engine.return_value.__enter__.side_effect = (
+        SSHTunnelHostKeyVerificationError()
+    )
+
+    DatabaseDAO = mocker.patch("superset.commands.database.validate.DatabaseDAO")  # noqa: N806
+    DatabaseDAO.build_db_for_connection_test.return_value = database
+
+    properties = {
+        "engine": "gsheets",
+        "driver": "gsheets",
+        "catalog": {"test": "https://example.org/"},
+    }
+    with pytest.raises(SSHTunnelHostKeyVerificationError):
+        ValidateDatabaseParametersCommand(properties).run()
