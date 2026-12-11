@@ -8,19 +8,29 @@ license: Apache-2.0
 
 **Input:** the pages or the change to check. For a code change, find the pages that cite each changed file with `rg -l '<changed path>' docs/developer_docs/knowledge` or `grep -rl '<changed path>' docs/developer_docs/knowledge` from the repository root. With no input, check every page under `docs/developer_docs/knowledge/`.
 
-**Output:** the structural problems, then one verdict for each claim with its sources, then other findings, such as a second page on the same concept or a comment that contradicts the code. List any check you could not run.
+**Output:** the structural problems, then the writing problems, then one verdict for each claim with its sources, then other findings, such as a second page on the same concept or a comment that contradicts the code. List any check you could not run.
 
 ## Structural checks
 
 Indexes and the glossary need only a `title` and working links. Check every other page against the format in `docs/developer_docs/knowledge/index.md`.
 
 1. The front matter has `title`, `status`, `scope`, and `evidence`, and `status` is one of the values listed in the index.
-2. A `superseded` page names an existing page other than itself in `superseded_by`.
-3. Each `evidence` entry has a `path` or a `url`. Each `path` exists, and each `symbol` is defined in its file. A `Class.method` symbol must be defined inside that class. For an entry with a `revision`, check the file at that revision with `git show <revision>:<path>`.
-4. The body has a `## Statement` section and a `## Rationale` section.
-5. The page has the ASF license header.
-6. Run `node scripts/lint-docs-links.mjs` from `docs/`. It checks relative links (`./` and `../`) in the docs tree. Check `#` anchors and links that start with `/` by hand.
-7. The page is listed in its folder's `index.md` and in `docs/sidebarTutorials.js`.
+2. A behavior note, which is a page with `status: implemented` in a domain or area folder, has a non-empty `supports` list. Each entry is the repository-relative path of an existing page under `docs/developer_docs/knowledge/principles/`. No other page has a `supports` field.
+3. Every principle, and every page with `status: accepted`, has a `discussion` field that holds the URL of the dev@ thread, GitHub Discussion, or SIP where it is discussed.
+4. A `superseded` page names an existing page other than itself in `superseded_by`.
+5. Each `evidence` entry has a `path` or a `url`. Each `path` exists, and each `symbol` is defined in its file. A `Class.method` symbol must be defined inside that class. For an entry with a `revision`, check the file at that revision with `git show <revision>:<path>`.
+6. The body has a `## Statement` section and a `## Rationale` section. A principle also has a `## Where the code upholds it` section.
+7. No domain or area folder holds more than 10 behavior notes.
+8. The page has the ASF license header.
+9. Run `node scripts/lint-docs-links.mjs` from `docs/`. It checks relative links (`./` and `../`) in the docs tree. Check `#` anchors and links that start with `/` by hand.
+10. The page is listed in its folder's `index.md` and in `docs/sidebarTutorials.js`.
+
+## Writing checks
+
+These need judgment. Report each problem with the sentence it concerns and a proposed fix.
+
+1. A principle's `## Statement` names no function. The code belongs in its `## Where the code upholds it` section.
+2. A behavior note says where the code lives and why it is that way. It does not list branches, keys, or parameters. When a code comment or docstring already gives the reason, the note links to it and does not restate it. Name the comment or docstring that a note repeats.
 
 ## Semantic checks
 
