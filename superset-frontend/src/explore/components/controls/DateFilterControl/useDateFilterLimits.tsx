@@ -28,7 +28,7 @@ import {
   type TimeRangeLimits,
 } from '@superset-ui/core';
 import type { RefSelectProps } from '@superset-ui/core/components/Select/types';
-import { Constants } from '@superset-ui/core/components';
+import { Button, Constants } from '@superset-ui/core/components';
 import { useDebouncedEffect } from 'src/explore/exploreUtils';
 import {
   LimitCheck,
@@ -633,6 +633,11 @@ export function useDateFilterLimitsView({
       onDashboard,
       rowErrorId: ids.rowError,
       limitLineId: ids.limitLine,
+      retrying: draftPending,
+      onRetry:
+        draftCheck?.status === 'unavailable'
+          ? () => recheckDraft(timeRangeValue)
+          : undefined,
     },
   };
 }
@@ -656,6 +661,8 @@ export function LimitsTimeRangeRow({
     onDashboard,
     rowErrorId,
     limitLineId,
+    retrying,
+    onRetry,
   } = row;
   return (
     <div>
@@ -669,6 +676,11 @@ export function LimitsTimeRangeRow({
             <div key={message}>{renderError(message)}</div>
           ))}
         </div>
+      )}
+      {onRetry && (
+        <Button buttonSize="small" loading={retrying} onClick={onRetry}>
+          {t('Retry')}
+        </Button>
       )}
       {limitLine?.line &&
         (onDashboard ? (

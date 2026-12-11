@@ -3263,6 +3263,61 @@ test('the picker is busy while the check of the draft is pending', async () => {
   expect(pickerContent()).not.toHaveAttribute('aria-busy');
 });
 
+test('Retry checks a range the server found starting after its end again', async () => {
+  startAfterEnd = ['Last week'];
+  renderPicker('Last week', limitsOn());
+  await openPicker();
+  await waitFor(() =>
+    expect(rowAlert()).toHaveTextContent('Time range could not be checked.'),
+  );
+  const checks = timeRangeRequests().length;
+
+  startAfterEnd = [];
+  const release = hold('Last week');
+  await userEvent.click(within(row()).getByRole('button', { name: 'Retry' }));
+
+  await waitFor(() => expect(timeRangeRequests()).toHaveLength(checks + 1));
+  expect(timeRangeRequests()[checks]).toEqual(['Last week']);
+  expect(pickerContent()).toHaveAttribute('aria-busy', 'true');
+  expect(applyButton()).toBeDisabled();
+
+  release();
+  await waitFor(() => expect(applyButton()).toBeEnabled());
+  expect(pickerContent()).not.toHaveAttribute('aria-busy');
+  expect(within(row()).queryByRole('alert')).not.toBeInTheDocument();
+  expect(
+    within(row()).queryByRole('button', { name: 'Retry' }),
+  ).not.toBeInTheDocument();
+});
+
+test('Retry after a timed-out check shows the answer once the server replies', async () => {
+  const realPost = SupersetClient.post.bind(SupersetClient);
+  let down = true;
+  const post = jest
+    .spyOn(SupersetClient, 'post')
+    .mockImplementation(request =>
+      down
+        ? Promise.reject({ error: 'Request timed out', statusText: 'timeout' })
+        : realPost(request),
+    );
+  renderPicker('Last week', limitsOn());
+  await openPicker();
+  await waitFor(() =>
+    expect(rowAlert()).toHaveTextContent('Time range could not be checked.'),
+  );
+  expect(applyButton()).toBeDisabled();
+
+  down = false;
+  await userEvent.click(within(row()).getByRole('button', { name: 'Retry' }));
+
+  await waitFor(() => expect(applyButton()).toBeEnabled());
+  expect(within(row()).queryByRole('alert')).not.toBeInTheDocument();
+  expect(
+    within(row()).queryByRole('button', { name: 'Retry' }),
+  ).not.toBeInTheDocument();
+  post.mockRestore();
+});
+
 test('limits off leave the picker without aria-busy', async () => {
   renderPicker('Last week');
   await userEvent.click(
