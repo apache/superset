@@ -68,7 +68,7 @@ class Requirement:
 
         if ideal_min <= version_number <= ideal_max:
             return "✅ Ideal"
-        elif supported_min <= version_number:
+        elif supported_min <= version_number <= supported_max:
             return "🟡 Supported"
         else:
             return "❌ Unsupported"
@@ -133,8 +133,8 @@ def main(docker: bool, frontend: bool, backend: bool) -> None:  # noqa: C901
     requirements = [
         Requirement(
             "python",
-            (Version("3.11.0"), Version("3.11.999")),
-            (Version("3.11.0"), Version("3.12.999")),
+            (Version("3.13.0"), Version("3.13.999")),
+            (Version("3.13.0"), Version("3.13.999")),
             "backend",
             "python --version",
         ),
@@ -148,7 +148,7 @@ def main(docker: bool, frontend: bool, backend: bool) -> None:  # noqa: C901
         Requirement(
             "node",
             (Version("20.0.0"), Version("20.999.999")),
-            (Version("20.0.0"), Version("20.999.999")),
+            (Version("20.0.0"), Version("999.999.999")),
             "frontend",
             "node -v",
         ),

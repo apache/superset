@@ -416,8 +416,6 @@ typing-extensions==4.16.0
     #   limits
     #   pydantic
     #   pydantic-core
-    #   pyopenssl
-    #   referencing
     #   shillelagh
     #   sqlalchemy
     #   typing-inspection

@@ -209,8 +209,8 @@ jobs:
       id-token: write
     strategy:
       matrix:
-        # "current" only. The "next" Python runs nightly in
-        # python-nightly-canary.yml rather than on every push.
+        # Superset supports a single Python minor, the "current" one that
+        # setup-backend resolves; the matrix keeps the "(current)" check name.
         python-version: ["current"]
     env:
       PYTHONPATH: ${{ github.workspace }}

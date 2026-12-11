@@ -61,7 +61,9 @@ assists people when migrating to a new version.
   users who had chosen dark mode are returned to light mode. Define
   `THEME_DARK` again to keep dark mode available.
 
-- The default Superset Docker image now uses Python 3.12.
+- Superset requires Python 3.13, and the default Docker image uses it. Python 3.11
+  and 3.12 are no longer supported; see
+  [Python 3.11 and 3.12 support removed](#python-311-and-312-support-removed).
 - The project replaces [`pre-commit`](https://pre-commit.com/) hooks with [`prek`](https://prek.j178.dev/) to run pre-commit checks
   during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory
   for reconfiguration.
@@ -969,6 +971,25 @@ assists people when migrating to a new version.
   the default for independently supplied time-range bounds. No chart migration
   or compatibility shim is applied. The provider conformance kit validates the
   optional declaration and its stability across equivalent catalog reloads.
+
+### Python 3.11 and 3.12 support removed
+
+Superset requires **Python 3.13** (`requires-python = ">=3.13,<3.14"`); Python 3.11,
+3.12 and 3.14 are not supported. The same requirement applies to the
+`apache-superset-core` and `apache-superset-extensions-cli` packages. Move your
+virtualenv, Docker base image and CI to Python 3.13 before upgrading. Operating
+systems whose default Python is older, such as Ubuntu 24.04 (3.12), need Python 3.13
+installed separately.
+
+On any other Python, `pip install apache-superset` does not fail: it installs the
+newest earlier release that still supports that Python, so check the installed
+version after upgrading. Projects that depend on `apache-superset-core` and lock their
+dependencies with a tool that enforces `requires-python` upper bounds (for example
+Poetry or PDM) must also cap their own `requires-python` below 3.14.
+
+The `py311` and `py312` Docker image variants, including the `master-py311` and
+`master-py312` tags, are no longer built from this release on. Releases up to and
+including 7.0 keep their published `py311`/`py312` images.
 
 ### Dashboard layout chart access
 

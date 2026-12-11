@@ -16,7 +16,7 @@
       "enabled": false
     },
     {
-      "description": "Base image tags (Node major, PY_VER's Python line, Debian release) are deliberate choices, not routine bumps; see python-nightly-canary.yml for how PY_VER moves. Only refresh the digest behind the current tag.",
+      "description": "Base image tags (Node major, PY_VER's Python line, Debian release) are deliberate choices, not routine bumps; PY_VER moves together with `requires-python` and setup-backend's \"current\" Python. Only refresh the digest behind the current tag.",
       "matchManagers": ["dockerfile", "custom.regex"],
       "matchUpdateTypes": ["major", "minor", "patch"],
       "enabled": false

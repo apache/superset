@@ -34,11 +34,9 @@ jobs:
     timeout-minutes: 20
     strategy:
       matrix:
-        # "next" runs only in the nightly sweep (the `schedule` trigger
-        # above), alongside "current". Lint/format/type results rarely differ
-        # across Python versions, so a per-push "next" leg costs a runner slot
-        # on every merge for a signal the nightly run already gives.
-        python-version: ${{ github.event_name == 'schedule' && fromJSON('["current", "next"]') || fromJSON('["current"]') }}
+        # Superset supports a single Python minor, the "current" one that
+        # setup-backend resolves; the matrix keeps the "(current)" check name.
+        python-version: ["current"]
     steps:
       - name: "Checkout ${{ github.ref }} ( ${{ github.sha }} )"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -240,9 +238,12 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/prek
-          key: prek-v1-${{ runner.os }}-py${{ matrix.python-version }}-${{ hashFiles('.pre-commit-config.yaml') }}
+          # matrix.python-version is the "current" alias, not a version:
+          # hashing setup-backend keys the cache to the Python it resolves,
+          # so hook environments built for an older Python are not reused.
+          key: prek-v1-${{ runner.os }}-py${{ matrix.python-version }}-${{ hashFiles('.github/actions/setup-backend/action.yml') }}-${{ hashFiles('.pre-commit-config.yaml') }}
           restore-keys: |
-            prek-v1-${{ runner.os }}-py${{ matrix.python-version }}-
+            prek-v1-${{ runner.os }}-py${{ matrix.python-version }}-${{ hashFiles('.github/actions/setup-backend/action.yml') }}-
 
       - name: pre-commit (via prek)
         env:

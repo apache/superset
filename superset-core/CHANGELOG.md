@@ -68,8 +68,13 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   failed `get_values` search without its `LIKE` filter, which it sends only for
   string dimensions: raise `SemanticQueryRejectedError` for a filter the dimension
   cannot apply, or the user gets a server error.
-- The `sqlalchemy-utils` upper bound is raised to `<0.44`. Python, SQLAlchemy and
-  the other runtime requirements are unchanged from 0.2.0.
+- `apache-superset-core` requires Python 3.13 (`>=3.13,<3.14`); 0.2.0 allowed
+  Python 3.11 and 3.12. Extensions run in the host's interpreter, which supports
+  only Python 3.13 from Superset 8.0. Projects that lock dependencies with a tool
+  that enforces `requires-python` upper bounds (for example Poetry or PDM) must
+  cap their own `requires-python` below 3.14.
+- The `sqlalchemy-utils` upper bound is raised to `<0.44`. SQLAlchemy and the
+  other runtime requirements are unchanged from 0.2.0.
 
 ## 0.2.0 (7.0 release line)
 

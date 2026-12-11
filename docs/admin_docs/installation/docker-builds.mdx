@@ -52,11 +52,14 @@ Here are the build presets that are published to Docker Hub:
   includes some commonly used database drivers like `mysqlclient`, `psycopg2-binary` and
   some others used for development/CI. The published `-dev` images do not include a headless
   browser; to add Chromium, build the `dev` target with `--build-arg INCLUDE_CHROMIUM=true`.
-- `py311` and `py312`: Similar to lean but with a different Python version.
 
 Release tags follow this `superset`/`lean` naming starting with 7.0.0. For earlier releases
 (6.1.0 and before), the plain tag (e.g. `6.1.0`) is the minimal image; where a `-lean` tag
 exists for one of those releases, it is the same minimal image.
+
+Releases up to and including 7.0 also published `py311` and `py312` variants, similar to
+`lean` but on Python 3.11 and 3.12. Later releases support only Python 3.13 and do not
+publish them.
 
 Standalone `websocket` and `dockerize` images are not published. The realtime
 WebSocket server is bundled in the `superset`, `lean`, and `dev` images and can

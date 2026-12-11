@@ -24,14 +24,13 @@ name = "apache_superset"
 description = "A modern, enterprise-ready business intelligence web application"
 readme = "README.md"
 dynamic = ["version", "scripts", "entry-points"]
-requires-python = ">=3.11"
+requires-python = ">=3.13,<3.14"
 license = { file="LICENSE.txt" }
 authors = [
     { name = "Apache Software Foundation", email = "dev@superset.apache.org" },
 ]
 classifiers = [
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
 ]
 dependencies = [
     # no bounds for apache-superset-core until we have a stable version
@@ -234,7 +233,7 @@ fastmcp = [
     "python-multipart>=0.0.33",
 ]
 # sqlalchemy-firebird >=2.0.0 unconditionally requires SQLAlchemy 2.0 on
-# Python >=3.8 (which covers Superset's >=3.11 floor), with no dual-compat
+# Python >=3.8 (which covers Superset's 3.13 floor), with no dual-compat
 # release. Bumped now that Superset's own SQLAlchemy 2.0 core bump has
 # landed (discussion #40273).
 firebird = ["sqlalchemy-firebird>=2.2.0"]
@@ -497,8 +496,8 @@ exclude = [
 line-length = 88
 indent-width = 4
 
-# Assume Python 3.11
-target-version = "py311"
+# Assume Python 3.13
+target-version = "py313"
 
 [tool.ruff.lint]
 # Enable Pyflakes (`F`) and a subset of the pycodestyle (`E`)  codes by default.

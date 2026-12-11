@@ -34,6 +34,13 @@
 # Python version. Those presets also point buildx at a matching cache tag so
 # local and CI builds can pull cache layers for the same base image they build.
 #
+# Superset requires Python 3.13, so master builds no "py311"/"py312" images.
+# Their cases stay for the 7.0 release line, which still publishes them:
+# tag-release.yml (the tag's copy for a release event, master's for a manual
+# run) checks out master to snapshot this helper. Without the cases, those
+# presets would fall through to the default branch and build the release
+# Dockerfile's own Python under a py311/py312 tag.
+#
 # Usage: docker-build-extra-flags.sh <build_preset> [image_tag] [release]
 
 set -euo pipefail

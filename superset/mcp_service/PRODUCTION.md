@@ -485,11 +485,12 @@ graph TB
 **System Dependencies**:
 
 ```bash
-# Ubuntu/Debian
+# Ubuntu/Debian (Python 3.13 is packaged from Debian 13 and Ubuntu 25.04;
+# on older releases install it separately, e.g. `uv python install 3.13`)
 apt-get update
 apt-get install -y \
-    python3.11 \
-    python3.11-dev \
+    python3.13 \
+    python3.13-dev \
     python3-pip \
     build-essential \
     libssl-dev \
@@ -497,10 +498,11 @@ apt-get install -y \
     libsasl2-dev \
     libldap2-dev
 
-# RHEL/CentOS
+# RHEL/CentOS (install Python 3.13 from your distribution where it is
+# packaged, or separately, e.g. `uv python install 3.13`)
 yum install -y \
-    python311 \
-    python311-devel \
+    python3.13 \
+    python3.13-devel \
     gcc \
     gcc-c++ \
     openssl-devel \
@@ -511,7 +513,7 @@ yum install -y \
 
 ```bash
 # Create virtual environment
-python3.11 -m venv /opt/superset/venv
+python3.13 -m venv /opt/superset/venv
 source /opt/superset/venv/bin/activate
 
 # Install Superset with MCP support
