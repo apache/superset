@@ -363,6 +363,11 @@ class ReportScheduleDAO(BaseDAO[ReportSchedule]):
             .filter(
                 ReportExecutionLog.report_schedule_id == report_schedule.id,
                 ReportExecutionLog.state.in_([ReportState.SUCCESS, ReportState.NOOP]),
+                or_(
+                    ReportExecutionLog.error_message.is_(None),
+                    ReportExecutionLog.error_message
+                    != REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
+                ),
             )
             .order_by(
                 ReportExecutionLog.end_dttm.desc(),
