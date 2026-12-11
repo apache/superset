@@ -58,6 +58,7 @@ type TreeDataAction =
   | { type: 'SET_TABLE_SCHEMA_DATA'; key: string; data: TableMetaData }
   | { type: 'CLEAR_TABLE_SCHEMA_DATA'; key: string }
   | { type: 'SET_LOADING_NODE'; nodeId: string; loading: boolean }
+  | { type: 'RESET_LOADING_NODES' }
   | {
       type: 'SET_ERROR';
       errorPayload: SupersetError | null;
@@ -103,6 +104,11 @@ function treeDataReducer(
           ...state.loadingNodes,
           [action.nodeId]: action.loading,
         },
+      };
+    case 'RESET_LOADING_NODES':
+      return {
+        ...state,
+        loadingNodes: {},
       };
     case 'SET_ERROR':
       return {
@@ -172,6 +178,13 @@ const useTreeData = ({
     errorPayload,
     erroredNode,
   } = state;
+  const activeSourceRef = useRef({ dbId, catalog });
+  activeSourceRef.current = { dbId, catalog };
+  const inFlightTableFetchesRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    dispatch({ type: 'RESET_LOADING_NODES' });
+  }, [dbId, catalog]);
 
   // Tables are loaded lazily on node toggle, so a schema whose table list fails
   // (e.g. an OAuth2 auth error) has no active subscription that would recover on
@@ -232,13 +245,13 @@ const useTreeData = ({
   // preferCacheValue=false on explicit refresh (bypass cache).
   const fetchAndStoreTableSchema = useCallback(
     (id: string, preferCacheValue: boolean) => {
-      if (loadingNodes[id]) return;
-
       const parts = id.split(':');
       const [, databaseId, schema, table] = parts;
       const parsedDbId = Number(databaseId);
       const tableKey = getTableKey(parsedDbId, catalog, schema, table);
+      if (inFlightTableFetchesRef.current.has(tableKey)) return;
 
+      inFlightTableFetchesRef.current.add(tableKey);
       dispatch({ type: 'SET_LOADING_NODE', nodeId: id, loading: true });
 
       // .unwrap() causes RTK Query to reject on error so .catch() fires.
@@ -263,26 +276,31 @@ const useTreeData = ({
           }
         })
         .catch(() => {
-          reduxDispatch(
-            addDangerToast(
-              t(
-                'An error occurred while fetching table metadata for %s',
-                table,
+          if (
+            activeSourceRef.current.dbId === parsedDbId &&
+            activeSourceRef.current.catalog === catalog
+          ) {
+            reduxDispatch(
+              addDangerToast(
+                t(
+                  'An error occurred while fetching table metadata for %s',
+                  table,
+                ),
               ),
-            ),
-          );
+            );
+          }
         })
         .finally(() => {
-          dispatch({ type: 'SET_LOADING_NODE', nodeId: id, loading: false });
+          inFlightTableFetchesRef.current.delete(tableKey);
+          if (
+            activeSourceRef.current.dbId === parsedDbId &&
+            activeSourceRef.current.catalog === catalog
+          ) {
+            dispatch({ type: 'SET_LOADING_NODE', nodeId: id, loading: false });
+          }
         });
     },
-    [
-      catalog,
-      fetchTableExtendedMetadata,
-      fetchTableMetadata,
-      loadingNodes,
-      reduxDispatch,
-    ],
+    [catalog, fetchTableExtendedMetadata, fetchTableMetadata, reduxDispatch],
   );
 
   // Handle async loading when node is toggled open

@@ -24,10 +24,14 @@ import {
   screen,
   userEvent,
   waitFor,
+  within,
 } from 'spec/helpers/testing-library';
 import { LocalStorageKeys, setItem } from 'src/utils/localStorageHelpers';
 import AddDataset, { datasetReducer } from '.';
-import { DatasetActionType } from 'src/features/datasets/AddDataset/types';
+import {
+  DatasetActionType,
+  DatasetObject,
+} from 'src/features/datasets/AddDataset/types';
 
 const mockHistoryPush = jest.fn();
 jest.mock('react-router-dom', () => ({
@@ -42,21 +46,6 @@ jest.mock('react-virtualized-auto-sizer', () => ({
     renderProp: (size: { height: number }) => ReactNode;
   }) => renderProp({ height: 500 }),
 }));
-
-test('renders a blank state AddDataset', async () => {
-  render(<AddDataset />, { useRedux: true, useRouter: true });
-
-  const blankeStateImgs = screen.getAllByRole('img', { name: /empty/i });
-
-  // Header
-  expect(await screen.findByText(/new dataset/i)).toBeVisible();
-  // Left panel
-  expect(blankeStateImgs[0]).toBeVisible();
-  // Footer
-  expect(screen.getByText(/Cancel/i)).toBeVisible();
-
-  expect(blankeStateImgs.length).toBe(2);
-});
 
 const database = {
   id: 1,
@@ -78,24 +67,36 @@ beforeEach(() => {
     result: ['main', 'archive'],
     count: 2,
   });
-  fetchMock.get('glob:*/api/v1/database/*/schemas/?*', { result: ['public'] });
-  fetchMock.get('glob:*/api/v1/database/1/tables/*', call => {
-    const query = new URL(call.url, 'http://localhost').searchParams.get('q');
-    const { catalog_name: catalog } = rison.decode(query ?? '()') as {
-      catalog_name?: string;
-    };
-    const tableName = catalog === 'archive' ? 'archived_orders' : 'orders';
-    return {
-      result: [{ label: tableName, value: tableName, type: 'table' }],
-      count: 1,
-    };
-  });
+  fetchMock.get(
+    'glob:*/api/v1/database/*/schemas/?*',
+    { result: ['public'] },
+    { name: 'schemas' },
+  );
+  fetchMock.get(
+    'glob:*/api/v1/database/1/tables/*',
+    call => {
+      const query = new URL(call.url, 'http://localhost').searchParams.get('q');
+      const { catalog_name: catalog } = rison.decode(query ?? '()') as {
+        catalog_name?: string;
+      };
+      const tableName = catalog === 'archive' ? 'archived_orders' : 'orders';
+      return {
+        result: [{ label: tableName, value: tableName, type: 'table' }],
+        count: 1,
+      };
+    },
+    { name: 'tables' },
+  );
   fetchMock.get('glob:*/api/v1/database/1/table_metadata/*', {
     name: 'orders',
     columns: [{ name: 'order_id', type: 'INTEGER' }],
   });
   fetchMock.get('glob:*/api/v1/database/1/table_metadata/extra/*', {});
-  fetchMock.get('glob:*/api/v1/dataset/?q*', { result: [], count: 0 });
+  fetchMock.get(
+    'glob:*/api/v1/dataset/?q*',
+    { result: [], count: 0 },
+    { name: 'datasets' },
+  );
 });
 afterEach(() => {
   fetchMock.removeRoutes().clearHistory();
@@ -199,6 +200,21 @@ test('single-table creation submits the selected schema and keeps the existing e
   });
 });
 
+test('renders a blank state AddDataset', async () => {
+  render(<AddDataset />, { useRedux: true, useRouter: true });
+
+  const blankeStateImgs = screen.getAllByRole('img', { name: /empty/i });
+
+  // Header
+  expect(await screen.findByText(/new dataset/i)).toBeVisible();
+  // Left panel
+  expect(blankeStateImgs[0]).toBeVisible();
+  // Footer
+  expect(screen.getByText(/Cancel/i)).toBeVisible();
+
+  expect(blankeStateImgs.length).toBe(2);
+});
+
 test('schema-less table selection submits a null schema', async () => {
   setItem(LocalStorageKeys.Database, {
     ...database,
@@ -294,4 +310,114 @@ test('source changes clear the selected table in the dataset reducer', () => {
       payload: { name: 'catalog', value: 'archive' },
     }),
   ).toMatchObject({ table_name: null, schema: null, catalog: 'archive' });
+});
+
+test('stores multiple tables and clears selections when the schema changes', () => {
+  const selected = datasetReducer(null, {
+    type: DatasetActionType.SelectTables,
+    payload: ['customers', 'orders'],
+  }) as DatasetObject;
+  expect(selected.table_names).toEqual(['customers', 'orders']);
+  expect(selected.table_name).toBeNull();
+  expect(
+    datasetReducer(selected, {
+      type: DatasetActionType.SelectSchema,
+      payload: { name: 'schema', value: 'other' },
+    }),
+  ).toMatchObject({ schema: 'other', table_names: [], table_name: null });
+});
+
+test('keeps the single-table preview available for a one-table selection', () => {
+  expect(
+    datasetReducer(null, {
+      type: DatasetActionType.SelectTables,
+      payload: ['customers'],
+    }),
+  ).toMatchObject({ table_names: ['customers'], table_name: 'customers' });
+});
+
+test('keeps schema-qualified table selections and clears them when the connection changes', () => {
+  const selected = datasetReducer(null, {
+    type: DatasetActionType.SelectTableReferences,
+    payload: [
+      { schema: 'public', table_name: 'orders' },
+      { schema: 'sales', table_name: 'orders' },
+    ],
+  }) as DatasetObject;
+  expect(selected.selected_tables).toHaveLength(2);
+  expect(selected.table_name).toBeNull();
+  expect(
+    datasetReducer(selected, {
+      type: DatasetActionType.SelectDatabase,
+      payload: { db: { id: 2, database_name: 'other' } },
+    }),
+  ).toMatchObject({ selected_tables: [], table_names: [], table_name: null });
+  expect(
+    datasetReducer(selected, {
+      type: DatasetActionType.SelectTableReferences,
+      payload: [{ schema: 'sales', table_name: 'orders' }],
+    }),
+  ).toMatchObject({ schema: 'sales', table_name: 'orders' });
+});
+
+test('shows per-table dataset status and disables bulk creation when all selected exist', async () => {
+  setItem(LocalStorageKeys.Database, {
+    id: 1,
+    database_name: 'examples',
+    allow_multi_catalog: false,
+  });
+  fetchMock.removeRoutes({ names: ['schemas'] });
+  fetchMock.get(
+    'glob:*/api/v1/database/*/schemas/?*',
+    { result: ['public', 'sales'] },
+    { name: 'schemas' },
+  );
+  fetchMock.removeRoutes({ names: ['tables'] });
+  fetchMock.get(
+    'glob:*/api/v1/database/1/tables/*',
+    {
+      result: [{ label: 'orders', value: 'orders', type: 'table' }],
+      count: 1,
+    },
+    { name: 'tables' },
+  );
+  fetchMock.removeRoutes({ names: ['datasets'] });
+  fetchMock.get(
+    'glob:*/api/v1/dataset/?q*',
+    {
+      count: 2,
+      result: [
+        { id: 10, schema: 'public', table_name: 'orders' },
+        { id: 11, schema: 'sales', table_name: 'orders' },
+      ],
+    },
+    { name: 'datasets' },
+  );
+
+  render(<AddDataset />, { useRedux: true, useRouter: true });
+
+  await userEvent.click(
+    await screen.findByRole('checkbox', { name: 'Select multiple tables' }),
+  );
+  const tree = await screen.findByRole('tree');
+  await userEvent.click(within(tree).getByText('public', { exact: true }));
+  await userEvent.click(
+    await screen.findByRole('checkbox', { name: 'Select table public.orders' }),
+  );
+  await userEvent.click(within(tree).getByText('sales', { exact: true }));
+  await userEvent.click(
+    await screen.findByRole('checkbox', { name: 'Select table sales.orders' }),
+  );
+
+  await waitFor(() =>
+    expect(
+      screen.getByText('All selected tables already have datasets.'),
+    ).toBeVisible(),
+  );
+  expect(
+    screen.getAllByText('Already a dataset (will be skipped)'),
+  ).toHaveLength(2);
+  expect(
+    screen.getByRole('button', { name: 'Create datasets' }),
+  ).toBeDisabled();
 });

@@ -48,12 +48,13 @@ jest.mock('react-virtualized-auto-sizer', () => ({
   }) => renderProp({ height: 500 }),
 }));
 
-let metadataColumns = [{ name: 'order_id', type: 'INTEGER' }];
-let metadataShouldFail = false;
+let metadataColumns: { name: string; type: string }[];
+let metadataShouldFail: boolean;
 
 beforeEach(() => {
   metadataColumns = [{ name: 'order_id', type: 'INTEGER' }];
   metadataShouldFail = false;
+  localStorage.removeItem(LocalStorageKeys.SqllabPinnedSchemas);
   fetchMock.get('glob:*/api/v1/database/1/schemas/?*', {
     result: ['public', 'sales'],
   });
@@ -63,15 +64,15 @@ beforeEach(() => {
   });
   fetchMock.get('glob:*/api/v1/database/1/table_metadata/*', () =>
     metadataShouldFail
-      ? 500
-      : {
-          name: 'orders',
-          columns: metadataColumns,
-        },
+      ? { status: 500, body: { message: 'Metadata unavailable' } }
+      : { name: 'orders', columns: metadataColumns },
   );
   fetchMock.get('glob:*/api/v1/database/1/table_metadata/extra/*', {});
 });
-afterEach(() => fetchMock.removeRoutes().clearHistory());
+afterEach(() => {
+  fetchMock.removeRoutes().clearHistory();
+  localStorage.removeItem(LocalStorageKeys.SqllabPinnedSchemas);
+});
 
 test('loads tables and reports a selection without a SQL Lab query editor', async () => {
   const onPreviewTable = jest.fn();
@@ -90,7 +91,7 @@ test('loads tables and reports a selection without a SQL Lab query editor', asyn
   ).not.toBeInTheDocument();
 });
 
-test('table selection supports keyboard activation', async () => {
+test.each(['Enter', ' '])('table selection supports the %p key', async key => {
   const onPreviewTable = jest.fn();
   render(<TableBrowser dbId={1} onPreviewTable={onPreviewTable} />, {
     useRedux: true,
@@ -98,7 +99,7 @@ test('table selection supports keyboard activation', async () => {
   await userEvent.click(await screen.findByText('public'));
   const tableRow = (await screen.findByText('orders')).closest('.tree-node');
   expect(tableRow).not.toBeNull();
-  fireEvent.keyDown(tableRow!, { key: 'Enter' });
+  fireEvent.keyDown(tableRow!, { key });
   expect(onPreviewTable).toHaveBeenCalledWith({
     schema: 'public',
     table_name: 'orders',
@@ -318,6 +319,111 @@ test('table nodes retain working pin controls when showTablePins is omitted', as
     await screen.findByRole('button', { name: 'Pin to the result panel' }),
   );
   expect(handlePinTable).toHaveBeenCalledWith('orders', 'public', null);
+});
+
+function MultiSelectBrowser({ maxSelection = 100 }: { maxSelection?: number }) {
+  const [selectedTables, setSelectedTables] = useState<TableReference[]>([]);
+  return (
+    <TableBrowser
+      dbId={1}
+      selectedTables={selectedTables}
+      onSelectionChange={setSelectedTables}
+      maxSelection={maxSelection}
+      showSelectAll
+    />
+  );
+}
+
+test('selects tables from different schemas and clears selection', async () => {
+  fetchMock.get('glob:*/api/v1/database/1/schemas/?*', {
+    result: ['public', 'sales'],
+  });
+  fetchMock.get('glob:*/api/v1/database/1/tables/*', {
+    result: [{ label: 'orders', value: 'orders', type: 'table' }],
+    count: 1,
+  });
+  render(<MultiSelectBrowser />, { useRedux: true });
+  await userEvent.click(await screen.findByText('public'));
+  await userEvent.click(
+    await screen.findByRole('checkbox', { name: 'Select table public.orders' }),
+  );
+  await userEvent.click(screen.getByText('sales'));
+  await userEvent.click(
+    await screen.findByRole('checkbox', { name: 'Select table sales.orders' }),
+  );
+  expect(screen.getByText('2 selected')).toBeVisible();
+  expect(
+    screen.getByRole('checkbox', { name: 'Select table public.orders' }),
+  ).toBeChecked();
+  expect(
+    screen.getByRole('checkbox', { name: 'Select table sales.orders' }),
+  ).toBeChecked();
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Clear selection' }),
+  );
+  expect(screen.getByText('0 selected')).toBeVisible();
+});
+
+test('limits selection and permits deselecting at the limit', async () => {
+  fetchMock.get('glob:*/api/v1/database/1/schemas/?*', {
+    result: ['public', 'sales'],
+  });
+  fetchMock.get('glob:*/api/v1/database/1/tables/*', {
+    result: [{ label: 'orders', value: 'orders', type: 'table' }],
+    count: 1,
+  });
+  render(<MultiSelectBrowser maxSelection={1} />, { useRedux: true });
+  await userEvent.click(await screen.findByText('public'));
+  await userEvent.click(
+    await screen.findByRole('checkbox', { name: 'Select table public.orders' }),
+  );
+  await userEvent.click(screen.getByText('sales'));
+  expect(
+    await screen.findByRole('checkbox', { name: 'Select table sales.orders' }),
+  ).toBeDisabled();
+  await userEvent.click(
+    screen.getByRole('checkbox', { name: 'Select table public.orders' }),
+  );
+  expect(
+    screen.getByRole('checkbox', { name: 'Select table sales.orders' }),
+  ).toBeEnabled();
+});
+
+test('select-all includes only loaded tables matching the search', async () => {
+  fetchMock.get('glob:*/api/v1/database/1/schemas/?*', {
+    result: ['public', 'sales'],
+  });
+  fetchMock.get('glob:*/api/v1/database/1/tables/*', {
+    result: [{ label: 'orders', value: 'orders', type: 'table' }],
+    count: 1,
+  });
+  render(<MultiSelectBrowser />, { useRedux: true });
+  expect(screen.getByRole('button', { name: 'Select all' })).toBeDisabled();
+  await userEvent.click(await screen.findByText('public'));
+  await screen.findByRole('checkbox', { name: 'Select table public.orders' });
+  await userEvent.type(
+    screen.getByPlaceholderText('Enter a part of the object name'),
+    'orders',
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Select all' }));
+  expect(screen.getByText('1 selected')).toBeVisible();
+  expect(
+    fetchMock.callHistory.calls('glob:*/api/v1/database/1/tables/*'),
+  ).toHaveLength(1);
+});
+
+test('omits checkboxes by default when multi-select is not enabled', async () => {
+  fetchMock.get('glob:*/api/v1/database/1/schemas/?*', {
+    result: ['public'],
+  });
+  fetchMock.get('glob:*/api/v1/database/1/tables/*', {
+    result: [{ label: 'orders', value: 'orders', type: 'table' }],
+    count: 1,
+  });
+  render(<TableBrowser dbId={1} />, { useRedux: true });
+  await userEvent.click(await screen.findByText('public'));
+  await screen.findByText('orders');
+  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
 });
 
 test('marks tables that already have a dataset when existingTableKeys is provided', async () => {

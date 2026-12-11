@@ -20,11 +20,21 @@ import { handleKeyboardActivation } from '@superset-ui/core';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import type { NodeRendererProps } from 'react-arborist';
-import { Icons, Tooltip, Typography } from '@superset-ui/core/components';
+import {
+  Checkbox,
+  Icons,
+  Tooltip,
+  Typography,
+} from '@superset-ui/core/components';
 import ColumnElement from 'src/SqlLab/components/ColumnElement';
 import { ActionButton } from '@superset-ui/core/components/ActionButton';
 import copyTextToClipboard from 'src/utils/copy';
-import { type TreeNodeData, type TableReference, getTableKey } from './types';
+import {
+  tableReferenceKey,
+  type TreeNodeData,
+  type TableReference,
+  getTableKey,
+} from './types';
 
 const StyledColumnNode = styled.div`
   & > .ant-flex {
@@ -104,6 +114,11 @@ export interface TreeNodeRendererProps extends NodeRendererProps<TreeNodeData> {
   showTablePins?: boolean;
   existingTableKeys?: Set<string>;
   onPreviewTable?: (table: TableReference) => void;
+  multiSelect?: boolean;
+  selectedTables?: TableReference[];
+  onSelectionChange?: (tables: TableReference[]) => void;
+  maxSelection?: number;
+  disabled?: boolean;
 }
 
 const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
@@ -126,6 +141,11 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
   showTablePins = true,
   existingTableKeys,
   onPreviewTable,
+  multiSelect,
+  selectedTables = [],
+  onSelectionChange,
+  maxSelection = 100,
+  disabled = false,
 }) => {
   const theme = useTheme();
   const { data } = node;
@@ -134,6 +154,9 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
   const schema = data.schema ?? parsedSchema;
   const tableName = data.type === 'table' ? data.name : parsedTable;
   const table = { schema, table_name: tableName };
+  const isChecked = selectedTables.some(
+    value => tableReferenceKey(value) === tableReferenceKey(table),
+  );
   const isManuallyOpen = node.isOpen && !node.data.disableCheckbox;
   const isLoading = loadingNodes[data.id] ?? false;
   const isTablePreviewMode = Boolean(onPreviewTable);
@@ -194,6 +217,7 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
     const columnOpacity = isTablePreviewMode
       ? getOpacity(!node.isSelected && !node.parent?.isSelected)
       : 1;
+
     return (
       <StyledColumnNode
         className="tree-node"
@@ -236,6 +260,11 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
     );
   }
 
+  const showCheckbox =
+    data.type === 'table' &&
+    (multiSelect ?? Boolean(onSelectionChange)) &&
+    onSelectionChange;
+
   return (
     // react-arborist's row wrapper (an ancestor of this element) already
     // supplies role="treeitem" and roving tabIndex/keyboard nav; this div
@@ -270,6 +299,27 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
         }
       })}
     >
+      {showCheckbox && (
+        <Checkbox
+          aria-label={t('Select table %s.%s', schema, tableName)}
+          checked={isChecked}
+          disabled={
+            disabled || (!isChecked && selectedTables.length >= maxSelection)
+          }
+          onClick={event => event.stopPropagation()}
+          onKeyDown={event => event.stopPropagation()}
+          onChange={() =>
+            onSelectionChange(
+              isChecked
+                ? selectedTables.filter(
+                    value =>
+                      tableReferenceKey(value) !== tableReferenceKey(table),
+                  )
+                : [...selectedTables, table],
+            )
+          }
+        />
+      )}
       <span
         className="tree-node-icon"
         css={css`
@@ -361,6 +411,7 @@ const TreeNodeRenderer: React.FC<TreeNodeRendererProps> = ({
           const isPinned = pinnedTableKeys.has(tableKey);
           const hasExistingDataset = existingTableKeys?.has(tableKey) ?? false;
           const selectStar = selectStarMap[tableKey];
+
           return (
             // Pure event-boundary wrapper: only stops the click/keydown from
             // reaching the row's select handler, not itself interactive.
