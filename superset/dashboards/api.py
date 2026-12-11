@@ -221,7 +221,6 @@ from superset.tasks.thumbnails import (
 )
 from superset.tasks.utils import get_current_user
 from superset.time_range_limits.adjustments import TimeRangeAdjustmentsRequiredError
-from superset.time_range_limits.enforcement import report_rendered_chart_ids
 from superset.time_range_limits.policy import (
     dashboard_limits_payload,
     FEATURE_FLAG,
@@ -240,14 +239,11 @@ from superset.time_range_limits.save_check import (
 )
 from superset.time_range_limits.schemas import (
     get_time_range_limits_charts_schema,
-    time_range_limits_report_charts_schema,
     TimeRangeLimitsChartsSchema,
     TimeRangeLimitsDashboardSchema,
-    TimeRangeLimitsReportChartsSchema,
 )
 from superset.time_range_limits.telemetry import limit_scope
 from superset.utils.core import (
-    DatasourceType,
     get_user_id,
     parse_boolean_string,
     send_export_zip,
@@ -508,7 +504,6 @@ class DashboardRestApi(
         "put_colors",
         "get_time_range_limits",
         "get_time_range_limits_charts",
-        "get_time_range_limits_report_charts",
         "put_time_range_limits",
         "export_as_example",
         "export_xlsx",
@@ -776,7 +771,6 @@ class DashboardRestApi(
         DashboardTimeRangeLimitsPutSchema,
         TimeRangeLimitsChartsSchema,
         TimeRangeLimitsDashboardSchema,
-        TimeRangeLimitsReportChartsSchema,
     )
     apispec_parameter_schemas = {
         "get_delete_ids_schema": get_delete_ids_schema,
@@ -784,9 +778,6 @@ class DashboardRestApi(
         "thumbnail_query_schema": thumbnail_query_schema,
         "get_fav_star_ids_schema": get_fav_star_ids_schema,
         "get_time_range_limits_charts_schema": (get_time_range_limits_charts_schema),
-        "time_range_limits_report_charts_schema": (
-            time_range_limits_report_charts_schema
-        ),
     }
     openapi_spec_methods = openapi_spec_methods_override
     """ Overrides GET methods OpenApi descriptions """
@@ -1762,92 +1753,6 @@ class DashboardRestApi(
                 return self.response_400(message=ex.messages)
             return self.response_422(message=ex.messages)
         return self.response(200, result={**result, "truncated": truncated})
-
-    @expose("/<id_or_slug>/time_range_limits/report_charts/", methods=("GET",))
-    @validate_feature_flags([FEATURE_FLAG])
-    @protect()
-    @safe
-    @statsd_metrics
-    @event_logger.log_this_with_context(
-        action=lambda self, *args, **kwargs: (
-            f"{self.__class__.__name__}.get_time_range_limits_report_charts"
-        ),
-        log_to_statsd=False,
-    )
-    @with_dashboard
-    @parse_rison(time_range_limits_report_charts_schema)
-    def get_time_range_limits_report_charts(
-        self, dash: Dashboard, **kwargs: Any
-    ) -> Response:
-        """List the charts a dashboard report renders, with their datasets.
-        ---
-        get:
-          summary: List the charts a dashboard report renders, with their datasets
-          description: >-
-            The charts a report with the given dashboard state (its tabs and
-            anchor) renders, as a report checks its time range limits, each
-            with the dataset the caller may see. Writes nothing and runs no
-            data query.
-          parameters:
-          - in: path
-            schema:
-              type: string
-            name: id_or_slug
-            description: Either the id of the dashboard, or its slug
-          - in: query
-            name: q
-            content:
-              application/json:
-                schema:
-                  $ref: '#/components/schemas/time_range_limits_report_charts_schema'
-          responses:
-            200:
-              description: The charts the report renders
-              content:
-                application/json:
-                  schema:
-                    type: object
-                    properties:
-                      result:
-                        $ref: '#/components/schemas/TimeRangeLimitsReportChartsSchema'
-            400:
-              $ref: '#/components/responses/400'
-            401:
-              $ref: '#/components/responses/401'
-            403:
-              $ref: '#/components/responses/403'
-            404:
-              $ref: '#/components/responses/404'
-        """
-        rendered = report_rendered_chart_ids(
-            dash,
-            (kwargs.get("rison") or {}).get("dashboard_state"),
-            is_feature_enabled("ALERT_REPORT_TABS"),
-        )
-        slices = {chart.id: chart for chart in dash.slices}
-        dashboard_grant = security_manager.has_promiscuous_dashboard_access(dash)
-        DashboardDAO.prefetch_chart_access(dash)
-        charts: dict[str, int | str | None] = {}
-        for chart_id in rendered.rendered:
-            chart = slices.get(chart_id)
-            if (
-                chart is None
-                or chart.datasource_id is None
-                or not (dashboard_grant or security_manager.can_access_chart(chart))
-            ):
-                charts[str(chart_id)] = "unknown"
-            elif chart.datasource_type == DatasourceType.TABLE:
-                charts[str(chart_id)] = chart.datasource_id
-            else:
-                charts[str(chart_id)] = None
-        return self.response(
-            200,
-            result={
-                "charts": charts,
-                "known_charts": rendered.known,
-                "missing_rendered": rendered.missing_rendered,
-            },
-        )
 
     @expose("/<id_or_slug>/time_range_limits/", methods=("PUT",))
     @validate_feature_flags([FEATURE_FLAG])

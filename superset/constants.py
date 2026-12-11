@@ -209,7 +209,6 @@ MODEL_API_RW_METHOD_PERMISSION_MAP = {
     "put_colors": "write",
     "get_time_range_limits": "read",
     "get_time_range_limits_charts": "read",
-    "get_time_range_limits_report_charts": "read",
     "put_time_range_limits": "write",
     "sync_permissions": "write",
     "restore": "write",

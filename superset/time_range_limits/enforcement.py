@@ -2302,8 +2302,10 @@ def _shown(
 def _report_pages(
     dashboard_state: Any, tabs_enabled: bool
 ) -> tuple[list[str] | None, list[str] | None]:
-    """The anchors (a page per anchor) and the active tabs of a report with the
-    stored ``dashboard_state`` while ``ALERT_REPORT_TABS`` is ``tabs_enabled``."""
+    """
+    The anchors and active tabs a report with the stored ``dashboard_state``
+    renders its pages with while ``ALERT_REPORT_TABS`` is ``tabs_enabled``.
+    """
     anchors: list[str] | None = None
     active_tabs: list[str] | None = None
     if tabs_enabled and isinstance(dashboard_state, dict):
@@ -2333,28 +2335,20 @@ def report_state_charts(
     while ``ALERT_REPORT_TABS`` is ``tabs_enabled``. Its URL parameters and data
     mask aren't read.
     """
-    return report_dashboard_charts(
-        dashboard, *_report_pages(dashboard_state, tabs_enabled)
-    )
+    anchors, active_tabs = _report_pages(dashboard_state, tabs_enabled)
+    return report_dashboard_charts(dashboard, anchors, active_tabs)
 
 
-class _ReportLayout(NamedTuple):
-    position: dict[str, Any]
-    chart_parents: dict[int, list[str]]
-    missing: list[str]
-    anchor_paths: list[list[str]]
-
-    def shown(self, parents: list[str], active_tabs: list[str] | None) -> bool:
-        return any(
-            _shown(self.position, parents, path, active_tabs)
-            for path in self.anchor_paths
-        )
-
-
-def _report_layout(
-    dashboard: Dashboard, anchors: list[str] | None
-) -> _ReportLayout | None:
-    """The layout a report of ``dashboard`` reads, ``None`` when it can't be read."""
+def _report_shows(
+    dashboard: Dashboard,
+    anchors: list[str] | None,
+    active_tabs: list[str] | None,
+) -> tuple[Callable[[int | None], bool], list[int]] | None:
+    """
+    Whether a report with ``anchors`` and ``active_tabs`` renders a chart, by its
+    id (``None``: a chart the layout doesn't place), and the chart ids the layout
+    places. ``None`` when the layout can't be read.
+    """
     try:
         position = json.loads(dashboard.position_json or "{}")
     except (TypeError, ValueError, RecursionError):
@@ -2364,14 +2358,23 @@ def _report_layout(
     if (walk := _layout_walk(position)) is None:
         return None
     items, chart_parents = walk
-    return _ReportLayout(
-        position,
-        chart_parents,
-        _first_container_path(position) or ["ROOT_ID", "GRID_ID"],
+
+    missing = _first_container_path(position) or ["ROOT_ID", "GRID_ID"]
+    anchor_paths = (
         [[*items[anchor], anchor] if anchor in items else [] for anchor in anchors]
         if anchors
-        else [[]],
+        else [[]]
     )
+
+    def shows(chart_id: int | None) -> bool:
+        parents = (
+            chart_parents.get(chart_id, missing) if chart_id is not None else missing
+        )
+        return any(
+            _shown(position, parents, path, active_tabs) for path in anchor_paths
+        )
+
+    return shows, list(chart_parents)
 
 
 def report_dashboard_charts(
@@ -2387,46 +2390,35 @@ def report_dashboard_charts(
     where the dashboard places it. Every chart when the layout can't be read.
     """
     charts = list(dashboard.slices)
-    if (layout := _report_layout(dashboard, anchors)) is None:
+    if (rule := _report_shows(dashboard, anchors, active_tabs)) is None:
         return charts
-    return [
-        chart
-        for chart in charts
-        if layout.shown(layout.chart_parents.get(chart.id, layout.missing), active_tabs)
-    ]
-
-
-class ReportRenderedChartIds(NamedTuple):
-    # The rendered ids among ``known``.
-    rendered: list[int]
-    # The ids of the dashboard's charts and of the charts its layout places.
-    known: list[int]
-    # Whether an id that isn't in the layout renders.
-    missing_rendered: bool
+    shows, _ = rule
+    return [chart for chart in charts if shows(chart.id)]
 
 
 def report_rendered_chart_ids(
     dashboard: Dashboard, dashboard_state: Any, tabs_enabled: bool
-) -> ReportRenderedChartIds:
+) -> dict[str, Any]:
     """
-    The chart ids a report with the stored ``dashboard_state`` renders, by the
-    rule of ``report_state_charts``, including ids the layout places that aren't
-    charts of ``dashboard``. Every id when the layout can't be read.
+    Which charts a report with the stored ``dashboard_state`` renders, by the
+    rule of ``report_state_charts``, for the report form: ``rendered`` and
+    ``hidden`` split the ids of the dashboard's charts and of the charts its
+    layout places, and ``unplaced_rendered`` says whether a chart the layout
+    doesn't place (such as a stale id in a filter's scope) renders. Every chart
+    renders when the layout can't be read.
     """
+    slice_ids = [chart.id for chart in dashboard.slices]
     anchors, active_tabs = _report_pages(dashboard_state, tabs_enabled)
-    dashboard_ids = [chart.id for chart in dashboard.slices]
-    if (layout := _report_layout(dashboard, anchors)) is None:
-        return ReportRenderedChartIds(dashboard_ids, dashboard_ids, True)
-    # A ``chartId`` of ``true`` is the chart id 1, as ``_layout_walk`` reads it.
-    known = list(dict.fromkeys([*dashboard_ids, *map(int, layout.chart_parents)]))
-    return ReportRenderedChartIds(
-        [
-            chart_id
-            for chart_id in known
-            if layout.shown(
-                layout.chart_parents.get(chart_id, layout.missing), active_tabs
-            )
-        ],
-        known,
-        layout.shown(layout.missing, active_tabs),
-    )
+    if (rule := _report_shows(dashboard, anchors, active_tabs)) is None:
+        return {
+            "rendered": sorted(set(slice_ids)),
+            "hidden": [],
+            "unplaced_rendered": True,
+        }
+    shows, placed = rule
+    chart_ids = sorted({*placed, *slice_ids})
+    return {
+        "rendered": [chart_id for chart_id in chart_ids if shows(chart_id)],
+        "hidden": [chart_id for chart_id in chart_ids if not shows(chart_id)],
+        "unplaced_rendered": shows(None),
+    }

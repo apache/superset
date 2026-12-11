@@ -5391,31 +5391,43 @@ const limitedTimeFilter = {
   chartsInScope: [11],
 };
 
-const reportChartsAnswer = (
-  charts: Record<number, number | null | 'unknown'>,
-  knownCharts: number[] = [11, 12],
-  missingRendered = true,
-) => ({
-  result: {
-    charts,
-    known_charts: knownCharts,
-    missing_rendered: missingRendered,
-  },
-});
+type LimitedChart = { id: number; form_data: { datasource?: string } };
+type RenderedChartsAnswer = {
+  rendered: number[];
+  hidden: number[];
+  unplaced_rendered: boolean;
+};
+const RENDERED_CHARTS_ENDPOINT = 'glob:*/api/v1/report/rendered_charts/*';
+// What the server answers for a layout without tabs: every chart renders.
+const everyChartRendered: RenderedChartsAnswer = {
+  rendered: [],
+  hidden: [],
+  unplaced_rendered: true,
+};
+const renderedChartsQuery = (url: string) =>
+  rison.decode(
+    decodeURIComponent(new URL(url).searchParams.get('q') ?? ''),
+  ) as { dashboard_id: number; dashboard_state: Record<string, unknown> };
 
 async function renderLimitedTimeFilterReport({
   stored,
   filters = [limitedTimeFilter],
   limits = dashboardLimits(),
-  reportCharts = reportChartsAnswer({}, []),
+  charts = [],
   anchor,
+  rendered = everyChartRendered,
   isReport = true,
 }: {
   stored: string | string[];
   filters?: (typeof limitedTimeFilter)[];
   limits?: ReturnType<typeof dashboardLimits> | { status: number };
-  reportCharts?: object | ((anchor: unknown) => object);
+  charts?: LimitedChart[] | { status: number } | object;
   anchor?: string;
+  rendered?:
+    | RenderedChartsAnswer
+    | ((anchor: unknown) => RenderedChartsAnswer)
+    | { status: number }
+    | object;
   isReport?: boolean;
 }) {
   const values = Array.isArray(stored) ? stored : [stored];
@@ -5457,23 +5469,23 @@ async function renderLimitedTimeFilterReport({
     name: 'dashboard-limits',
   });
   fetchMock.get(
-    'glob:*/api/v1/dashboard/1/time_range_limits/report_charts/*',
-    ({ url }: { url: string }) => {
-      if (typeof reportCharts !== 'function') {
-        return reportCharts;
-      }
-      const { dashboard_state: state } = rison.decode(
-        new URL(url).searchParams.get('q') ?? '',
-      ) as { dashboard_state: { anchor?: unknown } };
-      return reportCharts(state.anchor);
-    },
-    { name: 'dashboard-report-charts' },
+    'glob:*/api/v1/dashboard/1/charts',
+    Array.isArray(charts) ? { result: charts } : charts,
+    { name: 'dashboard-charts' },
   );
-  fetchMock.removeRoute(dashboardOneEndpoint);
   fetchMock.get(
-    dashboardOneEndpoint,
-    { result: { published: true } },
-    { name: dashboardOneEndpoint },
+    RENDERED_CHARTS_ENDPOINT,
+    ({ url }: { url: string }) => {
+      if (typeof rendered !== 'function') {
+        return 'status' in rendered || !('rendered' in rendered)
+          ? rendered
+          : { result: rendered };
+      }
+      return {
+        result: rendered(renderedChartsQuery(url).dashboard_state.anchor),
+      };
+    },
+    { name: 'rendered-charts' },
   );
   fetchMock.get(
     'glob:*/api/v1/time_range/*',
@@ -5508,7 +5520,8 @@ const removeLimitedRoutes = () => {
   for (const name of [
     'get-limited-report',
     'dashboard-limits',
-    'dashboard-report-charts',
+    'dashboard-charts',
+    'rendered-charts',
     'limited-time-range',
     'put-limited-report',
   ]) {
@@ -5596,7 +5609,10 @@ test('the report time range picker takes only the limits of datasets in the filt
         { id: 5, days: 30 },
         { id: 6, days: 7 },
       ]),
-      reportCharts: reportChartsAnswer({ 11: 5, 12: 6 }),
+      charts: [
+        { id: 11, form_data: { datasource: '5__table' } },
+        { id: 12, form_data: { datasource: '6__table' } },
+      ],
     });
 
     expect(await screen.findByText('Longer than 30 days')).toHaveAttribute(
@@ -5644,7 +5660,16 @@ test.each(['off', 'on without a rule'])(
   },
 );
 
-const twoTabCharts = reportChartsAnswer({ 11: 5, 12: 6 });
+// The server's answer for a grid holding one tab group, chart 11 on TAB_1
+// and chart 12 on TAB_2: the anchored tab, else the first one, renders.
+const twoTabRendered = (anchor: unknown): RenderedChartsAnswer =>
+  anchor === 'TAB_2'
+    ? { rendered: [12], hidden: [11], unplaced_rendered: true }
+    : { rendered: [11], hidden: [12], unplaced_rendered: true };
+const twoTabCharts = [
+  { id: 11, form_data: { datasource: '5__table' } },
+  { id: 12, form_data: { datasource: '6__table' } },
+];
 const bothTabsFilter = { ...limitedTimeFilter, chartsInScope: [11, 12] };
 
 test.each([
@@ -5659,18 +5684,23 @@ test.each([
         stored: 'Last month',
         filters: [bothTabsFilter],
         anchor,
+        rendered: twoTabRendered,
         limits: dashboardLimits([
           { id: 5, days: 30 },
           { id: 6, days: 7 },
         ]),
-        reportCharts: (sentAnchor: unknown) =>
-          reportChartsAnswer(sentAnchor === 'TAB_2' ? { 12: 6 } : { 11: 5 }),
+        charts: twoTabCharts,
       });
 
       expect(await screen.findByText(expected)).toHaveAttribute(
         'id',
         LIMIT_ERROR_ID,
       );
+      const [call] = fetchMock.callHistory.calls('rendered-charts');
+      expect(renderedChartsQuery(call.url)).toEqual({
+        dashboard_id: 1,
+        dashboard_state: anchor ? { anchor } : {},
+      });
     } finally {
       removeLimitedRoutes();
     }
@@ -5708,27 +5738,53 @@ test('time range limits that fail to load show the unavailable alert, and Retry 
   }
 });
 
+const gridRendered: RenderedChartsAnswer = {
+  rendered: [11, 12],
+  hidden: [],
+  unplaced_rendered: true,
+};
+
 test.each([
-  ['the report charts request fails', { reportCharts: { status: 500 } }],
-  ['the report charts answer has no result', { reportCharts: {} }],
+  ['the charts request fails', { charts: { status: 500 } }],
+  ['the charts answer has no result', { charts: {} }],
   [
-    'a scoped chart the server does not know renders',
-    { reportCharts: reportChartsAnswer({ 12: 6 }, [12]) },
-  ],
-  [
-    'a rendered chart in scope has no known dataset',
-    { reportCharts: reportChartsAnswer({ 11: 'unknown', 12: 6 }) },
-  ],
-  [
-    'the report charts answer has a malformed chart value',
+    'the charts answer leaves out a rendered chart in scope',
     {
-      reportCharts: {
-        result: {
-          charts: { 11: '5__table' },
-          known_charts: [11],
-          missing_rendered: true,
-        },
-      },
+      charts: [{ id: 12, form_data: { datasource: '6__table' } }],
+      rendered: gridRendered,
+    },
+  ],
+  [
+    'a rendered chart in scope has no datasource',
+    {
+      charts: [
+        { id: 11, form_data: {} },
+        { id: 12, form_data: { datasource: '6__table' } },
+      ],
+    },
+  ],
+  [
+    'a rendered chart in scope has a malformed datasource',
+    {
+      charts: [
+        { id: 11, form_data: { datasource: 'table' } },
+        { id: 12, form_data: { datasource: '6__table' } },
+      ],
+    },
+  ],
+  [
+    'the rendered charts request fails',
+    { charts: twoTabCharts, rendered: { status: 500 } },
+  ],
+  [
+    'the rendered charts answer has no result',
+    { charts: twoTabCharts, rendered: {} },
+  ],
+  [
+    'the rendered charts answer is incomplete',
+    {
+      charts: twoTabCharts,
+      rendered: { result: { rendered: [11], hidden: [12] } },
     },
   ],
   [
@@ -5789,7 +5845,7 @@ test.each([
       await renderLimitedTimeFilterReport({
         stored: 'Last month',
         limits,
-        reportCharts: twoTabCharts,
+        charts: twoTabCharts,
       });
 
       if (unavailable) {
@@ -5805,12 +5861,12 @@ test.each([
   },
 );
 
-test('a scoped chart the server does not know makes the time range unavailable', async () => {
+test('a scoped chart without a layout node or a charts row makes the time range unavailable', async () => {
   try {
     await renderLimitedTimeFilterReport({
       stored: 'Last month',
       limits: dashboardLimits([{ id: 5, days: 30 }], null),
-      reportCharts: reportChartsAnswer({}, []),
+      charts: [],
     });
 
     expect(
@@ -5828,7 +5884,7 @@ test('a chart on a datasource that is not a table takes no dataset limit', async
     await renderLimitedTimeFilterReport({
       stored: 'Last month',
       limits: dashboardLimits([{ id: 5, days: 7 }]),
-      reportCharts: reportChartsAnswer({ 11: null }),
+      charts: [{ id: 11, form_data: { datasource: '5__query' } }],
     });
 
     await userEvent.click(await screen.findByTestId('time-range-trigger'));
