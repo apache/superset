@@ -21,7 +21,9 @@ import { isString, isBoolean } from 'lodash-es';
 import { isBlank } from '@apache-superset/core/utils';
 import { addAlpha, DataRecord, rgbaToHex } from '@superset-ui/core';
 import { type RGBColor } from '@superset-ui/core/components';
-import tinycolor from 'tinycolor2';
+import { colord, extend } from 'colord';
+import a11yPlugin from 'colord/plugins/a11y';
+import namesPlugin from 'colord/plugins/names';
 import {
   ColorFormatters,
   Comparator,
@@ -34,6 +36,9 @@ import {
   ConditionJoin,
   FormattingCondition,
 } from '../types';
+
+// contrast() picks the text color; user configs can use color names such as `red`
+extend([a11yPlugin, namesPlugin]);
 
 const NO_VALUE_COMPARATORS = [
   Comparator.None,
@@ -100,9 +105,15 @@ export const getOpacity = (
   );
 };
 
+// saved configs can hold a hex code without `#`
+const parseColor = (color: string) => {
+  const parsed = colord(color);
+  return parsed.isValid() ? parsed : colord(`#${color}`);
+};
+
 const parseColorToRgb = (color: RGBColor | string) => {
   if (typeof color === 'string') {
-    const { r, g, b } = tinycolor(color).toRgb();
+    const { r, g, b } = parseColor(color).toRgb();
     return { r, g, b };
   }
   return { r: color.r, g: color.g, b: color.b };
@@ -648,8 +659,8 @@ export const getReadableTextColor = (
     return undefined;
   }
 
-  const background = tinycolor(backgroundColor);
-  const surface = tinycolor(surfaceColor);
+  const background = parseColor(backgroundColor);
+  const surface = parseColor(surfaceColor);
 
   if (!background.isValid() || !surface.isValid()) {
     return undefined;
@@ -659,19 +670,18 @@ export const getReadableTextColor = (
   const { r: surfaceR, g: surfaceG, b: surfaceB } = surface.toRgb();
   const alpha = bgAlpha;
 
-  const compositeColor = tinycolor({
+  const compositeColor = colord({
     r: bgR * alpha + surfaceR * (1 - alpha),
     g: bgG * alpha + surfaceG * (1 - alpha),
     b: bgB * alpha + surfaceB * (1 - alpha),
   });
 
-  return tinycolor
-    .mostReadable(compositeColor, READABLE_TEXT_COLORS, {
-      includeFallbackColors: true,
-      level: 'AA',
-      size: 'small',
-    })
-    .toRgbString();
+  const [black, white] = READABLE_TEXT_COLORS.map(rgb => colord(rgb));
+  return (
+    compositeColor.contrast(black) >= compositeColor.contrast(white)
+      ? black
+      : white
+  ).toRgbString();
 };
 
 export const getNormalizedTextColor = (
@@ -681,12 +691,12 @@ export const getNormalizedTextColor = (
     return undefined;
   }
 
-  const parsedColor = tinycolor(color);
+  const parsedColor = parseColor(color);
   if (!parsedColor.isValid()) {
     return color;
   }
 
-  return parsedColor.setAlpha(1).toRgbString();
+  return parsedColor.alpha(1).toRgbString();
 };
 
 export const getTextColorForBackground = (

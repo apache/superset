@@ -389,7 +389,7 @@ test('export button triggers handleResourceExport with dataset ID', async () => 
 
   // Find export button in actions column (fail-fast if not found)
   const table = screen.getByTestId('listview-table');
-  const exportButton = await within(table).findByTestId('upload');
+  const exportButton = await within(table).findByTestId('download');
 
   await userEvent.click(exportButton);
 
@@ -963,7 +963,7 @@ test('physical dataset shows delete, export, and edit actions (no duplicate)', a
 
   // Physical datasets should have: delete, export, edit
   const deleteButton = within(row!).getByTestId('delete');
-  const exportButton = within(row!).getByTestId('upload');
+  const exportButton = within(row!).getByTestId('download');
   const editButton = within(row!).getByTestId('edit');
 
   expect(deleteButton).toBeInTheDocument();
@@ -991,7 +991,7 @@ test('virtual dataset shows delete, export, edit, and duplicate actions', async 
 
   // Virtual datasets should have: delete, export, edit, duplicate
   const deleteButton = within(row!).getByTestId('delete');
-  const exportButton = within(row!).getByTestId('upload');
+  const exportButton = within(row!).getByTestId('download');
   const editButton = within(row!).getByTestId('edit');
   const duplicateButton = within(row!).getByTestId('copy');
 
@@ -1063,7 +1063,7 @@ test('all action buttons are clickable and enabled for admin user', async () => 
 
   // Get icons and their parent button elements
   const deleteIcon = within(row!).getByTestId('delete');
-  const exportIcon = within(row!).getByTestId('upload');
+  const exportIcon = within(row!).getByTestId('download');
   const editIcon = within(row!).getByTestId('edit');
   const duplicateIcon = within(row!).getByTestId('copy');
 
