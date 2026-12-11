@@ -1531,9 +1531,9 @@ test('interval annotation bands do not get a z above the chart series (#45479)',
     'release-window': {
       records: [
         {
-          startDttm: '2025-01-01',
-          endDttm: '2025-01-05',
-          shortDescr: 'Release',
+          start_dttm: '2025-01-01',
+          end_dttm: '2025-01-05',
+          short_descr: 'Release',
         },
       ],
     },
@@ -1544,12 +1544,13 @@ test('interval annotation bands do not get a z above the chart series (#45479)',
     annotationData,
     mockColorScale,
     supersetTheme,
-  );
+  ) as (SeriesOption & { markArea?: { z?: number; data?: unknown[] } })[];
   expect(result).toHaveLength(1);
-  expect(result[0].z ?? 2).toBeLessThanOrEqual(2);
+  expect(result[0].markArea?.data).toHaveLength(1);
+  expect(result[0].markArea?.z ?? 1).toBeLessThanOrEqual(1);
 });
 
-test('event annotation lines do not get a z above the chart series (#45479)', () => {
+test('event annotation lines sit behind line markers and in front of bars (#45479)', () => {
   const layer = {
     name: 'deploy',
     annotationType: AnnotationType.Event,
@@ -1562,8 +1563,8 @@ test('event annotation lines do not get a z above the chart series (#45479)', ()
     deploy: {
       records: [
         {
-          dttm: '2025-01-02',
-          shortDescr: 'Deploy',
+          start_dttm: '2025-01-02',
+          short_descr: 'Deploy',
         },
       ],
     },
@@ -1574,12 +1575,13 @@ test('event annotation lines do not get a z above the chart series (#45479)', ()
     annotationData,
     mockColorScale,
     supersetTheme,
-  );
+  ) as (SeriesOption & { markLine?: { z?: number; data?: unknown[] } })[];
   expect(result).toHaveLength(1);
-  expect(result[0].z ?? 2).toBeLessThanOrEqual(2);
+  expect(result[0].markLine?.data).toHaveLength(1);
+  expect(result[0].markLine?.z).toBe(3);
 });
 
-test('timeseries annotation lines do not get a z above the chart series (#45479)', () => {
+test('timeseries annotation lines use z 2 for both line and bar charts (#45479)', () => {
   const layer = {
     name: 'baseline',
     annotationType: AnnotationType.Timeseries,
@@ -1607,5 +1609,5 @@ test('timeseries annotation lines do not get a z above the chart series (#45479)
     mockColorScale,
   );
   expect(result).toHaveLength(1);
-  expect(result[0].z ?? 2).toBeLessThanOrEqual(2);
+  expect(result[0].z).toBe(2);
 });
