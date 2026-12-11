@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Apache Superset 0.22.1\n"
 "Report-Msgid-Bugs-To: bestlong168@gmail.com\n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-11 01:36-0500\n"
 "PO-Revision-Date: 2019-01-04 22:19+0800\n"
 "Last-Translator: Shao Yu-Lung <bestlong168@gmail.com>\n"
 "Language: zh_TW\n"
@@ -388,6 +388,10 @@ msgstr "返回了 %(rows)d 行"
 
 #, python-format
 msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
 msgstr ""
 
 #. i18n: %(suggestion)s is one quoted parameter name.
@@ -2721,6 +2725,9 @@ msgid ""
 "from Recently Archived, or delete it permanently."
 msgstr ""
 
+msgid "An enabled query cost warning requires this field."
+msgstr ""
+
 msgid ""
 "An enclosed time range (both start and end) must be specified when using "
 "a Time Comparison."
@@ -3372,6 +3379,9 @@ msgstr "應用指標到"
 msgid "Apply the level 1 date range to this level's time column."
 msgstr ""
 
+msgid "Apply warnings to all SQL Lab users on this connection"
+msgstr ""
+
 msgid "April"
 msgstr "四月"
 
@@ -3624,6 +3634,10 @@ msgstr "相關的警示和報告"
 
 msgid "Asynchronous query execution"
 msgstr "異步執行查詢"
+
+#, python-format
+msgid "At least %(value)s"
+msgstr ""
 
 msgid "Athena work group to run queries against"
 msgstr ""
@@ -3914,6 +3928,12 @@ msgstr "大數字與時間段比較"
 msgid "Big Number with Trendline"
 msgstr "带趋势線的數字"
 
+msgid "BigQuery cannot provide an estimate when row-level security hides usage."
+msgstr ""
+
+msgid "BigQuery is temporarily unable to provide a query cost estimate."
+msgstr ""
+
 msgid ""
 "BigQuery quota exceeded while listing projects. Please retry later or "
 "request a quota increase from Google Cloud."
@@ -4125,6 +4145,9 @@ msgstr "使用行名作為排序關鍵字"
 
 msgid "By value: use metric values as sorting key"
 msgstr "使用度量值作為排序關鍵字"
+
+msgid "Bytes"
+msgstr ""
 
 #, fuzzy
 msgid "CC recipients"
@@ -6715,6 +6738,9 @@ msgstr "彙總的熱圖儲存格中不提供自訂欄位"
 msgid "Custom time filter plugin"
 msgstr "自定義時間過濾器插件"
 
+msgid "Custom time presets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -8150,6 +8176,9 @@ msgstr "鑽取詳情"
 msgid "Disable embedding?"
 msgstr "禁用嵌入嗎？"
 
+msgid "Disable saved rule"
+msgstr ""
+
 msgid "Disabled"
 msgstr "禁用"
 
@@ -9063,8 +9092,16 @@ msgstr "啟用矩陣化"
 msgid "Enable node dragging"
 msgstr "啟用節點拖動"
 
+msgid "Enable pre-run warnings"
+msgstr ""
+
 msgid "Enable query cost estimation"
 msgstr "啟用查詢成本估算"
+
+msgid ""
+"Enable query cost estimation to activate pre-run warnings. Saved settings"
+" are retained."
+msgstr ""
 
 msgid "Enable row expansion in schemas"
 msgstr "在模式中啟用行展開功能"
@@ -9168,14 +9205,34 @@ msgstr "輸入新密碼"
 msgid "Enter a part of the object name"
 msgstr "是否填充對象"
 
+msgid "Enter a positive, finite warning threshold."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Enter a value transform before validating against data."
 msgstr "請先輸入值轉換，再針對資料進行驗證。"
 
+msgid "Enter a warning threshold no greater than 9,007,199,254,740,991."
+msgstr ""
+
+msgid "Enter a warning threshold."
+msgstr ""
+
 #, fuzzy
 msgid "Enter alert name"
 msgstr "告警名稱"
+
+msgid ""
+"Enter an amount that equals positive whole bytes, no greater than "
+"9,007,199,254,740,991."
+msgstr ""
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
+msgstr ""
 
 msgid "Enter duration in seconds"
 msgstr "输入間隔時間(秒)"
@@ -9273,6 +9330,9 @@ msgstr "告警名稱"
 #, fuzzy
 msgid "Enter values"
 msgstr "輸入值"
+
+msgid "Enter whole bytes, no greater than 9,007,199,254,740,991."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9474,6 +9534,20 @@ msgstr "對所選的查詢進行成本估算"
 
 msgid "Estimate the cost before running a query"
 msgstr "在運行查詢之前計算成本估算"
+
+msgid "Estimated bytes processed"
+msgstr ""
+
+msgid "Estimated planner cost"
+msgstr ""
+
+msgid "Estimated usage, not a guaranteed bill."
+msgstr ""
+
+msgid ""
+"Estimated usage, not a guaranteed bill. 1 MB = 1,000,000 bytes; 1 GB = "
+"1,000,000,000 bytes."
+msgstr ""
 
 #, fuzzy
 msgid "Event"
@@ -10593,6 +10667,9 @@ msgstr "請修正額外 JSON 以編輯認證"
 msgid ""
 "Fix the JSON errors below to edit colors here; your changes sync "
 "automatically once the JSON is valid again."
+msgstr ""
+
+msgid "Fix the query cost warning settings in Advanced."
 msgstr ""
 
 msgid ""
@@ -11875,6 +11952,9 @@ msgstr "累積運算符無效：%(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "已儲存指標中的貨幣代碼無效"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -12004,6 +12084,12 @@ msgstr "無效的標籤頁 ID：%(tab_ids)s"
 #, fuzzy, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "欄位 %(column)s 的時間篩選值無效"
+
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -14564,6 +14650,12 @@ msgstr "無 -> 箭頭"
 msgid "None -> None"
 msgstr "無 -> 無"
 
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -15863,6 +15955,9 @@ msgstr ""
 msgid "Plain"
 msgstr "平铺"
 
+msgid "Planner cost is relative, not dollars or memory."
+msgstr ""
+
 msgid ""
 "Please check your query and confirm that all template parameters are "
 "surround by double braces, for example, \"{{ ds }}\". Then, try running "
@@ -16373,6 +16468,12 @@ msgstr "查詢名稱"
 
 msgid "Query preview"
 msgstr "查詢預覽"
+
+msgid "Query warning"
+msgstr ""
+
+msgid "Query warning check failed."
+msgstr ""
 
 msgid "Query was stopped"
 msgstr "查詢被終止。"
@@ -17636,6 +17737,9 @@ msgstr "以此身分執行警示查詢"
 msgid "Run alert query as type"
 msgstr "以此類型執行警示查詢"
 
+msgid "Run anyway"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Run as"
@@ -18016,6 +18120,11 @@ msgid ""
 msgstr ""
 "已儲存的語意選取使用較舊的識別格式。請重設並明確重新選取指標與維度，然後儲存圖表。顯示標題無法自動復原。對於 API 請求，請選取目前的成員 "
 "ID，並從資料來源中繼資料或 MCP list_metrics 提供 semantic_selection_version。"
+
+msgid ""
+"Saved warning settings are invalid. Turn warnings off to clear invalid "
+"fields."
+msgstr ""
 
 msgid "Saving your changes…"
 msgstr ""
@@ -21545,6 +21654,14 @@ msgstr ""
 "1. engine_params 對象在調用 sqlalchemy.create_engine 時被引用, metadata_params 在調用"
 " sqlalchemy.MetaData 時被引用。"
 
+msgid "The estimate exceeds this connection's warning threshold."
+msgstr ""
+
+msgid ""
+"The estimate is unavailable or cannot establish whether usage is within "
+"the warning threshold."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, ro, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -22064,6 +22181,26 @@ msgstr ""
 "找不到圖表 ID "
 "%(chart_id)s（由註解圖層「%(layer_name)s」引用）的查詢上下文。請確認圖表已正確設定，且具有有效的查詢上下文。"
 
+msgid "The query cost estimate timed out."
+msgstr ""
+
+msgid "The query cost warning enabled setting must be a boolean."
+msgstr ""
+
+msgid "The query cost warning metric is not supported by this engine."
+msgstr ""
+
+msgid "The query cost warning threshold must be a positive finite number."
+msgstr ""
+
+msgid "The query cost warning threshold must be no greater than 9007199254740991."
+msgstr ""
+
+msgid ""
+"The query cost warning threshold must be whole bytes no greater than "
+"9007199254740991."
+msgstr ""
+
 msgid "The query couldn't be loaded"
 msgstr "這個查詢無法被加载"
 
@@ -22082,6 +22219,9 @@ msgstr "查詢無结果"
 msgid ""
 "The query used a function (e.g. sequence()) that generated more entries "
 "than the engine allows. Reduce the range or step size."
+msgstr ""
+
+msgid "The query warning response was invalid."
 msgstr ""
 
 #, python-format
@@ -22161,6 +22301,12 @@ msgstr "報告已創建"
 msgid "The role has been updated successfully."
 msgstr "注释已更新。"
 
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -22180,6 +22326,14 @@ msgstr "已達到圖表設定的列數限制。圖表可能只顯示部分資料
 #, fuzzy, python-format
 msgid "The sample row limit was reached. This %s may contain more rows."
 msgstr "已達到範例資料列上限。此%s可能包含更多資料列。"
+
+msgid "The saved query cost warning rule is invalid."
+msgstr ""
+
+msgid ""
+"The saved warning metric is not supported by this engine. Turn warnings "
+"off or enter a new threshold."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -22625,6 +22779,9 @@ msgstr ""
 #, fuzzy
 msgid "The visible title of the layer"
 msgstr "在柱子上方顯示值"
+
+msgid "The warning audience setting must be a boolean."
+msgstr ""
 
 msgid "The way the ticks are laid out on the X-axis"
 msgstr "X軸刻度的布局方式"
@@ -23582,6 +23739,9 @@ msgstr ""
 "此引擎在 %(column)s 上比較的 %(operator)s "
 "值少於篩選器所帶的內容，因此沒有可讓分區欄位上的謂詞取代的對應。請對應一個引擎會完整比較的欄位，以對應此運算子。"
 
+msgid "This engine does not support pre-run warnings."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
 msgid "This export was requested on %(when)s UTC."
@@ -23643,6 +23803,11 @@ msgstr "此篩選器尚未套用至任何圖表"
 #, fuzzy, python-format
 msgid "This filter might be incompatible with current %s"
 msgstr "此篩選器可能與目前的 %s 不相容"
+
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -23749,6 +23914,11 @@ msgid ""
 "safety of external destinations."
 msgstr "此連結將帶您前往外部網站。我們無法保證外部目的地的安全性。"
 
+msgid ""
+"This lower-bound estimate cannot establish whether usage is within the "
+"warning threshold."
+msgstr ""
+
 msgid "This markdown component has an error."
 msgstr "此 markdown 組件有錯誤。"
 
@@ -23842,6 +24012,11 @@ msgid ""
 msgstr "此樞紐分析表使用了舊版的每表彙總設定，視您升級前的版本而定，該設定可能已過時或不正確。現在已能正確計算，因此總計與小計可能與先前不同。請先驗證，然後確認此通知或儲存圖表。"
 
 msgid "This placement has no data binding."
+msgstr ""
+
+msgid ""
+"This query preparation is no longer available or has changed. Run the "
+"query again."
 msgstr ""
 
 #, python-format
@@ -24115,6 +24290,9 @@ msgstr "確定重要性的閥值 α 水平"
 #, fuzzy
 msgid "Threshold for Other"
 msgstr "閥值"
+
+msgid "Threshold size unit"
+msgstr ""
 
 #, fuzzy
 msgid "Threshold: "
@@ -24399,6 +24577,9 @@ msgstr "權杖請求 URI"
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -24418,6 +24599,10 @@ msgid ""
 "Too many sub-slices requested. The maximum allowed is %(max)s, but "
 "%(count)s were requested."
 msgstr "請求的子切片過多。允許的最大數量為 %(max)s，但已請求 %(count)s 個。"
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -25250,6 +25435,10 @@ msgid "Unverified"
 msgstr "未命名"
 
 #, python-format
+msgid "Up to %(value)s"
+msgstr ""
+
+#, python-format
 msgid "Up to %s"
 msgstr ""
 
@@ -26013,6 +26202,21 @@ msgstr "資料倉儲"
 msgid "Warning"
 msgstr "警告！"
 
+msgid "Warning checks are unavailable for custom SQL transformations."
+msgstr ""
+
+msgid "Warning checks require a single read-only SELECT."
+msgstr ""
+
+msgid "Warning threshold"
+msgstr ""
+
+msgid "Warning threshold (bytes processed)"
+msgstr ""
+
+msgid "Warning threshold (planner cost)"
+msgstr ""
+
 msgid "Warning!"
 msgstr "警告！"
 
@@ -26028,6 +26232,9 @@ msgid ""
 "Warning: ILIKE queries may be slow on large datasets as they cannot use "
 "indexes effectively."
 msgstr "警告：ILIKE 查詢在大型資料集上可能較慢，因為無法有效使用索引。"
+
+msgid "Warnings are inactive because ESTIMATE_QUERY_COST is off."
+msgstr ""
 
 #, fuzzy
 msgid "Was unable to check your query"
@@ -26243,6 +26450,12 @@ msgid ""
 "When unchecked, colors from the selected color scheme will be used for "
 "time shifted series"
 msgstr "未勾選時，將使用所選色彩方案中的顏色來呈現時間偏移的系列"
+
+msgid ""
+"When unchecked, only users with estimation permission receive warnings; "
+"other users run normally. This does not grant access to the manual "
+"estimator or to additional data."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -27616,6 +27829,9 @@ msgstr "按钮（cmd + z）直到你保存它。"
 msgid "by using"
 msgstr "基於"
 
+msgid "bytes"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "cannot be deleted because %s dataset is still attached to it."
@@ -27962,6 +28178,9 @@ msgstr "例如：xy12345.us-east-2.aws"
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "例如，CI/CD Pipeline、Analytics Script"
 
+msgid "e.g., Last 5 minutes"
+msgstr ""
+
 #, fuzzy
 msgid "edit mode"
 msgstr "編輯模式"
@@ -28269,6 +28488,9 @@ msgstr "分鐘"
 msgid "month"
 msgstr "月"
 
+msgid "month to date"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
@@ -28426,6 +28648,9 @@ msgstr ""
 msgid "pixels"
 msgstr "像素"
 
+msgid "planner cost units"
+msgstr ""
+
 msgid "previous calendar month"
 msgstr "前一月"
 
@@ -28448,6 +28673,9 @@ msgstr "提供授權"
 #, fuzzy
 msgid "quarter"
 msgstr "季度"
+
+msgid "quarter to date"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -28780,6 +29008,9 @@ msgstr "週六為一週结束"
 msgid "week starting Sunday"
 msgstr "週日為一週開始"
 
+msgid "week to date"
+msgstr ""
+
 #, fuzzy
 msgid "working timeout"
 msgstr "執行超時"
@@ -28814,6 +29045,9 @@ msgstr "y：每行內的值已正規化"
 
 msgid "year"
 msgstr "年"
+
+msgid "year to date"
+msgstr ""
 
 msgid "you do not have permission to edit this dashboard."
 msgstr ""

@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-11 01:36-0500\n"
 "PO-Revision-Date: 2026-01-25 16:09+1300\n"
 "Last-Translator: karo.co.nz\n"
 "Language: mi\n"
@@ -417,6 +417,10 @@ msgstr "%(rows)d rārangi i whakahokia mai"
 
 #, python-format
 msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
 msgstr ""
 
 #. i18n: %(suggestion)s is one quoted parameter name.
@@ -2768,6 +2772,9 @@ msgid ""
 "from Recently Archived, or delete it permanently."
 msgstr ""
 
+msgid "An enabled query cost warning requires this field."
+msgstr ""
+
 msgid ""
 "An enclosed time range (both start and end) must be specified when using "
 "a Time Comparison."
@@ -3432,6 +3439,9 @@ msgstr "Whakahaeretia ngā ine ki"
 msgid "Apply the level 1 date range to this level's time column."
 msgstr ""
 
+msgid "Apply warnings to all SQL Lab users on this connection"
+msgstr ""
+
 msgid "April"
 msgstr "Paenga-whāwhā"
 
@@ -3689,6 +3699,10 @@ msgstr "Ngā whakatūpato me ngā pūrongo e pā ana"
 msgid "Asynchronous query execution"
 msgstr "Whakatutukitanga pātai kore-hangarite"
 
+#, python-format
+msgid "At least %(value)s"
+msgstr ""
+
 msgid "Athena work group to run queries against"
 msgstr ""
 
@@ -3944,6 +3958,12 @@ msgstr "Tau Nui me te Whakatairite Wā"
 msgid "Big Number with Trendline"
 msgstr "Tau Nui me te Rārangi Ia"
 
+msgid "BigQuery cannot provide an estimate when row-level security hides usage."
+msgstr ""
+
+msgid "BigQuery is temporarily unable to provide a query cost estimate."
+msgstr ""
+
 msgid ""
 "BigQuery quota exceeded while listing projects. Please retry later or "
 "request a quota increase from Google Cloud."
@@ -4157,6 +4177,9 @@ msgstr "Mā te kī: whakamahia ngā ingoa rārangi hei kī kōmaka"
 
 msgid "By value: use metric values as sorting key"
 msgstr "Mā te uara: whakamahia ngā uara ine hei kī kōmaka"
+
+msgid "Bytes"
+msgstr ""
 
 msgid "CC recipients"
 msgstr "Kaiwhakawhiti CC"
@@ -6686,6 +6709,9 @@ msgstr "Kāore ngā āpure whakaahuatia i wātea i roto i ngā pūtau mahere wer
 msgid "Custom time filter plugin"
 msgstr "Mono tātari wā ritenga"
 
+msgid "Custom time presets"
+msgstr ""
+
 msgid "Custom width of the screenshot in pixels"
 msgstr "Whānui ritenga o te hopuataata i ngā pika"
 
@@ -8128,6 +8154,9 @@ msgstr "Whakakore i te keri ki te taipitopito"
 msgid "Disable embedding?"
 msgstr "Whakakore i te tāmau?"
 
+msgid "Disable saved rule"
+msgstr ""
+
 msgid "Disabled"
 msgstr "Kua Whakakorehia"
 
@@ -9022,8 +9051,16 @@ msgstr "Whakamana matrixify"
 msgid "Enable node dragging"
 msgstr "Whakahohe pona tō"
 
+msgid "Enable pre-run warnings"
+msgstr ""
+
 msgid "Enable query cost estimation"
 msgstr "Whakahohe tauwhitinga utu pātai"
+
+msgid ""
+"Enable query cost estimation to activate pre-run warnings. Saved settings"
+" are retained."
+msgstr ""
 
 msgid "Enable row expansion in schemas"
 msgstr "Whakahohe whakawhānuitanga rārangi i ngā hanga"
@@ -9125,13 +9162,33 @@ msgstr "Whakauruhia he kupuhipa hou"
 msgid "Enter a part of the object name"
 msgstr "Mēnā ka whakakī i ngā ahanoa"
 
+msgid "Enter a positive, finite warning threshold."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Enter a value transform before validating against data."
 msgstr "Whakauruhia he whakawhitinga uara i mua i te manatoko ki ngā raraunga."
 
+msgid "Enter a warning threshold no greater than 9,007,199,254,740,991."
+msgstr ""
+
+msgid "Enter a warning threshold."
+msgstr ""
+
 msgid "Enter alert name"
 msgstr "Tāuru ingoa matohi"
+
+msgid ""
+"Enter an amount that equals positive whole bytes, no greater than "
+"9,007,199,254,740,991."
+msgstr ""
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
+msgstr ""
 
 msgid "Enter duration in seconds"
 msgstr "Tāuru roa i ngā hēkona"
@@ -9219,6 +9276,9 @@ msgstr "Tāuru ingoa matohi"
 #, fuzzy
 msgid "Enter values"
 msgstr "Whakaurua ngā uara"
+
+msgid "Enter whole bytes, no greater than 9,007,199,254,740,991."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9414,6 +9474,20 @@ msgstr "Tauwhitinga utu pātai kua tīpakohia"
 
 msgid "Estimate the cost before running a query"
 msgstr "Tauwhitinga te utu i mua i te whakahaere i tētahi pātai"
+
+msgid "Estimated bytes processed"
+msgstr ""
+
+msgid "Estimated planner cost"
+msgstr ""
+
+msgid "Estimated usage, not a guaranteed bill."
+msgstr ""
+
+msgid ""
+"Estimated usage, not a guaranteed bill. 1 MB = 1,000,000 bytes; 1 GB = "
+"1,000,000,000 bytes."
+msgstr ""
 
 msgid "Event"
 msgstr "Kaupapa"
@@ -10502,6 +10576,9 @@ msgstr "Whakatikahia te JSON Atu hei whakatika i te whakamana"
 msgid ""
 "Fix the JSON errors below to edit colors here; your changes sync "
 "automatically once the JSON is valid again."
+msgstr ""
+
+msgid "Fix the query cost warning settings in Advanced."
 msgstr ""
 
 msgid ""
@@ -11752,6 +11829,9 @@ msgstr "Kaiwhakahaere whakakōputu muhu: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "Waehere moni muhu i ngā ine kua tiakina"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -11866,6 +11946,12 @@ msgstr "Ngā ID ripa muhu: %(tab_ids)s"
 #, fuzzy, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "Kore e tika ana te tau tātari wā mō te pou %(column)s"
+
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -14336,6 +14422,12 @@ msgstr "Kāore -> Pere"
 msgid "None -> None"
 msgstr "Kāore -> Kāore"
 
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -15618,6 +15710,9 @@ msgstr ""
 "Tēnā tirohia tō pātai mō ngā hapa wetereo i, tata ki \"%(syntax_error)s\""
 " rānei. Kātahi, whakamātauhia anō tō pātai."
 
+msgid "Planner cost is relative, not dollars or memory."
+msgstr ""
+
 msgid ""
 "Please check your query and confirm that all template parameters are "
 "surround by double braces, for example, \"{{ ds }}\". Then, try running "
@@ -16114,6 +16209,12 @@ msgstr "Ingoa pātai"
 
 msgid "Query preview"
 msgstr "Arokite pātai"
+
+msgid "Query warning"
+msgstr ""
+
+msgid "Query warning check failed."
+msgstr ""
 
 msgid "Query was stopped"
 msgstr "I whakamutua te pātai"
@@ -17369,6 +17470,9 @@ msgstr "Whakahaerehia te pātai whakatūpato hei"
 msgid "Run alert query as type"
 msgstr "Whakahaerehia te pātai whakatūpato hei momo"
 
+msgid "Run anyway"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Run as"
@@ -17752,6 +17856,11 @@ msgstr ""
 "whakaatu. Mō ngā tono API, tīpakohia ngā ID mema o nāianei, ā, tukuna te "
 "semantic_selection_version mai i ngā raraunga meta pūtake raraunga, i te "
 "MCP list_metrics rānei."
+
+msgid ""
+"Saved warning settings are invalid. Turn warnings off to clear invalid "
+"fields."
+msgstr ""
 
 msgid "Saving your changes…"
 msgstr ""
@@ -21276,6 +21385,14 @@ msgid ""
 "call."
 msgstr "Ka wewetea te ahanoa engine_params ki te waea sqlalchemy.create_engine."
 
+msgid "The estimate exceeds this connection's warning threshold."
+msgstr ""
+
+msgid ""
+"The estimate is unavailable or cannot establish whether usage is within "
+"the warning threshold."
+msgstr ""
+
 msgid "The exponent to compute all sizes from. \"EXP\" only"
 msgstr "Te pūmahi hei tatau i ngā rahi katoa mai. \"EXP\" anake"
 
@@ -21836,6 +21953,26 @@ msgstr ""
 " e te paparanga tāpiri '%(layer_name)s'). Tirohia kua whirihora tika te "
 "mahere, he horopaki pātai whaimana hoki tāna."
 
+msgid "The query cost estimate timed out."
+msgstr ""
+
+msgid "The query cost warning enabled setting must be a boolean."
+msgstr ""
+
+msgid "The query cost warning metric is not supported by this engine."
+msgstr ""
+
+msgid "The query cost warning threshold must be a positive finite number."
+msgstr ""
+
+msgid "The query cost warning threshold must be no greater than 9007199254740991."
+msgstr ""
+
+msgid ""
+"The query cost warning threshold must be whole bytes no greater than "
+"9007199254740991."
+msgstr ""
+
 msgid "The query couldn't be loaded"
 msgstr "Kāore i taea te uta i te pātai"
 
@@ -21856,6 +21993,9 @@ msgstr "Kāore i whakahoki raraunga te pātai"
 msgid ""
 "The query used a function (e.g. sequence()) that generated more entries "
 "than the engine allows. Reduce the range or step size."
+msgstr ""
+
+msgid "The query warning response was invalid."
 msgstr ""
 
 #, python-format
@@ -21946,6 +22086,12 @@ msgstr "Kua hangaia te pūrongo"
 msgid "The role has been updated successfully."
 msgstr "Kua whakahouhia te tohu"
 
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -21968,6 +22114,14 @@ msgid "The sample row limit was reached. This %s may contain more rows."
 msgstr ""
 "Kua tae ki te tepe rārangi tauira. Tērā pea he nui ake ngā rārangi o "
 "tēnei %s."
+
+msgid "The saved query cost warning rule is invalid."
+msgstr ""
+
+msgid ""
+"The saved warning metric is not supported by this engine. Turn warnings "
+"off or enter a new threshold."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -22465,6 +22619,9 @@ msgstr ""
 
 msgid "The visible title of the layer"
 msgstr "Te taitara kite o te papa"
+
+msgid "The warning audience setting must be a boolean."
+msgstr ""
 
 msgid "The way the ticks are laid out on the X-axis"
 msgstr "Te huarahi ka whakatakotohia ai ngā tika i te tukutuku-X"
@@ -23459,6 +23616,9 @@ msgstr ""
 "Mahere i tētahi pou e whakatauritea katoatia ana e te pūkaha hei whakaata"
 " i tēnei kaiwhakahaere."
 
+msgid "This engine does not support pre-run warnings."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
 msgid "This export was requested on %(when)s UTC."
@@ -23518,6 +23678,12 @@ msgstr "Kāore anō tēnei tātari kia whakahāngaia ki tētahi tūtohi"
 #, fuzzy, python-format
 msgid "This filter might be incompatible with current %s"
 msgstr "Tērā pea kāore tēnei tātari e hāngai ki te %s o nāianei"
+
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -23641,6 +23807,11 @@ msgstr ""
 "Ka kawe tēnei hononga i a koe ki tētahi pae tukutuku ō waho. Kāore mātou "
 "e taea ana te tūtohu i te haumarutanga o ngā wāhi ō waho."
 
+msgid ""
+"This lower-bound estimate cannot establish whether usage is within the "
+"warning threshold."
+msgstr ""
+
 msgid "This markdown component has an error."
 msgstr "He hapa tā tēnei waeine markdown."
 
@@ -23742,6 +23913,11 @@ msgstr ""
 " tēnei pānui, tiakina rānei te tūtohi."
 
 msgid "This placement has no data binding."
+msgstr ""
+
+msgid ""
+"This query preparation is no longer available or has changed. Run the "
+"query again."
 msgstr ""
 
 #, python-format
@@ -24042,6 +24218,9 @@ msgstr "Taumata paepae alpha mō te whakatau i te hiranga"
 msgid "Threshold for Other"
 msgstr "Paepae"
 
+msgid "Threshold size unit"
+msgstr ""
+
 msgid "Threshold: "
 msgstr "Paepae: "
 
@@ -24324,6 +24503,9 @@ msgstr "URI Tono Mōkihi"
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -24347,6 +24529,10 @@ msgid ""
 msgstr ""
 "He maha rawa ngā waehanga iti i tonohia. Ko te maha nui rawa atu e taea "
 "ana ko %(max)s, engari ko %(count)s i tonohia."
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -25174,6 +25360,10 @@ msgid "Unverified"
 msgstr "Kāore i Tautuhia"
 
 #, python-format
+msgid "Up to %(value)s"
+msgstr ""
+
+#, python-format
 msgid "Up to %s"
 msgstr ""
 
@@ -25947,6 +26137,21 @@ msgstr "Whare raraunga"
 msgid "Warning"
 msgstr "Whakatūpato"
 
+msgid "Warning checks are unavailable for custom SQL transformations."
+msgstr ""
+
+msgid "Warning checks require a single read-only SELECT."
+msgstr ""
+
+msgid "Warning threshold"
+msgstr ""
+
+msgid "Warning threshold (bytes processed)"
+msgstr ""
+
+msgid "Warning threshold (planner cost)"
+msgstr ""
+
 msgid "Warning!"
 msgstr "Whakatūpato!"
 
@@ -25966,6 +26171,9 @@ msgid ""
 msgstr ""
 "Whakaaraara: Ko ngā pātai ILIKE ka āhua puhoi i runga i ngā kohinga "
 "raraunga nui nā te kore āhei ki te whakamahi aratohu mōhiotia."
+
+msgid "Warnings are inactive because ESTIMATE_QUERY_COST is off."
+msgstr ""
 
 msgid "Was unable to check your query"
 msgstr "Kāore i taea te tirotiro i tō pātai"
@@ -26199,6 +26407,12 @@ msgid ""
 msgstr ""
 "Ina kāore i pātia, ka whakamahia ngā tae mai i te kaupapa tae kua "
 "tīpakohia mō ngā raupapa kua nekehia te wā"
+
+msgid ""
+"When unchecked, only users with estimation permission receive warnings; "
+"other users run normally. This does not grant access to the manual "
+"estimator or to additional data."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -27584,6 +27798,9 @@ msgstr "pātene (cmd + z) tae noa koe ka tiaki i ō huringa."
 msgid "by using"
 msgstr "mā te whakamahi i"
 
+msgid "bytes"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "cannot be deleted because %s dataset is still attached to it."
@@ -27892,6 +28109,9 @@ msgstr "hei tauira xy12345.us-east-2.aws"
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "hei tauira, CI/CD Pipeline, Tuhinga Tātaritanga"
 
+msgid "e.g., Last 5 minutes"
+msgstr ""
+
 msgid "edit mode"
 msgstr "aratau whakatika"
 
@@ -28173,6 +28393,9 @@ msgstr "meneti"
 msgid "month"
 msgstr "marama"
 
+msgid "month to date"
+msgstr ""
+
 #, python-brace-format
 msgid "more than {max} {name}"
 msgstr "nui ake i {max} {name}"
@@ -28320,6 +28543,9 @@ msgstr ""
 msgid "pixels"
 msgstr "pika"
 
+msgid "planner cost units"
+msgstr ""
+
 msgid "previous calendar month"
 msgstr "marama maramataka tōmua"
 
@@ -28338,6 +28564,9 @@ msgstr "E hiahiatia ana te whakamana"
 
 msgid "quarter"
 msgstr "hautakiwā"
+
+msgid "quarter to date"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -28646,6 +28875,9 @@ msgstr "wiki ka mutu i te Hātarei"
 msgid "week starting Sunday"
 msgstr "wiki ka tīmata i te Rātapu"
 
+msgid "week to date"
+msgstr ""
+
 msgid "working timeout"
 msgstr "wā-pau mahi"
 
@@ -28663,6 +28895,9 @@ msgstr "y: ka whakawhānuitia ngā uara i roto i ia rārangi"
 
 msgid "year"
 msgstr "tau"
+
+msgid "year to date"
+msgstr ""
 
 msgid "you do not have permission to edit this dashboard."
 msgstr ""

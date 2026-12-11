@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-11 01:36-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: th\n"
@@ -462,6 +462,10 @@ msgstr "คืนค่า %(rows)d แถว"
 
 #, python-format
 msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
 msgstr ""
 
 #. i18n: %(suggestion)s is one quoted parameter name.
@@ -3664,6 +3668,9 @@ msgid ""
 "from Recently Archived, or delete it permanently."
 msgstr ""
 
+msgid "An enabled query cost warning requires this field."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -4658,6 +4665,9 @@ msgstr "ใช้เมตริกกับ"
 msgid "Apply the level 1 date range to this level's time column."
 msgstr ""
 
+msgid "Apply warnings to all SQL Lab users on this connection"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 #, fuzzy
@@ -4993,6 +5003,10 @@ msgstr "การแจ้งเตือนและรายงานที่
 #, fuzzy
 msgid "Asynchronous query execution"
 msgstr "การประมวลผลคำค้นหาแบบอะซิงโครนัส"
+
+#, python-format
+msgid "At least %(value)s"
+msgstr ""
 
 msgid "Athena work group to run queries against"
 msgstr ""
@@ -5407,6 +5421,12 @@ msgstr "ตัวเลขขนาดใหญ่พร้อมการเป
 msgid "Big Number with Trendline"
 msgstr "ตัวเลขขนาดใหญ่พร้อมเส้นแนวโน้ม"
 
+msgid "BigQuery cannot provide an estimate when row-level security hides usage."
+msgstr ""
+
+msgid "BigQuery is temporarily unable to provide a query cost estimate."
+msgstr ""
+
 msgid ""
 "BigQuery quota exceeded while listing projects. Please retry later or "
 "request a quota increase from Google Cloud."
@@ -5727,6 +5747,9 @@ msgstr "ตามคีย์: ใช้ชื่อแถวเป็นคี�
 #, fuzzy
 msgid "By value: use metric values as sorting key"
 msgstr "ตามค่า: ใช้ค่าเมตริกเป็นคีย์เรียงลำดับ"
+
+msgid "Bytes"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, pl, ru, sk, sl, uk]
@@ -9398,6 +9421,9 @@ msgstr "ฟิลด์กำหนดเองไม่สามารถใช
 msgid "Custom time filter plugin"
 msgstr "ปลั๊กอินตัวกรองเวลากำหนดเอง"
 
+msgid "Custom time presets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk]
 #, fuzzy
@@ -11527,6 +11553,9 @@ msgstr "ปิดใช้งานการเจาะลึกรายละ
 msgid "Disable embedding?"
 msgstr "ปิดใช้งานการฝัง?"
 
+msgid "Disable saved rule"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -12867,11 +12896,19 @@ msgstr "เปิดใช้งาน Matrixify"
 msgid "Enable node dragging"
 msgstr "เปิดใช้งานการลากโหนด"
 
+msgid "Enable pre-run warnings"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
 msgid "Enable query cost estimation"
 msgstr "เปิดใช้งานการประมาณค่าใช้จ่ายของการสืบค้น"
+
+msgid ""
+"Enable query cost estimation to activate pre-run warnings. Saved settings"
+" are retained."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -13030,16 +13067,36 @@ msgstr "ป้อนรหัสผ่านใหม่"
 msgid "Enter a part of the object name"
 msgstr "ป้อนส่วนหนึ่งของชื่อออบเจ็กต์"
 
+msgid "Enter a positive, finite warning threshold."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Enter a value transform before validating against data."
 msgstr "ป้อนการแปลงค่าก่อนตรวจสอบกับข้อมูล"
+
+msgid "Enter a warning threshold no greater than 9,007,199,254,740,991."
+msgstr ""
+
+msgid "Enter a warning threshold."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, ru, sk, sl, uk]
 #, fuzzy
 msgid "Enter alert name"
 msgstr "ป้อนชื่อการแจ้งเตือน"
+
+msgid ""
+"Enter an amount that equals positive whole bytes, no greater than "
+"9,007,199,254,740,991."
+msgstr ""
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -13161,6 +13218,9 @@ msgstr "ป้อนชื่อธีม"
 #, fuzzy
 msgid "Enter values"
 msgstr "ป้อนค่า"
+
+msgid "Enter whole bytes, no greater than 9,007,199,254,740,991."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -13450,6 +13510,20 @@ msgstr "ประมาณการค่าใช้จ่ายของคิ
 #, fuzzy
 msgid "Estimate the cost before running a query"
 msgstr "ประมาณการค่าใช้จ่ายก่อนรันคิวรี"
+
+msgid "Estimated bytes processed"
+msgstr ""
+
+msgid "Estimated planner cost"
+msgstr ""
+
+msgid "Estimated usage, not a guaranteed bill."
+msgstr ""
+
+msgid ""
+"Estimated usage, not a guaranteed bill. 1 MB = 1,000,000 bytes; 1 GB = "
+"1,000,000,000 bytes."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
@@ -14926,6 +15000,9 @@ msgstr "แก้ไข Extra JSON เพื่อแก้ไขการรั
 msgid ""
 "Fix the JSON errors below to edit colors here; your changes sync "
 "automatically once the JSON is valid again."
+msgstr ""
+
+msgid "Fix the query cost warning settings in Advanced."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
@@ -16752,6 +16829,9 @@ msgstr "ตัวดำเนินการสะสมไม่ถูกต้
 msgid "Invalid currency code in saved metrics"
 msgstr "รหัสสกุลเงินไม่ถูกต้องในเมตริกที่บันทึกไว้"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -16911,6 +16991,12 @@ msgstr "ID แท็บไม่ถูกต้อง: %(tab_ids)s"
 #, fuzzy, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "ค่าตัวกรองเวลาไม่ถูกต้องสำหรับคอลัมน์ %(column)s"
+
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -20535,6 +20621,12 @@ msgstr "ไม่มี -> ลูกศร"
 msgid "None -> None"
 msgstr "ไม่มี -> ไม่มี"
 
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -22384,6 +22476,9 @@ msgstr ""
 msgid "Plain"
 msgstr "ธรรมดา"
 
+msgid "Planner cost is relative, not dollars or memory."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -23152,6 +23247,12 @@ msgstr "ชื่อการสืบค้น"
 #, fuzzy
 msgid "Query preview"
 msgstr "ตัวอย่างการสืบค้น"
+
+msgid "Query warning"
+msgstr ""
+
+msgid "Query warning check failed."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -24878,6 +24979,9 @@ msgstr "รันคิวรีการแจ้งเตือนในฐา
 msgid "Run alert query as type"
 msgstr "รันคิวรีการแจ้งเตือนในฐานะประเภท"
 
+msgid "Run anyway"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Run as"
@@ -25471,6 +25575,11 @@ msgstr ""
 "ไม่สามารถกู้คืนชื่อที่แสดงโดยอัตโนมัติได้ สำหรับคำขอ API ให้เลือก ID "
 "สมาชิกปัจจุบัน และระบุ semantic_selection_version "
 "จากข้อมูลเมตาของแหล่งข้อมูลหรือ MCP list_metrics"
+
+msgid ""
+"Saved warning settings are invalid. Turn warnings off to clear invalid "
+"fields."
+msgstr ""
 
 msgid "Saving your changes…"
 msgstr ""
@@ -30469,6 +30578,14 @@ msgid ""
 "call."
 msgstr "ออบเจ็กต์ engine_params จะถูก unpack ลงในการเรียก sqlalchemy.create_engine"
 
+msgid "The estimate exceeds this connection's warning threshold."
+msgstr ""
+
+msgid ""
+"The estimate is unavailable or cannot establish whether usage is within "
+"the warning threshold."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, es,
 # fr, ja, lv, mi, ru, sk, uk]
 #, fuzzy
@@ -31140,6 +31257,26 @@ msgstr ""
 "(ที่อ้างอิงโดยเลเยอร์คำอธิบายประกอบ '%(layer_name)s') "
 "โปรดตรวจสอบว่าแผนภูมิได้รับการกำหนดค่าอย่างถูกต้องและมีบริบทคิวรีที่ใช้ได้"
 
+msgid "The query cost estimate timed out."
+msgstr ""
+
+msgid "The query cost warning enabled setting must be a boolean."
+msgstr ""
+
+msgid "The query cost warning metric is not supported by this engine."
+msgstr ""
+
+msgid "The query cost warning threshold must be a positive finite number."
+msgstr ""
+
+msgid "The query cost warning threshold must be no greater than 9007199254740991."
+msgstr ""
+
+msgid ""
+"The query cost warning threshold must be whole bytes no greater than "
+"9007199254740991."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
@@ -31172,6 +31309,9 @@ msgstr "คิวรีไม่มีข้อมูลที่ส่งคื
 msgid ""
 "The query used a function (e.g. sequence()) that generated more entries "
 "than the engine allows. Reduce the range or step size."
+msgstr ""
+
+msgid "The query warning response was invalid."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
@@ -31294,6 +31434,12 @@ msgstr "ทำสำเนาบทบาทเรียบร้อยแล้
 msgid "The role has been updated successfully."
 msgstr "อัปเดตบทบาทเรียบร้อยแล้ว"
 
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -31313,6 +31459,14 @@ msgstr "ถึงขีดจำกัดแถวที่กำหนดสำ
 #, fuzzy, python-format
 msgid "The sample row limit was reached. This %s may contain more rows."
 msgstr "ถึงขีดจำกัดจำนวนแถวตัวอย่างแล้ว %s นี้อาจมีแถวมากกว่านี้"
+
+msgid "The saved query cost warning rule is invalid."
+msgstr ""
+
+msgid ""
+"The saved warning metric is not supported by this engine. Turn warnings "
+"off or enter a new threshold."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -31890,6 +32044,9 @@ msgstr ""
 #, fuzzy
 msgid "The visible title of the layer"
 msgstr "ชื่อที่แสดงของเลเยอร์"
+
+msgid "The warning audience setting must be a boolean."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -33102,6 +33259,9 @@ msgstr ""
 "จึงไม่มีค่าสะท้อนที่เพรดิเคตบนคอลัมน์พาร์ติชันจะใช้แทนได้ "
 "โปรดแมปคอลัมน์ที่เอนจินเปรียบเทียบอย่างครบถ้วนเพื่อสะท้อนตัวดำเนินการนี้"
 
+msgid "This engine does not support pre-run warnings."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
 msgid "This export was requested on %(when)s UTC."
@@ -33169,6 +33329,11 @@ msgstr "ตัวกรองนี้ยังไม่ได้ถูกนำ
 #, fuzzy, python-format
 msgid "This filter might be incompatible with current %s"
 msgstr "ตัวกรองนี้อาจเข้ากันไม่ได้กับ %s ปัจจุบัน"
+
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, ja, lv,
 # ru, sk, uk]
@@ -33297,6 +33462,11 @@ msgstr ""
 "ลิงก์นี้จะพาคุณไปยังเว็บไซต์ภายนอก "
 "เราไม่สามารถรับประกันความปลอดภัยของปลายทางภายนอกได้"
 
+msgid ""
+"This lower-bound estimate cannot establish whether usage is within the "
+"warning threshold."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -33406,6 +33576,11 @@ msgstr ""
 "จากนั้นรับทราบประกาศนี้หรือบันทึกแผนภูมิ"
 
 msgid "This placement has no data binding."
+msgstr ""
+
+msgid ""
+"This query preparation is no longer available or has changed. Run the "
+"query again."
 msgstr ""
 
 #, python-format
@@ -33748,6 +33923,9 @@ msgstr "ระดับอัลฟาสำหรับการกำหนด
 #, fuzzy
 msgid "Threshold for Other"
 msgstr "เกณฑ์สำหรับ \"อื่นๆ\""
+
+msgid "Threshold size unit"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, ru, sk, sl, uk]
@@ -34202,6 +34380,9 @@ msgstr "Token Request URI"
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -34223,6 +34404,10 @@ msgid ""
 msgstr ""
 "มีการร้องขอซับสไลซ์มากเกินไป จำนวนสูงสุดที่อนุญาตคือ %(max)s "
 "แต่มีการร้องขอ %(count)s รายการ"
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -35331,6 +35516,10 @@ msgid "Unverified"
 msgstr "ยังไม่ได้ตรวจสอบ"
 
 #, python-format
+msgid "Up to %(value)s"
+msgstr ""
+
+#, python-format
 msgid "Up to %s"
 msgstr ""
 
@@ -36423,6 +36612,21 @@ msgstr "คลังข้อมูล"
 msgid "Warning"
 msgstr "คำเตือน"
 
+msgid "Warning checks are unavailable for custom SQL transformations."
+msgstr ""
+
+msgid "Warning checks require a single read-only SELECT."
+msgstr ""
+
+msgid "Warning threshold"
+msgstr ""
+
+msgid "Warning threshold (bytes processed)"
+msgstr ""
+
+msgid "Warning threshold (planner cost)"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
 # zh_TW]
@@ -36447,6 +36651,9 @@ msgid ""
 msgstr ""
 "คำเตือน: คำค้นหา ILIKE "
 "อาจช้าบนชุดข้อมูลขนาดใหญ่เนื่องจากไม่สามารถใช้ดัชนีได้อย่างมีประสิทธิภาพ"
+
+msgid "Warnings are inactive because ESTIMATE_QUERY_COST is off."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
@@ -36767,6 +36974,12 @@ msgid ""
 msgstr ""
 "เมื่อไม่ได้ทำเครื่องหมาย "
 "จะใช้สีจากชุดสีที่เลือกสำหรับชุดข้อมูลที่เลื่อนเวลา"
+
+msgid ""
+"When unchecked, only users with estimation permission receive warnings; "
+"other users run normally. This does not grant access to the manual "
+"estimator or to additional data."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -38732,6 +38945,9 @@ msgstr "ปุ่ม (cmd + z) จนกว่าคุณจะบันทึ�
 msgid "by using"
 msgstr "โดยใช้"
 
+msgid "bytes"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "cannot be deleted because %s dataset is still attached to it."
@@ -39240,6 +39456,9 @@ msgstr "เช่น xy12345.us-east-2.aws"
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "เช่น CI/CD Pipeline, Analytics Script"
 
+msgid "e.g., Last 5 minutes"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk]
 #, fuzzy
@@ -39682,6 +39901,9 @@ msgstr "นาที"
 msgid "month"
 msgstr "เดือน"
 
+msgid "month to date"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 #, fuzzy, python-brace-format
@@ -39894,6 +40116,9 @@ msgstr ""
 msgid "pixels"
 msgstr "พิกเซล"
 
+msgid "planner cost units"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -39929,6 +40154,9 @@ msgstr "ต้องการการอนุญาต"
 #, fuzzy
 msgid "quarter"
 msgstr "ไตรมาส"
+
+msgid "quarter to date"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -40388,6 +40616,9 @@ msgstr "สัปดาห์สิ้นสุดวันเสาร์"
 msgid "week starting Sunday"
 msgstr "สัปดาห์เริ่มต้นวันอาทิตย์"
 
+msgid "week to date"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, lv, mi, ru, sk, sl, uk]
 #, fuzzy
@@ -40424,6 +40655,9 @@ msgstr "y: ค่าถูกทำให้เป็นมาตรฐานภ
 #, fuzzy
 msgid "year"
 msgstr "ปี"
+
+msgid "year to date"
+msgstr ""
 
 msgid "you do not have permission to edit this dashboard."
 msgstr ""

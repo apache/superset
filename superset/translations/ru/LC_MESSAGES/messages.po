@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-11 01:36-0500\n"
 "PO-Revision-Date: 2026-07-17 09:44+0100\n"
 "Last-Translator: Daniel Checheta\n"
 "Language: ru\n"
@@ -402,6 +402,10 @@ msgstr "Получено строк: %(rows)d"
 
 #, python-format
 msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
 msgstr ""
 
 #. i18n: %(suggestion)s is one quoted parameter name.
@@ -2684,6 +2688,9 @@ msgid ""
 "from Recently Archived, or delete it permanently."
 msgstr ""
 
+msgid "An enabled query cost warning requires this field."
+msgstr ""
+
 msgid ""
 "An enclosed time range (both start and end) must be specified when using "
 "a Time Comparison."
@@ -3296,6 +3303,9 @@ msgstr "Применить меры к"
 msgid "Apply the level 1 date range to this level's time column."
 msgstr ""
 
+msgid "Apply warnings to all SQL Lab users on this connection"
+msgstr ""
+
 msgid "April"
 msgstr "Апрель"
 
@@ -3546,6 +3556,10 @@ msgstr "Связанные оповещения и отчёты"
 msgid "Asynchronous query execution"
 msgstr "Асинхронное выполнение запросов"
 
+#, python-format
+msgid "At least %(value)s"
+msgstr ""
+
 msgid "Athena work group to run queries against"
 msgstr ""
 
@@ -3781,6 +3795,12 @@ msgstr "Карточка со сравнением периодов времен
 msgid "Big Number with Trendline"
 msgstr "Карточка с линией тренда"
 
+msgid "BigQuery cannot provide an estimate when row-level security hides usage."
+msgstr ""
+
+msgid "BigQuery is temporarily unable to provide a query cost estimate."
+msgstr ""
+
 msgid ""
 "BigQuery quota exceeded while listing projects. Please retry later or "
 "request a quota increase from Google Cloud."
@@ -3992,6 +4012,9 @@ msgstr "По ключу: использовать имена строк как �
 
 msgid "By value: use metric values as sorting key"
 msgstr "По значению: использовать значения мер как ключ сортировки"
+
+msgid "Bytes"
+msgstr ""
 
 msgid "CC recipients"
 msgstr "CC получатели"
@@ -6370,6 +6393,9 @@ msgstr "Пользовательские поля недоступны в агр
 msgid "Custom time filter plugin"
 msgstr "Пользовательский плагин фильтра времени"
 
+msgid "Custom time presets"
+msgstr ""
+
 msgid "Custom width of the screenshot in pixels"
 msgstr "Произвольная ширина скриншота (в пикселях)"
 
@@ -7744,6 +7770,9 @@ msgstr "Отключить переход к детализации"
 msgid "Disable embedding?"
 msgstr "Выключить встраивание?"
 
+msgid "Disable saved rule"
+msgstr ""
+
 msgid "Disabled"
 msgstr "Отключено"
 
@@ -8571,8 +8600,16 @@ msgstr "Включить матричное расположение"
 msgid "Enable node dragging"
 msgstr "Разрешить перемещение вершин"
 
+msgid "Enable pre-run warnings"
+msgstr ""
+
 msgid "Enable query cost estimation"
 msgstr "Разрешить оценку стоимости запроса"
+
+msgid ""
+"Enable query cost estimation to activate pre-run warnings. Saved settings"
+" are retained."
+msgstr ""
 
 msgid "Enable row expansion in schemas"
 msgstr "Включить развертывание строк в схемах"
@@ -8666,13 +8703,33 @@ msgstr "Введите новый пароль"
 msgid "Enter a part of the object name"
 msgstr "Введите часть имени объекта"
 
+msgid "Enter a positive, finite warning threshold."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Enter a value transform before validating against data."
 msgstr "Введите преобразование значения перед проверкой по данным."
 
+msgid "Enter a warning threshold no greater than 9,007,199,254,740,991."
+msgstr ""
+
+msgid "Enter a warning threshold."
+msgstr ""
+
 msgid "Enter alert name"
 msgstr "Введите имя оповещения"
+
+msgid ""
+"Enter an amount that equals positive whole bytes, no greater than "
+"9,007,199,254,740,991."
+msgstr ""
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
+msgstr ""
 
 msgid "Enter duration in seconds"
 msgstr "Введите время в секундах"
@@ -8752,6 +8809,9 @@ msgstr "Введите имя темы"
 #, fuzzy
 msgid "Enter values"
 msgstr "Введите значения"
+
+msgid "Enter whole bytes, no greater than 9,007,199,254,740,991."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -8935,6 +8995,20 @@ msgstr "Оценить стоимость выбранного запроса"
 
 msgid "Estimate the cost before running a query"
 msgstr "Спрогнозировать стоимость до выполнения запроса"
+
+msgid "Estimated bytes processed"
+msgstr ""
+
+msgid "Estimated planner cost"
+msgstr ""
+
+msgid "Estimated usage, not a guaranteed bill."
+msgstr ""
+
+msgid ""
+"Estimated usage, not a guaranteed bill. 1 MB = 1,000,000 bytes; 1 GB = "
+"1,000,000,000 bytes."
+msgstr ""
 
 msgid "Event"
 msgstr "Событие"
@@ -9946,6 +10020,9 @@ msgstr "Исправьте Extra JSON, чтобы изменить сертиф�
 msgid ""
 "Fix the JSON errors below to edit colors here; your changes sync "
 "automatically once the JSON is valid again."
+msgstr ""
+
+msgid "Fix the query cost warning settings in Advanced."
 msgstr ""
 
 msgid ""
@@ -11106,6 +11183,9 @@ msgstr "Некорректная агрегатная функция: %(operator
 msgid "Invalid currency code in saved metrics"
 msgstr "Некорректный код валюты в сохраненных мерах"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -11216,6 +11296,12 @@ msgstr "Некорректные ID вкладок: %(tab_ids)s"
 #, fuzzy, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "Недопустимое значение временного фильтра для столбца %(column)s"
+
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -13559,6 +13645,12 @@ msgstr "Ничего -> Стрелка"
 msgid "None -> None"
 msgstr "Ничего -> Ничего"
 
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -14800,6 +14892,9 @@ msgstr ""
 msgid "Plain"
 msgstr "Простой"
 
+msgid "Planner cost is relative, not dollars or memory."
+msgstr ""
+
 msgid ""
 "Please check your query and confirm that all template parameters are "
 "surround by double braces, for example, \"{{ ds }}\". Then, try running "
@@ -15260,6 +15355,12 @@ msgstr "Имя запроса"
 
 msgid "Query preview"
 msgstr "Предпросмотр запроса"
+
+msgid "Query warning"
+msgstr ""
+
+msgid "Query warning check failed."
+msgstr ""
 
 msgid "Query was stopped"
 msgstr "Запрос прерван"
@@ -16459,6 +16560,9 @@ msgstr "Выполнять запрос оповещения от имени"
 msgid "Run alert query as type"
 msgstr "Выполнять запрос оповещения как тип"
 
+msgid "Run anyway"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Run as"
@@ -16822,6 +16926,11 @@ msgstr ""
 " автоматически. Для API-запросов выберите текущие идентификаторы "
 "элементов и передайте semantic_selection_version из метаданных источника "
 "данных или MCP list_metrics."
+
+msgid ""
+"Saved warning settings are invalid. Turn warnings off to clear invalid "
+"fields."
+msgstr ""
 
 msgid "Saving your changes…"
 msgstr ""
@@ -20072,6 +20181,14 @@ msgid ""
 "call."
 msgstr "Объект engine_params вызывает sqlalchemy.create_engine"
 
+msgid "The estimate exceeds this connection's warning threshold."
+msgstr ""
+
+msgid ""
+"The estimate is unavailable or cannot establish whether usage is within "
+"the warning threshold."
+msgstr ""
+
 msgid "The exponent to compute all sizes from. \"EXP\" only"
 msgstr ""
 "Экспонента, используемая для вычисления всех размеров. Доступно только "
@@ -20614,6 +20731,26 @@ msgstr ""
 "слой аннотаций '%(layer_name)s') не найден. Убедитесь, что диаграмма "
 "настроена правильно и имеет допустимый контекст запроса."
 
+msgid "The query cost estimate timed out."
+msgstr ""
+
+msgid "The query cost warning enabled setting must be a boolean."
+msgstr ""
+
+msgid "The query cost warning metric is not supported by this engine."
+msgstr ""
+
+msgid "The query cost warning threshold must be a positive finite number."
+msgstr ""
+
+msgid "The query cost warning threshold must be no greater than 9007199254740991."
+msgstr ""
+
+msgid ""
+"The query cost warning threshold must be whole bytes no greater than "
+"9007199254740991."
+msgstr ""
+
 msgid "The query couldn't be loaded"
 msgstr "Запрос невозможно загрузить"
 
@@ -20635,6 +20772,9 @@ msgstr "Запрос не вернул данных"
 msgid ""
 "The query used a function (e.g. sequence()) that generated more entries "
 "than the engine allows. Reduce the range or step size."
+msgstr ""
+
+msgid "The query warning response was invalid."
 msgstr ""
 
 #, python-format
@@ -20720,6 +20860,12 @@ msgstr "Роль успешно продублирована."
 msgid "The role has been updated successfully."
 msgstr "Роль успешно обновлена."
 
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -20742,6 +20888,14 @@ msgid "The sample row limit was reached. This %s may contain more rows."
 msgstr ""
 "Достигнут лимит строк выборки. Этот объект (%s) может содержать больше "
 "строк."
+
+msgid "The saved query cost warning rule is invalid."
+msgstr ""
+
+msgid ""
+"The saved warning metric is not supported by this engine. Turn warnings "
+"off or enter a new threshold."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -21220,6 +21374,9 @@ msgstr ""
 
 msgid "The visible title of the layer"
 msgstr "Отображаемое название слоя"
+
+msgid "The warning audience setting must be a boolean."
+msgstr ""
 
 msgid "The way the ticks are laid out on the X-axis"
 msgstr "Способ расположения делений по оси X"
@@ -22160,6 +22317,9 @@ msgstr ""
 "Сопоставьте столбец, который движок сравнивает полностью, чтобы отразить "
 "этот оператор."
 
+msgid "This engine does not support pre-run warnings."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
 msgid "This export was requested on %(when)s UTC."
@@ -22216,6 +22376,13 @@ msgstr "Этот фильтр пока не применяется ни к од�
 #, python-format
 msgid "This filter might be incompatible with current %s"
 msgstr "Этот фильтр может быть несовместим с этим %s"
+
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 msgid "This folder is currently empty"
 msgstr "Эта папка пока пуста"
@@ -22310,6 +22477,11 @@ msgstr ""
 "Эта ссылка ведет на внешний веб-сайт. Мы не можем гарантировать "
 "безопасность внешних ресурсов."
 
+msgid ""
+"This lower-bound estimate cannot establish whether usage is within the "
+"warning threshold."
+msgstr ""
+
 msgid "This markdown component has an error."
 msgstr "Этот компонент содержит ошибки"
 
@@ -22400,6 +22572,11 @@ msgstr ""
 "или сохраните график."
 
 msgid "This placement has no data binding."
+msgstr ""
+
+msgid ""
+"This query preparation is no longer available or has changed. Run the "
+"query again."
 msgstr ""
 
 #, python-format
@@ -22701,6 +22878,9 @@ msgstr "Пороговый альфа-уровень для определени
 msgid "Threshold for Other"
 msgstr "Порог для категории \"Другое\""
 
+msgid "Threshold size unit"
+msgstr ""
+
 msgid "Threshold: "
 msgstr "Порог: "
 
@@ -22977,6 +23157,9 @@ msgstr "URI запроса токена"
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -22999,6 +23182,10 @@ msgid ""
 msgstr ""
 "Запрошено слишком много срезов. Максимально допустимое количество: "
 "%(max)s, но запрошено %(count)s."
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -23776,6 +23963,10 @@ msgid "Unverified"
 msgstr "Не проверено"
 
 #, python-format
+msgid "Up to %(value)s"
+msgstr ""
+
+#, python-format
 msgid "Up to %s"
 msgstr ""
 
@@ -24499,6 +24690,21 @@ msgstr "Хранилище"
 msgid "Warning"
 msgstr "Предупреждение"
 
+msgid "Warning checks are unavailable for custom SQL transformations."
+msgstr ""
+
+msgid "Warning checks require a single read-only SELECT."
+msgstr ""
+
+msgid "Warning threshold"
+msgstr ""
+
+msgid "Warning threshold (bytes processed)"
+msgstr ""
+
+msgid "Warning threshold (planner cost)"
+msgstr ""
+
 msgid "Warning!"
 msgstr "Предупреждение!"
 
@@ -24517,6 +24723,9 @@ msgid ""
 msgstr ""
 "Предупреждение: ILIKE-запросы могут работать медленно на больших наборах "
 "данных, так как они не могут эффективно использовать индексы."
+
+msgid "Warnings are inactive because ESTIMATE_QUERY_COST is off."
+msgstr ""
 
 msgid "Was unable to check your query"
 msgstr "Не удалось проверить запрос"
@@ -24750,6 +24959,12 @@ msgid ""
 msgstr ""
 "Когда отключено, цвета из выбранной схемы будут использоваться для "
 "временных рядов со смещением"
+
+msgid ""
+"When unchecked, only users with estimation permission receive warnings; "
+"other users run normally. This does not grant access to the manual "
+"estimator or to additional data."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -26078,6 +26293,9 @@ msgstr "(CTRL + Z), пока вы не сохраните изменения."
 msgid "by using"
 msgstr ", используя"
 
+msgid "bytes"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "cannot be deleted because %s dataset is still attached to it."
@@ -26368,6 +26586,9 @@ msgstr "например, xy12345.us-east-2.aws"
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "напр., CI/CD Pipeline, Скрипт аналитики"
 
+msgid "e.g., Last 5 minutes"
+msgstr ""
+
 msgid "edit mode"
 msgstr "режиме редактирования"
 
@@ -26628,6 +26849,9 @@ msgstr "минуты"
 msgid "month"
 msgstr "месяц"
 
+msgid "month to date"
+msgstr ""
+
 #, python-brace-format
 msgid "more than {max} {name}"
 msgstr "более {max} {name}"
@@ -26757,6 +26981,9 @@ msgstr ""
 msgid "pixels"
 msgstr "пиксели"
 
+msgid "planner cost units"
+msgstr ""
+
 msgid "previous calendar month"
 msgstr "предыдущий календарный месяц"
 
@@ -26775,6 +27002,9 @@ msgstr "требуется авторизация"
 
 msgid "quarter"
 msgstr "квартал"
+
+msgid "quarter to date"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -27078,6 +27308,9 @@ msgstr "неделя, заканчивающаяся в субботу"
 msgid "week starting Sunday"
 msgstr "неделя, начинающаяся в воскресенье"
 
+msgid "week to date"
+msgstr ""
+
 msgid "working timeout"
 msgstr "таймаут рассылки"
 
@@ -27095,6 +27328,9 @@ msgstr "y: значения нормированны внутри каждой �
 
 msgid "year"
 msgstr "год"
+
+msgid "year to date"
+msgstr ""
 
 msgid "you do not have permission to edit this dashboard."
 msgstr ""

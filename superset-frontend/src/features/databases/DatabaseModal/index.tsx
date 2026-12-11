@@ -82,6 +82,10 @@ import {
   DatabaseParameters,
 } from '../types';
 import ExtraOptions from './ExtraOptions';
+import {
+  getQueryCostWarning,
+  getQueryCostWarningError,
+} from '../queryCostWarning';
 import StoredSecretExpiryAlert from './StoredSecretExpiryAlert';
 import { ReplacedTokens, replacedTokens } from './expiry';
 import SqlAlchemyForm from './SqlAlchemyForm';
@@ -754,6 +758,11 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   };
 
   const [tabKey, setTabKey] = useState<string>(DEFAULT_TAB_KEY);
+  const queryCostWarningHasError = !!getQueryCostWarningError(
+    getQueryCostWarning(JSON.parse(db?.extra || '{}')),
+    db?.engine_information?.query_cost_warning_metric,
+    db?.engine_information?.query_warning_supported,
+  );
   // Bumped after each successful update, so revealed secret endings reset.
   const [secretsGeneration, setSecretsGeneration] = useState(0);
   // Bumped to ask the Advanced tab to open and scroll to Secure extra. Never
@@ -1107,7 +1116,6 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     }
     // Clone DB object
     const dbToUpdate = { ...db };
-
     if (dbToUpdate.configuration_method === ConfigurationMethod.DynamicForm) {
       // Validate DB before saving
       if (dbToUpdate?.parameters?.catalog) {
@@ -1568,6 +1576,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
                 !!(
                   !hasValidated ||
                   isValidating ||
+                  queryCostWarningHasError ||
                   (validationErrors && Object.keys(validationErrors).length > 0)
                 )
               }
@@ -1588,6 +1597,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
             buttonStyle="primary"
             onClick={onSave}
             data-test="modal-confirm-button"
+            disabled={queryCostWarningHasError}
             loading={isLoading}
           >
             {t('Finish')}
@@ -1628,14 +1638,16 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
         key="submit"
         buttonStyle="primary"
         onClick={onSave}
-        disabled={db?.is_managed_externally}
+        disabled={db?.is_managed_externally || queryCostWarningHasError}
         loading={isLoading}
         tooltip={
           db?.is_managed_externally
             ? t(
                 "This database is managed externally, and can't be edited in Superset",
               )
-            : ''
+            : queryCostWarningHasError
+              ? t('Fix the query cost warning settings in Advanced.')
+              : ''
         }
       >
         {t('Finish')}

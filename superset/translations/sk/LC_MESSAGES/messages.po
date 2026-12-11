@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-11 01:36-0500\n"
 "PO-Revision-Date: 2026-05-18 15:42+0200\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: sk\n"
@@ -403,6 +403,10 @@ msgstr "Vrátené %(rows)d riadkov"
 
 #, python-format
 msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
 msgstr ""
 
 #. i18n: %(suggestion)s is one quoted parameter name.
@@ -2746,6 +2750,9 @@ msgid ""
 "from Recently Archived, or delete it permanently."
 msgstr ""
 
+msgid "An enabled query cost warning requires this field."
+msgstr ""
+
 msgid ""
 "An enclosed time range (both start and end) must be specified when using "
 "a Time Comparison."
@@ -3388,6 +3395,9 @@ msgstr "Aplikovať metriky na"
 msgid "Apply the level 1 date range to this level's time column."
 msgstr ""
 
+msgid "Apply warnings to all SQL Lab users on this connection"
+msgstr ""
+
 msgid "April"
 msgstr "Duben"
 
@@ -3635,6 +3645,10 @@ msgstr "Súvisiace upozornenia a reporty"
 msgid "Asynchronous query execution"
 msgstr "Asynchrónne vykonávanie dotazov"
 
+#, python-format
+msgid "At least %(value)s"
+msgstr ""
+
 msgid "Athena work group to run queries against"
 msgstr ""
 
@@ -3880,6 +3894,12 @@ msgstr "Velké číslo s porovnáním časových období"
 msgid "Big Number with Trendline"
 msgstr "Velké číslo s trendovou čárou"
 
+msgid "BigQuery cannot provide an estimate when row-level security hides usage."
+msgstr ""
+
+msgid "BigQuery is temporarily unable to provide a query cost estimate."
+msgstr ""
+
 msgid ""
 "BigQuery quota exceeded while listing projects. Please retry later or "
 "request a quota increase from Google Cloud."
@@ -4092,6 +4112,9 @@ msgstr "Podľa kľúča: použiť názvy riadkov ako kľúč pre radenie"
 
 msgid "By value: use metric values as sorting key"
 msgstr "Podľa hodnoty: použiť hodnoty metrík ako kľúč pre radenie"
+
+msgid "Bytes"
+msgstr ""
 
 msgid "CC recipients"
 msgstr "Príjemcovia kópie"
@@ -6579,6 +6602,9 @@ msgstr "Vlastný pole nesú dostupná v agregovaných maticových buňkách"
 msgid "Custom time filter plugin"
 msgstr "Vlastný plugin časového filtra"
 
+msgid "Custom time presets"
+msgstr ""
+
 msgid "Custom width of the screenshot in pixels"
 msgstr "Vlastný šírka snímku obrazovky v pixelech"
 
@@ -8045,6 +8071,9 @@ msgstr "Zakázat prechod na detail"
 msgid "Disable embedding?"
 msgstr "Zakázat vkládanie?"
 
+msgid "Disable saved rule"
+msgstr ""
+
 msgid "Disabled"
 msgstr "Zakázáno"
 
@@ -8985,12 +9014,20 @@ msgstr "Povolit Matrixify"
 msgid "Enable node dragging"
 msgstr "Povoliť presúvanie uzlov"
 
+msgid "Enable pre-run warnings"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ro, ru, sl, sr, sr_Latn,
 # ta, tr, uk, zh, zh_TW]
 #, fuzzy
 msgid "Enable query cost estimation"
 msgstr "Povoliť odhad nákladov dotazu"
+
+msgid ""
+"Enable query cost estimation to activate pre-run warnings. Saved settings"
+" are retained."
+msgstr ""
 
 msgid "Enable row expansion in schemas"
 msgstr "Povolit rozbalenie riadkov ve schématech"
@@ -9096,13 +9133,33 @@ msgstr "Zadajte nové heslo"
 msgid "Enter a part of the object name"
 msgstr "Zadejte část názvu objektu"
 
+msgid "Enter a positive, finite warning threshold."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Enter a value transform before validating against data."
 msgstr "Pred overením voči dátam zadajte transformáciu hodnoty."
 
+msgid "Enter a warning threshold no greater than 9,007,199,254,740,991."
+msgstr ""
+
+msgid "Enter a warning threshold."
+msgstr ""
+
 msgid "Enter alert name"
 msgstr "Zadejte názov upozornenie"
+
+msgid ""
+"Enter an amount that equals positive whole bytes, no greater than "
+"9,007,199,254,740,991."
+msgstr ""
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
+msgstr ""
 
 msgid "Enter duration in seconds"
 msgstr "Zadejte dobu trvanie v sekundách"
@@ -9189,6 +9246,9 @@ msgstr "Zadejte názov tématu"
 #, fuzzy
 msgid "Enter values"
 msgstr "Zadajte hodnoty"
+
+msgid "Enter whole bytes, no greater than 9,007,199,254,740,991."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9388,6 +9448,20 @@ msgstr "Odhadnúť náklady vybraného dotazu"
 
 msgid "Estimate the cost before running a query"
 msgstr "Odhadnúť náklady pred spuštením dotazu"
+
+msgid "Estimated bytes processed"
+msgstr ""
+
+msgid "Estimated planner cost"
+msgstr ""
+
+msgid "Estimated usage, not a guaranteed bill."
+msgstr ""
+
+msgid ""
+"Estimated usage, not a guaranteed bill. 1 MB = 1,000,000 bytes; 1 GB = "
+"1,000,000,000 bytes."
+msgstr ""
 
 msgid "Event"
 msgstr "Událost"
@@ -10478,6 +10552,9 @@ msgstr "Opravte Extra JSON, aby ste mohli upraviť certifikáciu"
 msgid ""
 "Fix the JSON errors below to edit colors here; your changes sync "
 "automatically once the JSON is valid again."
+msgstr ""
+
+msgid "Fix the query cost warning settings in Advanced."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: ar, ca, cs,
@@ -11821,6 +11898,9 @@ msgstr "Neplatný kumulatívny operátor: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "Neplatný kód meny v uložených metrikách"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -11933,6 +12013,12 @@ msgstr "Neplatná ID karet: %(tab_ids)s"
 #, fuzzy, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "Neplatná hodnota časového filtra pre stĺpec %(column)s"
+
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -14486,6 +14572,12 @@ msgstr "Žiadny -> Šipka"
 msgid "None -> None"
 msgstr "Žiadny -> Žiadny"
 
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -15902,6 +15994,9 @@ msgstr ""
 msgid "Plain"
 msgstr "Prostý"
 
+msgid "Planner cost is relative, not dollars or memory."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ro, ru, sl, sr, sr_Latn,
 # ta, tr, uk, zh, zh_TW]
@@ -16413,6 +16508,12 @@ msgstr "Názov dotaze"
 
 msgid "Query preview"
 msgstr "Náhľad dotazu"
+
+msgid "Query warning"
+msgstr ""
+
+msgid "Query warning check failed."
+msgstr ""
 
 msgid "Query was stopped"
 msgstr "Dotaz bol zastaven"
@@ -17692,6 +17793,9 @@ msgstr "Spustiť dotaz upozornenia ako"
 msgid "Run alert query as type"
 msgstr "Spustiť dotaz upozornenia ako typ"
 
+msgid "Run anyway"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Run as"
@@ -18080,6 +18184,11 @@ msgstr ""
 "Zobrazované názvy sa nedajú obnoviť automaticky. Pri požiadavkách API "
 "vyberte aktuálne ID členov a uveďte semantic_selection_version z metadát "
 "zdroja údajov alebo MCP list_metrics."
+
+msgid ""
+"Saved warning settings are invalid. Turn warnings off to clear invalid "
+"fields."
+msgstr ""
 
 msgid "Saving your changes…"
 msgstr ""
@@ -21717,6 +21826,14 @@ msgid ""
 "call."
 msgstr "Objekt engine_params sa rozbalí do volanie sqlalchemy.create_engine."
 
+msgid "The estimate exceeds this connection's warning threshold."
+msgstr ""
+
+msgid ""
+"The estimate is unavailable or cannot establish whether usage is within "
+"the warning threshold."
+msgstr ""
+
 msgid "The exponent to compute all sizes from. \"EXP\" only"
 msgstr "Exponent pre výpočet všetkých veľkostí. Iba pre „EXP“"
 
@@ -22282,6 +22399,26 @@ msgstr ""
 "vrstva '%(layer_name)s') sa nenašiel. Uistite sa, že graf je správne "
 "nakonfigurovaný a má platný kontext dotazu."
 
+msgid "The query cost estimate timed out."
+msgstr ""
+
+msgid "The query cost warning enabled setting must be a boolean."
+msgstr ""
+
+msgid "The query cost warning metric is not supported by this engine."
+msgstr ""
+
+msgid "The query cost warning threshold must be a positive finite number."
+msgstr ""
+
+msgid "The query cost warning threshold must be no greater than 9007199254740991."
+msgstr ""
+
+msgid ""
+"The query cost warning threshold must be whole bytes no greater than "
+"9007199254740991."
+msgstr ""
+
 msgid "The query couldn't be loaded"
 msgstr "Dotaz sa nepodarilo načítať"
 
@@ -22302,6 +22439,9 @@ msgstr "Dotaz nevrátil žiadna data"
 msgid ""
 "The query used a function (e.g. sequence()) that generated more entries "
 "than the engine allows. Reduce the range or step size."
+msgstr ""
+
+msgid "The query warning response was invalid."
 msgstr ""
 
 #, python-format
@@ -22401,6 +22541,12 @@ msgstr "Rola bola úspešne duplikována."
 msgid "The role has been updated successfully."
 msgstr "Rola bola úspešne aktualizována."
 
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -22423,6 +22569,14 @@ msgid "The sample row limit was reached. This %s may contain more rows."
 msgstr ""
 "Bol dosiahnutý limit vzorových riadkov. Tento objekt (%s) môže obsahovať "
 "viac riadkov."
+
+msgid "The saved query cost warning rule is invalid."
+msgstr ""
+
+msgid ""
+"The saved warning metric is not supported by this engine. Turn warnings "
+"off or enter a new threshold."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -22923,6 +23077,9 @@ msgstr ""
 
 msgid "The visible title of the layer"
 msgstr "Viditelný názov vrstvy"
+
+msgid "The warning audience setting must be a boolean."
+msgstr ""
 
 msgid "The way the ticks are laid out on the X-axis"
 msgstr "Spôsob, jakým sú značky rozloženy na ose X"
@@ -23934,6 +24091,9 @@ msgstr ""
 "nahradiť predikát na stĺpci partície. Ak chcete tento operátor zrkadliť, "
 "namapujte stĺpec, ktorý engine porovnáva celý."
 
+msgid "This engine does not support pre-run warnings."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
 msgid "This export was requested on %(when)s UTC."
@@ -23998,6 +24158,13 @@ msgstr "Tento filter zatiaľ nie je použitý na žiadne grafy"
 #, fuzzy, python-format
 msgid "This filter might be incompatible with current %s"
 msgstr "Tento filter môže byť nekompatibilný s aktuálnym %s"
+
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 msgid "This folder is currently empty"
 msgstr "Tento priečinok je aktuálne prázdna."
@@ -24103,6 +24270,11 @@ msgstr ""
 "Tento odkaz vás presmeruje na externú webovú stránku. Nemôžeme zaručiť "
 "bezpečnosť externých cieľov."
 
+msgid ""
+"This lower-bound estimate cannot establish whether usage is within the "
+"warning threshold."
+msgstr ""
+
 msgid "This markdown component has an error."
 msgstr "Táto markdown komponenta obsahuje chybu."
 
@@ -24201,6 +24373,11 @@ msgstr ""
 "Skontrolujte ich a potom toto upozornenie potvrďte alebo graf uložte."
 
 msgid "This placement has no data binding."
+msgstr ""
+
+msgid ""
+"This query preparation is no longer available or has changed. Run the "
+"query again."
 msgstr ""
 
 #, python-format
@@ -24503,6 +24680,9 @@ msgstr "Prahová hladina alfa pre určenie významnosti"
 msgid "Threshold for Other"
 msgstr "Prahová hodnota pre Ostatní"
 
+msgid "Threshold size unit"
+msgstr ""
+
 msgid "Threshold: "
 msgstr "Prahová hodnota: "
 
@@ -24784,6 +24964,9 @@ msgstr "URI žádosti o token"
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -24807,6 +24990,10 @@ msgid ""
 msgstr ""
 "Bolo požadovaných príliš veľa podrezov. Maximálny povolený počet je "
 "%(max)s, ale bolo požadovaných %(count)s."
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -25636,6 +25823,10 @@ msgid "Unverified"
 msgstr "Neoverené"
 
 #, python-format
+msgid "Up to %(value)s"
+msgstr ""
+
+#, python-format
 msgid "Up to %s"
 msgstr ""
 
@@ -26428,6 +26619,21 @@ msgstr "Sklad"
 msgid "Warning"
 msgstr "Varovanie"
 
+msgid "Warning checks are unavailable for custom SQL transformations."
+msgstr ""
+
+msgid "Warning checks require a single read-only SELECT."
+msgstr ""
+
+msgid "Warning threshold"
+msgstr ""
+
+msgid "Warning threshold (bytes processed)"
+msgstr ""
+
+msgid "Warning threshold (planner cost)"
+msgstr ""
+
 msgid "Warning!"
 msgstr "Varovanie!"
 
@@ -26445,6 +26651,9 @@ msgid ""
 msgstr ""
 "Upozornenie: ILIKE dopyty môžu byť pomalé na veľkých súboroch údajov, "
 "pretože nemôžu efektívne využívať indexy."
+
+msgid "Warnings are inactive because ESTIMATE_QUERY_COST is off."
+msgstr ""
 
 msgid "Was unable to check your query"
 msgstr "Nebolo možné zkontrolovať váš dotaz"
@@ -26701,6 +26910,12 @@ msgid ""
 msgstr ""
 "Keď nie je zaškrtnuto, farby z vybraného fariebného schématu budú použity"
 " pre časove posunuté série"
+
+msgid ""
+"When unchecked, only users with estimation permission receive warnings; "
+"other users run normally. This does not grant access to the manual "
+"estimator or to additional data."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -28137,6 +28352,9 @@ msgstr "tlačidlo (cmd + z), dokud neuložíte svoje zmeny."
 msgid "by using"
 msgstr "použitím"
 
+msgid "bytes"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "cannot be deleted because %s dataset is still attached to it."
@@ -28488,6 +28706,9 @@ msgstr "napr. xy12345.us-east-2.aws"
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "napr. CI/CD Pipeline, Analytics Script"
 
+msgid "e.g., Last 5 minutes"
+msgstr ""
+
 msgid "edit mode"
 msgstr "režim úprav"
 
@@ -28776,6 +28997,9 @@ msgstr "minúty"
 msgid "month"
 msgstr "mesiac"
 
+msgid "month to date"
+msgstr ""
+
 #, python-brace-format
 msgid "more than {max} {name}"
 msgstr "viac než {max} {name}"
@@ -28920,6 +29144,9 @@ msgstr "pivoted_xlsx"
 msgid "pixels"
 msgstr "pixely"
 
+msgid "planner cost units"
+msgstr ""
+
 msgid "previous calendar month"
 msgstr "predchádzajúci kalendárny mesiac"
 
@@ -28938,6 +29165,9 @@ msgstr "Vyžadováno oprávnenie"
 
 msgid "quarter"
 msgstr "čtvrtletí"
+
+msgid "quarter to date"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -29256,6 +29486,9 @@ msgstr "týden končící sobotou"
 msgid "week starting Sunday"
 msgstr "týden začínající nedelí"
 
+msgid "week to date"
+msgstr ""
+
 msgid "working timeout"
 msgstr "časový limit pre spracovanie"
 
@@ -29273,6 +29506,9 @@ msgstr "y: hodnoty sú normalizovány v rámci každého riadku"
 
 msgid "year"
 msgstr "rok"
+
+msgid "year to date"
+msgstr ""
 
 msgid "you do not have permission to edit this dashboard."
 msgstr ""

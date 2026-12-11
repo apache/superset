@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-11 01:36-0500\n"
 "PO-Revision-Date: 2026-03-27 14:01+0200\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: lv\n"
@@ -410,6 +410,10 @@ msgstr "Atgrieztas %(rows)d rindas"
 
 #, python-format
 msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
 msgstr ""
 
 #. i18n: %(suggestion)s is one quoted parameter name.
@@ -2749,6 +2753,9 @@ msgid ""
 "from Recently Archived, or delete it permanently."
 msgstr ""
 
+msgid "An enabled query cost warning requires this field."
+msgstr ""
+
 msgid ""
 "An enclosed time range (both start and end) must be specified when using "
 "a Time Comparison."
@@ -3377,6 +3384,9 @@ msgstr "Lietot metrikas uz"
 msgid "Apply the level 1 date range to this level's time column."
 msgstr ""
 
+msgid "Apply warnings to all SQL Lab users on this connection"
+msgstr ""
+
 msgid "April"
 msgstr "Aprīlis"
 
@@ -3624,6 +3634,10 @@ msgstr "Saistītie brīdinājumi un atskaites"
 msgid "Asynchronous query execution"
 msgstr "Asinhrona vaicājuma izpilde"
 
+#, python-format
+msgid "At least %(value)s"
+msgstr ""
+
 msgid "Athena work group to run queries against"
 msgstr ""
 
@@ -3861,6 +3875,12 @@ msgstr "Lielais skaitlis ar laika periodu salīdzinājumu"
 msgid "Big Number with Trendline"
 msgstr "Lielais skaitlis ar tendences līniju"
 
+msgid "BigQuery cannot provide an estimate when row-level security hides usage."
+msgstr ""
+
+msgid "BigQuery is temporarily unable to provide a query cost estimate."
+msgstr ""
+
 msgid ""
 "BigQuery quota exceeded while listing projects. Please retry later or "
 "request a quota increase from Google Cloud."
@@ -4073,6 +4093,9 @@ msgstr "Pēc atslēgas: izmantot rindu nosaukumus kā kārtošanas atslēgu"
 
 msgid "By value: use metric values as sorting key"
 msgstr "Pēc vērtības: izmantot rādītāju vērtības kā kārtošanas atslēgu"
+
+msgid "Bytes"
+msgstr ""
 
 msgid "CC recipients"
 msgstr "Kopijas saņēmēji"
@@ -6495,6 +6518,9 @@ msgstr "Pielāgotie lauki nav pieejami apkopotajās siltuma kartes šūnās"
 msgid "Custom time filter plugin"
 msgstr "Pielāgots laika filtra spraudnis"
 
+msgid "Custom time presets"
+msgstr ""
+
 msgid "Custom width of the screenshot in pixels"
 msgstr "Pielāgots ekrānuzņēmuma platums pikseļos"
 
@@ -7900,6 +7926,9 @@ msgstr "Atspējot iedziļināšanos detaļās"
 msgid "Disable embedding?"
 msgstr "Atspējot iegulšanu?"
 
+msgid "Disable saved rule"
+msgstr ""
+
 msgid "Disabled"
 msgstr "Atspējots"
 
@@ -8734,8 +8763,16 @@ msgstr "Iespējot Matrixify"
 msgid "Enable node dragging"
 msgstr "Iespējot mezglu vilkšanu"
 
+msgid "Enable pre-run warnings"
+msgstr ""
+
 msgid "Enable query cost estimation"
 msgstr "Iespējot vaicājuma izmaksu novērtēšanu"
+
+msgid ""
+"Enable query cost estimation to activate pre-run warnings. Saved settings"
+" are retained."
+msgstr ""
 
 msgid "Enable row expansion in schemas"
 msgstr "Iespējot rindu izvēršanu shēmās"
@@ -8829,13 +8866,33 @@ msgstr "Ievadiet jaunu paroli"
 msgid "Enter a part of the object name"
 msgstr "Ievadiet daļu no objekta nosaukuma"
 
+msgid "Enter a positive, finite warning threshold."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Enter a value transform before validating against data."
 msgstr "Pirms validēšanas pret datiem ievadiet vērtības transformāciju."
 
+msgid "Enter a warning threshold no greater than 9,007,199,254,740,991."
+msgstr ""
+
+msgid "Enter a warning threshold."
+msgstr ""
+
 msgid "Enter alert name"
 msgstr "Ievadiet brīdinājuma nosaukumu"
+
+msgid ""
+"Enter an amount that equals positive whole bytes, no greater than "
+"9,007,199,254,740,991."
+msgstr ""
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
+msgstr ""
 
 msgid "Enter duration in seconds"
 msgstr "Ievadiet ilgumu sekundēs"
@@ -8915,6 +8972,9 @@ msgstr "Ievadiet motīva nosaukumu"
 #, fuzzy
 msgid "Enter values"
 msgstr "Ievadiet vērtības"
+
+msgid "Enter whole bytes, no greater than 9,007,199,254,740,991."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9098,6 +9158,20 @@ msgstr "Novērtēt atlasītā vaicājuma izmaksas"
 
 msgid "Estimate the cost before running a query"
 msgstr "Novērtēt izmaksas pirms vaicājuma izpildes"
+
+msgid "Estimated bytes processed"
+msgstr ""
+
+msgid "Estimated planner cost"
+msgstr ""
+
+msgid "Estimated usage, not a guaranteed bill."
+msgstr ""
+
+msgid ""
+"Estimated usage, not a guaranteed bill. 1 MB = 1,000,000 bytes; 1 GB = "
+"1,000,000,000 bytes."
+msgstr ""
 
 msgid "Event"
 msgstr "Notikums"
@@ -10127,6 +10201,9 @@ msgstr "Labojiet papildu JSON, lai rediģētu sertifikāciju"
 msgid ""
 "Fix the JSON errors below to edit colors here; your changes sync "
 "automatically once the JSON is valid again."
+msgstr ""
+
+msgid "Fix the query cost warning settings in Advanced."
 msgstr ""
 
 msgid ""
@@ -11295,6 +11372,9 @@ msgstr "Nederīgs kumulatīvais operators: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "Nederīgs valūtas kods saglabātajos rādītājos"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -11407,6 +11487,12 @@ msgstr "Nederīgi cilņu ID: %(tab_ids)s"
 #, fuzzy, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "Nederīga laika filtra vērtība kolonnai %(column)s"
+
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -13797,6 +13883,12 @@ msgstr "Neviens -> Bulta"
 msgid "None -> None"
 msgstr "Neviens -> Neviens"
 
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -15038,6 +15130,9 @@ msgstr ""
 msgid "Plain"
 msgstr "Vienkāršs"
 
+msgid "Planner cost is relative, not dollars or memory."
+msgstr ""
+
 msgid ""
 "Please check your query and confirm that all template parameters are "
 "surround by double braces, for example, \"{{ ds }}\". Then, try running "
@@ -15512,6 +15607,12 @@ msgstr "Vaicājuma nosaukums"
 
 msgid "Query preview"
 msgstr "Vaicājuma priekšskats"
+
+msgid "Query warning"
+msgstr ""
+
+msgid "Query warning check failed."
+msgstr ""
 
 msgid "Query was stopped"
 msgstr "Vaicājums tika apturēts"
@@ -16722,6 +16823,9 @@ msgstr "Izpildīt brīdinājuma vaicājumu kā"
 msgid "Run alert query as type"
 msgstr "Izpildīt brīdinājuma vaicājumu kā tipu"
 
+msgid "Run anyway"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Run as"
@@ -17087,6 +17191,11 @@ msgstr ""
 "automātiski. API pieprasījumiem atlasiet pašreizējos dalībnieku ID un "
 "norādiet semantic_selection_version no datu avota metadatiem vai MCP "
 "list_metrics."
+
+msgid ""
+"Saved warning settings are invalid. Turn warnings off to clear invalid "
+"fields."
+msgstr ""
 
 msgid "Saving your changes…"
 msgstr ""
@@ -20444,6 +20553,14 @@ msgid ""
 "call."
 msgstr "Engine_params objekts tiek izpakots sqlalchemy.create_engine izsaukumā."
 
+msgid "The estimate exceeds this connection's warning threshold."
+msgstr ""
+
+msgid ""
+"The estimate is unavailable or cannot establish whether usage is within "
+"the warning threshold."
+msgstr ""
+
 msgid "The exponent to compute all sizes from. \"EXP\" only"
 msgstr "Eksponents, no kura aprēķina visus izmērus. Tikai \"EXP\""
 
@@ -20981,6 +21098,26 @@ msgstr ""
 "pārliecinieties, ka diagramma ir pareizi konfigurēta un tai ir derīgs "
 "vaicājuma konteksts."
 
+msgid "The query cost estimate timed out."
+msgstr ""
+
+msgid "The query cost warning enabled setting must be a boolean."
+msgstr ""
+
+msgid "The query cost warning metric is not supported by this engine."
+msgstr ""
+
+msgid "The query cost warning threshold must be a positive finite number."
+msgstr ""
+
+msgid "The query cost warning threshold must be no greater than 9007199254740991."
+msgstr ""
+
+msgid ""
+"The query cost warning threshold must be whole bytes no greater than "
+"9007199254740991."
+msgstr ""
+
 msgid "The query couldn't be loaded"
 msgstr "Vaicājumu nevarēja ielādēt"
 
@@ -21001,6 +21138,9 @@ msgstr "Vaicājums neatgrieza datus"
 msgid ""
 "The query used a function (e.g. sequence()) that generated more entries "
 "than the engine allows. Reduce the range or step size."
+msgstr ""
+
+msgid "The query warning response was invalid."
 msgstr ""
 
 #, python-format
@@ -21087,6 +21227,12 @@ msgstr "Loma ir veiksmīgi dublēta."
 msgid "The role has been updated successfully."
 msgstr "Loma ir veiksmīgi atjaunināta."
 
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -21109,6 +21255,14 @@ msgid "The sample row limit was reached. This %s may contain more rows."
 msgstr ""
 "Sasniegts paraugu rindu ierobežojums. Šajā objektā (%s) var būt vairāk "
 "rindu."
+
+msgid "The saved query cost warning rule is invalid."
+msgstr ""
+
+msgid ""
+"The saved warning metric is not supported by this engine. Turn warnings "
+"off or enter a new threshold."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -21585,6 +21739,9 @@ msgstr ""
 
 msgid "The visible title of the layer"
 msgstr "Slāņa redzamais virsraksts"
+
+msgid "The warning audience setting must be a boolean."
+msgstr ""
 
 msgid "The way the ticks are laid out on the X-axis"
 msgstr "Veids, kā atzīmes ir izvietotas uz X ass"
@@ -22538,6 +22695,9 @@ msgstr ""
 "aizstāt ar predikātu partīcijas kolonnai. Kartējiet kolonnu, ko dzinējs "
 "salīdzina pilnībā, lai atspoguļotu šo operatoru."
 
+msgid "This engine does not support pre-run warnings."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
 msgid "This export was requested on %(when)s UTC."
@@ -22594,6 +22754,13 @@ msgstr "Šis filtrs vēl netiek piemērots nevienai diagrammai"
 #, fuzzy, python-format
 msgid "This filter might be incompatible with current %s"
 msgstr "Šis filtrs var būt nesaderīgs ar pašreizējo %s"
+
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 msgid "This folder is currently empty"
 msgstr "Šī mape pašlaik ir tukša"
@@ -22687,6 +22854,11 @@ msgid ""
 msgstr ""
 "Šī saite aizvedīs jūs uz ārēju vietni. Mēs nevaram garantēt ārējo "
 "galamērķu drošību."
+
+msgid ""
+"This lower-bound estimate cannot establish whether usage is within the "
+"warning threshold."
+msgstr ""
 
 msgid "This markdown component has an error."
 msgstr "Šajā Markdown komponentā ir kļūda."
@@ -22785,6 +22957,11 @@ msgstr ""
 "tās un pēc tam apstipriniet šo paziņojumu vai saglabājiet diagrammu."
 
 msgid "This placement has no data binding."
+msgstr ""
+
+msgid ""
+"This query preparation is no longer available or has changed. Run the "
+"query again."
 msgstr ""
 
 #, python-format
@@ -23083,6 +23260,9 @@ msgstr "Sliekšņa alfa līmenis nozīmīguma noteikšanai"
 msgid "Threshold for Other"
 msgstr "Citu slieksnis"
 
+msgid "Threshold size unit"
+msgstr ""
+
 msgid "Threshold: "
 msgstr "Slieksnis: "
 
@@ -23356,6 +23536,9 @@ msgstr "Talona pieprasījuma URI"
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -23379,6 +23562,10 @@ msgid ""
 msgstr ""
 "Pieprasīts pārāk daudz apakšsadaļu. Maksimālais atļautais skaits ir "
 "%(max)s, bet tika pieprasīts %(count)s."
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -24170,6 +24357,10 @@ msgid "Unverified"
 msgstr "Nepārbaudīts"
 
 #, python-format
+msgid "Up to %(value)s"
+msgstr ""
+
+#, python-format
 msgid "Up to %s"
 msgstr ""
 
@@ -24897,6 +25088,21 @@ msgstr "Noliktava"
 msgid "Warning"
 msgstr "Brīdinājums"
 
+msgid "Warning checks are unavailable for custom SQL transformations."
+msgstr ""
+
+msgid "Warning checks require a single read-only SELECT."
+msgstr ""
+
+msgid "Warning threshold"
+msgstr ""
+
+msgid "Warning threshold (bytes processed)"
+msgstr ""
+
+msgid "Warning threshold (planner cost)"
+msgstr ""
+
 msgid "Warning!"
 msgstr "Brīdinājums!"
 
@@ -24914,6 +25120,9 @@ msgid ""
 msgstr ""
 "Brīdinājums: ILIKE vaicājumi var būt lēni lielās datu kopās, jo tie nevar"
 " efektīvi izmantot indeksus."
+
+msgid "Warnings are inactive because ESTIMATE_QUERY_COST is off."
+msgstr ""
 
 msgid "Was unable to check your query"
 msgstr "Nevarēja pārbaudīt jūsu vaicājumu"
@@ -25147,6 +25356,12 @@ msgid ""
 msgstr ""
 "Ja nav atzīmēts, laika nobīdes sērijām tiks izmantotas krāsas no "
 "atlasītās krāsu shēmas"
+
+msgid ""
+"When unchecked, only users with estimation permission receive warnings; "
+"other users run normally. This does not grant access to the manual "
+"estimator or to additional data."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -26490,6 +26705,9 @@ msgstr "pogu (cmd + z), kamēr saglabāsiet izmaiņas."
 msgid "by using"
 msgstr "izmantojot"
 
+msgid "bytes"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "cannot be deleted because %s dataset is still attached to it."
@@ -26788,6 +27006,9 @@ msgstr "piem. xy12345.us-east-2.aws"
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "piem., CI/CD Pipeline, Analytics Script"
 
+msgid "e.g., Last 5 minutes"
+msgstr ""
+
 msgid "edit mode"
 msgstr "rediģēšanas režīms"
 
@@ -27058,6 +27279,9 @@ msgstr "minūtes"
 msgid "month"
 msgstr "mēnesis"
 
+msgid "month to date"
+msgstr ""
+
 #, python-brace-format
 msgid "more than {max} {name}"
 msgstr "vairāk par {max} {name}"
@@ -27200,6 +27424,9 @@ msgstr "pivoted_xlsx"
 msgid "pixels"
 msgstr "pikseļi"
 
+msgid "planner cost units"
+msgstr ""
+
 msgid "previous calendar month"
 msgstr "iepriekšējais kalendāra mēnesis"
 
@@ -27218,6 +27445,9 @@ msgstr "Nepieciešama autorizācija"
 
 msgid "quarter"
 msgstr "ceturksnis"
+
+msgid "quarter to date"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -27523,6 +27753,9 @@ msgstr "nedēļa, beidzas sestdienā"
 msgid "week starting Sunday"
 msgstr "nedēļa, sākas svētdienā"
 
+msgid "week to date"
+msgstr ""
+
 msgid "working timeout"
 msgstr "darbības noilgums"
 
@@ -27540,6 +27773,9 @@ msgstr "y: vērtības ir normalizētas katrā rindā"
 
 msgid "year"
 msgstr "gads"
+
+msgid "year to date"
+msgstr ""
 
 msgid "you do not have permission to edit this dashboard."
 msgstr ""
