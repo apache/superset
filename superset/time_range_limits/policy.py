@@ -1445,7 +1445,11 @@ def _unbounded_message(
 class DateRangeFailure:
     """
     Why a time range breaks the limits: what ``validate_date_range`` raises, as
-    data. ``message`` is the error's translated message.
+    data. ``message`` is the error's translated message. ``field`` is the part
+    of the range at fault (``range``, ``start`` or ``end``), ``bound`` the
+    earliest start the span or look-back allows or the exclusive latest end the
+    look-forward allows, and ``length_text`` the range's length in the span
+    limit's unit.
     """
 
     reason_code: str
@@ -1453,6 +1457,125 @@ class DateRangeFailure:
     source: str | None
     message: str
     limit: Constraint | None
+    field: str = "range"
+    bound: datetime | None = None
+    length_text: str | None = None
+
+
+def date_range_failures(
+    since: datetime | None,
+    until: datetime | None,
+    limits: ResolvedTimeRangeLimits,
+    *,
+    time_offset: str | None = None,
+    dashboard_id: int | None = None,
+    filter_preview: bool = False,
+) -> list[DateRangeFailure]:
+    """
+    Every way one time range breaks resolved limits, in the order
+    ``validate_date_range`` checks them; empty when it fits. An impossible
+    policy or an open range is the only failure; otherwise the range too long,
+    starting too early and ending too late are all collected. Raises
+    ``ValueError`` when ``since > until``, before any other check.
+    ``filter_preview`` marks a new native filter's preview in the filter
+    settings, which gets the editor's open-range message even with a dashboard.
+    """
+    if since is not None and until is not None and since > until:
+        raise ValueError("since must not be later than until")
+
+    failures: list[DateRangeFailure] = []
+    start, end = limits.earliest_start, limits.latest_end
+    if start is not None and end is not None and start.value >= end.value:
+        failures.append(
+            DateRangeFailure(
+                reason_code="NO_VALID_RANGE",
+                rule=None,
+                source=None,
+                message=_(
+                    "No time range fits the limits: the earliest start "
+                    "(%(earliest)s) is not before the latest end (%(latest)s). "
+                    "Ask an editor or admin to fix the limits.",
+                    earliest=_describe_start(start),
+                    latest=_describe_end(end),
+                ),
+                limit=None,
+            )
+        )
+    elif since is None or until is None:
+        failures.append(
+            DateRangeFailure(
+                reason_code="UNBOUNDED_RANGE",
+                rule=None,
+                source=None,
+                message=_unbounded_message(since, dashboard_id, filter_preview),
+                limit=None,
+                field="end" if since is not None else "range",
+            )
+        )
+    else:
+        binding = _binding_span(until, limits.max_span)
+        if binding is not None and since < binding[1]:
+            limit, bound = binding
+            length = _describe_length(since, until, _length_unit(limit))
+            failures.append(
+                DateRangeFailure(
+                    reason_code="MAX_SPAN_EXCEEDED",
+                    rule="max_span",
+                    source=limit.source,
+                    message=_(
+                        "Range can't be longer than %(limit)s. This one is %(length)s.",
+                        limit=_describe_limit(limit),
+                        length=length,
+                    ),
+                    limit=limit,
+                    bound=bound,
+                    length_text=length,
+                )
+            )
+        if start is not None and since < start.value - start.slack:
+            failures.append(
+                DateRangeFailure(
+                    reason_code="MAX_LOOK_BACK_EXCEEDED",
+                    rule="max_look_back",
+                    source=start.limit.source,
+                    message=_(
+                        "Start can't be earlier than %(date)s.",
+                        date=_describe_start(start),
+                    ),
+                    limit=start.limit,
+                    field="start",
+                    bound=start.value,
+                )
+            )
+        if end is not None and until > end.value + end.slack:
+            failures.append(
+                DateRangeFailure(
+                    reason_code="MAX_LOOK_FORWARD_EXCEEDED",
+                    rule="max_look_forward",
+                    source=end.limit.source,
+                    message=_(
+                        "End can't be later than %(date)s.",
+                        date=_describe_end(end),
+                    ),
+                    limit=end.limit,
+                    field="end",
+                    bound=end.value,
+                )
+            )
+
+    if time_offset is None:
+        return failures
+    return [
+        dataclasses.replace(
+            failure,
+            message=_(
+                'Time comparison "%(offset)s": %(message)s',
+                offset=time_offset,
+                message=failure.message,
+            ),
+        )
+        for failure in failures
+    ]
 
 
 def date_range_failure(
@@ -1466,70 +1589,18 @@ def date_range_failure(
 ) -> DateRangeFailure | None:
     """
     The first way one time range breaks resolved limits, or ``None`` when it
-    fits. Same checks, order and message as ``validate_date_range``, but builds
-    no error. Raises ``ValueError`` when ``since > until``, before any other
-    check. ``filter_preview`` marks a new native filter's preview in the filter
-    settings, which gets the editor's open-range message even with a dashboard.
+    fits: the first of ``date_range_failures``. Same checks, order and message
+    as ``validate_date_range``, but builds no error.
     """
-    if since is not None and until is not None and since > until:
-        raise ValueError("since must not be later than until")
-
-    reason: str | None = None
-    message = ""
-    rule: str | None = None
-    limit: Constraint | None = None
-    binding = (
-        _binding_span(until, limits.max_span)
-        if since is not None and until is not None
-        else None
+    failures = date_range_failures(
+        since,
+        until,
+        limits,
+        time_offset=time_offset,
+        dashboard_id=dashboard_id,
+        filter_preview=filter_preview,
     )
-    start, end = limits.earliest_start, limits.latest_end
-    if start is not None and end is not None and start.value >= end.value:
-        reason = "NO_VALID_RANGE"
-        message = _(
-            "No time range fits the limits: the earliest start (%(earliest)s) is not "
-            "before the latest end (%(latest)s). Ask an editor or admin to fix the "
-            "limits.",
-            earliest=_describe_start(start),
-            latest=_describe_end(end),
-        )
-    elif since is None or until is None:
-        reason = "UNBOUNDED_RANGE"
-        message = _unbounded_message(since, dashboard_id, filter_preview)
-    elif binding is not None and since < binding[1]:
-        reason, rule = "MAX_SPAN_EXCEEDED", "max_span"
-        limit = binding[0]
-        message = _(
-            "Range can't be longer than %(limit)s. This one is %(length)s.",
-            limit=_describe_limit(limit),
-            length=_describe_length(since, until, _length_unit(limit)),
-        )
-    elif start is not None and since < start.value - start.slack:
-        reason, rule = "MAX_LOOK_BACK_EXCEEDED", "max_look_back"
-        limit = start.limit
-        message = _(
-            "Start can't be earlier than %(date)s.", date=_describe_start(start)
-        )
-    elif end is not None and until > end.value + end.slack:
-        reason, rule = "MAX_LOOK_FORWARD_EXCEEDED", "max_look_forward"
-        limit = end.limit
-        message = _("End can't be later than %(date)s.", date=_describe_end(end))
-
-    if reason is None:
-        return None
-    if time_offset is not None:
-        message = _(
-            'Time comparison "%(offset)s": %(message)s',
-            offset=time_offset,
-            message=message,
-        )
-    return DateRangeFailure(
-        reason_code=reason,
-        rule=rule,
-        source=limit.source if limit is not None else None,
-        message=message,
-        limit=limit,
-    )
+    return failures[0] if failures else None
 
 
 def validate_date_range(
@@ -1581,6 +1652,259 @@ def validate_date_range(
             "time_offset": time_offset,
         },
     )
+
+
+def _start_day_reason(bound: Bound) -> str:
+    return _(
+        "Before the earliest start allowed (%(date)s)",
+        date=_format_bound(bound.value, bound.limit),
+    )
+
+
+def _end_day_reason(bound: Bound) -> str:
+    limit = bound.limit
+    if limit.quantity == 0:
+        return _("After today")
+    value = bound.value if limit.sub_day else bound.value - timedelta(days=1)
+    return _(
+        "After the latest end allowed (%(date)s)", date=_format_bound(value, limit)
+    )
+
+
+def limit_payload(limit: Constraint) -> dict[str, Any]:
+    """A constraint as the check answers it, with its length in words."""
+    return {
+        "source": limit.source,
+        **limit.as_dict(),
+        "sub_day": limit.sub_day,
+        "text": _describe_limit(limit),
+    }
+
+
+def _bound_payload(bound: Bound | None, *, end: bool) -> dict[str, Any] | None:
+    if bound is None:
+        return None
+    return {
+        "value": bound.value.isoformat(),
+        "sub_day": bound.limit.sub_day,
+        "zero": bound.limit.quantity == 0,
+        "text": _describe_end(bound) if end else _describe_start(bound),
+        "day_reason": _end_day_reason(bound) if end else _start_day_reason(bound),
+    }
+
+
+def failure_payload(failure: DateRangeFailure) -> dict[str, Any]:
+    """A failure as the check answers it."""
+    return {
+        "reason": failure.reason_code,
+        "rule": failure.rule,
+        "field": failure.field,
+        "limit": limit_payload(failure.limit) if failure.limit is not None else None,
+        "bound": failure.bound.isoformat() if failure.bound is not None else None,
+        "length_text": failure.length_text,
+        "message": failure.message,
+    }
+
+
+def use_last(limits: ResolvedTimeRangeLimits, today: datetime) -> dict[str, str] | None:
+    """
+    The picker's "Last" form of the span limit that binds a range ending
+    ``today`` (sub-day limits end now), e.g.
+    ``DATEADD(DATETIME("today"), -90, day) : today``, with its length in words.
+    """
+    if (binding := _binding_span(today, limits.max_span)) is None:
+        return None
+    limit = binding[0]
+    count, unit = limit.length
+    anchor = "now" if limit.sub_day else "today"
+    return {
+        "value": f'DATEADD(DATETIME("{anchor}"), -{count * limit.quantity}, '
+        f"{unit}) : {anchor}",
+        "label": _describe_limit(limit),
+    }
+
+
+def _look_back_part(bound: Bound) -> str:
+    limit = bound.limit
+    if limit.quantity == 0:
+        return _("from now") if limit.sub_day else _("from today")
+    return _("within the last %(limit)s", limit=_describe_limit(limit))
+
+
+def _look_forward_part(bound: Bound) -> str:
+    limit = bound.limit
+    if limit.quantity == 0:
+        return _("up to now") if limit.sub_day else _("no future dates")
+    return _("up to %(limit)s ahead", limit=_describe_limit(limit))
+
+
+def _limit_parts(
+    limits: ResolvedTimeRangeLimits, until: datetime | None, today: datetime
+) -> list[tuple[str, str]]:
+    parts: list[tuple[str, str]] = []
+    if (span := _binding_span(until or today, limits.max_span)) is not None:
+        parts.append(
+            (span[0].source, _("up to %(limit)s", limit=_describe_limit(span[0])))
+        )
+    if (start := limits.earliest_start) is not None:
+        parts.append((start.limit.source, _look_back_part(start)))
+    if (end := limits.latest_end) is not None:
+        parts.append((end.limit.source, _look_forward_part(end)))
+    return parts
+
+
+def describe_limit_parts(
+    limits: ResolvedTimeRangeLimits, until: datetime | None, today: datetime
+) -> str:
+    """
+    The limits' words without a prefix, e.g. "up to 90 days, within the last
+    13 months, no future dates"; empty when no rule is set. The span is the one
+    that binds a range to ``until``, or to ``today`` when the range has no end.
+    """
+    return ", ".join(text for _source, text in _limit_parts(limits, until, today))
+
+
+def describe_limits(
+    limits: ResolvedTimeRangeLimits,
+    until: datetime | None,
+    today: datetime,
+    on_dashboard: bool = False,
+) -> str:
+    """
+    The limits in one line, e.g. "Limit on this dashboard: up to 90 days,
+    within the last 13 months, no future dates."; empty when no rule is set.
+    The span is as in ``describe_limit_parts``. On a dashboard the prefix is
+    always the dashboard's and the line has no full stop.
+    """
+    parts = _limit_parts(limits, until, today)
+    if not parts:
+        return ""
+    text = ", ".join(part for _source, part in parts)
+    if on_dashboard:
+        return _("Limit on this dashboard: %(limits)s", limits=text)
+    sources = {source for source, _part in parts}
+    if len(sources) > 1:
+        return _("Time range limit: %(limits)s.", limits=text)
+    source = parts[0][0]
+    if source == "dashboard":
+        return _("Limit on this dashboard: %(limits)s.", limits=text)
+    if source == "dataset":
+        return _("Limit on this dataset: %(limits)s.", limits=text)
+    return _("Admin limit: %(limits)s.", limits=text)
+
+
+def parse_check_levels(
+    levels: Sequence[dict[str, Any]],
+) -> list[tuple[str, TimeRangeLimits | None]]:
+    """
+    The levels a caller sends with a check, each ``{"source", "policy"}``,
+    parsed in their order. A policy may leave out ``schema_version``, as the
+    limits payloads do. Units are not checked, so a unit removed later still
+    checks as it did. Raises ``TimeRangeLimitsInvalidError`` on a bad policy or
+    a time grain with no length.
+    """
+    parsed: list[tuple[str, TimeRangeLimits | None]] = []
+    for level in levels:
+        raw = level.get("policy")
+        if isinstance(raw, dict):
+            raw = {"schema_version": 1, **raw}
+        policy = parse_time_range_limits(raw, check_units=False)
+        for rule in RULES:
+            value = getattr(policy or TimeRangeLimits(), rule)
+            if value is not None and _grain_length(value.time_grain) is None:
+                raise TimeRangeLimitsInvalidError(
+                    f"Time grain {value.time_grain} has no length",
+                    field=f"{rule}.time_grain",
+                )
+        parsed.append((level["source"], policy))
+    return parsed
+
+
+@dataclass(frozen=True)
+class CheckedRange:
+    """A range to check: its caller's key and its resolved ends, or why not."""
+
+    key: str
+    since: datetime | None = None
+    until: datetime | None = None
+    error: str | None = None
+
+
+def check_time_ranges(
+    levels: Sequence[dict[str, Any]],
+    ranges: Sequence[CheckedRange],
+    now: datetime,
+    *,
+    on_dashboard: bool = False,
+) -> dict[str, Any]:
+    """
+    Check resolved time ranges against the levels a caller sends, at ``now``.
+    Never reads the clock. ``limits`` gives the resolved limits with their
+    words; each range gets every failure, with its message, and the limit line
+    for its own end. ``limits.status`` is ``none`` when no level sets a rule
+    (an open range still fails) and ``unavailable`` when a level can't be
+    used, which checks no range.
+    """
+    today = midnight(now)
+    try:
+        resolved = resolve_time_range_limits(parse_check_levels(levels), now)
+        status = "ok" if resolved is not None else "none"
+    except TimeRangeLimitsInvalidError:
+        resolved, status = None, "unavailable"
+    limits = resolved or ResolvedTimeRangeLimits()
+    answer_limits: dict[str, Any] = {
+        "status": status,
+        "earliest_start": _bound_payload(limits.earliest_start, end=False),
+        "latest_end": _bound_payload(limits.latest_end, end=True),
+        "today_span": None,
+        "use_last": use_last(limits, today),
+        "line_parts": describe_limit_parts(limits, None, today),
+    }
+    if (span := _binding_span(today, limits.max_span)) is not None:
+        answer_limits["today_span"] = limit_payload(span[0])
+
+    answers: list[dict[str, Any]] = []
+    for checked in ranges:
+        if checked.error is not None:
+            answers.append(
+                {
+                    "key": checked.key,
+                    "status": "error",
+                    "reason": "UNEXPECTED_TIME_RANGE",
+                    "message": checked.error,
+                }
+            )
+            continue
+        answer: dict[str, Any] = {
+            "key": checked.key,
+            "status": "ok",
+            "since": checked.since.isoformat() if checked.since else None,
+            "until": checked.until.isoformat() if checked.until else None,
+            "line": describe_limits(limits, checked.until, today, on_dashboard),
+            "failures": [],
+        }
+        if status != "unavailable":
+            try:
+                failures = date_range_failures(checked.since, checked.until, limits)
+            except ValueError:
+                answers.append(
+                    {
+                        "key": checked.key,
+                        "status": "error",
+                        "reason": "START_AFTER_END",
+                        "message": _("From date cannot be larger than to date"),
+                    }
+                )
+                continue
+            answer["failures"] = [failure_payload(failure) for failure in failures]
+        answers.append(answer)
+    return {
+        "now": now.isoformat(),
+        "today": today.isoformat(),
+        "timezone": server_timezone(now),
+        "limits": answer_limits,
+        "ranges": answers,
+    }
 
 
 def _value_at(raw: Any, field: str | None) -> Any:

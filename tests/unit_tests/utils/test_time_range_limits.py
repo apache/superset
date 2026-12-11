@@ -4528,3 +4528,450 @@ def test_copy_keeps_stricter_rules_and_flag_off_values(mocker: MockerFixture) ->
     set_flag(mocker, False)
     stale = policy((30, "P1D"))
     assert clamp_inherited_copy_limits(stale, stale) == stale
+
+
+# Every failure, the limit line, day reasons and "Use last", for the check API
+
+CHECK_TODAY = datetime(2025, 5, 31)
+CHECK_NOW = datetime(2025, 5, 31, 14, 30)
+POLICY_A = policy((3, "P1M"), (13, "P1M"), (0, "P1D"))
+
+
+def check_limits(*levels: tuple[str, dict[str, Any] | None]) -> ResolvedTimeRangeLimits:
+    from superset.time_range_limits.policy import (
+        parse_check_levels,
+        resolve_time_range_limits,
+    )
+
+    resolved = resolve_time_range_limits(
+        parse_check_levels([{"source": s, "policy": p} for s, p in levels]),
+        CHECK_NOW,
+    )
+    assert resolved is not None
+    return resolved
+
+
+def failures_of(
+    since: str | None,
+    until: str | None,
+    limits: ResolvedTimeRangeLimits,
+    **kwargs: Any,
+) -> list[dict[str, Any]]:
+    from superset.time_range_limits.policy import date_range_failures, failure_payload
+
+    def parse(value: str | None) -> datetime | None:
+        return datetime.fromisoformat(value) if value else None
+
+    return [
+        failure_payload(failure)
+        for failure in date_range_failures(parse(since), parse(until), limits, **kwargs)
+    ]
+
+
+def summary(failures: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
+    return [
+        (
+            failure["reason"],
+            failure["field"],
+            failure["limit"]["source"] if failure["limit"] else None,
+            failure["message"],
+        )
+        for failure in failures
+    ]
+
+
+def test_every_failure_of_a_range_in_check_order_with_the_comparison_prefix() -> None:
+    failures = failures_of(
+        "2024-02-28T00:00:00",
+        "2024-05-31T00:00:00",
+        check_limits(("global", POLICY_A)),
+        time_offset="1 year ago",
+    )
+
+    assert summary(failures) == [
+        (
+            "MAX_SPAN_EXCEEDED",
+            "range",
+            "global",
+            'Time comparison "1 year ago": Range can\'t be longer than 3 months. '
+            "This one is 4 months.",
+        ),
+        (
+            "MAX_LOOK_BACK_EXCEEDED",
+            "start",
+            "global",
+            'Time comparison "1 year ago": Start can\'t be earlier than '
+            "Apr 30, 2024 (13 months ago).",
+        ),
+    ]
+    assert failures[0]["rule"] == "max_span"
+    assert failures[0]["limit"] == {
+        "source": "global",
+        "quantity": 3,
+        "time_grain": "P1M",
+        "sub_day": False,
+        "text": "3 months",
+    }
+    assert failures[0]["bound"] == "2024-02-29T00:00:00"
+    assert failures[0]["length_text"] == "4 months"
+    assert failures[1]["bound"] == "2024-04-30T00:00:00"
+    assert failures[1]["length_text"] is None
+
+
+def test_a_range_that_only_ends_too_late_fails_the_look_forward() -> None:
+    failures = failures_of(
+        "2025-04-01T00:00:00", "2025-07-01T00:00:00", check_limits(("global", POLICY_A))
+    )
+
+    assert summary(failures) == [
+        (
+            "MAX_LOOK_FORWARD_EXCEEDED",
+            "end",
+            "global",
+            "End can't be later than today.",
+        )
+    ]
+    assert failures[0]["rule"] == "max_look_forward"
+    assert failures[0]["bound"] == "2025-06-01T00:00:00"
+
+
+def test_only_the_binding_span_fails_when_several_spans_apply() -> None:
+    since, until = "2025-02-28T00:00:00", "2025-05-31T00:00:00"
+
+    assert summary(
+        failures_of(
+            since,
+            until,
+            check_limits(
+                ("global", policy((90, "P1D"))), ("dashboard", policy((3, "P1M")))
+            ),
+        )
+    ) == [
+        (
+            "MAX_SPAN_EXCEEDED",
+            "range",
+            "global",
+            "Range can't be longer than 90 days. This one is 92 days.",
+        )
+    ]
+    assert summary(
+        failures_of(
+            since,
+            until,
+            check_limits(
+                ("global", policy((90, "P1D"))), ("dashboard", policy((2, "P1M")))
+            ),
+        )
+    ) == [
+        (
+            "MAX_SPAN_EXCEEDED",
+            "range",
+            "dashboard",
+            "Range can't be longer than 2 months. This one is 3 months.",
+        )
+    ]
+
+
+def test_an_open_range_is_its_only_failure_on_the_field_that_is_open() -> None:
+    limits = check_limits(("global", POLICY_A))
+
+    assert failures_of("2025-05-01T00:00:00", None, limits) == [
+        {
+            "reason": "UNBOUNDED_RANGE",
+            "rule": None,
+            "field": "end",
+            "limit": None,
+            "bound": None,
+            "length_text": None,
+            "message": "An end date is required.",
+        }
+    ]
+    assert summary(
+        failures_of("2025-05-01T00:00:00", None, limits, dashboard_id=7)
+    ) == [
+        (
+            "UNBOUNDED_RANGE",
+            "end",
+            None,
+            "This chart requires a bounded time range. Ask a dashboard editor to "
+            "add or scope a time range filter.",
+        )
+    ]
+    assert summary(failures_of(None, None, limits)) == [
+        (
+            "UNBOUNDED_RANGE",
+            "range",
+            None,
+            "Choose a start and an end date. Time range limits are on.",
+        )
+    ]
+
+
+def test_an_impossible_policy_is_the_only_failure_even_for_an_open_range() -> None:
+    limits = check_limits(
+        ("global", policy(max_look_back=(0, "PT1H"))),
+        ("dashboard", policy(max_look_forward=(0, "PT1H"))),
+    )
+    expected = [
+        (
+            "NO_VALID_RANGE",
+            "range",
+            None,
+            "No time range fits the limits: the earliest start (now) is not before "
+            "the latest end (now). Ask an editor or admin to fix the limits.",
+        )
+    ]
+
+    assert summary(
+        failures_of("2025-05-31T10:00:00", "2025-05-31T14:30:00", limits)
+    ) == (expected)
+    assert summary(failures_of("2025-05-31T10:00:00", None, limits)) == expected
+    assert summary(failures_of(None, None, limits)) == expected
+
+
+def test_every_failure_raises_on_a_start_after_the_end() -> None:
+    with pytest.raises(ValueError, match="since must not be later than until"):
+        failures_of(
+            "2025-06-01T00:00:00",
+            "2025-05-01T00:00:00",
+            check_limits(("global", POLICY_A)),
+        )
+
+
+@pytest.mark.parametrize(
+    "since, until",
+    [
+        ("2024-02-28T00:00:00", "2024-05-31T00:00:00"),
+        ("2025-04-01T00:00:00", "2025-07-01T00:00:00"),
+        ("2025-02-28T00:00:00", "2025-05-31T00:00:00"),
+        ("2025-05-01T00:00:00", None),
+    ],
+)
+def test_the_first_failure_is_the_first_of_every_failure(
+    since: str, until: str | None
+) -> None:
+    from superset.time_range_limits.policy import (
+        date_range_failure,
+        date_range_failures,
+    )
+
+    limits = check_limits(("global", POLICY_A))
+    args = (
+        datetime.fromisoformat(since),
+        datetime.fromisoformat(until) if until else None,
+        limits,
+    )
+
+    every = date_range_failures(*args, time_offset="1 week ago")
+    assert date_range_failure(*args, time_offset="1 week ago") == (
+        every[0] if every else None
+    )
+
+
+def line(
+    limits: ResolvedTimeRangeLimits,
+    until: datetime | None = None,
+    on_dashboard: bool = False,
+) -> str:
+    from superset.time_range_limits.policy import describe_limits
+
+    return describe_limits(limits, until, CHECK_TODAY, on_dashboard)
+
+
+def test_the_limit_line_names_the_one_level_that_sets_the_rules() -> None:
+    assert line(check_limits(("dashboard", POLICY_A)), CHECK_TODAY) == (
+        "Limit on this dashboard: up to 3 months, within the last 13 months, "
+        "no future dates."
+    )
+    assert line(check_limits(("global", POLICY_A))) == (
+        "Admin limit: up to 3 months, within the last 13 months, no future dates."
+    )
+    assert line(check_limits(("dataset", POLICY_A))) == (
+        "Limit on this dataset: up to 3 months, within the last 13 months, "
+        "no future dates."
+    )
+
+
+def test_the_limit_line_on_a_dashboard_names_the_dashboard_with_no_full_stop() -> None:
+    limits = check_limits(
+        ("global", policy(max_look_back=(13, "P1M"), max_look_forward=(1, "P1W"))),
+        ("dashboard", policy((90, "P1D"))),
+    )
+
+    assert line(limits, on_dashboard=True) == (
+        "Limit on this dashboard: up to 90 days, within the last 13 months, "
+        "up to 1 week ahead"
+    )
+    assert line(check_limits(("global", POLICY_A)), on_dashboard=True) == (
+        "Limit on this dashboard: up to 3 months, within the last 13 months, "
+        "no future dates"
+    )
+    assert line(ResolvedTimeRangeLimits(), on_dashboard=True) == ""
+
+
+def test_the_limit_parts_are_the_line_without_its_prefix() -> None:
+    from superset.time_range_limits.policy import describe_limit_parts
+
+    limits = check_limits(("global", policy((1, "P1Y"), (2, "P1Y"))))
+    parts = describe_limit_parts(limits, None, CHECK_TODAY)
+
+    assert parts == "up to 1 year, within the last 2 years"
+    assert line(limits) == f"Admin limit: {parts}."
+    assert describe_limit_parts(
+        check_limits(("global", POLICY_A)), None, CHECK_TODAY
+    ) == ("up to 3 months, within the last 13 months, no future dates")
+    assert describe_limit_parts(ResolvedTimeRangeLimits(), None, CHECK_TODAY) == ""
+
+
+def test_the_limit_line_names_no_level_when_several_set_the_rules() -> None:
+    limits = check_limits(
+        ("global", policy(max_look_back=(13, "P1M"), max_look_forward=(0, "P1D"))),
+        ("dashboard", policy((3, "P1M"))),
+    )
+
+    assert line(limits, CHECK_TODAY) == (
+        "Time range limit: up to 3 months, within the last 13 months, no future dates."
+    )
+
+
+@pytest.mark.parametrize(
+    "rules, expected",
+    [
+        ({"max_look_back": (0, "P1D")}, "Limit on this dashboard: from today."),
+        ({"max_look_back": (0, "PT1H")}, "Limit on this dashboard: from now."),
+        ({"max_look_forward": (0, "PT1H")}, "Limit on this dashboard: up to now."),
+        (
+            {"max_look_forward": (2, "P1W")},
+            "Limit on this dashboard: up to 2 weeks ahead.",
+        ),
+    ],
+)
+def test_the_limit_line_words_zero_and_forward_limits(
+    rules: dict[str, Rule], expected: str
+) -> None:
+    assert line(check_limits(("dashboard", policy(**rules)))) == expected
+
+
+def test_the_limit_line_shows_the_span_that_binds_the_range_end_or_today() -> None:
+    limits = check_limits(
+        ("global", policy((90, "P1D"))), ("global", policy((3, "P1M")))
+    )
+
+    assert line(limits) == "Admin limit: up to 90 days."
+    assert line(limits, datetime(2025, 5, 15)) == "Admin limit: up to 3 months."
+
+
+def bounds(*levels: tuple[str, dict[str, Any] | None]) -> dict[str, Any]:
+    from superset.time_range_limits.policy import check_time_ranges
+
+    return check_time_ranges(
+        [{"source": source, "policy": raw} for source, raw in levels], [], CHECK_NOW
+    )["limits"]
+
+
+def test_the_bounds_say_why_a_calendar_day_past_them_is_greyed() -> None:
+    limits = bounds(
+        ("global", policy(max_look_back=(13, "P1M"), max_look_forward=(0, "P1D")))
+    )
+
+    assert limits["earliest_start"] == {
+        "value": "2024-04-30T00:00:00",
+        "sub_day": False,
+        "zero": False,
+        "text": "Apr 30, 2024 (13 months ago)",
+        "day_reason": "Before the earliest start allowed (Apr 30, 2024)",
+    }
+    assert limits["latest_end"] == {
+        "value": "2025-06-01T00:00:00",
+        "sub_day": False,
+        "zero": True,
+        "text": "today",
+        "day_reason": "After today",
+    }
+
+
+def test_the_day_reasons_name_the_latest_end_and_sub_day_bounds() -> None:
+    ahead = bounds(("dashboard", policy(max_look_forward=(2, "P1W"))))
+    assert ahead["latest_end"]["day_reason"] == (
+        "After the latest end allowed (Jun 14, 2025)"
+    )
+    assert ahead["earliest_start"] is None
+
+    hours = bounds(("dashboard", policy(max_look_back=(36, "PT1H"))))
+    assert hours["earliest_start"]["day_reason"] == (
+        "Before the earliest start allowed (May 30, 2025 02:30)"
+    )
+    assert hours["earliest_start"]["sub_day"] is True
+
+
+@pytest.mark.parametrize(
+    "levels, expected",
+    [
+        (
+            [("dashboard", policy((90, "P1D")))],
+            {
+                "value": 'DATEADD(DATETIME("today"), -90, day) : today',
+                "label": "90 days",
+            },
+        ),
+        (
+            [("dashboard", policy((6, "PT1H")))],
+            {"value": 'DATEADD(DATETIME("now"), -6, hour) : now', "label": "6 hours"},
+        ),
+        (
+            [("global", policy((2, "P3M")))],
+            {
+                "value": 'DATEADD(DATETIME("today"), -6, month) : today',
+                "label": "2 quarters",
+            },
+        ),
+        (
+            [("global", policy((3, "P1M"))), ("dashboard", policy((90, "P1D")))],
+            {
+                "value": 'DATEADD(DATETIME("today"), -90, day) : today',
+                "label": "90 days",
+            },
+        ),
+        ([("dashboard", policy(max_look_back=(13, "P1M")))], None),
+    ],
+)
+def test_use_last_is_the_span_that_binds_a_range_ending_today(
+    levels: list[tuple[str, dict[str, Any]]], expected: dict[str, str] | None
+) -> None:
+    from superset.time_range_limits.policy import use_last
+
+    assert use_last(check_limits(*levels), CHECK_TODAY) == expected
+
+
+def test_check_levels_take_payload_policies_and_refuse_unusable_ones() -> None:
+    from superset.time_range_limits.policy import (
+        parse_check_levels,
+        Rule as PolicyRule,
+        TimeRangeLimits,
+        TimeRangeLimitsInvalidError,
+    )
+
+    payload = {
+        "max_span": {"quantity": 90, "time_grain": "P1D"},
+        "max_look_back": None,
+        "max_look_forward": None,
+    }
+    assert parse_check_levels(
+        [
+            {"source": "global", "policy": payload},
+            {"source": "dataset", "policy": None},
+            {"source": "dashboard", "policy": policy((1, "PT0.5H"))},
+        ]
+    ) == [
+        ("global", TimeRangeLimits(max_span=PolicyRule(90, "P1D"))),
+        ("dataset", None),
+        ("dashboard", TimeRangeLimits(max_span=PolicyRule(1, "PT0.5H"))),
+    ]
+    for bad in (
+        {**payload, "max_span": {"quantity": 1, "time_grain": "P1Q"}},
+        {**payload, "max_span": {"quantity": 0, "time_grain": "P1D"}},
+        {**payload, "extra": 1},
+        "not a policy",
+    ):
+        with pytest.raises(TimeRangeLimitsInvalidError):
+            parse_check_levels([{"source": "global", "policy": bad}])

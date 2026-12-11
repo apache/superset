@@ -21,7 +21,7 @@ import logging
 from datetime import datetime
 from typing import Any, TYPE_CHECKING
 
-from flask import g, request, Response
+from flask import current_app, g, request, Response
 from flask_appbuilder.api import expose, protect, safe
 from flask_babel import gettext as _
 from marshmallow import ValidationError
@@ -29,6 +29,10 @@ from werkzeug.exceptions import HTTPException
 
 from superset import security_manager
 from superset.charts.schemas import ChartDataQueryContextSchema
+from superset.commands.chart.exceptions import (
+    TimeRangeAmbiguousError,
+    TimeRangeParseFailError,
+)
 from superset.commands.exceptions import CommandException, CommandInvalidError
 from superset.daos.exceptions import DatasourceNotFound
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -46,6 +50,8 @@ from superset.time_range_limits.enforcement import (
 )
 from superset.time_range_limits.notice import acknowledge_editor_notice
 from superset.time_range_limits.policy import (
+    check_time_ranges,
+    CheckedRange,
     FEATURE_FLAG,
     global_limits_payload,
     midnight,
@@ -57,9 +63,12 @@ from superset.time_range_limits.policy import (
 from superset.time_range_limits.schemas import (
     ChartRangesRequestSchema,
     ChartRangesResponseSchema,
+    TimeRangeCheckRequestSchema,
+    TimeRangeCheckResponseSchema,
     TimeRangeLimitsResponseSchema,
 )
 from superset.utils.core import DatasourceType, error_msg_from_exception, get_user_id
+from superset.utils.date_parser import get_since_until
 from superset.utils.error_sanitization import sanitize_superset_errors
 from superset.views.base_api import (
     BaseSupersetApi,
@@ -336,6 +345,103 @@ class ChartRangesRestApi(BaseSupersetApi):
                 "timezone": server_timezone(now),
                 "charts": answers,
             },
+        )
+
+
+def _checked_range(key: str, time_range: str) -> CheckedRange:
+    """One range resolved as ``/api/v1/time_range/`` resolves it, or its error."""
+    try:
+        since, until = get_since_until(
+            relative_start=current_app.config["DEFAULT_RELATIVE_START_TIME"],
+            relative_end=current_app.config["DEFAULT_RELATIVE_END_TIME"],
+            time_range=time_range,
+        )
+    except (ValueError, TimeRangeParseFailError, TimeRangeAmbiguousError) as error:
+        return CheckedRange(
+            key, error=_("Unexpected time range: %(error)s", error=error)
+        )
+    return CheckedRange(key, since, until)
+
+
+class TimeRangeCheckRestApi(BaseSupersetApi):
+    """Check time ranges against the limits a caller holds, on the permission
+    of ``/api/v1/time_range/``."""
+
+    method_permission_name = {"check": "time_range"}
+    allow_browser_login = True
+    class_permission_name = "Api"
+    resource_name = "time_range_limits"
+    openapi_spec_tag = "Time Range Limits"
+    openapi_spec_component_schemas = (
+        TimeRangeCheckRequestSchema,
+        TimeRangeCheckResponseSchema,
+    )
+
+    @expose("/check/", methods=("POST",))
+    @validate_feature_flags([FEATURE_FLAG])
+    @protect()
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.check",
+        log_to_statsd=False,
+    )
+    def check(self) -> Response:
+        """
+        Check time ranges against time range limits.
+        ---
+        post:
+          summary: Check time ranges against time range limits
+          description: >-
+            Resolves each time range as /api/v1/time_range/ does and checks it
+            against the policy levels in the request. Returns the resolved
+            limits with their words, and every rule each range breaks, with
+            its message. Reads no stored policy; the chart data check stays
+            the one that refuses a query.
+          requestBody:
+            required: true
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/TimeRangeCheckRequestSchema'
+          responses:
+            200:
+              description: The limits, each range's answer and the server clock
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        $ref: '#/components/schemas/TimeRangeCheckResponseSchema'
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+        """
+        body = request.get_json(silent=True)
+        if body is None:
+            return self.response_400(message=_("Request is not JSON"))
+        try:
+            data = TimeRangeCheckRequestSchema().load(body)
+        except ValidationError as error:
+            return self.response_400(message=error.messages)
+        ranges = [
+            _checked_range(entry["key"], entry["time_range"])
+            for entry in data["ranges"]
+        ]
+        # Read after every range is resolved, as chart_ranges does, so the
+        # call's own run time never breaks a look-forward bound.
+        now = datetime.now()
+        return self.response(
+            200,
+            result=check_time_ranges(
+                data["levels"], ranges, now, on_dashboard=data["on_dashboard"]
+            ),
         )
 
 

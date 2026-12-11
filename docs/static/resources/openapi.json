@@ -15464,6 +15464,287 @@
         },
         "type": "object"
       },
+      "TimeRangeCheckBound": {
+        "properties": {
+          "day_reason": {
+            "description": "Why a calendar day past the bound can't be picked.",
+            "type": "string"
+          },
+          "sub_day": {
+            "type": "boolean"
+          },
+          "text": {
+            "description": "The bound in words.",
+            "type": "string"
+          },
+          "value": {
+            "description": "Naive ISO. The latest end is exclusive: a day-or-longer rule ends at the midnight after the last allowed day.",
+            "type": "string"
+          },
+          "zero": {
+            "description": "The rule's quantity is 0.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeCheckFailure": {
+        "properties": {
+          "bound": {
+            "description": "The earliest start the span or look-back allows, or the exclusive latest end the look-forward allows; naive ISO.",
+            "nullable": true,
+            "type": "string"
+          },
+          "field": {
+            "description": "range, start or end.",
+            "type": "string"
+          },
+          "length_text": {
+            "description": "A span failure's range length in words.",
+            "nullable": true,
+            "type": "string"
+          },
+          "limit": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeCheckLimit"
+              }
+            ],
+            "nullable": true
+          },
+          "message": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "NO_VALID_RANGE, UNBOUNDED_RANGE, MAX_SPAN_EXCEEDED, MAX_LOOK_BACK_EXCEEDED or MAX_LOOK_FORWARD_EXCEEDED.",
+            "type": "string"
+          },
+          "rule": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeCheckLevel": {
+        "properties": {
+          "policy": {
+            "default": null,
+            "description": "The level's rules, as the limits payloads give them; null when it sets none. A policy that can't be used makes the limits unavailable.",
+            "nullable": true
+          },
+          "source": {
+            "description": "global, dataset or dashboard.",
+            "enum": [
+              "global",
+              "dataset",
+              "dashboard"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "type": "object"
+      },
+      "TimeRangeCheckLimit": {
+        "properties": {
+          "quantity": {
+            "description": "How many time grains.",
+            "type": "integer"
+          },
+          "source": {
+            "description": "global, dataset or dashboard",
+            "type": "string"
+          },
+          "sub_day": {
+            "description": "The unit is under a day.",
+            "type": "boolean"
+          },
+          "text": {
+            "description": "The length in words.",
+            "type": "string"
+          },
+          "time_grain": {
+            "description": "The ISO 8601 time grain, e.g. P1W.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeCheckLimits": {
+        "properties": {
+          "earliest_start": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeCheckBound"
+              }
+            ],
+            "nullable": true
+          },
+          "latest_end": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeCheckBound"
+              }
+            ],
+            "nullable": true
+          },
+          "line_parts": {
+            "description": "The limits in words; empty when none is set.",
+            "type": "string"
+          },
+          "status": {
+            "description": "ok; none when no level sets a rule; unavailable when a level can't be used.",
+            "type": "string"
+          },
+          "today_span": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeCheckLimit"
+              }
+            ],
+            "description": "The span limit that binds a range ending today.",
+            "nullable": true
+          },
+          "use_last": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeCheckUseLast"
+              }
+            ],
+            "nullable": true
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeCheckRange": {
+        "properties": {
+          "key": {
+            "description": "The caller's name for the range.",
+            "type": "string"
+          },
+          "time_range": {
+            "description": "A time range, as /api/v1/time_range/ takes it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "time_range"
+        ],
+        "type": "object"
+      },
+      "TimeRangeCheckRangeResult": {
+        "properties": {
+          "failures": {
+            "description": "Every rule the range breaks, in check order.",
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeCheckFailure"
+            },
+            "type": "array"
+          },
+          "key": {
+            "type": "string"
+          },
+          "line": {
+            "description": "The limits in one line, with the span that binds this range; empty when none is set.",
+            "type": "string"
+          },
+          "message": {
+            "description": "On error: why.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "On error: UNEXPECTED_TIME_RANGE, or START_AFTER_END when the range can't be checked.",
+            "type": "string"
+          },
+          "since": {
+            "description": "Naive ISO.",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "description": "ok or error.",
+            "type": "string"
+          },
+          "until": {
+            "description": "Naive ISO.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeCheckRequestSchema": {
+        "properties": {
+          "levels": {
+            "description": "The policy levels to check against, in level order (global, dataset, dashboard).",
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeCheckLevel"
+            },
+            "type": "array"
+          },
+          "on_dashboard": {
+            "default": false,
+            "description": "Word the limit line for a dashboard.",
+            "type": "boolean"
+          },
+          "ranges": {
+            "description": "The time ranges to check, 1 to 100.",
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeCheckRange"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "levels",
+          "ranges"
+        ],
+        "type": "object"
+      },
+      "TimeRangeCheckResponseSchema": {
+        "properties": {
+          "limits": {
+            "$ref": "#/components/schemas/TimeRangeCheckLimits"
+          },
+          "now": {
+            "description": "The server clock, naive ISO.",
+            "type": "string"
+          },
+          "ranges": {
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeCheckRangeResult"
+            },
+            "type": "array"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "today": {
+            "description": "Midnight of now, naive ISO.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TimeRangeCheckUseLast": {
+        "properties": {
+          "label": {
+            "description": "Its length in words.",
+            "type": "string"
+          },
+          "value": {
+            "description": "A time range of the binding span ending today.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "TimeRangeLimitsChartLink": {
         "properties": {
           "id": {
@@ -43365,6 +43646,62 @@
           }
         ],
         "summary": "Get the time ranges of chart data requests, without running them",
+        "tags": [
+          "Time Range Limits"
+        ]
+      }
+    },
+    "/api/v1/time_range_limits/check/": {
+      "post": {
+        "description": "Resolves each time range as /api/v1/time_range/ does and checks it against the policy levels in the request. Returns the resolved limits with their words, and every rule each range breaks, with its message. Reads no stored policy; the chart data check stays the one that refuses a query.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TimeRangeCheckRequestSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "$ref": "#/components/schemas/TimeRangeCheckResponseSchema"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The limits, each range's answer and the server clock"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Check time ranges against time range limits",
         "tags": [
           "Time Range Limits"
         ]

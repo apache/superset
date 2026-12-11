@@ -17,6 +17,7 @@
 from marshmallow import EXCLUDE, fields, Schema, validate
 
 CHART_RANGES_MAX_CHARTS = 50
+TIME_RANGE_CHECK_MAX_RANGES = 100
 
 
 class TimeRangeLimitsRuleSchema(Schema):
@@ -342,3 +343,158 @@ class ChartRangesResponseSchema(Schema):
     today = fields.String(metadata={"description": "Midnight of now, naive ISO."})
     timezone = fields.String()
     charts = fields.List(fields.Nested(ChartRangesChartSchema))
+
+
+class TimeRangeCheckLevelSchema(Schema):
+    source = fields.String(
+        required=True,
+        validate=validate.OneOf(["global", "dataset", "dashboard"]),
+        metadata={"description": "global, dataset or dashboard."},
+    )
+    policy = fields.Raw(
+        allow_none=True,
+        load_default=None,
+        metadata={
+            "description": "The level's rules, as the limits payloads give them; "
+            "null when it sets none. A policy that can't be used makes the limits "
+            "unavailable."
+        },
+    )
+
+
+class TimeRangeCheckRangeSchema(Schema):
+    key = fields.String(
+        required=True, metadata={"description": "The caller's name for the range."}
+    )
+    time_range = fields.String(
+        required=True,
+        metadata={"description": "A time range, as /api/v1/time_range/ takes it."},
+    )
+
+
+class TimeRangeCheckRequestSchema(Schema):
+    class Meta:  # pylint: disable=too-few-public-methods
+        unknown = EXCLUDE
+
+    levels = fields.List(
+        fields.Nested(TimeRangeCheckLevelSchema),
+        required=True,
+        metadata={
+            "description": "The policy levels to check against, in level order "
+            "(global, dataset, dashboard)."
+        },
+    )
+    ranges = fields.List(
+        fields.Nested(TimeRangeCheckRangeSchema),
+        required=True,
+        validate=validate.Length(min=1, max=TIME_RANGE_CHECK_MAX_RANGES),
+        metadata={"description": "The time ranges to check, 1 to 100."},
+    )
+    on_dashboard = fields.Boolean(
+        load_default=False,
+        metadata={"description": "Word the limit line for a dashboard."},
+    )
+
+
+class TimeRangeCheckLimitSchema(TimeRangeLimitsRuleSchema):
+    source = fields.String(metadata={"description": "global, dataset or dashboard"})
+    sub_day = fields.Boolean(metadata={"description": "The unit is under a day."})
+    text = fields.String(metadata={"description": "The length in words."})
+
+
+class TimeRangeCheckBoundSchema(Schema):
+    value = fields.String(
+        metadata={
+            "description": "Naive ISO. The latest end is exclusive: a day-or-longer "
+            "rule ends at the midnight after the last allowed day."
+        }
+    )
+    sub_day = fields.Boolean()
+    zero = fields.Boolean(metadata={"description": "The rule's quantity is 0."})
+    text = fields.String(metadata={"description": "The bound in words."})
+    day_reason = fields.String(
+        metadata={"description": "Why a calendar day past the bound can't be picked."}
+    )
+
+
+class TimeRangeCheckUseLastSchema(Schema):
+    value = fields.String(
+        metadata={"description": "A time range of the binding span ending today."}
+    )
+    label = fields.String(metadata={"description": "Its length in words."})
+
+
+class TimeRangeCheckLimitsSchema(Schema):
+    status = fields.String(
+        metadata={
+            "description": "ok; none when no level sets a rule; unavailable when "
+            "a level can't be used."
+        }
+    )
+    earliest_start = fields.Nested(TimeRangeCheckBoundSchema, allow_none=True)
+    latest_end = fields.Nested(TimeRangeCheckBoundSchema, allow_none=True)
+    today_span = fields.Nested(
+        TimeRangeCheckLimitSchema,
+        allow_none=True,
+        metadata={"description": "The span limit that binds a range ending today."},
+    )
+    use_last = fields.Nested(TimeRangeCheckUseLastSchema, allow_none=True)
+    line_parts = fields.String(
+        metadata={"description": "The limits in words; empty when none is set."}
+    )
+
+
+class TimeRangeCheckFailureSchema(Schema):
+    reason = fields.String(
+        metadata={
+            "description": "NO_VALID_RANGE, UNBOUNDED_RANGE, MAX_SPAN_EXCEEDED, "
+            "MAX_LOOK_BACK_EXCEEDED or MAX_LOOK_FORWARD_EXCEEDED."
+        }
+    )
+    rule = fields.String(allow_none=True)
+    field = fields.String(metadata={"description": "range, start or end."})
+    limit = fields.Nested(TimeRangeCheckLimitSchema, allow_none=True)
+    bound = fields.String(
+        allow_none=True,
+        metadata={
+            "description": "The earliest start the span or look-back allows, or the "
+            "exclusive latest end the look-forward allows; naive ISO."
+        },
+    )
+    length_text = fields.String(
+        allow_none=True,
+        metadata={"description": "A span failure's range length in words."},
+    )
+    message = fields.String()
+
+
+class TimeRangeCheckRangeResultSchema(Schema):
+    key = fields.String()
+    status = fields.String(metadata={"description": "ok or error."})
+    reason = fields.String(
+        metadata={
+            "description": "On error: UNEXPECTED_TIME_RANGE, or START_AFTER_END "
+            "when the range can't be checked."
+        }
+    )
+    message = fields.String(metadata={"description": "On error: why."})
+    since = fields.String(allow_none=True, metadata={"description": "Naive ISO."})
+    until = fields.String(allow_none=True, metadata={"description": "Naive ISO."})
+    line = fields.String(
+        metadata={
+            "description": "The limits in one line, with the span that binds this "
+            "range; empty when none is set."
+        }
+    )
+    failures = fields.List(
+        fields.Nested(TimeRangeCheckFailureSchema),
+        metadata={"description": "Every rule the range breaks, in check order."},
+    )
+
+
+class TimeRangeCheckResponseSchema(Schema):
+    now = fields.String(metadata={"description": "The server clock, naive ISO."})
+    today = fields.String(metadata={"description": "Midnight of now, naive ISO."})
+    timezone = fields.String()
+    limits = fields.Nested(TimeRangeCheckLimitsSchema)
+    ranges = fields.List(fields.Nested(TimeRangeCheckRangeResultSchema))

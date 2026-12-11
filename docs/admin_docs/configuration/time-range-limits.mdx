@@ -161,11 +161,12 @@ The Start and End calendars grey out only days outside the absolute look-back an
 
 ## API
 
-All endpoints answer 404 with the flag off. After an upgrade, run `superset init` so the new `TimeRangeLimits` permission and the admin-only **Settings → Manage → Time range limits** menu item (`menu_access` on `TimeRangeLimits`) exist. The notice endpoint needs no `superset init` of its own: it uses the dashboard `can_read` permission.
+All endpoints answer 404 with the flag off. After an upgrade, run `superset init` so the new `TimeRangeLimits` permission and the admin-only **Settings → Manage → Time range limits** menu item (`menu_access` on `TimeRangeLimits`) exist. The notice and check endpoints need no `superset init` of their own: they use the dashboard `can_read` permission and `can_time_range` on `Api`.
 
 | Endpoint | What | Who |
 |---|---|---|
 | `GET /api/v1/time_range_limits/` | The global limits and the time grains a rule may use | Admins |
+| `POST /api/v1/time_range_limits/check/` | Checks time ranges (at most 100) against the policy levels sent with them. Each range is resolved as `/api/v1/time_range/` resolves it. Answers the resolved limits (earliest start, latest end, the span that binds today, the limit words) and every rule each range breaks, with its message. Reads no stored policy: the chart data check is still the one that refuses a query | Anyone who can resolve a time range (`can_time_range` on `Api`), embedded guests included |
 | `POST /api/v1/time_range_limits/chart_ranges/` | The ranges each chart data request (at most 50) will be checked against, without running it | Anyone who can read charts |
 | `GET /api/v1/dashboard/<id_or_slug>/time_range_limits/` | The global, dashboard and dataset limits of a dashboard, what they enforce together, and the current user's editor notice (`editor_notice`: `turned_on`, `tightened` or `null`). Embedded guests get only the rules that can bind, see below | Anyone who can read the dashboard |
 | `PUT /api/v1/dashboard/<id_or_slug>/time_range_limits/` | Replaces the dashboard's limits, or removes them with `"policy": null` | Dashboard editors and admins |
