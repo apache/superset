@@ -175,6 +175,10 @@ function useScrollOverflow(
 // Width of the scroll fade at each edge of a managed table.
 const SCROLL_FADE_WIDTH = 44;
 
+// Height of the strip at the bottom of a scroll container reserved for the
+// horizontal scrollbar, which must not be faded by the mask.
+const SCROLLBAR_STRIP_HEIGHT = 16;
+
 // Mask over antd's scroll container: opaque except for a fade to transparent
 // at each edge with more columns beyond it. The left fade starts after the
 // frozen columns and the right fade ends before the pinned columns, which
@@ -214,15 +218,31 @@ const ManagedTableWrapper = styled.div`
     --list-view-fade-start: 1;
     --list-view-fade-end: 1;
   }
-
+    
   &[data-overflow-start] .ant-table-header,
-  &[data-overflow-start] .ant-table-content,
-  &[data-overflow-start] .ant-table-body,
-  &[data-overflow-end] .ant-table-header,
-  &[data-overflow-end] .ant-table-content,
-  &[data-overflow-end] .ant-table-body {
+  &[data-overflow-end] .ant-table-header {
     -webkit-mask-image: ${scrollFadeMask};
     mask-image: ${scrollFadeMask};
+  }
+
+  /* These elements own the horizontal scrollbar. Keep the bottom strip fully
+     opaque so the fade doesn't cut the scrollbar into pieces. */
+  &[data-overflow-start] .ant-table-content,
+  &[data-overflow-start] .ant-table-body,
+  &[data-overflow-end] .ant-table-content,
+  &[data-overflow-end] .ant-table-body {
+    -webkit-mask-image: ${scrollFadeMask}, linear-gradient(#000, #000);
+    mask-image: ${scrollFadeMask}, linear-gradient(#000, #000);
+    -webkit-mask-size:
+      100% calc(100% - ${SCROLLBAR_STRIP_HEIGHT}px),
+      100% ${SCROLLBAR_STRIP_HEIGHT}px;
+    mask-size:
+      100% calc(100% - ${SCROLLBAR_STRIP_HEIGHT}px),
+      100% ${SCROLLBAR_STRIP_HEIGHT}px;
+    -webkit-mask-position: top, bottom;
+    mask-position: top, bottom;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
   }
 
   /* The fade replaces antd's edge shadows. */
