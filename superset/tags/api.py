@@ -96,7 +96,7 @@ class TagRestApi(BaseSupersetModelRestApi):
         "created_by.last_name",
     ]
 
-    list_select_columns = list_columns
+    list_select_columns = list_columns + ["changed_on", "created_on"]
 
     show_columns = [
         "id",
