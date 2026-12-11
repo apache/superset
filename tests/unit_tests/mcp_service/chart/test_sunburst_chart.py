@@ -1180,8 +1180,27 @@ def test_registered_same_viz_role_registry_is_complete_across_update_products(
         # aliases. Exercise their preservation in every update product.
         stale_roles["percent_metrics"] = deepcopy(mapped["metrics"][:1])
     if isinstance(config, MixedTimeseriesChartConfig):
-        # Valid secondary controls survive omissions. Use malformed values to
-        # test rejection instead of valid strings representing native settings.
+        # Native role families omitted from the typed request are retained and
+        # validated at compile time, not removed by the merge. Their full-state
+        # coverage lives in test_mixed_copy_merge; do not seed them as stale aliases.
+        for key in {
+            "columns",
+            "series_columns",
+            "series",
+            "orderby",
+            "order_by_cols",
+            "series_limit_metric",
+            "timeseries_limit_metric",
+            "having_b",
+            "where_b",
+            "series_columns_b",
+            "columns_b",
+            "order_by_cols_b",
+            "filters_b",
+            "extra_filters_b",
+        }:
+            stale_roles.pop(key, None)
+        # Invalid modeled secondary shapes still must not be resurrected.
         for key in role_keys & MixedTimeseriesChartConfig.model_fields.keys():
             stale_roles[key] = {"malformed": ["stale"]}
     # Gantt's typed schema rejects unmodeled native controls, so its mapper owns
@@ -4758,6 +4777,7 @@ def test_cached_mixed_timeseries_update_preserves_native_controls() -> None:
         y=[ColumnRef(name="Sales", aggregate="SUM")],
         y_secondary=[ColumnRef(name="Profit", aggregate="SUM")],
         show_value=False,
+        group_by=[],  # Explicit grouping replacement clears legacy aliases.
     )
     request = UpdateChartPreviewRequest(
         form_data_key="mixed-key",
