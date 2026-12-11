@@ -24,6 +24,12 @@ assists people when migrating to a new version.
 
 ## Next
 
+- `PUT /api/v1/chart/<id>` now rejects (422) a `query_context` whose
+  `datasource` does not match the chart's datasource, or the datasource the same
+  request sets via `datasource_id`/`datasource_type`. This check already applied
+  to chart creation and to query-context-only updates. API clients that copy a
+  `query_context` between charts must send one built for the target datasource.
+
 - [43932](https://github.com/apache/superset/pull/43932): `tables.offset` (and `tables_version.offset`) changed from integer to float so fractional-hour timezone offsets such as `3.5` are stored. The dataset API may now return `3.0` where it previously returned `3`, and the migration's downgrade rounds fractional offsets to whole hours.
 
 - Dashboard "Export as Example" (`GET /api/v1/dashboard/<pk>/export_as_example/`)
@@ -65,6 +71,17 @@ assists people when migrating to a new version.
   classify fall back to `GENERIC_DB_ENGINE_ERROR`, so nearly every failed chart shows the database
   error box with issue codes instead of the "Data error" alert with the raw driver message. Embedded
   (guest token) viewers are unaffected and still see the generic "Data error" message.
+- [47004](https://github.com/apache/superset/pull/47004): SQL Lab, the query cost
+  estimate and MCP `execute_sql` always pass the `rendered_sql` keyword to
+  `security_manager.raise_for_access`. Custom security managers that override
+  `raise_for_access` without a `rendered_sql` parameter (or `**kwargs`) need to add it.
+- [47004](https://github.com/apache/superset/pull/47004): `Database.get_default_schema_for_query`
+  runs the engine spec's `raise_for_default_schema_change` check (the Postgres search
+  path check) before calling `get_default_schema_for_query` on the engine spec, which
+  no longer does it on `PostgresEngineSpec`. Call the `Database` method rather than the
+  engine spec's. The engine spec method may receive already-rendered SQL, so custom
+  engine specs that override it should not render `query.sql` again; statement checks
+  belong in `raise_for_default_schema_change`.
 
 - [35662](https://github.com/apache/superset/pull/35662): `DatasetDAO.get_table_by_catalog_schema_and_name`
   changed its signature from `(database_id, schema, table_name, catalog=None)` to
@@ -196,6 +213,12 @@ assists people when migrating to a new version.
   `superset.security.session_invalidation`) after a successful `login_user()`;
   otherwise these sessions are rejected: API fetches return 401, while browser
   captures can redirect to login and fail.
+
+- Embedded (guest) dashboard PDF/PNG downloads authenticate the screenshot
+  browser with the guest's own token, sent as the `GUEST_TOKEN_HEADER_NAME` header
+  to the `WEBDRIVER_BASEURL` origin only, instead of a session cookie. A custom
+  `MACHINE_AUTH_PROVIDER_CLASS` that overrides `get_auth_cookies` is no longer
+  consulted for guest users; a `WEBDRIVER_AUTH_FUNC` override still applies to them.
 
 - The MCP service verifies the Redis server certificate and hostname for
   `rediss://` URLs in `MCP_STORE_CONFIG["CACHE_REDIS_URL"]`. Previously
@@ -565,6 +588,20 @@ assists people when migrating to a new version.
   not show the OAuth2 or embedded credential sections; and turning off **Impersonate
   logged in user** moves embedded viewers, and logged-in users, onto the base account.
 
+- **Chart-sourced annotation layers follow the host chart's time range and
+  time grain.** On an Event, Interval or Time Series annotation layer that
+  reads another chart, **Override time range** and **Override time grain** now
+  take effect: the source chart's query is run with the host chart's time
+  range (including a dashboard time range filter) or time grain. These
+  checkboxes previously had no effect on charts with a generic x-axis, and
+  **Override time range** is checked by default when a source chart is picked,
+  so existing layers that relied on the source chart's own saved time range
+  will start showing only the annotations inside the host's range (an
+  Interval layer keeps every interval that overlaps it). Uncheck
+  **Override time range** or **Override time grain** on the layer to keep the
+  source chart's own settings. Explicit `overrides` values sent through the
+  chart data API (for example `{"time_range": "Last year"}`) are also applied.
+
 - Aborting or timing out an async chart-data query on Impala now cancels the
   statement that is running. The cancel used to target the `USE <database>`
   operation the driver runs when it opens a cursor, so the query ran to
@@ -629,6 +666,12 @@ assists people when migrating to a new version.
   year and each year ended with a 1–2 day stub week. Existing Week-grain charts
   on these engines will regroup, and cached results may show the old buckets
   until they expire.
+
+- The `Week` time grain for Teradata now uses `TRUNC(..., 'IW')`, so weeks
+  always start on Monday, as they do for Oracle and Impala above. Previously
+  `'WW'` aligned weeks to the weekday of January 1. Existing Week-grain charts
+  on Teradata will regroup, and cached results may show the old buckets until
+  they expire.
 
 - [45929](https://github.com/apache/superset/pull/45929): Partition filter
   mapping (`PARTITION_FILTER_MAPPING`) only applies on engines whose spec sets
@@ -1805,6 +1848,14 @@ grain now shifts the first day of the week to Monday as part of this change.
 IBM Db2 for i inherits its engine spec from Db2 but does not support the DATE_TRUNC
 scalar function, so it will use the previous arithmetic expressions defined for Db2.
 Its `WEEK` time grain now uses `DAYOFWEEK_ISO` to align with the Db2 change.
+
+### IBM Db2 for i Week, Month, Quarter and Year grains on TIMESTAMP columns
+The `Week`, `Month`, `Quarter` and `Year` time grains for IBM Db2 for i now start
+from `DATE(col)`. Subtracting labeled durations from a `TIMESTAMP` keeps its time
+of day, so these grains used to leave rows of the same period in separate buckets.
+They now return the first day of the period as a `DATE`, like the `Day` grain.
+Existing charts using these grains on `TIMESTAMP` columns will regroup, and cached
+results may show the old buckets until they expire.
 
 ### Scheduled rendered reports fail closed after capture rejection
 
@@ -3459,6 +3510,24 @@ Charts and dashboards using these anchors will compute a different (correct) tim
 - Minimum modulus size of 2048 bit for SHA256 Diffie-Hellman key-exchange algorithm.
 - SHA256/SHA512 Diffie-Hellman key-exchange algorithm.
 - SHA2-based signature with RSA keys.
+
+### Event logger payload redaction
+
+- Event loggers now receive redacted request payloads.
+  `AbstractEventLogger.log_with_context` masks sensitive values in the records
+  it passes to `log()`: values under sensitive key names, the credentials and
+  query values of a connection URI, and the JSON text of `extra`,
+  `engine_params`, `metadata_params`, `templateParams` and `template_params`.
+  Custom loggers should read the redacted `records`. Only `explode=events`
+  batches are expanded into records: any other `explode` selector, and an
+  `events` batch that cannot be decoded as a list of objects, logs identifiers
+  only (path, URL rule, ids, engine and object reference). An accepted
+  `events` batch is no longer copied into `curated_payload`, so a custom
+  logger that lists `events` in `curated_payload_params` no longer finds that
+  key and should read the events from `records`. The built-in loggers,
+  `DBEventLogger` and `StdOutEventLogger`, receive the redacted payloads too;
+  neither reads `events` from `curated_payload`, so the removal of that key does
+  not affect them.
 
 ## 6.1.0
 
