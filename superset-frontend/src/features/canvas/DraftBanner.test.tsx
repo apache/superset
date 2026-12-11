@@ -25,6 +25,7 @@ const history = {
   canRedo: false,
   undo: jest.fn(),
   redo: jest.fn(),
+  rebase: jest.fn().mockResolvedValue(undefined),
   busy: false,
 };
 

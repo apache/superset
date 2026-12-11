@@ -610,11 +610,18 @@ def test_committing_a_canceled_new_widget_conflicts_where_an_empty_draft_closes(
     is rejected as a canvas conflict and publishes nothing, while an empty
     draft forked at the same revision closes successfully.
     """
-    from superset.commands.canvas.draft import CreateCanvasDraftCommand, load_draft
+    from superset.commands.canvas.draft import (
+        _open_key,
+        CreateCanvasDraftCommand,
+        load_draft,
+    )
     from superset.commands.canvas.exceptions import CanvasDraftNotFoundError
     from superset.widgets.models import Widget
 
     canceled = draft_canceling_a_new_widget(canvas, calls)
+    # Forgotten as the open draft, so the next one starts fresh beside it.
+    assert canceled.owner_id is not None
+    draft_cache.delete(_open_key(canceled.owner_id, canvas.id))
     empty = CreateCanvasDraftCommand(canvas.id).run()
     publish_elsewhere(canvas)
     assert (canceled.base_revision, empty.base_revision, canvas.revision) == (1, 1, 2)
@@ -1021,3 +1028,59 @@ def test_concurrent_draft_writes_lose_nothing(
     assert written.revision == 1
     # Released after the write, so the next one goes through.
     assert draft_cache.get(f"{_cache_key(draft.token)}:lock") is None
+
+
+def test_a_second_tab_resumes_the_draft_and_a_stale_one_is_rebased_not_lost(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    session: Session,
+    draft_cache: SimpleCache,
+) -> None:
+    """Edit opened twice is one draft; a commit refused for a moved canvas
+    is rebased and published with the draft's changes, its widget included."""
+    from superset.widgets.models import Widget
+
+    first = client.post("/api/v1/canvas/100/draft")
+    assert first.status_code == 201
+    token = first.json["result"]["token"]
+    headers = {"X-Canvas-Draft": token}
+    written = client.patch(
+        "/api/v1/canvas/draft",
+        json={
+            "revision": 0,
+            "ops": [{"op": "add", "id": "sales", "widgetType": "chart"}],
+        },
+        headers=headers,
+    )
+    assert written.status_code == 200
+
+    second = client.post("/api/v1/canvas/100/draft")
+    assert second.status_code == 200
+    assert second.json["result"]["token"] == token
+    assert second.json["result"]["resumed"] is True
+    assert second.json["result"]["empty"] is False
+
+    publish_elsewhere(canvas)
+    refused = client.post(
+        "/api/v1/canvas/draft/commit", json={"revision": 1}, headers=headers
+    )
+    assert refused.status_code == 409
+    assert refused.json["canvasChanged"] is True
+
+    rebased = client.post(
+        "/api/v1/canvas/draft/rebase", json={"revision": 1}, headers=headers
+    )
+    assert rebased.status_code == 200
+    result = rebased.json["result"]
+    assert (result["baseRevision"], result["revision"]) == (2, 2)
+    assert result["dropped"] == []
+    assert "sales" in result["definition"]["nodes"]
+
+    published = client.post(
+        "/api/v1/canvas/draft/commit", json={"revision": 2}, headers=headers
+    )
+    assert published.status_code == 200
+    assert published.json["result"]["revision"] == 3
+    assert "sales" in json.loads(canvas.definition)["nodes"]
+    assert session.query(Widget).count() == 1

@@ -136,12 +136,14 @@ class DraftConflictError(CommandException):
         if canvas_changed:
             self.recovery_type = "CanvasRevisionConflict"
             message = _(
-                "The canvas changed since this draft started; start a new draft."
+                "The canvas changed since this draft started; rebase the draft "
+                "onto it to keep its changes."
             )
         elif self.widgets:
             self.recovery_type = "WidgetRevisionConflict"
             message = _(
-                "Widgets this draft changes were changed since; start a new draft."
+                "Widgets this draft changes were changed since; discard the draft "
+                "and edit the canvas again."
             )
         else:
             self.recovery_type = "DraftRevisionConflict"

@@ -18,11 +18,13 @@
  */
 import fetchMock from 'fetch-mock';
 import {
+  createStore,
   fireEvent,
   render,
   screen,
   waitFor,
 } from 'spec/helpers/testing-library';
+import reducerIndex from 'spec/helpers/reducerIndex';
 import { useStartDraft } from './useStartDraft';
 
 const endpoint = 'glob:*/api/v1/canvas/*/draft';
@@ -124,4 +126,55 @@ test('a draft that arrives after the canvas changed is not opened', async () => 
   // Only once the handler has run past the guard is the assertion meaningful.
   await settled();
   expect(onStarted).not.toHaveBeenCalled();
+});
+
+const startWithStore = async (result: Record<string, unknown>) => {
+  fetchMock.post(endpoint, { result });
+  const onStarted = jest.fn();
+  const store = createStore({}, reducerIndex);
+  render(<Harness canvasId={7} onStarted={onStarted} />, { store });
+  fireEvent.click(screen.getByRole('button'));
+  await settled();
+  const texts = (
+    store.getState() as { messageToasts: { text: string }[] }
+  ).messageToasts.map(toast => toast.text);
+  return { onStarted, texts };
+};
+
+test('reopening a draft that holds changes says so', async () => {
+  const { onStarted, texts } = await startWithStore({
+    token: 'tok-123',
+    revision: 21,
+    resumed: true,
+    empty: false,
+    dropped: [],
+  });
+
+  expect(onStarted).toHaveBeenCalledWith('tok-123');
+  expect(texts).toHaveLength(1);
+  expect(texts[0]).toContain('unsaved changes to this canvas');
+});
+
+test('a fresh or empty draft opens without a notice', async () => {
+  const { texts } = await startWithStore({
+    token: 'tok-123',
+    revision: 0,
+    resumed: true,
+    empty: true,
+  });
+
+  expect(texts).toEqual([]);
+});
+
+test('changes a reopened draft could not carry over are named', async () => {
+  const { texts } = await startWithStore({
+    token: 'tok-123',
+    revision: 22,
+    resumed: true,
+    empty: false,
+    dropped: [{ op: 'place', nodeId: 'b', title: null, reason: 'gone' }],
+  });
+
+  expect(texts).toHaveLength(2);
+  expect(texts[1]).toContain('b');
 });

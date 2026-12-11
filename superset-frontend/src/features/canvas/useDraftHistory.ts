@@ -21,12 +21,23 @@ import { t } from '@apache-superset/core/translation';
 import { getClientErrorObject, SupersetClient } from '@superset-ui/core';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 import { DRAFT_TOKEN_HEADER } from './useCanvasDefinition';
+import {
+  DroppedOperation,
+  droppedMessage,
+  isCanvasChanged,
+  REBASED,
+} from './draftRebase';
 
 export interface DraftHistory {
   canUndo: boolean;
   canRedo: boolean;
   undo: () => void;
   redo: () => void;
+  /**
+   * Carry the draft onto the canvas as it is published now, for when the
+   * canvas moved on since the draft started. Reported in toasts.
+   */
+  rebase: () => Promise<void>;
   /** Whether a step is in flight. */
   busy: boolean;
   /**
@@ -55,7 +66,7 @@ export function useDraftHistory(
   /** Told the revision each step produced, before the refetch shows it. */
   onStepped?: (revision: number) => void,
 ): DraftHistory {
-  const { addDangerToast } = useToasts();
+  const { addDangerToast, addWarningToast } = useToasts();
   const [state, setState] = useState({
     canUndo: Boolean(fetched.canUndo),
     canRedo: Boolean(fetched.canRedo),
@@ -94,6 +105,60 @@ export function useDraftHistory(
     stepped.token === token &&
     revision < stepped.revision;
 
+  /** Take what a step or rebase answered as the draft's new state. */
+  const settle = useCallback(
+    (
+      forToken: string,
+      result: { revision?: number; canUndo?: boolean; canRedo?: boolean },
+    ) => {
+      // Before `busy` clears, so the draft is never taken as settled at
+      // the revision the step started from.
+      if (typeof result.revision === 'number') {
+        setStepped({ token: forToken, revision: result.revision });
+        onStepped?.(result.revision);
+      }
+      setState({
+        canUndo: Boolean(result.canUndo),
+        canRedo: Boolean(result.canRedo),
+      });
+      seen.current = result.revision ?? revision;
+      // The step rebuilt the whole definition, which is more than the
+      // layout write path carries, so the canvas is refetched rather than
+      // patched in place.
+      reload();
+    },
+    [revision, reload, onStepped],
+  );
+
+  const rebase = useCallback(async () => {
+    if (!token) return;
+    setBusy(true);
+    try {
+      const { json } = await SupersetClient.post({
+        endpoint: '/api/v1/canvas/draft/rebase',
+        headers: { [DRAFT_TOKEN_HEADER]: token },
+        jsonPayload: { revision },
+      });
+      if (currentToken.current !== token) return;
+      const result = json?.result ?? {};
+      settle(token, result);
+      addWarningToast(REBASED());
+      const lost = droppedMessage(result.dropped as DroppedOperation[]);
+      if (lost) addDangerToast(lost);
+    } catch (response) {
+      const { message, error } = await getClientErrorObject(response);
+      if (currentToken.current !== token) return;
+      addDangerToast(
+        message ||
+          error ||
+          t('Your changes could not be reapplied to the latest canvas.'),
+      );
+      reload();
+    } finally {
+      setBusy(false);
+    }
+  }, [token, revision, settle, reload, addDangerToast, addWarningToast]);
+
   const step = useCallback(
     async (direction: 'undo' | 'redo') => {
       // Until the last step is on screen, `revision` is the one it started
@@ -109,28 +174,20 @@ export function useDraftHistory(
         // The user moved to another draft while the step was in flight: what
         // it answered describes the draft they left.
         if (currentToken.current !== token) return;
-        const result = json?.result ?? {};
-        // Before `busy` clears, so the draft is never taken as settled at
-        // the revision the step started from.
-        if (typeof result.revision === 'number') {
-          setStepped({ token, revision: result.revision });
-          onStepped?.(result.revision);
-        }
-        setState({
-          canUndo: Boolean(result.canUndo),
-          canRedo: Boolean(result.canRedo),
-        });
-        seen.current = result.revision ?? revision;
-        // The step rebuilt the whole definition, which is more than the
-        // layout write path carries, so the canvas is refetched rather than
-        // patched in place.
-        reload();
+        settle(token, json?.result ?? {});
       } catch (response) {
-        const { message, error } = await getClientErrorObject(response);
+        const clientError = await getClientErrorObject(response);
+        const { message, error } = clientError;
         // As above: a failure answering for the draft the user left is no
         // news about the one they are on. Asked after reading the error,
         // which can still be arriving when they leave.
         if (currentToken.current !== token) return;
+        // A step replays from the canvas the draft started on, which is gone
+        // once someone publishes; the draft is carried onto the new one.
+        if (isCanvasChanged(clientError)) {
+          await rebase();
+          return;
+        }
         addDangerToast(
           message || error || t('That change could not be undone.'),
         );
@@ -139,7 +196,7 @@ export function useDraftHistory(
         setBusy(false);
       }
     },
-    [token, revision, settling, reload, addDangerToast, onStepped],
+    [token, revision, settling, reload, addDangerToast, settle, rebase],
   );
 
   return {
@@ -147,6 +204,7 @@ export function useDraftHistory(
     canRedo: state.canRedo && !settling,
     undo: useCallback(() => step('undo'), [step]),
     redo: useCallback(() => step('redo'), [step]),
+    rebase,
     busy,
     settling,
   };

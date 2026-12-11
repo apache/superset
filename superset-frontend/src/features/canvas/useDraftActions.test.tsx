@@ -18,11 +18,13 @@
  */
 import fetchMock from 'fetch-mock';
 import {
+  createStore,
   fireEvent,
   render,
   screen,
   waitFor,
 } from 'spec/helpers/testing-library';
+import reducerIndex from 'spec/helpers/reducerIndex';
 import { useDraftActions } from './useDraftActions';
 
 const commitEndpoint = 'glob:*/api/v1/canvas/draft/commit';
@@ -36,11 +38,20 @@ beforeEach(() => {
 function Harness({
   onClosed,
   onBusyChange,
+  onCanvasChanged,
 }: {
   onClosed: () => void;
   onBusyChange?: (busy: boolean) => void;
+  onCanvasChanged?: () => void;
 }) {
-  const actions = useDraftActions('tok-123', 4, onClosed, onBusyChange);
+  const actions = useDraftActions(
+    'tok-123',
+    4,
+    onClosed,
+    onBusyChange,
+    undefined,
+    onCanvasChanged,
+  );
   return (
     <>
       <button type="button" onClick={actions.publish}>
@@ -138,4 +149,51 @@ test('busy is reported false again when a commit fails', async () => {
   await waitFor(() => expect(onBusyChange).toHaveBeenCalledWith(false));
   // And the draft stays open: its changes are still only in the draft.
   expect(onClosed).not.toHaveBeenCalled();
+});
+
+test('a publish refused because the canvas moved on hands the draft to a rebase', async () => {
+  fetchMock.post(commitEndpoint, {
+    status: 409,
+    body: {
+      message: 'The canvas changed since this draft started',
+      canvasChanged: true,
+      error_type: 'CanvasRevisionConflict',
+    },
+  });
+  const onClosed = jest.fn();
+  const onCanvasChanged = jest.fn();
+  const store = createStore({}, reducerIndex);
+  render(<Harness onClosed={onClosed} onCanvasChanged={onCanvasChanged} />, {
+    store,
+  });
+
+  click('Publish');
+
+  await waitFor(() => expect(onCanvasChanged).toHaveBeenCalledTimes(1));
+  expect(onClosed).not.toHaveBeenCalled();
+  // The rebase reports what happened; the refusal itself is not news.
+  expect(
+    (store.getState() as { messageToasts: unknown[] }).messageToasts,
+  ).toHaveLength(0);
+});
+
+test('a publish refused for another reason is still reported', async () => {
+  fetchMock.post(commitEndpoint, {
+    status: 409,
+    body: { message: 'Widgets changed', canvasChanged: false },
+  });
+  const onCanvasChanged = jest.fn();
+  const store = createStore({}, reducerIndex);
+  render(<Harness onClosed={jest.fn()} onCanvasChanged={onCanvasChanged} />, {
+    store,
+  });
+
+  click('Publish');
+
+  await waitFor(() =>
+    expect(
+      (store.getState() as { messageToasts: { text: string }[] }).messageToasts,
+    ).toEqual([expect.objectContaining({ text: 'Widgets changed' })]),
+  );
+  expect(onCanvasChanged).not.toHaveBeenCalled();
 });
