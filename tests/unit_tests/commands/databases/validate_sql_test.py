@@ -48,9 +48,7 @@ def mock_database(mocker: MockerFixture) -> MagicMock:
     DatabaseDAO.find_by_id.return_value = database
     # Access validation runs before template processing; it has its own
     # coverage, so keep it a no-op here.
-    mocker.patch(
-        "superset.commands.database.validate_sql.security_manager.raise_for_access"
-    )
+    mocker.patch("superset.security_manager.raise_for_access")
     return database
 
 
@@ -86,7 +84,7 @@ def mock_template_processor(
     """Create a mock template processor."""
     template_processor = mocker.MagicMock()
     get_template_processor = mocker.patch(
-        "superset.commands.database.validate_sql.get_template_processor"
+        "superset.jinja_context.get_template_processor"
     )
     get_template_processor.return_value = template_processor
     return template_processor
@@ -388,7 +386,7 @@ def test_validate_sql_reads_partitions_in_the_selected_schema(
     from superset.sql.parse import Table
 
     mocker.patch(
-        "superset.commands.database.validate_sql.get_template_processor",
+        "superset.jinja_context.get_template_processor",
         side_effect=lambda database: PrestoTemplateProcessor(database=database),
     )
     mock_database.db_engine_spec.latest_partition.return_value = (
@@ -413,3 +411,73 @@ def test_validate_sql_reads_partitions_in_the_selected_schema(
         "selected",
         mock_database,
     )
+
+
+def test_validate_sql_checks_and_validates_one_render(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    The template is rendered once, the access check receives that rendered
+    text, and the same text is what gets validated, even when the template
+    renders differently from one call to the next.
+    """
+    get_template_processor = mocker.patch(
+        "superset.jinja_context.get_template_processor"
+    )
+    processor = get_template_processor.return_value
+    processor.env.parse.return_value.find_all.return_value = []
+    processor.process_template.side_effect = ["SELECT 1", "SELECT 2"]
+    raise_for_access = mocker.patch("superset.security_manager.raise_for_access")
+
+    data = {
+        "sql": "SELECT {{ n }}",
+        "catalog": "hive",
+        "schema": "public",
+        "template_params": {"n": 1},
+    }
+    ValidateSQLCommand(model_id=1, data=data).run()
+
+    processor.process_template.assert_called_once_with("SELECT {{ n }}", n=1)
+    mock_validator.validate.assert_called_once_with(
+        "SELECT 1", "hive", "public", mock_database
+    )
+    raise_for_access.assert_called_once_with(
+        database=mock_database,
+        sql="SELECT {{ n }}",
+        catalog="hive",
+        schema="public",
+        template_params={"n": 1},
+        force_dataset_match=True,
+        rendered_sql="SELECT 1",
+    )
+
+
+def test_validate_sql_access_error_is_not_wrapped(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    An access error from the check on the rendered text is raised as-is, not
+    turned into a validator error, and the validator does not run.
+    """
+    from superset.exceptions import SupersetSecurityException
+
+    error = SupersetSecurityException(
+        SupersetError(
+            error_type=SupersetErrorType.TABLE_SECURITY_ACCESS_ERROR,
+            message="You need access to the following tables: `public.t`",
+            level=ErrorLevel.ERROR,
+        )
+    )
+    mocker.patch("superset.security_manager.raise_for_access", side_effect=error)
+
+    data = {"sql": "SELECT * FROM t", "schema": "public", "template_params": {}}
+    with pytest.raises(SupersetSecurityException):
+        ValidateSQLCommand(model_id=1, data=data).run()
+
+    mock_validator.validate.assert_not_called()

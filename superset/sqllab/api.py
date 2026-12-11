@@ -67,7 +67,7 @@ from superset.sqllab.sql_json_executer import (
     SynchronousSqlJsonExecutor,
 )
 from superset.sqllab.sqllab_execution_context import SqlJsonExecutionContext
-from superset.sqllab.utils import bootstrap_sqllab_data
+from superset.sqllab.utils import bootstrap_sqllab_data, render_and_authorize_sql
 from superset.sqllab.validators import CanAccessQueryValidatorImpl
 from superset.superset_typing import FlaskResponse
 from superset.utils import core as utils, json
@@ -267,19 +267,15 @@ class SqlLabRestApi(BaseSupersetApi):
                                 )
                                 template_params = None
                             if template_params:
-                                # Check access before rendering the Jinja
-                                # template (mirrors the SQL Lab execute path).
-                                security_manager.raise_for_access(
-                                    database=database,
-                                    sql=sql,
-                                    template_params=template_params,
-                                    force_dataset_match=True,
-                                )
-                                template_processor = get_template_processor(
-                                    database=database
-                                )
-                                sql = template_processor.process_template(
-                                    sql, **template_params
+                                # Render once and check access on the
+                                # rendered text (mirrors the SQL Lab execute
+                                # path), then format that same text.
+                                sql = render_and_authorize_sql(
+                                    database,
+                                    sql,
+                                    template_params,
+                                    catalog=None,
+                                    schema=None,
                                 )
                         except json.JSONDecodeError:
                             logger.warning(

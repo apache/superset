@@ -21,7 +21,6 @@ from typing import Any, Optional
 from flask import current_app as app
 from flask_babel import gettext as __
 
-from superset import security_manager
 from superset.commands.base import BaseCommand
 from superset.commands.database.exceptions import (
     DatabaseNotFoundError,
@@ -34,16 +33,16 @@ from superset.commands.database.exceptions import (
 from superset.daos.database import DatabaseDAO
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
+    SupersetParseError,
+    SupersetSecurityException,
     SupersetSyntaxErrorException,
     SupersetTemplateException,
 )
-from superset.jinja_context import (
-    get_template_processor,
-    UndefinedTemplateFunctionException,
-)
+from superset.jinja_context import UndefinedTemplateFunctionException
 from superset.models.core import Database
 from superset.sql_validators import get_validator_by_name
 from superset.sql_validators.base import BaseSQLValidator
+from superset.sqllab.utils import render_and_authorize_sql
 from superset.utils import core as utils
 
 logger = logging.getLogger(__name__)
@@ -73,39 +72,28 @@ class ValidateSQLCommand(BaseCommand):
         schema = self._properties.get("schema")
         template_params = self._properties.get("template_params") or {}
 
-        # Check access before rendering the Jinja template (mirrors the SQL
-        # Lab execute path).
-        security_manager.raise_for_access(
-            database=self._model,
-            sql=sql,
-            catalog=catalog,
-            schema=schema,
-            template_params=template_params,
-            force_dataset_match=True,
-        )
-
         try:
-            # Render Jinja templates to handle template syntax before
-            # validation. Note: The ENABLE_TEMPLATE_PROCESSING feature flag is
-            # checked within get_template_processor(), which returns
+            # Render the Jinja template once and check access on the rendered
+            # text, then validate that same text (mirrors the SQL Lab execute
+            # path). The ENABLE_TEMPLATE_PROCESSING feature flag is checked
+            # within get_template_processor(), which returns
             # NoOpTemplateProcessor when disabled. Template processing errors
-            # (e.g., undefined filters, syntax errors) are caught by this
-            # exception handler and surfaced to the client as
-            # ValidatorSQLError or ValidatorSQL400Error with appropriate error
-            # messages.
-            template_processor = get_template_processor(self._model)
-            template_processor.set_default_location(catalog, schema)
-            # process_template() renders Jinja2 templates and always returns a
-            # new string (does not mutate the input SQL). May raise
-            # SupersetSyntaxErrorException for template syntax errors or
-            # SupersetTemplateException for internal errors.
-            sql = template_processor.process_template(sql, **template_params)
+            # (e.g., undefined filters, syntax errors) are caught by the
+            # handlers below and surfaced to the client as ValidatorSQLError or
+            # ValidatorSQL400Error with appropriate error messages.
+            sql = render_and_authorize_sql(
+                self._model, sql, template_params, catalog, schema
+            )
 
             timeout = app.config["SQLLAB_VALIDATION_TIMEOUT"]
             timeout_msg = f"The query exceeded the {timeout} seconds timeout."
             with utils.timeout(seconds=timeout, error_message=timeout_msg):
                 errors = self._validator.validate(sql, catalog, schema, self._model)
             return [err.to_dict() for err in errors]
+        except (SupersetSecurityException, SupersetParseError):
+            # Access and parse errors from the access check keep their own
+            # status and payload.
+            raise
         except SupersetSyntaxErrorException as ex:
             # Template syntax errors (e.g., invalid Jinja2 syntax, undefined variables)
             # These contain detailed error information including line numbers
