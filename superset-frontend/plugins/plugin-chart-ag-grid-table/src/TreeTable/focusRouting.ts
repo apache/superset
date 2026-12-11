@@ -62,8 +62,16 @@ export interface AreaStops {
   header?: HTMLElement;
   /** The child grid's last cell, or its last full-width row. */
   lastCell?: HTMLElement;
+  /** The child grid's last row when it scrolls on its own and that row isn't drawn. */
+  lastRow?: { api: GridApi; index: number };
   /** Retry, Load more and other buttons outside the child grid. */
   buttons: HTMLElement[];
+}
+
+function apiOf(element: HTMLElement) {
+  return element.closest<HTMLElement & { _agGridApi?: GridApi }>(
+    '[data-themed-ag-grid]',
+  )?._agGridApi;
 }
 
 /** The keyboard stops of an area in reading order. */
@@ -93,6 +101,15 @@ export function areaStops(root: HTMLElement): AreaStops {
         Number(b.getAttribute('row-index')),
     );
   const last = rows[rows.length - 1];
+  const api = apiOf(grid);
+  const lastIndex = api ? api.getDisplayedRowCount() - 1 : undefined;
+  if (
+    api &&
+    lastIndex !== undefined &&
+    lastIndex >= 0 &&
+    Number(last?.getAttribute('row-index')) !== lastIndex
+  )
+    return { header, buttons, lastRow: { api, index: lastIndex } };
   const cells = last?.querySelectorAll<HTMLElement>('[role="gridcell"]');
   const lastCell =
     last && (last.matches(FULL_WIDTH_ROW) || !cells?.length)
@@ -101,10 +118,27 @@ export function areaStops(root: HTMLElement): AreaStops {
   return { header, lastCell, buttons };
 }
 
-function apiOf(element: HTMLElement) {
-  return element.closest<HTMLElement & { _agGridApi?: GridApi }>(
+/**
+ * Focus a row of the child grid in `root` that scrolls on its own and may not
+ * have drawn the row; false when the grid grows to fit or lacks the row.
+ */
+export function focusUndrawnRow(
+  root: HTMLElement,
+  rowId: string,
+  skipColumn: string,
+) {
+  const api = root.querySelector<HTMLElement & { _agGridApi?: GridApi }>(
     '[data-themed-ag-grid]',
   )?._agGridApi;
+  if (!api || api.getGridOption('domLayout') !== 'normal') return false;
+  const node = api.getRowNode(rowId);
+  const column = api
+    .getAllDisplayedColumns()
+    .find(item => item.getColId() !== skipColumn);
+  if (!node || node.rowIndex === null || !column) return false;
+  api.ensureNodeVisible(node);
+  api.setFocusedCell(node.rowIndex, column);
+  return true;
 }
 
 /** Focus an area stop and synchronize AG Grid's keyboard state. */
@@ -139,6 +173,12 @@ function focusRow(api: GridApi, rowIndex: number, last: boolean) {
     return false;
   api.setFocusedCell(rowIndex, column);
   return true;
+}
+
+/** Focus the last cell of a row that may not be drawn yet. */
+function focusLastRow({ api, index }: { api: GridApi; index: number }) {
+  api.ensureIndexVisible(index);
+  return focusRow(api, index, true);
 }
 
 /**
@@ -217,7 +257,7 @@ export function useFocusRouting(
       return Boolean(grid && focusAfter(grid));
     };
     const route = (area: RoutedArea, backwards: boolean) => {
-      const { header, lastCell, buttons } = areaStops(area.root);
+      const { header, lastCell, lastRow, buttons } = areaStops(area.root);
       const stop = backwards
         ? (buttons[buttons.length - 1] ?? lastCell)
         : (header ?? buttons[0]);
@@ -225,6 +265,7 @@ export function useFocusRouting(
         focusStop(stop);
         return;
       }
+      if (backwards && lastRow && focusLastRow(lastRow)) return;
       const rowIndex = area.rowIndex();
       setTimeout(() => {
         if (!backwards) forwardFrom(area);
@@ -266,7 +307,14 @@ export function useFocusRouting(
       const target = event.target as HTMLElement;
       const area = areaOf(target);
       if (!area) return;
-      const { header, lastCell, buttons } = areaStops(area.root);
+      const { header, lastCell, lastRow, buttons } = areaStops(area.root);
+      if (event.shiftKey && buttons.indexOf(target) === 0 && lastRow) {
+        if (focusLastRow(lastRow)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        return;
+      }
       if (target.matches(FULL_WIDTH_ROW)) {
         if (!event.shiftKey) {
           event.preventDefault();
