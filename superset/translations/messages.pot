@@ -2774,6 +2774,9 @@ msgstr ""
 msgid "Auto-detect"
 msgstr ""
 
+msgid "Auto-select when only one value is available"
+msgstr ""
+
 msgid "Autocomplete"
 msgstr ""
 
@@ -2781,6 +2784,9 @@ msgid "Autocomplete filters"
 msgstr ""
 
 msgid "Autocomplete query predicate"
+msgstr ""
+
+msgid "Automatic selection cleared: more than one option is available"
 msgstr ""
 
 msgid "Automatically adjust column width based on available space"
@@ -10840,6 +10846,9 @@ msgstr ""
 msgid "Not available while editing. Save or discard your changes to export."
 msgstr ""
 
+msgid "Not available with \"Inverse selection\" or \"Select first filter value by default\"."
+msgstr ""
+
 msgid "Not currently mapped to the partition column."
 msgstr ""
 
@@ -11239,6 +11248,9 @@ msgid "Optional if your workgroup sets a result location."
 msgstr ""
 
 msgid "Optional metric drawn as a target tick on each row, using that row's own value, e.g. a per-region quota."
+msgstr ""
+
+msgid "Optional metric that scales each arc between the minimum and maximum width. Rows are grouped by start and end point, plus the dimension and tooltip columns."
 msgstr ""
 
 msgid "Optional metric used to scale the size of each dot. Dot areas are scaled linearly between the minimum and maximum dot size."
@@ -13943,6 +13955,9 @@ msgstr ""
 msgid "Selected"
 msgstr ""
 
+msgid "Selected automatically (only option)"
+msgstr ""
+
 msgid "Selecting a database is required"
 msgstr ""
 
@@ -15866,7 +15881,7 @@ msgstr ""
 #, python-format
 msgid ""
 "The following filters have the 'Select first filter value by default'\n"
-"                    option checked and could not be loaded, which is preventing the dashboard\n"
+"                    or 'Auto-select when only one value is available' option checked and could not be loaded, which is preventing the dashboard\n"
 "                    from rendering: %s"
 msgstr ""
 
@@ -18880,6 +18895,9 @@ msgstr ""
 msgid "When specifying SQL, the datasource acts as a view. Superset will use this statement as a subquery while grouping and filtering on the generated parent queries.If changes are made to your SQL query, columns in your dataset will be synced when saving the dataset."
 msgstr ""
 
+msgid "When the filter has no value and its options narrow to a single value, for example after a parent filter changes or because of data access rules, that value is selected automatically. Saved, shared and default values are never replaced."
+msgstr ""
+
 msgid "When the secondary temporal columns are filtered, apply the same filter to the main datetime column."
 msgstr ""
 
@@ -19091,6 +19109,15 @@ msgid "Widgets this draft changes were changed since; start a new draft."
 msgstr ""
 
 msgid "Width"
+msgstr ""
+
+msgid "Width metric"
+msgstr ""
+
+msgid "Width of the arc with the highest width metric value, in pixels."
+msgstr ""
+
+msgid "Width of the arc with the lowest width metric value, in pixels. Arcs with no value use this width."
 msgstr ""
 
 msgid "Width of the confidence interval. Should be between 0 and 1"

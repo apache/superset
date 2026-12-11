@@ -360,10 +360,10 @@
         "readOnlyHint": false
       },
       "compact_description_chars": 250,
-      "description_chars": 3747,
+      "description_chars": 3823,
       "entry_bytes": {
-        "structured": 26595,
-        "text_only": 6221
+        "structured": 26677,
+        "text_only": 6303
       },
       "input_schema_bytes": 2037,
       "output_schema_bytes": 20358
@@ -552,10 +552,10 @@
         "readOnlyHint": true
       },
       "compact_description_chars": 261,
-      "description_chars": 715,
+      "description_chars": 723,
       "entry_bytes": {
-        "structured": 1556,
-        "text_only": 1154
+        "structured": 1564,
+        "text_only": 1162
       },
       "input_schema_bytes": 171,
       "output_schema_bytes": 386
@@ -1370,10 +1370,10 @@
       "compact_description_chars": 146,
       "description_chars": 1567,
       "entry_bytes": {
-        "structured": 15293,
-        "text_only": 12962
+        "structured": 15465,
+        "text_only": 13134
       },
-      "input_schema_bytes": 11075,
+      "input_schema_bytes": 11247,
       "output_schema_bytes": 2315
     },
     "move_dashboard_component": {
@@ -1667,12 +1667,12 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 694967,
-      "text_only": 288051
+      "structured": 695229,
+      "text_only": 288313
     },
     "compact_catalog_bytes": {
-      "structured": 621395,
-      "text_only": 214479
+      "structured": 621567,
+      "text_only": 214651
     },
     "largest_entry": {
       "structured": {
@@ -1680,7 +1680,7 @@
         "name": "update_chart"
       },
       "text_only": {
-        "bytes": 12962,
+        "bytes": 13134,
         "name": "manage_native_filters"
       }
     },
