@@ -11265,6 +11265,9 @@ msgstr ""
 msgid "Optional metric drawn as a target tick on each row, using that row's own value, e.g. a per-region quota."
 msgstr ""
 
+msgid "Optional metric that scales each arc between the minimum and maximum width. Rows are grouped by start and end point, plus the dimension and tooltip columns."
+msgstr ""
+
 msgid "Optional metric used to scale the size of each dot. Dot areas are scaled linearly between the minimum and maximum dot size."
 msgstr ""
 
@@ -19145,6 +19148,15 @@ msgid "Widgets this draft changes were changed since; start a new draft."
 msgstr ""
 
 msgid "Width"
+msgstr ""
+
+msgid "Width metric"
+msgstr ""
+
+msgid "Width of the arc with the highest width metric value, in pixels."
+msgstr ""
+
+msgid "Width of the arc with the lowest width metric value, in pixels. Arcs with no value use this width."
 msgstr ""
 
 msgid "Width of the confidence interval. Should be between 0 and 1"

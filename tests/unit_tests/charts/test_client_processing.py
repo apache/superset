@@ -253,7 +253,7 @@ def test_apply_client_processing_temporal_pivot_totals(
 
 def test_apply_client_processing_pivot_unknown_metric_raises_validation_error() -> None:
     """A metric/column label absent from the query result is a bad request,
-    not an unhandled 500 (SUPERSET-PYTHON-1CG5)."""
+    not an unhandled 500."""
     source = pd.DataFrame(
         {
             "region": ["east", "west"],
@@ -1032,7 +1032,7 @@ def test_pivot_df_single_row_null_mix_values_strings():
 
 
 def test_pivot_df_aggregates_duplicate_group_with_mixed_string_metric():
-    """https://preset-inc.sentry.io/issues/7874953952/ (SUPERSET-PYTHON-1D8M)
+    """A duplicate pivot group mixing a string metric with numbers must not raise.
 
     A literal "NULL" string alongside real numbers in the same metric column
     is harmless as long as every pivot cell has at most one source row: the
