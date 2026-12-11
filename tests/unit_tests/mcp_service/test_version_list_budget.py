@@ -24,8 +24,10 @@ from uuid import UUID
 import pytest
 from fastmcp import Client
 from fastmcp.client.client import CallToolResult
+from flask import Flask
 
 from superset.mcp_service.app import mcp
+from superset.mcp_service.constants import DEFAULT_MAX_RESPONSE_BYTES
 from superset.mcp_service.middleware import ResponseSizeGuardMiddleware
 from superset.mcp_service.utils.response_size_utils import get_response_size_bytes
 from tests.unit_tests.mcp_service.conftest import regular_user
@@ -35,10 +37,15 @@ from tests.unit_tests.mcp_service.conftest import regular_user
 @pytest.mark.parametrize("noun", ["chart", "dashboard"])
 @pytest.mark.parametrize("page_size", [10, 20, 50])
 @pytest.mark.parametrize("value", ["x", "😀"])
+@pytest.mark.parametrize("max_bytes", [DEFAULT_MAX_RESPONSE_BYTES, 30_000])
 async def test_large_history_is_bounded_and_continuable(
-    noun: str, page_size: int, value: str
+    app: Flask, noun: str, page_size: int, value: str, max_bytes: int
 ) -> None:
-    """Exercise registered tools, the size guard and every continuation."""
+    """Exercise registered tools, the size guard and every continuation.
+
+    A deployment that lowers ``MCP_RESPONSE_SIZE_CONFIG["max_bytes"]`` gets
+    smaller pages, not a guard refusal.
+    """
     entity: Mock = Mock(id=10, uuid=UUID(int=100))
     entity.slice_name = "😀" * 250
     entity.dashboard_title = "😀" * 500
@@ -64,10 +71,16 @@ async def test_large_history_is_bounded_and_continuable(
     seen: list[int] = []
     context: Mock = Mock()
     context.message.name = f"list_{noun}_versions"
-    guard: ResponseSizeGuardMiddleware = ResponseSizeGuardMiddleware()
+    guard: ResponseSizeGuardMiddleware = ResponseSizeGuardMiddleware(
+        max_bytes=max_bytes
+    )
     content: dict[str, Any]
     result: CallToolResult
     with (
+        patch.dict(
+            app.config,
+            {"MCP_RESPONSE_SIZE_CONFIG": {"max_bytes": max_bytes}},
+        ),
         patch(
             "superset.mcp_service.auth.get_user_from_request",
             return_value=regular_user(id=1, username="editor"),
@@ -101,9 +114,10 @@ async def test_large_history_is_bounded_and_continuable(
                     is content
                 )
                 assert content["success"] is True
-                assert get_response_size_bytes(content) <= 50_000
+                assert get_response_size_bytes(content) <= max_bytes
                 assert content["returned_count"] == len(content["versions"]) > 0
-                assert len(content["versions"][0]["changes"]) == 10
+                if max_bytes == DEFAULT_MAX_RESPONSE_BYTES:
+                    assert len(content["versions"][0]["changes"]) == 10
                 seen.extend(v["version_number"] for v in content["versions"])
                 if not content["has_more"]:
                     assert content["next_offset"] is None

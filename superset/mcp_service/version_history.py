@@ -56,6 +56,7 @@ from superset.mcp_service.common.version_schemas import (
     VersionRef,
     VersionSummary,
 )
+from superset.mcp_service.constants import DEFAULT_MAX_RESPONSE_BYTES
 from superset.mcp_service.utils.response_size_utils import get_response_size_bytes
 from superset.mcp_service.utils.tool_errors import internal_error_response
 from superset.utils import json
@@ -66,8 +67,9 @@ if TYPE_CHECKING:
 
 logger: logging.Logger = logging.getLogger(__name__)
 
-# Leave 10 KB of the default 50 KB guard for object identity and paging fields.
-MAX_VERSION_PAGE_BYTES: int = 40_000
+# Leave 10 KB of the response guard for object identity and paging fields.
+ENVELOPE_RESERVE_BYTES: int = 10_000
+MAX_VERSION_PAGE_BYTES: int = DEFAULT_MAX_RESPONSE_BYTES - ENVELOPE_RESERVE_BYTES
 MAX_PAGE_SIZE: int = 50
 MAX_CHANGES_PER_VERSION: int = 10
 MAX_VALUE_CHARS: int = 200
@@ -327,6 +329,18 @@ def _summarise(
     )
 
 
+def _page_byte_budget() -> int:
+    """The configured response guard limit, less the envelope reserve."""
+    from flask import current_app
+
+    config: dict[str, Any] = current_app.config.get("MCP_RESPONSE_SIZE_CONFIG", {})
+    try:
+        max_bytes = int(config.get("max_bytes", DEFAULT_MAX_RESPONSE_BYTES))
+    except (TypeError, ValueError):
+        max_bytes = DEFAULT_MAX_RESPONSE_BYTES
+    return max(0, max_bytes - ENVELOPE_RESERVE_BYTES)
+
+
 def summarise_versions(
     rows: list[dict[str, Any]],
     page: int,
@@ -334,15 +348,17 @@ def summarise_versions(
     *,
     redact_data_model: bool = False,
     offset: int | None = None,
+    max_page_bytes: int = MAX_VERSION_PAGE_BYTES,
 ) -> VersionPage:
     """Page ``VersionDAO.list_versions`` rows (oldest first) newest first.
 
     ``previous_version_uuid`` is taken from the full list, so it is right at
     page boundaries. Only the requested page is summarised. With
     ``redact_data_model`` each change keeps its kind and operation only
-    (see :func:`_change`). A byte-limited page resumes at ``next_offset``,
-    not the next fixed-size page. Only an individually oversized first
-    version loses change details, counted in ``changes_omitted``.
+    (see :func:`_change`). A page larger than ``max_page_bytes`` resumes at
+    ``next_offset``, not the next fixed-size page. Only an individually
+    oversized first version loses change details, counted in
+    ``changes_omitted``.
     """
     page = max(1, page)
     page_size = max(1, min(page_size, MAX_PAGE_SIZE))
@@ -362,11 +378,11 @@ def summarise_versions(
             redact_data_model=redact_data_model,
         )
         size: int = get_response_size_bytes(version)
-        if versions and used_bytes + 2 + size > MAX_VERSION_PAGE_BYTES:
+        if versions and used_bytes + 2 + size > max_page_bytes:
             truncated = True
             break
         # Always make progress, even when one version's paths are very large.
-        while used_bytes + size > MAX_VERSION_PAGE_BYTES and version.changes:
+        while used_bytes + size > max_page_bytes and version.changes:
             version.changes.pop()
             version.changes_omitted += 1
             truncated = True
@@ -418,7 +434,12 @@ def list_object_versions(
     redact: bool = not user_can_view_data_model_metadata()
     # ``None`` only means "no entity", and the entity is passed in.
     result: VersionPage = summarise_versions(
-        rows or [], page, page_size, redact_data_model=redact, offset=offset
+        rows or [],
+        page,
+        page_size,
+        redact_data_model=redact,
+        offset=offset,
+        max_page_bytes=_page_byte_budget(),
     )
     message: str | None = None
     if redact:

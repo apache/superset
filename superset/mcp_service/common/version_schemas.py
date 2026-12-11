@@ -169,7 +169,7 @@ class ListVersionsRequestFields(VersionObjectRequest):
     page: int = Field(
         1,
         ge=1,
-        description="1-based; use next_offset when truncated.",
+        description="1-based; restart if total_count changes.",
     )
     page_size: int = Field(20, ge=1, le=50, description="Max versions.")
     offset: int | None = Field(

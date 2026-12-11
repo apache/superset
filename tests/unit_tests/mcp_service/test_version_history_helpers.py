@@ -329,3 +329,30 @@ def test_empty_offset_page_has_no_continuation(offset: int) -> None:
     assert page.next_offset is None
     assert page.has_more is False
     assert page.truncated is False
+
+
+def test_byte_budget_leaves_room_for_the_largest_envelope() -> None:
+    """Identity, paging and message fields must fit beside a full page."""
+    from superset.mcp_service.common.version_schemas import VersionListResponse
+    from superset.mcp_service.constants import DEFAULT_MAX_RESPONSE_BYTES
+
+    # dashboard_title is String(500); astral characters escape to 12 bytes.
+    envelope: VersionListResponse = VersionListResponse(
+        success=True,
+        object_id=2**31 - 1,
+        object_uuid=str(_uuid(2**64)),
+        object_name="😀" * 500,
+        total_count=10**6,
+        page=10**6,
+        page_size=MAX_PAGE_SIZE,
+        has_more=True,
+        returned_count=MAX_PAGE_SIZE,
+        truncated=True,
+        next_offset=10**6,
+        message="x" * 400,  # Redaction notice plus continuation hint.
+    )
+
+    assert (
+        get_response_size_bytes(envelope) + MAX_VERSION_PAGE_BYTES
+        <= DEFAULT_MAX_RESPONSE_BYTES
+    )
