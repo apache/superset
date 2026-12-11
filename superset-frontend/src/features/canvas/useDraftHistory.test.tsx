@@ -407,8 +407,12 @@ test('rebasing names the draft revision and says what it left out', async () => 
   ).toBe('tok-123');
   const texts = toastTexts(store);
   expect(texts).toHaveLength(2);
-  expect(texts[0]).toContain('reapplied to the latest version');
-  expect(texts[1]).toContain('Revenue');
+  expect(texts).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining('reapplied to the latest version'),
+      expect.stringContaining('left out: Revenue'),
+    ]),
+  );
 });
 
 test('an undo refused because the canvas moved on rebases the draft', async () => {

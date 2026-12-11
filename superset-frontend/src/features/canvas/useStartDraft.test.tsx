@@ -176,5 +176,10 @@ test('changes a reopened draft could not carry over are named', async () => {
   });
 
   expect(texts).toHaveLength(2);
-  expect(texts[1]).toContain('b');
+  expect(texts).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining('were reopened'),
+      expect.stringMatching(/left out: b$/),
+    ]),
+  );
 });
