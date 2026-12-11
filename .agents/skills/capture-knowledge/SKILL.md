@@ -53,7 +53,8 @@ Follow the page format in `docs/developer_docs/knowledge/index.md`. It defines t
 - Cite code by path and symbol. Line numbers go stale.
 - When a change makes a note wrong, correct the note in the same pull request as the code.
 - Put a new note in the folder of its area or domain. Add a row to that folder's `index.md`, an entry to `docs/sidebarTutorials.js`, and the ASF license header that the other pages carry.
-- A principle links the notes that uphold it in its `## Where the code upholds it` section, so adding or removing a note also changes a principle. Add the new note, and say in your report which principle needs a link to it. When the code a note describes no longer exists, or a new note replaces an old one, propose removing the old note or marking it `superseded`, and leave that to the person.
+- A principle links the notes that uphold it in its `## Where the code upholds it` section. Do not edit a principle, not even to add or remove that link. After a note is added or removed, tell the person that the principle needs a link-only edit, which goes in a pull request of its own. Until that edit merges, `docs/scripts/check_knowledge_pages.py` warns that the principle does not link a new note. When a note is removed, the edit that drops its link must merge first, because the docs link check fails on a link to a missing page.
+- When the code a note describes no longer exists, or a new note replaces an old one, propose removing the old note or marking it `superseded`, and leave that to the person.
 - Put a new term, or a new meaning of a term, in `docs/developer_docs/knowledge/glossary.md`.
 - Check every page you changed with `.agents/skills/validate-knowledge/SKILL.md`, and fix what it finds. Drop a claim that it reports as Unverified unless you find the evidence.
 

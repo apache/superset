@@ -56,6 +56,11 @@ A claim page must have:
 
 No folder holds more than 10 behavior notes.
 
+A principle links the behavior notes that uphold it, with relative Markdown
+links in its "## Where the code upholds it" section. When a behavior note
+names a principle in supports and that section does not link the note's
+file, the script prints a warning. A warning never makes the script fail.
+
 The symbol rule. A symbol is one or more identifiers joined by dots.
 
 - A single name resolves when the file declares it anywhere except as a class
@@ -93,7 +98,8 @@ arguments, as the pre-commit hook passes them, it checks only what those
 files touch:
 
 - a claim page among them is checked in full, and so is the number of
-  behavior notes in its folder;
+  behavior notes in its folder. A behavior note or a principle among them is
+  also checked for the links between the two;
 - a Python file among them is checked against each entry, in any claim page,
   that cites it without a revision: each cited symbol must still resolve;
 - any other file is ignored. A TypeScript file is not checked this way, so a
@@ -102,7 +108,8 @@ files touch:
 
 Pre-commit passes only files that exist, so a cited file or a supported
 principle that is deleted or moved is found only by a run that checks the
-citing page in full. Every problem the script finds is an error.
+citing page in full. Every problem the script finds is an error, except a
+principle that does not link a note, which is a warning.
 
 With --changed FILE..., the script instead lists the claim pages whose
 evidence cites one of the files without a pinned revision, so a contributor
@@ -113,6 +120,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import posixpath
 import re
 import sys
 from dataclasses import dataclass
@@ -140,6 +148,7 @@ STATUSES = (
 )
 ENTRY_KEYS = ("path", "url", "symbol", "revision")
 REQUIRED_HEADINGS = ("Statement", "Rationale")
+UPHELD_HEADING = "Where the code upholds it"
 SYMBOL_RULE = "the symbol rule in python docs/scripts/check_knowledge_pages.py --help"
 FORMAT_GUIDE = f"{KNOWLEDGE_DIR}/index.md"
 
@@ -154,10 +163,13 @@ class Finding:
     where: str
     problem: str
     action: str
+    severity: str = "ERROR"
 
     def render(self) -> str:
         """Return the one-line form printed by the command line."""
-        return f"ERROR {self.page}: {self.where}: {self.problem}. {self.action}."
+        return (
+            f"{self.severity} {self.page}: {self.where}: {self.problem}. {self.action}."
+        )
 
 
 @dataclass(frozen=True)
@@ -1028,6 +1040,86 @@ def _check_note_limit(root: Path, pages: Pages, folders: set[str]) -> list[Findi
     ]
 
 
+def check_backlinks(root: Path, files: Iterable[str] | None = None) -> list[Finding]:
+    """Warn about each principle that does not link a behavior note supporting it.
+
+    With files, only the pairs whose note or principle is among them are
+    checked. The findings are warnings, which never fail the check.
+    """
+    pages = find_pages(root)
+    names = None if files is None else {_normalize(root, file) for file in files}
+    upheld: dict[str, set[str]] = {}
+    findings: list[Finding] = []
+    for note, principle in _support_pairs(root, pages):
+        if names is not None and note not in names and principle not in names:
+            continue
+        if principle not in upheld:
+            upheld[principle] = _upheld_by(root, principle)
+        if note in upheld[principle]:
+            continue
+        findings.append(
+            Finding(
+                principle,
+                f"section ## {UPHELD_HEADING}",
+                f"the section does not link the behavior note {note}, which "
+                "supports this principle",
+                "Link the note there in a pull request of its own, opened by a "
+                "person: an agent does not edit a principle",
+                severity="WARNING",
+            )
+        )
+    return findings
+
+
+def _support_pairs(root: Path, pages: Pages) -> list[tuple[str, str]]:
+    """Return each behavior note with each existing principle it supports."""
+    pairs: list[tuple[str, str]] = []
+    for note in pages.claims:
+        meta = _front_matter(root / note)
+        if meta is None or not _is_behavior_note(note, meta.get("status")):
+            continue
+        supports = meta.get("supports")
+        for target in supports if isinstance(supports, list) else []:
+            if not isinstance(target, str) or not _is_relative(target):
+                continue
+            principle = PurePosixPath(target).as_posix()
+            pair = (note, principle)
+            if _is_principle(principle) and principle in pages.claims:
+                if pair not in pairs:
+                    pairs.append(pair)
+    return pairs
+
+
+_LINK_TARGET = re.compile(r"\]\(\s*<?([^)\s>]+)")
+
+
+def _upheld_by(root: Path, principle: str) -> set[str]:
+    """Return the pages that a principle's upholds section links, from the root.
+
+    Each link target is resolved against the principle's folder with any
+    #anchor removed, so only a relative link to a page's file can match it.
+    """
+    try:
+        text = (root / principle).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return set()
+    _, body, _ = _split_front_matter(text)
+    folder = PurePosixPath(principle).parent.as_posix()
+    linked: set[str] = set()
+    inside = False
+    for line in _visible_lines(body):
+        heading = re.fullmatch(r"##\s+(\S.*?)\s*", line)
+        if heading is not None:
+            inside = heading[1] == UPHELD_HEADING
+            continue
+        if not inside:
+            continue
+        for target in _LINK_TARGET.findall(line):
+            path = posixpath.join(folder, target.split("#", 1)[0])
+            linked.add(posixpath.normpath(path))
+    return linked
+
+
 def _check_evidence_list(raw: object, add: Add) -> list[Evidence]:
     if not isinstance(raw, list) or not raw:
         add(
@@ -1327,14 +1419,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.files:
         findings = check_files(root, args.files)
+        warnings = check_backlinks(root, args.files)
         summary = f"{len(args.files)} files"
     else:
         pages = find_pages(root)
         findings = check(root)
+        warnings = check_backlinks(root)
         summary = f"{len(pages.claims)} claim pages, {len(pages.exempt)} exempt"
-    for finding in findings:
+    for finding in [*findings, *warnings]:
         print(finding.render())
-    print(f"knowledge pages: {summary}; {len(findings)} errors")
+    counts = f"{len(findings)} errors"
+    if warnings:
+        counts += f", {len(warnings)} warnings"
+    print(f"knowledge pages: {summary}; {counts}")
     return 1 if findings else 0
 
 

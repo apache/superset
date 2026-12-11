@@ -229,6 +229,9 @@ repos:
         language: python
         additional_dependencies: [pyyaml==6.0.3]
         files: ^docs/developer_docs/knowledge/.*\.mdx?$|\.py$
+        # Show the output on success too: a missing link from a principle to
+        # a behavior note is a warning, which does not fail the hook.
+        verbose: true
         require_serial: true
       - id: knowledge-pages-cited
         name: knowledge pages citing changed files (advisory)

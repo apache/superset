@@ -39,6 +39,8 @@ PAGE = f"{KNOWLEDGE}/domains/area/claim.md"
 PRINCIPLE = f"{KNOWLEDGE}/principles/rule.md"
 DISCUSSION = "https://lists.apache.org/thread/example"
 BODY = "\n## Statement\n\nA claim.\n\n## Rationale\n\nA reason.\n"
+UPHELD = "\n## Where the code upholds it\n\n"
+PRINCIPLE_BODY = f"{BODY}{UPHELD}[The claim](../domains/area/claim.md)\n"
 
 
 def _load() -> ModuleType:
@@ -337,7 +339,7 @@ def problems(root: Path, page: str = PAGE) -> list[str]:
 def repo(tmp_path: Path) -> Path:
     write(tmp_path, "src/app.py", PY_SOURCE)
     write(tmp_path, "src/widget.tsx", TS_SOURCE)
-    write_page(tmp_path, principle_meta(), page=PRINCIPLE)
+    write_page(tmp_path, principle_meta(), body=PRINCIPLE_BODY, page=PRINCIPLE)
     return tmp_path
 
 
@@ -1152,3 +1154,96 @@ def test_files_mode_checks_the_note_limit_of_a_changed_page(repo: Path) -> None:
         f"{KNOWLEDGE}/domains/area"
     ]
     assert ckp.check_files(repo, ["src/app.py", PRINCIPLE]) == []
+
+
+def warnings(repo: Path, files: list[str] | None = None) -> list[str]:
+    found = ckp.check_backlinks(repo, files)
+    assert all(finding.severity == "WARNING" for finding in found)
+    return [f"{finding.page}: {finding.problem}" for finding in found]
+
+
+def missing_link(note: str = PAGE) -> str:
+    return (
+        f"{PRINCIPLE}: the section does not link the behavior note {note}, which "
+        "supports this principle"
+    )
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "[The claim](../domains/area/claim.md)",
+        "- [The claim](./../domains/area/claim.md#statement) upholds it.",
+        'See [the claim](<../domains/area/claim.md> "The claim").',
+        "[The claim](../domains/area/../area/claim.md)",
+    ],
+)
+def test_principle_that_links_its_note_raises_no_warning(repo: Path, link: str) -> None:
+    write_page(repo, principle_meta(), body=f"{BODY}{UPHELD}{link}\n", page=PRINCIPLE)
+    write_page(repo, valid_meta())
+    assert ckp.check_backlinks(repo) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        BODY,
+        f"{BODY}{UPHELD}No link here.\n",
+        BODY.replace("A reason.", "[The claim](../domains/area/claim.md)") + UPHELD,
+        f"{BODY}{UPHELD}<!-- [The claim](../domains/area/claim.md) -->\n",
+        f"{BODY}{UPHELD}```\n[The claim](../domains/area/claim.md)\n```\n",
+        f"{BODY}{UPHELD}[The claim](/developer-docs/knowledge/domains/area/claim)\n",
+        f"{BODY}{UPHELD}[Another](../domains/area/other.md)\n",
+        f"{BODY}{UPHELD}### Where the code upholds it\n\n"
+        "## Exceptions\n\n[The claim](../domains/area/claim.md)\n",
+    ],
+)
+def test_principle_that_does_not_link_its_note_warns(repo: Path, body: str) -> None:
+    write_page(repo, principle_meta(), body=body, page=PRINCIPLE)
+    write_page(repo, valid_meta())
+    assert warnings(repo) == [missing_link()]
+    assert ckp.check(repo) == []
+    [finding] = ckp.check_backlinks(repo)
+    assert finding.where == "section ## Where the code upholds it"
+    assert finding.render().startswith(f"WARNING {PRINCIPLE}: section ## ")
+    assert "pull request of its own" in finding.action
+
+
+def test_only_behavior_notes_are_linked_back(repo: Path) -> None:
+    write_page(repo, principle_meta(), body=BODY, page=PRINCIPLE)
+    write_page(repo, valid_meta(status="under-discussion", supports=[PRINCIPLE]))
+    write_page(
+        repo,
+        valid_meta(supports=[PRINCIPLE]),
+        page=f"{KNOWLEDGE}/decisions/choice.md",
+    )
+    assert ckp.check_backlinks(repo) == []
+
+
+def test_each_missing_link_warns_once(repo: Path) -> None:
+    other = f"{KNOWLEDGE}/domains/area/other.md"
+    write_page(repo, valid_meta())
+    write_page(repo, valid_meta(supports=[PRINCIPLE, f"./{PRINCIPLE}"]), page=other)
+    assert warnings(repo) == [missing_link(other)]
+
+
+def test_files_mode_warns_only_about_a_changed_note_or_principle(repo: Path) -> None:
+    other = f"{KNOWLEDGE}/domains/area/other.md"
+    write_page(repo, valid_meta())
+    write_page(repo, valid_meta(), page=other)
+    assert warnings(repo, [other]) == [missing_link(other)]
+    assert warnings(repo, [f"./{PRINCIPLE}"]) == [missing_link(other)]
+    assert warnings(repo, [PAGE, "src/app.py"]) == []
+
+
+def test_a_warning_is_printed_but_does_not_fail(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_page(repo, principle_meta(), body=BODY, page=PRINCIPLE)
+    write_page(repo, valid_meta())
+    assert ckp.main(["--root", str(repo)]) == 0
+    assert ckp.main(["--root", str(repo), "--", PAGE]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith(f"WARNING {PRINCIPLE}: ")
+    assert out[1] == "knowledge pages: 2 claim pages, 0 exempt; 0 errors, 1 warnings"
+    assert out[3] == "knowledge pages: 1 files; 0 errors, 1 warnings"
