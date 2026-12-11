@@ -8230,6 +8230,9 @@ msgstr ""
 msgid "Group remaining as \"Others\" cannot be calculated for this metric on a semantic view. Turn it off, or choose a sum, count, minimum, or maximum metric."
 msgstr ""
 
+msgid "Group remaining as \"Others\" is not supported on this semantic view. Turn it off to continue."
+msgstr ""
+
 msgid "Groupable columns"
 msgstr ""
 
