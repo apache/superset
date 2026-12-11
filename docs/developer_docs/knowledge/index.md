@@ -45,7 +45,7 @@ The indexes and the glossary are orientation pages. They help readers find and u
 
 | Field | Content |
 | --- | --- |
-| `title` | The claim in one line. |
+| `title` | What the page claims, in one line. |
 | `status` | How much authority the page has: `implemented`, `accepted`, `strategic-direction`, `under-discussion`, or `superseded`. A behavior note is `implemented`. A principle is `under-discussion` until it is accepted. |
 | `superseded_by` | Required when `status` is `superseded`, and used only then. The repository-relative path of the page that replaces this one. |
 | `scope` | For a principle, the domain it applies to, or the whole project. For a behavior note, the areas and components it covers. |
@@ -53,9 +53,11 @@ The indexes and the glossary are orientation pages. They help readers find and u
 | `supports` | Behavior notes only, and required there. The repository-relative paths of the principles the note supports. |
 | `discussion` | Required on every principle and on every page whose status is `accepted`. The URL of the dev@ thread, GitHub Discussion, or SIP where the claim is discussed. |
 
-Each `evidence` entry has a repository-relative `path` or a public `url`. A `path` entry may add a `symbol` and a pinned `revision`. A `path` without a `revision` refers to the current checkout. A `revision` is a full commit hash that exists on the main branch. A `symbol` names a declaration in that file, written as `Outer.member` when the declaration sits directly in the body of a class, interface, enum, or object literal named `Outer`; an inherited member does not count.
+Each `evidence` entry has a repository-relative `path` or a public `url`. A `path` entry may add a `symbol` and a pinned `revision`. A `path` without a `revision` refers to the current checkout. A `revision` is a full commit hash that exists on the main branch, not a commit of the pull request's own branch, which a squash merge loses. A `symbol` names a declaration in that file, written as `Outer.member` when the declaration sits directly in the body of a class, interface, enum, or object literal named `Outer`; an inherited member does not count.
 
 The body has a `## Statement` section, which says what the page claims, and a `## Rationale` section, which says why it matters to someone changing the code. A principle adds `## Where the code upholds it`, which links its behavior notes or code and names the known exceptions.
+
+A page makes few claims. Each claim is something a reviewer must verify and a maintainer must keep true.
 
 A page with the status `implemented` describes what the code does at the revision the page was written for. That status does not mean the project chose the behavior as a design decision. Accepted decisions are recorded in [Superset Improvement Proposals](https://github.com/apache/superset/wiki/Superset-Improvement-Proposals-(SIPs)).
 
