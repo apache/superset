@@ -15885,6 +15885,29 @@
         },
         "type": "object"
       },
+      "TimeRangeLimitsAllowedTimeGrains": {
+        "properties": {
+          "max_look_back": {
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeLimitsTimeGrain"
+            },
+            "type": "array"
+          },
+          "max_look_forward": {
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeLimitsTimeGrain"
+            },
+            "type": "array"
+          },
+          "max_span": {
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeLimitsTimeGrain"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "TimeRangeLimitsChartLink": {
         "properties": {
           "id": {
@@ -15909,10 +15932,31 @@
             },
             "type": "array"
           },
+          "effective": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TimeRangeLimitsEditorEffectiveRule"
+            },
+            "description": "By rule: what the policy enforces with the global one.",
+            "type": "object"
+          },
+          "field_errors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The policy's field errors in the editors' words, by <rule>.<field>; no chart is checked when there are any.",
+            "type": "object"
+          },
           "filters": {
             "description": "The time range filter defaults it would refuse.",
             "items": {
               "$ref": "#/components/schemas/TimeRangeLimitsRefusedFilter"
+            },
+            "type": "array"
+          },
+          "stricter_datasets": {
+            "description": "Dashboard check only: the dashboard's datasets with rules stricter than, or applying with, the policy, in words.",
+            "items": {
+              "type": "string"
             },
             "type": "array"
           },
@@ -15944,7 +15988,7 @@
             "type": "integer"
           },
           "source": {
-            "description": "global or dashboard",
+            "description": "global, dataset or dashboard",
             "type": "string"
           },
           "time_grain": {
@@ -15956,6 +16000,14 @@
       },
       "TimeRangeLimitsDashboardSchema": {
         "properties": {
+          "allowed_time_grains": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeLimitsAllowedTimeGrains"
+              }
+            ],
+            "description": "The time grains each rule may use in an editor: only units under a day when the global rule is in one."
+          },
           "dashboard": {
             "$ref": "#/components/schemas/TimeRangeLimitsPolicy"
           },
@@ -16059,6 +16111,14 @@
       },
       "TimeRangeLimitsDatasetLimitsSchema": {
         "properties": {
+          "allowed_time_grains": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeLimitsAllowedTimeGrains"
+              }
+            ],
+            "description": "The time grains each rule may use in an editor: only units under a day when the global rule is in one."
+          },
           "dataset": {
             "$ref": "#/components/schemas/TimeRangeLimitsPolicy"
           },
@@ -16115,6 +16175,21 @@
         },
         "type": "object"
       },
+      "TimeRangeLimitsEditorEffectiveRule": {
+        "properties": {
+          "constraints": {
+            "items": {
+              "$ref": "#/components/schemas/TimeRangeLimitsConstraint"
+            },
+            "type": "array"
+          },
+          "label": {
+            "description": "In the editors' words.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "TimeRangeLimitsEditorNotice": {
         "properties": {
           "kind": {
@@ -16123,6 +16198,10 @@
               "turned_on",
               "tightened"
             ],
+            "type": "string"
+          },
+          "limits_text": {
+            "description": "The global limits in words, e.g. up to 90 days.",
             "type": "string"
           }
         },
@@ -16161,6 +16240,10 @@
       },
       "TimeRangeLimitsNeedsReview": {
         "properties": {
+          "note": {
+            "description": "Which limit applies, in words.",
+            "type": "string"
+          },
           "reason": {
             "description": "LOOSER_THAN_GLOBAL or UNIT_MISMATCH",
             "type": "string"
@@ -16296,6 +16379,14 @@
           },
           "schema_version": {
             "type": "integer"
+          },
+          "value_labels": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeLimitsDisplayLabels"
+              }
+            ],
+            "description": "Each rule in the editors' words, e.g. 2 years ago; null when unset."
           }
         },
         "type": "object"
@@ -24537,7 +24628,7 @@
     },
     "/api/v1/dashboard/{id_or_slug}/time_range_limits/charts/": {
       "get": {
-        "description": "Checks the dashboard's saved charts and time range filter defaults against a proposed dashboard policy, as chart data queries are checked. Writes nothing and runs no data query.",
+        "description": "Checks the dashboard's saved charts and time range filter defaults against a proposed dashboard policy, as chart data queries are checked. Also answers what the editor shows for the policy: field errors, what it enforces with the global policy, and the dataset rules that are stricter. A policy with field errors (one the limits PUT refuses with 422) checks no chart. Writes nothing and runs no data query.",
         "parameters": [
           {
             "description": "Either the id of the dashboard, or its slug",
@@ -24587,9 +24678,6 @@
           },
           "404": {
             "$ref": "#/components/responses/404"
-          },
-          "422": {
-            "$ref": "#/components/responses/422"
           },
           "503": {
             "$ref": "#/components/responses/503"
@@ -30457,7 +30545,7 @@
     },
     "/api/v1/dataset/{pk}/time_range_limits/charts/": {
       "get": {
-        "description": "Checks the saved charts on the dataset that the user can see against a proposed dataset policy, as chart data queries outside a dashboard are checked. Writes nothing and runs no data query.",
+        "description": "Checks the saved charts on the dataset that the user can see against a proposed dataset policy, as chart data queries outside a dashboard are checked. Also answers what the editor shows for the policy: field errors and what it enforces with the global policy. A policy with field errors (one the dataset update refuses with 422) checks no chart. Writes nothing and runs no data query.",
         "parameters": [
           {
             "description": "The dataset ID",
@@ -30507,9 +30595,6 @@
           },
           "404": {
             "$ref": "#/components/responses/404"
-          },
-          "422": {
-            "$ref": "#/components/responses/422"
           },
           "503": {
             "$ref": "#/components/responses/503"

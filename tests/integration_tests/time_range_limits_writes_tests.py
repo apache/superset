@@ -1743,7 +1743,11 @@ class TestLimitsApiWithData(SupersetTestCase):
         assert stricter.json["result"]["charts"][0]["reason_code"] == (
             "MAX_SPAN_EXCEEDED"
         )
-        assert looser.status_code == 422, looser.json
+        assert looser.status_code == 200, looser.json
+        assert looser.json["result"]["field_errors"] == {
+            "max_span.quantity": "Can't be longer than the admin limit (90 days)"
+        }
+        assert looser.json["result"]["charts"] == []
 
     @with_feature_flags(**FLAG_ON)
     def test_dashboard_charts_check_leaves_out_charts_the_editor_cannot_access(

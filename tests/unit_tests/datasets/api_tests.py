@@ -1452,20 +1452,19 @@ def test_policy_param_dataset(
             }
         }
     elif case == "looser":
-        assert response.status_code == 422
-        assert response.json == {
-            "message": {
-                "policy.max_span.quantity": [
-                    "Dataset maximum span must be 45 days or less."
-                ]
-            }
+        assert response.status_code == 200
+        result = response.json["result"]
+        assert result["field_errors"] == {
+            "max_span.quantity": "Can't be longer than the admin limit (45 days)"
         }
+        assert result["charts"] == []
+        assert result["effective"]["max_span"]["label"] == "45 days"
     else:
         assert response.status_code == 400
         assert response.json == {"message": "Not a valid rison/json argument"}
 
 
-def test_unchanged_needs_review_policy_not_422_dataset(
+def test_unchanged_needs_review_policy_has_no_field_errors_dataset(
     save_check_objects: dict[str, Any],  # noqa: F811
     client: Any,
     mocker: MockerFixture,
@@ -1482,7 +1481,37 @@ def test_unchanged_needs_review_policy_not_422_dataset(
     changed = _dataset_check(client, save_check_objects, rison(P(span=50)))
 
     assert unchanged.status_code == 200
-    assert changed.status_code == 422
+    assert unchanged.json["result"]["field_errors"] == {}
+    assert changed.status_code == 200
+    assert changed.json["result"]["field_errors"] == {
+        "max_span.quantity": "Can't be longer than the admin limit (30 days)"
+    }
+
+
+def test_save_check_dataset_editor_fields(
+    save_check_objects: dict[str, Any],  # noqa: F811
+    client: Any,
+    mocker: MockerFixture,
+) -> None:
+    from flask import current_app
+
+    from superset.extensions import feature_flag_manager
+    from tests.fixtures.time_range_save_check import FLAG_ON, P, rison
+
+    mocker.patch.object(feature_flag_manager, "get_feature_flags", return_value=FLAG_ON)
+    current_app.config["TIME_RANGE_LIMITS_GLOBAL"] = P(span=1, span_grain="P1Y")
+
+    response = _dataset_check(client, save_check_objects, rison(P(span=90)))
+
+    assert response.status_code == 200
+    result = response.json["result"]
+    assert result["field_errors"] == {}
+    assert "stricter_datasets" not in result
+    assert result["effective"]["max_span"] == {
+        "label": "90 days",
+        "constraints": [{"source": "dataset", "quantity": 90, "time_grain": "P1D"}],
+    }
+    assert result["truncated"] is False
 
 
 @pytest.mark.parametrize("who", ["admin", "not_editor", "cannot_see"])

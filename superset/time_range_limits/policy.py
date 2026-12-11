@@ -794,6 +794,64 @@ def check_stricter_than_global(
     return errors
 
 
+def describe_rule_value(rule: str, value: Rule) -> str:
+    """
+    A rule in the editors' words: "1 year" for a span, "2 years ago" for a
+    look-back, "1 week from now" for a look-forward, "Today" or "Now" for a
+    zero look-back or look-forward.
+    """
+    duration = _describe_limit(Constraint("global", value.quantity, value.time_grain))
+    if rule == "max_span":
+        return duration
+    if value.quantity == 0:
+        return _("Now") if _grain_sub_day(value.time_grain) else _("Today")
+    if rule == "max_look_back":
+        return _("%(duration)s ago", duration=duration)
+    return _("%(duration)s from now", duration=duration)
+
+
+def _editor_looser_message(rule: str, limit: Rule) -> str:
+    value = describe_rule_value(rule, limit)
+    if rule == "max_span":
+        return _("Can't be longer than the admin limit (%(limit)s)", limit=value)
+    if rule == "max_look_back":
+        return _("Can't be earlier than the admin limit (%(limit)s)", limit=value)
+    return _("Can't be later than the admin limit (%(limit)s)", limit=value)
+
+
+def editor_field_errors(
+    policy: TimeRangeLimits | None,
+    stored: dict[str, Any] | None,
+    global_limits: TimeRangeLimits | None,
+) -> dict[str, str]:
+    """
+    ``check_stricter_than_global`` in the editors' words, one message per field
+    path (e.g. ``"max_span.quantity"``): a rule looser than the global one, and
+    a zero look-back with a zero look-forward. Only rules that differ from
+    ``stored`` (the raw stored policy) are checked, as on a save.
+    """
+    if policy is None:
+        return {}
+    limits = global_limits or TimeRangeLimits()
+    changed = [rule for rule in RULES if _changed(policy, stored, rule)]
+    errors: dict[str, str] = {}
+    for rule in changed:
+        value, limit = getattr(policy, rule), getattr(limits, rule)
+        if value is not None and limit is not None:
+            if (field := _override_field(value, limit)) is not None:
+                errors[f"{rule}.{field}"] = _editor_looser_message(rule, limit)
+    if (
+        any(rule != "max_span" for rule in changed)
+        and _is_zero(limits.max_look_back, policy.max_look_back)
+        and _is_zero(limits.max_look_forward, policy.max_look_forward)
+    ):
+        errors.setdefault(
+            "max_look_forward.quantity",
+            _("Look-back and look-forward can't both be 0: no time range would fit."),
+        )
+    return errors
+
+
 def stricter_errors(
     policy: TimeRangeLimits | None,
     level: str,
@@ -1960,6 +2018,138 @@ def policy_as_dict(limits: TimeRangeLimits | None) -> dict[str, Any]:
     return dataclasses.asdict(limits or TimeRangeLimits())
 
 
+def _effective_constraints(
+    global_rule: Rule | None, level_rule: Rule | None, source: str
+) -> list[Constraint]:
+    rules = [
+        Constraint(level, rule.quantity, rule.time_grain)
+        for level, rule in (("global", global_rule), (source, level_rule))
+        if rule is not None
+    ]
+    if global_rule is not None and level_rule is not None:
+        if never_longer(global_rule, level_rule):
+            rules = rules[:1]
+        elif never_longer(level_rule, global_rule):
+            rules = rules[1:]
+    return rules
+
+
+def editor_effective(
+    global_limits: TimeRangeLimits | None,
+    level_limits: TimeRangeLimits | None,
+    source: str,
+) -> dict[str, dict[str, Any]]:
+    """
+    What a global and a dashboard or dataset policy enforce together, rule by
+    rule, as ``effective_rule`` keeps them, labelled in the editors' words
+    (``describe_rule_value``).
+    """
+    effective: dict[str, dict[str, Any]] = {}
+    for rule in RULES:
+        constraints = _effective_constraints(
+            getattr(global_limits or TimeRangeLimits(), rule),
+            getattr(level_limits or TimeRangeLimits(), rule),
+            source,
+        )
+        values = [
+            describe_rule_value(rule, Rule(item.quantity, item.time_grain))
+            for item in constraints
+        ]
+        if not values:
+            label = _("No limit")
+        elif len(values) == 1:
+            label = values[0]
+        else:
+            label = _(
+                "%(global)s and %(dashboard)s; both enforced",
+                **{"global": values[0], "dashboard": values[1]},
+            )
+        effective[rule] = {
+            "label": label,
+            "constraints": [
+                {"source": item.source, **item.as_dict()} for item in constraints
+            ],
+        }
+    return effective
+
+
+def _rule_label(rule: str) -> str:
+    if rule == "max_span":
+        return _("Longest range")
+    if rule == "max_look_back":
+        return _("Earliest start")
+    return _("Latest end")
+
+
+def _stricter_than(value: Rule, limit: Constraint) -> bool | None:
+    other = Rule(limit.quantity, limit.time_grain)
+    if never_longer(other, value):
+        return False
+    if never_longer(value, other):
+        return True
+    return None
+
+
+def stricter_datasets(
+    datasets: Sequence[tuple[str, TimeRangeLimits]],
+    global_limits: TimeRangeLimits | None,
+    dashboard_limits: TimeRangeLimits | None,
+) -> list[str]:
+    """
+    For each ``(name, policy)`` of a dashboard's datasets, its rules that are
+    stricter than what the global and dashboard policies enforce together, or
+    that apply with them, e.g. "Orders: Longest range 30 days · Earliest start
+    1 year ago (both limits apply)". A dataset rule always outranked is left
+    out, and so is a dataset with nothing left.
+    """
+    lines: list[str] = []
+    for name, limits in datasets:
+        parts: list[str] = []
+        for rule in RULES:
+            if (value := getattr(limits, rule)) is None:
+                continue
+            constraints = _effective_constraints(
+                getattr(global_limits or TimeRangeLimits(), rule),
+                getattr(dashboard_limits or TimeRangeLimits(), rule),
+                "dashboard",
+            )
+            args = {
+                "rule": _rule_label(rule),
+                "limit": describe_rule_value(rule, value),
+            }
+            if all(_stricter_than(value, item) is True for item in constraints):
+                parts.append(_("%(rule)s %(limit)s", **args))
+            elif not any(
+                never_longer(Rule(item.quantity, item.time_grain), value)
+                for item in constraints
+            ):
+                parts.append(_("%(rule)s %(limit)s (both limits apply)", **args))
+        if parts:
+            lines.append(
+                _("%(dataset)s: %(rules)s", dataset=name, rules=" · ".join(parts))
+            )
+    return lines
+
+
+def allowed_time_grains(
+    global_limits: TimeRangeLimits | None,
+) -> dict[str, list[dict[str, str]]]:
+    """
+    The units each rule may use in an editor: only units under a day when the
+    global policy sets the rule in one, else every eligible unit.
+    """
+    options = eligible_time_grain_options()
+    allowed: dict[str, list[dict[str, str]]] = {}
+    for rule in RULES:
+        limit = getattr(global_limits or TimeRangeLimits(), rule)
+        allowed[rule] = (
+            [option for option in options if _grain_sub_day(option["value"])]
+            if limit is not None and _grain_sub_day(limit.time_grain)
+            else options
+        )
+    return allowed
+
+
 def effective_rule(
     global_rule: Rule | None, dashboard_rule: Rule | None
 ) -> dict[str, Any]:
@@ -1968,16 +2158,7 @@ def effective_rule(
     When one rule is never longer than the other only that one is kept, a tie
     keeping the global one; otherwise both are kept.
     """
-    rules = [
-        Constraint(source, rule.quantity, rule.time_grain)
-        for source, rule in (("global", global_rule), ("dashboard", dashboard_rule))
-        if rule is not None
-    ]
-    if global_rule is not None and dashboard_rule is not None:
-        if never_longer(global_rule, dashboard_rule):
-            rules = rules[:1]
-        elif never_longer(dashboard_rule, global_rule):
-            rules = rules[1:]
+    rules = _effective_constraints(global_rule, dashboard_rule, "dashboard")
     if not rules:
         label = _("No limit")
     elif len(rules) == 1:
@@ -1996,10 +2177,41 @@ def effective_rule(
     }
 
 
+def _review_note(value: Rule, limit: Rule, level: str) -> str:
+    args = {
+        "global": _describe_limit(
+            Constraint("global", limit.quantity, limit.time_grain)
+        ),
+        "level": _describe_limit(Constraint(level, value.quantity, value.time_grain)),
+    }
+    if never_longer(limit, value):
+        return _(
+            "Your admin's limit (%(global)s) is stricter than %(level)s, so "
+            "%(global)s applies.",
+            **args,
+        )
+    if level == "dataset":
+        return _(
+            "Your admin's limit (%(global)s) and this dataset's limit (%(level)s) "
+            "both apply.",
+            **args,
+        )
+    return _(
+        "Your admin's limit (%(global)s) and this dashboard's limit (%(level)s) "
+        "both apply.",
+        **args,
+    )
+
+
 def needs_review(
-    global_limits: TimeRangeLimits | None, dashboard_limits: TimeRangeLimits | None
+    global_limits: TimeRangeLimits | None,
+    dashboard_limits: TimeRangeLimits | None,
+    level: str = "dashboard",
 ) -> list[dict[str, str]]:
-    """The dashboard rules the global one overrides, with the reason."""
+    """
+    The dashboard (or dataset) rules the global one overrides, with the reason
+    and a note in the editors' words on which limit applies.
+    """
     review: list[dict[str, str]] = []
     for rule in RULES:
         value = getattr(dashboard_limits or TimeRangeLimits(), rule)
@@ -2009,17 +2221,20 @@ def needs_review(
         if (field := _override_field(value, limit)) is None:
             continue
         reason = "LOOSER_THAN_GLOBAL" if field == "quantity" else "UNIT_MISMATCH"
-        review.append({"rule": rule, "reason": reason})
+        review.append(
+            {"rule": rule, "reason": reason, "note": _review_note(value, limit, level)}
+        )
     return review
 
 
 def global_limits_payload() -> dict[str, Any]:
     """
-    The global policy, a display label per rule (``None`` when unset) and the
-    time grains a rule may use.
+    The global policy, a display label per rule (``None`` when unset), the same
+    in the editors' words (``value_labels``) and the time grains a rule may use.
     """
     global_limits = load_global_limits()
     display_labels: dict[str, str | None] = {}
+    value_labels: dict[str, str | None] = {}
     for name in RULES:
         rule = getattr(global_limits or TimeRangeLimits(), name)
         display_labels[name] = (
@@ -2027,11 +2242,13 @@ def global_limits_payload() -> dict[str, Any]:
             if rule is None
             else _describe_limit(Constraint("global", rule.quantity, rule.time_grain))
         )
+        value_labels[name] = None if rule is None else describe_rule_value(name, rule)
     return {
         "schema_version": 1,
         "revision": 0,
         "policy": policy_as_dict(global_limits),
         "display_labels": display_labels,
+        "value_labels": value_labels,
         "eligible_time_grains": eligible_time_grain_options(),
     }
 
@@ -2046,6 +2263,33 @@ def _can_read_dashboard_dataset(dataset: SqlaTable, dashboard: Dashboard) -> boo
         and security_manager.can_access_dashboard_chart_labels(dashboard, chart)
         for chart in dashboard.slices
     )
+
+
+def readable_dataset_policies(
+    dashboard: Dashboard,
+) -> list[tuple[str, TimeRangeLimits]]:
+    """
+    The dashboard's datasets the user can read that set a policy, by ID, with
+    their names, as the dashboard limits GET lists them. A dataset whose policy
+    can't be loaded is left out.
+    """
+    from superset.connectors.sqla.models import SqlaTable
+
+    policies: list[tuple[str, TimeRangeLimits]] = []
+    tables = sorted(
+        (ds for ds in dashboard.datasources if isinstance(ds, SqlaTable)),
+        key=attrgetter("id"),
+    )
+    for table in tables:
+        if not _can_read_dashboard_dataset(table, dashboard):
+            continue
+        try:
+            limits = load_dataset_limits(table)
+        except TimeRangeLimitsUnavailableError:
+            continue
+        if limits is not None:
+            policies.append((table.table_name, limits))
+    return policies
 
 
 def _outranked_rules_removed(
@@ -2079,6 +2323,22 @@ def _outranked_rules_removed(
         },
     )
     return None if kept == TimeRangeLimits() else kept
+
+
+def notice_with_limits_text(
+    notice: dict[str, str] | None,
+    global_limits: TimeRangeLimits | None,
+    now: datetime,
+) -> dict[str, str] | None:
+    """An editor notice with the global limits in words, e.g. "up to 90 days"."""
+    if notice is None:
+        return None
+    try:
+        limits = resolve_time_range_limits([("global", global_limits)], now)
+    except TimeRangeLimitsInvalidError:
+        limits = None
+    text = describe_limit_parts(limits, None, midnight(now)) if limits else ""
+    return {**notice, "limits_text": text}
 
 
 def dashboard_limits_payload(
@@ -2172,8 +2432,11 @@ def dashboard_limits_payload(
         "datasets": datasets,
         "timezone": server_timezone(now),
         "eligible_time_grains": eligible_time_grain_options(),
+        "allowed_time_grains": allowed_time_grains(global_limits),
         "time_grain_labels": time_grain_labels(),
-        "editor_notice": editor_notice(dashboard, global_limits),
+        "editor_notice": notice_with_limits_text(
+            editor_notice(dashboard, global_limits), global_limits, now
+        ),
     }
 
 
@@ -2189,8 +2452,9 @@ def dataset_limits_payload(table: SqlaTable) -> dict[str, Any]:
         "global_revision": 0,
         "global": policy_as_dict(global_limits),
         "dataset": policy_as_dict(dataset_limits),
-        "needs_review": needs_review(global_limits, dataset_limits),
+        "needs_review": needs_review(global_limits, dataset_limits, "dataset"),
         "eligible_time_grains": eligible_time_grain_options(),
+        "allowed_time_grains": allowed_time_grains(global_limits),
         "time_grain_labels": time_grain_labels(),
     }
 

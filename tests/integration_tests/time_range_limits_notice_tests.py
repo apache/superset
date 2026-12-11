@@ -187,7 +187,10 @@ class TestEditorNotice(LimitsTestCase):
     def notice(self, **kwargs: Any) -> Any:
         response = self.client.get(self.url, **kwargs)
         assert response.status_code == 200, response.data
-        return response.json["result"]["editor_notice"]
+        notice = response.json["result"]["editor_notice"]
+        if notice is not None:
+            assert isinstance(notice.pop("limits_text"), str)
+        return notice
 
     def notice_of(self, username: str, password: str = PASSWORD) -> Any:
         self.login(username, password)

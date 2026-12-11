@@ -53,16 +53,20 @@ from superset.time_range_limits.policy import (
     copy_relative_time_range,
     date_range_failure,
     DateRangeFailure,
+    editor_effective,
+    editor_field_errors,
     FEATURE_FLAG,
+    limits_shape_error,
     load_dataset_limits,
     load_global_limits,
     load_level,
     parse_time_range_limits,
-    policy_errors,
     resolve_time_range_limits,
     ResolvedTimeRangeLimits,
     stored_limits,
+    stricter_datasets,
     TimeRangeLimits,
+    TimeRangeLimitsInvalidError,
     TimeRangeLimitsUnavailableError,
 )
 from superset.utils import json
@@ -95,7 +99,7 @@ class StoredLevels:
 
 
 class ProposedPolicyError(Exception):
-    """A proposed policy that the limits PUT would refuse: 400 or 422."""
+    """A proposed policy that isn't a policy: the limits PUT answers 400."""
 
     def __init__(self, status: int, messages: dict[str, list[str]]) -> None:
         super().__init__(messages)
@@ -141,26 +145,52 @@ def proposed_policy(
     stored_text: str | None,
     level: str,
     load_stored: Callable[[], TimeRangeLimits | None],
-) -> TimeRangeLimits | None:
+    global_limits: TimeRangeLimits | None,
+) -> tuple[TimeRangeLimits | None, dict[str, str]]:
     """
     The policy of ``level`` to check: the request's ``policy`` (``None`` sets no
-    limit), else the stored one from ``load_stored``. A given policy is validated
-    as the limits PUT validates it, against the level's stored policy in
-    ``stored_text``; raises ``ProposedPolicyError`` keyed ``policy.<path>``.
+    limit), else the stored one from ``load_stored``, with its field errors. A
+    given policy that isn't one raises ``ProposedPolicyError`` keyed
+    ``policy.<path>``, as the limits PUT answers 400. A rule looser than the
+    global one, or a zero window, comes back as a field error in the editors'
+    words, by ``<rule>.<field>``: the limits PUT refuses those with 422. Only
+    rules that differ from the level's stored policy in ``stored_text`` count.
     """
     if "policy" not in args:
-        return load_stored()
-    shape, errors, policy = policy_errors(
-        lambda: parse_time_range_limits(args["policy"]),
-        stored_limits(stored_text),
-        level,
-        "policy",
+        return load_stored(), {}
+    try:
+        policy = parse_time_range_limits(args["policy"])
+    except TimeRangeLimitsInvalidError as ex:
+        raise ProposedPolicyError(400, limits_shape_error("policy", ex)) from ex
+    return policy, editor_field_errors(
+        policy, stored_limits(stored_text), global_limits
     )
-    if shape:
-        raise ProposedPolicyError(400, shape)
-    if errors:
-        raise ProposedPolicyError(422, errors)
-    return policy
+
+
+def editor_fields(
+    policy: TimeRangeLimits | None,
+    field_errors: dict[str, str],
+    global_limits: TimeRangeLimits | None,
+    level: str,
+    datasets: Sequence[tuple[str, TimeRangeLimits]] | None = None,
+) -> dict[str, Any]:
+    """
+    What a limits editor shows for a proposed ``policy``: its field errors, what
+    it enforces with the global policy, and, for a dashboard, the dataset rules
+    that are stricter or apply with it.
+    """
+    fields: dict[str, Any] = {
+        "field_errors": field_errors,
+        "effective": editor_effective(global_limits, policy, level),
+    }
+    if datasets is not None:
+        fields["stricter_datasets"] = stricter_datasets(datasets, global_limits, policy)
+    return fields
+
+
+def unchecked_save_check() -> dict[str, list[dict[str, Any]]]:
+    """The answer of a save check that checks no chart: every list empty."""
+    return _empty()
 
 
 def _chart_entry(chart: Slice) -> dict[str, Any]:

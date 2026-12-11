@@ -224,6 +224,7 @@ from superset.time_range_limits.adjustments import TimeRangeAdjustmentsRequiredE
 from superset.time_range_limits.policy import (
     dashboard_limits_payload,
     FEATURE_FLAG,
+    readable_dataset_policies,
     TimeRangeLimitsUnavailableError,
     with_unit_repair_details,
     without_stored_value,
@@ -232,10 +233,12 @@ from superset.time_range_limits.save_check import (
     chart_datasets,
     dashboard_save_check,
     DATASET_SAVE_CHECK_MAX_CHARTS,
+    editor_fields,
     load_stored_levels,
     proposed_policy,
     ProposedPolicyError,
     stored_dashboard_limits,
+    unchecked_save_check,
 )
 from superset.time_range_limits.schemas import (
     get_time_range_limits_charts_schema,
@@ -1673,7 +1676,11 @@ class DashboardRestApi(
           description: >-
             Checks the dashboard's saved charts and time range filter defaults
             against a proposed dashboard policy, as chart data queries are
-            checked. Writes nothing and runs no data query.
+            checked. Also answers what the editor shows for the policy: field
+            errors, what it enforces with the global policy, and the dataset
+            rules that are stricter. A policy with field errors (one the
+            limits PUT refuses with 422) checks no chart. Writes nothing and
+            runs no data query.
           parameters:
           - in: path
             schema:
@@ -1704,8 +1711,6 @@ class DashboardRestApi(
               $ref: '#/components/responses/403'
             404:
               $ref: '#/components/responses/404'
-            422:
-              $ref: '#/components/responses/422'
             503:
               $ref: '#/components/responses/503'
         """
@@ -1726,18 +1731,32 @@ class DashboardRestApi(
                 truncated = len(charts) > DATASET_SAVE_CHECK_MAX_CHARTS
                 charts = charts[:DATASET_SAVE_CHECK_MAX_CHARTS]
                 levels = load_stored_levels(chart_datasets(charts))
-                policy = proposed_policy(
+                policy, field_errors = proposed_policy(
                     kwargs["rison"],
                     dash.json_metadata,
                     "dashboard",
                     lambda: stored_dashboard_limits(dash),
+                    levels.global_limits,
                 )
-                result = dashboard_save_check(
-                    dash,
-                    levels,
+                fields = editor_fields(
                     policy,
-                    datetime.now(),
-                    charts,
+                    field_errors,
+                    levels.global_limits,
+                    "dashboard",
+                    readable_dataset_policies(dash),
+                )
+                # A policy the PUT would refuse checks no chart, so its field
+                # errors come back at once.
+                result = (
+                    unchecked_save_check()
+                    if field_errors
+                    else dashboard_save_check(
+                        dash,
+                        levels,
+                        policy,
+                        datetime.now(),
+                        charts,
+                    )
                 )
         except TimeRangeLimitsUnavailableError as ex:
             return json_error_response(
@@ -1749,10 +1768,8 @@ class DashboardRestApi(
                 status=ex.status,
             )
         except ProposedPolicyError as ex:
-            if ex.status == 400:
-                return self.response_400(message=ex.messages)
-            return self.response_422(message=ex.messages)
-        return self.response(200, result={**result, "truncated": truncated})
+            return self.response_400(message=ex.messages)
+        return self.response(200, result={**result, "truncated": truncated, **fields})
 
     @expose("/<id_or_slug>/time_range_limits/", methods=("PUT",))
     @validate_feature_flags([FEATURE_FLAG])

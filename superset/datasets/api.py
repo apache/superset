@@ -125,9 +125,11 @@ from superset.time_range_limits.policy import (
 )
 from superset.time_range_limits.save_check import (
     dataset_save_check,
+    editor_fields,
     load_stored_levels,
     proposed_policy,
     ProposedPolicyError,
+    unchecked_save_check,
 )
 from superset.time_range_limits.schemas import (
     get_time_range_limits_charts_schema,
@@ -2599,7 +2601,10 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
           description: >-
             Checks the saved charts on the dataset that the user can see against
             a proposed dataset policy, as chart data queries outside a dashboard
-            are checked. Writes nothing and runs no data query.
+            are checked. Also answers what the editor shows for the policy:
+            field errors and what it enforces with the global policy. A policy
+            with field errors (one the dataset update refuses with 422) checks
+            no chart. Writes nothing and runs no data query.
           parameters:
           - in: path
             schema:
@@ -2630,8 +2635,6 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
               $ref: '#/components/responses/403'
             404:
               $ref: '#/components/responses/404'
-            422:
-              $ref: '#/components/responses/422'
             503:
               $ref: '#/components/responses/503'
         """  # noqa: E501
@@ -2645,23 +2648,31 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         try:
             with limit_scope(dataset_id=table.id):
                 levels = load_stored_levels([table])
-                policy = proposed_policy(
+                policy, field_errors = proposed_policy(
                     kwargs["rison"],
                     table.extra,
                     "dataset",
                     lambda: levels.datasets[table.id],
+                    levels.global_limits,
                 )
-                result = dataset_save_check(table, levels, policy, datetime.now())
+                fields = editor_fields(
+                    policy, field_errors, levels.global_limits, "dataset"
+                )
+                # A policy the PUT would refuse checks no chart, so its field
+                # errors come back at once.
+                result = (
+                    {**unchecked_save_check(), "truncated": False}
+                    if field_errors
+                    else dataset_save_check(table, levels, policy, datetime.now())
+                )
         except TimeRangeLimitsUnavailableError as ex:
             return json_error_response(
                 [without_stored_value(ex.error, keep_for_level_editor=True)],
                 status=ex.status,
             )
         except ProposedPolicyError as ex:
-            if ex.status == 400:
-                return self.response_400(message=ex.messages)
-            return self.response_422(message=ex.messages)
-        return self.response(200, result=result)
+            return self.response_400(message=ex.messages)
+        return self.response(200, result={**result, **fields})
 
     @staticmethod
     def render_dataset_fields(

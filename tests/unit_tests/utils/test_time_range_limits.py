@@ -4352,13 +4352,19 @@ def test_dashboard_payload_is_unchanged_for_other_users(
         "effective",
         "needs_review",
         "eligible_time_grains",
+        "allowed_time_grains",
         "time_grain_labels",
         "editor_notice",
     }
     assert payload["dashboard"]["max_span"] == {"quantity": 120, "time_grain": "P1D"}
     assert payload["datasets"][0]["policy"]["max_span"]["quantity"] == 180
     assert payload["needs_review"] == [
-        {"rule": "max_span", "reason": "LOOSER_THAN_GLOBAL"}
+        {
+            "rule": "max_span",
+            "reason": "LOOSER_THAN_GLOBAL",
+            "note": "Your admin's limit (90 days) is stricter than 120 days, so "
+            "90 days applies.",
+        }
     ]
 
 

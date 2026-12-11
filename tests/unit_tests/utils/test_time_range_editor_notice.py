@@ -232,7 +232,11 @@ def notice(mocker: MockerFixture, dashboard: Any, marker: Any = None) -> Any:
     get_entry = mocker.patch(
         "superset.daos.key_value.KeyValueDAO.get_entry", return_value=marker
     )
-    return dashboard_limits_payload(dashboard, NOW)["editor_notice"], get_entry
+    result = dashboard_limits_payload(dashboard, NOW)["editor_notice"]
+    if result is not None:
+        # Every payload test runs with ``global_on``: the global limits in words.
+        assert result.pop("limits_text") == "up to 1 year, within the last 2 years"
+    return result, get_entry
 
 
 @pytest.mark.usefixtures("global_on")

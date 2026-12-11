@@ -57,6 +57,13 @@ class TimeRangeLimitsResponseSchema(Schema):
     )
     policy = fields.Nested(TimeRangeLimitsPolicySchema)
     display_labels = fields.Nested(TimeRangeLimitsDisplayLabelsSchema)
+    value_labels = fields.Nested(
+        TimeRangeLimitsDisplayLabelsSchema,
+        metadata={
+            "description": "Each rule in the editors' words, e.g. 2 years ago; "
+            "null when unset."
+        },
+    )
     eligible_time_grains = fields.List(
         fields.Nested(TimeRangeLimitsTimeGrainSchema),
         metadata={"description": "The time grains a rule may use."},
@@ -64,7 +71,7 @@ class TimeRangeLimitsResponseSchema(Schema):
 
 
 class TimeRangeLimitsConstraintSchema(TimeRangeLimitsRuleSchema):
-    source = fields.String(metadata={"description": "global or dashboard"})
+    source = fields.String(metadata={"description": "global, dataset or dashboard"})
 
 
 class TimeRangeLimitsEffectiveRuleSchema(Schema):
@@ -84,6 +91,7 @@ class TimeRangeLimitsNeedsReviewSchema(Schema):
     reason = fields.String(
         metadata={"description": "LOOSER_THAN_GLOBAL or UNIT_MISMATCH"}
     )
+    note = fields.String(metadata={"description": "Which limit applies, in words."})
 
 
 class TimeRangeLimitsDatasetErrorSchema(Schema):
@@ -119,6 +127,15 @@ class TimeRangeLimitsEditorNoticeSchema(Schema):
         validate=validate.OneOf(["turned_on", "tightened"]),
         metadata={"description": "turned_on or tightened"},
     )
+    limits_text = fields.String(
+        metadata={"description": "The global limits in words, e.g. up to 90 days."}
+    )
+
+
+class TimeRangeLimitsAllowedTimeGrainsSchema(Schema):
+    max_span = fields.List(fields.Nested(TimeRangeLimitsTimeGrainSchema))
+    max_look_back = fields.List(fields.Nested(TimeRangeLimitsTimeGrainSchema))
+    max_look_forward = fields.List(fields.Nested(TimeRangeLimitsTimeGrainSchema))
 
 
 class TimeRangeLimitsDashboardSchema(Schema):
@@ -153,6 +170,13 @@ class TimeRangeLimitsDashboardSchema(Schema):
         fields.Nested(TimeRangeLimitsTimeGrainSchema),
         metadata={"description": "The time grains a rule may use."},
     )
+    allowed_time_grains = fields.Nested(
+        TimeRangeLimitsAllowedTimeGrainsSchema,
+        metadata={
+            "description": "The time grains each rule may use in an editor: only "
+            "units under a day when the global rule is in one."
+        },
+    )
     time_grain_labels = fields.Dict(
         keys=fields.String(),
         values=fields.String(),
@@ -185,6 +209,13 @@ class TimeRangeLimitsDatasetLimitsSchema(Schema):
     eligible_time_grains = fields.List(
         fields.Nested(TimeRangeLimitsTimeGrainSchema),
         metadata={"description": "The time grains a rule may use."},
+    )
+    allowed_time_grains = fields.Nested(
+        TimeRangeLimitsAllowedTimeGrainsSchema,
+        metadata={
+            "description": "The time grains each rule may use in an editor: only "
+            "units under a day when the global rule is in one."
+        },
     )
     time_grain_labels = fields.Dict(
         keys=fields.String(),
@@ -241,6 +272,11 @@ class TimeRangeLimitsRefusedFilterSchema(Schema):
     message = fields.String(allow_none=True)
 
 
+class TimeRangeLimitsEditorEffectiveRuleSchema(Schema):
+    label = fields.String(metadata={"description": "In the editors' words."})
+    constraints = fields.List(fields.Nested(TimeRangeLimitsConstraintSchema))
+
+
 class TimeRangeLimitsChartsSchema(Schema):
     charts = fields.List(
         fields.Nested(TimeRangeLimitsRefusedChartSchema),
@@ -263,6 +299,28 @@ class TimeRangeLimitsChartsSchema(Schema):
             "description": "The dashboard or dataset has more readable charts than "
             "the first 50 checked."
         }
+    )
+    field_errors = fields.Dict(
+        keys=fields.String(),
+        values=fields.String(),
+        metadata={
+            "description": "The policy's field errors in the editors' words, by "
+            "<rule>.<field>; no chart is checked when there are any."
+        },
+    )
+    effective = fields.Dict(
+        keys=fields.String(),
+        values=fields.Nested(TimeRangeLimitsEditorEffectiveRuleSchema),
+        metadata={
+            "description": "By rule: what the policy enforces with the global one."
+        },
+    )
+    stricter_datasets = fields.List(
+        fields.String(),
+        metadata={
+            "description": "Dashboard check only: the dashboard's datasets with "
+            "rules stricter than, or applying with, the policy, in words."
+        },
     )
 
 
