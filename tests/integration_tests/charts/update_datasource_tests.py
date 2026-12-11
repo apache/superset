@@ -203,3 +203,90 @@ def test_repoint_persists_context_after_concurrent_save(
     stored: Slice = db.session.get(Slice, chart_id)
     assert stored.datasource_id == second_id
     assert stored.query_context == replacement_context
+
+
+@pytest.mark.parametrize(
+    "change_params", [False, True], ids=["same-params", "new-params"]
+)
+@pytest.mark.parametrize("change_viz_type", [False, True], ids=["same-viz", "new-viz"])
+def test_concurrent_save_keeps_requested_query_definition_together(
+    chart_sources: tuple[Slice, SqlaTable],
+    change_params: bool,
+    change_viz_type: bool,
+) -> None:
+    """A save writes its entire supplied definition, including unchanged fields."""
+    if db.engine.dialect.name == "sqlite":
+        pytest.skip("SQLite serializes writers; use PostgreSQL/MySQL for interleaving")
+    chart: Slice = chart_sources[0]
+    chart_id: int = chart.id
+    initial_params: str = json.dumps({"groupby": ["initial"]})
+    initial_context: dict[str, object] = {
+        "datasource": {"id": chart.datasource_id, "type": "table"},
+        "queries": [{"columns": ["initial"], "metrics": ["count"]}],
+    }
+    chart.params = initial_params
+    chart.query_context = json.dumps(initial_context)
+    db.session.commit()
+    requested_column: str = "requested" if change_params else "initial"
+    requested_params: str = json.dumps({"groupby": [requested_column]})
+    requested_context: str = json.dumps(
+        {
+            **initial_context,
+            "queries": [{"columns": [requested_column], "metrics": ["count"]}],
+        }
+    )
+    requested_viz_type: str = "echarts_timeseries_bar" if change_viz_type else "table"
+    command: UpdateChartCommand = UpdateChartCommand(
+        chart_id,
+        {
+            "slice_name": "Renamed chart",
+            "params": requested_params,
+            "viz_type": requested_viz_type,
+            "query_context": requested_context,
+        },
+    )
+
+    def validate_then_save_definition() -> None:
+        """Another writer commits P2/Q2 after this request validates P1/Q1."""
+        UpdateChartCommand.validate(command)
+        connection: Connection
+        with db.engine.begin() as connection:
+            connection.execute(
+                sa.update(Slice.__table__)
+                .where(Slice.id == chart_id)
+                .values(
+                    params=json.dumps({"groupby": ["concurrent"]}),
+                    viz_type="pie",
+                    query_context=json.dumps(
+                        {
+                            **initial_context,
+                            "queries": [
+                                {"columns": ["concurrent"], "metrics": ["count"]}
+                            ],
+                        }
+                    ),
+                    description="Concurrent description",
+                )
+            )
+
+    with patch.object(command, "validate", side_effect=validate_then_save_definition):
+        command.run()
+
+    connection: Connection
+    with db.engine.connect() as connection:
+        stored: sa.Row = connection.execute(
+            sa.select(
+                Slice.params,
+                Slice.viz_type,
+                Slice.query_context,
+                Slice.description,
+                Slice.slice_name,
+            ).where(Slice.id == chart_id)
+        ).one()
+    assert tuple(stored) == (
+        requested_params,
+        requested_viz_type,
+        requested_context,
+        "Concurrent description",
+        "Renamed chart",
+    )
