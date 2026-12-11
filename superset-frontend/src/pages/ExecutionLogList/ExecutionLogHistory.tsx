@@ -17,6 +17,7 @@
  * under the License.
  */
 
+import { extendedDayjs as dayjs } from '@superset-ui/core/utils/dates';
 import { t } from '@apache-superset/core/translation';
 import { css, styled } from '@apache-superset/core/theme';
 import { useEffect, useMemo, useState } from 'react';
@@ -78,7 +79,7 @@ interface ExecutionLogHistoryProps {
 }
 
 function ExecutionLogHistory({ addDangerToast }: ExecutionLogHistoryProps) {
-  const { alertId }: any = useParams();
+  const { alertId } = useParams<{ alertId: string }>();
   const [numRuns, setNumRuns] = useState(DEFAULT_NUM_RUNS);
 
   const {
@@ -121,7 +122,7 @@ function ExecutionLogHistory({ addDangerToast }: ExecutionLogHistoryProps) {
         .filter(({ value }) => value !== null && value !== '')
         .map(
           ({ start_dttm: startDttm, value }) =>
-            [new Date(startDttm).getTime(), Number(value)] as HistoryPoint,
+            [dayjs.utc(startDttm).valueOf(), Number(value)] as HistoryPoint,
         )
         .filter(([time, value]) => !Number.isNaN(time) && !Number.isNaN(value))
         .sort((a, b) => a[0] - b[0]),
