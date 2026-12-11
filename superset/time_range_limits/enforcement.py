@@ -386,14 +386,18 @@ _INTERVAL_OVERLAP = "_time_range_limits_interval_overlap"
 
 
 def mark_interval_overlap(
-    query_object: QueryObject, start_column: str, end_column: str
+    query_object: QueryObject,
+    start_column: str,
+    end_column: str,
+    since: datetime | None,
+    until: datetime | None,
 ) -> None:
     """
-    Mark ``query_object`` as filtered on overlap with its ``time_range``:
-    ``start_column < until`` and ``end_column >= since``. The limits read that
-    pair as the window ``[since, until)``, see ``_interval_overlap_pair``.
+    Mark ``query_object`` as filtered on overlap with the window
+    ``[since, until)``: ``start_column < until`` and ``end_column >= since``.
+    The limits read that pair as the window, see ``_interval_overlap_pair``.
     """
-    setattr(query_object, _INTERVAL_OVERLAP, (start_column, end_column))
+    setattr(query_object, _INTERVAL_OVERLAP, (start_column, end_column, since, until))
 
 
 def _interval_overlap_pair(
@@ -401,20 +405,17 @@ def _interval_overlap_pair(
 ) -> tuple[dict[str, Any], dict[str, Any]] | None:
     """
     The ``(start, end)`` filters of a query marked by ``mark_interval_overlap``,
-    when they are exactly the pair the overlap writes from the query's
-    ``time_range``: the only filter on each column, ``" : <until>"`` on the start
-    column and ``"<since> : "`` on the end column. ``None`` otherwise, so a
+    when they are exactly the pair the overlap wrote: the only filter on each
+    column, ``" : <until>"`` on the start column and ``"<since> : "`` on the end
+    column, with the bounds stored by the mark. ``None`` otherwise, so a
     one-sided range stays open.
     """
     marked = getattr(query_object, _INTERVAL_OVERLAP, None)
-    if not marked or not query_object.time_range:
+    if not marked:
         return None
-    since, until = get_since_until_from_time_range(
-        query_object.time_range, extras=query_object.extras
-    )
+    start_column, end_column, since, until = marked
     if since is None or until is None:
         return None
-    start_column, end_column = marked
     start = [flt for column, flt in filters if column == start_column]
     end = [flt for column, flt in filters if column == end_column]
     if (

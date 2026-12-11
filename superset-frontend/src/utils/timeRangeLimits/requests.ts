@@ -114,8 +114,9 @@ function rangeCheck(
 
 /**
  * Check each time range against `levels` on the server, in one request.
- * A request that times out or fails with a server error makes every check
- * `unavailable`; any other failure is every check's `error`.
+ * A request that gets no HTTP answer (a timeout or a network failure) or fails
+ * with a server error makes every check `unavailable`; any other failure is
+ * every check's `error`.
  */
 export async function checkTimeRanges(
   timeRanges: string[],
@@ -146,11 +147,8 @@ export async function checkTimeRanges(
         : { timeRange, status: 'unavailable' },
     );
   } catch (response) {
-    if (
-      !response ||
-      response.statusText === 'timeout' ||
-      (response.status ?? 0) >= 500
-    ) {
+    const status = (response as { status?: unknown } | null)?.status;
+    if (typeof status !== 'number' || status >= 500) {
       return timeRanges.map(timeRange => ({
         timeRange,
         status: 'unavailable',

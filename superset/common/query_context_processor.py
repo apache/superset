@@ -451,7 +451,7 @@ def _apply_interval_overlap(
             }
         )
     query_object.from_dttm = query_object.to_dttm = None
-    mark_interval_overlap(query_object, start_column, end_column)
+    mark_interval_overlap(query_object, start_column, end_column, since, until)
 
 
 def _apply_time_grain(query_context: QueryContext, time_grain: str) -> None:

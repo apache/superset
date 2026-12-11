@@ -735,14 +735,15 @@ test('checkTimeRange: a timeout is an unavailable check, another failure an erro
     expect(check).toEqual({ timeRange: 'Last week', status: 'unavailable' });
 
     post.mockRejectedValue({
-      error: 'Server error',
-      statusText: 'Bad Gateway',
+      error: 'Forbidden',
+      statusText: 'Forbidden',
+      status: 403,
     });
 
     expect(await checkTimeRange('Last week', SPAN_RULE)).toEqual({
       timeRange: 'Last week',
       status: 'error',
-      message: 'Bad Gateway',
+      message: 'Forbidden',
     });
     post.mockRestore();
   });
@@ -757,6 +758,33 @@ test('checkTimeRange: a request that rejects without a response is an unavailabl
       status: 'unavailable',
     });
     post.mockRestore();
+  });
+});
+
+test('checkTimeRange: a fetch that fails at the network is an unavailable check, a real 400 keeps its message', async () => {
+  await withClient(async () => {
+    fetchMock.post(
+      'glob:*/api/v1/time_range_limits/check/',
+      { throws: new TypeError('Failed to fetch') },
+      { name: 'network' },
+    );
+
+    expect(await checkTimeRange('Last week', SPAN_RULE)).toEqual({
+      timeRange: 'Last week',
+      status: 'unavailable',
+    });
+
+    fetchMock.removeRoute('network');
+    fetchMock.post('glob:*/api/v1/time_range_limits/check/', {
+      status: 400,
+      body: { message: 'Bad range' },
+    });
+
+    expect(await checkTimeRange('Last week', SPAN_RULE)).toEqual({
+      timeRange: 'Last week',
+      status: 'error',
+      message: 'Bad range',
+    });
   });
 });
 

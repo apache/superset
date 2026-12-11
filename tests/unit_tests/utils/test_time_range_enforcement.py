@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -3821,12 +3821,12 @@ INTERVAL_LAYER = {
 }
 
 
-def interval_layer_context() -> Any:
+def interval_layer_context(host_range: str = HOST_WINDOW) -> Any:
     """A source chart run by a default Interval layer over the host's range."""
     from superset.common.query_context_processor import _apply_annotation_overrides
 
     context = make_context([{"filters": [tr("No filter")], "metrics": ["count"]}])
-    host = SimpleNamespace(time_range=HOST_WINDOW, filter=[], columns=[], extras={})
+    host = SimpleNamespace(time_range=host_range, filter=[], columns=[], extras={})
     _apply_annotation_overrides(context, INTERVAL_LAYER, cast(Any, host))
     return context
 
@@ -3864,6 +3864,21 @@ def test_interval_annotation_overlap_breaking_a_limit_is_refused(
     assert excinfo.value.error.message == expected.value.error.message
 
 
+@with_feature_flags(**FLAG_ON)
+def test_interval_annotation_overlap_keeps_its_window_when_the_clock_moves(
+    mocker: MockerFixture, dataset: Any
+) -> None:
+    set_limits(mocker, policy(max_span=(31, "P1D")))
+    with freeze_time("2026-10-21 12:00:00.400") as frozen:
+        context = interval_layer_context('DATEADD(DATETIME("now"), -1, day) : now')
+        frozen.tick(timedelta(seconds=1))
+
+        assert ranges_of(context) == [
+            (datetime(2026, 10, 20, 12), datetime(2026, 10, 21, 12), None)
+        ]
+        check(context)
+
+
 @freeze_time(NOW)
 @with_feature_flags(**FLAG_ON)
 @pytest.mark.parametrize(
@@ -3896,6 +3911,8 @@ def test_one_sided_annotation_ranges_stay_unbounded(
     context = make_context([{"filters": filters, "metrics": ["count"]}])
     context.queries[0].time_range = HOST_WINDOW
     if marked:
-        mark_interval_overlap(context.queries[0], *marked)
+        mark_interval_overlap(
+            context.queries[0], *marked, datetime(2026, 1, 1), datetime(2026, 2, 1)
+        )
 
     assert reason_of(context) == "UNBOUNDED_RANGE"
