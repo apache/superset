@@ -204,6 +204,7 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
     engine = "duckdb"
     engine_name = "DuckDB"
     default_driver = "duckdb_sqlalchemy"
+    default_driver_aliases: tuple[str, ...] = ("duckdb_engine",)
 
     sqlalchemy_uri_placeholder = "duckdb:////path/to/duck.db"
     supports_multivalues_insert = True
