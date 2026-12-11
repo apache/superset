@@ -105,6 +105,7 @@ class QueryRestApi(BaseSupersetModelRestApi):
         "tracking_url",
         "results_key",
     ]
+    list_select_columns = list_columns + ["tracking_url_raw"]
     show_columns = [
         "id",
         "changed_on",

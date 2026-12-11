@@ -27,6 +27,7 @@ import yaml
 import pytest
 import rison
 from freezegun import freeze_time
+from sqlalchemy import event
 from sqlalchemy.sql import func, and_
 
 from superset import db, security_manager
@@ -241,6 +242,43 @@ class TestSavedQueryApi(SupersetTestCase):
         assert rv.status_code == 200
         data = json.loads(rv.data.decode("utf-8"))
         assert data["count"] == len(saved_queries)
+
+    def test_get_list_saved_query_statement_count_is_per_page(self):
+        """
+        Saved Query API: Test get list does not run a statement per row
+        """
+        saved_queries = [
+            self.insert_default_saved_query(label=f"label{cx}", schema=f"schema{cx}")
+            for cx in range(SAVED_QUERIES_FIXTURE_COUNT)
+        ]
+        try:
+            self.login(ADMIN_USERNAME)
+            statements = []
+
+            def count_statement(*args):
+                statements.append(args[2])
+
+            def get_list(page_size: int):
+                query = {"page_size": page_size}
+                return self.client.get(f"api/v1/saved_query/?q={rison.dumps(query)}")
+
+            get_list(1)
+            counts = {}
+            for page_size in (1, SAVED_QUERIES_FIXTURE_COUNT):
+                statements.clear()
+                event.listen(db.engine, "before_cursor_execute", count_statement)
+                try:
+                    rv = get_list(page_size)
+                finally:
+                    event.remove(db.engine, "before_cursor_execute", count_statement)
+                assert rv.status_code == 200
+                assert len(json.loads(rv.data.decode("utf-8"))["result"]) == page_size
+                counts[page_size] = len(statements)
+            assert counts[1] == counts[SAVED_QUERIES_FIXTURE_COUNT]
+        finally:
+            for saved_query in saved_queries:
+                db.session.delete(saved_query)
+            db.session.commit()
 
     @pytest.mark.usefixtures("create_saved_queries")
     def test_get_list_sort_saved_query(self):
