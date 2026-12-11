@@ -111,10 +111,10 @@ def _column_matches(target: Any, col_name: str, pre: Any, post: Any) -> bool:
 
 
 def _matches_live_pre_state(target: Any, session: Any, written: dict[str, Any]) -> bool:
-    """Whether the columns with a registered comparison also leave nothing
-    the change log would record against the row as it was before this flush.
+    """Whether the columns with a registered comparison also match the row
+    as captured at the start of this transaction.
 
-    The change log diffs the live row before the flush, while the skip check
+    The change log diffs that captured row, while the skip check
     diffs the previous version row. The two differ on exactly these columns
     after a skipped save (e.g. a view stored ``label_colors: {}`` without a
     version). Requiring both to match keeps a recorded change from landing on
@@ -255,9 +255,11 @@ class VersioningFlaskPlugin(FlaskPlugin):
 
 class SkipUnmodifiedPlugin(Plugin):
     """Skip creating version rows for UPDATE operations whose post-flush
-    column values leave nothing the change log would record against the
-    previous live version row (and, for columns in ``_COLUMN_COMPARATORS``,
-    against the live pre-flush row).
+    column values match the previous live version row: by ``==``, or for a
+    column in ``_COLUMN_COMPARATORS`` by that comparison (for
+    ``Dashboard.json_metadata``, nothing the change log would record and no
+    top-level key appearing or disappearing), which must also hold against
+    the row as captured at the start of the transaction.
 
     Continuum creates a version row for every entity in ``session.dirty``,
     including saves where the SQLAlchemy ORM marked a column dirty (because
@@ -270,8 +272,9 @@ class SkipUnmodifiedPlugin(Plugin):
     attribute history, which is "did setattr produce a different value?",
     not "did the final stored value change?". So we compare each
     non-excluded versioned column on ``operation.target`` against the
-    previous live version row's value; if all are equal, the operation
-    is marked ``processed`` and Continuum skips it (see
+    previous live version row's value; if all match (see ``_column_matches``)
+    and the registered columns also match the captured pre-state, the
+    operation is marked ``processed`` and Continuum skips it (see
     ``UnitOfWork.create_version_objects``).
 
     The associated transaction is not removed; if every operation is a
@@ -331,7 +334,9 @@ class SkipUnmodifiedPlugin(Plugin):
            version row's stored values. Catches the case where SQLAlchemy
            sees a column as dirty (e.g. ``set_dash_metadata`` re-serialised
            ``json_metadata`` to a different byte sequence) but the change
-           log would record nothing against the prior version.
+           log would record nothing against the prior version. For columns
+           in ``_COLUMN_COMPARATORS``, the same comparison must also pass
+           against the transaction's captured pre-state.
         """
         if _has_dirty_versioned_children(target, session, uow):
             return False
@@ -343,7 +348,9 @@ class SkipUnmodifiedPlugin(Plugin):
     def _matches_previous_version(target: Any, session: Any, uow: Any) -> bool:
         """Return ``True`` when every non-excluded versioned column on
         *target* matches the value stored in its previous live version row
-        (i.e., the row with ``end_transaction_id IS NULL``).
+        (i.e., the row with ``end_transaction_id IS NULL``), and the columns
+        in ``_COLUMN_COMPARATORS`` also match the transaction's captured
+        pre-state (:func:`_matches_live_pre_state`).
 
         Returns ``False`` for entities with no prior version row — letting
         Continuum create the first one. In practice this case is rare:
