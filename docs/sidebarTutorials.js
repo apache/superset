@@ -123,6 +123,39 @@ const sidebars = {
         'knowledge/glossary',
         {
           type: 'category',
+          label: 'Principles',
+          collapsed: true,
+          link: { type: 'doc', id: 'knowledge/principles/index' },
+          items: [
+            {
+              type: 'doc',
+              id: 'knowledge/principles/partial-updates',
+              label: 'Partial updates',
+            },
+            {
+              type: 'doc',
+              id: 'knowledge/principles/stored-layout-is-untrusted',
+              label: 'Stored layout is untrusted',
+            },
+            {
+              type: 'doc',
+              id: 'knowledge/principles/derived-data-is-a-cache',
+              label: 'Derived data is a cache',
+            },
+            {
+              type: 'doc',
+              id: 'knowledge/principles/references-do-not-grant-access',
+              label: 'References do not grant access',
+            },
+            {
+              type: 'doc',
+              id: 'knowledge/principles/soft-deleted-rows-keep-their-links',
+              label: 'Soft-deleted rows keep their links',
+            },
+          ],
+        },
+        {
+          type: 'category',
           label: 'Domains',
           collapsed: true,
           link: { type: 'doc', id: 'knowledge/domains/index' },
