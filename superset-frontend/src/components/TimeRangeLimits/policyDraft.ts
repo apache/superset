@@ -42,7 +42,12 @@ export type TimeRangeLimitsState = 'loading' | 'ready' | 'failed' | 'noUnits';
  */
 export type UnitRepair = Pick<
   DashboardLimitsPayload,
-  'global' | 'dashboard' | 'eligible_time_grains' | 'time_grain_labels'
+  | 'global'
+  | 'global_value_labels'
+  | 'dashboard'
+  | 'eligible_time_grains'
+  | 'allowed_time_grains'
+  | 'time_grain_labels'
 >;
 
 export type TimeRangeLimitsFailure = {
@@ -198,8 +203,14 @@ export async function failureOf(
       Array.isArray(extra.eligible_time_grains)
         ? {
             global: (extra.global as Policy | undefined) ?? null,
+            global_value_labels: extra.global_value_labels as
+              | UnitRepair['global_value_labels']
+              | undefined,
             dashboard: extra.dashboard as Policy,
             eligible_time_grains: extra.eligible_time_grains,
+            allowed_time_grains: extra.allowed_time_grains as
+              | UnitRepair['allowed_time_grains']
+              | undefined,
             time_grain_labels: extra.time_grain_labels as
               | Record<string, string>
               | undefined,

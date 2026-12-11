@@ -234,8 +234,9 @@ def with_unit_repair_details(
     """
     ``error`` with what the dashboard's editor needs to show its rules when the
     dashboard policy fails only on a unit that is no longer available: the
-    global policy, the stored dashboard policy and the time grains. Only an
-    editor of the dashboard gets them; ``error`` is returned as is otherwise.
+    global policy with its labels, the stored dashboard policy and the time
+    grains. Only an editor of the dashboard gets them; ``error`` is returned as
+    is otherwise.
     """
     extra = error.extra or {}
     field = extra.get("field")
@@ -258,8 +259,10 @@ def with_unit_repair_details(
         extra={
             **extra,
             "global": policy_as_dict(global_limits),
+            "global_value_labels": value_labels(global_limits),
             "dashboard": policy_as_dict(dashboard_limits),
             "eligible_time_grains": eligible_time_grain_options(),
+            "allowed_time_grains": allowed_time_grains(global_limits),
             "time_grain_labels": time_grain_labels(),
         },
     )

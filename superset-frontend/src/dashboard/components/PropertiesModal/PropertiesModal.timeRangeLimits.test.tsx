@@ -716,7 +716,7 @@ const HOURS_KEY = storedKey({ max_span: { quantity: 3, time_grain: 'PT1H' } });
 const HOUR_GONE =
   'Configured time grain PT1H is no longer available. Select a supported unit.';
 const HOUR_GONE_FIELD = 'This unit is no longer available.';
-const hourGone = () => ({
+const hourGone = (extra: Record<string, unknown> = {}) => ({
   status: 503,
   body: {
     errors: [
@@ -733,6 +733,7 @@ const hourGone = () => ({
           dashboard: limits({ max_span: { quantity: 3, time_grain: 'PT1H' } }),
           eligible_time_grains: GRAINS,
           time_grain_labels: { PT1H: 'Hour' },
+          ...extra,
         },
       },
     ],
@@ -760,6 +761,27 @@ test('a removed unit shows the rules marked invalid, and other edits keep the ke
   expect(dashboardPuts()[0].dashboard_title).toBe('Other edit');
   expect(sentKey()).toEqual(HOURS_KEY);
   expect(limitsPuts()).toEqual([]);
+});
+
+test('a removed unit shows the global rule in the Global column', async () => {
+  limitsOn();
+  routes({
+    metadata: metadataWith(HOURS_KEY),
+    get: hourGone({
+      global: limits({ max_span: { quantity: 90, time_grain: 'P1D' } }),
+      global_value_labels: {
+        max_span: '90 days',
+        max_look_back: null,
+        max_look_forward: null,
+      },
+    }),
+  });
+  renderList();
+  const region = await openLimits();
+  await rowsReady();
+
+  const longest = within(region).getByRole('row', { name: /Longest range/ });
+  expect(within(longest).getAllByRole('cell')[1]).toHaveTextContent('90 days');
 });
 
 test('a removed unit blocks Save once the section is touched, until a supported unit is picked', async () => {

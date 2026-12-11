@@ -457,3 +457,43 @@ def test_dataset_payload_global_value_labels(mocker: MockerFixture) -> None:
         "max_look_back": "13 months ago",
         "max_look_forward": "Today",
     }
+
+
+def test_unit_repair_details_carry_global_labels_and_allowed_units(
+    mocker: MockerFixture,
+) -> None:
+    from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+    from superset.time_range_limits import policy
+
+    global_limits = limits(span=rule(90, "P1D"), forward=rule(6, "PT1H"))
+    mocker.patch.object(policy, "_edits_level", return_value=True)
+    mocker.patch.object(policy, "load_global", return_value=global_limits)
+    dashboard = mocker.MagicMock(
+        json_metadata=(
+            '{"time_range_limits": {"schema_version": 1, '
+            '"max_span": {"quantity": 3, "time_grain": "PT1H-old"}, '
+            '"max_look_back": null, "max_look_forward": null}}'
+        )
+    )
+    error = SupersetError(
+        message="Time range limits could not be verified. Retry the request.",
+        error_type=SupersetErrorType.TIME_RANGE_LIMIT_ERROR,
+        level=ErrorLevel.ERROR,
+        extra={
+            "reason_code": "POLICY_UNAVAILABLE",
+            "source": "dashboard",
+            "field": "max_span.time_grain",
+            "value": "PT1H-old",
+        },
+    )
+
+    extra = policy.with_unit_repair_details(error, dashboard).extra or {}
+
+    assert extra["global_value_labels"] == {
+        "max_span": "90 days",
+        "max_look_back": None,
+        "max_look_forward": "6 hours from now",
+    }
+    assert extra["allowed_time_grains"] == allowed_time_grains(global_limits)
+    allowed_forward = extra["allowed_time_grains"]["max_look_forward"]
+    assert allowed_forward != extra["eligible_time_grains"]
