@@ -22,7 +22,10 @@ import pytest
 from sqlalchemy.orm import Session
 
 from superset.commands.report.log_prune import AsyncPruneReportScheduleLogCommand
-from superset.daos.report import ReportScheduleDAO
+from superset.daos.report import (
+    REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
+    ReportScheduleDAO,
+)
 from superset.reports.models import (
     ReportExecutionLog,
     ReportSchedule,
@@ -98,6 +101,48 @@ def test_prune_keeps_newest_rows_for_consecutive_alert(session: Session) -> None
     # and the alert can still read the history it needs
     recent = ReportScheduleDAO.find_recent_alert_results(report, limit=3)
     assert [log.value for log in recent] == [40.0, 41.0, 42.0]
+
+
+def test_recent_alert_results_ignore_stuck_reset_noop(session: Session) -> None:
+    ReportSchedule.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+
+    report = _make_schedule(session, ReportScheduleType.ALERT)
+    now = naive_utcnow()
+    logs = [
+        ReportExecutionLog(
+            report_schedule=report,
+            scheduled_dttm=now - timedelta(minutes=2),
+            start_dttm=now - timedelta(minutes=2),
+            end_dttm=now - timedelta(minutes=2),
+            state=ReportState.NOOP,
+            error_message=None,
+            value=1.0,
+        ),
+        ReportExecutionLog(
+            report_schedule=report,
+            scheduled_dttm=now - timedelta(minutes=1),
+            start_dttm=now - timedelta(minutes=1),
+            end_dttm=now - timedelta(minutes=1),
+            state=ReportState.NOOP,
+            error_message="An unrelated no-op",
+            value=2.0,
+        ),
+        ReportExecutionLog(
+            report_schedule=report,
+            scheduled_dttm=now,
+            start_dttm=now,
+            end_dttm=now,
+            state=ReportState.NOOP,
+            error_message=REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
+            value=3.0,
+        ),
+    ]
+    session.add_all(logs)
+    session.flush()
+
+    recent = ReportScheduleDAO.find_recent_alert_results(report, limit=10)
+
+    assert [log.value for log in recent] == [2.0, 1.0]
 
 
 def test_prune_keeps_previous_row_for_percent_change_single_check(
