@@ -67,7 +67,10 @@ from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
 )
-from superset.mcp_service.common.time_range_validation import validate_time_range
+from superset.mcp_service.common.time_range_validation import (
+    EXPLICIT_RANGE_EXAMPLE,
+    validate_time_range,
+)
 from superset.mcp_service.common.version_schemas import (
     ListVersionsRequestFields,
     RestoreVersionRequestFields,
@@ -7534,7 +7537,7 @@ class ChartFiltersInfo(BaseModel):
         None,
         description=(
             "Time range filter applied to the chart "
-            "(e.g. 'Last 7 days', 'No filter', '2024-01-01 : 2024-12-31')"
+            f"(e.g. 'Last 7 days', 'No filter', {EXPLICIT_RANGE_EXAMPLE})"
         ),
     )
     granularity_sqla: str | None = Field(

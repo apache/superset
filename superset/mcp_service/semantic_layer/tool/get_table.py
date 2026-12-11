@@ -635,6 +635,9 @@ async def _get_table(
     {"view_id": 1, "metrics": ["revenue"], "dimensions": ["metric_time"],
      "time_grain": "P1M"}.
 
+    For calendar dates pass start_date/end_date (both inclusive), not a
+    time_range, whose end is excluded.
+
     When reporting results, state the returned from_dttm (inclusive) and
     to_dttm (exclusive) primary bounds rather than guessing dates from the
     relative expression. Additional filters can further constrain the range.

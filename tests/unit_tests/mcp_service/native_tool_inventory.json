@@ -42,10 +42,10 @@
       "compact_description_chars": 284,
       "description_chars": 3286,
       "entry_bytes": {
-        "structured": 9965,
-        "text_only": 6980
+        "structured": 9993,
+        "text_only": 7008
       },
-      "input_schema_bytes": 3309,
+      "input_schema_bytes": 3337,
       "output_schema_bytes": 2969
     },
     "commit_canvas_draft": {
@@ -282,11 +282,11 @@
       "compact_description_chars": 179,
       "description_chars": 1042,
       "entry_bytes": {
-        "structured": 25534,
+        "structured": 25562,
         "text_only": 5160
       },
       "input_schema_bytes": 3845,
-      "output_schema_bytes": 20358
+      "output_schema_bytes": 20386
     },
     "duplicate_dashboard": {
       "annotations": {
@@ -362,11 +362,11 @@
       "compact_description_chars": 250,
       "description_chars": 3747,
       "entry_bytes": {
-        "structured": 26595,
+        "structured": 26623,
         "text_only": 6221
       },
       "input_schema_bytes": 2037,
-      "output_schema_bytes": 20358
+      "output_schema_bytes": 20386
     },
     "generate_dashboard": {
       "annotations": {
@@ -506,11 +506,11 @@
       "compact_description_chars": 33,
       "description_chars": 1976,
       "entry_bytes": {
-        "structured": 14491,
+        "structured": 14519,
         "text_only": 4825
       },
       "input_schema_bytes": 2522,
-      "output_schema_bytes": 9650
+      "output_schema_bytes": 9678
     },
     "get_chart_preview": {
       "annotations": {
@@ -826,10 +826,10 @@
       "compact_description_chars": 63,
       "description_chars": 63,
       "entry_bytes": {
-        "structured": 9170,
-        "text_only": 3613
+        "structured": 9520,
+        "text_only": 3963
       },
-      "input_schema_bytes": 3327,
+      "input_schema_bytes": 3677,
       "output_schema_bytes": 5541
     },
     "get_tag_info": {
@@ -1002,11 +1002,11 @@
       "compact_description_chars": 279,
       "description_chars": 1555,
       "entry_bytes": {
-        "structured": 18745,
+        "structured": 18773,
         "text_only": 6308
       },
       "input_schema_bytes": 4464,
-      "output_schema_bytes": 12421
+      "output_schema_bytes": 12449
     },
     "list_dashboard_versions": {
       "annotations": {
@@ -1370,10 +1370,10 @@
       "compact_description_chars": 146,
       "description_chars": 1567,
       "entry_bytes": {
-        "structured": 15293,
-        "text_only": 12962
+        "structured": 15321,
+        "text_only": 12990
       },
-      "input_schema_bytes": 11075,
+      "input_schema_bytes": 11103,
       "output_schema_bytes": 2315
     },
     "open_sql_lab_with_context": {
@@ -1418,10 +1418,10 @@
       "compact_description_chars": 243,
       "description_chars": 1267,
       "entry_bytes": {
-        "structured": 11773,
-        "text_only": 4642
+        "structured": 11728,
+        "text_only": 4597
       },
-      "input_schema_bytes": 3098,
+      "input_schema_bytes": 3053,
       "output_schema_bytes": 7115
     },
     "remove_chart_from_dashboard": {
@@ -1562,11 +1562,11 @@
       "compact_description_chars": 45,
       "description_chars": 2416,
       "entry_bytes": {
-        "structured": 29202,
+        "structured": 29230,
         "text_only": 8828
       },
       "input_schema_bytes": 6052,
-      "output_schema_bytes": 20358
+      "output_schema_bytes": 20386
     },
     "update_chart_preview": {
       "annotations": {
@@ -1651,20 +1651,20 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 679730,
-      "text_only": 278031
+      "structured": 680231,
+      "text_only": 278392
     },
     "compact_catalog_bytes": {
-      "structured": 609472,
-      "text_only": 207773
+      "structured": 609973,
+      "text_only": 208134
     },
     "largest_entry": {
       "structured": {
-        "bytes": 29202,
+        "bytes": 29230,
         "name": "update_chart"
       },
       "text_only": {
-        "bytes": 12962,
+        "bytes": 12990,
         "name": "manage_native_filters"
       }
     },
