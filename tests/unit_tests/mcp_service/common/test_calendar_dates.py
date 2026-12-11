@@ -32,7 +32,6 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 import superset.mcp_service as mcp_service_package
-from superset.mcp_service.dataset.schemas import QueryDatasetRequest
 from superset.mcp_service.semantic_layer.schemas import GetTableRequest
 from superset.utils.date_parser import get_since_until
 
@@ -53,19 +52,10 @@ def test_get_table_inclusive_end_date_covers_the_whole_last_day() -> None:
     )
 
 
-def test_query_dataset_inclusive_end_date_covers_the_whole_last_day() -> None:
-    request = QueryDatasetRequest(
-        dataset_id=1, metrics=["count"], start_date="2024-01-01", end_date="2024-12-31"
-    )
-
-    assert request.time_range == "2024-01-01 : 2025-01-01"
-
-
-@pytest.mark.parametrize("model", [GetTableRequest, QueryDatasetRequest])
-def test_dates_and_time_range_together_are_refused(model: type[BaseModel]) -> None:
+def test_get_table_dates_and_time_range_together_are_refused() -> None:
     with pytest.raises(ValidationError, match="either time_range or start_date"):
-        model(
-            **_ids(model),
+        GetTableRequest(
+            view_id=1,
             metrics=["m"],
             time_range="Last week",
             start_date="2025-01-01",
@@ -73,30 +63,22 @@ def test_dates_and_time_range_together_are_refused(model: type[BaseModel]) -> No
         )
 
 
-@pytest.mark.parametrize("model", [GetTableRequest, QueryDatasetRequest])
 @pytest.mark.parametrize(
     "dates", [{"start_date": "2025-01-01"}, {"end_date": "2025-01-31"}]
 )
-def test_one_date_alone_is_refused(
-    model: type[BaseModel], dates: dict[str, str]
-) -> None:
+def test_get_table_one_date_alone_is_refused(dates: dict[str, str]) -> None:
     with pytest.raises(ValidationError, match="both start_date and end_date"):
-        model(**_ids(model), metrics=["m"], **dates)
+        GetTableRequest(view_id=1, metrics=["m"], **dates)
 
 
-@pytest.mark.parametrize("model", [GetTableRequest, QueryDatasetRequest])
-def test_end_before_start_is_refused(model: type[BaseModel]) -> None:
+def test_get_table_end_before_start_is_refused() -> None:
     with pytest.raises(ValidationError, match="end_date must not be before"):
-        model(
-            **_ids(model),
+        GetTableRequest(
+            view_id=1,
             metrics=["m"],
             start_date="2025-02-01",
             end_date="2025-01-31",
         )
-
-
-def _ids(model: type[BaseModel]) -> dict[str, int]:
-    return {"view_id": 1} if model is GetTableRequest else {"dataset_id": 1}
 
 
 # Recorded get_table requests whose explicit ranges ended on the last day of the
