@@ -157,37 +157,25 @@ def strip_timezones_for_excel(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def quote_formulas(df: pd.DataFrame) -> pd.DataFrame:
+    """Quote strings Excel would interpret as formulas.
+
+    Update data cells in place and return a DataFrame with formula-like text
+    also quoted in its column labels, index labels, and axis names.
     """
-    Make sure to quote any formulas for security reasons.
-    """
-    # Columns are addressed by position rather than by label: a dataframe can
-    # carry duplicate column labels (the verbose_map rename in
-    # QueryContextProcessor.get_data can collapse two columns onto the same
-    # name), and ``df[label]`` then yields a DataFrame instead of a Series.
-    # ``DataFrame.apply`` would hand whole columns to the mapper rather than
-    # individual cells, silently leaving formulas unquoted.
     for idx in range(len(df.columns)):
         series = df.iloc[:, idx]
-        # ``is_string_dtype`` rather than an ``object`` comparison: pandas 3
-        # gives string columns a dedicated ``str`` dtype, which an object-only
-        # check (as the ``select_dtypes(include="object")`` this replaced) would
-        # skip, silently leaving formulas unquoted.
-        if pd.api.types.is_object_dtype(series.dtype) or pd.api.types.is_string_dtype(
+        if isinstance(series.dtype, pd.CategoricalDtype):
+            if any(
+                isinstance(category, str) and looks_like_formula(category)
+                for category in series.cat.categories
+            ):
+                df.isetitem(idx, series.map(_quote_formula))
+        elif pd.api.types.is_object_dtype(series.dtype) or pd.api.types.is_string_dtype(
             series.dtype
         ):
             df.isetitem(idx, series.map(_quote_formula))
 
-    # Column headers and index labels are written to the sheet as well, and
-    # pivot exports promote data values into both (a hostile warehouse string
-    # can become a header or row label), so quote them like the CSV writer
-    # quotes its headers. ``rename`` applies the mapper to every level of a
-    # MultiIndex.
     df = df.rename(columns=_quote_formula, index=_quote_formula)
-
-    # ``rename`` above only touches axis *labels*. The axis *names* (e.g. a
-    # pivoted group-by column promoted to ``df.index.name``, or per-level
-    # names on a MultiIndex) are a separate attribute that pandas still
-    # writes into the sheet as header cells, so quote those too.
     return df.rename_axis(index=_quote_formula, columns=_quote_formula)
 
 

@@ -22,6 +22,7 @@ import {
   ChartProps,
   DataRecord,
   FilterState,
+  JsonObject,
   QueryFormData,
   ChartDataResponseResult,
 } from '@superset-ui/core';
@@ -62,6 +63,7 @@ export interface PluginFilterSelectChartProps extends ChartProps {
 
 export type PluginFilterSelectProps = PluginFilterStylesProps & {
   coltypeMap: Record<string, GenericDataType>;
+  appliedOwnState?: JsonObject;
   data: DataRecord[];
   behaviors: Behavior[];
   appSection: AppSection;
@@ -74,9 +76,10 @@ export type PluginFilterSelectProps = PluginFilterStylesProps & {
   filterBarOrientation?: FilterBarOrientation;
   isOverflowingFilterBar?: boolean;
   clearAllTrigger?: Record<string, boolean>;
-  cascadeClearTrigger?: boolean;
+  cascadeReinitPending?: number;
+  cascadeReinitTrigger?: number;
   onClearAllComplete?: (filterId: string) => void;
-  onCascadeClearComplete?: (filterId: string) => void;
+  onCascadeReinitComplete?: (filterId: string) => void;
 } & PluginFilterHooks;
 
 export const DEFAULT_FORM_DATA: PluginFilterSelectCustomizeProps = {

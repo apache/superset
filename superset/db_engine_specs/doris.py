@@ -160,6 +160,10 @@ class DorisEngineSpec(MySQLEngineSpec):
 
     _time_grain_expressions = {
         **MySQLEngineSpec._time_grain_expressions,
+        TimeGrain.FIVE_MINUTES: "MINUTE_FLOOR({col}, 5)",
+        TimeGrain.TEN_MINUTES: "MINUTE_FLOOR({col}, 10)",
+        TimeGrain.FIFTEEN_MINUTES: "MINUTE_FLOOR({col}, 15)",
+        TimeGrain.THIRTY_MINUTES: "MINUTE_FLOOR({col}, 30)",
         # Doris rejects MySQL's ``+ INTERVAL n QUARTER``
         TimeGrain.QUARTER: "MAKEDATE(YEAR({col}), 1) "
         "+ INTERVAL (QUARTER({col}) - 1) * 3 MONTH",
@@ -187,7 +191,12 @@ class DorisEngineSpec(MySQLEngineSpec):
             "server hostname. Add ssl_ca=<path to the CA certificate> in Additional "
             "parameters and use a Doris FE certificate that matches the host. A "
             "Doris FE on its default self-signed certificate fails to connect once "
-            "the switch is on."
+            "the switch is on.\n\n"
+            "Charts support 5, 10, 15, and 30 minute time grains using "
+            "MINUTE_FLOOR(column, period). For the 15 minute grain, 12:14:59 "
+            "falls in the 12:00:00 bucket and 12:15:00 starts the next bucket. "
+            "NULL timestamps remain NULL. DATETIME values are bucketed as "
+            "wall-clock values without time zone conversion."
         ),
         "parameters": {
             "username": "User name",

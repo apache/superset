@@ -39,6 +39,7 @@ import {
 import { Alert } from '@apache-superset/core/components';
 import { css, useTheme } from '@apache-superset/core/theme';
 import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import { Link } from 'react-router-dom';
 import {
   Button,
@@ -83,7 +84,7 @@ interface DrillByBreadcrumb {
 }
 
 const ModalFooter = ({ formData, closeModal }: ModalFooterProps) => {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const { addDangerToast } = useToasts();
   const theme = useTheme();
   const [url, setUrl] = useState('');
@@ -182,7 +183,7 @@ export default function DrillByModal({
   onHideModal,
   canDownload,
 }: DrillByModalProps) {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const theme = useTheme();
   const { addDangerToast } = useToasts();
   const [isChartDataLoading, setIsChartDataLoading] = useState(true);

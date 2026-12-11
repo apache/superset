@@ -619,6 +619,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         "allow_cvas",
         "allow_dml",
         "allow_file_upload",
+        "force_ctas_schema",
         "extra",
         "impersonate_user",
         "configuration_method",
@@ -648,6 +649,12 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
     def function_names(self) -> list[str]:
         try:
             return self.db_engine_spec.get_function_names(self)
+        except DBAPIError as ex:
+            # an unreachable database is an expected, transient condition
+            logger.warning(
+                "Unable to fetch database function names: %s",
+                str(ex),
+            )
         except Exception as ex:  # pylint: disable=broad-except
             # function_names property is used in bulk APIs and should not hard crash
             # more info in: https://github.com/apache/superset/issues/9678
@@ -2740,6 +2747,7 @@ class Log(Model):  # pylint: disable=too-few-public-methods
     """ORM object used to log Superset actions to the database"""
 
     __tablename__ = "logs"
+    __table_args__ = (sqla.Index("ix_logs_dttm_dashboard_id", "dttm", "dashboard_id"),)
 
     id = Column(Integer, primary_key=True)
     action = Column(String(512))

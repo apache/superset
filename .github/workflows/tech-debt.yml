@@ -1,17 +1,24 @@
 name: Upload Technical Debt Metrics to Google Sheets
 
 on:
-  push:
-    branches:
-      - master
-      - "[0-9].[0-9]*"
+  # Daily is plenty for a trend chart; running on every push to master and
+  # release branches cost ~38 runs a day.
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
 jobs:
   tech-debt:
+    if: github.repository == 'apache/superset'
     runs-on: ubuntu-slim
+    timeout-minutes: 20
     steps:
       - name: "Check for secrets"
         id: check
@@ -34,6 +41,8 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: "./superset-frontend/.nvmrc"
+          cache: npm
+          cache-dependency-path: superset-frontend/package-lock.json
 
       - name: Install Dependencies
         if: steps.check.outputs.has-secrets

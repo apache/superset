@@ -3143,6 +3143,22 @@ def test_function_names_returns_empty_list_when_engine_spec_raises(
     assert logger.error.called
 
 
+def test_function_names_warns_when_database_unreachable(
+    mocker: MockerFixture,
+) -> None:
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
+    spec = mocker.MagicMock()
+    spec.get_function_names.side_effect = sqlalchemy.exc.OperationalError(
+        "SELECT 1", {}, Exception("HTTP status 503")
+    )
+    database.get_db_engine_spec = mocker.MagicMock(return_value=spec)
+    logger = mocker.patch("superset.models.core.logger")
+
+    assert database.function_names == []
+    assert logger.warning.called
+    assert not logger.error.called
+
+
 def _login_rejecting_database(mocker: MockerFixture, engine: Any) -> Database:
     """A database with a user token that its engine rejects at login."""
     database = Database(database_name="login_db", sqlalchemy_uri="snowflake://")

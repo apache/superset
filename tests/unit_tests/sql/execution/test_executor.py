@@ -4185,3 +4185,26 @@ def test_prepare_checks_the_rendered_script_for_search_path_changes(
             "SELECT * FROM t",
             QueryOptions(schema="public", template_params={}),
         )
+
+
+def test_build_statement_blocks_rejects_statementless_sql(
+    mocker: MockerFixture, mock_database: MagicMock, app_context: None
+) -> None:
+    """
+    A script with no executable statements (empty or comment-only SQL)
+    has no blocks to build. With ``MUTATE_AFTER_SPLIT`` enabled it used
+    to return an empty block list silently, which left the result set
+    unassigned on the execution success path. It must fail with a typed
+    invalid-SQL error instead.
+    """
+    from superset.exceptions import SupersetErrorException
+    from superset.sql.execution.executor import build_statement_blocks
+    from superset.sql.parse import SQLScript
+
+    mocker.patch.dict(current_app.config, {"MUTATE_AFTER_SPLIT": True})
+    parsed_script = SQLScript("-- nothing to run", engine="sqlite")
+
+    with pytest.raises(SupersetErrorException):
+        build_statement_blocks(
+            parsed_script, mock_database.db_engine_spec, mock_database
+        )

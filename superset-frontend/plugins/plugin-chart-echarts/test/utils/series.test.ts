@@ -2774,3 +2774,36 @@ test('getLegendLayoutResult sizes vertical legends from capped names', () => {
     defaultLegendPadding[LegendOrientation.Left],
   );
 });
+
+test('sortRows leaves hidden columns out of an aggregate sort', () => {
+  // plotted totals A=100 and B=10; the hidden tooltip column must not flip them
+  const rows = [
+    { my_x_axis: 'A', rev: 100, profit: 0 },
+    { my_x_axis: 'B', rev: 10, profit: 1000 },
+  ];
+  const sorted = sortRows(
+    rows,
+    [100, 10],
+    'my_x_axis',
+    SortSeriesType.Sum,
+    false,
+    ['profit'],
+  );
+  expect(sorted.map(({ row }) => row.my_x_axis)).toEqual(['A', 'B']);
+});
+
+test('sortRows still counts a hidden column the sort explicitly targets', () => {
+  const rows = [
+    { my_x_axis: 'A', rev: 100, profit: 0 },
+    { my_x_axis: 'B', rev: 10, profit: 1000 },
+  ];
+  const sorted = sortRows(
+    rows,
+    [100, 10],
+    'my_x_axis',
+    { sumOfColumns: ['profit'] },
+    false,
+    ['profit'],
+  );
+  expect(sorted.map(({ row }) => row.my_x_axis)).toEqual(['B', 'A']);
+});

@@ -21,6 +21,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from superset.commands.sql_lab.execute import ExecuteSqlCommand
+from superset.errors import SupersetErrorType
+from superset.exceptions import SupersetErrorException
 from superset.sqllab.command_status import SqlJsonExecutionStatus
 from superset.sqllab.exceptions import QueryIsForbiddenToAccessException
 
@@ -251,3 +253,101 @@ def test_run_sql_json_exec_from_scratch_commits_recomputed_limit_before_dispatch
 
     assert query.limit == 200
     sql_json_executor.execute.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# Regression: statement-less SQL must be rejected with a clean client
+# error instead of crashing with an internal IndexError
+# ---------------------------------------------------------------------------
+
+
+def _make_command_with_rendered_sql(
+    rendered_sql: str,
+) -> tuple[ExecuteSqlCommand, MagicMock, MagicMock]:
+    execution_context = MagicMock()
+    execution_context.template_params = {}
+    execution_context.select_as_cta = False
+    execution_context.database.db_engine_spec.engine = "sqlite"
+
+    query = MagicMock()
+    query.id = 1
+    query.executed_sql = None
+    execution_context.create_query.return_value = query
+
+    database_dao = MagicMock()
+    database_dao.find_by_id.return_value = MagicMock()
+
+    sql_query_render = MagicMock()
+    sql_query_render.render.return_value = rendered_sql
+
+    sql_json_executor = MagicMock()
+    sql_json_executor.execute.return_value = SqlJsonExecutionStatus.HAS_RESULTS
+
+    command = _make_command(
+        execution_context=execution_context,
+        database_dao=database_dao,
+        sql_query_render=sql_query_render,
+        sql_json_executor=sql_json_executor,
+    )
+    return command, sql_json_executor, execution_context
+
+
+@pytest.mark.parametrize(
+    "rendered_sql",
+    ["", "   ", "-- nothing to run", "/* just a comment */", ";"],
+)
+@patch("superset.commands.sql_lab.execute.db")
+def test_run_sql_json_exec_from_scratch_rejects_statementless_sql(
+    mock_db: MagicMock, rendered_sql: str
+) -> None:
+    """
+    Regression: an empty editor, whitespace only, comments only, or a bare
+    semicolon contain no executable statements. Such SQL used to flow into
+    the limit computation, which indexed the last parsed statement and
+    raised ``IndexError``, surfacing as HTTP 500 with the message
+    "list index out of range". The command must reject it up front with a
+    typed ``INVALID_SQL_ERROR`` and never call the executor.
+    """
+    command, sql_json_executor, _ = _make_command_with_rendered_sql(rendered_sql)
+
+    with pytest.raises(SupersetErrorException) as excinfo:
+        command._run_sql_json_exec_from_scratch()
+
+    assert excinfo.value.error.error_type == SupersetErrorType.INVALID_SQL_ERROR
+    assert excinfo.value.status == 400
+    sql_json_executor.execute.assert_not_called()
+
+
+@patch("superset.commands.sql_lab.execute.db")
+def test_run_sql_json_exec_from_scratch_allows_comments_with_statement(
+    mock_db: MagicMock,
+) -> None:
+    """Comments alongside a real statement must still execute."""
+    command, sql_json_executor, execution_context = _make_command_with_rendered_sql(
+        "-- a leading comment\nSELECT 1"
+    )
+    execution_context.database.db_engine_spec.get_limit_from_sql.return_value = None
+    execution_context.limit = 1000
+
+    command._run_sql_json_exec_from_scratch()
+
+    sql_json_executor.execute.assert_called_once()
+
+
+@patch("superset.commands.sql_lab.execute.db")
+def test_run_sql_json_exec_from_scratch_access_denied_precedes_statement_check(
+    mock_db: MagicMock,
+) -> None:
+    """
+    Access validation runs before the statement check: a user without
+    access to the database gets the access error even for statement-less
+    SQL, so the new validation cannot be used to probe databases the
+    user cannot access.
+    """
+    command, sql_json_executor, _ = _make_command_with_rendered_sql("")
+    command._access_validator.validate.side_effect = Exception("access denied")  # type: ignore[attr-defined]  # noqa: E501
+
+    with pytest.raises(QueryIsForbiddenToAccessException):
+        command._run_sql_json_exec_from_scratch()
+
+    sql_json_executor.execute.assert_not_called()

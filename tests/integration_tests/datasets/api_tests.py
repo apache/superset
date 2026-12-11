@@ -1221,6 +1221,25 @@ class TestDatasetApi(SupersetTestCase):
 
         self.items_to_delete = [dataset]
 
+    def test_update_dataset_item_fractional_offset(self):
+        """
+        Dataset API: A fractional Hours offset is stored and returned unrounded
+        """
+
+        dataset = self.insert_default_dataset()
+        self.login(ADMIN_USERNAME)
+        uri = f"api/v1/dataset/{dataset.id}"
+
+        rv = self.put_assert_metric(uri, {"offset": "3.5"}, "put")
+        assert rv.status_code == 200
+
+        rv = self.get_assert_metric(uri, "get")
+        assert rv.status_code == 200
+        response = json.loads(rv.data.decode("utf-8"))
+        assert response["result"]["offset"] == 3.5
+
+        self.items_to_delete = [dataset]
+
     def test_update_dataset_item_w_override_columns(self):
         """
         Dataset API: Test update dataset with override columns

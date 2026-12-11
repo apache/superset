@@ -9,10 +9,16 @@ on:
   schedule:
     - cron: "0 4 * * *"
 
-# cancel previous workflow jobs for PRs
+# A newer push to a PR cancels that PR's run. Pushes to master and release
+# branches share one group per branch without cancelling: the running run
+# always finishes, and GitHub keeps only the newest pending run, so commits
+# that merged while the queue was backed up collapse into one run instead of
+# each taking a full set of runners.
+# The surviving run's change detector diffs from the last run that wasn't
+# cancelled, so replaced pushes stay covered.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -23,6 +29,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
       pull-requests: read
       # Lets the availability probe below tell "code scanning is not
       # enabled" apart from "this token cannot read alerts".
@@ -40,6 +47,8 @@ jobs:
         uses: $/.github/actions/change-detector/
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          # Covers pushes whose queued runs were replaced (see concurrency).
+          since-last-run: true
       # A repository without code scanning (e.g. a private fork or mirror
       # without GitHub Code Security) rejects the SARIF upload, so the
       # analysis would run to completion and then fail on every push.
@@ -52,9 +61,11 @@ jobs:
   analyze:
     name: Analyze
     needs: changes
-    # Skip on PRs that touch neither code group (e.g. docs-only) so the
-    # analysis runners don't spin up. push/schedule runs always proceed:
-    # the change-detector returns "all changed" for non-PR events.
+    # Skip runs that touch neither code group (e.g. docs-only) so the
+    # analysis runners don't spin up. Scheduled runs always proceed: the
+    # change-detector returns "all changed" for them. Push runs are diffed
+    # from the last run that covered the branch, so they span any pushes
+    # whose queued runs were replaced.
     # Skipped entirely where code scanning is unavailable, since the upload
     # is this job's only product.
     if: >-

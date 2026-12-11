@@ -315,7 +315,7 @@ EXECUTABLE_COMMENT_RE = re.compile(r"/\*M?!")
 UNICODE_ESCAPED_IDENTIFIER_RE = re.compile(r'\bU&"', re.IGNORECASE)
 
 #: Substituted for ``:value`` before parsing -- sqlglot rejects a bare ``:value``
-#: on most dialects. Mirrors the ``_JINJA_BLOCK_RE`` -> ``NULL`` trick used by
+#: on most dialects. Mirrors the Jinja-block -> ``NULL`` substitution used by
 #: ``validate_stored_expression``.
 _PARSE_STANDIN = "NULL"
 

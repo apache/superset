@@ -208,6 +208,9 @@ class AbstractEventLogger(ABC):
         "csv",
         "queryLimit",
         "select_as_cta",
+        # Set on the synchronous re-issue that reads back an async chart-data
+        # result, so that row is not counted as an independent cache hit.
+        "async_read_back",
     }
     # Similarly, parameters that are passed under the `curated_form_data` arg
     curated_form_data_params = {

@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import builtins
 import logging
-import re
 from collections import defaultdict
 from collections.abc import Hashable
 from dataclasses import dataclass, field
@@ -41,6 +40,7 @@ from sqlalchemy import (
     Column,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
     inspect,
     Integer,
@@ -89,6 +89,7 @@ from superset.connectors.sqla.partition_mapping import (
     value_round_trips,
 )
 from superset.connectors.sqla.utils import (
+    _has_jinja_markers,
     get_columns_description,
     get_physical_table_metadata,
     get_virtual_table_metadata,
@@ -114,8 +115,11 @@ from superset.exceptions import (
 from superset.explorables.base import TimeGrainDict
 from superset.jinja_context import (
     BaseTemplateProcessor,
+    DEFAULT_PROCESSORS,
     ExtraCache,
     get_template_processor,
+    get_template_processors,
+    JinjaTemplateProcessor,
 )
 from superset.models.annotations import Annotation
 from superset.models.core import Database
@@ -150,6 +154,7 @@ from superset.superset_typing import (
 )
 from superset.utils import core as utils, json
 from superset.utils.backports import StrEnum
+from superset.utils.jinja_blocks import strip_jinja_blocks
 from superset.utils.sqlalchemy_events import (
     DeleteListenerDeclaration,
     DeleteListenerEffect,
@@ -424,7 +429,7 @@ class BaseDatasource(
     default_endpoint = Column(Text)
     is_featured = Column(Boolean, default=False)  # TODO deprecating
     filter_select_enabled = Column(Boolean, default=True)
-    offset = Column(Integer, default=0)
+    offset = Column(Float, default=0)
     _cache_timeout = Column("cache_timeout", Integer)
     params = Column(String(1000))
     perm = Column(String(1000))
@@ -1204,6 +1209,20 @@ class BaseDatasource(
         """
         return []
 
+    def filter_value_order_may_matter(
+        self,
+        query_obj: QueryObjectDict,  # pylint: disable=unused-argument
+    ) -> bool:
+        """Whether the order of IN filter values could reach the executed SQL.
+
+        True unless a datasource can rule it out, so a datasource that does
+        not override this keeps the value order in its cache keys.
+
+        :param query_obj: The dict representation of a query object
+        :return: True if the value order must stay in the cache key
+        """
+        return True
+
     def __hash__(self) -> int:
         return hash(self.uid)
 
@@ -1350,12 +1369,6 @@ class AnnotationDatasource(BaseDatasource):
         raise NotImplementedError()
 
 
-_JINJA_BLOCK_RE = re.compile(
-    r"\{\{.*?\}\}|\{%.*?%\}|\{#.*?#\}",
-    re.DOTALL,
-)
-
-
 def validate_stored_expression(
     database: Database,
     catalog: str | None,
@@ -1380,7 +1393,7 @@ def validate_stored_expression(
     """
     if not expression:
         return
-    skeleton = _JINJA_BLOCK_RE.sub(" NULL ", expression)
+    skeleton = strip_jinja_blocks(expression, " NULL ")
     contains_jinja = skeleton != expression
     engine = database.backend
     wrapped = f"SELECT {skeleton}"
@@ -2713,7 +2726,7 @@ class SqlaTable(
     def _shift_temporal_column_if_needed(
         self,
         sqla_column: ColumnClause,
-        effective_offset_hours: int,
+        effective_offset_hours: float,
     ) -> ColumnClause:
         """Apply a nonzero effective dataset offset to a temporal expression."""
         if not effective_offset_hours:
@@ -3175,7 +3188,7 @@ class SqlaTable(
     def default_query(qry: Query) -> Query:
         return qry.filter_by(is_sqllab_view=False)
 
-    def has_extra_cache_key_calls(self, query_obj: QueryObjectDict) -> bool:  # noqa: C901
+    def has_extra_cache_key_calls(self, query_obj: QueryObjectDict) -> bool:
         """
         Detects the presence of calls to `ExtraCache` methods in items in query_obj that
         can be templated. If any are present, the query must be evaluated to extract
@@ -3185,6 +3198,49 @@ class SqlaTable(
 
         :param query_obj: query object to analyze (QueryObjectDict structure expected)
         :return: True if there are call(s) to an `ExtraCache` method, False otherwise
+        """
+        return any(
+            ExtraCache.regex.search(statement)
+            for statement in self.get_templatable_statements(query_obj)
+        )
+
+    def filter_value_order_may_matter(self, query_obj: QueryObjectDict) -> bool:
+        """
+        Whether the rendered SQL of query_obj could depend on the order of a
+        filter's values, e.g. ``{{ filter_values('country')[0] }}``. Only a
+        template can read that order, so this is False when templating is off
+        or when no templatable statement contains a Jinja tag. A custom
+        template processor may use its own syntax, so it is always True there.
+
+        :param query_obj: query object to analyze (QueryObjectDict structure expected)
+        :return: True unless the value order provably cannot reach the SQL
+        """
+        if not is_feature_enabled("ENABLE_TEMPLATE_PROCESSING"):
+            return False
+        processor = get_template_processors().get(
+            self.database.backend, JinjaTemplateProcessor
+        )
+        if processor not in (JinjaTemplateProcessor, *DEFAULT_PROCESSORS.values()):
+            return True
+        return any(
+            _has_jinja_markers(statement)
+            for statement in self.get_templatable_statements(query_obj)
+        )
+
+    def get_templatable_statements(  # noqa: C901
+        self, query_obj: QueryObjectDict
+    ) -> list[str]:
+        """
+        The SQL snippets of query_obj that the template processor renders.
+
+        Both cache-key checks rely on this list being complete:
+        ``has_extra_cache_key_calls`` (per-user macros) and
+        ``filter_value_order_may_matter`` (whether IN values may be keyed in
+        sorted order). Any new templated site must be added here, otherwise
+        two requests that render different SQL can share a cache entry.
+
+        :param query_obj: query object to analyze (QueryObjectDict structure expected)
+        :return: the templatable statements
         """
         templatable_statements: list[str] = []
         if self.sql:
@@ -3208,6 +3264,8 @@ class SqlaTable(
             m.metric_name: m.expression for m in self.metrics
         }
 
+        templated_column_lookup: list[str] = []
+
         def column_expression(column_: Any) -> Any:
             """The templatable expression behind an adhoc or calculated column."""
             if utils.is_adhoc_column(column_):
@@ -3217,6 +3275,11 @@ class SqlaTable(
                 # column's expression instead of this string. The frontend
                 # builds that shape for an ``x_axis`` column reference.
                 expression = column_["sqlExpression"] or ""
+                if _has_jinja_markers(expression) or "{#" in expression:
+                    # The lookup runs on the rendered expression, so a template
+                    # can resolve to any calculated column and render its
+                    # expression in place of this string.
+                    templated_column_lookup.append(expression)
                 return calculated_columns.get(expression.strip(), expression)
             if isinstance(column_, str):
                 return calculated_columns.get(column_)
@@ -3323,6 +3386,9 @@ class SqlaTable(
                     and (expression := calculated_columns.get(self.main_dttm_col))
                 ):
                     templatable_statements.append(expression)
+        if templated_column_lookup:
+            templatable_statements += templated_column_lookup
+            templatable_statements += list(calculated_columns.values())
         if self.is_rls_supported:
             templatable_statements += [
                 f.clause for f in security_manager.get_rls_filters(self)
@@ -3332,10 +3398,7 @@ class SqlaTable(
             # macros they contain (e.g. get_guest_user_attribute) must also
             # trigger extra cache key extraction.
             templatable_statements += security_manager.get_guest_rls_filters_str(self)
-        for statement in templatable_statements:
-            if ExtraCache.regex.search(statement):
-                return True
-        return False
+        return templatable_statements
 
     @reuse_discovered_default_schema()
     def get_extra_cache_keys(self, query_obj: QueryObjectDict) -> list[Hashable]:

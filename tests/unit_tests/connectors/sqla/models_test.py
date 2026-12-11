@@ -183,6 +183,42 @@ def test_get_timestamp_expression_leaves_snowflake_lowercase_column_unquoted(
     assert "added_at" in rendered
 
 
+def test_get_timestamp_expression_parses_postgres_varchar_with_date_format() -> None:
+    """
+    A Postgres VARCHAR column marked temporal with a ``python_date_format`` is
+    parsed with that format before the time grain, not with a bare ``CAST``.
+    """
+    from sqlalchemy.dialects import postgresql
+
+    table = SqlaTable(
+        table_name="events",
+        database=Database(
+            id=1, database_name="pg", sqlalchemy_uri="postgresql://u:p@host/db"
+        ),
+        columns=[
+            TableColumn(
+                column_name="event_date",
+                type="VARCHAR(10)",
+                is_dttm=True,
+                python_date_format="%d/%m/%Y",
+            ),
+        ],
+    )
+    event_date = table.get_column("event_date")
+    assert event_date is not None
+
+    rendered = str(
+        event_date.get_timestamp_expression(time_grain="P1M").compile(
+            dialect=postgresql.dialect()
+        )
+    )
+
+    assert rendered == (
+        "DATE_TRUNC('month', (TO_TIMESTAMP('+00 ' || (event_date),"
+        " 'TZH DD/MM/YYYY') AT TIME ZONE 'UTC'))"
+    )
+
+
 def test_adhoc_metric_to_sqla_leaves_snowflake_lowercase_column_unquoted() -> None:
     """
     A SIMPLE adhoc metric on a column absent from ``columns_by_name`` falls back
@@ -2837,6 +2873,112 @@ def test_has_extra_cache_key_calls_scans_guest_token_rls(
     assert table.has_extra_cache_key_calls(query_obj) is False
 
 
+def test_has_extra_cache_key_calls_scans_columns_a_templated_adhoc_column_can_name(
+    mocker: MockerFixture,
+) -> None:
+    """
+    An adhoc column is looked up against the dataset's columns after rendering,
+    so ``{{ 'calc' }}`` renders the calculated column ``calc``. A macro in that
+    column's expression must still trigger extra cache key extraction.
+    """
+    mocker.patch(
+        "superset.connectors.sqla.models.is_feature_enabled",
+        return_value=False,
+    )
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.get_rls_filters",
+        return_value=[],
+    )
+    table = SqlaTable(
+        table_name="t",
+        database=Database(database_name="db", sqlalchemy_uri="sqlite://"),
+        columns=[
+            TableColumn(
+                column_name="calc",
+                type="VARCHAR",
+                expression="'{{ current_username() }}'",
+            ),
+        ],
+    )
+
+    def query_obj(sql_expression: str) -> QueryObjectDict:
+        return {
+            "metrics": [],
+            "columns": [
+                {  # type: ignore[list-item]
+                    "label": "ac",
+                    "sqlExpression": sql_expression,
+                    "expressionType": "SQL",
+                }
+            ],
+            "extras": {},
+        }
+
+    assert table.has_extra_cache_key_calls(query_obj("{{ 'calc' }}")) is True
+    assert table.has_extra_cache_key_calls(query_obj("other_col")) is False
+
+
+def _templated_adhoc_column_table(
+    mocker: MockerFixture, column_name: str, expression: str
+) -> SqlaTable:
+    mocker.patch(
+        "superset.connectors.sqla.models.is_feature_enabled",
+        side_effect=lambda flag: flag == "ENABLE_TEMPLATE_PROCESSING",
+    )
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.get_rls_filters",
+        return_value=[],
+    )
+    return SqlaTable(
+        table_name="t",
+        database=Database(database_name="db", sqlalchemy_uri="sqlite://"),
+        columns=[
+            TableColumn(column_name=column_name, type="VARCHAR", expression=expression)
+        ],
+    )
+
+
+def _adhoc_column_query_obj(sql_expression: str) -> QueryObjectDict:
+    return {
+        "metrics": [],
+        "columns": [
+            {  # type: ignore[list-item]
+                "label": "ac",
+                "sqlExpression": sql_expression,
+                "expressionType": "SQL",
+            }
+        ],
+        "extras": {},
+    }
+
+
+def test_templated_adhoc_column_lookup_sees_jinja_comment(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Jinja strips ``{# ... #}`` comments, so ``ca{# x #}lc`` renders to ``calc``
+    and resolves to the calculated column of that name.
+    """
+    table = _templated_adhoc_column_table(mocker, "calc", "{{ current_username() }}")
+    query_obj = _adhoc_column_query_obj("ca{# x #}lc")
+    assert table.has_extra_cache_key_calls(query_obj) is True
+    assert table.filter_value_order_may_matter(query_obj) is True
+
+
+def test_templated_adhoc_column_lookup_sees_raw_expression_named_like_a_column(
+    mocker: MockerFixture,
+) -> None:
+    """
+    The raw adhoc expression is rendered before the lookup, so it must be
+    scanned even when it equals a calculated column's name.
+    """
+    name = "{{ current_username() }}"
+    table = _templated_adhoc_column_table(mocker, name, "'plain'")
+    query_obj = _adhoc_column_query_obj(name)
+    assert table.has_extra_cache_key_calls(query_obj) is True
+    assert table.filter_value_order_may_matter(query_obj) is True
+
+
 def test_dttm_cols_excludes_column_after_temporal_flag_removed(
     session: Session,
 ) -> None:
@@ -3132,3 +3274,136 @@ def test_process_select_expression_wraps_template_undefined_error() -> None:
             "main",
             JinjaTemplateProcessor(database=database, table=table),
         )
+
+
+def test_get_templatable_statements_covers_every_rendered_snippet(
+    app: Flask, mocker: MockerFixture
+) -> None:
+    """
+    Every snippet ``get_sqla_query`` passes to the template processor must come
+    from ``get_templatable_statements``. Both cache-key guards (per-user macros
+    and IN value order) trust that list, so a site missing from it could let two
+    requests that render different SQL share a cache entry.
+    """
+    mocker.patch(
+        "superset.connectors.sqla.models.is_feature_enabled",
+        side_effect=lambda flag: flag == "ENABLE_TEMPLATE_PROCESSING",
+    )
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.get_rls_filters",
+        return_value=[SimpleNamespace(id=1, clause="rls_col = 1", group_key=None)],
+    )
+    table = SqlaTable(
+        table_name="t",
+        sql="SELECT * FROM base",
+        fetch_values_predicate="fv = 1",
+        main_dttm_col="ds",
+        database=Database(id=1, database_name="db", sqlalchemy_uri="sqlite://"),
+        columns=[
+            TableColumn(
+                column_name="ds", type="TIMESTAMP", is_dttm=True, expression="ds_expr"
+            ),
+            TableColumn(column_name="country", type="VARCHAR"),
+            TableColumn(
+                column_name="calc",
+                type="VARCHAR",
+                expression="calc_expr",
+            ),
+            TableColumn(
+                column_name="metric_calc", type="INT", expression="metric_calc_expr"
+            ),
+            TableColumn(
+                column_name="filter_calc",
+                type="VARCHAR",
+                expression="filter_calc_expr",
+                verbose_name="Filter Calc",
+            ),
+            TableColumn(column_name="num", type="INT"),
+        ],
+        metrics=[SqlMetric(metric_name="saved", expression="SUM(num)")],
+    )
+    rendered: list[str] = []
+    get_processor = SqlaTable.get_template_processor
+
+    def recording_processor(self: SqlaTable, **kwargs: Any) -> Any:
+        processor = get_processor(self, **kwargs)
+        process_template = processor.process_template
+
+        def record(sql: str, **process_kwargs: Any) -> str:
+            rendered.append(sql)
+            return process_template(sql, **process_kwargs)
+
+        processor.process_template = record  # type: ignore[method-assign]
+        return processor
+
+    mocker.patch.object(SqlaTable, "get_template_processor", recording_processor)
+    query_obj: dict[str, Any] = {
+        "granularity": "ds",
+        "columns": [
+            "calc",
+            {"label": "ac", "sqlExpression": "adhoc_col", "expressionType": "SQL"},
+        ],
+        "metrics": [
+            "saved",
+            {"expressionType": "SQL", "sqlExpression": "SUM(am)", "label": "am"},
+            {
+                "expressionType": "SIMPLE",
+                "aggregate": "SUM",
+                "column": {"column_name": "metric_calc"},
+                "label": "sm",
+            },
+        ],
+        "orderby": [
+            (
+                {"expressionType": "SQL", "sqlExpression": "MAX(om)", "label": "om"},
+                False,
+            )
+        ],
+        "series_limit": 5,
+        "series_limit_metric": {
+            "expressionType": "SQL",
+            "sqlExpression": "MAX(slm)",
+            "label": "slm",
+        },
+        "filter": [
+            {"col": "Filter Calc", "op": "IN", "val": ["a"]},
+            {"col": "country", "op": "IN", "val": ["x"]},
+        ],
+        "extras": {"where": "w = 1", "having": "SUM(h) > 0"},
+        "is_timeseries": True,
+        "row_limit": 10,
+        "apply_fetch_values_predicate": True,
+    }
+
+    table.get_query_str_extended(query_obj)  # type: ignore[arg-type]
+
+    statements = table.get_templatable_statements(query_obj)  # type: ignore[arg-type]
+    assert rendered
+    # Some snippets are validated wrapped in ``SELECT ...`` first, so match by
+    # containment rather than equality. An empty statement is contained in any
+    # string, so it would let every rendered snippet pass.
+    assert all(statements)
+    assert [
+        sql for sql in rendered if not any(stmt in sql for stmt in statements)
+    ] == []
+    # Every kind of snippet in the query was rendered and is listed as its own
+    # statement, so the check is not vacuous and no snippet passes only through
+    # another statement that happens to contain it.
+    for snippet in (
+        "SELECT * FROM base",
+        "fv = 1",
+        "ds_expr",
+        "calc_expr",
+        "metric_calc_expr",
+        "filter_calc_expr",
+        "adhoc_col",
+        "SUM(num)",
+        "SUM(am)",
+        "MAX(om)",
+        "MAX(slm)",
+        "w = 1",
+        "SUM(h) > 0",
+        "rls_col = 1",
+    ):
+        assert any(snippet in sql for sql in rendered), snippet
+        assert snippet in statements, snippet

@@ -243,6 +243,91 @@ def test_persist_celery_task_id_is_noop_without_an_id() -> None:
     db.session.commit.assert_not_called()
 
 
+def _run_execute_task(
+    *, claim_succeeds: bool, status_after_claim: str = TaskStatus.IN_PROGRESS.value
+):
+    """Run a ready task and record its claim, job ID, heartbeat, and body calls."""
+    from superset.tasks import scheduler
+
+    native = uuid4()
+    task = MagicMock(uuid=native, status=TaskStatus.IN_PROGRESS.value)
+    # The Celery id write reloads the row by the mapped ``id`` column; a mock's class
+    # has none, so give it a plain one to filter on.
+    type(task).id = 1
+    refreshed = SimpleNamespace(uuid=native, status=status_after_claim)
+    events: list[str] = []
+
+    transition = MagicMock()
+
+    def _claim() -> bool:
+        events.append("claim")
+        return claim_succeeds
+
+    transition.return_value.run.side_effect = _claim
+    task.update_framework_private.side_effect = lambda *_: events.append("celery_id")
+    heartbeat = MagicMock()
+    heartbeat.return_value.__enter__.side_effect = lambda: events.append("heartbeat")
+
+    def run_body(*_args: object, **_kwargs: object) -> dict[str, str]:
+        """Record that task execution reached the body."""
+        events.append("body")
+        return {"status": TaskStatus.SUCCESS.value}
+
+    fake_self = MagicMock()
+    fake_self.request.id = "celery-dup"
+    fake_self.request.retries = 0
+
+    with (
+        patch(
+            "superset.tasks.scheduler.TaskDAO.find_one_or_none",
+            side_effect=[task, refreshed],
+        ),
+        patch("superset.tasks.scheduler.unmet_prerequisite", return_value=None),
+        patch(
+            "superset.commands.tasks.internal_update.InternalStatusTransitionCommand",
+            transition,
+        ),
+        patch("superset.tasks.scheduler.task_heartbeat", heartbeat),
+        patch(
+            "superset.tasks.scheduler._execute_task_body",
+            side_effect=run_body,
+        ),
+        patch("superset.tasks.scheduler.current_app"),
+        patch("superset.tasks.scheduler.db"),
+    ):
+        raw = scheduler.execute_task.run.__func__
+        result = raw(fake_self, str(native), "some.task", (), {})
+    return result, events, transition
+
+
+def test_duplicate_execute_job_leaves_heartbeat_and_celery_id_alone() -> None:
+    result, events, _ = _run_execute_task(claim_succeeds=False)
+
+    # Refreshing a dead owner's heartbeat here would delay orphan reaping.
+    assert events == ["claim"]
+    assert result["status"] == TaskStatus.IN_PROGRESS.value
+
+
+def test_execute_task_claims_with_heartbeat_before_recording_celery_id() -> None:
+    result, events, transition = _run_execute_task(claim_succeeds=True)
+
+    assert events == ["claim", "celery_id", "heartbeat", "body"]
+    assert transition.call_args.kwargs["expected_status"] == TaskStatus.PENDING
+    # The reaper needs a timestamp even if the worker dies before the thread starts.
+    assert transition.call_args.kwargs["set_heartbeat"] is True
+    assert result["status"] == TaskStatus.SUCCESS.value
+
+
+def test_execute_task_skips_body_when_finalized_before_heartbeat_starts() -> None:
+    # A slow Celery ID write leaves time for the reaper to finalize the task.
+    result, events, _ = _run_execute_task(
+        claim_succeeds=True, status_after_claim=TaskStatus.FAILURE.value
+    )
+
+    assert events == ["claim", "celery_id", "heartbeat"]
+    assert result["status"] == TaskStatus.FAILURE.value
+
+
 def test_persist_celery_task_id_does_not_overwrite_a_finished_task(
     session: Session,
 ) -> None:

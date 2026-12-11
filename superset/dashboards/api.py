@@ -258,6 +258,7 @@ from superset.views.custom_tags_api_mixin import CustomTagsOptimizationMixin
 from superset.views.error_handling import (
     command_exception_response,
     handle_api_exception,
+    handle_metadata_db_error,
     json_error_response,
 )
 from superset.views.filters import (
@@ -757,6 +758,7 @@ class DashboardRestApi(
     @remember_view_access
     @with_dashboard
     @event_logger.log_this_with_extra_payload
+    @handle_metadata_db_error
     # pylint: disable=arguments-differ,arguments-renamed
     def get(
         self,
@@ -1019,6 +1021,7 @@ class DashboardRestApi(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.get_charts",
         log_to_statsd=False,
     )
+    @handle_metadata_db_error
     def get_charts(self, id_or_slug: str) -> Response:
         """Get a dashboard's chart definitions.
         ---
@@ -1824,7 +1827,6 @@ class DashboardRestApi(
     @expose("/<pk>/export_as_example/", methods=("GET",))
     @protect()
     @safe
-    @permission_name("export")
     @statsd_metrics
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: (
@@ -1878,7 +1880,8 @@ class DashboardRestApi(
             500:
               $ref: '#/components/responses/500'
         """
-        # Same permission and the same audience as the bundle export.
+        # Gated by its own ``can_export_as_example`` permission. Like the bundle
+        # export, it is refused for sessions with no user id.
         if get_user_id() is None:
             return self.response_403()
 
