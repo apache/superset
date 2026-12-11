@@ -973,7 +973,7 @@ test('warning preparation receives the same URL context as execution', async () 
     const h = setup();
     h.start();
     await h.finish(warning, 0, 'prepared-url');
-    const request = fetchMock.callHistory.calls('warning-check')[0];
+    const [request] = fetchMock.callHistory.calls('warning-check');
     expect(new URL(request.url).searchParams.get('sample')).toBe('kept');
     act(() => h.result.current.continueRun());
     await waitFor(() => expect(h.executions()).toHaveLength(1));

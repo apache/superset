@@ -29,15 +29,17 @@ from sqlalchemy.exc import SQLAlchemyError
 from superset import db
 from superset.commands.base import BaseCommand
 from superset.common.db_query_status import QueryStatus
-from superset.errors import SupersetErrorType
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     SupersetErrorException,
     SupersetErrorsException,
     SupersetGenericErrorException,
+    SupersetParseError,
 )
 from superset.models.core import Database
 from superset.models.sql_lab import Query
 from superset.sql.execution.utils import _extract_errors
+from superset.sql.parse import SQLScript
 from superset.sqllab.command_status import SqlJsonExecutionStatus
 from superset.sqllab.exceptions import (
     QueryIsForbiddenToAccessException,
@@ -270,6 +272,7 @@ class ExecuteSqlCommand(BaseCommand):
         self._execution_context.set_query(query)
         rendered = self._sql_query_render.render(self._execution_context)
         self._validate_rendered_access(query, rendered)
+        self._validate_query_has_statements(rendered)
         self._set_query_limit_if_required(rendered)
         return rendered
 
@@ -431,6 +434,35 @@ class ExecuteSqlCommand(BaseCommand):
                 self._validate_access(query, self._execution_context.template_params)
             finally:
                 query.executed_sql = previous_sql
+
+    def _validate_query_has_statements(self, rendered_query: str) -> None:
+        """
+        Reject a rendered query that contains no executable statements
+        (an empty editor, whitespace only, comments only, or a bare
+        semicolon) with a typed client error, instead of letting it
+        crash deeper in the execution machinery.
+        """
+        db_engine_spec = self._execution_context.database.db_engine_spec  # type: ignore
+        try:
+            statements = SQLScript(
+                rendered_query, engine=db_engine_spec.engine
+            ).statements
+        except SupersetParseError:
+            # Unparseable SQL is left for the execution path, which
+            # reports the parse error as it does today.
+            return
+        if not statements:
+            raise SupersetErrorException(
+                SupersetError(
+                    message=__(
+                        "The query contains no executable statements. "
+                        "Please write a query and try again."
+                    ),
+                    error_type=SupersetErrorType.INVALID_SQL_ERROR,
+                    level=ErrorLevel.ERROR,
+                ),
+                status=400,
+            )
 
     def _set_query_limit_if_required(
         self,

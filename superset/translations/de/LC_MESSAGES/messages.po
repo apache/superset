@@ -18,7 +18,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-05 20:08-0500\n"
+"POT-Creation-Date: 2026-12-11 01:36-0500\n"
 "PO-Revision-Date: 2023-04-07 19:45+0200\n"
 "Last-Translator: Holger Bruch <holger.bruch@wattbewerb.de>\n"
 "Language: de\n"
@@ -378,6 +378,10 @@ msgstr "%(rows)d Zeilen zurückgegeben"
 msgid "%(start)s to %(end)s of %(total)s"
 msgstr ""
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
@@ -385,6 +389,12 @@ msgstr "%(suggestion)s anstelle von \"%(undefinedParameter)s\"?"
 
 #, python-format
 msgid "%(total)s %(children)s"
+msgstr ""
+
+#, python-format
+msgid ""
+"%(username)s is named in %(setting)s; change that setting before deleting"
+" the account."
 msgstr ""
 
 #, python-format
@@ -526,6 +536,12 @@ msgstr[0] "%s Diagramm"
 msgstr[1] "%s Diagramme"
 
 #, python-format
+msgid "%s chart has a cache timeout of 0, so its cached data never expires."
+msgid_plural "%s charts have a cache timeout of 0, so their cached data never expires."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
 msgid "%s chart updated"
 msgid_plural "%s charts updated"
 msgstr[0] "%s Diagramm aktualisiert"
@@ -641,6 +657,18 @@ msgid "%s key"
 msgid_plural "%s keys"
 msgstr[0] "%s Schlüssel"
 msgstr[1] "%s Schlüssel"
+
+#, python-format
+msgid "%s loaded chart freshly queried"
+msgid_plural "%s loaded charts freshly queried"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%s loaded chart served from cache"
+msgid_plural "%s loaded charts served from cache"
+msgstr[0] ""
+msgstr[1] ""
 
 #, python-format
 msgid "%s metric"
@@ -1881,6 +1909,9 @@ msgstr ""
 "Filterwerten trennen Kommas die Werte in mehrere Einträge. Um ein Komma "
 "in einem Wert zu verwenden, setzen Sie ihn in doppelte Anführungszeichen:"
 " \"San Francisco, CA\""
+
+msgid "Add condition"
+msgstr ""
 
 msgid "Add cross-filter"
 msgstr "Kreuzfilter hinzufügen"
@@ -3919,6 +3950,18 @@ msgstr "Zwischengespeichert"
 msgid "Cached %s"
 msgstr "%s zwischengespeichert"
 
+#, python-format
+msgid "Cached %s, expires %s"
+msgstr ""
+
+#, python-format
+msgid "Cached %s, no expiry set"
+msgstr ""
+
+#, python-format
+msgid "Cached data: up to %s old"
+msgstr ""
+
 msgid "Calculate contribution per series or row"
 msgstr "Beitrag pro Serie oder Zeile berechnen"
 
@@ -4086,6 +4129,9 @@ msgstr "Kartodiagramm"
 
 msgid "Catalog"
 msgstr "Katalog"
+
+msgid "Catalog name"
+msgstr ""
 
 msgid "Categorical"
 msgstr "Kategorisch"
@@ -6023,6 +6069,9 @@ msgstr ""
 msgid "Custom time filter plugin"
 msgstr "Benutzerdefiniertes Zeitfilter-Plugin"
 
+msgid "Custom time presets"
+msgstr ""
+
 msgid "Custom width of the screenshot in pixels"
 msgstr "Benutzerdefinierte Breite des Bildschirmfotos in Pixeln"
 
@@ -6154,6 +6203,11 @@ msgstr "Dunkeltürkis"
 
 msgid "Dark mode"
 msgstr "Dunkelmodus"
+
+msgid ""
+"Dark mode is turned off by the THEME_DARK configuration setting, so a "
+"system dark theme would have no effect"
+msgstr ""
 
 msgid "Dashboard"
 msgstr "Dashboard"
@@ -7717,14 +7771,18 @@ msgstr ""
 "wird, wenn kein Wert definiert wurde."
 
 msgid ""
-"Duration (in seconds) of the caching timeout for this chart. Set to -1 to"
-" bypass the cache. Note this defaults to the dataset's timeout if "
-"undefined."
+"Duration (in seconds) of the caching timeout for charts of this dataset. "
+"A timeout of 0 indicates that the cache never expires, and -1 bypasses "
+"the cache. Note this defaults to the database's timeout, then the global "
+"timeout if undefined."
 msgstr ""
-"Dauer (in Sekunden) des Caching-Timeouts für dieses Diagramm. Setzen Sie "
-"diesen auf -1 um das Coaching zu umgehen. Beachten Sie, dass "
-"standardmäßig das Timeout des Datensatzes verwendet wird, wenn kein Wert "
-"definiert wurde."
+
+msgid ""
+"Duration (in seconds) of the caching timeout for this chart. A timeout of"
+" 0 indicates that the cache never expires, and -1 bypasses the cache. "
+"Note this defaults to the dataset's timeout, then the database's timeout,"
+" then the global timeout if undefined."
+msgstr ""
 
 msgid ""
 "Duration (in seconds) of the metadata caching timeout for schemas of this"
@@ -8250,6 +8308,12 @@ msgstr "Name des Alarms eingeben"
 msgid ""
 "Enter an amount that equals positive whole bytes, no greater than "
 "9,007,199,254,740,991."
+msgstr ""
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
 msgstr ""
 
 msgid "Enter duration in seconds"
@@ -9904,6 +9968,9 @@ msgstr "HTTP-Pfad"
 msgid "HTTPS will be used to connect to the Druid SQL endpoint."
 msgstr ""
 
+msgid "HTTPS will be used to connect to the Trino coordinator."
+msgstr ""
+
 #. do-not-translate
 msgid "Handlebars"
 msgstr "Handlebars"
@@ -10184,6 +10251,9 @@ msgstr "Angesetzte (Null) Örtlichkeiten ignorieren"
 msgid "Ignore time"
 msgstr "Zeit ignorieren"
 
+msgid "Ignore unrecognized fields and import the rest"
+msgstr ""
+
 msgid "Image (PNG) embedded in email"
 msgstr "Bild (PNG) in E-Mail eingebettet"
 
@@ -10253,6 +10323,12 @@ msgid "Imported %(num)d CSS template"
 msgid_plural "Imported %(num)d CSS templates"
 msgstr[0] ""
 msgstr[1] ""
+
+#, python-format
+msgid ""
+"Imported, but skipped fields not recognized by this version of Superset: "
+"%s"
+msgstr ""
 
 msgid "In"
 msgstr "In"
@@ -10527,6 +10603,9 @@ msgstr "Ungültiger kumulativer Operator: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "Ungültiger Währungscode in gespeicherten Metriken"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -10630,6 +10709,12 @@ msgstr "Ungültige Tab-IDs: %(tab_ids)s"
 #, fuzzy, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "Ungültiger zeitlicher Filterwert für die Spalte %(column)s"
+
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
 
 #, python-format
 msgid "Invalid time range boundary for resample: %(value)s"
@@ -10778,6 +10863,9 @@ msgstr ""
 "unterstützt. Die Transformation wird in einem anderen Kontext und zu "
 "einem anderen Zeitpunkt als die Diagrammabfrage ausgewertet, daher würde "
 "eine Vorlage nicht auf dieselbe Weise gerendert."
+
+msgid "Join"
+msgstr ""
 
 msgid "July"
 msgstr "Juli"
@@ -12294,6 +12382,9 @@ msgstr "Name"
 msgid "Name a group of items at this level."
 msgstr ""
 
+msgid "Name cannot consist of whitespace only."
+msgstr ""
+
 msgid "Name is required"
 msgstr "Name ist erforderlich"
 
@@ -12780,6 +12871,12 @@ msgstr "Keine -> Pfeil"
 msgid "None -> None"
 msgstr "Keine -> Keine"
 
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
+
 msgid ""
 "None of this dashboard's charts can be downloaded directly. Ask an "
 "administrator to enable background exports."
@@ -13167,6 +13264,11 @@ msgstr ""
 "Für Spalten, die keine Zeichenfolgen enthalten, ist nur die exakte "
 "Übereinstimmung verfügbar."
 
+msgid ""
+"Only needed when the server uses a private CA or a self-signed "
+"certificate. Paste the CA_BUNDLE contents."
+msgstr ""
+
 msgid "Only proceed if you trust the destination or its source."
 msgstr "Fahren Sie nur fort, wenn Sie dem Ziel oder dessen Quelle vertrauen."
 
@@ -13375,6 +13477,9 @@ msgstr ""
 "eine einzelne Farbe ein- und ausgeblendet wird. Bei „% der Spalte“ mit "
 "„Spaltensumme“ muss der ermittelte Mittelpunkt weiterhin innerhalb des "
 "Farbbereichs liegen; andernfalls verwendet die Regel ihre einzelne Farbe."
+
+msgid "Optional: CA certificate (PEM)"
+msgstr ""
 
 msgid "Options"
 msgstr "Optionen"
@@ -13652,6 +13757,11 @@ msgid ""
 msgstr ""
 "Das Partition-Pruning auf %(mapped)s wurde nicht bestätigt. Sehen Sie "
 "sich die Vorschau der Wertetransformation an, um es zu prüfen."
+
+msgid ""
+"Partition time-series options are not yet supported on semantic views. "
+"Choose \"Not Time Series\" or use a Line or Bar chart."
+msgstr ""
 
 msgid ""
 "Partitions whose height to parent height proportions are below this value"
@@ -14706,6 +14816,9 @@ msgstr "Standard Systemdesign entfernen"
 msgid "Remove color mapping"
 msgstr "Farbzuordnung entfernen"
 
+msgid "Remove condition"
+msgstr ""
+
 msgid "Remove cross-filter"
 msgstr "Kreuzfilter entfernen"
 
@@ -15117,6 +15230,9 @@ msgstr "%(app_name)s-Passwort zurücksetzen"
 
 msgid "Resize"
 msgstr "Größe ändern"
+
+msgid "Resize column"
+msgstr ""
 
 #, python-format
 msgid "Resize widget from the %s corner"
@@ -16018,6 +16134,12 @@ msgstr ""
 
 msgid "Second"
 msgstr "Sekunde"
+
+msgid "Second column"
+msgstr ""
+
+msgid "Second operator"
+msgstr ""
 
 msgid "Secondary"
 msgstr "Sekundär"
@@ -17947,6 +18069,11 @@ msgstr "Superset hat beim Ausführen eines Befehls einen Fehler festgestellt."
 msgid "Superset encountered an unexpected error."
 msgstr "Superset hat einen unerwarteten Fehler festgestellt."
 
+msgid ""
+"Superset needs at least one active administrator, and this is the last "
+"one."
+msgstr ""
+
 msgid "Supported databases"
 msgstr "Unterstützte Datenbanken"
 
@@ -18465,6 +18592,17 @@ msgid ""
 "settings, then retry the import."
 msgstr ""
 
+msgid ""
+"The Trino catalog to connect to (e.g. hive, iceberg). To also set a "
+"default schema, enter it as catalog/schema (e.g. hive/sales)."
+msgstr ""
+
+msgid ""
+"The Trino server's SSL certificate could not be verified. If it was "
+"issued by a private CA or is self-signed, add the CA certificate under "
+"Root certificate."
+msgstr ""
+
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "In der URL fehlen die Parameter dataset_id oder slice_id."
 
@@ -18542,6 +18680,15 @@ msgstr ""
 
 #, python-format
 msgid "The canvas will be restored to %s."
+msgstr ""
+
+#, python-format
+msgid ""
+"The catalog '%(catalog)s' does not exist on this Trino server. Check the "
+"Catalog name."
+msgstr ""
+
+msgid "The catalog does not exist on this Trino server. Check the Catalog name."
 msgstr ""
 
 msgid ""
@@ -18889,13 +19036,6 @@ msgstr "Der Abstand zwischen Zellen in Pixel"
 
 msgid "The draft changed since your revision; reload it."
 msgstr ""
-
-msgid ""
-"The duration of time in seconds before the cache is invalidated. Set to "
-"-1 to bypass the cache."
-msgstr ""
-"Die Zeitdauer in Sekunden, bevor der Cache ungültig wird. Setzen Sie "
-"diese auf -1 um den Cache zu umgehen."
 
 msgid ""
 "The embedded guest private key could not be read. Provide a PEM private "
@@ -19437,6 +19577,14 @@ msgstr ""
 "Die mit diesen Ergebnissen verknüpfte Abfrage konnte nicht gefunden "
 "werden. Sie müssen die ursprüngliche Abfrage erneut ausführen."
 
+msgid "The query contains no executable statements."
+msgstr ""
+
+msgid ""
+"The query contains no executable statements. Please write a query and try"
+" again."
+msgstr ""
+
 msgid "The query contains one or more malformed template parameters."
 msgstr "Die Abfrage enthält einen oder mehrere fehlerhafte Vorlagenparameter."
 
@@ -19494,6 +19642,11 @@ msgstr "Die Abfrage weist einen Syntaxfehler auf."
 
 msgid "The query returned no data"
 msgstr "Die Abfrage hat keine Daten zurückgegeben"
+
+msgid ""
+"The query used a function (e.g. sequence()) that generated more entries "
+"than the engine allows. Reduce the range or step size."
+msgstr ""
 
 msgid "The query warning response was invalid."
 msgstr ""
@@ -19582,6 +19735,12 @@ msgstr "Die Rolle wurde erfolgreich dupliziert."
 
 msgid "The role has been updated successfully."
 msgstr "Die Rolle wurde erfolgreich aktualisiert."
+
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
 
 msgid ""
 "The row limit selected for this pane was reached. There may be more "
@@ -20197,6 +20356,9 @@ msgid ""
 msgstr ""
 "Beim Aktualisieren Ihres Dashboards ist ein Problem aufgetreten. Wir "
 "versuchen es wie geplant in %s erneut."
+
+msgid "There was an error connecting to the database"
+msgstr ""
 
 msgid "There was an error creating the group. Please, try again."
 msgstr ""
@@ -21029,6 +21191,9 @@ msgstr ""
 "Diagrammen zu verbinden. Es wird auch als Alias in der SQL-Abfrage "
 "verwendet."
 
+msgid "This file contains fields this version of Superset does not recognize"
+msgstr ""
+
 msgid ""
 "This file is not a supported dashboard export. Re-export the dashboard "
 "from a compatible Superset version, then retry with the new ZIP file."
@@ -21056,6 +21221,12 @@ msgstr "Dieser Filter wird noch auf keine Diagramme angewendet"
 #, python-format
 msgid "This filter might be incompatible with current %s"
 msgstr "Dieser Filter ist möglicherweise nicht mit dem aktuellen %s kompatibel."
+
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "This folder is currently empty"
 msgstr "Dieser Ordner ist derzeit leer"
@@ -21780,6 +21951,9 @@ msgstr "URI für die Token-Anfrage"
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
 msgstr ""
 "Zu viele Vorschauanfragen für diesen Datensatz. Bitte warten Sie einen "
@@ -21798,6 +21972,10 @@ msgid ""
 msgstr ""
 "Zu viele Sub-Slices angefordert. Die maximal erlaubte Anzahl ist %(max)s,"
 " aber %(count)s wurden angefordert."
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -21943,6 +22121,14 @@ msgstr "Alarm auslösen falls..."
 # pt, pt_BR, sl, zh]
 msgid "Trigger now"
 msgstr "Jetzt auslösen"
+
+msgid "Trino denied access. Check that the username and password are correct."
+msgstr ""
+
+msgid ""
+"Trino requires an encrypted connection when a password is used. Turn on "
+"SSL and check that the port serves HTTPS (usually 443)."
+msgstr ""
 
 msgid "True"
 msgstr "Wahr"
@@ -22609,6 +22795,9 @@ msgstr "Verwendung einer logarithmischen Skala"
 
 msgid "Use a log scale for the Y-axis"
 msgstr "Logarithmische Skala für die y-Achse verwenden"
+
+msgid "Use a logarithmic scale for the Y axis"
+msgstr ""
 
 msgid "Use an encrypted connection to the database"
 msgstr "Verschlüsselten Verbindung zur Datenbank verwenden"
@@ -23432,6 +23621,11 @@ msgstr ""
 "Wenn diese Option aktiviert ist, können Benutzer*innen SQL-Lab-Ergebnisse"
 " in Explore visualisieren."
 
+msgid ""
+"When grouping by a column, sort the rows by the first time series column,"
+" descending (otherwise ascending), when the table first loads."
+msgstr ""
+
 msgid "When only a primary metric is provided, a categorical color scale is used."
 msgstr ""
 "Wenn nur eine primäre Metrik bereitgestellt wird, wird eine kategoriale "
@@ -23867,6 +24061,9 @@ msgstr "y-Achsenformat"
 msgid "Y Axis Label"
 msgstr "Y Achsenbeschriftung"
 
+msgid "Y Axis Log Scale"
+msgstr ""
+
 msgid "Y Axis Minimum Interval"
 msgstr "Minimales Intervall der Y-Achse"
 
@@ -24106,6 +24303,9 @@ msgid ""
 msgstr ""
 "Sie können den letzten Zeitfilter nicht löschen, da er für "
 "Zeitbereichsfilter in Dashboards verwendet wird."
+
+msgid "You cannot delete your own account."
+msgstr ""
 
 #, python-format
 msgid "You do not have access to the data behind this chart (tables: %s)."
@@ -24966,6 +25166,9 @@ msgstr ""
 msgid "e.g. 5432"
 msgstr "z.B. 5432"
 
+msgid "e.g. 8080 (443 for HTTPS)"
+msgstr ""
+
 msgid "e.g. 8082 (8888 for the router)"
 msgstr ""
 
@@ -24985,6 +25188,9 @@ msgid "e.g. default"
 msgstr "z.B. Standard"
 
 msgid "e.g. embedded_viewer"
+msgstr ""
+
+msgid "e.g. hive or hive/sales"
 msgstr ""
 
 msgid "e.g. hive_metastore"
@@ -25016,6 +25222,9 @@ msgstr "z.B. xy12345.us-east-2.aws"
 
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "z.B., CI/CD Pipeline, Analyse-Skript"
+
+msgid "e.g., Last 5 minutes"
+msgstr ""
 
 msgid "edit mode"
 msgstr "Bearbeitungsmodus"
@@ -25258,6 +25467,9 @@ msgstr "Minuten"
 msgid "month"
 msgstr "Monat"
 
+msgid "month to date"
+msgstr ""
+
 #, python-brace-format
 msgid "more than {max} {name}"
 msgstr "mehr als {max} {name}"
@@ -25406,6 +25618,9 @@ msgstr "Autorisierung erteilen"
 
 msgid "quarter"
 msgstr "Quartal"
+
+msgid "quarter to date"
+msgstr ""
 
 # pt, pt_BR, sl, zh]
 msgid "queries"
@@ -25680,6 +25895,9 @@ msgstr "Woche, am Samstag endend"
 msgid "week starting Sunday"
 msgstr "Woche, am Sonntag beginnend"
 
+msgid "week to date"
+msgstr ""
+
 msgid "working timeout"
 msgstr "Zeitüberschreitung"
 
@@ -25697,6 +25915,9 @@ msgstr "y: Werte werden innerhalb jeder Zeile normalisiert"
 
 msgid "year"
 msgstr "Jahr"
+
+msgid "year to date"
+msgstr ""
 
 msgid "you do not have permission to edit this dashboard."
 msgstr ""

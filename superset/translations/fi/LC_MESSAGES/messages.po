@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-05 20:08-0500\n"
+"POT-Creation-Date: 2026-12-11 01:36-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: fi\n"
@@ -477,6 +477,10 @@ msgstr "Palautettu %(rows)d riviä"
 msgid "%(start)s to %(end)s of %(total)s"
 msgstr ""
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, fuzzy, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
@@ -484,6 +488,12 @@ msgstr "%(suggestion)s \"%(undefinedParameter)s\":n sijaan?"
 
 #, python-format
 msgid "%(total)s %(children)s"
+msgstr ""
+
+#, python-format
+msgid ""
+"%(username)s is named in %(setting)s; change that setting before deleting"
+" the account."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
@@ -667,6 +677,12 @@ msgid_plural "%s charts"
 msgstr[0] "%s kaavio"
 msgstr[1] "%s kaaviota"
 
+#, python-format
+msgid "%s chart has a cache timeout of 0, so its cached data never expires."
+msgid_plural "%s charts have a cache timeout of 0, so their cached data never expires."
+msgstr[0] ""
+msgstr[1] ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s chart updated"
@@ -807,6 +823,18 @@ msgid "%s key"
 msgid_plural "%s keys"
 msgstr[0] "%s avain"
 msgstr[1] "%s avainta"
+
+#, python-format
+msgid "%s loaded chart freshly queried"
+msgid_plural "%s loaded charts freshly queried"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%s loaded chart served from cache"
+msgid_plural "%s loaded charts served from cache"
+msgstr[0] ""
+msgstr[1] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh,
@@ -2702,6 +2730,9 @@ msgstr ""
 "Lisää suodatettavat sarakkeet. Kun kirjoitat tai liität suodatinarvoja, "
 "pilkut jakavat arvot useiksi merkinnöiksi. Jos haluat sisällyttää pilkun "
 "arvoon, laita arvo kaksoislainausmerkkeihin: \"San Francisco, CA\""
+
+msgid "Add condition"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk]
@@ -6067,6 +6098,18 @@ msgstr "Välimuistissa"
 msgid "Cached %s"
 msgstr "Välimuistissa %s"
 
+#, python-format
+msgid "Cached %s, expires %s"
+msgstr ""
+
+#, python-format
+msgid "Cached %s, no expiry set"
+msgstr ""
+
+#, python-format
+msgid "Cached data: up to %s old"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 #, fuzzy
@@ -6317,6 +6360,9 @@ msgstr "Kartodiagrammi"
 #, fuzzy
 msgid "Catalog"
 msgstr "Luettelo"
+
+msgid "Catalog name"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -9538,6 +9584,9 @@ msgstr "Mukautetut kentät eivät ole saatavilla aggregoiduissa lämpökartan so
 msgid "Custom time filter plugin"
 msgstr "Mukautettu aikasuodatinlaajennus"
 
+msgid "Custom time presets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk]
 #, fuzzy
@@ -9767,6 +9816,11 @@ msgstr "Tumma syaani"
 #, fuzzy
 msgid "Dark mode"
 msgstr "Tumma tila"
+
+msgid ""
+"Dark mode is turned off by the THEME_DARK configuration setting, so a "
+"system dark theme would have no effect"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk,
@@ -12340,17 +12394,19 @@ msgstr ""
 "välimuistin. Huomaa, että jos arvoa ei ole määritetty, käytetään "
 "oletuksena yleistä aikakatkaisua."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
-#, fuzzy
 msgid ""
-"Duration (in seconds) of the caching timeout for this chart. Set to -1 to"
-" bypass the cache. Note this defaults to the dataset's timeout if "
-"undefined."
+"Duration (in seconds) of the caching timeout for charts of this dataset. "
+"A timeout of 0 indicates that the cache never expires, and -1 bypasses "
+"the cache. Note this defaults to the database's timeout, then the global "
+"timeout if undefined."
 msgstr ""
-"Välimuistin vanhenemisaika (sekunneissa) tälle kaaviolle. Aseta -1 "
-"ohittaaksesi välimuistin. Huomaa, että jos arvoa ei ole määritetty, "
-"käytetään oletuksena tietojoukon aikakatkaisua."
+
+msgid ""
+"Duration (in seconds) of the caching timeout for this chart. A timeout of"
+" 0 indicates that the cache never expires, and -1 bypasses the cache. "
+"Note this defaults to the dataset's timeout, then the database's timeout,"
+" then the global timeout if undefined."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -13258,6 +13314,12 @@ msgstr "Syötä hälytyksen nimi"
 msgid ""
 "Enter an amount that equals positive whole bytes, no greater than "
 "9,007,199,254,740,991."
+msgstr ""
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
@@ -15973,6 +16035,9 @@ msgstr "HTTP-polku"
 msgid "HTTPS will be used to connect to the Druid SQL endpoint."
 msgstr ""
 
+msgid "HTTPS will be used to connect to the Trino coordinator."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #. do-not-translate
@@ -16421,6 +16486,9 @@ msgstr "Ohita tyhjät sijainnit"
 msgid "Ignore time"
 msgstr "Ohita aika"
 
+msgid "Ignore unrecognized fields and import the rest"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -16541,6 +16609,12 @@ msgid "Imported %(num)d CSS template"
 msgid_plural "Imported %(num)d CSS templates"
 msgstr[0] ""
 msgstr[1] ""
+
+#, python-format
+msgid ""
+"Imported, but skipped fields not recognized by this version of Superset: "
+"%s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
@@ -17011,6 +17085,9 @@ msgstr "Virheellinen kumulatiivinen operaattori: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "Virheellinen valuuttakoodi tallennetuissa mittareissa"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -17170,6 +17247,12 @@ msgstr "Virheelliset välilehtitunnukset: %(tab_ids)s"
 #, fuzzy, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "Virheellinen aikasuodattimen arvo sarakkeessa %(column)s"
+
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -17433,6 +17516,9 @@ msgstr ""
 "Jinja-mallinnusta ei tueta osioarvon muunnoksessa. Muunnos arvioidaan eri"
 " kontekstissa ja eri aikaan kuin kaavion kysely, joten malli ei "
 "renderöityisi samalla tavalla."
+
+msgid "Join"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
@@ -20011,6 +20097,9 @@ msgstr "Nimi"
 msgid "Name a group of items at this level."
 msgstr ""
 
+msgid "Name cannot consist of whitespace only."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 #, fuzzy
@@ -20816,6 +20905,12 @@ msgstr "Ei mitään -> Nuoli"
 msgid "None -> None"
 msgstr "Ei mitään -> Ei mitään"
 
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -21464,6 +21559,11 @@ msgstr ""
 "Vain tarkka vastaavuus on käytettävissä muille kuin tekstimuotoisille "
 "sarakkeille."
 
+msgid ""
+"Only needed when the server uses a private CA or a self-signed "
+"certificate. Paste the CA_BUNDLE contents."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -21763,6 +21863,9 @@ msgstr ""
 " vaalenisi ja tummuisi. Kun käytetään asetusta % sarakkeesta ja Sarakkeen"
 " summa, ratkaistun keskikohdan on edelleen oltava värialueen sisällä; "
 "muuten sääntö käyttää yhtä väriään."
+
+msgid "Optional: CA certificate (PEM)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
@@ -22209,6 +22312,11 @@ msgid ""
 msgstr ""
 "Osiointikarsintaa kohteessa %(mapped)s ei ole vahvistettu. Tarkista se "
 "esikatselemalla sen arvomuunnosta."
+
+msgid ""
+"Partition time-series options are not yet supported on semantic views. "
+"Choose \"Not Time Series\" or use a Line or Bar chart."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -23995,6 +24103,9 @@ msgstr "Poista järjestelmän oletusteema"
 msgid "Remove color mapping"
 msgstr "Poista värikartoitus"
 
+msgid "Remove condition"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 #, fuzzy
@@ -24644,6 +24755,9 @@ msgstr "Nollaa %(app_name)s-salasanasi"
 #, fuzzy
 msgid "Resize"
 msgstr "Muuta kokoa"
+
+msgid "Resize column"
+msgstr ""
 
 #, python-format
 msgid "Resize widget from the %s corner"
@@ -26153,6 +26267,12 @@ msgstr ""
 #, fuzzy
 msgid "Second"
 msgstr "Sekunti"
+
+msgid "Second column"
+msgstr ""
+
+msgid "Second operator"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -29442,6 +29562,11 @@ msgstr "Superset kohtasi virheen komennon suorituksen aikana."
 msgid "Superset encountered an unexpected error."
 msgstr "Superset kohtasi odottamattoman virheen."
 
+msgid ""
+"Superset needs at least one active administrator, and this is the last "
+"one."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -30230,6 +30355,17 @@ msgid ""
 "settings, then retry the import."
 msgstr ""
 
+msgid ""
+"The Trino catalog to connect to (e.g. hive, iceberg). To also set a "
+"default schema, enter it as catalog/schema (e.g. hive/sales)."
+msgstr ""
+
+msgid ""
+"The Trino server's SSL certificate could not be verified. If it was "
+"issued by a private CA or is self-signed, add the CA certificate under "
+"Root certificate."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 #, fuzzy
@@ -30328,6 +30464,15 @@ msgstr ""
 
 #, python-format
 msgid "The canvas will be restored to %s."
+msgstr ""
+
+#, python-format
+msgid ""
+"The catalog '%(catalog)s' does not exist on this Trino server. Check the "
+"Catalog name."
+msgstr ""
+
+msgid "The catalog does not exist on this Trino server. Check the Catalog name."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
@@ -30807,16 +30952,6 @@ msgstr "Solujen välinen etäisyys pikseleissä"
 
 msgid "The draft changed since your revision; reload it."
 msgstr ""
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
-#, fuzzy
-msgid ""
-"The duration of time in seconds before the cache is invalidated. Set to "
-"-1 to bypass the cache."
-msgstr ""
-"Aika sekunteina ennen välimuistin vanhentumista. Aseta -1 ohittaaksesi "
-"välimuistin."
 
 msgid ""
 "The embedded guest private key could not be read. Provide a PEM private "
@@ -31506,6 +31641,14 @@ msgstr ""
 "Näihin tuloksiin liitettyä kyselyä ei löydy. Sinun täytyy suorittaa "
 "alkuperäinen kysely uudelleen."
 
+msgid "The query contains no executable statements."
+msgstr ""
+
+msgid ""
+"The query contains no executable statements. Please write a query and try"
+" again."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -31578,6 +31721,11 @@ msgstr "Kyselyssä on syntaksivirhe."
 #, fuzzy
 msgid "The query returned no data"
 msgstr "Kysely ei palauttanut tietoja"
+
+msgid ""
+"The query used a function (e.g. sequence()) that generated more entries "
+"than the engine allows. Reduce the range or step size."
+msgstr ""
 
 msgid "The query warning response was invalid."
 msgstr ""
@@ -31703,6 +31851,12 @@ msgstr "Rooli on kopioitu onnistuneesti."
 #, fuzzy
 msgid "The role has been updated successfully."
 msgstr "Rooli on päivitetty onnistuneesti."
+
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -32520,6 +32674,9 @@ msgid ""
 msgstr ""
 "Kojelaudan päivittämisessä ilmeni ongelma. Yritämme uudelleen %s kuluttua"
 " aikataulun mukaisesti."
+
+msgid "There was an error connecting to the database"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, lv, ru,
 # uk]
@@ -33606,6 +33763,9 @@ msgstr ""
 "Tätä kenttää käytetään yksilöllisenä tunnisteena mittarin liittämiseksi "
 "kaavioihin. Sitä käytetään myös aliaksena SQL-kyselyssä."
 
+msgid "This file contains fields this version of Superset does not recognize"
+msgstr ""
+
 msgid ""
 "This file is not a supported dashboard export. Re-export the dashboard "
 "from a compatible Superset version, then retry with the new ZIP file."
@@ -33639,6 +33799,12 @@ msgstr "Tätä suodatinta ei ole vielä otettu käyttöön missään kaaviossa"
 #, fuzzy, python-format
 msgid "This filter might be incompatible with current %s"
 msgstr "Tämä suodatin ei välttämättä ole yhteensopiva nykyisen kohteen %s kanssa"
+
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, ja, lv,
 # ru, sk, uk]
@@ -34708,6 +34874,9 @@ msgstr "Tunnuspyyntö-URI"
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -34731,6 +34900,10 @@ msgid ""
 msgstr ""
 "Liian monta aliviipaletta pyydetty. Suurin sallittu määrä on %(max)s, "
 "mutta pyydettiin %(count)s."
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -34981,6 +35154,14 @@ msgstr "Laukaise hälytys, jos..."
 #, fuzzy
 msgid "Trigger now"
 msgstr "Käynnistä nyt"
+
+msgid "Trino denied access. Check that the username and password are correct."
+msgstr ""
+
+msgid ""
+"Trino requires an encrypted connection when a password is used. Turn on "
+"SSL and check that the port serves HTTPS (usually 443)."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ja, lv,
 # ru, uk]
@@ -36031,6 +36212,9 @@ msgstr "Käytä logaritmista asteikkoa"
 #, fuzzy
 msgid "Use a log scale for the Y-axis"
 msgstr "Käytä logaritmista asteikkoa Y-akselilla"
+
+msgid "Use a logarithmic scale for the Y axis"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -37273,6 +37457,11 @@ msgstr ""
 "Kun käytössä, käyttäjät voivat visualisoida SQL Labin tuloksia Explore-"
 "näkymässä."
 
+msgid ""
+"When grouping by a column, sort the rows by the first time series column,"
+" descending (otherwise ascending), when the table first loads."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -37982,6 +38171,9 @@ msgstr "Y-akselin muoto"
 msgid "Y Axis Label"
 msgstr "Y-akselin nimike"
 
+msgid "Y Axis Log Scale"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -38341,6 +38533,9 @@ msgid ""
 msgstr ""
 "Et voi poistaa viimeistä aikasuodatinta, koska sitä käytetään "
 "koontinäyttöjen aikavälisuodattimissa."
+
+msgid "You cannot delete your own account."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -39743,6 +39938,9 @@ msgstr ""
 msgid "e.g. 5432"
 msgstr "esim. 5432"
 
+msgid "e.g. 8080 (443 for HTTPS)"
+msgstr ""
+
 msgid "e.g. 8082 (8888 for the router)"
 msgstr ""
 
@@ -39774,6 +39972,9 @@ msgid "e.g. default"
 msgstr "esim. default"
 
 msgid "e.g. embedded_viewer"
+msgstr ""
+
+msgid "e.g. hive or hive/sales"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
@@ -39823,6 +40024,9 @@ msgstr "esim. xy12345.us-east-2.aws"
 #, fuzzy
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "esim. CI/CD Pipeline, Analytics-skripti"
+
+msgid "e.g., Last 5 minutes"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk]
@@ -40267,6 +40471,9 @@ msgstr "minuuttia"
 msgid "month"
 msgstr "kuukausi"
 
+msgid "month to date"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 #, fuzzy, python-brace-format
@@ -40519,6 +40726,9 @@ msgstr "Valtuutus vaaditaan"
 #, fuzzy
 msgid "quarter"
 msgstr "vuosineljännes"
+
+msgid "quarter to date"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -40981,6 +41191,9 @@ msgstr "viikko päättyy lauantaina"
 msgid "week starting Sunday"
 msgstr "viikko alkaa sunnuntaina"
 
+msgid "week to date"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, lv, mi, ru, sk, sl, uk]
 #, fuzzy
@@ -41017,6 +41230,9 @@ msgstr "y: arvot normalisoidaan kussakin rivissä"
 #, fuzzy
 msgid "year"
 msgstr "vuosi"
+
+msgid "year to date"
+msgstr ""
 
 msgid "you do not have permission to edit this dashboard."
 msgstr ""

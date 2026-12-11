@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-05 20:08-0500\n"
+"POT-Creation-Date: 2026-12-11 01:36-0500\n"
 "PO-Revision-Date: 2026-06-14 13:20+0200\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: sr\n"
@@ -439,6 +439,10 @@ msgstr "Враћено %(rows)d редова"
 msgid "%(start)s to %(end)s of %(total)s"
 msgstr ""
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
@@ -446,6 +450,12 @@ msgstr "%(suggestion)s уместо „%(undefinedParameter)s“?"
 
 #, python-format
 msgid "%(total)s %(children)s"
+msgstr ""
+
+#, python-format
+msgid ""
+"%(username)s is named in %(setting)s; change that setting before deleting"
+" the account."
 msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -610,6 +620,13 @@ msgstr[0] "%s графикон"
 msgstr[1] "%s графикона"
 msgstr[2] "%s графикона"
 
+#, python-format
+msgid "%s chart has a cache timeout of 0, so its cached data never expires."
+msgid_plural "%s charts have a cache timeout of 0, so their cached data never expires."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s chart updated"
@@ -744,6 +761,20 @@ msgid_plural "%s keys"
 msgstr[0] "%s кључ"
 msgstr[1] "%s кључа"
 msgstr[2] "%s кључева"
+
+#, python-format
+msgid "%s loaded chart freshly queried"
+msgid_plural "%s loaded charts freshly queried"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid "%s loaded chart served from cache"
+msgid_plural "%s loaded charts served from cache"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 #, python-format
 msgid "%s metric"
@@ -2245,6 +2276,9 @@ msgstr ""
 "vrednosti filtera, zarezi razdvajaju vrednosti u više unosa. Da biste "
 "uključili zarez unutar vrednosti, stavite je u dvostruke navodnike: \"San"
 " Francisco, CA\""
+
+msgid "Add condition"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk]
 msgid "Add cross-filter"
@@ -4779,6 +4813,18 @@ msgstr "Кеширано"
 msgid "Cached %s"
 msgstr "Кеширано %s"
 
+#, python-format
+msgid "Cached %s, expires %s"
+msgstr ""
+
+#, python-format
+msgid "Cached %s, no expiry set"
+msgstr ""
+
+#, python-format
+msgid "Cached data: up to %s old"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 msgid "Calculate contribution per series or row"
 msgstr "Израчунај допринос по серији или реду"
@@ -4975,6 +5021,9 @@ msgstr "Картодијаграм"
 # es, fa, fr, ja, lv, mi, pl, ru, sk, sl, uk]
 msgid "Catalog"
 msgstr "Каталог"
+
+msgid "Catalog name"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Categorical"
@@ -7429,6 +7478,9 @@ msgstr "Прилагођена поља нису доступна у агрег�
 msgid "Custom time filter plugin"
 msgstr "Прилагођени додатак за филтер времена"
 
+msgid "Custom time presets"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk]
 msgid "Custom width of the screenshot in pixels"
 msgstr "Прилагођена ширина снимка екрана у пикселима"
@@ -7595,6 +7647,11 @@ msgstr "Тамно цијан"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Dark mode"
 msgstr "Тамни режим"
+
+msgid ""
+"Dark mode is turned off by the THEME_DARK configuration setting, so a "
+"system dark theme would have no effect"
+msgstr ""
 
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk,
 # zh, zh_TW]
@@ -9574,15 +9631,19 @@ msgstr ""
 "кеш. Имајте на уму да се подразумевано користи глобално временско "
 "ограничење ако није дефинисано."
 
-# de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid ""
-"Duration (in seconds) of the caching timeout for this chart. Set to -1 to"
-" bypass the cache. Note this defaults to the dataset's timeout if "
-"undefined."
+"Duration (in seconds) of the caching timeout for charts of this dataset. "
+"A timeout of 0 indicates that the cache never expires, and -1 bypasses "
+"the cache. Note this defaults to the database's timeout, then the global "
+"timeout if undefined."
 msgstr ""
-"Трајање (у секундама) временског ограничења кеширања за овај графикон. "
-"Поставите на -1 да заобиђете кеш. Имајте на уму да се подразумевано "
-"користи временско ограничење скупа података ако није дефинисано."
+
+msgid ""
+"Duration (in seconds) of the caching timeout for this chart. A timeout of"
+" 0 indicates that the cache never expires, and -1 bypasses the cache. "
+"Note this defaults to the dataset's timeout, then the database's timeout,"
+" then the global timeout if undefined."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid ""
@@ -10243,6 +10304,12 @@ msgstr "Унесите назив упозорења"
 msgid ""
 "Enter an amount that equals positive whole bytes, no greater than "
 "9,007,199,254,740,991."
+msgstr ""
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
 msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -12318,6 +12385,9 @@ msgstr "HTTP путања"
 msgid "HTTPS will be used to connect to the Druid SQL endpoint."
 msgstr ""
 
+msgid "HTTPS will be used to connect to the Trino coordinator."
+msgstr ""
+
 #. do-not-translate
 msgid "Handlebars"
 msgstr "Handlebars"
@@ -12664,6 +12734,9 @@ msgstr "Игнориши null локације"
 msgid "Ignore time"
 msgstr "Игнориши време"
 
+msgid "Ignore unrecognized fields and import the rest"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Image (PNG) embedded in email"
 msgstr "Слика (PNG) уграђена у е-пошту"
@@ -12756,6 +12829,12 @@ msgid_plural "Imported %(num)d CSS templates"
 msgstr[0] ""
 msgstr[1] ""
 msgstr[2] ""
+
+#, python-format
+msgid ""
+"Imported, but skipped fields not recognized by this version of Superset: "
+"%s"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "In"
@@ -13105,6 +13184,9 @@ msgstr "Неважећи кумулативни оператор: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "Неважећи код валуте у сачуваним мерама"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -13233,6 +13315,12 @@ msgstr "Неважећи ИД-ови картица: %(tab_ids)s"
 #, fuzzy, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "Неважећа вредност временског филтера за колону %(column)s"
+
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -13428,6 +13516,9 @@ msgstr ""
 "Jinja шаблони нису подржани у трансформацији вредности партиције. "
 "Трансформација се израчунава у другом контексту и у другом тренутку него "
 "упит дијаграма, па се шаблон не би приказао на исти начин."
+
+msgid "Join"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "July"
@@ -15362,6 +15453,9 @@ msgstr "Назив"
 msgid "Name a group of items at this level."
 msgstr ""
 
+msgid "Name cannot consist of whitespace only."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Name is required"
 msgstr "Назив је обавезан"
@@ -15972,6 +16066,12 @@ msgstr "Ништа -> Стрелица"
 msgid "None -> None"
 msgstr "Ништа -> Ништа"
 
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -16459,6 +16559,11 @@ msgstr ""
 msgid "Only exact match is available for non-string columns."
 msgstr "Само потпуно подударање је доступно за колоне које нису текстуалне."
 
+msgid ""
+"Only needed when the server uses a private CA or a self-signed "
+"certificate. Paste the CA_BUNDLE contents."
+msgstr ""
+
 msgid "Only proceed if you trust the destination or its source."
 msgstr "Наставите само ако верујете одредишту или његовом извору."
 
@@ -16709,6 +16814,9 @@ msgstr ""
 "уместо да једна боја бледи и јача. За „% колоне“ са „Збиром колоне“, "
 "одређено средиште и даље мора да буде унутар опсега боја; у супротном "
 "правило користи своју једну боју."
+
+msgid "Optional: CA certificate (PEM)"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 msgid "Options"
@@ -17057,6 +17165,11 @@ msgid ""
 msgstr ""
 "Одсецање партиција на %(mapped)s није потврђено. Прегледајте његову "
 "трансформацију вредности да бисте проверили."
+
+msgid ""
+"Partition time-series options are not yet supported on semantic views. "
+"Choose \"Not Time Series\" or use a Line or Bar chart."
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid ""
@@ -18386,6 +18499,9 @@ msgstr "Уклони системску подразумевану тему"
 msgid "Remove color mapping"
 msgstr "Уклони мапирање боја"
 
+msgid "Remove condition"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 msgid "Remove cross-filter"
 msgstr "Уклони укрсни филтер"
@@ -18924,6 +19040,9 @@ msgstr "Ресетујте лозинку за %(app_name)s"
 # ru, uk]
 msgid "Resize"
 msgstr "Промени величину"
+
+msgid "Resize column"
+msgstr ""
 
 #, python-format
 msgid "Resize widget from the %s corner"
@@ -20081,6 +20200,12 @@ msgstr ""
 # de, es, fa, fr, ja, ko, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Second"
 msgstr "Секунда"
+
+msgid "Second column"
+msgstr ""
+
+msgid "Second operator"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Secondary"
@@ -22498,6 +22623,11 @@ msgstr "Superset је наишао на грешку приликом изврш
 msgid "Superset encountered an unexpected error."
 msgstr "Superset је наишао на неочекивану грешку."
 
+msgid ""
+"Superset needs at least one active administrator, and this is the last "
+"one."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Supported databases"
 msgstr "Подржане базе података"
@@ -23110,6 +23240,17 @@ msgid ""
 "settings, then retry the import."
 msgstr ""
 
+msgid ""
+"The Trino catalog to connect to (e.g. hive, iceberg). To also set a "
+"default schema, enter it as catalog/schema (e.g. hive/sales)."
+msgstr ""
+
+msgid ""
+"The Trino server's SSL certificate could not be verified. If it was "
+"issued by a private CA or is self-signed, add the CA certificate under "
+"Root certificate."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "URL адреси недостају параметри датасет_ид или слице_ид."
@@ -23197,6 +23338,15 @@ msgstr ""
 
 #, python-format
 msgid "The canvas will be restored to %s."
+msgstr ""
+
+#, python-format
+msgid ""
+"The catalog '%(catalog)s' does not exist on this Trino server. Check the "
+"Catalog name."
+msgstr ""
+
+msgid "The catalog does not exist on this Trino server. Check the Catalog name."
 msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -23588,14 +23738,6 @@ msgstr "Размак између ћелија, у пикселима"
 
 msgid "The draft changed since your revision; reload it."
 msgstr ""
-
-# de, es, fa, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
-msgid ""
-"The duration of time in seconds before the cache is invalidated. Set to "
-"-1 to bypass the cache."
-msgstr ""
-"Време у секундама пре него што кеш постане неважећи. Поставите на -1 да "
-"бисте заобишли кеш."
 
 msgid ""
 "The embedded guest private key could not be read. Provide a PEM private "
@@ -24174,6 +24316,14 @@ msgstr ""
 "Упит повезан са овим резултатима није могао бити пронађен. Морате поново "
 "покренути оригинални упит."
 
+msgid "The query contains no executable statements."
+msgstr ""
+
+msgid ""
+"The query contains no executable statements. Please write a query and try"
+" again."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "The query contains one or more malformed template parameters."
 msgstr "Упит садржи један или више неправилно форматираних параметара шаблона."
@@ -24236,6 +24386,11 @@ msgstr "Упит има синтаксну грешку."
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "The query returned no data"
 msgstr "Упит није вратио податке"
+
+msgid ""
+"The query used a function (e.g. sequence()) that generated more entries "
+"than the engine allows. Reduce the range or step size."
+msgstr ""
 
 msgid "The query warning response was invalid."
 msgstr ""
@@ -24336,6 +24491,12 @@ msgstr "Улога је успешно дуплирана."
 # uk]
 msgid "The role has been updated successfully."
 msgstr "Улога је успешно ажурирана."
+
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -25028,6 +25189,9 @@ msgid ""
 msgstr ""
 "Дошло је до проблема приликом освежавања ваше контролне табле. Покушаћемо"
 " поново за %s, према распореду."
+
+msgid "There was an error connecting to the database"
+msgstr ""
 
 # uk]
 msgid "There was an error creating the group. Please, try again."
@@ -25951,6 +26115,9 @@ msgstr ""
 "Ово поље се користи као јединствени идентификатор за повезивање метрике "
 "са графиконима. Такође се користи као алијас у SQL упиту."
 
+msgid "This file contains fields this version of Superset does not recognize"
+msgstr ""
+
 msgid ""
 "This file is not a supported dashboard export. Re-export the dashboard "
 "from a compatible Superset version, then retry with the new ZIP file."
@@ -25980,6 +26147,13 @@ msgstr "Овај филтер још није примењен ни на јед�
 #, python-format
 msgid "This filter might be incompatible with current %s"
 msgstr "Овај филтер можда није компатибилан са тренутним %s"
+
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 # ru, sk, uk]
 msgid "This folder is currently empty"
@@ -26845,6 +27019,9 @@ msgstr "URI захтева за токен"
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -26868,6 +27045,10 @@ msgid ""
 msgstr ""
 "Затражено је превише подисечака. Максималан дозвољени број је %(max)s, "
 "али је затражено %(count)s."
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -27058,6 +27239,14 @@ msgstr "Покрени упозорење ако..."
 #, fuzzy
 msgid "Trigger now"
 msgstr "Pokreni sada"
+
+msgid "Trino denied access. Check that the username and password are correct."
+msgstr ""
+
+msgid ""
+"Trino requires an encrypted connection when a password is used. Turn on "
+"SSL and check that the port serves HTTPS (usually 443)."
+msgstr ""
 
 # ru, uk]
 msgid "True"
@@ -27868,6 +28057,9 @@ msgstr "Користи логаритамску скалу"
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Use a log scale for the Y-axis"
 msgstr "Користи логаритамску скалу за Y-осу"
+
+msgid "Use a logarithmic scale for the Y axis"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "Use an encrypted connection to the database"
@@ -28850,6 +29042,11 @@ msgstr ""
 "Када је омогућено, корисници могу да визуализују резултате SQL "
 "лабораторије у Истраживању."
 
+msgid ""
+"When grouping by a column, sort the rows by the first time series column,"
+" descending (otherwise ascending), when the table first loads."
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 msgid "When only a primary metric is provided, a categorical color scale is used."
 msgstr "Када је наведена само примарна мера, користи се категоричка скала боја."
@@ -29375,6 +29572,9 @@ msgstr "Формат Y осе"
 msgid "Y Axis Label"
 msgstr "Ознака Y осе"
 
+msgid "Y Axis Log Scale"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -29661,6 +29861,9 @@ msgid ""
 msgstr ""
 "Не можете обрисати последњи временски филтер јер се користи за филтере "
 "временског опсега у контролним таблама."
+
+msgid "You cannot delete your own account."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -30734,6 +30937,9 @@ msgstr ""
 msgid "e.g. 5432"
 msgstr "нпр. 5432"
 
+msgid "e.g. 8080 (443 for HTTPS)"
+msgstr ""
+
 msgid "e.g. 8082 (8888 for the router)"
 msgstr ""
 
@@ -30757,6 +30963,9 @@ msgid "e.g. default"
 msgstr "нпр. подразумевано"
 
 msgid "e.g. embedded_viewer"
+msgstr ""
+
+msgid "e.g. hive or hive/sales"
 msgstr ""
 
 # es, fa, fr, ja, lv, mi, pl, pt_BR, ru, sk, sl, uk]
@@ -30793,6 +31002,9 @@ msgstr "нпр. xy12345.us-east-2.aws"
 
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "нпр. CI/CD Pipeline, Analytics Script"
+
+msgid "e.g., Last 5 minutes"
+msgstr ""
 
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk]
 msgid "edit mode"
@@ -31107,6 +31319,9 @@ msgstr "минута"
 msgid "month"
 msgstr "месец"
 
+msgid "month to date"
+msgstr ""
+
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
 #, python-brace-format
 msgid "more than {max} {name}"
@@ -31284,6 +31499,9 @@ msgstr "обезбедите овлашћење"
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
 msgid "quarter"
 msgstr "квартал"
+
+msgid "quarter to date"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -31635,6 +31853,9 @@ msgstr "недеља која се завршава суботом"
 msgid "week starting Sunday"
 msgstr "недеља која почиње недељом"
 
+msgid "week to date"
+msgstr ""
+
 # es, fa, fr, lv, mi, ru, sk, sl, uk]
 msgid "working timeout"
 msgstr "временско ограничење рада"
@@ -31657,6 +31878,9 @@ msgstr "y: вредности су нормализоване у оквиру с
 # zh, zh_TW]
 msgid "year"
 msgstr "година"
+
+msgid "year to date"
+msgstr ""
 
 msgid "you do not have permission to edit this dashboard."
 msgstr ""

@@ -529,6 +529,125 @@ def test_get_timestamp_expr_string_column_casts_every_grain_reference() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "pdf,mask",
+    [
+        ("%d/%m/%Y", "DD/MM/YYYY"),
+        ("%m/%d/%Y %H:%M", "MM/DD/YYYY HH24:MI"),
+        ("%d.%m.%y %I:%M:%S %p", "DD.MM.YY HH12:MI:SS AM"),
+        ("%d %b %Y", "DD Mon YYYY"),
+        ("%Y", "YYYY"),
+        ("%d-%m-%YT%H:%M:%S.%f", 'DD-MM-YYYY"T"HH24:MI:SS.US'),
+    ],
+)
+def test_get_timestamp_expr_string_column_parses_python_date_format(
+    pdf: str, mask: str
+) -> None:
+    """
+    DB Eng Specs (postgres): a string column with a ``python_date_format`` that
+    ``CAST`` cannot read is parsed with ``TO_TIMESTAMP`` and the matching mask.
+
+    ``CAST('25/12/2024' AS TIMESTAMP)`` fails under the default ``DateStyle``
+    and ``CAST('05/12/2024' AS TIMESTAMP)`` reads it as May 12th. The text is
+    parsed as UTC, so a time inside a DST gap of the session time zone (02:30 on
+    a spring-forward night in Europe/Paris) keeps its value instead of moving to
+    03:30.
+    """
+    col = column("event_timestamp", type_=types.String())
+    expr = spec.get_timestamp_expr(col, pdf, "P1D")
+    assert _compile(expr) == (
+        "DATE_TRUNC('day', (TO_TIMESTAMP('+00 ' || (event_timestamp),"
+        f" 'TZH {mask}') AT TIME ZONE 'UTC'))"
+    )
+
+
+def test_get_timestamp_expr_string_column_ignores_text_past_the_format() -> None:
+    """
+    DB Eng Specs (postgres): a value with more text than its ``python_date_format``
+    describes still parses at the described precision.
+
+    ``TO_TIMESTAMP`` ignores input past the end of its template, so the ``+00``
+    offset goes before the value. With the offset after it, ``TZH`` would read the
+    leftover text instead: ``2024-03-09 07:05:04`` under ``%Y-%m-%d %H:%M`` would
+    take ``:04`` as a UTC offset and bucket at 03:00 instead of 07:00, and a
+    seconds value past ``:15`` would fail the query.
+    """
+    col = column("event_timestamp", type_=types.String())
+    expr = spec.get_timestamp_expr(col, "%Y-%m-%d %H:%M", "PT1H")
+    compiled = _compile(expr)
+    assert compiled == (
+        "DATE_TRUNC('hour', (TO_TIMESTAMP('+00 ' || (event_timestamp),"
+        " 'TZH YYYY-MM-DD HH24:MI') AT TIME ZONE 'UTC'))"
+    )
+    assert compiled.index("'+00 '") < compiled.index("event_timestamp")
+
+
+def test_get_timestamp_expr_string_column_parenthesized_for_addon_grains(
+    mocker: MockerFixture,
+) -> None:
+    """
+    DB Eng Specs (postgres): the parsed value is parenthesized, so an add-on grain
+    such as ``{col}::date`` casts the whole timestamp, not the ``'UTC'`` literal
+    that ``AT TIME ZONE`` binds to.
+    """
+    col = column("event_timestamp", type_=types.String())
+    mocker.patch.object(
+        spec, "get_time_grain_expressions", return_value={"P1D": "{col}::date"}
+    )
+    expr = spec.get_timestamp_expr(col, "%d/%m/%Y", "P1D")
+    assert _compile(expr) == (
+        "(TO_TIMESTAMP('+00 ' || (event_timestamp), 'TZH DD/MM/YYYY')"
+        " AT TIME ZONE 'UTC')::date"
+    )
+
+
+@pytest.mark.parametrize(
+    "pdf",
+    [
+        # read natively by ``CAST``
+        "%Y-%m-%d",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y%m%d",
+        # no ``TO_TIMESTAMP`` equivalent, or unsafe to embed in a SQL literal
+        "%Y-%m-%d %H:%M:%S%z",
+        "%d/%m/%Y 'x'",
+        "%d/%m/%Y%%",
+    ],
+)
+def test_get_timestamp_expr_string_column_python_date_format_falls_back_to_cast(
+    pdf: str,
+) -> None:
+    """
+    DB Eng Specs (postgres): formats ``CAST`` already reads, and formats with no
+    safe ``TO_TIMESTAMP`` mask, keep the plain ``CAST``.
+    """
+    col = column("event_timestamp", type_=types.String())
+    expr = spec.get_timestamp_expr(col, pdf, "P1D")
+    assert _compile(expr) == "DATE_TRUNC('day', CAST(event_timestamp AS TIMESTAMP))"
+
+
+def test_get_timestamp_expr_string_column_python_date_format_unsupported_engine() -> (
+    None
+):
+    """
+    DB Eng Specs (postgres): engines that inherit from the Postgres spec without
+    PostgreSQL's ``TO_TIMESTAMP(text, text)`` (or, like Greenplum 6, without its
+    ``TZH`` pattern) keep the plain ``CAST``.
+    """
+    from superset.db_engine_specs.cockroachdb import CockroachDbEngineSpec
+    from superset.db_engine_specs.greenplum import GreenplumEngineSpec
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    col = column("event_timestamp", type_=types.String())
+    for engine_spec in (
+        CockroachDbEngineSpec,
+        GreenplumEngineSpec,
+        SnowflakeEngineSpec,
+    ):
+        expr = engine_spec.get_timestamp_expr(col, "%d/%m/%Y", "P1D")
+        assert "TO_TIMESTAMP" not in _compile(expr)
+
+
 def test_get_timestamp_expr_date_column_without_grain_not_cast() -> None:
     """
     DB Eng Specs (postgres): without a time grain there is no DATE_TRUNC, so the

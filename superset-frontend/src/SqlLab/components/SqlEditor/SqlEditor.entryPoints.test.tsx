@@ -26,6 +26,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from 'spec/helpers/testing-library';
 import reducers from 'spec/helpers/reducerIndex';
 import { setupStore, type AppDispatch } from 'src/views/store';
@@ -435,7 +436,11 @@ test('current-statement Run still executes directly when warnings are off withou
 async function rerunFromHistory() {
   const store = setup('SELECT 1', 'history');
   fireEvent.click(await screen.findByRole('tab', { name: 'Query history' }));
-  fireEvent.click(await screen.findByTestId('plus-circle'));
+  fireEvent.click(
+    await within(
+      await screen.findByRole('tabpanel', { name: 'Query history' }),
+    ).findByTestId('plus-circle'),
+  );
   await screen.findByRole('tab', {
     name: /Copy of Untitled Query 1/,
     selected: true,
@@ -630,7 +635,11 @@ test.each(['disabled', 'proceed', 'confirm', 'close'])(
       });
     }
     fireEvent.click(await screen.findByRole('tab', { name: 'Query history' }));
-    fireEvent.click(await screen.findByTestId('plus-circle'));
+    fireEvent.click(
+      await within(
+        await screen.findByRole('tabpanel', { name: 'Query history' }),
+      ).findByTestId('plus-circle'),
+    );
     await screen.findByRole('tab', {
       name: /Copy of Untitled Query 1/,
       selected: true,

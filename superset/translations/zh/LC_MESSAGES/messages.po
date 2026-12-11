@@ -18,7 +18,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Apache Superset 0.22.1\n"
 "Report-Msgid-Bugs-To: zhouyao94@qq.com\n"
-"POT-Creation-Date: 2026-12-05 20:08-0500\n"
+"POT-Creation-Date: 2026-12-11 01:36-0500\n"
 "PO-Revision-Date: 2019-01-04 22:19+0800\n"
 "Last-Translator: cdmikechen\n"
 "Language: zh\n"
@@ -369,6 +369,10 @@ msgstr "返回了 %(rows)d 行"
 msgid "%(start)s to %(end)s of %(total)s"
 msgstr ""
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, fuzzy, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
@@ -376,6 +380,12 @@ msgstr "用 %(suggestion)s 替换 \"%(undefinedParameter)s\" 吗？"
 
 #, python-format
 msgid "%(total)s %(children)s"
+msgstr ""
+
+#, python-format
+msgid ""
+"%(username)s is named in %(setting)s; change that setting before deleting"
+" the account."
 msgstr ""
 
 #, python-format
@@ -515,6 +525,11 @@ msgid_plural "%s charts"
 msgstr[0] "%s 张图表"
 
 #, python-format
+msgid "%s chart has a cache timeout of 0, so its cached data never expires."
+msgid_plural "%s charts have a cache timeout of 0, so their cached data never expires."
+msgstr[0] ""
+
+#, python-format
 msgid "%s chart updated"
 msgid_plural "%s charts updated"
 msgstr[0] "已更新 %s 张图表"
@@ -613,6 +628,16 @@ msgstr "%s 个项目无法添加标签，因为您没有对所有选定对象的
 msgid "%s key"
 msgid_plural "%s keys"
 msgstr[0] "%s 个密钥"
+
+#, python-format
+msgid "%s loaded chart freshly queried"
+msgid_plural "%s loaded charts freshly queried"
+msgstr[0] ""
+
+#, python-format
+msgid "%s loaded chart served from cache"
+msgid_plural "%s loaded charts served from cache"
+msgstr[0] ""
 
 #, fuzzy, python-format
 msgid "%s metric"
@@ -1830,6 +1855,9 @@ msgid ""
 "will separate values into multiple entries. To include a comma within a "
 "value, wrap it in double quotes: \"San Francisco, CA\""
 msgstr "添加用于筛选的列。在输入或粘贴筛选值时，逗号会将值分隔为多个条目。要在值中包含逗号，请用双引号将其括起来：\"San Francisco, CA\""
+
+msgid "Add condition"
+msgstr ""
 
 msgid "Add cross-filter"
 msgstr "添加交叉筛选"
@@ -3812,6 +3840,18 @@ msgstr "已缓存"
 msgid "Cached %s"
 msgstr "缓存于%s"
 
+#, python-format
+msgid "Cached %s, expires %s"
+msgstr ""
+
+#, python-format
+msgid "Cached %s, no expiry set"
+msgstr ""
+
+#, python-format
+msgid "Cached data: up to %s old"
+msgstr ""
+
 msgid "Calculate contribution per series or row"
 msgstr "计算每个系列或行的贡献"
 
@@ -3992,6 +4032,9 @@ msgstr "Cartodiagram"
 
 msgid "Catalog"
 msgstr "目录"
+
+msgid "Catalog name"
+msgstr ""
 
 msgid "Categorical"
 msgstr "分类"
@@ -5921,6 +5964,9 @@ msgstr "聚合热力图单元格中不可用自定义字段"
 msgid "Custom time filter plugin"
 msgstr "自定义时间筛选器插件"
 
+msgid "Custom time presets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
 msgid "Custom width of the screenshot in pixels"
@@ -6069,6 +6115,11 @@ msgstr "深青色"
 
 msgid "Dark mode"
 msgstr "黑暗模式"
+
+msgid ""
+"Dark mode is turned off by the THEME_DARK configuration setting, so a "
+"system dark theme would have no effect"
+msgstr ""
 
 msgid "Dashboard"
 msgstr "看板"
@@ -7558,12 +7609,19 @@ msgid ""
 "the cache. Note this defaults to the global timeout if undefined."
 msgstr "该数据库图表缓存超时的持续时间（单位为秒）。超时时间设置为0表示缓存永不过期，设置为-1则表示绕过缓存。如果未定义，此项默认采用全局超时设置。"
 
-#, fuzzy
 msgid ""
-"Duration (in seconds) of the caching timeout for this chart. Set to -1 to"
-" bypass the cache. Note this defaults to the dataset's timeout if "
-"undefined."
-msgstr "此图表缓存过期时间的时长（单位为秒）。设置为 -1 可以绕过缓存。如果未定义，将默认使用数据集的超时设置。"
+"Duration (in seconds) of the caching timeout for charts of this dataset. "
+"A timeout of 0 indicates that the cache never expires, and -1 bypasses "
+"the cache. Note this defaults to the database's timeout, then the global "
+"timeout if undefined."
+msgstr ""
+
+msgid ""
+"Duration (in seconds) of the caching timeout for this chart. A timeout of"
+" 0 indicates that the cache never expires, and -1 bypasses the cache. "
+"Note this defaults to the dataset's timeout, then the database's timeout,"
+" then the global timeout if undefined."
+msgstr ""
 
 msgid ""
 "Duration (in seconds) of the metadata caching timeout for schemas of this"
@@ -8109,6 +8167,12 @@ msgstr "输入告警名称"
 msgid ""
 "Enter an amount that equals positive whole bytes, no greater than "
 "9,007,199,254,740,991."
+msgstr ""
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
 msgstr ""
 
 msgid "Enter duration in seconds"
@@ -9785,6 +9849,9 @@ msgstr "HTTP 路径"
 msgid "HTTPS will be used to connect to the Druid SQL endpoint."
 msgstr ""
 
+msgid "HTTPS will be used to connect to the Trino coordinator."
+msgstr ""
+
 #. do-not-translate
 msgid "Handlebars"
 msgstr "Handlebars"
@@ -10065,6 +10132,9 @@ msgstr "忽略空位置"
 msgid "Ignore time"
 msgstr "忽略时间"
 
+msgid "Ignore unrecognized fields and import the rest"
+msgstr ""
+
 msgid "Image (PNG) embedded in email"
 msgstr "嵌入邮件中的图片(PNG)"
 
@@ -10129,6 +10199,12 @@ msgstr "已导入"
 msgid "Imported %(num)d CSS template"
 msgid_plural "Imported %(num)d CSS templates"
 msgstr[0] ""
+
+#, python-format
+msgid ""
+"Imported, but skipped fields not recognized by this version of Superset: "
+"%s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
@@ -10420,6 +10496,9 @@ msgstr "累积运算符无效：%(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "保存的指标中存在无效的货币代码"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -10534,6 +10613,12 @@ msgstr "无效的标签页ID：%(tab_ids)s"
 #, fuzzy, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "列 %(column)s 的时间过滤值无效"
+
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
 
 #, python-format
 msgid "Invalid time range boundary for resample: %(value)s"
@@ -10686,6 +10771,9 @@ msgid ""
 "transform is evaluated in a different context and at a different time "
 "from the chart query, so a template would not render the same way."
 msgstr "分区值转换不支持 Jinja 模板。转换的求值上下文和时间与图表查询不同，因此模板的渲染结果可能不一致。"
+
+msgid "Join"
+msgstr ""
 
 msgid "July"
 msgstr "七月"
@@ -12265,6 +12353,9 @@ msgstr "名称"
 msgid "Name a group of items at this level."
 msgstr ""
 
+msgid "Name cannot consist of whitespace only."
+msgstr ""
+
 msgid "Name is required"
 msgstr "需要名称"
 
@@ -12739,6 +12830,12 @@ msgstr "无 -> 箭头"
 msgid "None -> None"
 msgstr "无->无"
 
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
+
 msgid ""
 "None of this dashboard's charts can be downloaded directly. Ask an "
 "administrator to enable background exports."
@@ -13114,6 +13211,11 @@ msgstr "只能将现有且处于启用状态的用户邮箱地址用作收件人
 msgid "Only exact match is available for non-string columns."
 msgstr "非字符串列仅支持精确匹配。"
 
+msgid ""
+"Only needed when the server uses a private CA or a self-signed "
+"certificate. Paste the CA_BUNDLE contents."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 msgid "Only proceed if you trust the destination or its source."
@@ -13310,6 +13412,9 @@ msgid ""
 " For % of column with Column sum, the resolved center must still fall "
 "inside the color range; otherwise the rule uses its single color."
 msgstr "可选。与下方的低值颜色、中间值颜色和高值颜色一起设置时，颜色以此值对应的中间值颜色为中心，向较小值的低值颜色和较大值的高值颜色渐变，而不是仅使用单一颜色的深浅变化。当使用“列百分比”并以“列总和”为分母时，计算得到的中心值仍须位于颜色范围内；否则该规则将使用单一颜色。"
+
+msgid "Optional: CA certificate (PEM)"
+msgstr ""
 
 # 以下部分来源于 superset-ui 项目
 msgid "Options"
@@ -13563,6 +13668,11 @@ msgid ""
 "Partition pruning on %(mapped)s has not been confirmed. Preview its value"
 " transform to check it."
 msgstr "尚未确认 %(mapped)s 的分区裁剪。请预览其值转换以进行检查。"
+
+msgid ""
+"Partition time-series options are not yet supported on semantic views. "
+"Choose \"Not Time Series\" or use a Line or Bar chart."
+msgstr ""
 
 msgid ""
 "Partitions whose height to parent height proportions are below this value"
@@ -14658,6 +14768,9 @@ msgstr "移除系统默认主题"
 msgid "Remove color mapping"
 msgstr "移除颜色映射"
 
+msgid "Remove condition"
+msgstr ""
+
 #, fuzzy
 msgid "Remove cross-filter"
 msgstr "删除交叉筛选"
@@ -15049,6 +15162,9 @@ msgstr "重置您的 %(app_name)s 密码"
 
 msgid "Resize"
 msgstr "调整大小"
+
+msgid "Resize column"
+msgstr ""
 
 #, python-format
 msgid "Resize widget from the %s corner"
@@ -15937,6 +16053,12 @@ msgstr ""
 
 msgid "Second"
 msgstr "秒"
+
+msgid "Second column"
+msgstr ""
+
+msgid "Second operator"
+msgstr ""
 
 msgid "Secondary"
 msgstr "次要"
@@ -17831,6 +17953,11 @@ msgstr "Superset 在执行命令时遇到了一个错误。"
 msgid "Superset encountered an unexpected error."
 msgstr "Superset 遇到了未知错误。"
 
+msgid ""
+"Superset needs at least one active administrator, and this is the last "
+"one."
+msgstr ""
+
 msgid "Supported databases"
 msgstr "已支持数据库"
 
@@ -18348,6 +18475,17 @@ msgid ""
 "settings, then retry the import."
 msgstr ""
 
+msgid ""
+"The Trino catalog to connect to (e.g. hive, iceberg). To also set a "
+"default schema, enter it as catalog/schema (e.g. hive/sales)."
+msgstr ""
+
+msgid ""
+"The Trino server's SSL certificate could not be verified. If it was "
+"issued by a private CA or is self-signed, add the CA certificate under "
+"Root certificate."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
@@ -18427,6 +18565,15 @@ msgstr ""
 
 #, python-format
 msgid "The canvas will be restored to %s."
+msgstr ""
+
+#, python-format
+msgid ""
+"The catalog '%(catalog)s' does not exist on this Trino server. Check the "
+"Catalog name."
+msgstr ""
+
+msgid "The catalog does not exist on this Trino server. Check the Catalog name."
 msgstr ""
 
 msgid ""
@@ -18743,12 +18890,6 @@ msgstr "单元格之间的距离，以像素为单位"
 
 msgid "The draft changed since your revision; reload it."
 msgstr ""
-
-#, fuzzy
-msgid ""
-"The duration of time in seconds before the cache is invalidated. Set to "
-"-1 to bypass the cache."
-msgstr "缓存失效前的持续时间（以秒为单位）"
 
 msgid ""
 "The embedded guest private key could not be read. Provide a PEM private "
@@ -19233,6 +19374,14 @@ msgid ""
 "re-run the original query."
 msgstr "找不到与这些结果相关联的查询。你需要重新运行查询"
 
+msgid "The query contains no executable statements."
+msgstr ""
+
+msgid ""
+"The query contains no executable statements. Please write a query and try"
+" again."
+msgstr ""
+
 msgid "The query contains one or more malformed template parameters."
 msgstr "该查询包含一个或多个格式不正确的模板参数。"
 
@@ -19282,6 +19431,11 @@ msgstr "查询有语法错误。"
 
 msgid "The query returned no data"
 msgstr "查询无结果"
+
+msgid ""
+"The query used a function (e.g. sequence()) that generated more entries "
+"than the engine allows. Reduce the range or step size."
+msgstr ""
 
 msgid "The query warning response was invalid."
 msgstr ""
@@ -19354,6 +19508,12 @@ msgstr "角色已成功复制。"
 
 msgid "The role has been updated successfully."
 msgstr "角色已成功更新。"
+
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
 
 msgid ""
 "The row limit selected for this pane was reached. There may be more "
@@ -19892,6 +20052,9 @@ msgid ""
 "There was a problem refreshing your dashboard. We'll try again in %s, as "
 "scheduled."
 msgstr "刷新看板时出现问题。我们将按计划在 %s 后重试。"
+
+msgid "There was an error connecting to the database"
+msgstr ""
 
 msgid "There was an error creating the group. Please, try again."
 msgstr "创建组时出错，请重试。"
@@ -20598,6 +20761,9 @@ msgid ""
 " It is also used as the alias in the SQL query."
 msgstr "此字段用作将指标附加到图表的唯一标识符。它也用作SQL查询中的别名。"
 
+msgid "This file contains fields this version of Superset does not recognize"
+msgstr ""
+
 msgid ""
 "This file is not a supported dashboard export. Re-export the dashboard "
 "from a compatible Superset version, then retry with the new ZIP file."
@@ -20620,6 +20786,11 @@ msgstr "此筛选器尚未应用到任何图表"
 #, python-format
 msgid "This filter might be incompatible with current %s"
 msgstr "此筛选器可能与当前 %s 不兼容"
+
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -21312,6 +21483,9 @@ msgstr "令牌请求URI"
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
 msgstr "此数据集的预览请求过多，请稍后重试。"
 
@@ -21327,6 +21501,10 @@ msgid ""
 "Too many sub-slices requested. The maximum allowed is %(max)s, but "
 "%(count)s were requested."
 msgstr "请求的子切片数量过多。最大允许数量为 %(max)s，但实际请求了 %(count)s 个子切片。"
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -21477,6 +21655,14 @@ msgstr "达到以下条件触发告警："
 
 msgid "Trigger now"
 msgstr "立即触发"
+
+msgid "Trino denied access. Check that the username and password are correct."
+msgstr ""
+
+msgid ""
+"Trino requires an encrypted connection when a password is used. Turn on "
+"SSL and check that the port serves HTTPS (usually 443)."
+msgstr ""
 
 msgid "True"
 msgstr "真"
@@ -22136,6 +22322,9 @@ msgstr "使用对数刻度"
 
 msgid "Use a log scale for the Y-axis"
 msgstr "Y轴上使用对数刻度"
+
+msgid "Use a logarithmic scale for the Y axis"
+msgstr ""
 
 msgid "Use an encrypted connection to the database"
 msgstr "使用到数据库的加密连接"
@@ -22907,6 +23096,11 @@ msgstr "启用后，坐标轴将显示数据最小值和最大值的标签"
 msgid "When enabled, users are able to visualize SQL Lab results in Explore."
 msgstr "启用后，用户可以在Explore中可视化SQL实验室结果。"
 
+msgid ""
+"When grouping by a column, sort the rows by the first time series column,"
+" descending (otherwise ascending), when the table first loads."
+msgstr ""
+
 msgid "When only a primary metric is provided, a categorical color scale is used."
 msgstr "如果只提供了一个主计量指标，则使用分类色阶。"
 
@@ -23307,6 +23501,9 @@ msgstr "Y 轴格式化"
 msgid "Y Axis Label"
 msgstr "Y 轴标签"
 
+msgid "Y Axis Log Scale"
+msgstr ""
+
 msgid "Y Axis Minimum Interval"
 msgstr "Y 轴最小间隔"
 
@@ -23534,6 +23731,9 @@ msgid ""
 "You cannot delete the last temporal filter as it's used for time range "
 "filters in dashboards."
 msgstr "您无法删除最后一个时间筛选器，因为它用于看板中的时间范围筛选器。"
+
+msgid "You cannot delete your own account."
+msgstr ""
 
 #, python-format
 msgid "You do not have access to the data behind this chart (tables: %s)."
@@ -24406,6 +24606,9 @@ msgstr ""
 msgid "e.g. 5432"
 msgstr "例如：5432"
 
+msgid "e.g. 8080 (443 for HTTPS)"
+msgstr ""
+
 msgid "e.g. 8082 (8888 for the router)"
 msgstr ""
 
@@ -24425,6 +24628,9 @@ msgid "e.g. default"
 msgstr "例如：默认"
 
 msgid "e.g. embedded_viewer"
+msgstr ""
+
+msgid "e.g. hive or hive/sales"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
@@ -24460,6 +24666,9 @@ msgstr "例如：xy12345.us-east-2.aws"
 # sr_Latn]
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "例如：CI/CD 流水线、分析脚本"
+
+msgid "e.g., Last 5 minutes"
+msgstr ""
 
 #, fuzzy
 msgid "edit mode"
@@ -24741,6 +24950,9 @@ msgstr "分钟"
 msgid "month"
 msgstr "月"
 
+msgid "month to date"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
 # uk]
@@ -24917,6 +25129,9 @@ msgstr "提供授权"
 #, fuzzy
 msgid "quarter"
 msgstr "季度"
+
+msgid "quarter to date"
+msgstr ""
 
 msgid "queries"
 msgstr "查询"
@@ -25208,6 +25423,9 @@ msgstr "周六为一周结束"
 msgid "week starting Sunday"
 msgstr "周日为一周开始"
 
+msgid "week to date"
+msgstr ""
+
 #, fuzzy
 msgid "working timeout"
 msgstr "执行超时"
@@ -25240,6 +25458,9 @@ msgstr "y: 每行内的值已归一化"
 
 msgid "year"
 msgstr "年"
+
+msgid "year to date"
+msgstr ""
 
 msgid "you do not have permission to edit this dashboard."
 msgstr ""

@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-05 20:08-0500\n"
+"POT-Creation-Date: 2026-12-11 01:36-0500\n"
 "PO-Revision-Date: 2026-03-27 14:01+0200\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: lv\n"
@@ -412,6 +412,10 @@ msgstr "Atgrieztas %(rows)d rindas"
 msgid "%(start)s to %(end)s of %(total)s"
 msgstr ""
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
@@ -419,6 +423,12 @@ msgstr "%(suggestion)s vietā \"%(undefinedParameter)s\"?"
 
 #, python-format
 msgid "%(total)s %(children)s"
+msgstr ""
+
+#, python-format
+msgid ""
+"%(username)s is named in %(setting)s; change that setting before deleting"
+" the account."
 msgstr ""
 
 #, python-format
@@ -580,6 +590,13 @@ msgstr[0] "%s diagramma"
 msgstr[1] "%s diagrammas"
 msgstr[2] "%s diagrammu"
 
+#, python-format
+msgid "%s chart has a cache timeout of 0, so its cached data never expires."
+msgid_plural "%s charts have a cache timeout of 0, so their cached data never expires."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s chart updated"
@@ -720,6 +737,20 @@ msgid_plural "%s keys"
 msgstr[0] "%s atslēga"
 msgstr[1] "%s atslēgas"
 msgstr[2] "%s atslēgu"
+
+#, python-format
+msgid "%s loaded chart freshly queried"
+msgid_plural "%s loaded charts freshly queried"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid "%s loaded chart served from cache"
+msgid_plural "%s loaded charts served from cache"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, pt_BR, ru, sl, sr, sr_Latn, zh_TW]
@@ -2054,6 +2085,9 @@ msgstr ""
 "Pievienojiet kolonnas, pēc kurām filtrēt. Ievadot vai ielīmējot filtra "
 "vērtības, komati sadalīs vērtības vairākos ierakstos. Lai vērtībā "
 "iekļautu komatu, ievietojiet to dubultpēdiņās: \"San Francisco, CA\""
+
+msgid "Add condition"
+msgstr ""
 
 msgid "Add cross-filter"
 msgstr "Pievienot savstarpējo filtru"
@@ -4192,6 +4226,18 @@ msgstr "Kešots"
 msgid "Cached %s"
 msgstr "Kešots %s"
 
+#, python-format
+msgid "Cached %s, expires %s"
+msgstr ""
+
+#, python-format
+msgid "Cached %s, no expiry set"
+msgstr ""
+
+#, python-format
+msgid "Cached data: up to %s old"
+msgstr ""
+
 msgid "Calculate contribution per series or row"
 msgstr "Aprēķināt ieguldījumu pa sērijām vai rindām"
 
@@ -4363,6 +4409,9 @@ msgstr "Kartodiagramma"
 
 msgid "Catalog"
 msgstr "Katalogs"
+
+msgid "Catalog name"
+msgstr ""
 
 msgid "Categorical"
 msgstr "Kategoriāls"
@@ -6469,6 +6518,9 @@ msgstr "Pielāgotie lauki nav pieejami apkopotajās siltuma kartes šūnās"
 msgid "Custom time filter plugin"
 msgstr "Pielāgots laika filtra spraudnis"
 
+msgid "Custom time presets"
+msgstr ""
+
 msgid "Custom width of the screenshot in pixels"
 msgstr "Pielāgots ekrānuzņēmuma platums pikseļos"
 
@@ -6609,6 +6661,11 @@ msgstr "Tumši ciāns"
 
 msgid "Dark mode"
 msgstr "Tumšais režīms"
+
+msgid ""
+"Dark mode is turned off by the THEME_DARK configuration setting, so a "
+"system dark theme would have no effect"
+msgstr ""
 
 msgid "Dashboard"
 msgstr "Infopanelis"
@@ -8272,13 +8329,18 @@ msgstr ""
 " ka nedefinēšanas gadījumā tiek izmantota globālā noildze."
 
 msgid ""
-"Duration (in seconds) of the caching timeout for this chart. Set to -1 to"
-" bypass the cache. Note this defaults to the dataset's timeout if "
-"undefined."
+"Duration (in seconds) of the caching timeout for charts of this dataset. "
+"A timeout of 0 indicates that the cache never expires, and -1 bypasses "
+"the cache. Note this defaults to the database's timeout, then the global "
+"timeout if undefined."
 msgstr ""
-"Šīs diagrammas kešatmiņas noildzes ilgums (sekundēs). Iestatiet -1, lai "
-"apietu kešatmiņu. Ņemiet vērā, ka nedefinēšanas gadījumā tiek izmantota "
-"datu kopas noildze."
+
+msgid ""
+"Duration (in seconds) of the caching timeout for this chart. A timeout of"
+" 0 indicates that the cache never expires, and -1 bypasses the cache. "
+"Note this defaults to the dataset's timeout, then the database's timeout,"
+" then the global timeout if undefined."
+msgstr ""
 
 msgid ""
 "Duration (in seconds) of the metadata caching timeout for schemas of this"
@@ -8824,6 +8886,12 @@ msgstr "Ievadiet brīdinājuma nosaukumu"
 msgid ""
 "Enter an amount that equals positive whole bytes, no greater than "
 "9,007,199,254,740,991."
+msgstr ""
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
 msgstr ""
 
 msgid "Enter duration in seconds"
@@ -10629,6 +10697,9 @@ msgstr "HTTP ceļš"
 msgid "HTTPS will be used to connect to the Druid SQL endpoint."
 msgstr ""
 
+msgid "HTTPS will be used to connect to the Trino coordinator."
+msgstr ""
+
 #. do-not-translate
 msgid "Handlebars"
 msgstr "Handlebars"
@@ -10924,6 +10995,9 @@ msgstr "Ignorēt tukšās atrašanās vietas"
 msgid "Ignore time"
 msgstr "Ignorēt laiku"
 
+msgid "Ignore unrecognized fields and import the rest"
+msgstr ""
+
 msgid "Image (PNG) embedded in email"
 msgstr "Attēls (PNG) iegults e-pastā"
 
@@ -10998,6 +11072,12 @@ msgid_plural "Imported %(num)d CSS templates"
 msgstr[0] ""
 msgstr[1] ""
 msgstr[2] ""
+
+#, python-format
+msgid ""
+"Imported, but skipped fields not recognized by this version of Superset: "
+"%s"
+msgstr ""
 
 msgid "In"
 msgstr "Ietilpst"
@@ -11292,6 +11372,9 @@ msgstr "Nederīgs kumulatīvais operators: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "Nederīgs valūtas kods saglabātajos rādītājos"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -11404,6 +11487,12 @@ msgstr "Nederīgi cilņu ID: %(tab_ids)s"
 #, fuzzy, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "Nederīga laika filtra vērtība kolonnai %(column)s"
+
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -11563,6 +11652,9 @@ msgstr ""
 "Jinja veidnes nav atbalstītas partīcijas vērtības transformācijā. "
 "Transformācija tiek izvērtēta citā kontekstā un citā laikā nekā "
 "diagrammas vaicājums, tāpēc veidne netiktu renderēta tāpat."
+
+msgid "Join"
+msgstr ""
 
 msgid "July"
 msgstr "Jūlijs"
@@ -13257,6 +13349,9 @@ msgstr "Nosaukums"
 msgid "Name a group of items at this level."
 msgstr ""
 
+msgid "Name cannot consist of whitespace only."
+msgstr ""
+
 msgid "Name is required"
 msgstr "Nosaukums ir obligāts"
 
@@ -13788,6 +13883,12 @@ msgstr "Neviens -> Bulta"
 msgid "None -> None"
 msgstr "Neviens -> Neviens"
 
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -14195,6 +14296,11 @@ msgstr "Kā saņēmējus var izmantot tikai esošu aktīvu lietotāju e-pasta ad
 msgid "Only exact match is available for non-string columns."
 msgstr "Neteksta kolonnām ir pieejama tikai precīza atbilstība."
 
+msgid ""
+"Only needed when the server uses a private CA or a self-signed "
+"certificate. Paste the CA_BUNDLE contents."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -14423,6 +14529,9 @@ msgstr ""
 "krāsa pakāpeniski parādās un izzūd. Ja izvēlēts % no kolonnas ar Kolonnas"
 " summu, noteiktajam centram joprojām jāatrodas krāsu diapazonā; pretējā "
 "gadījumā noteikums izmanto savu vienīgo krāsu."
+
+msgid "Optional: CA certificate (PEM)"
+msgstr ""
 
 msgid "Options"
 msgstr "Opcijas"
@@ -14719,6 +14828,11 @@ msgid ""
 msgstr ""
 "Partīciju atlase ar %(mapped)s nav apstiprināta. Priekšskatiet tās "
 "vērtības transformāciju, lai to pārbaudītu."
+
+msgid ""
+"Partition time-series options are not yet supported on semantic views. "
+"Choose \"Not Time Series\" or use a Line or Bar chart."
+msgstr ""
 
 msgid ""
 "Partitions whose height to parent height proportions are below this value"
@@ -15841,6 +15955,9 @@ msgstr "Noņemt sistēmas noklusējuma motīvu"
 msgid "Remove color mapping"
 msgstr "Noņemt krāsu atbilstību"
 
+msgid "Remove condition"
+msgstr ""
+
 msgid "Remove cross-filter"
 msgstr "Noņemt krustenisko filtru"
 
@@ -16313,6 +16430,9 @@ msgstr "Atiestatīt %(app_name)s paroli"
 
 msgid "Resize"
 msgstr "Mainīt izmēru"
+
+msgid "Resize column"
+msgstr ""
 
 #, python-format
 msgid "Resize widget from the %s corner"
@@ -17300,6 +17420,12 @@ msgstr ""
 
 msgid "Second"
 msgstr "Sekunde"
+
+msgid "Second column"
+msgstr ""
+
+msgid "Second operator"
+msgstr ""
 
 msgid "Secondary"
 msgstr "Sekundārais"
@@ -19397,6 +19523,11 @@ msgstr "Superset, izpildot komandu, konstatēja kļūdu."
 msgid "Superset encountered an unexpected error."
 msgstr "Superset konstatēja neparedzētu kļūdu."
 
+msgid ""
+"Superset needs at least one active administrator, and this is the last "
+"one."
+msgstr ""
+
 msgid "Supported databases"
 msgstr "Atbalstītās datubāzes"
 
@@ -19955,6 +20086,17 @@ msgid ""
 "settings, then retry the import."
 msgstr ""
 
+msgid ""
+"The Trino catalog to connect to (e.g. hive, iceberg). To also set a "
+"default schema, enter it as catalog/schema (e.g. hive/sales)."
+msgstr ""
+
+msgid ""
+"The Trino server's SSL certificate could not be verified. If it was "
+"issued by a private CA or is self-signed, add the CA certificate under "
+"Root certificate."
+msgstr ""
+
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "URL trūkst dataset_id vai slice_id parametru."
 
@@ -20035,6 +20177,15 @@ msgstr ""
 
 #, python-format
 msgid "The canvas will be restored to %s."
+msgstr ""
+
+#, python-format
+msgid ""
+"The catalog '%(catalog)s' does not exist on this Trino server. Check the "
+"Catalog name."
+msgstr ""
+
+msgid "The catalog does not exist on this Trino server. Check the Catalog name."
 msgstr ""
 
 msgid ""
@@ -20384,13 +20535,6 @@ msgstr "Attālums starp šūnām pikseļos"
 
 msgid "The draft changed since your revision; reload it."
 msgstr ""
-
-msgid ""
-"The duration of time in seconds before the cache is invalidated. Set to "
-"-1 to bypass the cache."
-msgstr ""
-"Laika ilgums sekundēs pirms kešatmiņas anulēšanas. Iestatiet -1, lai "
-"apietu kešatmiņu."
 
 msgid ""
 "The embedded guest private key could not be read. Provide a PEM private "
@@ -20923,6 +21067,14 @@ msgstr ""
 "Ar šiem rezultātiem saistīto vaicājumu nevarēja atrast. Jāizpilda "
 "sākotnējais vaicājums atkārtoti."
 
+msgid "The query contains no executable statements."
+msgstr ""
+
+msgid ""
+"The query contains no executable statements. Please write a query and try"
+" again."
+msgstr ""
+
 msgid "The query contains one or more malformed template parameters."
 msgstr ""
 "Vaicājums satur vienu vai vairākus nepareizi formatētus veidnes "
@@ -20982,6 +21134,11 @@ msgstr "Vaicājumam ir sintakses kļūda."
 
 msgid "The query returned no data"
 msgstr "Vaicājums neatgrieza datus"
+
+msgid ""
+"The query used a function (e.g. sequence()) that generated more entries "
+"than the engine allows. Reduce the range or step size."
+msgstr ""
 
 msgid "The query warning response was invalid."
 msgstr ""
@@ -21069,6 +21226,12 @@ msgstr "Loma ir veiksmīgi dublēta."
 
 msgid "The role has been updated successfully."
 msgstr "Loma ir veiksmīgi atjaunināta."
+
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21707,6 +21870,9 @@ msgid ""
 msgstr ""
 "Radās problēma, atsvaidzinot jūsu informācijas paneli. Mēģināsim vēlreiz "
 "pēc %s, kā plānots."
+
+msgid "There was an error connecting to the database"
+msgstr ""
 
 msgid "There was an error creating the group. Please, try again."
 msgstr "Radās kļūda, veidojot grupu. Lūdzu, mēģiniet vēlreiz."
@@ -22555,6 +22721,9 @@ msgstr ""
 "Šis lauks tiek izmantots kā unikāls identifikators, lai pievienotu "
 "metriku diagrammām. Tas tiek izmantots arī kā aizstājvārds SQL vaicājumā."
 
+msgid "This file contains fields this version of Superset does not recognize"
+msgstr ""
+
 msgid ""
 "This file is not a supported dashboard export. Re-export the dashboard "
 "from a compatible Superset version, then retry with the new ZIP file."
@@ -22585,6 +22754,13 @@ msgstr "Šis filtrs vēl netiek piemērots nevienai diagrammai"
 #, fuzzy, python-format
 msgid "This filter might be incompatible with current %s"
 msgstr "Šis filtrs var būt nesaderīgs ar pašreizējo %s"
+
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 msgid "This folder is currently empty"
 msgstr "Šī mape pašlaik ir tukša"
@@ -23360,6 +23536,9 @@ msgstr "Talona pieprasījuma URI"
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -23383,6 +23562,10 @@ msgid ""
 msgstr ""
 "Pieprasīts pārāk daudz apakšsadaļu. Maksimālais atļautais skaits ir "
 "%(max)s, bet tika pieprasīts %(count)s."
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -23541,6 +23724,14 @@ msgstr "Aktivizēt brīdinājumu, ja..."
 #, fuzzy
 msgid "Trigger now"
 msgstr "Aktivizēt tagad"
+
+msgid "Trino denied access. Check that the username and password are correct."
+msgstr ""
+
+msgid ""
+"Trino requires an encrypted connection when a password is used. Turn on "
+"SSL and check that the port serves HTTPS (usually 443)."
+msgstr ""
 
 msgid "True"
 msgstr "Patiesi"
@@ -24276,6 +24467,9 @@ msgstr "Izmantot logaritmisko skalu"
 
 msgid "Use a log scale for the Y-axis"
 msgstr "Izmantot logaritmisko skalu Y asij"
+
+msgid "Use a logarithmic scale for the Y axis"
+msgstr ""
 
 msgid "Use an encrypted connection to the database"
 msgstr "Izmantot šifrētu savienojumu ar datubāzi"
@@ -25117,6 +25311,11 @@ msgstr ""
 "Iespējojot, lietotāji var vizualizēt SQL laboratorijas rezultātus izpētes"
 " skatā."
 
+msgid ""
+"When grouping by a column, sort the rows by the first time series column,"
+" descending (otherwise ascending), when the table first loads."
+msgstr ""
+
 msgid "When only a primary metric is provided, a categorical color scale is used."
 msgstr ""
 "Kad ir norādīta tikai primārā metrika, tiek izmantota kategoriskā krāsu "
@@ -25549,6 +25748,9 @@ msgstr "Y ass formāts"
 msgid "Y Axis Label"
 msgstr "Y ass apzīmējums"
 
+msgid "Y Axis Log Scale"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Y Axis Minimum Interval"
@@ -25797,6 +25999,9 @@ msgid ""
 msgstr ""
 "Nevar dzēst pēdējo laika filtru, jo tas tiek izmantots laika diapazona "
 "filtriem paneļos."
+
+msgid "You cannot delete your own account."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -26741,6 +26946,9 @@ msgstr ""
 msgid "e.g. 5432"
 msgstr "piem. 5432"
 
+msgid "e.g. 8080 (443 for HTTPS)"
+msgstr ""
+
 msgid "e.g. 8082 (8888 for the router)"
 msgstr ""
 
@@ -26760,6 +26968,9 @@ msgid "e.g. default"
 msgstr "piem. default"
 
 msgid "e.g. embedded_viewer"
+msgstr ""
+
+msgid "e.g. hive or hive/sales"
 msgstr ""
 
 msgid "e.g. hive_metastore"
@@ -26794,6 +27005,9 @@ msgstr "piem. xy12345.us-east-2.aws"
 #, fuzzy
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "piem., CI/CD Pipeline, Analytics Script"
+
+msgid "e.g., Last 5 minutes"
+msgstr ""
 
 msgid "edit mode"
 msgstr "rediģēšanas režīms"
@@ -27065,6 +27279,9 @@ msgstr "minūtes"
 msgid "month"
 msgstr "mēnesis"
 
+msgid "month to date"
+msgstr ""
+
 #, python-brace-format
 msgid "more than {max} {name}"
 msgstr "vairāk par {max} {name}"
@@ -27228,6 +27445,9 @@ msgstr "Nepieciešama autorizācija"
 
 msgid "quarter"
 msgstr "ceturksnis"
+
+msgid "quarter to date"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -27533,6 +27753,9 @@ msgstr "nedēļa, beidzas sestdienā"
 msgid "week starting Sunday"
 msgstr "nedēļa, sākas svētdienā"
 
+msgid "week to date"
+msgstr ""
+
 msgid "working timeout"
 msgstr "darbības noilgums"
 
@@ -27550,6 +27773,9 @@ msgstr "y: vērtības ir normalizētas katrā rindā"
 
 msgid "year"
 msgstr "gads"
+
+msgid "year to date"
+msgstr ""
 
 msgid "you do not have permission to edit this dashboard."
 msgstr ""

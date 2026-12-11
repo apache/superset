@@ -281,6 +281,23 @@ def test_render_error_stops_before_assessment(
     assert session.query(Query).one().status == QueryStatus.DISCARDED
 
 
+def test_statementless_render_discards_preparation(
+    preparation: Any, session: Session
+) -> None:
+    """Execution's empty-query validation also applies before warning assessment."""
+    from superset.errors import SupersetErrorType
+
+    make, _, estimate = preparation
+    command = make(sql="{% if false %}SELECT 1{% endif %}")
+    with pytest.raises(SupersetErrorException) as excinfo:
+        command.prepare_warning()
+    assert excinfo.value.status == 400
+    assert excinfo.value.error.error_type == SupersetErrorType.INVALID_SQL_ERROR
+    estimate.assert_not_called()
+    command._sql_json_executor.execute.assert_not_called()
+    assert session.query(Query).one().status == QueryStatus.DISCARDED
+
+
 @pytest.mark.parametrize("change", ["sql", "limit", "owner", "connection", "cancel"])
 def test_changed_or_discarded_preparation_cannot_execute(
     preparation: Any,

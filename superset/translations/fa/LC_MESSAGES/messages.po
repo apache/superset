@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-05 20:08-0500\n"
+"POT-Creation-Date: 2026-12-11 01:36-0500\n"
 "PO-Revision-Date: 2024-10-20 00:07+0330\n"
 "Last-Translator: Emad Rad <codewithemad@gmail.com>\n"
 "Language: fa\n"
@@ -409,6 +409,10 @@ msgstr "%(rows)d سطر برگشت داده شد"
 msgid "%(start)s to %(end)s of %(total)s"
 msgstr ""
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, fuzzy, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
@@ -416,6 +420,12 @@ msgstr "%(suggestion)s به جای \"%(undefinedParameter)s\"?"
 
 #, python-format
 msgid "%(total)s %(children)s"
+msgstr ""
+
+#, python-format
+msgid ""
+"%(username)s is named in %(setting)s; change that setting before deleting"
+" the account."
 msgstr ""
 
 #, python-format
@@ -575,6 +585,12 @@ msgid_plural "%s charts"
 msgstr[0] "%s نمودار"
 msgstr[1] "%s نمودار"
 
+#, python-format
+msgid "%s chart has a cache timeout of 0, so its cached data never expires."
+msgid_plural "%s charts have a cache timeout of 0, so their cached data never expires."
+msgstr[0] ""
+msgstr[1] ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s chart updated"
@@ -703,6 +719,18 @@ msgid "%s key"
 msgid_plural "%s keys"
 msgstr[0] "%s کلید"
 msgstr[1] "%s کلید"
+
+#, python-format
+msgid "%s loaded chart freshly queried"
+msgid_plural "%s loaded charts freshly queried"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%s loaded chart served from cache"
+msgid_plural "%s loaded charts served from cache"
+msgstr[0] ""
+msgstr[1] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, pt_BR, ru, sl, sr, sr_Latn, zh_TW]
@@ -2069,6 +2097,9 @@ msgstr ""
 "ستون‌هایی برای فیلتر کردن اضافه کنید. هنگام تایپ یا چسباندن مقادیر فیلتر،"
 " ویرگول‌ها مقادیر را به چند مورد جدا می‌کنند. برای داشتن ویرگول درون یک "
 "مقدار، آن را در گیومه دوتایی قرار دهید: \"San Francisco, CA\""
+
+msgid "Add condition"
+msgstr ""
 
 msgid "Add cross-filter"
 msgstr "فیلتر متقاطع اضافه کنید"
@@ -4298,6 +4329,18 @@ msgstr "کشیده شده"
 msgid "Cached %s"
 msgstr "کش شده %s"
 
+#, python-format
+msgid "Cached %s, expires %s"
+msgstr ""
+
+#, python-format
+msgid "Cached %s, no expiry set"
+msgstr ""
+
+#, python-format
+msgid "Cached data: up to %s old"
+msgstr ""
+
 msgid "Calculate contribution per series or row"
 msgstr "محاسبه سهم به ازای هر سری یا ردیف"
 
@@ -4486,6 +4529,9 @@ msgstr "نمودار پارتیشن"
 
 msgid "Catalog"
 msgstr "فهرست"
+
+msgid "Catalog name"
+msgstr ""
 
 msgid "Categorical"
 msgstr "دسته‌ای"
@@ -6691,6 +6737,9 @@ msgstr "فیلدهای سفارشی در سلول‌های تجمیع‌یافت
 msgid "Custom time filter plugin"
 msgstr "افزونه فیلتر زمان سفارشی"
 
+msgid "Custom time presets"
+msgstr ""
+
 msgid "Custom width of the screenshot in pixels"
 msgstr "عرض سفارشی اسکرین‌شات به پیکسل"
 
@@ -6847,6 +6896,11 @@ msgstr "سایان تیره"
 
 msgid "Dark mode"
 msgstr "حالت تاریک"
+
+msgid ""
+"Dark mode is turned off by the THEME_DARK configuration setting, so a "
+"system dark theme would have no effect"
+msgstr ""
 
 msgid "Dashboard"
 msgstr "داشبورد"
@@ -8576,13 +8630,18 @@ msgstr ""
 "می‌شود."
 
 msgid ""
-"Duration (in seconds) of the caching timeout for this chart. Set to -1 to"
-" bypass the cache. Note this defaults to the dataset's timeout if "
-"undefined."
+"Duration (in seconds) of the caching timeout for charts of this dataset. "
+"A timeout of 0 indicates that the cache never expires, and -1 bypasses "
+"the cache. Note this defaults to the database's timeout, then the global "
+"timeout if undefined."
 msgstr ""
-"مدت زمان (به ثانیه) زمان‌سنجی کش برای این نمودار. برای دور زدن کش، به -۱ "
-"تنظیم کنید. توجه داشته باشید که در صورت عدم تعریف، به زمان‌سنجی داده‌های "
-"مجموعه پیش‌فرض این مقدار است."
+
+msgid ""
+"Duration (in seconds) of the caching timeout for this chart. A timeout of"
+" 0 indicates that the cache never expires, and -1 bypasses the cache. "
+"Note this defaults to the dataset's timeout, then the database's timeout,"
+" then the global timeout if undefined."
+msgstr ""
 
 msgid ""
 "Duration (in seconds) of the metadata caching timeout for schemas of this"
@@ -9174,6 +9233,12 @@ msgstr "نام هشدار را وارد کنید"
 msgid ""
 "Enter an amount that equals positive whole bytes, no greater than "
 "9,007,199,254,740,991."
+msgstr ""
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
 msgstr ""
 
 msgid "Enter duration in seconds"
@@ -11114,6 +11179,9 @@ msgstr "مسیر HTTP"
 msgid "HTTPS will be used to connect to the Druid SQL endpoint."
 msgstr ""
 
+msgid "HTTPS will be used to connect to the Trino coordinator."
+msgstr ""
+
 #. do-not-translate
 msgid "Handlebars"
 msgstr ""
@@ -11426,6 +11494,9 @@ msgstr "موقعیت‌های Null را نادیده بگیرید"
 msgid "Ignore time"
 msgstr "زمان را نادیده بگیرید."
 
+msgid "Ignore unrecognized fields and import the rest"
+msgstr ""
+
 msgid "Image (PNG) embedded in email"
 msgstr "تصویر (پی‌ان‌جی) درج‌شده در ایمیل"
 
@@ -11501,6 +11572,12 @@ msgid "Imported %(num)d CSS template"
 msgid_plural "Imported %(num)d CSS templates"
 msgstr[0] ""
 msgstr[1] ""
+
+#, python-format
+msgid ""
+"Imported, but skipped fields not recognized by this version of Superset: "
+"%s"
+msgstr ""
 
 msgid "In"
 msgstr "در"
@@ -11827,6 +11904,9 @@ msgstr "عملگر تجمعی نامعتبر: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "کد ارز نامعتبر در معیارهای ذخیره شده"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -11944,6 +12024,12 @@ msgstr "شناسه‌های زبانه نامعتبر: %(tab_ids)s"
 #, fuzzy, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "مقدار فیلتر زمانی نامعتبر برای ستون %(column)s"
+
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -12113,6 +12199,9 @@ msgstr ""
 "الگوسازی Jinja در تبدیل مقدار پارتیشن پشتیبانی نمی‌شود. این تبدیل در "
 "بافتار و زمانی متفاوت از پرس‌وجوی نمودار ارزیابی می‌شود، بنابراین یک الگو"
 " به همان شکل رندر نخواهد شد."
+
+msgid "Join"
+msgstr ""
 
 msgid "July"
 msgstr "جولای"
@@ -13893,6 +13982,9 @@ msgstr "نام"
 msgid "Name a group of items at this level."
 msgstr ""
 
+msgid "Name cannot consist of whitespace only."
+msgstr ""
+
 msgid "Name is required"
 msgstr "نام الزامی است"
 
@@ -14439,6 +14531,12 @@ msgstr "هیچ -> پیکان"
 msgid "None -> None"
 msgstr "هیچ -> هیچ"
 
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -14860,6 +14958,11 @@ msgstr ""
 msgid "Only exact match is available for non-string columns."
 msgstr "برای ستون‌های غیر متنی فقط تطابق دقیق در دسترس است."
 
+msgid ""
+"Only needed when the server uses a private CA or a self-signed "
+"certificate. Paste the CA_BUNDLE contents."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -15088,6 +15191,9 @@ msgstr ""
 "بالای آن به سمت رنگ بالا، به‌جای یک رنگ واحد که کمرنگ و پررنگ می‌شود. "
 "برای «درصد از ستون» با «مجموع ستون»، مرکز محاسبه‌شده همچنان باید درون "
 "بازه رنگ قرار گیرد؛ در غیر این صورت قانون از رنگ واحد خود استفاده می‌کند."
+
+msgid "Optional: CA certificate (PEM)"
+msgstr ""
 
 msgid "Options"
 msgstr "گزینه‌ها"
@@ -15391,6 +15497,11 @@ msgid ""
 msgstr ""
 "هرس پارتیشن روی %(mapped)s تأیید نشده است. برای بررسی، پیش‌نمایش تبدیل "
 "مقدار آن را مشاهده کنید."
+
+msgid ""
+"Partition time-series options are not yet supported on semantic views. "
+"Choose \"Not Time Series\" or use a Line or Bar chart."
+msgstr ""
 
 msgid ""
 "Partitions whose height to parent height proportions are below this value"
@@ -16577,6 +16688,9 @@ msgstr "مقادیر پیش‌فرض را به‌روز کنيد"
 msgid "Remove color mapping"
 msgstr "حذف نگاشت رنگ"
 
+msgid "Remove condition"
+msgstr ""
+
 msgid "Remove cross-filter"
 msgstr "فیلتر متقابل را حذف کنید"
 
@@ -17065,6 +17179,9 @@ msgstr "بازنشانی گذرواژه %(app_name)s شما"
 #, fuzzy
 msgid "Resize"
 msgstr "بازنشانی"
+
+msgid "Resize column"
+msgstr ""
 
 #, python-format
 msgid "Resize widget from the %s corner"
@@ -18072,6 +18189,12 @@ msgstr ""
 
 msgid "Second"
 msgstr "دوم"
+
+msgid "Second column"
+msgstr ""
+
+msgid "Second operator"
+msgstr ""
 
 msgid "Secondary"
 msgstr "ثانویه"
@@ -20293,6 +20416,11 @@ msgstr "سوپرسِت در حین اجرای یک دستور با خطا موا
 msgid "Superset encountered an unexpected error."
 msgstr "سوپرسِت با یک خطای غیرمنتظره مواجه شد."
 
+msgid ""
+"Superset needs at least one active administrator, and this is the last "
+"one."
+msgstr ""
+
 msgid "Supported databases"
 msgstr "پایگاه‌های داده پشتیبانی‌شده"
 
@@ -20875,6 +21003,17 @@ msgid ""
 "settings, then retry the import."
 msgstr ""
 
+msgid ""
+"The Trino catalog to connect to (e.g. hive, iceberg). To also set a "
+"default schema, enter it as catalog/schema (e.g. hive/sales)."
+msgstr ""
+
+msgid ""
+"The Trino server's SSL certificate could not be verified. If it was "
+"issued by a private CA or is self-signed, add the CA certificate under "
+"Root certificate."
+msgstr ""
+
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "آدرس وب فاقد پارامترهای dataset_id یا slice_id است."
 
@@ -20958,6 +21097,15 @@ msgstr ""
 
 #, python-format
 msgid "The canvas will be restored to %s."
+msgstr ""
+
+#, python-format
+msgid ""
+"The catalog '%(catalog)s' does not exist on this Trino server. Check the "
+"Catalog name."
+msgstr ""
+
+msgid "The catalog does not exist on this Trino server. Check the Catalog name."
 msgstr ""
 
 msgid ""
@@ -21324,13 +21472,6 @@ msgstr "فاصله بین سلول‌ها، به پیکسل"
 
 msgid "The draft changed since your revision; reload it."
 msgstr ""
-
-msgid ""
-"The duration of time in seconds before the cache is invalidated. Set to "
-"-1 to bypass the cache."
-msgstr ""
-"مدت زمان به ثانیه قبل از نامعتبر شدن کش. برای دور زدن کش، مقدار -۱ را "
-"تنظیم کنید."
 
 msgid ""
 "The embedded guest private key could not be read. Provide a PEM private "
@@ -21880,6 +22021,14 @@ msgstr ""
 "کوئری مرتبط با این نتایج پیدا نشد. شما باید کوئری اصلی را دوباره اجرا "
 "کنید."
 
+msgid "The query contains no executable statements."
+msgstr ""
+
+msgid ""
+"The query contains no executable statements. Please write a query and try"
+" again."
+msgstr ""
+
 msgid "The query contains one or more malformed template parameters."
 msgstr "کوئری شامل یک یا چند پارامتر الگوی نادرست است."
 
@@ -21936,6 +22085,11 @@ msgstr "این سؤال دارای یک خطای نگارشی است."
 
 msgid "The query returned no data"
 msgstr "نتیجه جستجو داده‌ای بازنگرداند."
+
+msgid ""
+"The query used a function (e.g. sequence()) that generated more entries "
+"than the engine allows. Reduce the range or step size."
+msgstr ""
 
 msgid "The query warning response was invalid."
 msgstr ""
@@ -22025,6 +22179,12 @@ msgstr "گزارش ایجاد شده است"
 #, fuzzy
 msgid "The role has been updated successfully."
 msgstr "توضیحات به‌روزرسانی شده‌اند."
+
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22686,6 +22846,9 @@ msgid ""
 msgstr ""
 "مشکلی در به‌روزرسانی داشبورد شما وجود داشت. طبق برنامه، در %s دوباره تلاش"
 " می‌کنیم."
+
+msgid "There was an error connecting to the database"
+msgstr ""
 
 #, fuzzy
 msgid "There was an error creating the group. Please, try again."
@@ -23573,6 +23736,9 @@ msgstr ""
 "این فیلد به عنوان یک شناسایی منحصر به فرد برای اتصال معیار به نمودارها "
 "استفاده می‌شود. همچنین به عنوان نام مستعار در کوئریی SQL استفاده می‌شود."
 
+msgid "This file contains fields this version of Superset does not recognize"
+msgstr ""
+
 msgid ""
 "This file is not a supported dashboard export. Re-export the dashboard "
 "from a compatible Superset version, then retry with the new ZIP file."
@@ -23604,6 +23770,12 @@ msgstr "این فیلتر هنوز روی هیچ نموداری اعمال نش�
 #, fuzzy, python-format
 msgid "This filter might be incompatible with current %s"
 msgstr "این فیلتر ممکن است با %s فعلی سازگار نباشد"
+
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -24421,6 +24593,9 @@ msgstr "URI درخواست توکن"
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -24444,6 +24619,10 @@ msgid ""
 msgstr ""
 "تعداد زیرشاخه‌های درخواستی بیش از حد است. حداکثر مجاز %(max)s است، اما "
 "%(count)s درخواست شده است."
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -24609,6 +24788,14 @@ msgstr "هشدار را در صورت... فعال کنید"
 #, fuzzy
 msgid "Trigger now"
 msgstr "همین حالا اجرا کن"
+
+msgid "Trino denied access. Check that the username and password are correct."
+msgstr ""
+
+msgid ""
+"Trino requires an encrypted connection when a password is used. Turn on "
+"SSL and check that the port serves HTTPS (usually 443)."
+msgstr ""
 
 #, fuzzy
 msgid "True"
@@ -25375,6 +25562,9 @@ msgstr "از مقیاس لگاریتمی استفاده کنید"
 
 msgid "Use a log scale for the Y-axis"
 msgstr "برای محور Y از مقیاس لگاریتمی استفاده کنید."
+
+msgid "Use a logarithmic scale for the Y axis"
+msgstr ""
 
 msgid "Use an encrypted connection to the database"
 msgstr "از یک اتصال رمزنگاری‌شده به پایگاه داده استفاده کنید"
@@ -26243,6 +26433,11 @@ msgstr ""
 "زمانی که فعال شود، کاربران قادر به مشاهده نتایج SQL Lab در بخش اکتشاف "
 "خواهند بود."
 
+msgid ""
+"When grouping by a column, sort the rows by the first time series column,"
+" descending (otherwise ascending), when the table first loads."
+msgstr ""
+
 msgid "When only a primary metric is provided, a categorical color scale is used."
 msgstr ""
 "زمانی که فقط یک معیار اصلی ارائه شود، از یک مقیاس رنگ دسته‌ای استفاده "
@@ -26687,6 +26882,9 @@ msgstr "قالب محور Y"
 msgid "Y Axis Label"
 msgstr "برچسب محور Y"
 
+msgid "Y Axis Log Scale"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Y Axis Minimum Interval"
@@ -26945,6 +27143,9 @@ msgid ""
 msgstr ""
 "شما نمی‌توانید آخرین فیلتر موقتی را حذف کنید زیرا از آن برای فیلترهای "
 "بازه زمانی در داشبوردها استفاده می‌شود."
+
+msgid "You cannot delete your own account."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -27911,6 +28112,9 @@ msgstr ""
 msgid "e.g. 5432"
 msgstr "به عنوان مثال ۵۴۳۲"
 
+msgid "e.g. 8080 (443 for HTTPS)"
+msgstr ""
+
 msgid "e.g. 8082 (8888 for the router)"
 msgstr ""
 
@@ -27930,6 +28134,9 @@ msgid "e.g. default"
 msgstr "به عنوان مثال: پیش‌فرض"
 
 msgid "e.g. embedded_viewer"
+msgstr ""
+
+msgid "e.g. hive or hive/sales"
 msgstr ""
 
 msgid "e.g. hive_metastore"
@@ -27964,6 +28171,9 @@ msgstr "به عنوان مثال xy12345.us-east-2.aws"
 #, fuzzy
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "مثلاً، CI/CD Pipeline، اسکریپت تحلیلی"
+
+msgid "e.g., Last 5 minutes"
+msgstr ""
 
 msgid "edit mode"
 msgstr "حالت ویرایش"
@@ -28255,6 +28465,9 @@ msgstr "دقیقه"
 msgid "month"
 msgstr "ماه"
 
+msgid "month to date"
+msgstr ""
+
 #, python-brace-format
 msgid "more than {max} {name}"
 msgstr "بیش از {max} {name}"
@@ -28424,6 +28637,9 @@ msgstr "نیاز به مجوز دارد"
 
 msgid "quarter"
 msgstr "سه‌ماهه"
+
+msgid "quarter to date"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -28737,6 +28953,9 @@ msgstr "هفته‌ای که با روز یکشنبه تمام می‌شود"
 msgid "week starting Sunday"
 msgstr "هفته‌ای که از روز یکشنبه آغاز می‌شود"
 
+msgid "week to date"
+msgstr ""
+
 msgid "working timeout"
 msgstr "مهلت انجام کار"
 
@@ -28754,6 +28973,9 @@ msgstr "y: مقادیر در هر ردیف نرمال‌سازی شده‌اند
 
 msgid "year"
 msgstr "سال"
+
+msgid "year to date"
+msgstr ""
 
 msgid "you do not have permission to edit this dashboard."
 msgstr ""

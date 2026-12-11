@@ -31,7 +31,7 @@ import CheckboxControl from 'src/explore/components/controls/CheckboxControl';
 import SelectControl from 'src/explore/components/controls/SelectControl';
 import { DndColumnSelect } from 'src/explore/components/controls/DndColumnSelectControl/DndColumnSelect';
 
-const DISABLED_TABS = new Set(['saved', 'sqlExpression']);
+const DISABLED_TABS = new Set(['sqlExpression']);
 const DEFAULT_CHILDREN_SHOWN = 100;
 
 const Field = styled.div`
@@ -161,6 +161,7 @@ export default function LevelItem({
         multi={false}
         options={temporal ? temporalOptions : columnOptions}
         disabledTabs={DISABLED_TABS}
+        popoverTitle={label}
         {...(temporal && {
           isTemporal: true,
           ghostButtonText: t('Drop a temporal column here or click'),
@@ -194,6 +195,7 @@ export default function LevelItem({
         multi
         options={columnOptions}
         disabledTabs={DISABLED_TABS}
+        popoverTitle={label}
         value={level[key] ?? []}
         onChange={value => onChange({ ...level, [key]: asColumns(value) })}
       />,
