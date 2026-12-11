@@ -306,7 +306,7 @@ def test_ase_functions_round_trip(function: str) -> None:
         ("RIGHT(x, 2)", "RIGHT(x, 2)"),
         ("LOG(x)", "LOG(x)"),
         ("REPLICATE(x, 2)", "REPLICATE(x, 2)"),
-        ("SQUARE(x)", "POWER(x, 2)"),
+        ("SQUARE(x)", "SQUARE(x)"),
         ("STDDEV(x)", "STDEV(x)"),
         ("VAR_SAMP(x)", "VARIANCE(x)"),
         ("CONVERT(VARCHAR, x, 23)", "CONVERT(VARCHAR, x, 23)"),
@@ -374,3 +374,127 @@ def test_tsql_and_ase_readonly_execution_policy(
             executor._check_security(script)
     else:
         executor._check_security(script)
+
+
+@pytest.mark.parametrize(
+    ("sql", "expected", "formatted"),
+    [
+        ("SELECT current_date()", "SELECT CURRENT_DATE()", "SELECT\n  CURRENT_DATE()"),
+        (
+            "SELECT * FROM t WHERE d = current_date()",
+            "SELECT * FROM t WHERE d = CURRENT_DATE()",
+            "SELECT\n  *\nFROM t\nWHERE\n  d = CURRENT_DATE()",
+        ),
+        (
+            "SELECT CAST(x AS TIMESTAMP)",
+            "SELECT CAST(x AS TIMESTAMP)",
+            "SELECT\n  CAST(x AS TIMESTAMP)",
+        ),
+        (
+            "CREATE TABLE t (ts TIMESTAMP)",
+            "CREATE TABLE t (ts TIMESTAMP)",
+            "CREATE TABLE t (\n  ts TIMESTAMP\n)",
+        ),
+    ],
+    ids=[
+        "current-date-select",
+        "current-date-predicate",
+        "timestamp-cast",
+        "timestamp-ddl",
+    ],
+)
+def test_ase_date_and_timestamp_round_trip(
+    sql: str, expected: str, formatted: str
+) -> None:
+    """ASE dates and row timestamps must not acquire SQL Server semantics."""
+    from superset.sql.parse import SQLStatement, transpile_to_dialect
+
+    assert SQLStatement(sql, "sybase").format() == formatted
+    assert SQLScript(sql, "sybase").format() == formatted
+    assert SQLScript(formatted, "sybase").format() == formatted
+    assert transpile_to_dialect(sql, "sybase", "sybase") == expected
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ("current_date()", "CURRENT_DATE()"),
+        ("CAST(x AS TIMESTAMP)", "CAST(x AS TIMESTAMP)"),
+        ("CONVERT(TIMESTAMP, x)", "CONVERT(TIMESTAMP, x)"),
+    ],
+)
+def test_ase_date_and_timestamp_expression_helpers(
+    expression: str, expected: str
+) -> None:
+    """Sanitization preserves input; nested expressions retain ASE semantics."""
+    from superset.sql.parse import sanitize_clause, SQLStatement
+
+    assert sanitize_clause(expression, "sybase") == expression
+    assert SQLStatement(f"SELECT COALESCE({expression}, NULL)", "sybase").format() == (
+        f"SELECT\n  COALESCE({expected}, NULL)"
+    )
+
+
+@pytest.mark.parametrize("dtype_name", ["TIMESTAMP", "ROWVERSION"])
+def test_ase_timestamp_ast_generation(dtype_name: str) -> None:
+    """Both sqlglot timestamp representations must generate ASE's type name."""
+    from sqlglot import exp
+
+    from superset.sql.dialects.sybase import Sybase
+
+    assert Sybase().generate(exp.DataType(this=exp.DType[dtype_name])) == "TIMESTAMP"
+
+
+@pytest.mark.parametrize(
+    ("sql", "formatted"),
+    [
+        ("SELECT CAST(x AS REAL)", "SELECT\n  CAST(x AS REAL)"),
+        ("SELECT CONVERT(REAL, x)", "SELECT\n  CONVERT(REAL, x)"),
+        ("CREATE TABLE t (c REAL)", "CREATE TABLE t (\n  c REAL\n)"),
+    ],
+)
+def test_ase_real_type_round_trip(sql: str, formatted: str) -> None:
+    """REAL must retain its precision instead of becoming unqualified FLOAT."""
+    from superset.sql.parse import SQLStatement, transpile_to_dialect
+
+    assert SQLStatement(sql, "sybase").format() == formatted
+    assert SQLScript(sql, "sybase").format() == formatted
+    assert transpile_to_dialect(sql, "sybase", "sybase") == sql
+
+
+@pytest.mark.parametrize("function", ["LOG10(x)", "SQUARE(2)", "SQUARE(amount)"])
+def test_ase_numeric_functions_keep_semantics(function: str) -> None:
+    """Keep unary LOG10 and SQUARE's floating-point return type intact."""
+    from superset.sql.parse import sanitize_clause, SQLStatement, transpile_to_dialect
+
+    sql = f"SELECT {function}"
+    assert SQLStatement(sql, "sybase").format() == f"SELECT\n  {function}"
+    assert SQLScript(sql, "sybase").format() == f"SELECT\n  {function}"
+    assert transpile_to_dialect(sql, "sybase", "sybase") == sql
+    assert sanitize_clause(function, "sybase") == function
+    name = function.split("(", 1)[0]
+    assert SQLScript(sql, "sybase").get_disallowed_functions({name}) == {name}
+
+
+@pytest.mark.parametrize("one_block", [False, True])
+@pytest.mark.parametrize("mutate_after_split", [False, True])
+def test_ase_execution_blocks_preserve_date_and_timestamp(
+    one_block: bool, mutate_after_split: bool, mocker: MockerFixture
+) -> None:
+    """Sync and async execution must send ASE SQL through either mutator policy."""
+    from superset.db_engine_specs.sybase import SybaseEngineSpec
+    from superset.sql.execution.executor import build_statement_blocks
+
+    mocker.patch(
+        "superset.sql.execution.executor.app",
+        mocker.Mock(config={"MUTATE_AFTER_SPLIT": mutate_after_split}),
+    )
+    mocker.patch.object(SybaseEngineSpec, "run_multiple_statements_as_one", one_block)
+    database = mocker.Mock()
+    database.mutate_sql_based_on_config.side_effect = lambda sql, **kwargs: sql
+    script = SQLScript("SELECT current_date(); SELECT CAST(x AS TIMESTAMP)", "sybase")
+
+    _, blocks = build_statement_blocks(script, SybaseEngineSpec, database)
+
+    expected = ["SELECT\n  CURRENT_DATE()", "SELECT\n  CAST(x AS TIMESTAMP)"]
+    assert blocks == ([";\n".join(expected)] if one_block else expected)

@@ -27,13 +27,23 @@ from sqlglot.tokens import Token
 class Sybase(TSQL):
     """Keep double quotes distinct from brackets, independent of ASE quoting mode."""
 
+    class Tokenizer(TSQL.Tokenizer):
+        """Retain REAL as a named ASE type rather than conflating it with FLOAT."""
+
+        KEYWORDS = {
+            name: token
+            for name, token in TSQL.Tokenizer.KEYWORDS.items()
+            if name != "REAL"
+        }
+
     class Parser(TSQL.Parser):
         """Preserve ASE function calls and remember double-quoted input tokens."""
 
         # Keep ASE calls opaque where T-SQL normalization changes their meaning:
         # CURRENT_USER cannot take a server ID; LEN differs from CHAR_LENGTH;
         # FORMAT/DATETIME2 are SQL Server-specific; NEWID takes an ASE option;
-        # and ASE calls population variance VAR_POP, not VARIANCE_POP.
+        # ASE calls population variance VAR_POP, not VARIANCE_POP; LOG accepts
+        # no base argument; and SQUARE returns FLOAT rather than POWER's input type.
         FUNCTIONS = {
             name: parser
             for name, parser in TSQL.Parser.FUNCTIONS.items()
@@ -45,6 +55,8 @@ class Sybase(TSQL):
                 "DATEDIFF",
                 "NEWID",
                 "VAR_POP",
+                "LOG10",
+                "SQUARE",
             }
         }
 
@@ -69,8 +81,20 @@ class Sybase(TSQL):
     class Generator(TSQL.Generator):
         """Avoid rewriting an ASE double-quoted string as a bracketed identifier."""
 
-        # ASE has TEXT, not SQL Server's VARCHAR(MAX) replacement.
-        TYPE_MAPPING = {**TSQL.Generator.TYPE_MAPPING, exp.DType.TEXT: "TEXT"}
+        # ASE has TEXT, not SQL Server's VARCHAR(MAX) replacement, and spells
+        # its row timestamp type TIMESTAMP rather than ROWVERSION.
+        TYPE_MAPPING = {
+            **TSQL.Generator.TYPE_MAPPING,
+            exp.DType.TEXT: "TEXT",
+            exp.DType.TIMESTAMP: "TIMESTAMP",
+            exp.DType.ROWVERSION: "TIMESTAMP",
+        }
+
+        # CURRENT_DATE returns a date, whereas GETDATE includes the time.
+        TRANSFORMS = {
+            **TSQL.Generator.TRANSFORMS,
+            exp.CurrentDate: lambda self, expression: "CURRENT_DATE()",
+        }
 
         def identifier_sql(self, expression: exp.Identifier) -> str:
             """Retain double quotes; leave bracketed and generated names to T-SQL."""

@@ -65,7 +65,11 @@ assists people when migrating to a new version.
   connections with **Allow DML** disabled reject bare stored-procedure calls
   such as `sp_help 'x'`, as well as explicit `EXEC`/`EXECUTE` calls. Superset
   cannot determine whether a procedure writes data. Enable **Allow DML** only
-  for connections where procedure execution is intended.
+  for connections where procedure execution is intended. SQL Anywhere has its
+  own engine key, `sybase_sqlany`. Operator-configured
+  `DISALLOWED_SQL_TABLES["sybase"]` entries no longer apply to SQL Anywhere
+  connections; add those entries under `DISALLOWED_SQL_TABLES["sybase_sqlany"]`
+  to retain the same restrictions.
 
 - The default Superset Docker image now uses Python 3.12.
 - The project replaces [`pre-commit`](https://pre-commit.com/) hooks with [`prek`](https://prek.j178.dev/) to run pre-commit checks
