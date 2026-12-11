@@ -3732,7 +3732,7 @@ def test_validate_query_object_group_others_not_supported_error(
     # The refusal names the chart option the user turned on and how to fix it.
     assert str(excinfo.value) == (
         'Group remaining as "Others" is not supported on this semantic view. '
-        "Turn it off to run this chart."
+        "Turn it off to continue."
     )
 
 
