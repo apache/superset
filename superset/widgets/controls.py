@@ -245,6 +245,10 @@ class SortKey(BaseModel):
     descending: bool = False
 
 
+# The grains a binding offers, as ISO 8601 durations (``TimeGrain`` values).
+TimeGrainName = Literal["PT1H", "P1D", "P1W", "P1M", "P3M", "P1Y"]
+
+
 class DataBinding(MetricControl):
     """Query binding for a data-backed widget (mirrors the frontend
     ``DataBindingSpec``). ``datasetId`` and ``metrics`` are mandatory; the rest
@@ -260,6 +264,7 @@ class DataBinding(MetricControl):
         "datasetId",
         "metrics",
         "dimensions",
+        "timeGrain",
         "filters",
         "orderBy",
         "rowLimit",
@@ -275,6 +280,18 @@ class DataBinding(MetricControl):
         title="Dimensions",
         description="Columns to group by (the categories / series).",
         json_schema_extra={"x-control": "column-multi"},
+    )
+    time_grain: TimeGrainName | None = Field(
+        default=None,
+        alias="timeGrain",
+        title="Time grain",
+        description=(
+            "Groups the first dimension, which must be a temporal column, by "
+            "this period: a monthly trend is `P1M` on a date dimension. "
+            "`PT1H` hour, `P1D` day, `P1W` week, `P1M` month, `P3M` quarter, "
+            "`P1Y` year; without `orderBy` the rows sort by period. Unset groups "
+            "by the raw values."
+        ),
     )
     filters: list[BindingFilter] = Field(
         default_factory=list,
@@ -759,8 +776,13 @@ def parse_time_range(value: str) -> str:
     from superset.utils.date_parser import get_since_until
 
     try:
-        get_since_until(time_range=value)
-    # Mixed naive/aware datetimes raise TypeError, years past 9999 OverflowError.
+        since, until = get_since_until(time_range=value)
+        if (
+            since is not None
+            and until is not None
+            and (since.utcoffset() is None) != (until.utcoffset() is None)
+        ):
+            raise ValueError("Time range bounds must both include or omit an offset")
     except (MarshmallowValidationError, ValueError, TypeError, OverflowError) as ex:
         detail = (
             " ".join(str(message) for message in ex.messages)

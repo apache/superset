@@ -125,6 +125,17 @@ def _raise_all_statements_stripped() -> NoReturn:
     )
 
 
+def _raise_no_executable_statements() -> NoReturn:
+    """Raise a clean error for a query that has no executable statements."""
+    raise SupersetErrorException(
+        SupersetError(
+            message=__("The query contains no executable statements."),
+            error_type=SupersetErrorType.INVALID_SQL_ERROR,
+            level=ErrorLevel.ERROR,
+        )
+    )
+
+
 def _has_executable_statements(sql: str, engine: str) -> bool:
     """Best-effort check that mutated SQL still contains executable statements."""
     try:
@@ -154,9 +165,13 @@ def build_statement_blocks(
 
     Returns the (possibly re-parsed) script and the blocks to execute.
 
-    :raises SupersetErrorException: if the mutator strips the query down to
-        nothing executable (e.g. only comments/whitespace)
+    :raises SupersetErrorException: if the query has no executable
+        statements, or if the mutator strips the query down to nothing
+        executable (e.g. only comments/whitespace)
     """
+    if not parsed_script.statements:
+        _raise_no_executable_statements()
+
     blocks: list[str]
     if db_engine_spec.run_multiple_statements_as_one:
         if app.config["MUTATE_AFTER_SPLIT"]:
@@ -882,7 +897,7 @@ class SQLExecutor:
             unqualified tables resolve to (see ``get_unqualified_table_schemas``)
         """
         # 1. Render Jinja2 templates
-        rendered_sql = self._render_sql_template(sql, opts.template_params)
+        rendered_sql = self._render_sql_template(sql, opts)
 
         # 2. Parse SQL with SQLScript - this is the ORIGINAL script
         original_script = SQLScript(rendered_sql, self.database.db_engine_spec.engine)
@@ -905,7 +920,8 @@ class SQLExecutor:
         # Resolve unconditionally, even when an explicit schema is supplied, so
         # the engine's per-query security gate always runs (parity with the
         # estimate path); the explicit schema still wins as the effective target.
-        resolved_schema = self._resolve_query_schema(sql, opts, catalog)
+        # The resolver reads the rendered text, which is what runs, as-is.
+        resolved_schema = self._resolve_query_schema(rendered_sql, opts, catalog)
         schema = opts.schema or resolved_schema
 
         # A query without a schema still reads unqualified tables through the
@@ -1320,25 +1336,28 @@ class SQLExecutor:
             total_execution_time_ms=(time.time() - start_time) * 1000,
         )
 
-    def _render_sql_template(
-        self, sql: str, template_params: dict[str, Any] | None
-    ) -> str:
+    def _render_sql_template(self, sql: str, opts: QueryOptions) -> str:
         """
         Render Jinja2 template with params.
 
+        Partition macros resolve unqualified table names against the
+        request's catalog and schema, the same ones the access check
+        qualifies them with.
+
         :param sql: SQL string potentially containing Jinja2 templates
-        :param template_params: Parameters to pass to the template
+        :param opts: Query options (supplies template params, catalog, schema)
         :returns: Rendered SQL string
         :raises SupersetTemplateException: if the template fails to render
         """
-        if template_params is None:
+        if opts.template_params is None:
             return sql
 
         from superset.jinja_context import get_template_processor
 
         tp = get_template_processor(database=self.database)
+        tp.set_default_location(opts.catalog, opts.schema)
         try:
-            return tp.process_template(sql, **template_params)
+            return tp.process_template(sql, **opts.template_params)
         except TemplateError as ex:
             raise SupersetTemplateException(str(ex)) from ex
 
@@ -1413,13 +1432,13 @@ class SQLExecutor:
         match the schema the engine uses at runtime, and engine-specific
         per-query security gates run on this path too.
 
-        :param sql: Original (pre-render) SQL the query will execute
-        :param opts: Query options (supplies schema, template params)
+        :param sql: Rendered SQL the query will execute, read as-is
+        :param opts: Query options (supplies schema)
         :param catalog: Resolved catalog
         :returns: The runtime-resolved default schema, or None
         """
         return self.database.resolve_query_default_schema(
-            sql, opts.schema, catalog, opts.template_params
+            sql, opts.schema, catalog, rendered=True
         )
 
     def _check_disallowed_tables(

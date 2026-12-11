@@ -97,7 +97,7 @@ Findings that cannot identify both should be filed as questions, not vulnerabili
 
 ## Hold Labels for Sensitive Paths
 
-A PR touching certain paths is automatically tagged with a `hold:audit-*` label and blocked from merging until a reviewer removes it: `check-hold-label` (`no-hold-label.yml`) is a required status check in `.asf.yaml`, and it fails while any `hold:*` label is present.
+A PR touching certain paths is automatically tagged with a `hold:audit-*` label and blocked from merging until a reviewer removes it: `check-hold-label` is a required status check in `.asf.yaml`, set by `wiki-labeler.yml`, and it fails while any `hold:*` label is present.
 
 The labels, the paths that trigger each one, and what to check before removing it are kept in one place, the [Audit Hold Paths](https://github.com/apache/superset/wiki/Audit-Hold-Paths) wiki page (raw markdown: `https://raw.githubusercontent.com/wiki/apache/superset/Audit-Hold-Paths.md`). `wiki-labeler.yml` reads that page, so it is always what CI enforces. Read the section for a label before acting on a PR that carries it.
 
@@ -145,12 +145,19 @@ superset/
 ### Code Comments
 - **Avoid time-specific language** - Don't use words like "now", "currently", "today" in code comments as they become outdated
 - **Write timeless comments** - Comments should remain accurate regardless of when they're read
+- **Architecture decisions** - See the [decision index](docs/decisions/README.md). For durable design choices, state the invariant next to the code and link directly to its decision record.
 
 ## Documentation Requirements
 
 - **docs/**: Update for any user-facing changes
 - **UPDATING.md**: Add breaking changes here
 - **Docstrings**: Required for new functions/classes
+
+## AI Context Files: Ownership and Stale-Content Checks
+
+- **Context files**: `AGENTS.md` (`CLAUDE.md`, `GEMINI.md`, `GPT.md`, and `.github/copilot-instructions.md` symlink to it), `docs/DOCS_CLAUDE.md`, and the Cursor guide file named under Platform-Specific Instructions. A path named in one context file must resolve from the repo root.
+- **Ownership notes**: every change to a context file should name the owning area in the pull request description (for example, the docs area for `docs/DOCS_CLAUDE.md`), so reviewers from that area are requested. Ownership is recorded per change; no owner is implied by this file alone.
+- **Stale-content check**: when a documented path moves or a docs section is reorganized, update every context file that names it in the same change. Before merging a change that moves docs, verify each path named in the context files resolves. A dead pointer found at any time should be fixed promptly in its own small change.
 
 ## Developer Portal: Storybook-to-MDX Documentation
 
@@ -321,7 +328,7 @@ prek run oxlint-frontend   # Frontend linting
 **LLM Note**: This codebase is actively modernizing toward full TypeScript and type safety. Always run `prek run` to validate changes. Follow the ongoing refactors section to avoid deprecated patterns.
 
 ## Active Technologies
-- TypeScript (React 17-style functional components, Node 24 toolchain); Python 3.11+ + Redux chart store (`state.charts`), `@superset-ui/core/components` (`CodeSyntaxHighlighter`, `Loading`), `@apache-superset/core` (translation, theme, `Alert`), `src/components` `CopyToClipboard`; backend `QueryObjectValidationError` + `_get_query` result-type handler (sc-104912-semantic-view-show-sql)
+- TypeScript (React 17-style functional components, Node 26 toolchain); Python 3.11+ + Redux chart store (`state.charts`), `@superset-ui/core/components` (`CodeSyntaxHighlighter`, `Loading`), `@apache-superset/core` (translation, theme, `Alert`), `src/components` `CopyToClipboard`; backend `QueryObjectValidationError` + `_get_query` result-type handler (sc-104912-semantic-view-show-sql)
 - N/A — no persisted change; displays data already carried on the chart-data response (sc-104912-semantic-view-show-sql)
 
 ## Recent Changes
