@@ -8,7 +8,7 @@ name: ASF Allowlist Check
 on:
   workflow_dispatch:
   pull_request:
-    # No `paths` filter: `asf-allowlist-check-required` is a required status check, so it
+    # No `paths` filter: `asf-allowlist-check` is a required status check, so it
     # must report on every PR or PRs that do not touch .github/ stay BLOCKED.
     types: [opened, synchronize, reopened, ready_for_review]
   push:
@@ -25,10 +25,16 @@ on:
 permissions:
   contents: read
 
-# cancel previous workflow jobs for PRs
+# A newer push to a PR cancels that PR's run. Pushes to master and release
+# branches share one group per branch without cancelling: the running run
+# always finishes, and GitHub keeps only the newest pending run, so commits
+# that merged while the queue was backed up collapse into one run instead of
+# each taking a full set of runners.
+# The job checks the tree at the pushed commit, so the surviving run also
+# covers the replaced pushes.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   asf-allowlist-check:
@@ -44,20 +50,3 @@ jobs:
         with:
           # Default scan-glob is .github/**/*.yml, which misses .yaml files.
           scan-glob: ".github/**/*.y*ml"
-
-  asf-allowlist-check-required:
-    needs: [asf-allowlist-check]
-    if: always()
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - name: Check asf-allowlist-check result
-        env:
-          RESULT: ${{ needs.asf-allowlist-check.result }}
-        run: |
-          if [ "$RESULT" != "success" ] && [ "$RESULT" != "skipped" ]; then
-            echo "asf-allowlist-check did not pass (result: $RESULT)"
-            exit 1
-          fi
-          echo "asf-allowlist-check result: $RESULT"

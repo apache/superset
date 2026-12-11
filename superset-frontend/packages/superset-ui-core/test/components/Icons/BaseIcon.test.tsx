@@ -56,3 +56,23 @@ test('a custom icon without aria-hidden keeps its image role and name', () => {
 
   expect(screen.getByRole('img', { name: 'redo' })).toBeInTheDocument();
 });
+
+test('a custom icon names its image role with an explicit aria-label', () => {
+  render(
+    <ThemeProvider theme={mockTheme}>
+      <button type="button">
+        <BaseIconComponent
+          customIcons
+          component={StubSvg}
+          fileName="import"
+          aria-label="Import charts"
+        />
+      </button>
+    </ThemeProvider>,
+  );
+
+  expect(
+    screen.getByRole('img', { name: 'Import charts' }),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('button')).toHaveAccessibleName('Import charts');
+});

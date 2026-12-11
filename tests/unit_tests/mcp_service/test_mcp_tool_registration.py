@@ -69,6 +69,7 @@ EXPECTED_TOOL_OUTPUT_FIELDS = {
     "find_users": "users",
     "generate_bug_report": "report",
     "generate_chart": "chart",
+    "duplicate_chart": "chart",
     "generate_dashboard": "dashboard",
     "generate_explore_link": "form_data_key",
     "get_annotation_layer_info": "descr",
@@ -102,7 +103,9 @@ EXPECTED_TOOL_OUTPUT_FIELDS = {
     "get_widget_info": "widget_type",
     "health_check": "status",
     "list_annotation_layers": "annotation_layers",
+    "list_chart_versions": "versions",
     "list_charts": "charts",
+    "list_dashboard_versions": "versions",
     "list_dashboards": "dashboards",
     "list_databases": "databases",
     "list_datasets": "datasets",
@@ -128,7 +131,9 @@ EXPECTED_TOOL_OUTPUT_FIELDS = {
     "query_dataset": "applied_filters",
     "remove_chart_from_dashboard": "removed_layout_keys",
     "restore_chart": "restored_id",
+    "restore_chart_version": "restored_to",
     "restore_dashboard": "restored_id",
+    "restore_dashboard_version": "restored_to",
     "restore_dataset": "restored_id",
     "save_sql_query": "label",
     "update_chart": "chart",
@@ -169,6 +174,7 @@ MUTATING_TOOLS = {
     "delete_dataset_column",
     "delete_dataset_metric",
     "duplicate_dashboard",
+    "duplicate_chart",
     "execute_sql",
     "generate_chart",
     "generate_dashboard",
@@ -180,7 +186,9 @@ MUTATING_TOOLS = {
     "manage_native_filters",
     "remove_chart_from_dashboard",
     "restore_chart",
+    "restore_chart_version",
     "restore_dashboard",
+    "restore_dashboard_version",
     "restore_dataset",
     "save_sql_query",
     "update_chart",
@@ -219,6 +227,8 @@ DESTRUCTIVE_TOOLS = {
     "manage_dashboard_roles",
     "manage_native_filters",
     "remove_chart_from_dashboard",
+    "restore_chart_version",
+    "restore_dashboard_version",
     "update_chart",
     "update_dashboard",
     "update_dataset",
@@ -308,6 +318,7 @@ def _run(coro):
 # Their optional fields must not advertise a default, or a client that
 # materialises defaults sends nulls for everything the caller never named.
 OMITTED_MEANS_UNCHANGED_TOOLS = (
+    "duplicate_chart",
     "update_chart",
     "update_dashboard",
     "update_dataset",
@@ -962,3 +973,29 @@ async def test_deleted_state_documentation_matches_list_schemas() -> None:
     statement = re.search(r"`deleted_state` is only defined on ([^.]+)\.", doc)
     assert statement is not None
     assert set(re.findall(r"`(list_\w+)`", statement[1])) == supported
+
+
+VERSION_HISTORY_TOOLS: set[str] = {
+    "list_chart_versions",
+    "list_dashboard_versions",
+    "restore_chart_version",
+    "restore_dashboard_version",
+}
+
+
+@pytest.mark.asyncio
+async def test_version_history_tools_are_registered_and_closed_to_guests() -> None:
+    """Version history is edit-gated: never on the embedded-guest allow-list,
+    and never served from the principal-blind response cache."""
+    from superset.mcp_service.mcp_config import (
+        MCP_CACHE_CONFIG,
+        MCP_GUEST_ALLOWED_TOOLS,
+    )
+
+    names: set[str] = {tool.name for tool in await mcp.list_tools()}
+    assert VERSION_HISTORY_TOOLS <= names
+    assert VERSION_HISTORY_TOOLS.isdisjoint(MCP_GUEST_ALLOWED_TOOLS)
+    assert VERSION_HISTORY_TOOLS <= set(MCP_CACHE_CONFIG["excluded_tools"])
+    instructions: str = get_default_instructions()
+    for name in VERSION_HISTORY_TOOLS:
+        assert name in instructions
