@@ -97,6 +97,7 @@ from superset.connectors.sqla.utils import (
 from superset.constants import EPOCH_FORMATS
 from superset.db_engine_specs.base import (
     BaseEngineSpec,
+    PartitionValueTransformPreset,
     reuse_discovered_default_schema,
     TimestampExpression,
 )
@@ -2347,6 +2348,29 @@ class SqlaTable(
         Trino or BigQuery. `None` means offer no pre-fill.
         """
         return self.db_engine_spec.partition_value_transform_default
+
+    @property
+    def partition_value_transform_presets(
+        self,
+    ) -> list[PartitionValueTransformPreset]:
+        """
+        Named transforms the dataset editor offers for the mapping.
+
+        Engine syntax, so they come from the engine spec for the same reason
+        `partition_value_transform_default` does.
+        """
+        return self.db_engine_spec.partition_value_transform_presets
+
+    @property
+    def engine_name(self) -> str | None:
+        """
+        The engine's display name, such as "Apache Impala".
+
+        The dataset editor names the engine that checked a partition value
+        transform ("Works on Apache Impala"); `database.backend` is the URL
+        scheme rather than a name a reader recognises.
+        """
+        return self.db_engine_spec.engine_name
 
     @property
     def partition_filter_mapping(self) -> dict[str, Any] | None:

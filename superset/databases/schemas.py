@@ -1668,6 +1668,15 @@ class EngineInformationSchema(Schema):
             )
         },
     )
+    partition_value_transform_presets = fields.List(
+        fields.Dict(),
+        metadata={
+            "description": (
+                "Named partition value transforms the dataset editor offers: "
+                "key, label, expression, monotonic and temporal_only"
+            )
+        },
+    )
     encrypted_extra_sensitive_fields = fields.Dict(
         keys=fields.String(),
         values=fields.String(),

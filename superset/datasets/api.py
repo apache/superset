@@ -410,6 +410,12 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "columns.type_generic",
         # Engine-supplied pre-fill for the editor's value transform input.
         "partition_value_transform_default",
+        # Engine-supplied named transforms for the editor's "Convert the value"
+        # select.
+        "partition_value_transform_presets",
+        # The engine's display name, which the editor's partition filter
+        # example names as the engine that checked the transform.
+        "engine_name",
         # The resolved mapping summary, which is what Explore's pruning
         # indicator reads. Saving a dataset from Explore reloads this endpoint
         # and replaces the chart's datasource with the response wholesale -- it

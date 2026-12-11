@@ -258,6 +258,25 @@ def compile_timegrain_expression(
     return element.name.replace("{col}", compiler.process(element.col, **kwargs))
 
 
+class PartitionValueTransformPreset(TypedDict):
+    """
+    A named partition value transform the dataset editor offers.
+
+    ``expression`` is engine syntax around ``:value`` and has to pass
+    `validate_partition_mapping` as written, including the refusal of a
+    transform that answers raw epoch instants: every preset buckets its input.
+    ``monotonic`` is the order-preservation the editor declares for the owner
+    when the preset is chosen. ``temporal_only`` marks a preset that only
+    makes sense for a date or timestamp source column.
+    """
+
+    key: str
+    label: str
+    expression: str
+    monotonic: bool
+    temporal_only: bool
+
+
 class MetricType(TypedDict, total=False):
     """
     Type for metrics return by `get_metrics`.
@@ -891,6 +910,13 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
     # default only belongs on engines where it actually parses; `None` means the
     # editor offers no pre-fill and the owner writes the transform themselves.
     partition_value_transform_default: str | None = None
+
+    # Named value transforms the dataset editor offers in its "Convert the
+    # value" select, ahead of a custom expression. Engine syntax, like the
+    # default above, so an engine only lists presets that parse there. The
+    # first temporal preset is what the editor pre-fills for a date or
+    # timestamp source column.
+    partition_value_transform_presets: list[PartitionValueTransformPreset] = []
 
     # Whether the dataset editor should offer partition filter mapping at all.
     # This is a structural property of the engine, not a pre-fill: mapping a
@@ -3807,6 +3833,9 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             ),
             "partition_value_transform_default": (
                 cls.partition_value_transform_default
+            ),
+            "partition_value_transform_presets": (
+                cls.partition_value_transform_presets
             ),
             "encrypted_extra_sensitive_fields": (
                 cls.encrypted_extra_sensitive_field_labels()

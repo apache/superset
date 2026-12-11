@@ -140,6 +140,66 @@ class HiveEngineSpec(PrestoEngineSpec):
 
     # A numeric key does not reveal its bucket size or timezone.
     partition_value_transform_default = None
+    # Every epoch preset floors to a bucket: a bare `unix_timestamp(:value)`
+    # answers raw instants and is refused (see `epoch_mapping_refusal`). The
+    # value is cast so a text filter value and a typed time-range bound read
+    # the same. `unix_timestamp` follows the session timezone, as the admin
+    # docs say; no preset converts timezones.
+    partition_value_transform_presets = [
+        {
+            "key": "epoch_seconds_day",
+            "label": "Epoch seconds · day",
+            "expression": (
+                "CAST(floor(unix_timestamp(CAST(:value AS TIMESTAMP)) / 86400) "
+                "* 86400 AS BIGINT)"
+            ),
+            "monotonic": True,
+            "temporal_only": True,
+        },
+        {
+            "key": "epoch_seconds_hour",
+            "label": "Epoch seconds · hour",
+            "expression": (
+                "CAST(floor(unix_timestamp(CAST(:value AS TIMESTAMP)) / 3600) "
+                "* 3600 AS BIGINT)"
+            ),
+            "monotonic": True,
+            "temporal_only": True,
+        },
+        {
+            "key": "epoch_milliseconds_day",
+            "label": "Epoch milliseconds · day",
+            "expression": (
+                "CAST(floor(unix_timestamp(CAST(:value AS TIMESTAMP)) / 86400) "
+                "* 86400000 AS BIGINT)"
+            ),
+            "monotonic": True,
+            "temporal_only": True,
+        },
+        {
+            "key": "date_string",
+            "label": "Date string (yyyy-MM-dd)",
+            "expression": "date_format(CAST(:value AS TIMESTAMP), 'yyyy-MM-dd')",
+            "monotonic": True,
+            "temporal_only": True,
+        },
+        {
+            "key": "date_number",
+            "label": "Date number (yyyyMMdd)",
+            "expression": (
+                "CAST(date_format(CAST(:value AS TIMESTAMP), 'yyyyMMdd') AS INT)"
+            ),
+            "monotonic": True,
+            "temporal_only": True,
+        },
+        {
+            "key": "same_value",
+            "label": "Same value",
+            "expression": ":value",
+            "monotonic": True,
+            "temporal_only": False,
+        },
+    ]
     # Hive tables are laid out as partition directories, so mirroring a filter
     # onto the partition column lets the engine prune them.
     supports_partition_filter_mapping = True

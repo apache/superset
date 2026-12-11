@@ -27,7 +27,7 @@ tests exist to catch.
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import patch, PropertyMock
 
 import pytest
 from flask import Flask
@@ -663,6 +663,33 @@ def test_the_engine_transform_default_is_readable_over_the_api() -> None:
     from superset.datasets.api import DatasetRestApi
 
     assert "partition_value_transform_default" in DatasetRestApi.show_columns
+
+
+def test_the_engine_presets_and_name_are_readable_over_the_api() -> None:
+    """
+    The editor's "Convert the value" select lists the presets, and its example
+    names the engine that checked the conversion.
+    """
+    from superset.datasets.api import DatasetRestApi
+
+    assert "partition_value_transform_presets" in DatasetRestApi.show_columns
+    assert "engine_name" in DatasetRestApi.show_columns
+
+
+def test_the_dataset_carries_its_engine_presets_and_name() -> None:
+    from superset.db_engine_specs.hive import HiveEngineSpec
+
+    table = SqlaTable(
+        table_name="events",
+        database=Database(database_name="hive", sqlalchemy_uri="hive://"),
+    )
+
+    with patch.object(Database, "db_engine_spec", new_callable=PropertyMock) as spec:
+        spec.return_value = HiveEngineSpec
+        assert table.partition_value_transform_presets == (
+            HiveEngineSpec.partition_value_transform_presets
+        )
+        assert table.engine_name == HiveEngineSpec.engine_name
 
 
 def test_the_show_endpoint_exposes_the_mapping_summary() -> None:
