@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import logging
 from typing import Any, TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
@@ -27,6 +28,7 @@ from werkzeug.test import TestResponse
 
 from superset import db, security_manager
 from superset.commands.dataset.exceptions import DatasetUpdateFailedError
+from superset.exceptions import SupersetGenericDBErrorException, SupersetParseError
 from superset.utils import json
 from superset.versioning.api_helpers import EntityVersionInfo
 
@@ -1011,3 +1013,36 @@ def test_get_dataset_is_not_stored_by_browsers(
 
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        SupersetGenericDBErrorException(
+            message="002028 (42601): ambiguous column name 'NORMALISED_SKU'"
+        ),
+        SupersetParseError(
+            sql="SELECT a. FROM t",
+            engine=None,
+            message="Error parsing near '.' at line 16:38",
+        ),
+    ],
+    ids=["ambiguous_column", "malformed_sql"],
+)
+def test_refresh_dataset_with_unrunnable_sql_returns_422(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+) -> None:
+    """Customer-caused SQL errors during a refresh are a 422 with a WARNING,
+    not an unhandled 500 logged at ERROR."""
+    mocker.patch("superset.datasets.api.RefreshDatasetCommand.run", side_effect=error)
+
+    with caplog.at_level(logging.WARNING):
+        response = client.put("/api/v1/dataset/1/refresh")
+
+    assert response.status_code == 422
+    assert "Fatal error" not in response.json["message"]
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]

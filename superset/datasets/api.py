@@ -108,6 +108,8 @@ from superset.datasets.schemas import (
 )
 from superset.exceptions import (
     OAuth2RedirectError,
+    SupersetGenericDBErrorException,
+    SupersetParseError,
     SupersetSecurityException,
     SupersetSyntaxErrorException,
     SupersetTemplateException,
@@ -1271,6 +1273,17 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 exc_info=True,
             )
             return self.response_422(message=str(ex))
+        except (SupersetGenericDBErrorException, SupersetParseError) as ex:
+            # The dataset's own SQL is unrunnable (ambiguous column, malformed
+            # SELECT, ...) -- a caller-correctable condition, not a server
+            # fault. Left to escape, ``@safe`` would log it at ERROR and
+            # return a 500.
+            logger.warning(
+                "Error refreshing dataset %s: %s",
+                self.__class__.__name__,
+                ex.message,
+            )
+            return self.response_422(message=ex.message)
 
     @expose("/<pk>/detect_datetime_formats", methods=("POST",))
     @protect()
