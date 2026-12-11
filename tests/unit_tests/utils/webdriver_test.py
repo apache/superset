@@ -94,6 +94,33 @@ def mock_app():
     return app
 
 
+def test_non_timeout_navigation_error_propagates_without_logging_url(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Navigation errors bypass the post-navigation screenshot error logger."""
+    manager = MagicMock()
+    context = manager.get_browser.return_value.new_context.return_value
+    page = context.new_page.return_value
+    url = "https://fixture:synthetic@host.invalid/?token=example#fragment"
+    error = PlaywrightError(f"Page.goto failed navigating to {url}")
+    page.goto.side_effect = error
+    driver = WebDriverPlaywright("", (80, 60), browser_manager=manager)
+
+    with (
+        patch("superset.utils.webdriver.PLAYWRIGHT_AVAILABLE", True),
+        patch("superset.utils.webdriver.logger") as logger,
+        pytest.raises(PlaywrightError) as caught,
+    ):
+        driver.get_screenshot(url, "chart-container")
+
+    assert caught.value is error
+    page.goto.assert_called_once()
+    page.locator.assert_not_called()
+    context.close.assert_called_once()
+    logger.exception.assert_not_called()
+    assert url not in caplog.text
+
+
 class TestPlaywrightAvailabilityCheck:
     """Test comprehensive Playwright availability checking."""
 

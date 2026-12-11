@@ -55,7 +55,11 @@ and page or chart readiness timeouts return
 
 Each user may run at most one PNG capture per MCP process, within the global
 `MCP_PNG_PREVIEW_MAX_CONCURRENT` cap. Excess requests return `ServerBusy` without
-queuing. Concurrency must be a positive integer, the per-user rate limit a
+queuing or consuming rate quota. The capture pool's capacity is fixed by the
+first admission or pool initialization. Lowering the configured concurrency cap
+takes effect for subsequent admissions; raising it above that initial capacity
+requires restarting the MCP process.
+Concurrency must be a positive integer, the per-user rate limit a
 nonnegative integer (`0` disables it), and the rate window positive and finite.
 Count limits reject strings, booleans, and floats, including whole-number floats.
 Invalid numeric limits return `ConfigurationError` without reserving a capture.

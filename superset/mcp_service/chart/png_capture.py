@@ -22,8 +22,8 @@ MCP host down: the kill switch, admission control (a per-process concurrency cap
 and per-user concurrency and rate limits), the hard capture timeout that kills
 the browser, and actionable errors for browser setup failures.
 
-All limits are read from the Flask config on every call, except the pool size,
-which is fixed when the first capture runs.
+All limits are read from the Flask config on every call. Admission also respects
+the pool capacity, pinned by the first admission or pool initialization.
 """
 
 from __future__ import annotations
@@ -306,6 +306,9 @@ class _Admission:
                 )
             )
         with self._lock:
+            # Pin capacity before admitting work: config changes between
+            # admission and submission must not create a smaller worker pool.
+            concurrent = min(concurrent, _capture_pool_capacity(concurrent))
             self._forget_idle_users(now, window)
             hits = self._hits.get(user_id)
             if limit > 0 and hits is not None:
@@ -367,26 +370,38 @@ admission = _Admission()
 
 _executor_lock = threading.Lock()
 _executor: ThreadPoolExecutor | None = None
+_executor_capacity: int | None = None
+
+
+def _capture_pool_capacity(configured: int) -> int:
+    """Pin a shared capacity for admission and the pool, without starting workers."""
+    global _executor_capacity  # noqa: PLW0603
+    with _executor_lock:
+        if _executor_capacity is None:
+            _executor_capacity = configured
+        return _executor_capacity
 
 
 def get_executor() -> ThreadPoolExecutor:
     """Dedicated capture pool, kept apart from the transport-auth pool."""
     global _executor  # noqa: PLW0603
+    capacity = _capture_pool_capacity(max_concurrent_captures())
     with _executor_lock:
         if _executor is None:
             _executor = ThreadPoolExecutor(
-                max_workers=max_concurrent_captures(), thread_name_prefix="mcp-png"
+                max_workers=capacity, thread_name_prefix="mcp-png"
             )
         return _executor
 
 
 def reset_state_for_tests() -> None:
     """Drop the pool and counters so a test can apply its own limits."""
-    global _executor  # noqa: PLW0603
+    global _executor, _executor_capacity  # noqa: PLW0603
     with _executor_lock:
         if _executor is not None:
             _executor.shutdown(wait=False)
         _executor = None
+        _executor_capacity = None
     admission.reset()
 
 

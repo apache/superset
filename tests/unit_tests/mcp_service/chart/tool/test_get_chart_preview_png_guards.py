@@ -472,6 +472,72 @@ async def test_refused_requests_do_not_consume_the_users_quota(
 
 
 @pytest.mark.asyncio
+async def test_config_increase_does_not_queue_or_charge_rate_limit(
+    png_preview_enabled: Any,
+) -> None:
+    """Admission must not exceed the worker count of an existing capture pool."""
+    entered = threading.Event()
+    release = threading.Event()
+
+    def slow(manager: Any) -> bytes:
+        """Occupy the capture pool until the second request has been checked."""
+        entered.set()
+        assert release.wait(10)
+        return PNG.getvalue()
+
+    with (
+        patch.dict(png_preview_enabled.config, {"MCP_PNG_PREVIEW_MAX_CONCURRENT": 1}),
+        capture_environment(slow),
+    ):
+        g.user = SimpleNamespace(id=11)
+        first = asyncio.create_task(module._generate_png_preview(104, request()))
+        try:
+            assert await asyncio.to_thread(entered.wait, 5)
+            png_preview_enabled.config["MCP_PNG_PREVIEW_MAX_CONCURRENT"] = 2
+            g.user = SimpleNamespace(id=29)
+            # A queued capture would eventually finish after release; inspect
+            # admission before letting the occupied worker finish instead.
+            denied = png_capture.admission.acquire(29)
+            try:
+                assert denied is not None
+                assert denied.error.error_type == "ServerBusy"
+                assert 29 not in png_capture.admission._hits
+                assert png_capture.admission._active == 1
+            finally:
+                png_capture.admission.release(29)
+        finally:
+            release.set()
+            assert (await first).width == 80
+            await wait_until(lambda: png_capture.admission._active == 0)
+        assert (await module._generate_png_preview(104, request())).width == 80
+
+
+@pytest.mark.parametrize("configured", [1, 3])
+def test_admission_and_pool_share_capacity_before_submission(
+    png_preview_enabled: Any, configured: int
+) -> None:
+    """A config change between admission and pool creation cannot shrink workers."""
+    with patch.dict(png_preview_enabled.config, {"MCP_PNG_PREVIEW_MAX_CONCURRENT": 2}):
+        assert png_capture.admission.acquire(11) is None
+        png_preview_enabled.config["MCP_PNG_PREVIEW_MAX_CONCURRENT"] = configured
+        try:
+            assert png_capture.get_executor()._max_workers == 2
+            denied = png_capture.admission.acquire(29)
+            if configured == 1:
+                assert denied is not None
+                assert denied.error.error_type == "ServerBusy"
+            else:
+                assert denied is None
+                denied = png_capture.admission.acquire(31)
+                assert denied is not None
+                assert denied.error.error_type == "ServerBusy"
+                assert 31 not in png_capture.admission._hits
+        finally:
+            for user_id in (11, 29, 31):
+                png_capture.admission.release(user_id)
+
+
+@pytest.mark.asyncio
 async def test_rate_limit_zero_disables_the_limit(png_preview_enabled: Any) -> None:
     g.user = SimpleNamespace(id=11)
     with (
