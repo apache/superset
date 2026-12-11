@@ -18,7 +18,6 @@
  */
 import { createRef } from 'react';
 import fetchMock from 'fetch-mock';
-import rison from 'rison';
 import {
   AppSection,
   Behavior,
@@ -37,31 +36,150 @@ import {
 import { DateFilterTestKey } from 'src/explore/components/controls/DateFilterControl/utils';
 import TimeFilterPlugin from './TimeFilterPlugin';
 import { PluginFilterTimeProps } from './types';
+import {
+  CHECK_ROUTE,
+  checkBound,
+  checkLimit,
+  lookBackFailure,
+  lookForwardFailure,
+  mockTimeRangeCheck,
+  spanFailure,
+  unboundedFailure,
+  type CheckAnswer,
+} from 'spec/helpers/timeRangeCheck';
 
-const SERVER: Record<string, [string, string]> = {
-  'today : now': ['2025-05-31T00:00:00', '2025-05-31T14:30:00'],
-  'No filter': ['', ''],
-  'Last year': ['2024-05-31T00:00:00', '2025-05-31T00:00:00'],
-  'Last month': ['2025-04-30T00:00:00', '2025-05-31T00:00:00'],
-  '2023-01-01 : 2023-02-01': ['2023-01-01T00:00:00', '2023-02-01T00:00:00'],
+const SPAN = checkLimit('dashboard', 3, 'P1M', '3 months');
+const LOOK_BACK = checkLimit('dashboard', 13, 'P1M', '13 months');
+const NO_FUTURE = checkLimit('dashboard', 0, 'P1D', '0 days');
+
+const SERVER_LIMITS: CheckAnswer['limits'] = {
+  earliest_start: checkBound(
+    '2024-04-30T00:00:00',
+    'Apr 30, 2024 (13 months ago)',
+    'Before the earliest start allowed (Apr 30, 2024)',
+  ),
+  latest_end: checkBound('2025-06-01T00:00:00', 'today', 'After today', {
+    zero: true,
+  }),
+  today_span: SPAN,
+  use_last: {
+    value: 'DATEADD(DATETIME("today"), -3, month) : today',
+    label: '3 months',
+  },
+  line_parts: 'up to 3 months, within the last 13 months, no future dates',
+};
+
+const SERVER_RANGES: CheckAnswer['ranges'] = {
+  'No filter': {
+    since: null,
+    until: null,
+    failures: [
+      unboundedFailure(
+        'Choose a start and an end date. Time range limits are on.',
+      ),
+    ],
+  },
+  'Last day': { since: '2025-05-30T00:00:00', until: '2025-05-31T00:00:00' },
+  'Last week': { since: '2025-05-24T00:00:00', until: '2025-05-31T00:00:00' },
+  'Last month': { since: '2025-04-30T00:00:00', until: '2025-05-31T00:00:00' },
+  'Last quarter': {
+    since: '2025-02-28T00:00:00',
+    until: '2025-05-31T00:00:00',
+  },
+  'Last year': {
+    since: '2024-05-31T00:00:00',
+    until: '2025-05-31T00:00:00',
+    failures: [spanFailure(SPAN, '12 months', '2025-02-28T00:00:00')],
+  },
+  'previous calendar week': {
+    since: '2025-05-19T00:00:00',
+    until: '2025-05-26T00:00:00',
+  },
+  'previous calendar month': {
+    since: '2025-04-01T00:00:00',
+    until: '2025-05-01T00:00:00',
+  },
+  'previous calendar quarter': {
+    since: '2025-01-01T00:00:00',
+    until: '2025-04-01T00:00:00',
+  },
+  'previous calendar year': {
+    since: '2024-01-01T00:00:00',
+    until: '2025-01-01T00:00:00',
+    failures: [
+      spanFailure(SPAN, '12 months', '2024-10-01T00:00:00'),
+      lookBackFailure(
+        LOOK_BACK,
+        'Apr 30, 2024 (13 months ago)',
+        '2024-04-30T00:00:00',
+      ),
+    ],
+  },
+  'Current day': { since: '2025-05-31T00:00:00', until: '2025-06-01T00:00:00' },
+  'Current week': {
+    since: '2025-05-26T00:00:00',
+    until: '2025-06-02T00:00:00',
+    failures: [lookForwardFailure(NO_FUTURE, 'today', '2025-06-01T00:00:00')],
+  },
+  'week to date': {
+    since: '2025-05-26T00:00:00',
+    until: '2025-06-01T00:00:00',
+  },
+  'Current month': {
+    since: '2025-05-01T00:00:00',
+    until: '2025-06-01T00:00:00',
+  },
+  'month to date': {
+    since: '2025-05-01T00:00:00',
+    until: '2025-06-01T00:00:00',
+  },
+  'Current quarter': {
+    since: '2025-04-01T00:00:00',
+    until: '2025-07-01T00:00:00',
+    failures: [lookForwardFailure(NO_FUTURE, 'today', '2025-06-01T00:00:00')],
+  },
+  'quarter to date': {
+    since: '2025-04-01T00:00:00',
+    until: '2025-06-01T00:00:00',
+  },
+  'Current year': {
+    since: '2025-01-01T00:00:00',
+    until: '2026-01-01T00:00:00',
+    failures: [
+      spanFailure(SPAN, '12 months', '2025-10-01T00:00:00'),
+      lookForwardFailure(NO_FUTURE, 'today', '2025-06-01T00:00:00'),
+    ],
+  },
+  'year to date': {
+    since: '2025-01-01T00:00:00',
+    until: '2025-06-01T00:00:00',
+    failures: [spanFailure(SPAN, '5 months', '2025-03-01T00:00:00')],
+  },
+  '2023-01-01 : 2023-02-01': {
+    since: '2023-01-01T00:00:00',
+    until: '2023-02-01T00:00:00',
+    failures: [
+      lookBackFailure(
+        LOOK_BACK,
+        'Apr 30, 2024 (13 months ago)',
+        '2024-04-30T00:00:00',
+      ),
+    ],
+  },
 };
 
 beforeAll(() => fetchMock.mockGlobal());
 afterAll(() => fetchMock.hardReset());
 beforeEach(() => {
-  fetchMock.get('glob:*/api/v1/time_range/*', ({ url }: { url: string }) => {
-    const request = rison.decode(new URL(url).searchParams.get('q')!) as
-      | string
-      | { timeRange: string }[];
-    const items =
-      typeof request === 'string' ? [{ timeRange: request }] : request;
-    return {
-      result: items.map(({ timeRange }) => {
-        const [since, until] = SERVER[timeRange] ?? ['', ''];
-        return { since, until, timeRange, shift: null };
-      }),
-    };
-  });
+  mockTimeRangeCheck(request => ({
+    limits: {
+      ...SERVER_LIMITS,
+      line: request.on_dashboard
+        ? 'Limit on this dashboard: up to 3 months, within the last 13 months, no future dates'
+        : 'Limit on this dashboard: up to 3 months, within the last 13 months, no future dates.',
+    },
+    ranges: SERVER_RANGES,
+  }));
 });
 afterEach(() => {
   fetchMock.clearHistory().removeRoutes();
@@ -225,14 +343,14 @@ test('limits that arrive late are checked against the current value', async () =
 });
 
 test('limits on: a failed check is not cached, so the same value is checked again after it', async () => {
-  const realGet = SupersetClient.get.bind(SupersetClient);
+  const realPost = SupersetClient.post.bind(SupersetClient);
   let down = true;
-  const get = jest
-    .spyOn(SupersetClient, 'get')
+  const post = jest
+    .spyOn(SupersetClient, 'post')
     .mockImplementation(request =>
       down
         ? Promise.reject({ error: 'Request timed out', statusText: 'timeout' })
-        : realGet(request),
+        : realPost(request),
     );
   const state: FilterState = { value: 'Last month' };
   const { setDataMask, rerender } = renderPlugin(LIMITS, state);
@@ -242,33 +360,33 @@ test('limits on: a failed check is not cached, so the same value is checked agai
     validateStatus: 'error',
     limitInvalid: true,
   });
-  const requests = get.mock.calls.length;
+  const requests = post.mock.calls.length;
   down = false;
 
   rerender(LIMITS, { ...state, limitInvalid: true });
 
   await waitFor(() => expect(setDataMask).toHaveBeenCalledTimes(2));
-  expect(get.mock.calls.length).toBeGreaterThan(requests);
+  expect(post.mock.calls.length).toBeGreaterThan(requests);
   expect(setDataMask).toHaveBeenLastCalledWith({
     extraFormData: { time_range: 'Last month' },
     filterState: { value: 'Last month' },
   });
-  get.mockRestore();
+  post.mockRestore();
 });
 
 test('limits on: a checked result is still reused for the same value', async () => {
-  const get = jest.spyOn(SupersetClient, 'get');
+  const post = jest.spyOn(SupersetClient, 'post');
   const state: FilterState = { value: 'Last month' };
   const { setDataMask, rerender } = renderPlugin(LIMITS, state);
 
   await waitFor(() => expect(setDataMask).toHaveBeenCalledTimes(1));
-  const requests = get.mock.calls.length;
+  const requests = post.mock.calls.length;
 
   rerender(LIMITS, { ...state, limitInvalid: true });
 
   await waitFor(() => expect(setDataMask).toHaveBeenCalledTimes(2));
-  expect(get.mock.calls.length).toBe(requests);
-  get.mockRestore();
+  expect(post.mock.calls.length).toBe(requests);
+  post.mockRestore();
 });
 
 test('limits on: the filter error shows under the picker', async () => {
@@ -528,7 +646,7 @@ test('without form data, the plugin renders nothing and does not throw', () => {
 
 test('a failed range lookup shows a control-only message without claiming chart queries are paused', async () => {
   fetchMock.removeRoutes();
-  fetchMock.get('glob:*/api/v1/time_range/*', { status: 500, body: {} });
+  fetchMock.post(CHECK_ROUTE, { status: 500, body: {} });
   const state: FilterState = { value: 'Last month' };
   const { setDataMask, rerender } = renderPlugin(LIMITS, state);
 

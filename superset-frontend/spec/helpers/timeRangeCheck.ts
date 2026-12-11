@@ -1,0 +1,271 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import fetchMock from 'fetch-mock';
+import type { Level } from '@superset-ui/core';
+import type {
+  CheckBound,
+  CheckedLimits,
+  CheckLimit,
+  LimitField,
+  LimitReason,
+} from 'src/utils/timeRangeLimits';
+
+/*
+ * Canned answers of `POST /api/v1/time_range_limits/check/` for tests: each
+ * time range gets the answer the test gives it, word for word. Nothing here
+ * works out a limit; the server's own tests cover that.
+ */
+
+export const CHECK_ROUTE = 'glob:*/api/v1/time_range_limits/check/';
+
+export type CheckRequest = {
+  levels: Level[];
+  ranges: { key: string; time_range: string }[];
+  on_dashboard: boolean;
+};
+
+export type CheckFailure = {
+  reason: LimitReason;
+  rule: 'max_span' | 'max_look_back' | 'max_look_forward' | null;
+  field: LimitField;
+  limit: CheckLimit | null;
+  bound: string | null;
+  length_text: string | null;
+  message: string;
+};
+
+/** One time range's answer: resolved ends and failures, or why not. */
+export type CheckRange =
+  | {
+      since: string | null;
+      until: string | null;
+      line?: string;
+      failures?: CheckFailure[];
+    }
+  | { error: string }
+  | { startAfterEnd: true };
+
+export type CheckAnswer = {
+  limits?: Partial<CheckedLimits>;
+  ranges: Record<string, CheckRange>;
+};
+
+type Canned = CheckAnswer | { status: number; body?: unknown };
+
+export const NO_CHECK_LIMITS: CheckedLimits = {
+  status: 'none',
+  earliest_start: null,
+  latest_end: null,
+  today_span: null,
+  use_last: null,
+  line_parts: '',
+  line: '',
+};
+
+export const checkLimit = (
+  source: CheckLimit['source'],
+  quantity: number,
+  timeGrain: string,
+  text: string,
+  subDay = false,
+): CheckLimit => ({
+  source,
+  quantity,
+  time_grain: timeGrain,
+  sub_day: subDay,
+  text,
+});
+
+export const checkBound = (
+  value: string,
+  text: string,
+  dayReason: string,
+  { subDay = false, zero = false } = {},
+): CheckBound => ({
+  value,
+  sub_day: subDay,
+  zero,
+  text,
+  day_reason: dayReason,
+});
+
+export const spanFailure = (
+  limit: CheckLimit,
+  lengthText: string,
+  bound: string | null = null,
+): CheckFailure => ({
+  reason: 'MAX_SPAN_EXCEEDED',
+  rule: 'max_span',
+  field: 'range',
+  limit,
+  bound,
+  length_text: lengthText,
+  message: `Range can't be longer than ${limit.text}. This one is ${lengthText}.`,
+});
+
+export const lookBackFailure = (
+  limit: CheckLimit,
+  date: string,
+  bound: string | null = null,
+): CheckFailure => ({
+  reason: 'MAX_LOOK_BACK_EXCEEDED',
+  rule: 'max_look_back',
+  field: 'start',
+  limit,
+  bound,
+  length_text: null,
+  message: `Start can't be earlier than ${date}.`,
+});
+
+export const lookForwardFailure = (
+  limit: CheckLimit,
+  date: string,
+  bound: string | null = null,
+): CheckFailure => ({
+  reason: 'MAX_LOOK_FORWARD_EXCEEDED',
+  rule: 'max_look_forward',
+  field: 'end',
+  limit,
+  bound,
+  length_text: null,
+  message: `End can't be later than ${date}.`,
+});
+
+export const unboundedFailure = (
+  message: string,
+  field: LimitField = 'range',
+): CheckFailure => ({
+  reason: 'UNBOUNDED_RANGE',
+  rule: null,
+  field,
+  limit: null,
+  bound: null,
+  length_text: null,
+  message,
+});
+
+export const noValidRangeFailure = (message: string): CheckFailure => ({
+  reason: 'NO_VALID_RANGE',
+  rule: null,
+  field: 'range',
+  limit: null,
+  bound: null,
+  length_text: null,
+  message,
+});
+
+/** A failure with its message prefixed as a time comparison's. */
+export const offsetFailure = (
+  offset: string,
+  failure: CheckFailure,
+): CheckFailure => ({
+  ...failure,
+  message: `Time comparison "${offset}": ${failure.message}`,
+});
+
+/** The body `/check/` answers `request` with, from `answer`. */
+export function checkResult(request: CheckRequest, answer: CheckAnswer) {
+  const limits = { ...NO_CHECK_LIMITS, status: 'ok', ...answer.limits };
+  return {
+    result: {
+      now: '2025-05-31T14:30:00',
+      today: '2025-05-31T00:00:00',
+      timezone: 'UTC',
+      limits,
+      ranges: request.ranges.map(({ key, time_range: timeRange }) => {
+        const range = answer.ranges[timeRange];
+        if (!range) {
+          return {
+            key,
+            status: 'error',
+            reason: 'UNEXPECTED_TIME_RANGE',
+            message: `No canned answer for "${timeRange}"`,
+          };
+        }
+        if ('error' in range) {
+          return {
+            key,
+            status: 'error',
+            reason: 'UNEXPECTED_TIME_RANGE',
+            message: range.error,
+          };
+        }
+        if ('startAfterEnd' in range) {
+          return {
+            key,
+            status: 'error',
+            reason: 'START_AFTER_END',
+            message: 'From date cannot be larger than to date',
+          };
+        }
+        return {
+          key,
+          status: 'ok',
+          since: range.since,
+          until: range.until,
+          line: range.line ?? limits.line,
+          failures: range.failures ?? [],
+        };
+      }),
+    },
+  };
+}
+
+export const checkRequestOf = (options: { body?: unknown }): CheckRequest =>
+  JSON.parse(String(options.body));
+
+type CannedCheck =
+  | Canned
+  | ((request: CheckRequest) => Canned | Promise<Canned>);
+
+const answerWith =
+  (canned: CannedCheck) =>
+  async ({ options }: { options: { body?: unknown } }) => {
+    const request = checkRequestOf(options);
+    const answer =
+      typeof canned === 'function' ? await canned(request) : canned;
+    return 'ranges' in answer ? checkResult(request, answer) : answer;
+  };
+
+/**
+ * Answer `/check/` with `canned`, or with what `canned(request)` gives: a
+ * `CheckAnswer`, or a `{ status, body }` response as is.
+ */
+export function mockTimeRangeCheck(canned: CannedCheck) {
+  fetchMock.post(CHECK_ROUTE, answerWith(canned));
+}
+
+/**
+ * `mockTimeRangeCheck` as a route named `name`, for tests that remove the
+ * route or count its calls by name.
+ */
+export function mockNamedTimeRangeCheck(name: string, canned: CannedCheck) {
+  fetchMock.post(CHECK_ROUTE, answerWith(canned), { name });
+}
+
+/** Every `/check/` request sent so far, oldest first. */
+export const checkRequests = (): CheckRequest[] =>
+  fetchMock.callHistory
+    .calls()
+    .filter(call => call.url.includes('/api/v1/time_range_limits/check/'))
+    .map(call => checkRequestOf(call.options as { body?: unknown }));
+
+/** The time ranges of every `/check/` request sent so far. */
+export const checkedTimeRanges = (): string[][] =>
+  checkRequests().map(request => request.ranges.map(range => range.time_range));

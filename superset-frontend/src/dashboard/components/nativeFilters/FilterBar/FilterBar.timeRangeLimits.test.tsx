@@ -26,7 +26,12 @@ import {
   within,
 } from 'spec/helpers/testing-library';
 import reducerIndex from 'spec/helpers/reducerIndex';
-import rison from 'rison';
+import {
+  checkLimit,
+  mockNamedTimeRangeCheck,
+  spanFailure,
+  type CheckAnswer,
+} from 'spec/helpers/timeRangeCheck';
 import { removeChart } from 'src/components/Chart/chartAction';
 import { stateWithoutNativeFilters } from 'spec/fixtures/mockStore';
 import { testWithId } from 'src/utils/testUtils';
@@ -143,11 +148,77 @@ const LIMITS_SPAN_90 = {
   ...LIMITS_UNSET,
   max_span: { quantity: 90, time_grain: 'P1D' },
 };
-const TIME_SERVER: Record<string, [string, string]> = {
-  'today : now': ['2026-10-30T00:00:00', '2026-10-30T12:00:00'],
-  'Last year': ['2025-10-30T00:00:00', '2026-10-30T00:00:00'],
-  'Last month': ['2026-09-30T00:00:00', '2026-10-30T00:00:00'],
-  'Last week': ['2026-10-23T00:00:00', '2026-10-30T00:00:00'],
+const SERVER_SPAN = checkLimit('dashboard', 90, 'P1D', '90 days');
+const CUSTOM_WEEK = '2026-10-23T00:00:00 : 2026-10-30T00:00:00';
+const TIME_SERVER: CheckAnswer['ranges'] = {
+  'Last day': { since: '2026-10-29T00:00:00', until: '2026-10-30T00:00:00' },
+  'Last week': { since: '2026-10-23T00:00:00', until: '2026-10-30T00:00:00' },
+  'Last month': { since: '2026-09-30T00:00:00', until: '2026-10-30T00:00:00' },
+  'Last quarter': {
+    since: '2026-07-30T00:00:00',
+    until: '2026-10-30T00:00:00',
+    failures: [spanFailure(SERVER_SPAN, '92 days', '2026-08-01T00:00:00')],
+  },
+  'Last year': {
+    since: '2025-10-30T00:00:00',
+    until: '2026-10-30T00:00:00',
+    failures: [spanFailure(SERVER_SPAN, '365 days', '2026-08-01T00:00:00')],
+  },
+  'previous calendar week': {
+    since: '2026-10-19T00:00:00',
+    until: '2026-10-26T00:00:00',
+  },
+  'previous calendar month': {
+    since: '2026-09-01T00:00:00',
+    until: '2026-10-01T00:00:00',
+  },
+  'previous calendar quarter': {
+    since: '2026-07-01T00:00:00',
+    until: '2026-10-01T00:00:00',
+    failures: [spanFailure(SERVER_SPAN, '92 days', '2026-07-03T00:00:00')],
+  },
+  'previous calendar year': {
+    since: '2025-01-01T00:00:00',
+    until: '2026-01-01T00:00:00',
+    failures: [spanFailure(SERVER_SPAN, '365 days', '2025-10-03T00:00:00')],
+  },
+  'Current day': { since: '2026-10-30T00:00:00', until: '2026-10-31T00:00:00' },
+  'Current week': {
+    since: '2026-10-26T00:00:00',
+    until: '2026-11-02T00:00:00',
+  },
+  'week to date': {
+    since: '2026-10-26T00:00:00',
+    until: '2026-10-31T00:00:00',
+  },
+  'Current month': {
+    since: '2026-10-01T00:00:00',
+    until: '2026-11-01T00:00:00',
+  },
+  'month to date': {
+    since: '2026-10-01T00:00:00',
+    until: '2026-10-31T00:00:00',
+  },
+  'Current quarter': {
+    since: '2026-10-01T00:00:00',
+    until: '2027-01-01T00:00:00',
+    failures: [spanFailure(SERVER_SPAN, '92 days', '2026-10-03T00:00:00')],
+  },
+  'quarter to date': {
+    since: '2026-10-01T00:00:00',
+    until: '2026-10-31T00:00:00',
+  },
+  'Current year': {
+    since: '2026-01-01T00:00:00',
+    until: '2027-01-01T00:00:00',
+    failures: [spanFailure(SERVER_SPAN, '365 days', '2026-10-03T00:00:00')],
+  },
+  'year to date': {
+    since: '2026-01-01T00:00:00',
+    until: '2026-10-31T00:00:00',
+    failures: [spanFailure(SERVER_SPAN, '303 days', '2026-08-02T00:00:00')],
+  },
+  [CUSTOM_WEEK]: { since: '2026-10-23T00:00:00', until: '2026-10-30T00:00:00' },
 };
 
 // The extension point for the bar's date control: picks a value at once.
@@ -214,23 +285,20 @@ function setupLimits() {
   window.featureFlags = { TIME_RANGE_LIMITS: true };
   getExtensionsRegistry().set('filter.dateFilterControl', PickerStub);
   fetchMock.removeRoute('time-range');
-  fetchMock.get(
-    'glob:*/api/v1/time_range/*',
-    ({ url }: { url: string }) => {
-      const request = rison.decode(new URL(url).searchParams.get('q')!) as
-        | string
-        | { timeRange: string }[];
-      const items =
-        typeof request === 'string' ? [{ timeRange: request }] : request;
-      return {
-        result: items.map(({ timeRange }) => {
-          const [since, until] = TIME_SERVER[timeRange] ?? ['', ''];
-          return { since, until, timeRange, shift: null };
-        }),
-      };
+  mockNamedTimeRangeCheck('time-range', request => ({
+    limits: {
+      today_span: SERVER_SPAN,
+      use_last: {
+        value: 'DATEADD(DATETIME("today"), -90, day) : today',
+        label: '90 days',
+      },
+      line_parts: 'up to 90 days',
+      line: request.on_dashboard
+        ? 'Limit on this dashboard: up to 90 days'
+        : 'Limit on this dashboard: up to 90 days.',
     },
-    { name: 'time-range' },
-  );
+    ranges: TIME_SERVER,
+  }));
   fetchMock.removeRoute('filter-state');
   fetchMock.post(
     'glob:*/api/v1/dashboard/1/filter_state*',
@@ -307,6 +375,8 @@ test('limits on: a Time Range value the chart check marked shows the error and l
                   source: 'dashboard',
                   quantity: 90,
                   time_grain: 'P1D',
+                  sub_day: false,
+                  text: '90 days',
                 },
                 message: "Range can't be longer than 90 days.",
                 range: {
@@ -362,6 +432,8 @@ test('limits on: removing a held chart unlocks Apply filters', async () => {
                   source: 'dashboard',
                   quantity: 90,
                   time_grain: 'P1D',
+                  sub_day: false,
+                  text: '90 days',
                 },
                 message: "Range can't be longer than 90 days.",
                 range: {
@@ -893,10 +965,8 @@ test('flag off: Apply filters records nothing', async () => {
 });
 
 test('limits reloaded unchanged while the picker is open: focus stays in the picker', async () => {
-  const CUSTOM_WEEK = '2026-10-23T00:00:00 : 2026-10-30T00:00:00';
   setupLimits();
   getExtensionsRegistry().set('filter.dateFilterControl', undefined);
-  TIME_SERVER[CUSTOM_WEEK] = ['2026-10-23T00:00:00', '2026-10-30T00:00:00'];
   let answer: (payload: object) => void = () => {};
   fetchMock.get(
     'glob:*/api/v1/dashboard/1/time_range_limits/*',
@@ -946,7 +1016,6 @@ test('limits reloaded unchanged while the picker is open: focus stays in the pic
     expect(store.getState().timeRangeLimits.status).toBe('loaded');
     expect(popover).toContainElement(document.activeElement as HTMLElement);
   } finally {
-    delete TIME_SERVER[CUSTOM_WEEK];
     fetchMock.removeRoute('limits');
     teardownLimits();
   }

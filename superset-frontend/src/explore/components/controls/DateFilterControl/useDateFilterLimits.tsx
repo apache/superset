@@ -23,7 +23,6 @@ import { Alert } from '@apache-superset/core/components';
 import {
   NO_TIME_RANGE,
   SEPARATOR,
-  fetchTimeRangeList,
   formatResolvedTimeRange,
   type Level,
   type TimeRangeLimits,
@@ -32,19 +31,13 @@ import type { RefSelectProps } from '@superset-ui/core/components/Select/types';
 import { Constants } from '@superset-ui/core/components';
 import { useDebouncedEffect } from 'src/explore/exploreUtils';
 import {
-  LIMIT_REQUEST_OPTIONS,
   LimitCheck,
-  allFailures,
+  calendarDayReason,
   checkTimeRange,
+  checkTimeRanges,
   describeFailure,
   describeFirstFailure,
-  describeLimits,
-  disabledDayReason,
   hasLimits,
-  isEndDayDisabled,
-  isStartDayDisabled,
-  limitsFor,
-  parseServerDate,
 } from 'src/utils/timeRangeLimits';
 import { FrameLimits, FrameType } from './types';
 import {
@@ -73,34 +66,23 @@ async function presetReasons(
   values: string[],
   levels: Level[],
   onDashboard: boolean,
-  withDates: (value: string) => boolean,
+  withLength: (value: string) => boolean,
 ): Promise<Record<string, string | undefined> | undefined> {
-  const result = await fetchTimeRangeList(values, LIMIT_REQUEST_OPTIONS);
-  if ('error' in result) {
-    return undefined;
-  }
-  const limits = limitsFor(
-    levels,
-    parseServerDate(result.today),
-    parseServerDate(result.now),
-  );
-  if (!limits || 'unavailable' in limits) {
+  const checks = await checkTimeRanges(values, levels, { onDashboard });
+  if (checks.some(check => check.status !== 'checked')) {
     return undefined;
   }
   return Object.fromEntries(
-    values.map((value, index) => {
-      const since = parseServerDate(result.ranges[index].since);
-      const until = parseServerDate(result.ranges[index].until);
-      const failures = allFailures({ since, until }, limits);
-      return [
-        value,
-        describeFirstFailure(
-          failures,
-          onDashboard,
-          since && until && withDates(value) ? { since, until } : undefined,
-        ),
-      ];
-    }),
+    checks.map(check => [
+      check.timeRange,
+      check.status === 'checked'
+        ? describeFirstFailure(
+            check.failures,
+            onDashboard,
+            withLength(check.timeRange),
+          )
+        : undefined,
+    ]),
   );
 }
 
@@ -182,11 +164,13 @@ export function useDateFilterLimitsState({
   function checkDraft(timeRange: string) {
     const request = { timeRange };
     draftRequest.current = request;
-    checkTimeRange(timeRange, levelsRef.current).then(check => {
-      if (draftRequest.current === request) {
-        setDraftCheck(check);
-      }
-    });
+    checkTimeRange(timeRange, levelsRef.current, { onDashboard }).then(
+      check => {
+        if (draftRequest.current === request) {
+          setDraftCheck(check);
+        }
+      },
+    );
   }
 
   /**
@@ -290,6 +274,7 @@ export function useDateFilterChecks({
 }) {
   const {
     limitsOn,
+    onDashboard,
     levelsKey,
     levelsRef,
     limitsOnRef,
@@ -304,7 +289,7 @@ export function useDateFilterChecks({
       return undefined;
     }
     let cancelled = false;
-    checkTimeRange(value, levelsRef.current).then(check => {
+    checkTimeRange(value, levelsRef.current, { onDashboard }).then(check => {
       if (cancelled) {
         return;
       }
@@ -332,6 +317,7 @@ export function useDateFilterChecks({
     labelIsTruncated,
     levelsKey,
     limitsOn,
+    onDashboard,
     value,
     levelsRef,
     setAppliedCheck,
@@ -437,18 +423,18 @@ export function useDateFilterLimitsView({
   );
   const shownLimits =
     checked ?? (appliedCheck?.status === 'checked' ? appliedCheck : null);
-  const limitLine =
-    limitsOn && shownLimits
-      ? describeLimits(
-          shownLimits.limits,
-          !draftPending && checked
-            ? parseServerDate(checked.range.until)
-            : null,
-          shownLimits.today,
-          limits?.timezone,
-          onDashboard,
-        )
-      : null;
+  let limitLine: { line: string; timezone: string } | null = null;
+  if (limitsOn && shownLimits) {
+    const line =
+      !draftPending && checked ? checked.line : shownLimits.limits.line;
+    limitLine = {
+      line,
+      timezone:
+        line && limits?.timezone
+          ? t('Times in %(timezone)s.', { timezone: limits.timezone })
+          : '',
+    };
+  }
   const dayLimits = shownLimits?.limits;
   const frameLimits: FrameLimits | undefined = limitsOn
     ? {
@@ -465,16 +451,16 @@ export function useDateFilterLimitsView({
           !draftPending && rowMessages.length ? ids.rowError : undefined,
         pending: draftPending,
         disabledStartDate: dayLimits
-          ? current => isStartDayDisabled(current, dayLimits)
+          ? current => calendarDayReason(current, dayLimits, 'start') !== null
           : undefined,
         disabledEndDate: dayLimits
-          ? current => isEndDayDisabled(current, dayLimits)
+          ? current => calendarDayReason(current, dayLimits, 'end') !== null
           : undefined,
         startDayReason: dayLimits
-          ? current => disabledDayReason(current, dayLimits, 'start')
+          ? current => calendarDayReason(current, dayLimits, 'start')
           : undefined,
         endDayReason: dayLimits
-          ? current => disabledDayReason(current, dayLimits, 'end')
+          ? current => calendarDayReason(current, dayLimits, 'end')
           : undefined,
         presets,
         groupLabelId: ids.groupLabel,

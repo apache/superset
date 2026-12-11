@@ -17,19 +17,19 @@
  * under the License.
  */
 import {
-  fetchTimeRanges,
+  getClientErrorObject,
+  SupersetClient,
   type Level,
   type ResolvedTimeRange,
   type TimeRangeRequestOptions,
 } from '@superset-ui/core';
-import type { Dayjs } from '@superset-ui/core/utils/dates';
 import {
-  allFailures,
-  type EffectiveLimits,
+  type CheckedLimits,
+  type CheckLimit,
   hasLimits,
   type LimitFailure,
-  limitsFor,
-  NO_LIMITS,
+  type LimitField,
+  type LimitReason,
   parseServerDate,
 } from './rules';
 
@@ -39,8 +39,8 @@ export type LimitCheck = { timeRange: string; seeded?: boolean } & (
   | {
       status: 'checked';
       range: ResolvedTimeRange;
-      limits: EffectiveLimits;
-      today: Dayjs;
+      limits: CheckedLimits;
+      line: string;
       failures: LimitFailure[];
     }
 );
@@ -51,41 +51,129 @@ export const LIMIT_REQUEST_OPTIONS: TimeRangeRequestOptions = {
   fetchRetryOptions: { retries: 0 },
 };
 
-export async function checkTimeRange(
+export const CHECK_ENDPOINT = '/api/v1/time_range_limits/check/';
+
+type CheckFailurePayload = {
+  reason: LimitReason;
+  rule: LimitFailure['rule'];
+  field: LimitField;
+  limit: CheckLimit | null;
+  bound: string | null;
+  length_text: string | null;
+  message: string;
+};
+
+type CheckRangePayload =
+  | {
+      key: string;
+      status: 'ok';
+      since: string | null;
+      until: string | null;
+      line: string;
+      failures: CheckFailurePayload[];
+    }
+  | {
+      key: string;
+      status: 'error';
+      reason: 'UNEXPECTED_TIME_RANGE' | 'START_AFTER_END';
+      message: string;
+    };
+
+type CheckResult = { limits: CheckedLimits; ranges: CheckRangePayload[] };
+
+const asFailure = (failure: CheckFailurePayload): LimitFailure => ({
+  reason: failure.reason,
+  rule: failure.rule,
+  field: failure.field,
+  limit: failure.limit,
+  bound: parseServerDate(failure.bound) ?? undefined,
+  lengthText: failure.length_text,
+  message: failure.message,
+});
+
+function rangeCheck(
   timeRange: string,
-  levels: Level[],
-): Promise<LimitCheck> {
-  const result = await fetchTimeRanges(
-    timeRange,
-    [],
-    hasLimits(levels) ? LIMIT_REQUEST_OPTIONS : undefined,
-  ).catch(() => null);
-  if (!result) {
+  limits: CheckedLimits,
+  answer: CheckRangePayload | undefined,
+): LimitCheck {
+  if (!answer || limits.status === 'unavailable') {
     return { timeRange, status: 'unavailable' };
   }
-  if ('error' in result) {
-    return result.timedOut || (result.status ?? 0) >= 500
-      ? { timeRange, status: 'unavailable' }
-      : { timeRange, status: 'error', message: result.error };
+  if (answer.status === 'error') {
+    return answer.reason === 'UNEXPECTED_TIME_RANGE'
+      ? { timeRange, status: 'error', message: answer.message }
+      : { timeRange, status: 'unavailable' };
   }
-  const today = parseServerDate(result.today);
-  const limits = limitsFor(levels, today, parseServerDate(result.now));
-  if (!today || (limits && 'unavailable' in limits)) {
-    return { timeRange, status: 'unavailable' };
-  }
-  const effective = limits ?? NO_LIMITS;
   return {
     timeRange,
     status: 'checked',
-    range: result.range,
-    limits: effective,
-    today,
-    failures: allFailures(
-      {
-        since: parseServerDate(result.range.since),
-        until: parseServerDate(result.range.until),
-      },
-      effective,
-    ),
+    range: { since: answer.since, until: answer.until },
+    limits,
+    line: answer.line,
+    failures: answer.failures.map(asFailure),
   };
+}
+
+/**
+ * Check each time range against `levels` on the server, in one request.
+ * A request that times out or fails with a server error makes every check
+ * `unavailable`; any other failure is every check's `error`.
+ */
+export async function checkTimeRanges(
+  timeRanges: string[],
+  levels: Level[],
+  { onDashboard = false }: { onDashboard?: boolean } = {},
+): Promise<LimitCheck[]> {
+  try {
+    const { json } = await SupersetClient.post({
+      endpoint: CHECK_ENDPOINT,
+      jsonPayload: {
+        levels,
+        ranges: timeRanges.map((timeRange, index) => ({
+          key: String(index),
+          time_range: timeRange,
+        })),
+        on_dashboard: onDashboard,
+      },
+      ...(hasLimits(levels) ? LIMIT_REQUEST_OPTIONS : {}),
+    });
+    const result = json?.result as CheckResult | undefined;
+    return timeRanges.map((timeRange, index) =>
+      result?.limits
+        ? rangeCheck(
+            timeRange,
+            result.limits,
+            result.ranges?.find(answer => answer.key === String(index)),
+          )
+        : { timeRange, status: 'unavailable' },
+    );
+  } catch (response) {
+    if (
+      !response ||
+      response.statusText === 'timeout' ||
+      (response.status ?? 0) >= 500
+    ) {
+      return timeRanges.map(timeRange => ({
+        timeRange,
+        status: 'unavailable',
+      }));
+    }
+    const clientError = await getClientErrorObject(response);
+    const message =
+      clientError.message || clientError.error || response.statusText;
+    return timeRanges.map(timeRange => ({
+      timeRange,
+      status: 'error',
+      message,
+    }));
+  }
+}
+
+export async function checkTimeRange(
+  timeRange: string,
+  levels: Level[],
+  options?: { onDashboard?: boolean },
+): Promise<LimitCheck> {
+  const [check] = await checkTimeRanges([timeRange], levels, options);
+  return check;
 }

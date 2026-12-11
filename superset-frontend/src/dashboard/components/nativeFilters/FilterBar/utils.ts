@@ -43,7 +43,6 @@ import type { ChartHoldStatus } from 'src/dashboard/reducers/timeRangeLimits';
 import {
   dashboardFilterLimits,
   describeFailure,
-  describeLimit,
   hasLimits,
   tableDatasetId,
   type ChartRangeFailure,
@@ -377,7 +376,7 @@ export const keepLimitFlags = (
  */
 export const limitFailureMessage = (failure: LimitFailure): string =>
   failure.reason === 'MAX_SPAN_EXCEEDED' && failure.limit
-    ? t('Longer than %(limit)s', { limit: describeLimit(failure.limit) })
+    ? t('Longer than %(limit)s', { limit: failure.limit.text })
     : describeFailure(failure, true);
 
 /** The filter's message for a checked value, `undefined` when it passes. */

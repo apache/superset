@@ -324,7 +324,9 @@ export function useDefaultTimeRangeCheck({
     const timeRange = defaultTimeRange || NO_TIME_RANGE;
     const request = {
       timeRange,
-      check: checkTimeRange(timeRange, loadedLimits.levels),
+      check: checkTimeRange(timeRange, loadedLimits.levels, {
+        onDashboard: true,
+      }),
     };
     defaultCheckRequest.current = request;
     let current = true;

@@ -17,7 +17,6 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
-import rison from 'rison';
 import { act } from 'react-dom/test-utils';
 import { Preset, type DataMask, type Filter } from '@superset-ui/core';
 import {
@@ -45,6 +44,11 @@ import { ON_FILTERS_REFRESH } from 'src/dashboard/actions/dashboardState';
 import type { ChartRange } from 'src/utils/timeRangeLimits';
 import FilterValue from './FilterValue';
 import FilterControl from './FilterControl';
+import {
+  checkLimit,
+  mockTimeRangeCheck,
+  spanFailure,
+} from 'spec/helpers/timeRangeCheck';
 
 jest.mock('src/components/Chart/chartAction', () => ({
   ...jest.requireActual('src/components/Chart/chartAction'),
@@ -63,13 +67,7 @@ new Preset({
 const FILTER_ID = 'NATIVE_FILTER-time';
 const mockedRequest = requestChartDataResolved as jest.Mock;
 
-const SERVER: Record<string, [string, string]> = {
-  'today : now': ['2026-10-30T00:00:00', '2026-10-30T12:00:00'],
-  'Last year': ['2025-10-30T00:00:00', '2026-10-30T00:00:00'],
-  'Last month': ['2026-09-30T00:00:00', '2026-10-30T00:00:00'],
-  'Last week': ['2026-10-23T00:00:00', '2026-10-30T00:00:00'],
-};
-
+const SERVER_SPAN = checkLimit('dashboard', 90, 'P1D', '90 days');
 const UNSET = { max_span: null, max_look_back: null, max_look_forward: null };
 const SPAN_90 = { ...UNSET, max_span: { quantity: 90, time_grain: 'P1D' } };
 const PAYLOAD = {
@@ -148,19 +146,34 @@ beforeAll(() => fetchMock.mockGlobal());
 afterAll(() => fetchMock.hardReset());
 beforeEach(() => {
   window.featureFlags = { TIME_RANGE_LIMITS: true };
-  fetchMock.get('glob:*/api/v1/time_range/*', ({ url }: { url: string }) => {
-    const request = rison.decode(new URL(url).searchParams.get('q')!) as
-      | string
-      | { timeRange: string }[];
-    const items =
-      typeof request === 'string' ? [{ timeRange: request }] : request;
-    return {
-      result: items.map(({ timeRange }) => {
-        const [since, until] = SERVER[timeRange] ?? ['', ''];
-        return { since, until, timeRange, shift: null };
-      }),
-    };
-  });
+  mockTimeRangeCheck(request => ({
+    limits: {
+      today_span: SERVER_SPAN,
+      use_last: {
+        value: 'DATEADD(DATETIME("today"), -90, day) : today',
+        label: '90 days',
+      },
+      line_parts: 'up to 90 days',
+      line: request.on_dashboard
+        ? 'Limit on this dashboard: up to 90 days'
+        : 'Limit on this dashboard: up to 90 days.',
+    },
+    ranges: {
+      'Last year': {
+        since: '2025-10-30T00:00:00',
+        until: '2026-10-30T00:00:00',
+        failures: [spanFailure(SERVER_SPAN, '365 days', '2026-08-01T00:00:00')],
+      },
+      'Last month': {
+        since: '2026-09-30T00:00:00',
+        until: '2026-10-30T00:00:00',
+      },
+      'Last week': {
+        since: '2026-10-23T00:00:00',
+        until: '2026-10-30T00:00:00',
+      },
+    },
+  }));
 });
 afterEach(() => {
   window.featureFlags = {};
@@ -264,7 +277,13 @@ test('a chart check marks the applied value; picking another value clears it', a
               reason: 'MAX_SPAN_EXCEEDED',
               rule: 'max_span',
               field: 'range',
-              limit: { source: 'dashboard', quantity: 90, time_grain: 'P1D' },
+              limit: {
+                source: 'dashboard',
+                quantity: 90,
+                time_grain: 'P1D',
+                sub_day: false,
+                text: '90 days',
+              },
               message: "Range can't be longer than 90 days.",
               range: GRANULARITY_RANGE,
             },

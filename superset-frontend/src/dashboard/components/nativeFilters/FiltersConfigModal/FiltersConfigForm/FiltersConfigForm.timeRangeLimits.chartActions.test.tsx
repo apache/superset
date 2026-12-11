@@ -22,6 +22,7 @@ import chartQueries, { sliceId } from 'spec/fixtures/mockChartQueries';
 import { dashboardLayout } from 'spec/fixtures/mockDashboardLayout';
 import mockDatasource from 'spec/fixtures/mockDatasource';
 import reducerIndex from 'spec/helpers/reducerIndex';
+import { checkedTimeRanges } from 'spec/helpers/timeRangeCheck';
 import {
   act,
   createStore,
@@ -34,7 +35,6 @@ import {
   MainPreset,
   mockServer,
   timeFilter,
-  TIME_RANGE,
 } from './FiltersConfigForm.timeRangeLimits.testHelpers';
 
 const SET_DATASOURCE = 'TEST_SET_CHART_DATASOURCE';
@@ -71,9 +71,8 @@ afterEach(() => {
 });
 
 const defaultChecks = () =>
-  fetchMock.callHistory
-    .calls(TIME_RANGE)
-    .filter(call => /Last.month/.test(decodeURIComponent(call.url))).length;
+  checkedTimeRanges().filter(timeRanges => timeRanges.includes('Last month'))
+    .length;
 
 const settle = () => new Promise(done => setTimeout(done, 500));
 

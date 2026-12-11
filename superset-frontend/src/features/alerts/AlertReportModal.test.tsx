@@ -18,10 +18,12 @@
  */
 import fetchMock from 'fetch-mock';
 import rison from 'rison';
+import { isEqual } from 'lodash-es';
 import {
   ErrorTypeEnum,
   FeatureFlag,
   isFeatureEnabled,
+  type Level,
 } from '@superset-ui/core';
 import {
   act,
@@ -34,6 +36,16 @@ import {
   fireEvent,
 } from 'spec/helpers/testing-library';
 import reducerIndex from 'spec/helpers/reducerIndex';
+import {
+  CHECK_ROUTE,
+  checkLimit,
+  checkRequestOf,
+  checkResult,
+  spanFailure,
+  unboundedFailure,
+  type CheckAnswer,
+  type CheckRequest,
+} from 'spec/helpers/timeRangeCheck';
 import { buildErrorTooltipMessage } from './buildErrorTooltipMessage';
 import AlertReportModal, { AlertReportModalProps } from './AlertReportModal';
 import * as navigationUtils from 'src/utils/navigationUtils';
@@ -5381,7 +5393,192 @@ const LIMIT_ERROR_ID = 'NATIVE_FILTER-time-limit-error';
 const RESOLVED_RANGES: Record<string, { since: string; until: string }> = {
   [TWO_YEARS]: { since: '2024-11-23T00:00:00', until: '2026-11-23T00:00:00' },
   'Last month': { since: '2026-10-23T00:00:00', until: '2026-11-23T00:00:00' },
-  'today : now': { since: '2026-11-23T00:00:00', until: '2026-11-23T12:00:00' },
+};
+const YEAR_SPAN = checkLimit('global', 365, 'P1D', '365 days');
+const THIRTY_DAYS = checkLimit('dataset', 30, 'P1D', '30 days');
+const SEVEN_DAYS = checkLimit('dataset', 7, 'P1D', '7 days');
+// The server's answers at 2026-11-23 12:00 UTC, per policy. Checks sent
+// without `on_dashboard` get the other limit line.
+const LIMITED_CHECK_ANSWERS: {
+  levels: Level[];
+  dashboardLine: string;
+  line: string;
+  answer: CheckAnswer;
+}[] = [
+  {
+    levels: [
+      { source: 'global', policy: span(365) },
+      { source: 'dashboard', policy: span(null) },
+    ],
+    dashboardLine: 'Limit on this dashboard: up to 365 days',
+    line: 'Admin limit: up to 365 days.',
+    answer: {
+      limits: {
+        today_span: YEAR_SPAN,
+        use_last: {
+          value: 'DATEADD(DATETIME("today"), -365, day) : today',
+          label: '365 days',
+        },
+        line_parts: 'up to 365 days',
+      },
+      ranges: {
+        [TWO_YEARS]: {
+          since: '2024-11-23T00:00:00',
+          until: '2026-11-23T00:00:00',
+          failures: [spanFailure(YEAR_SPAN, '730 days', '2025-11-23T00:00:00')],
+        },
+        'Current day': {
+          since: '2026-11-23T00:00:00',
+          until: '2026-11-24T00:00:00',
+        },
+        'Current month': {
+          since: '2026-11-01T00:00:00',
+          until: '2026-12-01T00:00:00',
+        },
+        'Current quarter': {
+          since: '2026-10-01T00:00:00',
+          until: '2027-01-01T00:00:00',
+        },
+        'Current week': {
+          since: '2026-11-23T00:00:00',
+          until: '2026-11-30T00:00:00',
+        },
+        'Current year': {
+          since: '2026-01-01T00:00:00',
+          until: '2027-01-01T00:00:00',
+        },
+        'Last day': {
+          since: '2026-11-22T00:00:00',
+          until: '2026-11-23T00:00:00',
+        },
+        'Last month': {
+          since: '2026-10-23T00:00:00',
+          until: '2026-11-23T00:00:00',
+        },
+        'Last quarter': {
+          since: '2026-08-23T00:00:00',
+          until: '2026-11-23T00:00:00',
+        },
+        'Last week': {
+          since: '2026-11-16T00:00:00',
+          until: '2026-11-23T00:00:00',
+        },
+        'Last year': {
+          since: '2025-11-23T00:00:00',
+          until: '2026-11-23T00:00:00',
+        },
+        'No filter': {
+          since: null,
+          until: null,
+          failures: [
+            unboundedFailure(
+              'Choose a start and an end date. Time range limits are on.',
+            ),
+          ],
+        },
+        'month to date': {
+          since: '2026-11-01T00:00:00',
+          until: '2026-11-24T00:00:00',
+        },
+        'previous calendar month': {
+          since: '2026-10-01T00:00:00',
+          until: '2026-11-01T00:00:00',
+        },
+        'previous calendar quarter': {
+          since: '2026-07-01T00:00:00',
+          until: '2026-10-01T00:00:00',
+        },
+        'previous calendar week': {
+          since: '2026-11-16T00:00:00',
+          until: '2026-11-23T00:00:00',
+        },
+        'previous calendar year': {
+          since: '2025-01-01T00:00:00',
+          until: '2026-01-01T00:00:00',
+        },
+        'quarter to date': {
+          since: '2026-10-01T00:00:00',
+          until: '2026-11-24T00:00:00',
+        },
+        'week to date': {
+          since: '2026-11-23T00:00:00',
+          until: '2026-11-24T00:00:00',
+        },
+        'year to date': {
+          since: '2026-01-01T00:00:00',
+          until: '2026-11-24T00:00:00',
+        },
+      },
+    },
+  },
+  {
+    levels: [
+      { source: 'global', policy: span(365) },
+      { source: 'dataset', policy: span(30) },
+      { source: 'dashboard', policy: span(null) },
+    ],
+    dashboardLine: 'Limit on this dashboard: up to 30 days',
+    line: 'Limit on this dataset: up to 30 days.',
+    answer: {
+      limits: {
+        today_span: THIRTY_DAYS,
+        use_last: {
+          value: 'DATEADD(DATETIME("today"), -30, day) : today',
+          label: '30 days',
+        },
+        line_parts: 'up to 30 days',
+      },
+      ranges: {
+        'Last month': {
+          since: '2026-10-23T00:00:00',
+          until: '2026-11-23T00:00:00',
+          failures: [
+            spanFailure(THIRTY_DAYS, '31 days', '2026-10-24T00:00:00'),
+          ],
+        },
+      },
+    },
+  },
+  {
+    levels: [
+      { source: 'global', policy: span(365) },
+      { source: 'dataset', policy: span(7) },
+      { source: 'dashboard', policy: span(null) },
+    ],
+    dashboardLine: 'Limit on this dashboard: up to 7 days',
+    line: 'Limit on this dataset: up to 7 days.',
+    answer: {
+      limits: {
+        today_span: SEVEN_DAYS,
+        use_last: {
+          value: 'DATEADD(DATETIME("today"), -7, day) : today',
+          label: '7 days',
+        },
+        line_parts: 'up to 7 days',
+      },
+      ranges: {
+        'Last month': {
+          since: '2026-10-23T00:00:00',
+          until: '2026-11-23T00:00:00',
+          failures: [spanFailure(SEVEN_DAYS, '31 days', '2026-11-16T00:00:00')],
+        },
+      },
+    },
+  },
+];
+const limitedCheckAnswer = (request: CheckRequest): CheckAnswer => {
+  const known = LIMITED_CHECK_ANSWERS.find(entry =>
+    isEqual(entry.levels, request.levels),
+  );
+  return known
+    ? {
+        ...known.answer,
+        limits: {
+          ...known.answer.limits,
+          line: request.on_dashboard ? known.dashboardLine : known.line,
+        },
+      }
+    : { ranges: {} };
 };
 const limitedTimeFilter = {
   ...tabsWithFilters.result.native_filters.all[0],
@@ -5505,6 +5702,14 @@ async function renderLimitedTimeFilterReport({
     },
     { name: 'limited-time-range' },
   );
+  fetchMock.post(
+    CHECK_ROUTE,
+    ({ options }: { options: { body?: unknown } }) => {
+      const request = checkRequestOf(options);
+      return checkResult(request, limitedCheckAnswer(request));
+    },
+    { name: 'limited-time-range-check' },
+  );
   render(
     <AlertReportModal
       {...generateMockedProps(isReport, true)}
@@ -5523,6 +5728,7 @@ const removeLimitedRoutes = () => {
     'dashboard-charts',
     'rendered-charts',
     'limited-time-range',
+    'limited-time-range-check',
     'put-limited-report',
   ]) {
     try {

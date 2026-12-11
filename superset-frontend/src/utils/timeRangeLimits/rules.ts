@@ -48,6 +48,29 @@ export type GrainLength = { count: number; unit: GrainUnit };
 
 export type Limit = { source: Source; quantity: number; time_grain: string };
 
+/** A limit as the server answers it, with its length in words. */
+export type CheckLimit = Limit & { sub_day: boolean; text: string };
+
+/** A look-back or look-forward bound as the server answers it. */
+export type CheckBound = {
+  value: string;
+  sub_day: boolean;
+  zero: boolean;
+  text: string;
+  day_reason: string;
+};
+
+/** The resolved limits of `POST /api/v1/time_range_limits/check/`. */
+export type CheckedLimits = {
+  status: 'ok' | 'none' | 'unavailable';
+  earliest_start: CheckBound | null;
+  latest_end: CheckBound | null;
+  today_span: CheckLimit | null;
+  use_last: { value: string; label: string } | null;
+  line_parts: string;
+  line: string;
+};
+
 export type Constraint = Limit & GrainLength & { subDay: boolean };
 
 export type Bound = { value: Dayjs; limit: Constraint };
@@ -71,10 +94,12 @@ export type LimitFailure = {
   reason: LimitReason;
   rule: keyof Policy | null;
   field: LimitField;
-  limit: Limit | null;
+  limit: CheckLimit | null;
   // The earliest start the span or look-back allows, or the exclusive latest
   // end the look-forward allows.
   bound?: Dayjs;
+  // A span failure's range length in the limit's unit, e.g. "93 days".
+  lengthText?: string | null;
   message: string;
 };
 
@@ -145,12 +170,6 @@ const shift = (value: Dayjs, amount: number, unit: LengthUnit): Dayjs =>
 
 const shiftBy = (limit: Constraint, value: Dayjs, sign: 1 | -1): Dayjs =>
   shift(value, sign * limit.count * limit.quantity, limit.unit);
-
-const asLimit = ({
-  source,
-  quantity,
-  time_grain: timeGrain,
-}: Constraint): Limit => ({ source, quantity, time_grain: timeGrain });
 
 const isUnset = (policy: Policy | null) =>
   !policy || RULES.every(rule => !policy[rule]);
@@ -253,6 +272,14 @@ export function describeLimit(rule: {
   }
   return UNIT_NAMES[length.unit](length.count * rule.quantity);
 }
+
+const asLimit = (limit: Constraint): CheckLimit => ({
+  source: limit.source,
+  quantity: limit.quantity,
+  time_grain: limit.time_grain,
+  sub_day: limit.subDay,
+  text: describeLimit(limit),
+});
 
 const fits = (since: Dayjs, until: Dayjs, amount: number, unit: LengthUnit) =>
   !shift(until, -amount, unit).isBefore(since);
@@ -358,18 +385,17 @@ function rangeFailures(
   const { earliestStart: start, latestEnd: end } = limits;
   const binding = bindingSpan(until, limits.maxSpan);
   if (binding && since.isBefore(binding.start)) {
+    const length = describeLength(since, until, lengthUnit(binding.limit));
     failures.push({
       reason: 'MAX_SPAN_EXCEEDED',
       rule: 'max_span',
       field: 'range',
       limit: asLimit(binding.limit),
       bound: binding.start,
+      lengthText: length,
       message: t(
         "Range can't be longer than %(limit)s. This one is %(length)s.",
-        {
-          limit: describeLimit(binding.limit),
-          length: describeLength(since, until, lengthUnit(binding.limit)),
-        },
+        { limit: describeLimit(binding.limit), length },
       ),
     });
   }
@@ -489,13 +515,13 @@ export function describeSpanLength(
 
 /**
  * The one reason a range breaks the limits: its first failure. On a dashboard
- * a span failure reads as the dashboard's span text, with the range's length when
- * `range` is given.
+ * a span failure reads as the dashboard's span text, with the range's length
+ * when `withLength` is set.
  */
 export function describeFirstFailure(
   failures: LimitFailure[],
   onDashboard = false,
-  range?: { since: Dayjs; until: Dayjs },
+  withLength = false,
 ): string | undefined {
   const [failure] = failures;
   if (!failure) {
@@ -508,12 +534,12 @@ export function describeFirstFailure(
   ) {
     return describeFailure(failure, onDashboard);
   }
-  const limit = describeLimit(failure.limit);
-  if (!range) {
+  const limit = failure.limit.text;
+  if (!withLength || !failure.lengthText) {
     return t('Longer than this dashboard allows (%(limit)s)', { limit });
   }
   return t('%(length)s, longer than this dashboard allows (%(limit)s)', {
-    length: describeSpanLength(failure.limit, range.since, range.until),
+    length: failure.lengthText,
     limit,
   });
 }
@@ -654,6 +680,32 @@ export function disabledDayReason(
     return t('After the latest end allowed (%(date)s)', {
       date: formatBound(limit.subDay ? value : value.subtract(1, 'day'), limit),
     });
+  }
+  return null;
+}
+
+/** The two calendar bounds of a check: the earliest start and latest end. */
+export type DayBounds = Pick<CheckedLimits, 'earliest_start' | 'latest_end'>;
+
+/**
+ * Why a Start or End calendar day is outside the server's bounds, with the
+ * server's words; `null` when it can be chosen. Accounts for partial days.
+ */
+export function calendarDayReason(
+  current: Dayjs,
+  bounds: DayBounds,
+  calendar: 'start' | 'end',
+): string | null {
+  const day = cellDay(current);
+  const { earliest_start: start, latest_end: end } = bounds;
+  if (start && wholeDayBefore(day, extendedDayjs.utc(start.value))) {
+    return start.day_reason;
+  }
+  if (end) {
+    const value = extendedDayjs.utc(end.value);
+    if (calendar === 'start' ? !day.isBefore(value) : day.isAfter(value)) {
+      return end.day_reason;
+    }
   }
   return null;
 }

@@ -16,23 +16,18 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { t } from '@apache-superset/core/translation';
 import { Alert } from '@apache-superset/core/components';
 import { Button, Flex } from '@superset-ui/core/components';
-import { extendedDayjs } from '@superset-ui/core/utils/dates';
 import { URL_PARAMS } from 'src/constants';
 import { getUrlParam } from 'src/utils/urlUtils';
 import { RootState } from 'src/dashboard/types';
 import { acknowledgeEditorNotice } from 'src/dashboard/actions/timeRangeLimits';
 import { openPropertiesModal } from 'src/dashboard/actions/dashboardState';
 import { useCanEditDashboardProperties } from 'src/dashboard/util/useCanEditDashboardProperties';
-import {
-  describeLimitParts,
-  effectiveLimits,
-  type DashboardLimitsPayload,
-} from 'src/utils/timeRangeLimits';
+import type { DashboardLimitsPayload } from 'src/utils/timeRangeLimits';
 import { limitAlertIcon } from 'src/components/TimeRangeLimits/limitAlertIcon';
 
 const FOCUSABLE =
@@ -54,19 +49,6 @@ export function noticeFocusTarget(): HTMLElement | null {
     document.querySelector<HTMLElement>('[data-test="edit-dashboard-button"]')
   );
 }
-
-const limitsText = (payload: DashboardLimitsPayload): string => {
-  const now = extendedDayjs.utc(extendedDayjs().format('YYYY-MM-DDTHH:mm:ss'));
-  const today = now.startOf('day');
-  const limits = effectiveLimits(
-    [{ source: 'global', policy: payload.global }],
-    today,
-    now,
-  );
-  return limits && !('unavailable' in limits)
-    ? describeLimitParts(limits, null, today)
-    : '';
-};
 
 /**
  * The one-time notice for a dashboard editor when the admin turned the global
@@ -94,10 +76,7 @@ export default function TimeRangeLimitsEditorNotice() {
   }, [hidden]);
 
   const kind = payload?.editor_notice?.kind;
-  const limits = useMemo(
-    () => (payload && kind ? limitsText(payload) : ''),
-    [payload, kind],
-  );
+  const limits = payload?.editor_notice?.limits_text;
 
   if (hidden || !kind || !limits || getUrlParam(URL_PARAMS.standalone)) {
     return null;

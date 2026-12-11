@@ -53,7 +53,10 @@ export type LimitsPayloadBase = {
 };
 
 /** The current user's editor notice about the global limits. */
-export type EditorNotice = { kind: 'turned_on' | 'tightened' };
+export type EditorNotice = {
+  kind: 'turned_on' | 'tightened';
+  limits_text?: string;
+};
 
 /** `GET /api/v1/dashboard/{id}/time_range_limits/` */
 export type DashboardLimitsPayload = LimitsPayloadBase & {

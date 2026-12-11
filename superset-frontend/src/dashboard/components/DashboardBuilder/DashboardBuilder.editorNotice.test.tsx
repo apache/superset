@@ -21,7 +21,6 @@
 // before anything transitively requires (and thus mocks) 'antd'.
 import { mockAntdWithDesktopBreakpoint } from 'spec/helpers/mobileTestUtils';
 import fetchMock from 'fetch-mock';
-import rison from 'rison';
 import {
   act,
   render,
@@ -43,6 +42,14 @@ import { DASHBOARD_GRID_ID } from 'src/dashboard/util/constants';
 import { dashboardLayout as undoableDashboardLayout } from 'spec/fixtures/mockDashboardLayout';
 import { storeWithState } from 'spec/fixtures/mockStore';
 import mockState from 'spec/fixtures/mockState';
+import {
+  checkBound,
+  checkLimit,
+  mockNamedTimeRangeCheck,
+  spanFailure,
+  type CheckAnswer,
+  type CheckRequest,
+} from 'spec/helpers/timeRangeCheck';
 import * as useNativeFiltersModule from './state';
 
 fetchMock.get('glob:*/csstemplateasyncmodelview/api/read', {});
@@ -199,21 +206,71 @@ const SPAN_90_DAYS = {
   ...NO_RULES,
   max_span: { quantity: 90, time_grain: 'P1D' },
 };
-const ALERT_SERVER: Record<string, [string, string]> = {
-  'today : now': ['2026-10-30T00:00:00', '2026-10-30T12:00:00'],
-  'Last year': ['2025-10-30T00:00:00', '2026-10-30T00:00:00'],
-  'Last week': ['2026-10-23T00:00:00', '2026-10-30T00:00:00'],
-  'DATEADD(DATETIME("today"), -90, day) : today': [
-    '2026-08-01T00:00:00',
-    '2026-10-30T00:00:00',
-  ],
-  'Next week': ['2026-10-30T00:00:00', '2026-11-06T00:00:00'],
+const EARLIEST_2_YEARS = checkBound(
+  '2024-10-30T00:00:00',
+  'Oct 30, 2024 (2 years ago)',
+  'Before the earliest start allowed (Oct 30, 2024)',
+);
+const SPAN_1_YEAR = checkLimit('global', 1, 'P1Y', '1 year');
+const SPAN_90 = checkLimit('dashboard', 90, 'P1D', '90 days');
+const ADMIN_LIMITS_ANSWER: CheckAnswer = {
+  limits: {
+    earliest_start: EARLIEST_2_YEARS,
+    today_span: SPAN_1_YEAR,
+    use_last: {
+      value: 'DATEADD(DATETIME("today"), -1, year) : today',
+      label: '1 year',
+    },
+    line_parts: 'up to 1 year, within the last 2 years',
+    line: 'Admin limit: up to 1 year, within the last 2 years.',
+  },
+  ranges: {
+    'Last week': {
+      since: '2026-10-23T00:00:00',
+      until: '2026-10-30T00:00:00',
+    },
+  },
 };
+const SPAN_90_ANSWER: CheckAnswer = {
+  limits: {
+    earliest_start: EARLIEST_2_YEARS,
+    today_span: SPAN_90,
+    use_last: {
+      value: 'DATEADD(DATETIME("today"), -90, day) : today',
+      label: '90 days',
+    },
+    line_parts: 'up to 90 days, within the last 2 years',
+    line: 'Time range limit: up to 90 days, within the last 2 years.',
+  },
+  ranges: {
+    'Last year': {
+      since: '2025-10-30T00:00:00',
+      until: '2026-10-30T00:00:00',
+      failures: [spanFailure(SPAN_90, '365 days', '2026-08-01T00:00:00')],
+    },
+    'DATEADD(DATETIME("today"), -90, day) : today': {
+      since: '2026-08-01T00:00:00',
+      until: '2026-10-30T00:00:00',
+    },
+  },
+};
+const alertAnswer = (request: CheckRequest): CheckAnswer =>
+  request.levels.some(
+    level => level.source === 'dashboard' && level.policy?.max_span,
+  )
+    ? SPAN_90_ANSWER
+    : ADMIN_LIMITS_ANSWER;
 const SPAN_FAILURE = {
   reason: 'MAX_SPAN_EXCEEDED',
   rule: 'max_span',
   field: 'range',
-  limit: { source: 'dashboard', quantity: 90, time_grain: 'P1D' },
+  limit: {
+    source: 'dashboard',
+    quantity: 90,
+    time_grain: 'P1D',
+    sub_day: false,
+    text: '90 days',
+  },
   message: "Range can't be longer than 90 days. This one is 365 days.",
   range: {
     since: '2025-10-30T00:00:00',
@@ -239,7 +296,7 @@ function limitsDashboardState({
   dashboard?: Record<string, unknown>;
   holds?: Record<string, unknown>;
   global?: Record<string, unknown>;
-  editorNotice?: { kind: string } | null;
+  editorNotice?: { kind: string; limits_text?: string } | null;
   emptyGrid?: boolean;
 } = {}) {
   return {
@@ -342,21 +399,7 @@ function prepareLimits() {
   });
   (setDirectPathToChild as jest.Mock).mockClear();
   window.featureFlags = { TIME_RANGE_LIMITS: true };
-  fetchMock.get(
-    'glob:*/api/v1/time_range/*',
-    ({ url }: { url: string }) => {
-      const request = rison.decode(new URL(url).searchParams.get('q')!) as {
-        timeRange: string;
-      }[];
-      return {
-        result: request.map(({ timeRange }) => {
-          const [since, until] = ALERT_SERVER[timeRange] ?? ['', ''];
-          return { since, until, timeRange, shift: null };
-        }),
-      };
-    },
-    { name: 'alert-time-range' },
-  );
+  mockNamedTimeRangeCheck('alert-time-range', alertAnswer);
   fetchMock.clearHistory();
 }
 
@@ -378,8 +421,13 @@ const TURNED_ON_TEXT =
 const TIGHTENED_TEXT =
   'Your admin changed time range limits: up to 1 year, within the last 2 years.';
 
+const LIMITS_TEXT = 'up to 1 year, within the last 2 years';
+
 const noticeState = (
-  editorNotice: { kind: string } | null = { kind: 'turned_on' },
+  editorNotice: { kind: string; limits_text?: string } | null = {
+    kind: 'turned_on',
+    limits_text: LIMITS_TEXT,
+  },
   overrides: Parameters<typeof limitsDashboardState>[0] = {},
 ) =>
   limitsDashboardState({
@@ -432,7 +480,10 @@ test('an editor sees the turned-on notice right after the time range limits aler
   const outside = focusOutside();
   try {
     renderLimitsDashboard(
-      noticeState({ kind: 'turned_on' }, { holds: chartHold }),
+      noticeState(
+        { kind: 'turned_on', limits_text: LIMITS_TEXT },
+        { holds: chartHold },
+      ),
     );
 
     const notice = await screen.findByTestId('time-range-limits-editor-notice');
@@ -462,7 +513,10 @@ test('an editor sees the turned-on notice right after the time range limits aler
 test('the notice sits before the empty-dashboard state', async () => {
   prepareNotice();
   renderLimitsDashboard(
-    noticeState({ kind: 'turned_on' }, { emptyGrid: true }),
+    noticeState(
+      { kind: 'turned_on', limits_text: LIMITS_TEXT },
+      { emptyGrid: true },
+    ),
   );
 
   const notice = await screen.findByTestId('time-range-limits-editor-notice');
@@ -488,7 +542,9 @@ test('no focus move when the notice appears alone', async () => {
 
 test('the tightened notice has its own sentence', async () => {
   prepareNotice();
-  renderLimitsDashboard(noticeState({ kind: 'tightened' }));
+  renderLimitsDashboard(
+    noticeState({ kind: 'tightened', limits_text: LIMITS_TEXT }),
+  );
 
   expect(await screen.findByText(TIGHTENED_TEXT)).toBeInTheDocument();
   expect(screen.queryByText(TURNED_ON_TEXT)).not.toBeInTheDocument();
@@ -587,7 +643,7 @@ test('"Got it" sends one PUT and hides the notice; focus goes to the first butto
   try {
     renderLimitsDashboard(
       noticeState(
-        { kind: 'turned_on' },
+        { kind: 'turned_on', limits_text: LIMITS_TEXT },
         { value: 'Last year', dashboard: SPAN_90_DAYS },
       ),
       { filtersOpen: false },
@@ -615,7 +671,10 @@ test('"Got it" sends one PUT and hides the notice; focus goes to the first butto
 test('after "Got it" with a time range limits alert without buttons, focus goes to the first focusable element of the dashboard content', async () => {
   prepareNotice();
   renderLimitsDashboard(
-    noticeState({ kind: 'turned_on' }, { holds: chartHold }),
+    noticeState(
+      { kind: 'turned_on', limits_text: LIMITS_TEXT },
+      { holds: chartHold },
+    ),
   );
   const limitsAlert = await screen.findByTestId('time-range-limits-alert');
   expect(within(limitsAlert).queryByRole('button')).toBeNull();
@@ -677,7 +736,7 @@ test('a failed PUT still hides the notice for the page, also through a refetch',
         dashboard: NO_RULES,
         datasets: [],
         timezone: 'UTC',
-        editor_notice: { kind: 'turned_on' },
+        editor_notice: { kind: 'turned_on', limits_text: LIMITS_TEXT },
       },
     },
     { name: 'alert-limits' },
@@ -697,6 +756,7 @@ test('a failed PUT still hides the notice for the page, also through a refetch',
   expect(fetchMock.callHistory.calls('alert-limits')).toHaveLength(1);
   expect(store.getState().timeRangeLimits.payload.editor_notice).toEqual({
     kind: 'turned_on',
+    limits_text: LIMITS_TEXT,
   });
   expect(screen.queryByText(TURNED_ON_TEXT)).not.toBeInTheDocument();
   expect(fetchMock.callHistory.calls('notice-put')).toHaveLength(1);

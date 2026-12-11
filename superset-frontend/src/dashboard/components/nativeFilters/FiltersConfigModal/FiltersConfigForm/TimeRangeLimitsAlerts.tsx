@@ -20,25 +20,17 @@ import { t } from '@apache-superset/core/translation';
 import { Alert } from '@apache-superset/core/components';
 import { Button } from '@superset-ui/core/components';
 import { limitAlertIcon } from 'src/components/TimeRangeLimits/limitAlertIcon';
-import {
-  bindingSpan,
-  describeLimit,
-  describeLimits,
-  type LimitCheck,
-} from 'src/utils/timeRangeLimits';
+import type { LimitCheck } from 'src/utils/timeRangeLimits';
 import { limitsUnavailableMessage } from 'src/dashboard/components/nativeFilters/utils';
 
 const limitsAlertMessage = ({
   limits,
-  today,
-}: Extract<LimitCheck, { status: 'checked' }>) => {
-  const span = bindingSpan(today, limits.maxSpan);
-  return span
+}: Extract<LimitCheck, { status: 'checked' }>) =>
+  limits.today_span
     ? t('This dashboard limits time ranges to %(limit)s.', {
-        limit: describeLimit(span.limit),
+        limit: limits.today_span.text,
       })
-    : describeLimits(limits, null, today, undefined, true).line;
-};
+    : limits.line;
 
 /** The limits a time range filter's default must keep to. */
 export function DefaultLimitsAlert({

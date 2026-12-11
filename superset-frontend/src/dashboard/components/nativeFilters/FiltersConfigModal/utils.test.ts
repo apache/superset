@@ -17,7 +17,6 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
-import rison from 'rison';
 import {
   checkTimeRangeDefaults,
   timeRangeCheckMessage,
@@ -33,6 +32,15 @@ import {
   NATIVE_FILTER_PREFIX,
   CHART_CUSTOMIZATION_PREFIX,
 } from './utils';
+import {
+  checkLimit,
+  checkRequests,
+  lookBackFailure,
+  mockTimeRangeCheck,
+  spanFailure,
+  unboundedFailure,
+  type CheckAnswer,
+} from 'spec/helpers/timeRangeCheck';
 import {
   NativeFilterType,
   ChartCustomizationType,
@@ -189,12 +197,34 @@ test('hasCircularDependency returns false for a diamond with a shared ancestor',
   expect(hasCircularDependency(dependencyMap, 'd')).toBe(false);
 });
 
-const SERVER: Record<string, [string, string]> = {
-  'today : now': ['2025-05-31T00:00:00', '2025-05-31T14:30:00'],
-  'Last quarter': ['2025-03-01T00:00:00', '2025-05-31T00:00:00'],
-  'Last year': ['2024-05-31T00:00:00', '2025-05-31T00:00:00'],
-  'previous calendar year': ['2024-01-01T00:00:00', '2025-01-01T00:00:00'],
-  '2025-01-01 : ': ['2025-01-01T00:00:00', ''],
+const SPAN = checkLimit('dashboard', 3, 'P1M', '3 months');
+const LOOK_BACK = checkLimit('dashboard', 13, 'P1M', '13 months');
+
+const SERVER: CheckAnswer = {
+  ranges: {
+    'Last quarter': {
+      since: '2025-03-01T00:00:00',
+      until: '2025-05-31T00:00:00',
+    },
+    'Last year': {
+      since: '2024-05-31T00:00:00',
+      until: '2025-05-31T00:00:00',
+      failures: [spanFailure(SPAN, '12 months')],
+    },
+    'previous calendar year': {
+      since: '2024-01-01T00:00:00',
+      until: '2025-01-01T00:00:00',
+      failures: [
+        spanFailure(SPAN, '12 months'),
+        lookBackFailure(LOOK_BACK, 'Apr 30, 2024 (13 months ago)'),
+      ],
+    },
+    '2025-01-01 : ': {
+      since: '2025-01-01T00:00:00',
+      until: null,
+      failures: [unboundedFailure('An end date is required.', 'end')],
+    },
+  },
 };
 
 const POLICY_A_LEVELS: Level[] = [
@@ -226,22 +256,10 @@ const selectFilter = {
   defaultDataMask: { filterState: {} },
 } as unknown as Filter;
 
-const mockTimeRange = (clock = SERVER['today : now']) =>
-  fetchMock.get('glob:*/api/v1/time_range/*', ({ url }: { url: string }) => {
-    const items = rison.decode(new URL(url).searchParams.get('q')!) as {
-      timeRange: string;
-    }[];
-    return {
-      result: items.map(({ timeRange }) => {
-        const [since, until] =
-          timeRange === 'today : now' ? clock : SERVER[timeRange];
-        return { since, until, timeRange, shift: null };
-      }),
-    };
-  });
+const mockTimeRange = (limits?: CheckAnswer['limits']) =>
+  mockTimeRangeCheck({ ...SERVER, limits });
 
-const timeRangeCalls = () =>
-  fetchMock.callHistory.calls('glob:*/api/v1/time_range/*').length;
+const timeRangeCalls = () => checkRequests().length;
 
 const LIMITS_FAILED =
   'Time range limits could not be loaded. Queries are paused to protect the database.';
@@ -309,7 +327,7 @@ test('checkTimeRangeDefaults: a default with a blank end says "End is required o
 });
 
 test('checkTimeRangeDefaults: an unavailable check with loaded limits fails closed', async () => {
-  mockTimeRange(['', '']);
+  mockTimeRange({ status: 'unavailable' });
   expect(
     await checkTimeRangeDefaults(
       { T: timeFilter('T', 'Last quarter') },

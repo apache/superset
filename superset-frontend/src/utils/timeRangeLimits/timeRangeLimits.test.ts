@@ -22,6 +22,7 @@ import path from 'path';
 import 'dayjs/locale/fr';
 import { DatasourceType, SupersetClient } from '@superset-ui/core';
 import { extendedDayjs } from '@superset-ui/core/utils/dates';
+import { checkLimit, mockTimeRangeCheck } from 'spec/helpers/timeRangeCheck';
 import {
   allFailures,
   allowedUnits,
@@ -666,10 +667,10 @@ test('describeFirstFailure gives the dashboard span text on a dashboard, with th
   expect(describeFirstFailure(failures, true)).toBe(
     'Longer than this dashboard allows (90 days)',
   );
-  expect(describeFirstFailure(failures, true, { since, until })).toBe(
+  expect(describeFirstFailure(failures, true, true)).toBe(
     '366 days, longer than this dashboard allows (90 days)',
   );
-  expect(describeFirstFailure(failures, false, { since, until })).toBe(
+  expect(describeFirstFailure(failures, false, true)).toBe(
     "Range can't be longer than 90 days. This one is 366 days.",
   );
   expect(describeFirstFailure([], true)).toBeUndefined();
@@ -693,7 +694,7 @@ test('describeFirstFailure gives one reason for a range that breaks the span and
     'MAX_SPAN_EXCEEDED',
     'MAX_LOOK_BACK_EXCEEDED',
   ]);
-  expect(describeFirstFailure(failures, true, { since, until })).toBe(
+  expect(describeFirstFailure(failures, true, true)).toBe(
     '366 days, longer than this dashboard allows (90 days)',
   );
   expect(describeFirstFailure(failures, false)).toBe(
@@ -1936,37 +1937,44 @@ test('fetchChartRanges: one POST per 50 entries, with no retry and a 10 s timeou
   });
 });
 
-const TIME_RANGE_URL = 'glob:*/api/v1/time_range/*';
-
-const timeRangeResult = {
-  result: [
-    { since: '2025-05-24T00:00:00', until: '2025-05-31T00:00:00' },
-    { since: TODAY, until: NOW },
-  ],
+const LAST_WEEK = {
+  since: '2025-05-24T00:00:00',
+  until: '2025-05-31T00:00:00',
 };
 
 const SPAN_RULE: Level[] = [{ source: 'global', policy: SPAN_60 }];
 
 test('checkTimeRange: with limits on the call has a 10 s timeout and no retry', async () => {
   await withClient(async () => {
-    const get = jest.spyOn(SupersetClient, 'get');
-    fetchMock.get(TIME_RANGE_URL, timeRangeResult);
+    const post = jest.spyOn(SupersetClient, 'post');
+    mockTimeRangeCheck({
+      limits: {
+        today_span: checkLimit('global', 60, 'P1D', '60 days'),
+        use_last: {
+          value: 'DATEADD(DATETIME("today"), -60, day) : today',
+          label: '60 days',
+        },
+        line_parts: 'up to 60 days',
+        line: 'Admin limit: up to 60 days.',
+      },
+      ranges: { 'Last week': LAST_WEEK },
+    });
 
     const check = await checkTimeRange('Last week', SPAN_RULE);
 
     expect(check.status).toBe('checked');
-    expect(get).toHaveBeenCalledTimes(1);
-    expect(get.mock.calls[0][0]).toMatchObject({
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0][0]).toMatchObject({
       timeout: 10000,
       fetchRetryOptions: { retries: 0 },
     });
-    get.mockRestore();
+    post.mockRestore();
   });
 });
 
 test('checkTimeRange: a timeout is an unavailable check, another failure an error one', async () => {
   await withClient(async () => {
-    const get = jest.spyOn(SupersetClient, 'get').mockRejectedValue({
+    const post = jest.spyOn(SupersetClient, 'post').mockRejectedValue({
       error: 'Request timed out',
       statusText: 'timeout',
       timeout: 10000,
@@ -1976,32 +1984,35 @@ test('checkTimeRange: a timeout is an unavailable check, another failure an erro
 
     expect(check).toEqual({ timeRange: 'Last week', status: 'unavailable' });
 
-    get.mockRejectedValue({ error: 'Server error', statusText: 'Bad Gateway' });
+    post.mockRejectedValue({
+      error: 'Server error',
+      statusText: 'Bad Gateway',
+    });
 
     expect(await checkTimeRange('Last week', SPAN_RULE)).toEqual({
       timeRange: 'Last week',
       status: 'error',
       message: 'Bad Gateway',
     });
-    get.mockRestore();
+    post.mockRestore();
   });
 });
 
 test('checkTimeRange: a request that rejects without a response is an unavailable check', async () => {
   await withClient(async () => {
-    const get = jest.spyOn(SupersetClient, 'get').mockRejectedValue(null);
+    const post = jest.spyOn(SupersetClient, 'post').mockRejectedValue(null);
 
     await expect(checkTimeRange('Last week', SPAN_RULE)).resolves.toEqual({
       timeRange: 'Last week',
       status: 'unavailable',
     });
-    get.mockRestore();
+    post.mockRestore();
   });
 });
 
 test('checkTimeRange: a 5xx response is an unavailable check, a 400 an error one', async () => {
   await withClient(async () => {
-    const get = jest.spyOn(SupersetClient, 'get').mockRejectedValue({
+    const post = jest.spyOn(SupersetClient, 'post').mockRejectedValue({
       error: 'Service Unavailable',
       statusText: 'Service Unavailable',
       status: 503,
@@ -2012,7 +2023,7 @@ test('checkTimeRange: a 5xx response is an unavailable check, a 400 an error one
       status: 'unavailable',
     });
 
-    get.mockRejectedValue({
+    post.mockRejectedValue({
       error: 'Bad request',
       statusText: 'Bad Request',
       status: 400,
@@ -2023,20 +2034,26 @@ test('checkTimeRange: a 5xx response is an unavailable check, a 400 an error one
       status: 'error',
       message: 'Bad Request',
     });
-    get.mockRestore();
+    post.mockRestore();
   });
 });
 
 test('checkTimeRange: with no limit the call is the plain request', async () => {
   await withClient(async () => {
-    const get = jest.spyOn(SupersetClient, 'get');
-    fetchMock.get(TIME_RANGE_URL, timeRangeResult);
+    const post = jest.spyOn(SupersetClient, 'post');
+    mockTimeRangeCheck({
+      limits: { status: 'none' },
+      ranges: { 'Last week': LAST_WEEK },
+    });
 
     await checkTimeRange('Last week', [{ source: 'global', policy: null }]);
 
-    expect(get).toHaveBeenCalledTimes(1);
-    expect(Object.keys(get.mock.calls[0][0])).toEqual(['endpoint']);
-    get.mockRestore();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(Object.keys(post.mock.calls[0][0])).toEqual([
+      'endpoint',
+      'jsonPayload',
+    ]);
+    post.mockRestore();
   });
 });
 

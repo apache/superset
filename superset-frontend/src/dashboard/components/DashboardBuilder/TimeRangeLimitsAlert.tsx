@@ -47,10 +47,7 @@ import type {
   TimeRangeUserApply,
 } from 'src/dashboard/reducers/timeRangeLimits';
 import {
-  bindingSpan,
   checkTimeRange,
-  describeLimit,
-  isSubDay,
   type LimitCheck,
   type LimitFailure,
 } from 'src/utils/timeRangeLimits';
@@ -85,9 +82,9 @@ export const LIMITS_ALERT_TEXT_ID = 'time-range-limits-alert-text';
 
 const describeBound = (limit: NonNullable<LimitFailure['limit']>) => {
   if (limit.quantity !== 0) {
-    return describeLimit(limit);
+    return limit.text;
   }
-  return isSubDay(limit.time_grain) ? t('now') : t('today');
+  return limit.sub_day ? t('now') : t('today');
 };
 
 /**
@@ -186,19 +183,7 @@ const checkMessage = (
  * (sub-day limits end now), e.g. `DATEADD(DATETIME("today"), -90, day) : today`.
  */
 export function lastRangeValue(check: LimitCheck): UseLast | null {
-  if (check.status !== 'checked') {
-    return null;
-  }
-  const binding = bindingSpan(check.today, check.limits.maxSpan);
-  if (!binding) {
-    return null;
-  }
-  const { limit } = binding;
-  const anchor = limit.subDay ? 'now' : 'today';
-  return {
-    value: `DATEADD(DATETIME("${anchor}"), -${limit.count * limit.quantity}, ${limit.unit}) : ${anchor}`,
-    label: describeLimit(limit),
-  };
+  return check.status === 'checked' ? check.limits.use_last : null;
 }
 
 const passes = (check: LimitCheck) =>

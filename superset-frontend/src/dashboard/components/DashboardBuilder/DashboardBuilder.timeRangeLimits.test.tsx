@@ -21,7 +21,7 @@
 // before anything transitively requires (and thus mocks) 'antd'.
 import { mockAntdWithDesktopBreakpoint } from 'spec/helpers/mobileTestUtils';
 import fetchMock from 'fetch-mock';
-import rison from 'rison';
+import { isEqual } from 'lodash-es';
 import {
   act,
   render,
@@ -44,6 +44,18 @@ import { dashboardLayout as undoableDashboardLayout } from 'spec/fixtures/mockDa
 import { storeWithState } from 'spec/fixtures/mockStore';
 import mockState from 'spec/fixtures/mockState';
 import chartQueries, { sliceId } from 'spec/fixtures/mockChartQueries';
+import {
+  checkBound,
+  checkedTimeRanges,
+  checkLimit,
+  lookBackFailure,
+  lookForwardFailure,
+  mockNamedTimeRangeCheck,
+  spanFailure,
+  unboundedFailure,
+  type CheckAnswer,
+  type CheckRequest,
+} from 'spec/helpers/timeRangeCheck';
 import * as useNativeFiltersModule from './state';
 import {
   LIMITS_ALERT_TEXT_ID,
@@ -199,21 +211,236 @@ const SPAN_90_DAYS = {
   ...NO_RULES,
   max_span: { quantity: 90, time_grain: 'P1D' },
 };
-const ALERT_SERVER: Record<string, [string, string]> = {
-  'today : now': ['2026-10-30T00:00:00', '2026-10-30T12:00:00'],
-  'Last year': ['2025-10-30T00:00:00', '2026-10-30T00:00:00'],
-  'Last week': ['2026-10-23T00:00:00', '2026-10-30T00:00:00'],
-  'DATEADD(DATETIME("today"), -90, day) : today': [
-    '2026-08-01T00:00:00',
-    '2026-10-30T00:00:00',
+const NO_LIMIT_FILTER = unboundedFailure(
+  'Choose a start and an end date. Time range limits are on.',
+);
+const SPAN_90 = checkLimit('dashboard', 90, 'P1D', '90 days');
+const LOOK_BACK_30 = checkLimit('dashboard', 30, 'P1D', '30 days');
+const EARLIEST_30_DAYS = checkBound(
+  '2026-09-30T00:00:00',
+  'Sep 30, 2026 (30 days ago)',
+  'Before the earliest start allowed (Sep 30, 2026)',
+);
+const LAST_90_DAYS = 'DATEADD(DATETIME("today"), -90, day) : today';
+const LAST_400_DAYS = 'DATEADD(DATETIME("today"), -400, day) : today';
+// The server's answer per dashboard policy, at 2026-10-30T12:00:00 UTC.
+const ALERT_ANSWERS: [Record<string, unknown>, CheckAnswer][] = [
+  [
+    SPAN_90_DAYS,
+    {
+      limits: {
+        today_span: SPAN_90,
+        use_last: { value: LAST_90_DAYS, label: '90 days' },
+        line_parts: 'up to 90 days',
+        line: 'Limit on this dashboard: up to 90 days.',
+      },
+      ranges: {
+        'Last week': {
+          since: '2026-10-23T00:00:00',
+          until: '2026-10-30T00:00:00',
+        },
+        'Last year': {
+          since: '2025-10-30T00:00:00',
+          until: '2026-10-30T00:00:00',
+          failures: [spanFailure(SPAN_90, '365 days', '2026-08-01T00:00:00')],
+        },
+        'No filter': { since: null, until: null, failures: [NO_LIMIT_FILTER] },
+        [LAST_90_DAYS]: {
+          since: '2026-08-01T00:00:00',
+          until: '2026-10-30T00:00:00',
+        },
+      },
+    },
   ],
-  'Next week': ['2026-10-30T00:00:00', '2026-11-06T00:00:00'],
+  [
+    { ...SPAN_90_DAYS, max_look_back: { quantity: 30, time_grain: 'P1D' } },
+    {
+      limits: {
+        earliest_start: EARLIEST_30_DAYS,
+        today_span: SPAN_90,
+        use_last: { value: LAST_90_DAYS, label: '90 days' },
+        line_parts: 'up to 90 days, within the last 30 days',
+        line: 'Limit on this dashboard: up to 90 days, within the last 30 days.',
+      },
+      ranges: {
+        'Last year': {
+          since: '2025-10-30T00:00:00',
+          until: '2026-10-30T00:00:00',
+          failures: [
+            spanFailure(SPAN_90, '365 days', '2026-08-01T00:00:00'),
+            lookBackFailure(
+              LOOK_BACK_30,
+              'Sep 30, 2026 (30 days ago)',
+              '2026-09-30T00:00:00',
+            ),
+          ],
+        },
+        [LAST_90_DAYS]: {
+          since: '2026-08-01T00:00:00',
+          until: '2026-10-30T00:00:00',
+          failures: [
+            lookBackFailure(
+              LOOK_BACK_30,
+              'Sep 30, 2026 (30 days ago)',
+              '2026-09-30T00:00:00',
+            ),
+          ],
+        },
+      },
+    },
+  ],
+  [
+    { ...NO_RULES, max_look_forward: { quantity: 0, time_grain: 'P1D' } },
+    {
+      limits: {
+        latest_end: checkBound('2026-10-31T00:00:00', 'today', 'After today', {
+          zero: true,
+        }),
+        line_parts: 'no future dates',
+        line: 'Limit on this dashboard: no future dates.',
+      },
+      ranges: {
+        'Next week': {
+          since: '2026-10-30T00:00:00',
+          until: '2026-11-06T00:00:00',
+          failures: [
+            lookForwardFailure(
+              checkLimit('dashboard', 0, 'P1D', '0 days'),
+              'today',
+              '2026-10-31T00:00:00',
+            ),
+          ],
+        },
+      },
+    },
+  ],
+  [
+    { ...NO_RULES, max_look_back: { quantity: 0, time_grain: 'P1D' } },
+    {
+      limits: {
+        earliest_start: checkBound(
+          '2026-10-30T00:00:00',
+          'today',
+          'Before the earliest start allowed (Oct 30, 2026)',
+          { zero: true },
+        ),
+        line_parts: 'from today',
+        line: 'Limit on this dashboard: from today.',
+      },
+      ranges: {
+        'Last year': {
+          since: '2025-10-30T00:00:00',
+          until: '2026-10-30T00:00:00',
+          failures: [
+            lookBackFailure(
+              checkLimit('dashboard', 0, 'P1D', '0 days'),
+              'today',
+              '2026-10-30T00:00:00',
+            ),
+          ],
+        },
+      },
+    },
+  ],
+  [
+    { ...NO_RULES, max_look_back: { quantity: 0, time_grain: 'PT1H' } },
+    {
+      limits: {
+        earliest_start: checkBound(
+          '2026-10-30T12:00:00',
+          'now',
+          'Before the earliest start allowed (Oct 30, 2026 12:00)',
+          { subDay: true, zero: true },
+        ),
+        line_parts: 'from now',
+        line: 'Limit on this dashboard: from now.',
+      },
+      ranges: {
+        'Last year': {
+          since: '2025-10-30T00:00:00',
+          until: '2026-10-30T00:00:00',
+          failures: [
+            lookBackFailure(
+              checkLimit('dashboard', 0, 'PT1H', '0 hours', true),
+              'now',
+              '2026-10-30T12:00:00',
+            ),
+          ],
+        },
+      },
+    },
+  ],
+  [
+    { ...NO_RULES, max_look_back: { quantity: 30, time_grain: 'P1D' } },
+    {
+      limits: {
+        earliest_start: EARLIEST_30_DAYS,
+        line_parts: 'within the last 30 days',
+        line: 'Limit on this dashboard: within the last 30 days.',
+      },
+      ranges: {
+        'Last year': {
+          since: '2025-10-30T00:00:00',
+          until: '2026-10-30T00:00:00',
+          failures: [
+            lookBackFailure(
+              LOOK_BACK_30,
+              'Sep 30, 2026 (30 days ago)',
+              '2026-09-30T00:00:00',
+            ),
+          ],
+        },
+        'No filter': { since: null, until: null, failures: [NO_LIMIT_FILTER] },
+      },
+    },
+  ],
+  [
+    { ...NO_RULES, max_span: { quantity: 400, time_grain: 'P1D' } },
+    {
+      limits: {
+        today_span: checkLimit('dashboard', 400, 'P1D', '400 days'),
+        use_last: { value: LAST_400_DAYS, label: '400 days' },
+        line_parts: 'up to 400 days',
+        line: 'Limit on this dashboard: up to 400 days.',
+      },
+      ranges: {
+        'Last week': {
+          since: '2026-10-23T00:00:00',
+          until: '2026-10-30T00:00:00',
+        },
+        'Last year': {
+          since: '2025-10-30T00:00:00',
+          until: '2026-10-30T00:00:00',
+        },
+        [LAST_400_DAYS]: {
+          since: '2025-09-25T00:00:00',
+          until: '2026-10-30T00:00:00',
+        },
+      },
+    },
+  ],
+];
+const alertAnswer = (request: CheckRequest): CheckAnswer => {
+  const policy = request.levels.find(
+    level => level.source === 'dashboard',
+  )?.policy;
+  return (
+    ALERT_ANSWERS.find(([known]) => isEqual(known, policy))?.[1] ?? {
+      ranges: {},
+    }
+  );
 };
 const SPAN_FAILURE = {
   reason: 'MAX_SPAN_EXCEEDED',
   rule: 'max_span',
   field: 'range',
-  limit: { source: 'dashboard', quantity: 90, time_grain: 'P1D' },
+  limit: {
+    source: 'dashboard',
+    quantity: 90,
+    time_grain: 'P1D',
+    sub_day: false,
+    text: '90 days',
+  },
   message: "Range can't be longer than 90 days. This one is 365 days.",
   range: {
     since: '2025-10-30T00:00:00',
@@ -341,21 +568,7 @@ function prepareLimits() {
   });
   (setDirectPathToChild as jest.Mock).mockClear();
   window.featureFlags = { TIME_RANGE_LIMITS: true };
-  fetchMock.get(
-    'glob:*/api/v1/time_range/*',
-    ({ url }: { url: string }) => {
-      const request = rison.decode(new URL(url).searchParams.get('q')!) as {
-        timeRange: string;
-      }[];
-      return {
-        result: request.map(({ timeRange }) => {
-          const [since, until] = ALERT_SERVER[timeRange] ?? ['', ''];
-          return { since, until, timeRange, shift: null };
-        }),
-      };
-    },
-    { name: 'alert-time-range' },
-  );
+  mockNamedTimeRangeCheck('alert-time-range', alertAnswer);
   fetchMock.clearHistory();
 }
 
@@ -883,26 +1096,12 @@ test('bar open: focus waits until the bar lists the invalid filter', async () =>
 test('a chart held before the filter check answers: the filter case wins and focus goes to the filter once', async () => {
   prepareLimits();
   fetchMock.removeRoute('alert-time-range');
-  fetchMock.get(
-    'glob:*/api/v1/time_range/*',
-    ({ url }: { url: string }) => {
-      const request = rison.decode(new URL(url).searchParams.get('q')!) as {
-        timeRange: string;
-      }[];
-      return new Promise(resolve =>
-        setTimeout(
-          () =>
-            resolve({
-              result: request.map(({ timeRange }) => {
-                const [since, until] = ALERT_SERVER[timeRange] ?? ['', ''];
-                return { since, until, timeRange, shift: null };
-              }),
-            }),
-          300,
-        ),
-      );
-    },
-    { name: 'alert-time-range' },
+  mockNamedTimeRangeCheck(
+    'alert-time-range',
+    request =>
+      new Promise(resolve =>
+        setTimeout(() => resolve(alertAnswer(request)), 300),
+      ),
   );
   const title = addFilterTitle();
   try {
@@ -1411,24 +1610,12 @@ test("a rejection while the filter's check is pending moves focus only once the 
     release = done;
   });
   fetchMock.removeRoute('alert-time-range');
-  fetchMock.get(
-    'glob:*/api/v1/time_range/*',
-    async ({ url }: { url: string }) => {
-      const request = rison.decode(new URL(url).searchParams.get('q')!) as {
-        timeRange: string;
-      }[];
-      if (request.some(({ timeRange }) => timeRange === 'Last year')) {
-        await held;
-      }
-      return {
-        result: request.map(({ timeRange }) => {
-          const [since, until] = ALERT_SERVER[timeRange] ?? ['', ''];
-          return { since, until, timeRange, shift: null };
-        }),
-      };
-    },
-    { name: 'alert-time-range' },
-  );
+  mockNamedTimeRangeCheck('alert-time-range', async request => {
+    if (request.ranges.some(range => range.time_range === 'Last year')) {
+      await held;
+    }
+    return alertAnswer(request);
+  });
   const title = addFilterTitle();
   try {
     const store = renderLimitsDashboard(
@@ -1602,11 +1789,7 @@ test('a value emptied after load (a dashboard settings save) gets no link senten
   });
   await waitFor(() =>
     expect(
-      fetchMock.callHistory
-        .calls('alert-time-range')
-        .some(({ url }) =>
-          new URL(url).searchParams.get('q')!.includes('No filter'),
-        ),
+      checkedTimeRanges().some(ranges => ranges.includes('No filter')),
     ).toBe(true),
   );
   await pause();
@@ -1642,9 +1825,7 @@ test('a value emptied after load (a dashboard settings save) gets no link senten
 test("a failed range lookup for the filter's value raises no dashboard alert while the charts run", async () => {
   prepareLimits();
   fetchMock.removeRoute('alert-time-range');
-  fetchMock.get('glob:*/api/v1/time_range/*', 503, {
-    name: 'alert-time-range',
-  });
+  mockNamedTimeRangeCheck('alert-time-range', { status: 503 });
   renderLimitsDashboard(
     limitsDashboardState({
       value: 'Last week',

@@ -17,8 +17,8 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
-import rison from 'rison';
-import { Preset, type Policy } from '@superset-ui/core';
+import { isEqual } from 'lodash-es';
+import { Preset, type Level, type Policy } from '@superset-ui/core';
 import chartQueries from 'spec/fixtures/mockChartQueries';
 import {
   dashboardLayout,
@@ -27,6 +27,17 @@ import {
 import mockDatasource from 'spec/fixtures/mockDatasource';
 import { buildNativeFilter } from 'spec/fixtures/mockNativeFilters';
 import reducerIndex from 'spec/helpers/reducerIndex';
+import {
+  checkBound,
+  checkLimit,
+  lookBackFailure,
+  lookForwardFailure,
+  mockTimeRangeCheck,
+  spanFailure,
+  unboundedFailure,
+  type CheckAnswer,
+  type CheckRequest,
+} from 'spec/helpers/timeRangeCheck';
 import type { RootState } from 'src/dashboard/types';
 import {
   act,
@@ -60,7 +71,6 @@ export class MainPreset extends Preset {
 }
 
 export const LIMITS = 'glob:*/api/v1/dashboard/1/time_range_limits/';
-export const TIME_RANGE = 'glob:*/api/v1/time_range/*';
 export const CHART_DATA = 'glob:*/api/v1/chart/data*';
 export const LIMITS_FAILED =
   'Time range limits could not be loaded. Queries are paused to protect the database.';
@@ -77,20 +87,6 @@ export const LIMIT_ERROR = {
   error_type: 'TIME_RANGE_LIMIT_ERROR',
   level: 'error',
   extra: { reason_code: 'UNBOUNDED_RANGE' },
-};
-
-/*
- * The server's clock is 2025-05-31 14:30; its answers below are the ones
- * /api/v1/time_range/ gives for these ranges at that time.
- */
-export const SERVER: Record<string, [string, string]> = {
-  'today : now': ['2025-05-31T00:00:00', '2025-05-31T14:30:00'],
-  'Last week': ['2025-05-24T00:00:00', '2025-05-31T00:00:00'],
-  'Last month': ['2025-04-30T00:00:00', '2025-05-31T00:00:00'],
-  'Last quarter': ['2025-02-28T00:00:00', '2025-05-31T00:00:00'],
-  'Last year': ['2024-05-31T00:00:00', '2025-05-31T00:00:00'],
-  'No filter': ['', ''],
-  '2025-01-01 : ': ['2025-01-01T00:00:00', ''],
 };
 
 export const rule = (quantity: number, timeGrain: string) => ({
@@ -140,25 +136,366 @@ export const setLimitsAnswer = (answer: unknown) => {
   limitsAnswer = answer;
 };
 
+/*
+ * The server's answers at 2025-05-31 14:30 UTC, per policy. The limit line
+ * says "this dashboard" in filter settings and differs for the checks of
+ * unopened filters and pre-filters, which are sent without `on_dashboard`.
+ */
+const NO_POLICY = policy();
+
+const A_SPAN = checkLimit('dashboard', 3, 'P1M', '3 months');
+const A_LOOK_BACK = checkLimit('dashboard', 13, 'P1M', '13 months');
+const A_LOOK_FORWARD = checkLimit('dashboard', 0, 'P1D', '0 days');
+const FOUR_WEEKS = checkLimit('dataset', 4, 'P1W', '4 weeks');
+const NINETY_DAYS = checkLimit('dataset', 90, 'P1D', '90 days');
+
+const EARLIEST_START_13_MONTHS = checkBound(
+  '2024-04-30T00:00:00',
+  'Apr 30, 2024 (13 months ago)',
+  'Before the earliest start allowed (Apr 30, 2024)',
+);
+const LATEST_END_TODAY = checkBound(
+  '2025-06-01T00:00:00',
+  'today',
+  'After today',
+  { zero: true },
+);
+
+type PolicyAnswer = {
+  levels: Level[];
+  dashboardLine: string;
+  line: string;
+  answer: CheckAnswer;
+};
+
+const POLICY_ANSWERS: PolicyAnswer[] = [
+  {
+    levels: [
+      { source: 'global', policy: NO_POLICY },
+      { source: 'dashboard', policy: POLICY_A },
+    ],
+    dashboardLine:
+      'Limit on this dashboard: up to 3 months, within the last 13 months, no future dates',
+    line: 'Limit on this dashboard: up to 3 months, within the last 13 months, no future dates.',
+    answer: {
+      limits: {
+        earliest_start: EARLIEST_START_13_MONTHS,
+        latest_end: LATEST_END_TODAY,
+        today_span: A_SPAN,
+        use_last: {
+          value: 'DATEADD(DATETIME("today"), -3, month) : today',
+          label: '3 months',
+        },
+        line_parts:
+          'up to 3 months, within the last 13 months, no future dates',
+      },
+      ranges: {
+        '2025-01-01 : ': {
+          since: '2025-01-01T00:00:00',
+          until: null,
+          failures: [unboundedFailure('An end date is required.', 'end')],
+        },
+        'Current day': {
+          since: '2025-05-31T00:00:00',
+          until: '2025-06-01T00:00:00',
+        },
+        'Current month': {
+          since: '2025-05-01T00:00:00',
+          until: '2025-06-01T00:00:00',
+        },
+        'Current quarter': {
+          since: '2025-04-01T00:00:00',
+          until: '2025-07-01T00:00:00',
+          failures: [
+            lookForwardFailure(A_LOOK_FORWARD, 'today', '2025-06-01T00:00:00'),
+          ],
+        },
+        'Current week': {
+          since: '2025-05-26T00:00:00',
+          until: '2025-06-02T00:00:00',
+          failures: [
+            lookForwardFailure(A_LOOK_FORWARD, 'today', '2025-06-01T00:00:00'),
+          ],
+        },
+        'Current year': {
+          since: '2025-01-01T00:00:00',
+          until: '2026-01-01T00:00:00',
+          failures: [
+            spanFailure(A_SPAN, '12 months', '2025-10-01T00:00:00'),
+            lookForwardFailure(A_LOOK_FORWARD, 'today', '2025-06-01T00:00:00'),
+          ],
+        },
+        'Last day': {
+          since: '2025-05-30T00:00:00',
+          until: '2025-05-31T00:00:00',
+        },
+        'Last month': {
+          since: '2025-04-30T00:00:00',
+          until: '2025-05-31T00:00:00',
+        },
+        'Last quarter': {
+          since: '2025-02-28T00:00:00',
+          until: '2025-05-31T00:00:00',
+        },
+        'Last week': {
+          since: '2025-05-24T00:00:00',
+          until: '2025-05-31T00:00:00',
+        },
+        'Last year': {
+          since: '2024-05-31T00:00:00',
+          until: '2025-05-31T00:00:00',
+          failures: [spanFailure(A_SPAN, '12 months', '2025-02-28T00:00:00')],
+        },
+        'No filter': {
+          since: null,
+          until: null,
+          failures: [
+            unboundedFailure(
+              'Choose a start and an end date. Time range limits are on.',
+            ),
+          ],
+        },
+        'month to date': {
+          since: '2025-05-01T00:00:00',
+          until: '2025-06-01T00:00:00',
+        },
+        'previous calendar month': {
+          since: '2025-04-01T00:00:00',
+          until: '2025-05-01T00:00:00',
+        },
+        'previous calendar quarter': {
+          since: '2025-01-01T00:00:00',
+          until: '2025-04-01T00:00:00',
+        },
+        'previous calendar week': {
+          since: '2025-05-19T00:00:00',
+          until: '2025-05-26T00:00:00',
+        },
+        'previous calendar year': {
+          since: '2024-01-01T00:00:00',
+          until: '2025-01-01T00:00:00',
+          failures: [
+            spanFailure(A_SPAN, '12 months', '2024-10-01T00:00:00'),
+            lookBackFailure(
+              A_LOOK_BACK,
+              'Apr 30, 2024 (13 months ago)',
+              '2024-04-30T00:00:00',
+            ),
+          ],
+        },
+        'quarter to date': {
+          since: '2025-04-01T00:00:00',
+          until: '2025-06-01T00:00:00',
+        },
+        'week to date': {
+          since: '2025-05-26T00:00:00',
+          until: '2025-06-01T00:00:00',
+        },
+        'year to date': {
+          since: '2025-01-01T00:00:00',
+          until: '2025-06-01T00:00:00',
+          failures: [spanFailure(A_SPAN, '5 months', '2025-03-01T00:00:00')],
+        },
+      },
+    },
+  },
+  {
+    levels: [
+      { source: 'global', policy: NO_POLICY },
+      {
+        source: 'dashboard',
+        policy: policy({
+          max_look_back: rule(13, 'P1M'),
+          max_look_forward: rule(0, 'P1D'),
+        }),
+      },
+    ],
+    dashboardLine:
+      'Limit on this dashboard: within the last 13 months, no future dates',
+    line: 'Limit on this dashboard: within the last 13 months, no future dates.',
+    answer: {
+      limits: {
+        earliest_start: EARLIEST_START_13_MONTHS,
+        latest_end: LATEST_END_TODAY,
+        line_parts: 'within the last 13 months, no future dates',
+      },
+      ranges: {
+        'Last quarter': {
+          since: '2025-02-28T00:00:00',
+          until: '2025-05-31T00:00:00',
+        },
+      },
+    },
+  },
+  {
+    levels: [
+      { source: 'global', policy: NO_POLICY },
+      { source: 'dataset', policy: policy({ max_span: rule(4, 'P1W') }) },
+      { source: 'dashboard', policy: NO_POLICY },
+    ],
+    dashboardLine: 'Limit on this dashboard: up to 4 weeks',
+    line: 'Limit on this dataset: up to 4 weeks.',
+    answer: {
+      limits: {
+        today_span: FOUR_WEEKS,
+        use_last: {
+          value: 'DATEADD(DATETIME("today"), -4, week) : today',
+          label: '4 weeks',
+        },
+        line_parts: 'up to 4 weeks',
+      },
+      ranges: {
+        'Last quarter': {
+          since: '2025-02-28T00:00:00',
+          until: '2025-05-31T00:00:00',
+          failures: [
+            spanFailure(FOUR_WEEKS, '14 weeks', '2025-05-03T00:00:00'),
+          ],
+        },
+      },
+    },
+  },
+  {
+    levels: [
+      { source: 'global', policy: NO_POLICY },
+      { source: 'dataset', policy: policy({ max_span: rule(90, 'P1D') }) },
+      { source: 'dashboard', policy: NO_POLICY },
+    ],
+    dashboardLine: 'Limit on this dashboard: up to 90 days',
+    line: 'Limit on this dataset: up to 90 days.',
+    answer: {
+      limits: {
+        today_span: NINETY_DAYS,
+        use_last: {
+          value: 'DATEADD(DATETIME("today"), -90, day) : today',
+          label: '90 days',
+        },
+        line_parts: 'up to 90 days',
+      },
+      ranges: {
+        'Current day': {
+          since: '2025-05-31T00:00:00',
+          until: '2025-06-01T00:00:00',
+        },
+        'Current month': {
+          since: '2025-05-01T00:00:00',
+          until: '2025-06-01T00:00:00',
+        },
+        'Current quarter': {
+          since: '2025-04-01T00:00:00',
+          until: '2025-07-01T00:00:00',
+          failures: [
+            spanFailure(NINETY_DAYS, '91 days', '2025-04-02T00:00:00'),
+          ],
+        },
+        'Current week': {
+          since: '2025-05-26T00:00:00',
+          until: '2025-06-02T00:00:00',
+        },
+        'Current year': {
+          since: '2025-01-01T00:00:00',
+          until: '2026-01-01T00:00:00',
+          failures: [
+            spanFailure(NINETY_DAYS, '365 days', '2025-10-03T00:00:00'),
+          ],
+        },
+        'Last day': {
+          since: '2025-05-30T00:00:00',
+          until: '2025-05-31T00:00:00',
+        },
+        'Last month': {
+          since: '2025-04-30T00:00:00',
+          until: '2025-05-31T00:00:00',
+        },
+        'Last quarter': {
+          since: '2025-02-28T00:00:00',
+          until: '2025-05-31T00:00:00',
+          failures: [
+            spanFailure(NINETY_DAYS, '92 days', '2025-03-02T00:00:00'),
+          ],
+        },
+        'Last week': {
+          since: '2025-05-24T00:00:00',
+          until: '2025-05-31T00:00:00',
+        },
+        'Last year': {
+          since: '2024-05-31T00:00:00',
+          until: '2025-05-31T00:00:00',
+          failures: [
+            spanFailure(NINETY_DAYS, '365 days', '2025-03-02T00:00:00'),
+          ],
+        },
+        'month to date': {
+          since: '2025-05-01T00:00:00',
+          until: '2025-06-01T00:00:00',
+        },
+        'previous calendar month': {
+          since: '2025-04-01T00:00:00',
+          until: '2025-05-01T00:00:00',
+        },
+        'previous calendar quarter': {
+          since: '2025-01-01T00:00:00',
+          until: '2025-04-01T00:00:00',
+        },
+        'previous calendar week': {
+          since: '2025-05-19T00:00:00',
+          until: '2025-05-26T00:00:00',
+        },
+        'previous calendar year': {
+          since: '2024-01-01T00:00:00',
+          until: '2025-01-01T00:00:00',
+          failures: [
+            spanFailure(NINETY_DAYS, '366 days', '2024-10-03T00:00:00'),
+          ],
+        },
+        'quarter to date': {
+          since: '2025-04-01T00:00:00',
+          until: '2025-06-01T00:00:00',
+        },
+        'week to date': {
+          since: '2025-05-26T00:00:00',
+          until: '2025-06-01T00:00:00',
+        },
+        'year to date': {
+          since: '2025-01-01T00:00:00',
+          until: '2025-06-01T00:00:00',
+          failures: [
+            spanFailure(NINETY_DAYS, '151 days', '2025-03-03T00:00:00'),
+          ],
+        },
+      },
+    },
+  },
+];
+
+const answerFor = (request: CheckRequest): CheckAnswer => {
+  const known = POLICY_ANSWERS.find(entry =>
+    isEqual(entry.levels, request.levels),
+  );
+  if (!known) {
+    return { ranges: {} };
+  }
+  return {
+    ...known.answer,
+    limits: {
+      ...known.answer.limits,
+      line: request.on_dashboard ? known.dashboardLine : known.line,
+    },
+  };
+};
+
 export function mockTimeRange() {
-  fetchMock.get(TIME_RANGE, async ({ url }: { url: string }) => {
-    const request = rison.decode(new URL(url).searchParams.get('q')!) as
-      | string
-      | { timeRange: string }[];
-    const items =
-      typeof request === 'string' ? [{ timeRange: request }] : request;
-    const delay = Math.max(0, ...items.map(i => delays[i.timeRange] ?? 0));
+  mockTimeRangeCheck(async request => {
+    const delay = Math.max(
+      0,
+      ...request.ranges.map(range => delays[range.time_range] ?? 0),
+    );
     if (delay) {
       delayedPending += 1;
       await new Promise(done => setTimeout(done, delay));
       delayedPending -= 1;
     }
-    return {
-      result: items.map(({ timeRange }) => {
-        const [since, until] = SERVER[timeRange] ?? ['', ''];
-        return { since, until, timeRange, shift: null };
-      }),
-    };
+    return answerFor(request);
   });
 }
 

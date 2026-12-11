@@ -20,7 +20,6 @@ import thunk from 'redux-thunk';
 import { Provider } from 'react-redux';
 import configureMockStore from 'redux-mock-store';
 import fetchMock from 'fetch-mock';
-import rison from 'rison';
 import {
   render,
   screen,
@@ -30,6 +29,15 @@ import {
 } from 'spec/helpers/testing-library';
 import DateFilterLabel from '..';
 import { DateFilterTestKey } from '../utils';
+import {
+  checkBound,
+  checkLimit,
+  lookBackFailure,
+  lookForwardFailure,
+  mockTimeRangeCheck,
+  spanFailure,
+  type CheckAnswer,
+} from 'spec/helpers/timeRangeCheck';
 
 // jsdom has no transition events, so antd skips its leave animation. Turn it
 // on: the popover content then stays in the page for a while after closing.
@@ -38,28 +46,122 @@ jest.mock('@rc-component/motion/lib/util/motion', () => ({
   supportTransition: true,
 }));
 
-const SERVER: Record<string, [string, string]> = {
-  'today : now': ['2025-05-31T00:00:00', '2025-05-31T14:30:00'],
-  'Last week': ['2025-05-24T00:00:00', '2025-05-31T00:00:00'],
-  'Last month': ['2025-04-30T00:00:00', '2025-05-31T00:00:00'],
+const SPAN = checkLimit('dashboard', 3, 'P1M', '3 months');
+const LOOK_BACK = checkLimit('dashboard', 13, 'P1M', '13 months');
+const LOOK_FORWARD = checkLimit('dashboard', 0, 'P1D', '0 days');
+
+// The server's answers at 2025-05-31 14:30 for `levels` below.
+const SERVER: CheckAnswer = {
+  limits: {
+    earliest_start: checkBound(
+      '2024-04-30T00:00:00',
+      'Apr 30, 2024 (13 months ago)',
+      'Before the earliest start allowed (Apr 30, 2024)',
+    ),
+    latest_end: checkBound('2025-06-01T00:00:00', 'today', 'After today', {
+      zero: true,
+    }),
+    today_span: SPAN,
+    use_last: {
+      value: 'DATEADD(DATETIME("today"), -3, month) : today',
+      label: '3 months',
+    },
+    line_parts: 'up to 3 months, within the last 13 months, no future dates',
+    line: 'Limit on this dashboard: up to 3 months, within the last 13 months, no future dates.',
+  },
+  ranges: {
+    'Last day': { since: '2025-05-30T00:00:00', until: '2025-05-31T00:00:00' },
+    'Last week': { since: '2025-05-24T00:00:00', until: '2025-05-31T00:00:00' },
+    'Last month': {
+      since: '2025-04-30T00:00:00',
+      until: '2025-05-31T00:00:00',
+    },
+    'Last quarter': {
+      since: '2025-02-28T00:00:00',
+      until: '2025-05-31T00:00:00',
+    },
+    'Last year': {
+      since: '2024-05-31T00:00:00',
+      until: '2025-05-31T00:00:00',
+      failures: [spanFailure(SPAN, '12 months', '2025-02-28T00:00:00')],
+    },
+    'previous calendar week': {
+      since: '2025-05-19T00:00:00',
+      until: '2025-05-26T00:00:00',
+    },
+    'previous calendar month': {
+      since: '2025-04-01T00:00:00',
+      until: '2025-05-01T00:00:00',
+    },
+    'previous calendar quarter': {
+      since: '2025-01-01T00:00:00',
+      until: '2025-04-01T00:00:00',
+    },
+    'previous calendar year': {
+      since: '2024-01-01T00:00:00',
+      until: '2025-01-01T00:00:00',
+      failures: [
+        spanFailure(SPAN, '12 months', '2024-10-01T00:00:00'),
+        lookBackFailure(
+          LOOK_BACK,
+          'Apr 30, 2024 (13 months ago)',
+          '2024-04-30T00:00:00',
+        ),
+      ],
+    },
+    'Current day': {
+      since: '2025-05-31T00:00:00',
+      until: '2025-06-01T00:00:00',
+    },
+    'Current week': {
+      since: '2025-05-26T00:00:00',
+      until: '2025-06-02T00:00:00',
+      failures: [
+        lookForwardFailure(LOOK_FORWARD, 'today', '2025-06-01T00:00:00'),
+      ],
+    },
+    'week to date': {
+      since: '2025-05-26T00:00:00',
+      until: '2025-06-01T00:00:00',
+    },
+    'Current month': {
+      since: '2025-05-01T00:00:00',
+      until: '2025-06-01T00:00:00',
+    },
+    'month to date': {
+      since: '2025-05-01T00:00:00',
+      until: '2025-06-01T00:00:00',
+    },
+    'Current quarter': {
+      since: '2025-04-01T00:00:00',
+      until: '2025-07-01T00:00:00',
+      failures: [
+        lookForwardFailure(LOOK_FORWARD, 'today', '2025-06-01T00:00:00'),
+      ],
+    },
+    'quarter to date': {
+      since: '2025-04-01T00:00:00',
+      until: '2025-06-01T00:00:00',
+    },
+    'Current year': {
+      since: '2025-01-01T00:00:00',
+      until: '2026-01-01T00:00:00',
+      failures: [
+        spanFailure(SPAN, '12 months', '2025-10-01T00:00:00'),
+        lookForwardFailure(LOOK_FORWARD, 'today', '2025-06-01T00:00:00'),
+      ],
+    },
+    'year to date': {
+      since: '2025-01-01T00:00:00',
+      until: '2025-06-01T00:00:00',
+      failures: [spanFailure(SPAN, '5 months', '2025-03-01T00:00:00')],
+    },
+  },
 };
 
 beforeAll(() => fetchMock.mockGlobal());
 afterAll(() => fetchMock.hardReset());
-beforeEach(() => {
-  fetchMock.get('glob:*/api/v1/time_range/*', ({ url }: { url: string }) => {
-    const items: { timeRange: string }[] = rison.decode(
-      new URL(url).searchParams.get('q')!,
-    );
-    return {
-      result: items.map(({ timeRange }) => ({
-        since: SERVER[timeRange]?.[0] ?? '2025-05-30T00:00:00',
-        until: SERVER[timeRange]?.[1] ?? '2025-05-31T00:00:00',
-        timeRange,
-      })),
-    };
-  });
-});
+beforeEach(() => mockTimeRangeCheck(SERVER));
 afterEach(() => fetchMock.clearHistory().removeRoutes());
 
 const levels = [

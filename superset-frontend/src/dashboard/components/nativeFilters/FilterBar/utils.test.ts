@@ -1151,7 +1151,13 @@ const SPAN_FAILURE = {
   reason: 'MAX_SPAN_EXCEEDED' as const,
   rule: 'max_span' as const,
   field: 'range' as const,
-  limit: { source: 'dashboard' as const, quantity: 90, time_grain: 'P1D' },
+  limit: {
+    source: 'dashboard' as const,
+    quantity: 90,
+    time_grain: 'P1D',
+    sub_day: false,
+    text: '90 days',
+  },
   message: "Range can't be longer than 90 days. This one is 365 days.",
   range: FILTER_RANGE,
 };
