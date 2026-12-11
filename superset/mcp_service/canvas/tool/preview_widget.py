@@ -283,8 +283,8 @@ def _preview_widget_impl(
         return {
             **result,
             "error": (
-                f"echartsOptions.{found[0]} is a JavaScript function, which the "
-                f"widget shows as text instead of running; {FUNCTION_ALTERNATIVES}"
+                f"echartsOptions.{found[0]} is a JavaScript function, which a "
+                f"JSON option cannot carry; {FUNCTION_ALTERNATIVES}"
             ),
             "error_type": "WidgetContentError",
         }, None
