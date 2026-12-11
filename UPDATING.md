@@ -3496,6 +3496,16 @@ Charts and dashboards using these anchors will compute a different (correct) tim
   neither reads `events` from `curated_payload`, so the removal of that key does
   not affect them.
 
+### MCP event-log redaction
+
+MCP tool-call event logs now redact `params` with the same redaction as the
+request event log, in place of the MCP-specific key list. Masked values read
+`XXXXXXXXXX` instead of `[REDACTED]`, and empty values are no longer masked.
+Nested keys, connection-URI credentials and the JSON fields (such as `extra` and
+`encrypted_extra`) are now covered. `authorization`, `cookie` and `draft_token`
+join the shared sensitive keys, so they are masked on every route that logs a
+request payload.
+
 ## 6.1.0
 
 ### ClickHouse minimum driver version bump

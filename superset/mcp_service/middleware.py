@@ -834,7 +834,9 @@ class LoggingMiddleware(Middleware):
         except Exception as log_error:  # noqa: BLE001
             # A failing event logger or app-context setup must not mask the
             # tool result or prevent metrics and structured logs below.
-            logger.warning("Failed to log mcp_tool_call event: %s", log_error)
+            logger.warning(
+                "Failed to log mcp_tool_call event: %s", type(log_error).__name__
+            )
         extra_parts = []
         if mcp_tool is not None:
             extra_parts.append(f"mcp_tool={mcp_tool}")
@@ -1033,7 +1035,9 @@ class LoggingMiddleware(Middleware):
                     start_time=start_time,
                 )
             except Exception as log_error:  # noqa: BLE001
-                logger.warning("Failed to log mcp_tool_call event: %s", log_error)
+                logger.warning(
+                    "Failed to log mcp_tool_call event: %s", type(log_error).__name__
+                )
             try:
                 await self._emit_call_metrics(
                     context,
@@ -1082,7 +1086,9 @@ class LoggingMiddleware(Middleware):
                     params=params,
                 )
             except Exception as log_error:  # noqa: BLE001
-                logger.warning("Failed to log mcp_message event: %s", log_error)
+                logger.warning(
+                    "Failed to log mcp_message event: %s", type(log_error).__name__
+                )
 
     @staticmethod
     def _log_message(
@@ -1116,7 +1122,9 @@ class LoggingMiddleware(Middleware):
                     },
                 )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log mcp_message event: %s", log_error)
+            logger.warning(
+                "Failed to log mcp_message event: %s", type(log_error).__name__
+            )
         logger.info(
             "MCP message: tool=%s, agent_id=%s, user_id=%s, method=%s",
             getattr(context.message, "name", None),
@@ -2243,7 +2251,9 @@ class ResponseSizeGuardMiddleware(Middleware):
                 },
             )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log size exceeded event: %s", log_error)
+            logger.warning(
+                "Failed to log size exceeded event: %s", type(log_error).__name__
+            )
 
         raise ToolError(
             format_size_limit_error(
@@ -2388,7 +2398,10 @@ class ResponseSizeGuardMiddleware(Middleware):
                         },
                     )
                 except Exception as log_error:  # noqa: BLE001
-                    logger.warning("Failed to log size exceeded event: %s", log_error)
+                    logger.warning(
+                        "Failed to log size exceeded event: %s",
+                        type(log_error).__name__,
+                    )
                 raise ToolError(
                     f"PNG preview is {actual_bytes} bytes, exceeding the "
                     f"{self.png_max_bytes}-byte limit. Request smaller width and "

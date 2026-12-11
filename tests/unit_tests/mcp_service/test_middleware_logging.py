@@ -1646,3 +1646,68 @@ async def test_size_exceeded_event_redacts_params_like_event_log(
     payload = mock_event_logger.log.call_args.kwargs["curated_payload"]
     assert payload["tool"] == "update_database"
     _assert_params_redacted_like_event_log(payload["params"])
+
+
+@patch("superset.mcp_service.middleware.event_logger")
+@patch("superset.mcp_service.middleware.get_user_id", return_value=42)
+@pytest.mark.asyncio
+async def test_on_call_tool_masks_credential_objects_whole(
+    mock_get_user_id, mock_event_logger
+) -> None:
+    """The field names inside a credential object are not logged either."""
+    from superset.utils.log import REDACTION_MASK
+
+    params = {
+        "request": {
+            "credentials": {"inner-field-name": "v"},
+            "encrypted_extra": {"credentials": {"inner-key-name": "v"}},
+        }
+    }
+    ctx = _make_context(name="update_database", params=params)
+
+    await LoggingMiddleware().on_call_tool(ctx, AsyncMock(return_value="ok"))
+
+    logged = mock_event_logger.log.call_args.kwargs["curated_payload"]["params"]
+    assert logged == {
+        "request": {
+            "credentials": REDACTION_MASK,
+            "encrypted_extra": {"credentials": REDACTION_MASK},
+        }
+    }
+    assert "inner-" not in str(logged)
+
+
+@pytest.mark.parametrize("path", ["tool_call", "message", "size_exceeded"])
+@pytest.mark.asyncio
+async def test_params_redaction_failure_warning_omits_exception_text(
+    path: str,
+) -> None:
+    """A redactor failure is logged by type; its message may quote the input."""
+    from superset.mcp_service.middleware import ResponseSizeGuardMiddleware
+
+    marker = "CANARY-redactor-text-7a2e"
+    ctx = _make_context(name="update_database", params={"password": marker})
+    call_next = AsyncMock(return_value={"data": "x" * 10000})
+    with (
+        patch("superset.mcp_service.middleware.event_logger"),
+        patch("superset.mcp_service.middleware.get_user_id", return_value=42),
+        patch(
+            "superset.mcp_service.middleware.redact_request_payload",
+            side_effect=RuntimeError(f"cannot redact {marker}"),
+        ),
+        patch("superset.mcp_service.middleware.logger") as mock_logger,
+    ):
+        if path == "tool_call":
+            await LoggingMiddleware().on_call_tool(ctx, call_next)
+        elif path == "message":
+            await LoggingMiddleware().on_message(ctx, call_next)
+        else:
+            with pytest.raises(ToolError):
+                await ResponseSizeGuardMiddleware(max_bytes=100).on_call_tool(
+                    ctx, call_next
+                )
+
+    warnings = [str(call) for call in mock_logger.warning.call_args_list]
+    assert any("Failed to log" in warning for warning in warnings)
+    assert any("RuntimeError" in warning for warning in warnings)
+    assert not any(marker in warning for warning in warnings)
