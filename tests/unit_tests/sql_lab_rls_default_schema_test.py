@@ -319,6 +319,25 @@ def test_executor_denylist_matches_engine_resolved_schema(
     assert "Disallowed SQL tables" in (result.error_message or "")
 
 
+@pytest.mark.parametrize("is_async", [False, True])
+def test_executor_rls_falls_back_to_request_schema_when_default_undiscoverable(
+    database: Database,
+    mocker: MockerFixture,
+    is_async: bool,
+) -> None:
+    """
+    On a non-dynamic-schema engine whose default schema can't be discovered (the
+    resolver returns None), a request carrying ``public`` must keep the RLS of
+    ``public.sales`` on its unqualified ``sales`` rather than lose it to an empty
+    schema: the match falls back to the request schema, as ``get_rls_schema`` does.
+    """
+    mocker.patch.dict(current_app.config, {"SQL_QUERY_MUTATOR": None})
+    mocker.patch.object(database.db_engine_spec, "supports_dynamic_schema", False)
+    mocker.patch.object(Database, "resolve_query_default_schema", return_value=None)
+
+    assert CLAUSE in _executor_sql(database, "public", is_async=is_async)
+
+
 def _run_sql_lab(
     database: Database,
     session: Session,

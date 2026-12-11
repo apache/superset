@@ -926,11 +926,17 @@ class SQLExecutor:
 
         # A query without a schema still reads unqualified tables through the
         # connection's search path, so RLS and schema-qualified denylist entries
-        # match each against the schema it's read from there.
+        # match each against the schema it's read from there. Fall back to the
+        # request schema when the engine-resolved schema is undiscoverable (the
+        # resolver returns None), the same way ``get_rls_schema`` does, so a
+        # configured schema keeps its rules instead of matching on an empty one.
         from superset.utils.rls import get_unqualified_table_schemas
 
         table_schemas = get_unqualified_table_schemas(
-            self.database, catalog, resolved_schema, transformed_script.statements
+            self.database,
+            catalog,
+            resolved_schema or schema,
+            transformed_script.statements,
         )
 
         # 5. Apply RLS to transformed script only
