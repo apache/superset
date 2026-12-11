@@ -272,18 +272,13 @@ COPY --chmod=755 ./docker/entrypoints/run-server.sh /usr/bin/
 # LDAP library name differs per Debian release, so it is chosen below.
 # `libatomic1` is runtime dependency for Node binary, starting from Node 26+
 RUN . /etc/os-release && \
-    if [ "$VERSION_CODENAME" = "bookworm" ]; then \
-        ldap_runtime_package=libldap-2.5-0; \
-    else \
-        ldap_runtime_package=libldap2; \
-    fi && \
     /app/docker/apt-install.sh \
       curl \
       libsasl2-2 \
       libsasl2-modules-gssapi-mit \
       libpq5 \
       libatomic1 \
-      "$ldap_runtime_package"
+      libldap2
 
 # Create data directory for DuckDB examples database
 # The database file will be created at runtime when examples are loaded from Parquet files
