@@ -21,7 +21,6 @@ import pandas as pd
 from flask_babel import gettext as _
 from pandas import DataFrame
 from pandas.tseries.frequencies import to_offset
-from pandas.tseries.offsets import Tick
 
 from superset.exceptions import InvalidPostProcessingError
 from superset.utils.core import DTTM_ALIAS
@@ -54,10 +53,9 @@ def _future_dates(last: pd.Timestamp, periods: int, freq: str) -> pd.DatetimeInd
     period rather than inside the last period of history.
     """
     offset = to_offset(freq)
-    if isinstance(offset, Tick):
-        return pd.date_range(last, periods=periods + 1, freq=offset)[1:]
     day = last.normalize()
-    before, after = offset.rollback(day), offset.rollforward(day)
+    after = offset.rollforward(day)
+    before = after if after == day else after - offset
     anchor = before if last - before <= after - last else after
     dates = pd.date_range(anchor, periods=periods + 1, freq=offset)[1:]
     return dates + (last - anchor)
