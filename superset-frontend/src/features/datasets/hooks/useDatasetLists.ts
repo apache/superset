@@ -38,7 +38,7 @@ const useDatasetsList = (
 ) => {
   const [datasets, setDatasets] = useState<DatasetObject[]>([]);
   const supportsSchemas = db?.supports_schemas !== false;
-  const encodedSchema = schema ? encodeURIComponent(schema) : null;
+  const encodedSchema = schema != null ? encodeURIComponent(schema) : null;
 
   const getDatasetsList = useCallback(async (filters: object[]) => {
     let results: DatasetObject[] = [];
@@ -84,7 +84,7 @@ const useDatasetsList = (
       { col: 'sql', opr: 'dataset_is_null_or_empty', value: true },
     ];
 
-    if (db?.id !== undefined && (schema || !supportsSchemas)) {
+    if (db?.id !== undefined && (schema != null || !supportsSchemas)) {
       getDatasetsList(filters);
     }
   }, [db?.id, schema, encodedSchema, supportsSchemas, getDatasetsList]);

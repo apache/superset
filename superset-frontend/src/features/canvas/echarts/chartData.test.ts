@@ -21,6 +21,7 @@ import { GenericDataType } from '@apache-superset/core/common';
 import {
   fetchPlacementData,
   runtimeFilters,
+  formatTemporal,
   withTemporalValues,
 } from './chartData';
 
@@ -35,6 +36,28 @@ test('sends the select filter values that have a selection', () => {
       { value: 'not a select filter' },
     ]),
   ).toEqual([{ datasetId: 13, column: 'country', values: ['USA', 'France'] }]);
+});
+
+test('sends the time range filter values that have a range', () => {
+  expect(
+    runtimeFilters([
+      {
+        value: { datasetId: 13, column: 'order_date', timeRange: 'Last month' },
+      },
+      { value: { datasetId: 7, column: 'order_date', timeRange: '' } },
+      { value: { datasetId: 7, column: 'order_date' } },
+    ]),
+  ).toEqual([{ datasetId: 13, column: 'order_date', timeRange: 'Last month' }]);
+});
+
+test('drops filter values not yet bound to a dataset column', () => {
+  expect(
+    runtimeFilters([
+      { value: { datasetId: NaN, column: '', timeRange: 'Last week' } },
+      { value: { datasetId: 13, column: '', timeRange: 'Last month' } },
+      { value: { datasetId: NaN, column: '', values: ['USA'] } },
+    ]),
+  ).toEqual([]);
 });
 
 test('reads the placement data route, with the draft token in a header', async () => {
@@ -93,4 +116,39 @@ test('temporal columns read as dates, and nothing else changes', () => {
     { ds: '2024-01-31', at: '2024-01-31 09:30:00', n: 5 },
     { ds: null, at: '2024-02-01', n: 6 },
   ]);
+});
+
+test.each([
+  ['P1Y', Date.UTC(2024, 0, 1), '2024'],
+  ['P3M', Date.UTC(2024, 0, 1), '2024 Q1'],
+  ['P3M', Date.UTC(2024, 9, 1), '2024 Q4'],
+  ['P1M', Date.UTC(2024, 1, 1), '2024-02'],
+  ['P1W', Date.UTC(2024, 1, 5), '2024-02-05'],
+  ['P1D', Date.UTC(2024, 1, 5), '2024-02-05'],
+  ['PT1H', Date.UTC(2024, 1, 5, 13), '2024-02-05 13:00'],
+] as const)('a %s period reads as its grain: %s', (grain, value, label) => {
+  expect(formatTemporal(value, grain)).toBe(label);
+});
+
+test.each([
+  ['P1Y', Date.UTC(2023, 11, 31, 19), '2023-12-31 19:00:00'],
+  ['P3M', Date.UTC(2024, 2, 31, 19), '2024-03-31 19:00:00'],
+  ['P1M', Date.UTC(2024, 1, 29, 19), '2024-02-29 19:00:00'],
+  ['P1D', Date.UTC(2024, 1, 4, 19), '2024-02-04 19:00:00'],
+  ['PT1H', Date.UTC(2024, 1, 5, 13, 30), '2024-02-05 13:30:00'],
+] as const)(
+  'a %s value off its period start keeps its full timestamp',
+  (grain, value, label) => {
+    expect(formatTemporal(value, grain)).toBe(label);
+  },
+);
+
+test('only the grained column reads as its grain', () => {
+  expect(
+    withTemporalValues(
+      [{ month: Date.UTC(2024, 2, 1), at: Date.UTC(2024, 2, 1) }],
+      { month: GenericDataType.Temporal, at: GenericDataType.Temporal },
+      { column: 'month', grain: 'P1M' },
+    ),
+  ).toEqual([{ month: '2024-03', at: '2024-03-01' }]);
 });

@@ -2552,9 +2552,9 @@ test.each(
     fireEvent.mouseDown(countrySelect);
     await userEvent.click(await screen.findByText('Country Filter'));
     await userEvent.click(screen.getByText(/apply another dashboard filter/i));
-    const citySelect = screen.getAllByRole('combobox', {
+    const [, citySelect] = screen.getAllByRole('combobox', {
       name: /select filter/i,
-    })[1];
+    });
     fireEvent.mouseDown(citySelect);
     const dropdowns = document.querySelectorAll('.ant-select-dropdown');
     await userEvent.click(
@@ -2901,9 +2901,9 @@ test.each([
         await userEvent.click(
           screen.getByText(/apply another dashboard filter/i),
         );
-        filterSelect = screen.getAllByRole('combobox', {
+        [, filterSelect] = screen.getAllByRole('combobox', {
           name: /select filter/i,
-        })[1];
+        });
       }
       fireEvent.mouseDown(filterSelect);
       const dropdowns = document.querySelectorAll('.ant-select-dropdown');
@@ -3981,6 +3981,95 @@ test('tabs metadata overwrites seeded filter options', async () => {
   ).not.toBeInTheDocument();
 });
 
+const semanticViewFilter = {
+  id: 'NATIVE_FILTER-abc123',
+  name: 'Semantic Country',
+  filterType: 'filter_select',
+  targets: [
+    {
+      column: { name: 'country' },
+      datasetId: 1,
+      datasourceType: 'semantic_view',
+    },
+  ],
+  adhoc_filters: [],
+};
+
+test('semantic view filters are not offered in the report filter picker', async () => {
+  mockGetChartDataRequest.mockReset();
+  const [datasetFilter] = tabsWithFilters.result.native_filters.all;
+  const filters = [datasetFilter, semanticViewFilter];
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    {
+      result: {
+        ...tabsWithFilters.result,
+        native_filters: { all: filters, TAB_1: filters, TAB_2: [] },
+      },
+    },
+    { name: tabsEndpoint },
+  );
+
+  render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+    useRedux: true,
+  });
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  await screen.findByText(/test dashboard/i);
+  const filterSelect = screen.getByRole('combobox', {
+    name: /select filter/i,
+  });
+  await waitFor(() => expect(filterSelect).toBeEnabled());
+  fireEvent.mouseDown(filterSelect);
+
+  expect(await screen.findByText('Country Filter')).toBeInTheDocument();
+  expect(screen.queryByText(/Semantic Country/)).not.toBeInTheDocument();
+});
+
+test('a saved semantic view filter is labelled read-only and fetches no values', async () => {
+  mockGetChartDataRequest.mockReset();
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    {
+      result: {
+        all_tabs: { tab1: 'Tab 1' },
+        tab_tree: [{ title: 'Tab 1', value: 'tab1' }],
+        native_filters: { all: [semanticViewFilter], tab1: [] },
+      },
+    },
+    { name: tabsEndpoint },
+  );
+
+  render(
+    <AlertReportModal
+      {...generateMockedProps(true, true)}
+      alert={{ ...validAlert, id: 5 }}
+    />,
+    { useRedux: true },
+  );
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  const filterSelect = screen.getByRole('combobox', {
+    name: /select filter/i,
+  });
+  const selectContainer = filterSelect.closest('.ant-select') as HTMLElement;
+  await waitFor(() => {
+    expect(
+      within(selectContainer).getByTitle(
+        'Semantic Country (semantic view, not selectable)',
+      ),
+    ).toBeInTheDocument();
+  });
+  expect(mockGetChartDataRequest).not.toHaveBeenCalled();
+  fireEvent.mouseDown(filterSelect);
+  const option = await screen.findByRole('option', {
+    name: 'Semantic Country (semantic view, not selectable)',
+  });
+  expect(option).toHaveAttribute('aria-disabled', 'true');
+});
+
 test('selecting filter triggers chart data request with correct params', async () => {
   mockGetChartDataRequest.mockReset();
   fetchMock.removeRoute(tabsEndpoint);
@@ -4013,7 +4102,7 @@ test('selecting filter triggers chart data request with correct params', async (
   });
 
   // Verify it was called with correct datasource and groupby
-  const callArgs = mockGetChartDataRequest.mock.calls[0][0];
+  const [[callArgs]] = mockGetChartDataRequest.mock.calls;
   expect(callArgs.formData.groupby).toEqual(['country']);
   expect(callArgs.formData.datasource).toBe('1__table');
 

@@ -23,6 +23,7 @@ import backoff
 import requests
 from flask import current_app
 from flask_babel import gettext as __
+from urllib3.exceptions import NewConnectionError
 
 from superset import feature_flag_manager
 from superset.reports.models import ReportRecipientType
@@ -57,6 +58,29 @@ def _sanitize_for_log(text: str) -> str:
     return text.translate(
         {c: f"\\x{c:02x}" for c in [*range(0x20), 0x7F] if c not in (0x09,)}
     )
+
+
+def _delivery_may_have_happened(ex: Exception) -> bool:
+    """
+    Give up instead of retrying when the POST may already have reached the target:
+    the request was sent but the reply was lost (read timeout, connection dropped
+    mid-request, or a response body cut off while it was being read). Retrying then
+    re-posts the same report. A reply from the target (5xx, 429) and a connection
+    that was never opened are retried as before.
+    """
+    cause = ex.__cause__
+    if isinstance(
+        cause,
+        (requests.exceptions.ReadTimeout, requests.exceptions.ChunkedEncodingError),
+    ):
+        return True
+    if isinstance(cause, requests.exceptions.ConnectTimeout):
+        return False
+    if isinstance(cause, requests.exceptions.ConnectionError):
+        reason = cause.args[0] if cause.args else None
+        reason = getattr(reason, "reason", reason)
+        return not isinstance(reason, NewConnectionError)
+    return False
 
 
 class WebhookNotification(BaseNotification):
@@ -177,18 +201,17 @@ class WebhookNotification(BaseNotification):
         # persistently-failing target can stall a worker for minutes per bad
         # URL, starving sequential report dispatch.
         #
-        # backoff (see backoff._sync.retry_exception) samples elapsed at the
-        # start of each attempt and checks it against max_time only after that
-        # attempt fails -- so the giveup decision uses the time measured before
-        # the attempt ran, ignoring the attempt's own duration. With each
-        # request carrying the ALERT_REPORTS_WEBHOOK_TIMEOUT (default 60s), a
-        # third attempt can begin past the 120s mark (its start gated by the
-        # prior check, which still saw ~60-70s) and then run its full request
-        # timeout before the check trips. The loop therefore makes 3 attempts:
-        # total wall-clock can exceed 120s by up to one request timeout plus
-        # jitter sleeps (<=10s then <=20s). factor is kept at 10 so
-        # legitimately-transient 5xx targets are not abandoned early.
+        # backoff measures elapsed after each failed attempt and gives up once
+        # it reaches max_time; the sleep before the next attempt is capped to
+        # the time remaining. An attempt can still begin just under the 120s
+        # mark and run past it. ALERT_REPORTS_WEBHOOK_TIMEOUT (default 60s) is
+        # requests' connect/read timeout, which limits each wait for the server
+        # rather than the whole request, so 120s is a soft bound: a target that
+        # keeps trickling bytes can hold that last attempt open longer.
+        # factor is kept at 10 so legitimately-transient 5xx targets are not
+        # abandoned early.
         max_time=120,
+        giveup=_delivery_may_have_happened,
     )
     @statsd_gauge("reports.webhook.send")
     def send(self) -> None:

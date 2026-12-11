@@ -352,6 +352,44 @@ def test_a_filter_on_a_column_the_dataset_lacks_is_an_error_not_unfiltered_rows(
     assert "nonexistent" in response.json["message"]
 
 
+@pytest.mark.parametrize("source", ["runtime", "binding"])
+def test_a_time_range_on_a_column_that_is_not_temporal_is_an_error(
+    client: Any,
+    full_api_access: None,
+    aggregate_canvas: Canvas,
+    aggregate_table: SqlaTable,
+    session: Session,
+    can_view_query: MagicMock,
+    source: str,
+) -> None:
+    """Run anyway, it would compare the column as text and match nothing."""
+    body: dict[str, Any] = {}
+    if source == "runtime":
+        body["runtime_filters"] = [
+            {
+                "datasetId": aggregate_table.id,
+                "column": "category",
+                "timeRange": "Last month",
+            }
+        ]
+    else:
+        widget = session.query(Widget).one()
+        props = deepcopy(widget.props)
+        props["dataBinding"]["filters"] = [
+            {"column": "category", "op": "TEMPORAL_RANGE", "value": "Last month"}
+        ]
+        widget.props = props
+        session.commit()
+
+    response = client.post(
+        f"/api/v1/canvas/{aggregate_canvas.id}/placement/amounts/data", json=body
+    )
+
+    assert response.status_code == 400
+    assert "category" in response.json["message"]
+    assert "temporal" in response.json["message"]
+
+
 def test_runtime_filters_narrow_only_the_bindings_dataset() -> None:
     payload = query_context_payload(
         BINDING,
@@ -365,6 +403,85 @@ def test_runtime_filters_narrow_only_the_bindings_dataset() -> None:
     assert payload["queries"][0]["filters"] == [
         {"col": "country", "op": "IN", "val": ["FR"]}
     ]
+
+
+def test_a_time_range_filter_becomes_a_temporal_range_filter() -> None:
+    payload = query_context_payload(
+        BINDING,
+        [
+            RuntimeFilter(datasetId=13, column="order_date", timeRange="Last month"),
+            RuntimeFilter(datasetId=14, column="order_date", timeRange="Last year"),
+        ],
+    )
+
+    assert payload["queries"][0]["filters"] == [
+        {"col": "order_date", "op": "TEMPORAL_RANGE", "val": "Last month"}
+    ]
+
+
+@pytest.mark.parametrize(
+    "runtime_filter",
+    [
+        pytest.param(
+            {"datasetId": 13, "column": "order_date", "timeRange": ""}, id="empty"
+        ),
+        pytest.param(
+            {
+                "datasetId": 13,
+                "column": "order_date",
+                "values": ["2024"],
+                "timeRange": "Last month",
+            },
+            id="both",
+        ),
+        pytest.param({"datasetId": 13, "column": "order_date"}, id="neither"),
+        pytest.param(
+            {"datasetId": 13, "column": "order_date", "timerange": "Last month"},
+            id="misspelt",
+        ),
+        pytest.param(
+            {"datasetId": 13, "column": "order_date", "timeRange": "past month"},
+            id="unresolvable",
+        ),
+        pytest.param(
+            {
+                "datasetId": 13,
+                "column": "order_date",
+                "timeRange": "2024-04-01 : 2024-02-01",
+            },
+            id="reversed",
+        ),
+        pytest.param(
+            {
+                "datasetId": 13,
+                "column": "order_date",
+                "timeRange": "2024-01-01T00:00:00Z : today",
+            },
+            id="mixed-timezones",
+        ),
+        pytest.param(
+            {
+                "datasetId": 13,
+                "column": "order_date",
+                "timeRange": "LASTDAY(DATETIME('9999-12-31'), week) : today",
+            },
+            id="out-of-range",
+        ),
+    ],
+)
+def test_rejects_malformed_time_range_filters(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    run_binding: MagicMock,
+    runtime_filter: dict[str, Any],
+) -> None:
+    response = client.post(
+        URL.format("chart"), json={"runtime_filters": [runtime_filter]}
+    )
+
+    assert response.status_code == 400
+    run_binding.assert_not_called()
 
 
 ADHOC_SUM = {
@@ -771,3 +888,125 @@ def test_command_query_failure_retains_classification_and_original_traceback(
     assert (
         exc_info.value.error.errors[0].error_type == SupersetErrorType.INVALID_SQL_ERROR
     )
+
+
+def test_a_time_grain_groups_the_first_dimension_as_explores_x_axis() -> None:
+    payload = query_context_payload(
+        {
+            **BINDING,
+            "dimensions": ["order_date", "country"],
+            "timeGrain": "P1M",
+            "orderBy": [{"field": "order_date"}],
+        }
+    )
+
+    query = payload["queries"][0]
+    assert query["columns"] == [
+        {
+            "columnType": "BASE_AXIS",
+            "expressionType": "SQL",
+            "sqlExpression": "order_date",
+            "label": "order_date",
+            "isColumnReference": True,
+            "timeGrain": "P1M",
+        },
+        "country",
+    ]
+    # A sort by the label sorts by the truncated column.
+    assert query["orderby"] == [["order_date", True]]
+    assert query_context_payload(BINDING)["queries"][0]["columns"] == ["country"]
+
+
+def test_a_time_grain_without_a_sort_sorts_by_period() -> None:
+    payload = query_context_payload(
+        {**BINDING, "dimensions": ["order_date", "country"], "timeGrain": "P1M"}
+    )
+
+    assert payload["queries"][0]["orderby"] == [["order_date", True]]
+
+
+@pytest.fixture
+def sales_table(session: Session, tmp_path: Path) -> SqlaTable:
+    path = tmp_path / "canvas_sales.db"
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "CREATE TABLE sales (sold_on DATETIME, region TEXT, amount INT)"
+        )
+        connection.executemany(
+            "INSERT INTO sales VALUES (?, ?, ?)",
+            [
+                ("2024-01-03 00:00:00", "east", 1),
+                ("2024-01-28 00:00:00", "east", 2),
+                ("2024-02-10 00:00:00", "west", 4),
+            ],
+        )
+    SqlaTable.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    table = SqlaTable(
+        table_name="sales",
+        database=Database(
+            database_name="canvas_sales", sqlalchemy_uri=f"sqlite:///{path}"
+        ),
+        columns=[
+            TableColumn(column_name="sold_on", type="DATETIME", is_dttm=True),
+            TableColumn(column_name="region", type="TEXT", groupby=True),
+            TableColumn(column_name="amount", type="INTEGER"),
+        ],
+        metrics=[SqlMetric(metric_name="total", expression="SUM(amount)")],
+        cache_timeout=-1,
+    )
+    session.add(table)
+    session.commit()
+    return table
+
+
+def test_a_monthly_grain_returns_one_row_per_month(
+    full_api_access: None, sales_table: SqlaTable
+) -> None:
+    from superset.canvas.data import run_binding
+
+    data = run_binding(
+        {
+            "datasetId": sales_table.id,
+            "metrics": ["total"],
+            "dimensions": ["sold_on"],
+            "timeGrain": "P1M",
+        }
+    )
+
+    assert [row["total"] for row in data.rows] == [3, 4]
+    assert len({row["sold_on"] for row in data.rows}) == 2
+
+
+def test_a_time_grain_on_a_column_that_is_not_temporal_is_an_error(
+    full_api_access: None, sales_table: SqlaTable
+) -> None:
+    from superset.canvas.data import run_binding
+    from superset.exceptions import QueryObjectValidationError
+
+    with pytest.raises(QueryObjectValidationError, match="region.*temporal"):
+        run_binding(
+            {
+                "datasetId": sales_table.id,
+                "metrics": ["total"],
+                "dimensions": ["region"],
+                "timeGrain": "P1M",
+            }
+        )
+
+
+def test_a_time_grain_the_database_lacks_is_an_error(
+    full_api_access: None, sales_table: SqlaTable, app: Any, mocker: MockerFixture
+) -> None:
+    from superset.canvas.data import run_binding
+    from superset.exceptions import QueryObjectValidationError
+
+    mocker.patch.dict(app.config, {"TIME_GRAIN_DENYLIST": ["P3M"]})
+    with pytest.raises(QueryObjectValidationError, match="no P3M time grain"):
+        run_binding(
+            {
+                "datasetId": sales_table.id,
+                "metrics": ["total"],
+                "dimensions": ["sold_on"],
+                "timeGrain": "P3M",
+            }
+        )
