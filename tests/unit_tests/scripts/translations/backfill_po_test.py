@@ -135,6 +135,15 @@ def test_parse_response_rejects_invalid_json() -> None:
         backfill_po.parse_response("not even close to json", batch_size=1)
 
 
+def test_parse_response_leaves_out_null_and_boolean_values() -> None:
+    """str() would turn null and true into the text "None" and "True", and
+    the script would write that text as the translation."""
+    parsed = backfill_po.parse_response(
+        '{"0": null, "1": true, "2": "Hola", "3": 5}', batch_size=4
+    )
+    assert parsed == {2: "Hola", 3: "5"}
+
+
 # ---------------------------------------------------------------------------
 # _apply_translation
 # ---------------------------------------------------------------------------
@@ -220,29 +229,35 @@ def test_apply_translation_plural_dict_response() -> None:
     assert "fuzzy" in entry.flags
 
 
-def test_apply_translation_plural_scalar_json_fills_all_forms() -> None:
+@pytest.mark.parametrize("translation", ['"manzana"', "manzana"])
+def test_apply_translation_plural_single_string_leaves_entry_untranslated(
+    translation: str,
+) -> None:
     """
-    A JSON-scalar response (e.g. ``"hola"``) is broadcast to every plural form.
-    This is the documented fallback when the model returns a single string for
-    a plural entry.
-    """
-    entry = _make_plural_entry()
-    backfill_po._apply_translation(
-        entry, '"manzana"', _item(), model="claude-test", mark_fuzzy=True
-    )
-    assert entry.msgstr_plural == {0: "manzana", 1: "manzana"}
-
-
-def test_apply_translation_plural_invalid_json_fills_all_forms() -> None:
-    """
-    A non-JSON string also broadcasts to every plural form (rather than
-    crashing). This handles older models that ignore the JSON instruction.
+    A single string, as JSON or as plain text from a model that ignores the
+    JSON instruction, is one form. Writing it to every form would show the
+    singular text for every count, so a two-form entry stays empty.
     """
     entry = _make_plural_entry()
-    backfill_po._apply_translation(
-        entry, "manzana", _item(), model="claude-test", mark_fuzzy=True
+    applied = backfill_po._apply_translation(
+        entry, translation, _item(), model="claude-test", mark_fuzzy=True
     )
-    assert entry.msgstr_plural == {0: "manzana", 1: "manzana"}
+    assert applied is False
+    assert entry.msgstr_plural == {0: "", 1: ""}
+    assert "fuzzy" not in entry.flags
+
+
+@pytest.mark.parametrize("translation", ['"りんご"', "りんご"])
+def test_apply_translation_plural_single_string_fills_a_one_form_entry(
+    translation: str,
+) -> None:
+    """A catalog with one plural form, such as Japanese, takes a single string."""
+    entry = _make_plural_entry()
+    entry.msgstr_plural = {0: ""}
+    backfill_po._apply_translation(
+        entry, translation, _item(), model="claude-test", mark_fuzzy=True
+    )
+    assert entry.msgstr_plural == {0: "りんご"}
 
 
 def test_apply_translation_plural_round_trip_from_parse_response() -> None:
@@ -292,34 +307,438 @@ def test_apply_translation_plural_list_round_trip_from_parse_response() -> None:
     assert entry.msgstr_plural == {0: "manzana", 1: "manzanas"}
 
 
-def test_apply_translation_plural_list_shorter_repeats_last_form() -> None:
+def test_apply_translation_plural_short_list_leaves_entry_untranslated() -> None:
     """
-    If the model returns fewer forms than the language requires, repeat the
-    last form rather than leaving slots empty (which would render as the
-    literal English msgid via gettext fallback).
+    A Russian answer in CLDR order "one", "other" has two forms for a
+    three-form entry. Repeating the last form would put the text for 5-20 in
+    form 1, which is for 2-4, so the entry stays empty.
     """
     entry = polib.POEntry(msgid="apple", msgid_plural="apples")
     entry.msgstr_plural = {0: "", 1: "", 2: ""}
-    backfill_po._apply_translation(
+    applied = backfill_po._apply_translation(
         entry,
-        json.dumps(["uno", "dos"]),
+        json.dumps(["яблоко", "яблок"]),
         _item(),
         model="claude-test",
         mark_fuzzy=True,
     )
-    assert entry.msgstr_plural == {0: "uno", 1: "dos", 2: "dos"}
+    assert applied is False
+    assert entry.msgstr_plural == {0: "", 1: "", 2: ""}
 
 
-def test_apply_translation_plural_empty_list_falls_back_to_string_broadcast() -> None:
-    """An empty JSON list isn't usable; fall back to writing the raw string."""
+def test_apply_translation_plural_empty_list_leaves_entry_untranslated() -> None:
+    """An empty JSON list holds no form, so the entry stays empty and unflagged
+    instead of showing "[]" in the UI."""
     entry = _make_plural_entry()
-    backfill_po._apply_translation(
+    applied = backfill_po._apply_translation(
         entry, "[]", _item(), model="claude-test", mark_fuzzy=True
     )
-    # "[]" parses cleanly to an empty list, so the JSON branch matches but the
-    # list-handling fork sees a falsy value and falls through to scalar
-    # broadcast — the raw "[]" string ends up filling every plural slot.
-    assert entry.msgstr_plural == {0: "[]", 1: "[]"}
+    assert applied is False
+    assert entry.msgstr_plural == {0: "", 1: ""}
+    assert "fuzzy" not in entry.flags
+    assert not entry.tcomment
+
+
+# ---------------------------------------------------------------------------
+# Plural forms: the catalog's Plural-Forms header, the prompt and the answer
+# ---------------------------------------------------------------------------
+
+_ES_PLURAL_FORMS = "nplurals=2; plural=(n != 1);"
+_LV_PLURAL_FORMS = "nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n != 0 ? 1 : 2);"
+
+
+def _make_lv_plural_entry() -> polib.POEntry:
+    entry = polib.POEntry(msgid="%(n)s apple", msgid_plural="%(n)s apples")
+    entry.msgstr_plural = {0: "", 1: "", 2: ""}
+    return entry
+
+
+def test_plural_form_numbers_groups_numbers_by_form() -> None:
+    numbers = backfill_po.plural_form_numbers(_LV_PLURAL_FORMS)
+    assert sorted(numbers) == [0, 1, 2]
+    assert numbers[0][:3] == [1, 21, 31]
+    assert numbers[1][:3] == [2, 3, 4]
+    assert numbers[2] == [0]
+
+
+def test_plural_form_numbers_keeps_a_form_no_number_reaches() -> None:
+    """The header's nplurals sets the forms, even when 0-999 misses one."""
+    numbers = backfill_po.plural_form_numbers("nplurals=3; plural=(n==1 ? 0 : 1);")
+    assert sorted(numbers) == [0, 1, 2]
+    assert numbers[2] == []
+
+
+@pytest.mark.parametrize(
+    "plural_forms",
+    [
+        "",
+        "nplurals=2;",
+        "nplurals=2; plural=(n !=;",
+        "nplurals=2; plural=(import os);",
+        # The formula fails on a number.
+        "nplurals=2; plural=(n % 0);",
+        # The formula returns a form the header does not define.
+        "nplurals=2; plural=(n == 1 ? 0 : 2);",
+    ],
+)
+def test_plural_form_numbers_is_empty_when_the_header_is_unreadable(
+    plural_forms: str,
+) -> None:
+    assert backfill_po.plural_form_numbers(plural_forms) == {}
+
+
+def test_plural_form_numbers_is_empty_without_gettext_c2py(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``gettext.c2py`` is not public API. Without it, the prompt keeps the
+    generic plural note instead of stopping the language."""
+    monkeypatch.delattr(backfill_po.gettext, "c2py")
+    assert backfill_po.plural_form_numbers(_ES_PLURAL_FORMS) == {}
+    assert backfill_po.catalog_plural_categories("es", _ES_PLURAL_FORMS) == {}
+
+
+@pytest.mark.parametrize(
+    ("lang", "plural_forms", "expected"),
+    [
+        ("es", _ES_PLURAL_FORMS, {0: "one", 1: "other"}),
+        # Portuguese CLDR calls 0 "one", but this formula sends 0 to form 1.
+        ("pt", _ES_PLURAL_FORMS, {0: "one", 1: "other"}),
+        # Latvian CLDR lists "zero" first; this catalog puts it last.
+        ("lv", _LV_PLURAL_FORMS, {0: "one", 1: "other", 2: "zero"}),
+        ("ja", "nplurals=1; plural=0;", {0: "other"}),
+        # Form 0 holds 0 ("other" in Spanish) and 1 ("one"): the tie goes to "one".
+        ("es", "nplurals=2; plural=(n > 1);", {0: "one", 1: "other"}),
+    ],
+)
+def test_catalog_plural_categories_maps_each_form(
+    lang: str, plural_forms: str, expected: dict[int, str]
+) -> None:
+    assert backfill_po.catalog_plural_categories(lang, plural_forms) == expected
+
+
+@pytest.mark.parametrize(
+    ("lang", "plural_forms"),
+    [
+        ("es", ""),
+        ("es", "nplurals=2; plural=(n !=;"),
+        ("xx", _ES_PLURAL_FORMS),
+        # Maori CLDR has only "other", so both forms would take the same name.
+        ("mi", "nplurals=2; plural=(n > 1);"),
+        # No number in 0-999 reaches form 2, so it has no category.
+        ("es", "nplurals=3; plural=(n==1 ? 0 : 1);"),
+    ],
+)
+def test_catalog_plural_categories_is_empty_when_forms_cannot_be_named(
+    lang: str, plural_forms: str
+) -> None:
+    assert backfill_po.catalog_plural_categories(lang, plural_forms) == {}
+
+
+def _plural_batch(plural_forms: str) -> list[dict[str, object]]:
+    return [
+        {"msgid": "Save", "index_key": "Save"},
+        {
+            "msgid": "%(num)d row",
+            "msgid_plural": "%(num)d rows",
+            "index_key": "%(num)d row\x00%(num)d rows",
+            "plural_forms": plural_forms,
+        },
+    ]
+
+
+def test_build_prompt_states_the_catalog_plural_forms() -> None:
+    prompt = backfill_po.build_prompt("lv", _plural_batch(_LV_PLURAL_FORMS), index={})
+    assert "JSON array of exactly 3 strings" in prompt
+    assert "- form 0: n = 1, 21, 31," in prompt
+    assert "- form 1: n = 2, 3, 4," in prompt
+    assert "- form 2: n = 0\n" in prompt
+    assert '"<index>": ["<form 0>", "<form 1>", "<form 2>"]' in prompt
+    assert 'Do not key the forms by category names such as "one"' in prompt
+    assert "Keep every placeholder, such as %s or %(num)d, in every form." in prompt
+    assert 'without an "English plural" line with one JSON string' in prompt
+    assert "provide ALL plural forms" not in prompt
+
+
+def test_build_prompt_lists_a_form_no_number_reaches() -> None:
+    prompt = backfill_po.build_prompt(
+        "es", _plural_batch("nplurals=3; plural=(n==1 ? 0 : 1);"), index={}
+    )
+    assert "JSON array of exactly 3 strings" in prompt
+    assert "- form 2: no number below 1000" in prompt
+
+
+def test_build_prompt_keeps_the_generic_plural_note_without_a_header() -> None:
+    prompt = backfill_po.build_prompt("lv", _plural_batch(""), index={})
+    assert "provide ALL plural forms" in prompt
+    assert "JSON array of exactly" not in prompt
+
+
+def test_build_prompt_has_no_plural_block_without_plural_entries() -> None:
+    batch = [{"msgid": "Save", "index_key": "Save"}]
+    prompt = backfill_po.build_prompt("lv", batch, index={})
+    assert "Plural strings:" not in prompt
+    assert "provide ALL plural forms" not in prompt
+
+
+def _apply_plural(
+    entry: polib.POEntry, answer: object, categories: dict[int, str] | None = None
+) -> bool:
+    return backfill_po._apply_translation(
+        entry,
+        json.dumps(answer),
+        _item(),
+        model="claude-test",
+        mark_fuzzy=True,
+        plural_categories=categories,
+    )
+
+
+def test_apply_translation_plural_category_keys_fill_their_forms() -> None:
+    """Spanish CLDR has "many", which no Spanish gettext form uses, so a
+    positional read would put the "many" text in the plural form."""
+    entry = _make_plural_entry()
+    applied = _apply_plural(
+        entry,
+        {
+            "one": "%(n)s manzana",
+            "many": "%(n)s de manzanas",
+            "other": "%(n)s manzanas",
+        },
+        {0: "one", 1: "other"},
+    )
+    assert applied is True
+    assert entry.msgstr_plural == {0: "%(n)s manzana", 1: "%(n)s manzanas"}
+    assert "fuzzy" in entry.flags
+
+
+def test_apply_translation_plural_category_keys_follow_the_catalog_order() -> None:
+    entry = _make_lv_plural_entry()
+    categories = backfill_po.catalog_plural_categories("lv", _LV_PLURAL_FORMS)
+    _apply_plural(entry, {"zero": "Z", "one": "O", "other": "T"}, categories)
+    assert entry.msgstr_plural == {0: "O", 1: "T", 2: "Z"}
+
+
+@pytest.mark.parametrize(
+    ("answer", "categories"),
+    [
+        # Russian form 1 is "few"; the answer has no "few".
+        ({"one": "O", "other": "T"}, {0: "one", 1: "few", 2: "many"}),
+        # Category names are unusable when the catalog's forms have none.
+        ({"one": "O", "other": "T"}, None),
+        ({"singular": "O", "plural": "T"}, {0: "one", 1: "other"}),
+        # Index keys that skip a form.
+        ({"0": "O", "2": "T"}, None),
+        # Index and category keys mixed.
+        ({"0": "O", "other": "T"}, {0: "one", 1: "other"}),
+        # More or fewer forms than the entry has: another order than the catalog's.
+        ({"0": "O", "1": "F", "2": "M", "3": "T"}, None),
+        ({"0": "O", "1": "T"}, None),
+    ],
+)
+def test_apply_translation_plural_unmappable_dict_leaves_entry_untranslated(
+    answer: dict[str, str], categories: dict[int, str] | None
+) -> None:
+    entry = _make_lv_plural_entry()
+    assert _apply_plural(entry, answer, categories) is False
+    assert entry.msgstr_plural == {0: "", 1: "", 2: ""}
+    assert "fuzzy" not in entry.flags
+
+
+def test_apply_translation_plural_list_longer_than_the_forms_is_not_cut() -> None:
+    """A Spanish answer in CLDR order (one, many, other) has three forms; cutting
+    it to two would put the "many" text in the plural form."""
+    entry = _make_plural_entry()
+    assert _apply_plural(entry, ["manzana", "de manzanas", "manzanas"]) is False
+    assert entry.msgstr_plural == {0: "", 1: ""}
+
+
+def test_apply_translation_plural_index_keys_out_of_order() -> None:
+    entry = _make_plural_entry()
+    _apply_plural(entry, {"1": "manzanas", "0": "manzana"}, {0: "one", 1: "other"})
+    assert entry.msgstr_plural == {0: "manzana", 1: "manzanas"}
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        None,
+        True,
+        0,
+        1.5,
+        "",
+        [],
+        [""],
+        ["uno", ""],
+        [1, 2],
+        [["uno"]],
+        {},
+        {"0": ""},
+        {"0": None},
+        {"0": ["uno"]},
+        {"one": {"text": "uno"}},
+        {"": "uno"},
+        {" 0 ": "uno"},
+        # One answer per form, but a form is empty or not a string.
+        ["uno", "dos", ""],
+        ["uno", "dos", 3],
+        {"0": "uno", "1": "dos", "2": None},
+        {"one": "uno", "other": "dos", "zero": ""},
+    ],
+)
+def test_apply_translation_plural_unusable_answer_leaves_entry_untranslated(
+    answer: object,
+) -> None:
+    """No JSON answer raises, and none fills only some forms or writes a
+    non-string value as text."""
+    entry = _make_lv_plural_entry()
+    assert _apply_plural(entry, answer, {0: "one", 1: "other", 2: "zero"}) is False
+    assert entry.msgstr_plural == {0: "", 1: "", 2: ""}
+    assert not entry.tcomment
+
+
+@pytest.mark.parametrize("answer", ['["Hola"]', '["Hola", "Hola"]', '{"0": "Hola"}'])
+def test_apply_translation_singular_json_container_leaves_entry_untranslated(
+    answer: str,
+) -> None:
+    """A singular entry never gets the text of a JSON array or object. No
+    catalog string is one, and models asked for plural arrays sometimes wrap
+    singular answers too."""
+    entry = _make_singular_entry()
+    applied = backfill_po._apply_translation(
+        entry, answer, _item(), model="claude-test", mark_fuzzy=True
+    )
+    assert applied is False
+    assert entry.msgstr == ""
+    assert "fuzzy" not in entry.flags
+
+
+@pytest.mark.parametrize("answer", ["[Beta]", "{nombre}", "Hola", "1.5", "null"])
+def test_apply_translation_singular_writes_text_that_is_not_an_array_or_object(
+    answer: str,
+) -> None:
+    entry = _make_singular_entry()
+    assert backfill_po._apply_translation(
+        entry, answer, _item(), model="claude-test", mark_fuzzy=True
+    )
+    assert entry.msgstr == answer
+
+
+def _write_es_catalog(tmp_path: Path, plural_forms: str) -> Path:
+    po_dir = tmp_path / "es" / "LC_MESSAGES"
+    po_dir.mkdir(parents=True)
+    po_path = po_dir / "messages.po"
+    po_path.write_text(
+        'msgid ""\nmsgstr ""\n'
+        '"Content-Type: text/plain; charset=UTF-8\\n"\n'
+        f'"Plural-Forms: {plural_forms}\\n"\n\n'
+        'msgid "%(n)s chart"\nmsgid_plural "%(n)s charts"\n'
+        'msgstr[0] ""\nmsgstr[1] ""\n\n'
+        'msgid "Save"\nmsgstr ""\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "translation_index.json").write_text("{}", encoding="utf-8")
+    return po_path
+
+
+def test_backfill_dry_run_counts_an_unmappable_answer_as_failed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A dry run reports the counts a real run would, and writes nothing."""
+    po_path = _write_es_catalog(tmp_path, _ES_PLURAL_FORMS)
+    before = po_path.read_text(encoding="utf-8")
+    monkeypatch.setattr(backfill_po, "TRANSLATIONS_DIR", tmp_path)
+    monkeypatch.setattr(backfill_po, "resolve_model", lambda model: "claude-test")
+
+    def _fake_translate_batch(
+        model: str,
+        target_lang: str,
+        batch: list[dict[str, str]],
+        index: dict[str, object],
+    ) -> dict[int, str]:
+        raw = {
+            str(i): {"singular": "S", "plural": "P"}
+            if it.get("msgid_plural")
+            else "Guardar"
+            for i, it in enumerate(batch)
+        }
+        return backfill_po.parse_response(json.dumps(raw), batch_size=len(batch))
+
+    monkeypatch.setattr(backfill_po, "translate_batch", _fake_translate_batch)
+
+    backfill_po.backfill(
+        "es", index_path=tmp_path / "translation_index.json", dry_run=True
+    )
+
+    assert "Translated: 1, Failed/skipped: 1." in capsys.readouterr().err
+    assert po_path.read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize(
+    ("plural_answer", "expected_forms", "expected_counts"),
+    [
+        (
+            {"one": "%(n)s gráfico", "many": "M", "other": "%(n)s gráficos"},
+            {0: "%(n)s gráfico", 1: "%(n)s gráficos"},
+            "Translated: 2, Failed/skipped: 0.",
+        ),
+        (
+            ["%(n)s gráfico", "%(n)s gráficos"],
+            {0: "%(n)s gráfico", 1: "%(n)s gráficos"},
+            "Translated: 2, Failed/skipped: 0.",
+        ),
+        (
+            {"singular": "S", "plural": "P"},
+            {0: "", 1: ""},
+            "Translated: 1, Failed/skipped: 1.",
+        ),
+        (
+            "%(n)s gráfico",
+            {0: "", 1: ""},
+            "Translated: 1, Failed/skipped: 1.",
+        ),
+    ],
+)
+def test_backfill_plural_answers_end_to_end(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    plural_answer: object,
+    expected_forms: dict[int, str],
+    expected_counts: str,
+) -> None:
+    """``backfill`` puts the catalog's plural forms in the prompt, writes a
+    mappable answer, and keeps translating the entries after an unmappable
+    one instead of stopping the language."""
+    po_path = _write_es_catalog(tmp_path, _ES_PLURAL_FORMS)
+    monkeypatch.setattr(backfill_po, "TRANSLATIONS_DIR", tmp_path)
+    monkeypatch.setattr(backfill_po, "resolve_model", lambda model: "claude-test")
+    prompts: list[str] = []
+
+    def _fake_translate_batch(
+        model: str,
+        target_lang: str,
+        batch: list[dict[str, str]],
+        index: dict[str, object],
+    ) -> dict[int, str]:
+        prompts.append(backfill_po.build_prompt(target_lang, batch, index))
+        raw = {
+            str(i): plural_answer if it.get("msgid_plural") else "Guardar"
+            for i, it in enumerate(batch)
+        }
+        return backfill_po.parse_response(json.dumps(raw), batch_size=len(batch))
+
+    monkeypatch.setattr(backfill_po, "translate_batch", _fake_translate_batch)
+
+    backfill_po.backfill("es", index_path=tmp_path / "translation_index.json")
+
+    assert "JSON array of exactly 2 strings" in prompts[0]
+    assert "- form 0: n = 1\n" in prompts[0]
+    written = polib.pofile(str(po_path))
+    assert written.find("%(n)s chart").msgstr_plural == expected_forms
+    assert written.find("Save").msgstr == "Guardar"
+    assert expected_counts in capsys.readouterr().err
 
 
 def test_build_prompt_includes_plural_note_when_plural_is_not_first() -> None:
