@@ -173,8 +173,8 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
   toggleFiltersBar,
   width,
   mobileMode,
-  cascadeClearTriggers,
-  onCascadeClearComplete,
+  cascadeReinitTriggers,
+  onCascadeReinitComplete,
 }) => {
   const theme = useTheme();
   const [isScrolling, setIsScrolling] = useState(false);
@@ -274,8 +274,8 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
           }
           chartCustomizationValues={chartCustomizationValues}
           hideHeader={hasOnlyOneSectionType}
-          cascadeClearTriggers={cascadeClearTriggers}
-          onCascadeClearComplete={onCascadeClearComplete}
+          cascadeReinitTriggers={cascadeReinitTriggers}
+          onCascadeReinitComplete={onCascadeReinitComplete}
           orientation={FilterBarOrientation.Vertical}
         />
       </FilterControlsWrapper>
@@ -305,8 +305,8 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
     onPendingCustomizationDataMaskChange,
     chartCustomizationValues,
     hasOnlyOneSectionType,
-    cascadeClearTriggers,
-    onCascadeClearComplete,
+    cascadeReinitTriggers,
+    onCascadeReinitComplete,
   ]);
 
   return (

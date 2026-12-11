@@ -140,7 +140,7 @@ def test_validate_control_values_rejects_unknown_fields() -> None:
             "dataBinding": {
                 "datasetId": 1,
                 "metrics": ["count"],
-                "timeGrain": "P1M",
+                "granularity": "P1M",
                 "orderBy": [{"field": "count", "direction": "desc"}],
             },
             "colour": "red",
@@ -148,8 +148,8 @@ def test_validate_control_values_rejects_unknown_fields() -> None:
     )
     assert sorted(error["loc"] for error in errors) == [
         ["colour"],
+        ["dataBinding", "granularity"],
         ["dataBinding", "orderBy", "0", "direction"],
-        ["dataBinding", "timeGrain"],
     ]
     assert {error["message"] for error in errors} == {"Unknown field"}
 
@@ -228,6 +228,7 @@ def test_data_binding_schema_is_unchanged_after_metric_control_extraction() -> N
         "datasetId",
         "metrics",
         "dimensions",
+        "timeGrain",
         "filters",
         "orderBy",
         "rowLimit",
@@ -292,6 +293,7 @@ def test_data_binding_schema_unchanged_via_mcp_boundary() -> None:
         "datasetId",
         "metrics",
         "dimensions",
+        "timeGrain",
         "filters",
         "orderBy",
         "rowLimit",
