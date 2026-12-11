@@ -130,12 +130,12 @@ def rolling(  # pylint: disable=too-many-arguments
     df_rolling = _append_columns(df, df_rolling, columns)
 
     if min_periods:
-        # Weighted windows (win_type) have no count(), so count on a plain one.
-        counts = (
-            df.loc[:, columns.keys()]
-            .rolling(window=window, min_periods=0, center=bool(center))
-            .count()
-        )
+        # Count observations on a plain window (weighted ones have no count()).
+        # Rolling count() applies min_periods to every row, nulls included.
+        observed = df.loc[:, columns.keys()].notna() | (rolling_type == "count")
+        counts = observed.rolling(
+            window=window, min_periods=0, center=bool(center)
+        ).sum()
         df_rolling = _trim_incomplete_windows(df_rolling, counts, min_periods)
     return df_rolling
 

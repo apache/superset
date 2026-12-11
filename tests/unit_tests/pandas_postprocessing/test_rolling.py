@@ -246,6 +246,24 @@ def test_rolling_center_min_periods_no_complete_row_returns_empty():
     assert list(rolling_df.columns) == ["x", "x_roll"]
 
 
+def test_rolling_count_min_periods_counts_rows_including_nulls():
+    """
+    ``rolling_type="count"`` applies ``min_periods`` to every row in the
+    window, nulls included, so trimming must count rows rather than
+    non-null observations for it.
+    """
+    df = pd.DataFrame({"x": [1.0, 2.0, float("nan"), 4.0, 5.0]})
+    rolling_df = pp.rolling(
+        df=df,
+        rolling_type="count",
+        columns={"x": "x_roll"},
+        window=3,
+        min_periods=3,
+    )
+    assert rolling_df.index.tolist() == [2, 3, 4]
+    assert series_to_list(rolling_df["x_roll"]) == [2.0, 2.0, 2.0]
+
+
 def test_rolling_win_type_min_periods_trims_incomplete_windows():
     """
     Weighted windows (``win_type``) have no ``count()``, so trimming must
