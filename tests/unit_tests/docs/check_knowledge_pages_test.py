@@ -1304,8 +1304,46 @@ def test_a_warning_is_printed_but_does_not_fail(
     write_page(repo, principle_meta(), body=BODY, page=PRINCIPLE)
     write_page(repo, valid_meta())
     assert ckp.main(["--root", str(repo)]) == 0
-    assert ckp.main(["--root", str(repo), "--", PAGE]) == 0
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith(f"WARNING {PRINCIPLE}: ")
     assert out[1] == "knowledge pages: 2 claim pages, 0 exempt; 0 errors, 1 warnings"
-    assert out[3] == "knowledge pages: 1 files; 0 errors, 1 warnings"
+
+
+def test_files_mode_prints_no_warning(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_page(repo, principle_meta(), body=BODY, page=PRINCIPLE)
+    write_page(repo, valid_meta())
+    assert ckp.main(["--root", str(repo), "--", PAGE, PRINCIPLE]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "knowledge pages: 2 files; 0 errors"
+    ]
+
+
+def test_changed_warns_about_the_changed_notes_and_principles(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    other = f"{KNOWLEDGE}/domains/area/other.md"
+    write_page(repo, principle_meta(), body=BODY, page=PRINCIPLE)
+    write_page(repo, valid_meta())
+    write_page(repo, valid_meta(), page=other)
+
+    def changed(*files: str) -> list[str]:
+        assert ckp.main(["--root", str(repo), "--changed", "--", *files]) == 0
+        return capsys.readouterr().out.splitlines()
+
+    note_warning = f"WARNING {PRINCIPLE}: section ## Where the code upholds it: "
+    note_warning += f"the section does not link the behavior note {other}, which "
+    note_warning += "supports this principle. "
+    [line] = changed(other)
+    assert line.startswith(note_warning)
+    assert len(changed(PRINCIPLE)) == 2
+    lines = changed("src/app.py", other)
+    assert lines[1:4] == [
+        "src/app.py",
+        f"  {PAGE} (module_function)",
+        f"  {other} (module_function)",
+    ]
+    assert lines[4].startswith(note_warning)
+    assert len(lines) == 5
+    assert changed("src/app.py", PAGE)[-1].startswith(f"WARNING {PRINCIPLE}: ")

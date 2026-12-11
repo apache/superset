@@ -60,7 +60,8 @@ links in its "## Where the code upholds it" section, which ends at the next
 heading of level 1 or 2. Only an inline link counts, and not one inside a
 code span, a code fence, or an HTML comment. When a behavior note names a
 principle in supports and that section does not link the note's file, the
-script prints a warning. A warning never makes the script fail.
+script prints a warning, when it runs with no FILE arguments or with
+--changed. A warning never makes the script fail.
 
 The symbol rule. A symbol is one or more identifiers joined by dots.
 
@@ -99,8 +100,7 @@ arguments, as the pre-commit hook passes them, it checks only what those
 files touch:
 
 - a claim page among them is checked in full, and so is the number of
-  behavior notes in its folder. A behavior note or a principle among them is
-  also checked for the links between the two;
+  behavior notes in its folder;
 - a Python file among them is checked against each entry, in any claim page,
   that cites it without a revision: each cited symbol must still resolve;
 - any other file is ignored. A TypeScript file is not checked this way, so a
@@ -109,12 +109,13 @@ files touch:
 
 Pre-commit passes only files that exist, so a cited file or a supported
 principle that is deleted or moved is found only by a run that checks the
-citing page in full. Every problem the script finds is an error, except a
-principle that does not link a note, which is a warning.
+citing page in full. This mode prints errors only.
 
 With --changed FILE..., the script instead lists the claim pages whose
 evidence cites one of the files without a pinned revision, so a contributor
-can check that those pages still hold. That mode always exits 0.
+can check that those pages still hold, and prints the missing-link warning
+for each behavior note or principle among the files. That mode always exits
+0, so the advisory pre-commit hook runs it and shows its output.
 """
 
 from __future__ import annotations
@@ -1416,7 +1417,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--changed",
         action="store_true",
-        help="list the claim pages that cite the FILE arguments, and always exit 0",
+        help="list the claim pages that cite the FILE arguments, warn about the "
+        "missing links of the notes and principles among them, and always exit 0",
     )
     parser.add_argument(
         "files",
@@ -1429,10 +1431,12 @@ def main(argv: list[str] | None = None) -> int:
     root: Path = args.root
     if args.changed:
         _print_citations(cited_by(root, args.files))
+        for warning in check_backlinks(root, args.files):
+            print(warning.render())
         return 0
     if args.files:
         findings = check_files(root, args.files)
-        warnings = check_backlinks(root, args.files)
+        warnings: list[Finding] = []
         summary = f"{len(args.files)} files"
     else:
         pages = find_pages(root)
