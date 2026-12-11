@@ -224,7 +224,7 @@ repos:
   - repo: local
     hooks:
       - id: knowledge-pages
-        name: knowledge pages (front matter, headings, evidence)
+        name: knowledge pages (front matter, headings, evidence, notes per folder)
         entry: python docs/scripts/check_knowledge_pages.py --
         language: python
         additional_dependencies: [pyyaml==6.0.3]

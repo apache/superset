@@ -36,6 +36,8 @@ SCRIPT = (
 )
 KNOWLEDGE = "docs/developer_docs/knowledge"
 PAGE = f"{KNOWLEDGE}/domains/area/claim.md"
+PRINCIPLE = f"{KNOWLEDGE}/principles/rule.md"
+DISCUSSION = "https://lists.apache.org/thread/example"
 BODY = "\n## Statement\n\nA claim.\n\n## Rationale\n\nA reason.\n"
 
 
@@ -282,11 +284,32 @@ def write(root: Path, relative: str, text: str) -> None:
 
 
 def valid_meta(**changes: Any) -> dict[str, Any]:
+    """Return the front matter of a valid page with the given changes.
+
+    A behavior note supports the principle that the repo fixture writes, and
+    an accepted page links a discussion, unless the changes set those fields.
+    """
     meta: dict[str, Any] = {
         "title": "A claim",
         "status": "implemented",
         "scope": ["dashboards"],
         "evidence": [{"path": "src/app.py", "symbol": "module_function"}],
+    }
+    meta.update(changes)
+    if meta["status"] == "implemented":
+        meta.setdefault("supports", [PRINCIPLE])
+    if meta["status"] == "accepted":
+        meta.setdefault("discussion", DISCUSSION)
+    return meta
+
+
+def principle_meta(**changes: Any) -> dict[str, Any]:
+    meta: dict[str, Any] = {
+        "title": "A rule",
+        "status": "under-discussion",
+        "scope": ["dashboards"],
+        "evidence": [{"url": "https://github.com/apache/superset/pull/1"}],
+        "discussion": DISCUSSION,
     }
     meta.update(changes)
     return meta
@@ -314,6 +337,7 @@ def problems(root: Path, page: str = PAGE) -> list[str]:
 def repo(tmp_path: Path) -> Path:
     write(tmp_path, "src/app.py", PY_SOURCE)
     write(tmp_path, "src/widget.tsx", TS_SOURCE)
+    write_page(tmp_path, principle_meta(), page=PRINCIPLE)
     return tmp_path
 
 
@@ -327,7 +351,7 @@ def test_exempt_pages_are_skipped(repo: Path) -> None:
     write(repo, f"{KNOWLEDGE}/domains/index.md", "no front matter")
     write(repo, f"{KNOWLEDGE}/glossary.md", "no front matter")
     pages = ckp.find_pages(repo)
-    assert pages.claims == ()
+    assert pages.claims == (PRINCIPLE,)
     assert len(pages.exempt) == 3
     assert ckp.check(repo) == []
 
@@ -335,7 +359,7 @@ def test_exempt_pages_are_skipped(repo: Path) -> None:
 def test_glossary_in_a_subfolder_is_a_claim_page(repo: Path) -> None:
     page = f"{KNOWLEDGE}/domains/glossary.md"
     write(repo, page, "no front matter")
-    assert ckp.find_pages(repo).claims == (page,)
+    assert ckp.find_pages(repo).claims == (page, PRINCIPLE)
     assert "front matter: the page has no front matter" in problems(repo, page)
 
 
@@ -347,7 +371,7 @@ def test_page_without_front_matter_fails(repo: Path) -> None:
 def test_mdx_page_is_a_claim_page(repo: Path) -> None:
     page = f"{KNOWLEDGE}/domains/area/claim.mdx"
     write(repo, page, BODY)
-    assert ckp.find_pages(repo).claims == (page,)
+    assert ckp.find_pages(repo).claims == (page, PRINCIPLE)
 
 
 @pytest.mark.parametrize("field", ["title", "status", "scope", "evidence"])
@@ -734,7 +758,7 @@ def test_main_fails_on_an_error(repo: Path, capsys: pytest.CaptureFixture[str]) 
     assert ckp.main(["--root", str(repo)]) == 1
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith(f"ERROR {PAGE}: evidence entry 1 (path src/gone.py): ")
-    assert out[-1] == "knowledge pages: 1 claim pages, 0 exempt; 1 errors"
+    assert out[-1] == "knowledge pages: 2 claim pages, 0 exempt; 1 errors"
 
 
 def test_heading_inside_an_html_comment_does_not_count(repo: Path) -> None:
@@ -936,3 +960,158 @@ def test_files_mode_leaves_a_malformed_citation_to_the_page_check(repo: Path) ->
     write_page(repo, valid_meta(evidence=[{"path": "src/app.py", "symbol": "a..b"}]))
     assert ckp.check_files(repo, ["src/app.py"]) == []
     assert len(ckp.check_files(repo, [PAGE])) == 1
+
+
+def test_behavior_note_that_supports_principles_passes(repo: Path) -> None:
+    other = f"{KNOWLEDGE}/principles/other.md"
+    write_page(repo, principle_meta(), page=other)
+    write_page(repo, valid_meta(supports=[PRINCIPLE, f"./{other}"]))
+    assert ckp.check(repo) == []
+
+
+@pytest.mark.parametrize(
+    "supports, problem",
+    [
+        (None, "a behavior note must name the principles it supports"),
+        ([], "a behavior note must name the principles it supports"),
+        ("principles/rule.md", "a behavior note must name the principles it supports"),
+        ([""], "entry 1 is not a path"),
+        (["/abs/rule.md"], "/abs/rule.md is not a repository-relative path"),
+        (
+            [f"{KNOWLEDGE}/principles/index.md"],
+            f"{KNOWLEDGE}/principles/index.md is an index or the glossary, not a "
+            "principle",
+        ),
+        (
+            [f"{KNOWLEDGE}/principles/gone.md"],
+            f"{KNOWLEDGE}/principles/gone.md is not a principle under "
+            f"{KNOWLEDGE}/principles",
+        ),
+        (
+            [f"{KNOWLEDGE}/domains/area/other.md"],
+            f"{KNOWLEDGE}/domains/area/other.md is not a principle under "
+            f"{KNOWLEDGE}/principles",
+        ),
+    ],
+)
+def test_behavior_note_must_support_existing_principles(
+    repo: Path, supports: Any, problem: str
+) -> None:
+    write(repo, f"{KNOWLEDGE}/principles/index.md", "index")
+    write_page(repo, valid_meta(), page=f"{KNOWLEDGE}/domains/area/other.md")
+    meta = valid_meta(supports=supports)
+    if supports is None:
+        del meta["supports"]
+    write_page(repo, meta)
+    assert problems(repo) == [f"front matter field supports: {problem}"]
+
+
+@pytest.mark.parametrize(
+    "page, meta",
+    [
+        (PRINCIPLE, principle_meta(supports=[PRINCIPLE])),
+        (PAGE, valid_meta(status="under-discussion", supports=[PRINCIPLE])),
+        (f"{KNOWLEDGE}/decisions/choice.md", valid_meta(supports=[PRINCIPLE])),
+    ],
+)
+def test_supports_on_a_page_that_is_not_a_behavior_note_fails(
+    repo: Path, page: str, meta: dict[str, Any]
+) -> None:
+    write_page(repo, meta, page=page)
+    assert problems(repo, page) == [
+        "front matter field supports: supports is set on a page that is not a "
+        "behavior note"
+    ]
+
+
+def test_records_outside_principles_and_notes_need_no_supports(repo: Path) -> None:
+    for folder in ("decisions", "topics"):
+        meta = valid_meta()
+        del meta["supports"]
+        write_page(repo, meta, page=f"{KNOWLEDGE}/{folder}/record.md")
+    assert ckp.check(repo) == []
+
+
+@pytest.mark.parametrize(
+    "discussion",
+    [DISCUSSION, "http://lists.apache.org/thread/example"],
+)
+def test_principle_and_accepted_page_with_a_discussion_url_pass(
+    repo: Path, discussion: str
+) -> None:
+    write_page(repo, principle_meta(discussion=discussion), page=PRINCIPLE)
+    write_page(repo, valid_meta(status="accepted", discussion=discussion))
+    assert ckp.check(repo) == []
+
+
+@pytest.mark.parametrize(
+    "page, meta",
+    [
+        (PRINCIPLE, principle_meta()),
+        (PRINCIPLE, principle_meta(status="accepted")),
+        (PAGE, valid_meta(status="accepted")),
+    ],
+)
+@pytest.mark.parametrize(
+    "discussion, problem",
+    [
+        (None, "must link its public discussion"),
+        ("", "must link its public discussion"),
+        ("the dev@ thread", "discussion the dev@ thread is not an http or https URL"),
+        (["https://example.com"], "is not an http or https URL"),
+    ],
+)
+def test_principle_and_accepted_page_need_a_discussion_url(
+    repo: Path, page: str, meta: dict[str, Any], discussion: Any, problem: str
+) -> None:
+    meta = {**meta, "discussion": discussion}
+    if discussion is None:
+        del meta["discussion"]
+    write_page(repo, meta, page=page)
+    [finding] = findings(repo, page)
+    assert finding.where == "front matter field discussion"
+    assert problem in finding.problem
+    assert "dev@ thread, GitHub Discussion, or SIP" in finding.action
+
+
+def test_discussion_is_optional_on_other_pages(repo: Path) -> None:
+    write_page(repo, valid_meta())
+    write_page(
+        repo,
+        valid_meta(status="under-discussion"),
+        page=f"{KNOWLEDGE}/topics/direction.md",
+    )
+    assert ckp.check(repo) == []
+
+
+def notes(repo: Path, count: int, folder: str = f"{KNOWLEDGE}/domains/area") -> None:
+    for number in range(count):
+        write_page(repo, valid_meta(), page=f"{folder}/note-{number:02}.md")
+
+
+def test_folder_with_ten_behavior_notes_passes(repo: Path) -> None:
+    notes(repo, 10)
+    write_page(repo, valid_meta(status="under-discussion"))
+    notes(repo, 10, folder=f"{KNOWLEDGE}/domains/other")
+    assert ckp.check(repo) == []
+
+
+def test_folder_with_more_than_ten_behavior_notes_fails_once(repo: Path) -> None:
+    folder = f"{KNOWLEDGE}/domains/area"
+    notes(repo, 11)
+    notes(repo, 10, folder=f"{KNOWLEDGE}/domains/other")
+    [finding] = ckp.check(repo)
+    assert finding.page == folder
+    assert finding.where == "behavior notes"
+    assert finding.problem == "the folder holds 11 behavior notes, more than 10"
+    assert finding.render().startswith(f"ERROR {folder}: behavior notes: ")
+    assert "Remove or merge notes" in finding.action
+
+
+def test_files_mode_checks_the_note_limit_of_a_changed_page(repo: Path) -> None:
+    notes(repo, 11)
+    changed = f"{KNOWLEDGE}/domains/area/note-00.md"
+    assert [f.page for f in ckp.check_files(repo, [changed])] == [
+        f"{KNOWLEDGE}/domains/area"
+    ]
+    assert ckp.check_files(repo, ["src/app.py", PRINCIPLE]) == []

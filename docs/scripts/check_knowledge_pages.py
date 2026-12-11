@@ -18,7 +18,10 @@
 
 Every *.md and *.mdx file under docs/developer_docs/knowledge/ is a claim
 page, except any file named index.md and the glossary.md at the root of that
-folder. The check decides by path only.
+folder. The check decides by path only. A claim page under principles/ is a
+principle. A claim page with status implemented is a behavior note, unless it
+is a principle or sits under decisions/ or topics/, which hold records of
+another kind.
 
 A claim page must have:
 
@@ -28,6 +31,12 @@ A claim page must have:
   list. A superseded page names its replacement in superseded_by, the
   repository-relative path of another claim page. No other page sets
   superseded_by.
+- On a behavior note, a non-empty supports list. Each entry is the
+  repository-relative path of an existing principle. No other page sets
+  supports.
+- On a principle, and on any page with status accepted, a discussion field
+  holding the URL of the public discussion of the claim. The URL starts with
+  http:// or https:// and is never fetched.
 - Exactly one "## Statement" and one "## Rationale" heading. A heading counts
   only in this form: at the start of a line, "##", one or more spaces, the
   word, and nothing after it but spaces. Closing hashes ("## Statement ##")
@@ -41,6 +50,8 @@ A claim page must have:
   tree, and its symbol, if any, resolves in that file. A revision is a full
   40-character commit hash. An entry that pins one records where the code
   was, so its path and symbol are not checked, and git is never called.
+
+No folder holds more than 10 behavior notes.
 
 The symbol rule. A symbol is one or more identifiers joined by dots.
 
@@ -78,16 +89,17 @@ Run with no FILE arguments, the script checks every claim page. Given FILE
 arguments, as the pre-commit hook passes them, it checks only what those
 files touch:
 
-- a claim page among them is checked in full;
+- a claim page among them is checked in full, and so is the number of
+  behavior notes in its folder;
 - a Python file among them is checked against each entry, in any claim page,
   that cites it without a revision: each cited symbol must still resolve;
 - any other file is ignored. A TypeScript file is not checked this way, so a
   rename in a change that touches only TypeScript code is found only when the
   citing page is checked in full.
 
-Pre-commit passes only files that exist, so a cited file that is deleted or
-moved is found only by a run that checks the citing page in full. Every
-problem the script finds is an error.
+Pre-commit passes only files that exist, so a cited file or a supported
+principle that is deleted or moved is found only by a run that checks the
+citing page in full. Every problem the script finds is an error.
 
 With --changed FILE..., the script instead lists the claim pages whose
 evidence cites one of the files without a pinned revision, so a contributor
@@ -108,6 +120,10 @@ from typing import Callable, Iterable, Iterator, Protocol, Sequence
 import yaml
 
 KNOWLEDGE_DIR = PurePosixPath("docs/developer_docs/knowledge")
+PRINCIPLES_DIR = KNOWLEDGE_DIR / "principles"
+# Records that are neither principles nor behavior notes (SIP-249, section 2.1).
+RECORD_DIRS = (KNOWLEDGE_DIR / "decisions", KNOWLEDGE_DIR / "topics")
+NOTE_LIMIT = 10
 STATUSES = (
     "implemented",
     "accepted",
@@ -125,7 +141,7 @@ _REVISION = re.compile(r"[0-9a-f]{40}")
 
 @dataclass(frozen=True)
 class Finding:
-    """One problem in one knowledge page, with what to do about it."""
+    """One problem in one knowledge page or folder, with what to do about it."""
 
     page: str
     where: str
@@ -640,13 +656,15 @@ def check(root: Path) -> list[Finding]:
     findings: list[Finding] = []
     for page in pages.claims:
         findings.extend(_check_page(root, page, pages))
+    findings.extend(_check_note_limit(root, pages, _folders(pages.claims)))
     return findings
 
 
 def check_files(root: Path, files: Iterable[str]) -> list[Finding]:
     """Check what the given changed files touch, and return the findings.
 
-    A claim page among the files is checked in full. A Python file among them
+    A claim page among the files is checked in full, and so is the number of
+    behavior notes in its folder. A Python file among them
     is checked against every entry that cites it without a revision, in the
     claim pages that are not checked in full. Other files are ignored, and so
     is a page that cannot be read while only its citations are checked.
@@ -657,6 +675,7 @@ def check_files(root: Path, files: Iterable[str]) -> list[Finding]:
     findings: list[Finding] = []
     for page in changed:
         findings.extend(_check_page(root, page, pages))
+    findings.extend(_check_note_limit(root, pages, _folders(changed)))
     python = {name for name in names if PurePosixPath(name).suffix == ".py"}
     if python:
         for page in pages.claims:
@@ -688,6 +707,8 @@ def _check_page(root: Path, page: str, pages: Pages) -> list[Finding]:
         return findings
     _check_title_and_scope(meta, add)
     _check_status(meta, page, pages, add)
+    _check_supports(meta, page, pages, add)
+    _check_discussion(meta, page, add)
     for entry in _check_evidence_list(meta.get("evidence"), add):
         _check_entry(root, entry, add)
     return findings
@@ -902,6 +923,100 @@ def _check_status(meta: dict[str, object], page: str, pages: Pages, add: Add) ->
         add(where, f"{target} is an index or the glossary, not a claim page", action)
     elif target not in pages.claims:
         add(where, f"{target} is not a claim page under {KNOWLEDGE_DIR}", action)
+
+
+def _is_principle(page: str) -> bool:
+    return PurePosixPath(page).is_relative_to(PRINCIPLES_DIR)
+
+
+def _is_behavior_note(page: str, status: object) -> bool:
+    path = PurePosixPath(page)
+    return (
+        status == "implemented"
+        and not _is_principle(page)
+        and not any(path.is_relative_to(folder) for folder in RECORD_DIRS)
+    )
+
+
+def _check_supports(meta: dict[str, object], page: str, pages: Pages, add: Add) -> None:
+    status = meta.get("status")
+    if status not in STATUSES:
+        return
+    where = "front matter field supports"
+    supports = meta.get("supports")
+    if not _is_behavior_note(page, status):
+        if supports is not None:
+            add(
+                where,
+                "supports is set on a page that is not a behavior note",
+                "Remove supports. Only a page with status implemented in a "
+                "domain or area folder names the principles it supports",
+            )
+        return
+    action = "List in supports the repository-relative path of each principle "
+    action += f"under {PRINCIPLES_DIR} that the note upholds"
+    if not isinstance(supports, list) or not supports:
+        add(where, "a behavior note must name the principles it supports", action)
+        return
+    for index, target in enumerate(supports, start=1):
+        if not isinstance(target, str) or not target.strip():
+            add(where, f"entry {index} is not a path", action)
+        elif not _is_relative(target):
+            add(where, f"{target} is not a repository-relative path", action)
+        elif (principle := PurePosixPath(target).as_posix()) in pages.exempt:
+            add(
+                where,
+                f"{principle} is an index or the glossary, not a principle",
+                action,
+            )
+        elif principle not in pages.claims or not _is_principle(principle):
+            add(where, f"{principle} is not a principle under {PRINCIPLES_DIR}", action)
+
+
+def _check_discussion(meta: dict[str, object], page: str, add: Add) -> None:
+    if _is_principle(page):
+        kind = "a principle"
+    elif meta.get("status") == "accepted":
+        kind = "an accepted page"
+    else:
+        return
+    where = "front matter field discussion"
+    action = "Set discussion to the URL of the dev@ thread, GitHub Discussion, or "
+    action += "SIP where the claim is discussed"
+    discussion = meta.get("discussion")
+    if discussion is None or discussion == "":
+        add(where, f"{kind} must link its public discussion", action)
+    elif not isinstance(discussion, str) or not discussion.startswith(
+        ("http://", "https://")
+    ):
+        add(where, f"discussion {discussion} is not an http or https URL", action)
+
+
+def _folders(pages: Iterable[str]) -> set[str]:
+    return {PurePosixPath(page).parent.as_posix() for page in pages}
+
+
+def _check_note_limit(root: Path, pages: Pages, folders: set[str]) -> list[Finding]:
+    """Report each of the folders that holds more than NOTE_LIMIT behavior notes."""
+    notes: dict[str, int] = {}
+    for page in pages.claims:
+        folder = PurePosixPath(page).parent.as_posix()
+        if folder not in folders:
+            continue
+        meta = _front_matter(root / page)
+        if meta is not None and _is_behavior_note(page, meta.get("status")):
+            notes[folder] = notes.get(folder, 0) + 1
+    return [
+        Finding(
+            folder,
+            "behavior notes",
+            f"the folder holds {count} behavior notes, more than {NOTE_LIMIT}",
+            f"Remove or merge notes until it holds at most {NOTE_LIMIT}, as "
+            f"{FORMAT_GUIDE} describes",
+        )
+        for folder, count in sorted(notes.items())
+        if count > NOTE_LIMIT
+    ]
 
 
 def _check_evidence_list(raw: object, add: Add) -> list[Evidence]:
@@ -1136,15 +1251,21 @@ def _citations(root: Path) -> dict[str, dict[str, list[str]]]:
     return citations
 
 
+def _front_matter(page: Path) -> dict[str, object] | None:
+    """Return the front matter fields of a page, or None if it has none to read."""
+    try:
+        meta, _, _ = _split_front_matter(page.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return None
+    return meta
+
+
 def _evidence_items(page: Path) -> list[tuple[int, dict[object, object]]]:
     """Return the mapping entries of a page's evidence with their numbers.
 
     A page that cannot be read or parsed has none.
     """
-    try:
-        meta, _, _ = _split_front_matter(page.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError):
-        return []
+    meta = _front_matter(page)
     evidence = meta.get("evidence") if meta is not None else None
     if not isinstance(evidence, list):
         return []

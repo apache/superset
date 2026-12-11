@@ -12,17 +12,14 @@ license: Apache-2.0
 
 ## Structural checks
 
-Run `python docs/scripts/check_knowledge_pages.py` from the repository root. It checks every page except the indexes and the root glossary against the format in `docs/developer_docs/knowledge/index.md`: the front matter fields, the `status` value, `superseded_by`, the `## Statement` and `## Rationale` headings, that each evidence path exists, and that each symbol resolves. An entry pinned to a `revision` is not checked against the working tree. `--help` prints the rule it uses to resolve a symbol and the heading form it accepts. Report every error it prints.
+Run `python docs/scripts/check_knowledge_pages.py` from the repository root. It checks every page except the indexes and the root glossary against the format in `docs/developer_docs/knowledge/index.md`: the front matter fields, the `status` value, `superseded_by`, that each behavior note's `supports` names existing principles, that each principle and each `accepted` page has a `discussion` URL, the `## Statement` and `## Rationale` headings, that each evidence path exists, that each symbol resolves, and that no folder holds more than 10 behavior notes. An entry pinned to a `revision` is not checked against the working tree. `--help` prints the rule it uses to resolve a symbol and the heading form it accepts. Report every error it prints.
 
 Indexes and the root glossary need only a `title` and working links. Then check what the script does not:
 
-1. A behavior note, which is a page with `status: implemented` in a domain or area folder, has a non-empty `supports` list. Each entry is the repository-relative path of an existing page under `docs/developer_docs/knowledge/principles/`. No other page has a `supports` field.
-2. Every principle, and every page with `status: accepted`, has a `discussion` field that holds the URL of the dev@ thread, GitHub Discussion, or SIP where it is discussed.
-3. A principle also has a `## Where the code upholds it` section.
-4. No domain or area folder holds more than 10 behavior notes.
-5. The page has the ASF license header.
-6. Run `node scripts/lint-docs-links.mjs` from `docs/`. It checks relative links (`./` and `../`) in the docs tree. Check `#` anchors and links that start with `/` by hand.
-7. The page is listed in its folder's `index.md` and in `docs/sidebarTutorials.js`.
+1. A principle has a `## Where the code upholds it` section.
+2. The page has the ASF license header.
+3. Run `node scripts/lint-docs-links.mjs` from `docs/`. It checks relative links (`./` and `../`) in the docs tree. Check `#` anchors and links that start with `/` by hand.
+4. The page is listed in its folder's `index.md` and in `docs/sidebarTutorials.js`.
 
 ## Writing checks
 
