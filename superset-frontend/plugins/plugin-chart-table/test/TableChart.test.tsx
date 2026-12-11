@@ -4005,6 +4005,94 @@ describe('plugin-chart-table', () => {
   });
 });
 
+const SUMMARY_HTML = '<div style="background-color: #008000;">75%</div>';
+const UNSAFE_SUMMARY_HTML =
+  '<img src=x onerror="alert(1)"><script>alert(1)</script><span>safe</span>';
+
+function summaryChartProps(allowRenderHtml: boolean, summaryHtml: string) {
+  const props = transformProps({
+    ...testData.basic,
+    rawFormData: {
+      ...testData.basic.rawFormData,
+      allow_render_html: allowRenderHtml,
+    },
+    queriesData: [
+      {
+        ...testData.basic.queriesData[0],
+        colnames: ['name', 'sum__num', 'html_bar'],
+        coltypes: [
+          GenericDataType.String,
+          GenericDataType.Numeric,
+          GenericDataType.String,
+        ],
+        data: [{ name: 'Michael', sum__num: 10, html_bar: 'bar' }],
+      },
+    ],
+  });
+  props.totals = { sum__num: 30, html_bar: summaryHtml };
+  return props;
+}
+
+function summaryCells(container: HTMLElement) {
+  const footer = container.querySelector('tfoot');
+  expect(footer).not.toBeNull();
+  return [...footer!.querySelectorAll('td')];
+}
+
+test('renders HTML in the summary row when HTML rendering is enabled', () => {
+  const { container } = render(
+    <ProviderWrapper>
+      <TableChart {...summaryChartProps(true, SUMMARY_HTML)} sticky={false} />
+    </ProviderWrapper>,
+  );
+
+  const cells = summaryCells(container);
+  const htmlCell = cells.find(cell => cell.textContent?.includes('75%'));
+  expect(htmlCell).toBeTruthy();
+  const summaryBar = htmlCell!.querySelector('div');
+  expect(summaryBar).not.toBeNull();
+  expect(summaryBar!.getAttribute('style')).toContain('background-color');
+  expect(cells.some(cell => cell.textContent?.includes('30'))).toBe(true);
+});
+
+test('strips active content from summary HTML when HTML rendering is enabled', () => {
+  const { container } = render(
+    <ProviderWrapper>
+      <TableChart
+        {...summaryChartProps(true, UNSAFE_SUMMARY_HTML)}
+        sticky={false}
+      />
+    </ProviderWrapper>,
+  );
+
+  const cells = summaryCells(container);
+  const htmlCell = cells.find(cell => cell.textContent?.includes('safe'));
+  expect(htmlCell).toBeTruthy();
+  expect(htmlCell!.querySelector('span')).toHaveTextContent('safe');
+  expect(htmlCell!.querySelector('script')).toBeNull();
+  expect(htmlCell!.innerHTML).not.toContain('onerror');
+  expect(htmlCell!.innerHTML).not.toContain('<script');
+});
+
+test('keeps summary HTML as text and strips active content when HTML rendering is off', () => {
+  const { container } = render(
+    <ProviderWrapper>
+      <TableChart
+        {...summaryChartProps(false, UNSAFE_SUMMARY_HTML)}
+        sticky={false}
+      />
+    </ProviderWrapper>,
+  );
+
+  const cells = summaryCells(container);
+  const htmlCell = cells.find(cell => cell.textContent?.includes('safe'));
+  expect(htmlCell).toBeTruthy();
+  expect(htmlCell!.querySelector('span, img, script, div')).toBeNull();
+  expect(htmlCell!.textContent).toContain('<span');
+  expect(htmlCell!.innerHTML).not.toContain('onerror');
+  expect(htmlCell!.innerHTML).not.toContain('<script');
+});
+
 /**
  * DRILL-TO-DETAIL FIX VERIFICATION (#23847)
  */
