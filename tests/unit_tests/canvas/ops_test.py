@@ -637,8 +637,7 @@ def test_a_placed_node_keeps_its_order_when_it_lands_on_nothing() -> None:
     )
 
     assert result["root"]["children"] == ["b", "a"]
-    # Nothing above it, so compaction takes it back up to the top.
-    assert result["nodes"]["a"]["layout"]["row"] == 1
+    assert result["nodes"]["a"]["layout"]["row"] == 4
     assert result["nodes"]["b"]["layout"]["row"] == 1
 
 
@@ -712,10 +711,10 @@ def test_a_container_shrinks_when_its_bottom_child_is_removed() -> None:
 
     result, _ = apply(doc, {"op": "remove", "id": "b"})
 
-    # No empty band where b was: the group closes around a, and what sat
-    # below the group moves up with it.
+    # No empty band where b was: the group closes around a. What sat below
+    # the group stays put; only a tidy pulls it up.
     assert result["nodes"]["kpis"]["layout"]["rowSpan"] == 4
-    assert result["nodes"]["below"]["layout"]["row"] == 5
+    assert result["nodes"]["below"]["layout"]["row"] == 9
 
 
 def test_a_container_shrinks_when_a_child_is_moved_out_of_it() -> None:
@@ -788,7 +787,7 @@ def test_a_tabs_container_shrinks_when_a_tab_loses_content() -> None:
     result, _ = apply(doc, {"op": "remove", "id": "b"})
 
     assert result["nodes"]["t"]["layout"]["rowSpan"] == 4
-    assert result["nodes"]["below"]["layout"]["row"] == 5
+    assert result["nodes"]["below"]["layout"]["row"] == 11
 
 
 def test_a_container_does_not_shrink_below_its_minimum() -> None:
@@ -956,16 +955,16 @@ def test_replaying_a_draft_resolves_where_the_draft_resolved() -> None:
             definition = apply(definition, *request)[0]
         return definition
 
-    # One widget dragged below another, then onto the row it was compacted
-    # to, in two requests. Resolving the whole log at once drops it onto
-    # where the other widget still sat, which puts it back on top.
+    # One widget dragged over another and back, in two requests. Two rows tall
+    # each, so the drop really collides. Resolving the whole log at once lets
+    # the pushed widget return to where it started.
     base = stack(2, span=2)
     requests = [
-        [{**row("n0", 5), "layout": {**row("n0", 5)["layout"], "rowSpan": 2}}],
         [{**row("n0", 3), "layout": {**row("n0", 3)["layout"], "rowSpan": 2}}],
+        [{**row("n0", 1), "layout": {**row("n0", 1)["layout"], "rowSpan": 2}}],
     ]
     draft = draft_of(base, requests)
-    assert rows(draft) == {"n0": 3, "n1": 1}
+    assert rows(draft) == {"n0": 1, "n1": 5}
     assert rows(apply(base, *[op for r in requests for op in r])[0]) == {
         "n0": 1,
         "n1": 3,
@@ -975,16 +974,15 @@ def test_replaying_a_draft_resolves_where_the_draft_resolved() -> None:
     assert rows(replayed) == rows(draft)
     assert [entry.op["id"] for entry in applied] == ["n0", "n0"]
 
-    # Two widgets exchanged inside a single request, each dropped on the
-    # other's row. Resolving per operation has the second drop land where the
-    # first was compacted back to, which undoes the exchange.
-    base, requests = stack(3), [[row("n0", 2), row("n1", 2)]]
+    # Two widgets swapped inside a single request. Resolving per operation
+    # pushes a third widget the request never touched.
+    base, requests = stack(3), [[row("n0", 2), row("n1", 1)]]
     draft = draft_of(base, requests)
     assert rows(draft) == {"n0": 2, "n1": 1, "n2": 3}
     stepwise = base
     for op in (op for request in requests for op in request):
         stepwise = apply(stepwise, op)[0]
-    assert rows(stepwise) == {"n0": 1, "n1": 2, "n2": 3}
+    assert rows(stepwise) == {"n0": 2, "n1": 1, "n2": 4}
 
     replayed, _ = apply_batches(base, [ops(*r) for r in requests])
     assert rows(replayed) == rows(draft)
@@ -1011,8 +1009,7 @@ def test_swap_exchanges_two_places_keeping_each_size() -> None:
         {"op": "swap", "id": "n0", "partner": "n1"},
     )
 
-    # Exchanged to row 5, then compacted up under the two-row widget.
-    assert result["nodes"]["n0"]["layout"] == _layout(1, 3, 24, 4)
+    assert result["nodes"]["n0"]["layout"] == _layout(1, 5, 24, 4)
     assert result["nodes"]["n1"]["layout"] == _layout(1, 1, 24, 2)
 
 
@@ -1337,11 +1334,13 @@ def _rows(definition: dict[str, Any]) -> dict[str, tuple[int, int, int]]:
     }
 
 
-def test_removing_a_widget_closes_the_gap_it_leaves() -> None:
+def test_removing_a_widget_leaves_its_gap_for_a_tidy() -> None:
     doc = build(*_placed((1, 1, 24, 2), (1, 3, 24, 4), (1, 7, 12, 2)))
 
     result, _ = apply(doc, {"op": "remove", "id": "n1"})
+    assert _rows(result) == {"n0": (1, 1, 2), "n2": (1, 7, 2)}
 
+    result, _ = apply(result, {"op": "tidy"})
     assert _rows(result) == {"n0": (1, 1, 2), "n2": (1, 3, 2)}
 
 
@@ -1360,7 +1359,7 @@ def test_a_grid_nobody_writes_to_keeps_its_gaps() -> None:
     assert result["nodes"]["a"]["layout"]["row"] == 9
 
 
-def test_compaction_stays_on_the_grids_a_write_changed() -> None:
+def test_a_place_keeps_the_gap_above_it() -> None:
     doc = apply_operations(
         {
             **empty_definition(),
@@ -1403,8 +1402,8 @@ def test_compaction_stays_on_the_grids_a_write_changed() -> None:
             "layout": {"col": 7, "row": 5, "colSpan": 6, "rowSpan": 2},
         },
     )
-    assert result["nodes"]["inner"]["layout"]["row"] == 1
-    # The root was not written to, so its gap stays.
+    # Nothing above it in its group, and it stays at the row it was put on.
+    assert result["nodes"]["inner"]["layout"]["row"] == 5
     assert result["nodes"]["loose"]["layout"]["row"] == 20
 
 

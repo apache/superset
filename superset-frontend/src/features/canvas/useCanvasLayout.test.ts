@@ -870,8 +870,7 @@ test('a gesture queued behind a failing write is dropped with it', async () => {
     result.current.place('trend', QUEUED);
   });
 
-  // Shown at once, compacted up under the moved 'kpi' as the write will be.
-  expect(result.current.placements.trend).toEqual({ ...QUEUED, row: 5 });
+  expect(result.current.placements.trend).toEqual(QUEUED);
 
   await act(async () => {
     fail();
@@ -1360,16 +1359,15 @@ test('a drop the settle pushes off its cell shows where it settled', () => {
   );
 
   // Onto the lower half of 'trend', which orders it after 'trend' and so
-  // pushes it below rather than pushing 'trend' aside. Compaction then
-  // closes the gap it left above 'trend'.
+  // pushes it below rather than pushing 'trend' aside.
   act(() =>
     result.current.place('kpi', { col: 1, row: 10, colSpan: 6, rowSpan: 4 }),
   );
 
-  expect(result.current.placements.trend).toEqual({ ...TREND, row: 1 });
+  expect(result.current.placements.trend).toEqual(TREND);
   expect(result.current.placements.kpi).toEqual({
     col: 1,
-    row: 9,
+    row: 13,
     colSpan: 6,
     rowSpan: 4,
   });
@@ -1398,13 +1396,12 @@ test('a grid added after the first render is still settled locally', () => {
   );
 
   rerender({ source: withGroup });
-  // Dropped onto the lower half of 'b', so it goes after 'b', and 'b'
-  // closes up into the row it left.
-  act(() => result.current.place('a', { ...B, row: 4 }));
+  // Dropped onto 'b', which is pushed down out of its way.
+  act(() => result.current.place('a', B));
 
   expect(result.current.placements.b).toEqual({
     col: 1,
-    row: 1,
+    row: 5,
     colSpan: 24,
     rowSpan: 2,
   });

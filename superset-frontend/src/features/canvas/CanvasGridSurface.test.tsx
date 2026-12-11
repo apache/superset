@@ -992,8 +992,7 @@ test('a pointer resting on a boundary does not flicker the whole grid', () => {
   const previewCol = () =>
     getComputedStyle(screen.getByTestId('canvas-drop-preview')).gridColumn;
 
-  // Across, as a drop down into empty space floats back up: the boundary
-  // between columns 3 and 4 sits two and a half columns over.
+  // The boundary between columns 3 and 4 sits two and a half columns over.
   const boundary = COL_PITCH * 2.5;
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
   pointer(handle, 'pointermove', { clientX: boundary - 2, clientY: 0 });
@@ -1729,14 +1728,19 @@ test('the preview follows a scroll made without moving the pointer', () => {
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
   // Armed by a pointer move, then scrolled with the pointer held still.
   pointer(handle, 'pointermove', { clientX: 0, clientY: ROW_PITCH });
+  const previewRow = () =>
+    getComputedStyle(screen.getByTestId('canvas-drop-preview')).gridRow;
+  expect(previewRow()).toBe('2/span 4');
 
   scrollTo(ROW_PITCH * 2);
   fireEvent.scroll(onPlace.container.firstChild as HTMLElement);
 
+  // Two further rows of content have passed under the pointer.
+  expect(previewRow()).toBe('4/span 4');
+
   pointer(handle, 'pointerup', { clientX: 0, clientY: ROW_PITCH });
 
-  // Two further rows of content passed under the pointer, and the drop
-  // aims there. (Into empty space, so the server floats it back up.)
+  // And the drop matches what was previewed.
   expect(onPlace).toHaveBeenCalledWith(
     'kpi',
     {

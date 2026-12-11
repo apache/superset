@@ -136,8 +136,8 @@ def apply_canvas_draft_ops(
 
     Overlaps push the later placement (in ``children`` order) down; a
     ``place`` first moves its node ahead of whatever it lands on, so it wins
-    the spot. Each write then moves widgets up to close gaps on the grids it
-    changed; a same-size ``place``/``move`` into a gap in a row grows to the
+    the spot. Nothing moves up on its own, so a gap above a widget stays; a
+    same-size ``place``/``move`` into a gap in a row grows to the
     row's height. Containers grow to fit. The response has every resolved
     ``placements`` and ``displaced``, what moved without being named.
     ``{"op": "tidy"}`` evens out row heights and closes gaps; offer it when a

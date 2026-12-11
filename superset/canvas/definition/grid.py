@@ -34,11 +34,11 @@ Children are resolved in reading order (their order in ``children``):
 Reading order is also what decides who yields, so dropping a widget moves it
 within that order: see ``insert_index``.
 
-A write that changes a grid also compacts it (``compact_grid``): each child
-moves up as far as it can, so no write leaves a gap behind. Only writes do
-this; a grid nobody edits renders as stored. A widget dropped onto a row grows
-to that row's height (``drop_into_row``), and ``tidy`` evens out every row's
-heights before compacting (``equalized``).
+A widget stays where it is put, gaps above it included: a write pushes
+overlaps down but never pulls anything up. Closing gaps is ``tidy``'s job,
+which evens out every row's heights (``equalized``) and then compacts the grid
+(``compact_grid``). A widget dropped onto a row grows to that row's height
+(``drop_into_row``).
 
 Clients don't re-implement these rules, with one exception: a drag has to show
 where the neighbours will end up *before* the write, so the client mirrors them
@@ -345,7 +345,7 @@ def replay_places(
     Where a grid settles after ``ops`` are applied to it in order.
 
     Each is a ``place``: dropped into its row (``drop_into_row``, within
-    ``limits``), moved in reading order, and the grid compacted at the end.
+    ``limits``) and moved in reading order.
 
     Each operation gives a node a layout and moves it in reading order, and the
     next one runs against the grid that leaves behind -- which is why applying
@@ -379,7 +379,7 @@ def replay_places(
         others.insert(index, node_id)
         order = others
 
-    rects, _ = compact_grid([settled.get(child) or {} for child in order], columns)
+    rects, _ = resolve_grid([settled.get(child) or {} for child in order], columns)
     return order, rects
 
 

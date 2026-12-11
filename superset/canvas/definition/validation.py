@@ -33,8 +33,8 @@ tightened rule never blocks edits elsewhere. Props are validated where they
 were written (``props_nodes``), so a write can't introduce an error but
 never fails over props it didn't touch. Tree integrity is always checked.
 
-Grids named in ``compact`` are compacted upward once resolved, and those in
-``tidy`` have their rows evened out first; see ``grid``.
+Grids named in ``tidy`` have their rows evened out and are compacted upward
+once resolved; see ``grid``. No other write compacts.
 """
 
 from __future__ import annotations
@@ -133,12 +133,10 @@ class _Validator:
         resolver: WidgetResolver,
         strict_nodes: Iterable[str] | None,
         props_nodes: Iterable[str] | None,
-        compact: Iterable[str] = (),
         tidy: Iterable[str] = (),
         shrink: Iterable[str] = (),
     ) -> None:
         self.raw = raw
-        self.compact = set(compact)
         self.tidy = set(tidy)
         self.shrink = set(shrink)
         self.widget_types = widget_types
@@ -401,8 +399,6 @@ class _Validator:
                 layout["rowSpan"] = max(
                     rows, self.node_types[node_id].ui.min_row_span or 1
                 )
-                # What sat below it moves up into the rows it gave back.
-                self.compact.add(parent_id)
 
     def _resolve_children(
         self,
@@ -450,7 +446,7 @@ class _Validator:
         if columns is None or len(layouts) != len(children):
             return []
         rects, stored = self._settle(
-            parent_id, children, layouts, columns, compact=not kept
+            parent_id, children, layouts, columns, tidy=not kept
         )
         self._check_rows(children, rects)
         for child_id, layout in zip(children, stored, strict=True):
@@ -464,16 +460,14 @@ class _Validator:
         children: list[str],
         layouts: list[dict[str, Any]],
         columns: int,
-        compact: bool,
+        tidy: bool,
     ) -> tuple[list[Rect], list[dict[str, Any]]]:
-        """Resolve a grid, compacting it if a write changed it."""
-        # Not a grid holding kept children (``compact`` false): those resolve
-        # from a layout that is never stored, so compacting would not hold.
-        if not compact or parent_id not in self.compact:
+        """Resolve a grid, tidying it if a write asked to."""
+        # Not a grid holding kept children (``tidy`` false): those resolve
+        # from a layout that is never stored, so tidying would not hold.
+        if not tidy or parent_id not in self.tidy:
             return resolve_grid(layouts, columns)
-        if parent_id in self.tidy:
-            layouts = self._evened(children, layouts, columns)
-        return compact_grid(layouts, columns)
+        return compact_grid(self._evened(children, layouts, columns), columns)
 
     def _evened(
         self, children: list[str], layouts: list[dict[str, Any]], columns: int
@@ -551,7 +545,6 @@ def normalize_definition(
     resolver: WidgetResolver | None = None,
     strict_nodes: Iterable[str] | None = None,
     props_nodes: Iterable[str] | None = None,
-    compact: Iterable[str] = (),
     tidy: Iterable[str] = (),
     shrink: Iterable[str] = (),
 ) -> dict[str, Any]:
@@ -560,9 +553,9 @@ def normalize_definition(
 
     ``strict_nodes`` limits the widget behavior checks to those placements, and
     ``props_nodes`` the props checks; ``None`` checks every placement.
-    ``compact`` names the grids (``"root"`` or a container) a write changed,
-    which are compacted, ``tidy`` those to even out first, and ``shrink`` the
-    containers a write took content out of, which shrink back to fit.
+    ``tidy`` names the grids (``"root"`` or a container) to even out and
+    compact, and ``shrink`` the containers a write took content out of, which
+    shrink back to fit.
     Raises ``DefinitionValidationError`` listing every problem found, each
     with a JSON-pointer path into the canvas.
     """
@@ -572,7 +565,6 @@ def normalize_definition(
         resolver or get_widget_resolver(),
         strict_nodes,
         props_nodes,
-        compact,
         tidy,
         shrink,
     ).run()

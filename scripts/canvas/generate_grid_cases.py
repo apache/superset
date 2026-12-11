@@ -68,7 +68,7 @@ SWAP_COMMENT = (
 PREVIEW_COMMENT = (
     "Shared cases for the drop rules: drop_into_row and the reorder from "
     "insert_index (superset/canvas/definition/grid.py), applied by the place "
-    "operation, followed by compact_grid. `limits` are span limits, as the "
+    "operation. `limits` are span limits, as the "
     "client's layoutConstraints. The reorder does not live in resolve_grid, so "
     "the cases above do not reach it. Generated from the server, which is the "
     "authority; the client mirrors it in previewGrid. `order` is reading order "
@@ -79,8 +79,8 @@ PREVIEW_COMMENT = (
 COMPACT_COMMENT = (
     "Shared cases for compaction (compact_grid in "
     "superset/canvas/definition/grid.py): the grid resolved, then each child "
-    "moved up as far as it goes, by row and then column. Every write compacts "
-    "the grids it changes; the client mirrors it in compactGrid."
+    "moved up as far as it goes, by row and then column. Only the tidy "
+    "operation compacts; the client mirrors it in compactGrid."
 )
 
 #: Children resolved in reading order: the rules in ``resolve_grid``.
@@ -303,7 +303,7 @@ PREVIEW_CASES: list[dict[str, Any]] = [
 
 PREVIEW_CASES += [
     {
-        "name": "a drop below everything is compacted back up",
+        "name": "a drop below everything keeps the gap above it",
         "columns": 24,
         "childIds": ["a", "b"],
         "layouts": {
@@ -314,7 +314,7 @@ PREVIEW_CASES += [
         "target": {"col": 1, "row": 9, "colSpan": 12, "rowSpan": 2},
     },
     {
-        "name": "the gap a drop leaves behind closes up",
+        "name": "the gap a drop leaves behind stays open",
         "columns": 24,
         "childIds": ["a", "b", "c"],
         "layouts": {
@@ -407,7 +407,7 @@ PREVIEW_CASES += [
     },
 ]
 
-#: Grids compacted after a write: ``compact_grid``.
+#: Grids compacted by a tidy: ``compact_grid``.
 COMPACT_CASES: list[dict[str, Any]] = [
     {
         "name": "a gap above a child closes",
