@@ -24,8 +24,12 @@ import {
   MIN_EDITOR_FONT_SIZE,
 } from 'src/SqlLab/constants';
 
-const Container = styled.span`
+const Container = styled.fieldset`
   ${({ theme }) => `
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
     display: inline-flex;
     align-items: center;
     gap: ${theme.sizeUnit}px;
@@ -54,7 +58,6 @@ const TextSizeEditor = ({
 }: TextSizeEditorProps) => (
   <Container
     data-test="text-size-editor"
-    role="group"
     aria-label={t('Font size')}
   >
     {t('Font size')}
