@@ -2330,3 +2330,25 @@ def test_set_dash_metadata_does_not_double_remap_overlapping_ids(
 
     saved_legacy_custom = saved_metadata["chart_customization_config"][0]
     assert saved_legacy_custom["chartId"] == 2
+
+
+@pytest.mark.parametrize("stored", ["null", "[]", "{broken", None])
+def test_update_time_range_limits_unreadable_metadata(stored: str | None) -> None:
+    policy = {"never_longer": {"value": 30, "unit": "days"}}
+    dashboard = Dashboard(json_metadata=stored)
+
+    DashboardDAO.update_time_range_limits(dashboard, policy)
+    assert json.loads(dashboard.json_metadata) == {"time_range_limits": policy}
+
+    DashboardDAO.update_time_range_limits(dashboard, None)
+    assert json.loads(dashboard.json_metadata) == {}
+
+
+def test_update_time_range_limits_keeps_other_metadata() -> None:
+    dashboard = Dashboard(
+        json_metadata='{"color_scheme": "x", "time_range_limits": {}}'
+    )
+
+    DashboardDAO.update_time_range_limits(dashboard, None)
+
+    assert json.loads(dashboard.json_metadata) == {"color_scheme": "x"}

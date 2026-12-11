@@ -452,6 +452,8 @@ def _restore_refusal(obj: VersionedObject, ex: Exception) -> Refusal | None:
     Mirrors ``restore_version_endpoint``'s mapping for the REST API.
     """
     # pylint: disable=import-outside-toplevel
+    from superset.commands.exceptions import TimeRangeLimitsRestoreError
+    from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
     from superset.versioning.restore import (
         ChartPurgedDuringRestoreError,
         MissingDatasourceError,
@@ -474,6 +476,16 @@ def _restore_refusal(obj: VersionedObject, ex: Exception) -> Refusal | None:
             "or it is managed outside Superset. Do not retry.",
             permission_denied=True,
         )
+    if isinstance(ex, TimeRangeLimitsRestoreError):
+        return Refusal(
+            "TimeRangeLimitsInvalid",
+            "; ".join(
+                f"{field}: {' '.join(messages)}"
+                for field, messages in ex.normalized_messages().items()
+            ),
+        )
+    if isinstance(ex, TimeRangeLimitsUnavailableError):
+        return Refusal("TimeRangeLimitsUnavailable", ex.error.message, retryable=True)
     refused: tuple[type[Exception], ...] = (
         MissingDatasourceError,
         PrunedChildHistoryError,

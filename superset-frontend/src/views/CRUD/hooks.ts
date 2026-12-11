@@ -35,8 +35,11 @@ import {
   getSSHPrivateKeysNeeded,
   getSSHPrivateKeyPasswordsNeeded,
   getEncryptedExtraFieldsNeeded,
+  getTimeRangeAdjustments,
+  getTimeRangeAdjustmentsFingerprint,
   getUnknownFields,
 } from 'src/views/CRUD/utils';
+import type { TimeRangeAdjustment } from 'src/components/TimeRangeAdjustmentList/types';
 import type {
   ListViewFetchDataConfig as FetchDataConfig,
   ListViewFilterValue as FilterValue,
@@ -611,6 +614,9 @@ interface ImportResourceState {
   sshPrivateKeyNeeded: string[];
   sshPrivateKeyPasswordNeeded: string[];
   encryptedExtraFieldsNeeded: FileEncryptedExtraFields[];
+  timeRangeAdjustments: TimeRangeAdjustment[];
+  timeRangeAdjustmentsFingerprint?: string;
+  timeRangeAdjustmentsChanged?: boolean;
   /** Fields the server does not recognise, as `<file>: <field path>`. */
   unknownFields: string[];
   /** Fields skipped by the last successful import, as `<file>: <field path>`. */
@@ -636,6 +642,7 @@ export function useImportResource(
     sshPrivateKeyNeeded: [],
     sshPrivateKeyPasswordNeeded: [],
     encryptedExtraFieldsNeeded: [],
+    timeRangeAdjustments: [],
     unknownFields: [],
     importWarnings: [],
     failed: false,
@@ -656,6 +663,7 @@ export function useImportResource(
       overwrite = false,
       overwriteAll = false,
       ignoreUnknownFields = false,
+      timeRangeAdjustmentsFingerprint?: string,
     ) => {
       // Set loading state
       updateState({
@@ -685,6 +693,13 @@ export function useImportResource(
         // this will be rechecked in the backend
         // but no harm to only send it if overwrite is true
         formData.append('overwrite_all', overwriteAll ? 'true' : 'false');
+      }
+      if (timeRangeAdjustmentsFingerprint) {
+        formData.append('adjust_time_ranges', 'true');
+        formData.append(
+          'time_range_adjustments_fingerprint',
+          timeRangeAdjustmentsFingerprint,
+        );
       }
       /* The import bundle may contain ssh tunnel passwords; if required
        * they should be provided by the user during import.
@@ -746,6 +761,9 @@ export function useImportResource(
             sshPrivateKeyNeeded: [],
             sshPrivateKeyPasswordNeeded: [],
             encryptedExtraFieldsNeeded: [],
+            timeRangeAdjustments: [],
+            timeRangeAdjustmentsFingerprint: undefined,
+            timeRangeAdjustmentsChanged: false,
             unknownFields: [],
             importWarnings: warnings,
             failed: false,
@@ -790,6 +808,12 @@ export function useImportResource(
                   error.errors,
                 ),
                 alreadyExists: getAlreadyExists(error.errors),
+                timeRangeAdjustments: getTimeRangeAdjustments(error.errors),
+                timeRangeAdjustmentsFingerprint:
+                  getTimeRangeAdjustmentsFingerprint(error.errors),
+                timeRangeAdjustmentsChanged: Boolean(
+                  timeRangeAdjustmentsFingerprint,
+                ),
                 unknownFields: getUnknownFields(error.errors),
               });
             }
@@ -813,6 +837,9 @@ export function useImportResource(
       sshPrivateKeyNeeded: [],
       sshPrivateKeyPasswordNeeded: [],
       encryptedExtraFieldsNeeded: [],
+      timeRangeAdjustments: [],
+      timeRangeAdjustmentsFingerprint: undefined,
+      timeRangeAdjustmentsChanged: false,
       unknownFields: [],
       importWarnings: [],
     });

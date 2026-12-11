@@ -56,6 +56,10 @@ from superset.mcp_service.chart.sunburst import (
     resolve_sunburst_result_roles,
 )
 from superset.mcp_service.utils.tool_errors import internal_error_response
+from superset.time_range_limits.policy import (
+    TimeRangeLimitError,
+    TimeRangeLimitsUnavailableError,
+)
 from superset.utils import json
 from superset.utils.core import DatasourceType, get_column_name
 
@@ -217,6 +221,8 @@ def generate_preview_from_form_data(
                 error_type="UnsupportedFormat",
             )
 
+    except (TimeRangeLimitError, TimeRangeLimitsUnavailableError) as ex:
+        return ChartError(error=ex.error.message, error_type=ex.error.error_type.value)
     except Exception as e:
         # Access refusals keep their text for guests too: their error types are
         # in SAFE_ERROR_TYPES.

@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import React, { isValidElement } from 'react';
+import React, { isValidElement, useCallback, useState } from 'react';
 import fetchMock from 'fetch-mock';
 import {
   render,
@@ -293,4 +293,30 @@ test('shows the legacy aggregation notice for a tagged saved pivot table', async
       'This chart was updated to use the restored aggregation',
     ),
   ).toBeInTheDocument();
+});
+
+test('the time range reason Retry shows loading while it retries', async () => {
+  const props = createProps({
+    timeRangeReason: 'Range is longer than 90 days.',
+  });
+  const RetryingPanel = () => {
+    const [retrying, setRetrying] = useState(false);
+    const onRetry = useCallback(() => setRetrying(true), []);
+    return (
+      <ChartContainer
+        {...props}
+        onTimeRangeReasonRetry={onRetry}
+        timeRangeRetrying={retrying}
+      />
+    );
+  };
+  render(<RetryingPanel />, { useRedux: true });
+  const retry = screen.getByRole('button', { name: 'Retry' });
+  expect(retry).not.toHaveClass('ant-btn-loading');
+
+  await userEvent.click(retry);
+
+  expect(screen.getByRole('button', { name: /Retry/ })).toHaveClass(
+    'ant-btn-loading',
+  );
 });

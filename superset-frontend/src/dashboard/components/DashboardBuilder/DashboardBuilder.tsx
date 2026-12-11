@@ -76,6 +76,7 @@ import {
 } from 'src/dashboard/util/constants';
 import FilterBar from 'src/dashboard/components/nativeFilters/FilterBar';
 import { useUiConfig } from 'src/components/UiConfigContext';
+import { isDashboardHeaderHidden } from 'src/dashboard/util/isDashboardHeaderHidden';
 import { isMobileConsumptionEnabled, useIsMobile } from 'src/hooks/useIsMobile';
 import ResizableSidebar from 'src/components/ResizableSidebar';
 import {
@@ -97,9 +98,12 @@ import { isEmbedded } from 'src/dashboard/util/isEmbedded';
 import { getRootLevelTabsComponent, shouldFocusTabs } from './utils';
 import DashboardContainer from './DashboardContainer';
 import { useNativeFilters } from './state';
+import { useTimeRangeLimitsMode } from 'src/dashboard/components/nativeFilters/FilterBar/utils';
 import ViewListExtension from 'src/components/ViewListExtension';
 import { ViewLocations } from 'src/core/viewLocations';
 import DashboardWrapper from './DashboardWrapper';
+import TimeRangeLimitsAlert from './TimeRangeLimitsAlert';
+import TimeRangeLimitsEditorNotice from './TimeRangeLimitsEditorNotice';
 
 // Lazy-loaded so deployments with the VersionHistory flag off never pay
 // the bundle cost of the feature's component graph.
@@ -678,10 +682,10 @@ const DashboardBuilder = () => {
   // report-mode default so the filter bar stays visible.
   const showFiltersUrlParam = getUrlParam(URL_PARAMS.showFilters);
   const hideFilterBar = isReport && showFiltersUrlParam !== true;
-  const hideDashboardHeader =
-    uiConfig.hideTitle ||
-    standaloneMode === DashboardStandaloneMode.HideNavAndTitle ||
-    isReport;
+  const hideDashboardHeader = isDashboardHeaderHidden(
+    uiConfig.hideTitle,
+    standaloneMode,
+  );
 
   const [barTopOffset, setBarTopOffset] = useState(0);
   // The visible bottom includes global navigation until it scrolls away.
@@ -742,6 +746,7 @@ const DashboardBuilder = () => {
   );
 
   const showFilterBar = isNotMobile && !editMode && nativeFiltersEnabled;
+  const limitsMode = useTimeRangeLimitsMode();
 
   const offset =
     FILTER_BAR_HEADER_HEIGHT +
@@ -1019,7 +1024,19 @@ const DashboardBuilder = () => {
         <DashboardContentWrapper
           data-test="dashboard-content-wrapper"
           className={cx('dashboard', editMode && 'dashboard--editing')}
+          aria-busy={limitsMode === 'loading' || undefined}
         >
+          {limitsMode !== 'off' && (
+            <TimeRangeLimitsAlert
+              filterBarOpen={
+                showFilterBar &&
+                !isReport &&
+                (filterBarOrientation === FilterBarOrientation.Horizontal ||
+                  dashboardFiltersOpen)
+              }
+            />
+          )}
+          {limitsMode !== 'off' && <TimeRangeLimitsEditorNotice />}
           {!editMode &&
             !topLevelTabs &&
             dashboardLayout[DASHBOARD_GRID_ID]?.children?.length === 0 && (

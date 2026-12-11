@@ -113,6 +113,11 @@ SERVER_SIDE_MODULES: dict[str, str] = {
     ),
 }
 
+TIME_RANGE_LIMIT_MESSAGE = (
+    "time range limit text Superset writes from the policy and the caller's "
+    "own range; TIME_RANGE_LIMIT_ERROR is in SAFE_ERROR_TYPES"
+)
+
 # (relative path, enclosing function, caught types, per-function handler index)
 # Handler indices are one-based in source order; exception parameters use zero.
 # -> why the exception text is a host-owned message for the caller.
@@ -124,8 +129,10 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         0,
     ): (
         "user-facing restore refusals written by superset.versioning.restore "
-        "(missing datasource, pruned or recycled child history, purge race); "
-        "every other exception returns None first"
+        "(missing datasource, pruned or recycled child history, purge race) "
+        "and by the time range limits restore check (field-keyed validation "
+        "messages, the fixed 'could not be verified' message); every other "
+        "exception returns None first"
     ),
     (
         "dashboard_scope_sql.py",
@@ -503,19 +510,19 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         "dashboard/tool/update_dashboard.py",
         "_validate_update_request",
         "TagForbiddenError",
-        3,
+        2,
     ): "validate_tags permission text",
     (
         "dashboard/tool/update_dashboard.py",
         "_validate_update_request",
         "TagNotFoundValidationError",
-        4,
+        3,
     ): "validate_tags text naming the missing tag id",
     (
         "dashboard/tool/update_dashboard.py",
-        "_validate_update_request",
+        "_validate_metadata_overrides",
         "ValueError",
-        2,
+        1,
     ): "the tool's own metadata clash check",
     (
         "dataset/tool/create_dataset.py",
@@ -676,6 +683,56 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         "ValidationError",
         1,
     ): "validates a constant diagnostic input and returns only a union location label",
+    (
+        "chart/compile.py",
+        "_compile_chart",
+        "(TimeRangeLimitError, TimeRangeLimitsUnavailableError)",
+        2,
+    ): TIME_RANGE_LIMIT_MESSAGE,
+    (
+        "chart/preview_utils.py",
+        "generate_preview_from_form_data",
+        "(TimeRangeLimitError, TimeRangeLimitsUnavailableError)",
+        1,
+    ): TIME_RANGE_LIMIT_MESSAGE,
+    (
+        "chart/response_preflight.py",
+        "time_range_limit_error",
+        "parameter TimeRangeLimitError | TimeRangeLimitsUnavailableError",
+        0,
+    ): TIME_RANGE_LIMIT_MESSAGE,
+    (
+        "dashboard/tool/governance_utils.py",
+        "time_range_limits_error",
+        "TimeRangeLimitsUnavailableError",
+        1,
+    ): TIME_RANGE_LIMIT_MESSAGE,
+    (
+        "dashboard/tool/manage_native_filters.py",
+        "manage_native_filters",
+        "TimeRangeLimitsUnavailableError",
+        7,
+    ): TIME_RANGE_LIMIT_MESSAGE,
+    (
+        "dataset/tool/query_dataset.py",
+        "_query_dataset",
+        "(TimeRangeLimitError, TimeRangeLimitsUnavailableError)",
+        3,
+    ): TIME_RANGE_LIMIT_MESSAGE,
+    (
+        "semantic_layer/tool/get_table.py",
+        "_get_table",
+        "(TimeRangeLimitError, TimeRangeLimitsUnavailableError)",
+        3,
+    ): TIME_RANGE_LIMIT_MESSAGE,
+    (
+        "dashboard/tool/duplicate_dashboard.py",
+        "_invalid_copy_response",
+        "parameter CommandInvalidError",
+        0,
+    ): (
+        "copy command validation messages for the caller's title and time range limits"
+    ),
     (
         "widgets/tool/get_widget_control_schema.py",
         "_get_widget_control_schema_impl",

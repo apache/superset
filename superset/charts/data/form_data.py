@@ -61,3 +61,17 @@ def set_query_context_form_data(
             "form_data": form_data,
         }
     )
+
+
+def set_checked_form_data(query_context: QueryContext) -> None:
+    """
+    Expose the first query the time range limits checked to the Jinja macros
+    that read the request's form data, which can carry keys the check never
+    reads.
+    """
+    from superset.time_range_limits.enforcement import first_checked_query
+
+    query = first_checked_query(query_context)
+    g.form_data_checked = (
+        _serialize_query(query, query_context.form_data or {}) if query else {}
+    )
