@@ -23,7 +23,7 @@ This guide helps LLMs work with the Apache Superset documentation site built wit
 
 ## 📍 Current Directory Context
 
-You are currently in the `/docs` subdirectory of the Apache Superset repository. When referencing files from the main codebase, use `../` to access the parent directory.
+This guide covers the `docs/` subdirectory of the Apache Superset repository. Run the commands below from `docs/`, and reach the main codebase from there with `../`.
 
 ```
 superset/                          # Main repository root
