@@ -21,7 +21,7 @@ import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
 import type { editors } from '@apache-superset/core';
 import { EditorHost } from 'src/core/editors';
-import { Typography } from '@superset-ui/core/components';
+import { Select, Typography } from '@superset-ui/core/components';
 import { ModalFormField } from 'src/components/Modal';
 import { ValidationObject } from 'src/components/Modal/useModalValidation';
 
@@ -54,6 +54,9 @@ interface AdvancedSectionProps {
   jsonAnnotations: any[];
   validationStatus: ValidationObject;
   onJsonMetadataChange: (value: string) => void;
+  customTimePresets: string[];
+  onCustomTimePresetsChange: (value: string[]) => void;
+  customTimePresetsError?: string;
   extraErrors?: string[];
 }
 
@@ -62,6 +65,9 @@ const AdvancedSection = ({
   jsonAnnotations,
   validationStatus,
   onJsonMetadataChange,
+  customTimePresets,
+  onCustomTimePresetsChange,
+  customTimePresetsError,
   extraErrors = [],
 }: AdvancedSectionProps) => {
   const [editorReady, setEditorReady] = useState(0);
@@ -99,6 +105,27 @@ const AdvancedSection = ({
 
   return (
     <>
+      <ModalFormField
+        label={t('Custom time presets')}
+        testId="dashboard-custom-time-presets"
+        helperText={t(
+          'Enter custom relative time ranges (e.g., "Last 5 minutes", "Last 2 hours"). ' +
+            'The number can be up to 4 digits (1 to 9999), and the range cannot ' +
+            'reach before year 1.',
+        )}
+        error={customTimePresetsError}
+      >
+        <Select
+          mode="multiple"
+          allowNewOptions
+          ariaLabel={t('Custom time presets')}
+          placeholder={t('e.g., Last 5 minutes')}
+          value={customTimePresets}
+          onChange={onCustomTimePresetsChange}
+          options={[]}
+          tokenSeparators={[',']}
+        />
+      </ModalFormField>
       <ModalFormField
         label={t('JSON Metadata')}
         testId="dashboard-metadata-field"

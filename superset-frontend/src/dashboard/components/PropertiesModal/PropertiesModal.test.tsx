@@ -84,6 +84,13 @@ jest.mock('src/core/editors', () => ({
 
 const mockedIsFeatureEnabled = isFeatureEnabled as jest.Mock;
 
+const customTimePresetTags = () =>
+  Array.from(
+    screen
+      .getByTestId('dashboard-custom-time-presets')
+      .querySelectorAll('.ant-select-selection-item'),
+  );
+
 const spyColorSchemeSelect = jest.spyOn(ColorSchemeSelect, 'default');
 const mockedJsonMetadata =
   '{"timed_refresh_immune_slices": [], "expanded_slices": {}, "expand_all_slices": false, "refresh_frequency": 0, "default_filters": "{}", "color_scheme": "supersetColors", "label_colors": {"0": "#D3B3DA", "1": "#9EE5E5", "0. Pre-clinical": "#1FA8C9", "2. Phase II or Combined I/II": "#454E7C", "1. Phase I": "#5AC189", "3. Phase III": "#FF7F44", "4. Authorized": "#666666", "root": "#1FA8C9", "Protein subunit": "#454E7C", "Phase II": "#5AC189", "Pre-clinical": "#FF7F44", "Phase III": "#666666", "Phase I": "#E04355", "Phase I/II": "#FCC700", "Inactivated virus": "#A868B7", "Virus-like particle": "#3CCCCB", "Replicating bacterial vector": "#A38F79", "DNA-based": "#8FD3E4", "RNA-based vaccine": "#A1A6BD", "Authorized": "#ACE1C4", "Non-replicating viral vector": "#FEC0A1", "Replicating viral vector": "#B2B2B2", "Unknown": "#EFA1AA", "Live attenuated virus": "#FDE380", "COUNT(*)": "#D1C6BC"}, "filter_scopes": {"358": {"Country_Name": {"scope": ["ROOT_ID"], "immune": []}, "Product_Category": {"scope": ["ROOT_ID"], "immune": []}, "Clinical Stage": {"scope": ["ROOT_ID"], "immune": []}}}}';
@@ -542,6 +549,222 @@ test('submitting with onlyApply:false', async () => {
     expect(submitCall.title).toBe('COVID Vaccine Dashboard');
     // certifiedBy and certificationDetails come from dashboardInfo, not props
   });
+});
+
+test('renders custom time presets with existing preset', async () => {
+  mockedIsFeatureEnabled.mockReturnValue(false);
+  const props = createProps();
+  const metadataWithPresets = {
+    ...JSON.parse(mockedJsonMetadata),
+    custom_time_presets: ['Last 5 minutes', 'Last 2 hours'],
+  };
+  // dashboardInfo, when passed, is used directly instead of fetching;
+  // handleDashboardData reads the parsed `metadata` object.
+  render(
+    <PropertiesModal
+      {...props}
+      dashboardInfo={{
+        ...dashboardInfo,
+        json_metadata: JSON.stringify(metadataWithPresets),
+        metadata: metadataWithPresets,
+      }}
+    />,
+    { useRedux: true },
+  );
+  await screen.findByTestId('dashboard-edit-properties-form');
+
+  const advancedHeader = screen
+    .getByText('Advanced settings')
+    .closest('.ant-collapse-header');
+  await userEvent.click(advancedHeader!);
+
+  await screen.findByTestId('dashboard-custom-time-presets');
+  expect(customTimePresetTags().map(tag => tag.textContent)).toEqual([
+    'Last 5 minutes',
+    'Last 2 hours',
+  ]);
+
+  // Valid presets must not produce a validation error
+  expect(
+    screen.queryByText(/Invalid time preset|Too many time presets/),
+  ).not.toBeInTheDocument();
+
+  // The presets are also kept in the JSON metadata editor
+  const editor = screen.getByTestId('mock-json-editor') as HTMLTextAreaElement;
+  expect(JSON.parse(editor.value).custom_time_presets).toEqual([
+    'Last 5 minutes',
+    'Last 2 hours',
+  ]);
+});
+
+test('displays validation error when customTimePresetsError exists', async () => {
+  mockedIsFeatureEnabled.mockReturnValue(false);
+  const props = createProps();
+  render(
+    <PropertiesModal
+      {...props}
+      dashboardInfo={{
+        ...dashboardInfo,
+        json_metadata: mockedJsonMetadata,
+        metadata: JSON.parse(mockedJsonMetadata),
+      }}
+    />,
+    { useRedux: true },
+  );
+  await screen.findByTestId('dashboard-edit-properties-form');
+
+  const advancedHeader = screen
+    .getByText('Advanced settings')
+    .closest('.ant-collapse-header');
+  await userEvent.click(advancedHeader!);
+
+  const editor = await screen.findByTestId('mock-json-editor');
+  expect(
+    screen.queryByText(/Invalid time preset|Too many time presets/),
+  ).not.toBeInTheDocument();
+
+  // Input an invalid preset (zero is not allowed) alongside a valid one;
+  // handleJsonMetadataChange syncs custom_time_presets into modal state.
+  fireEvent.change(editor, {
+    target: {
+      value: JSON.stringify({
+        custom_time_presets: ['Last 5 minutes', 'Last 0 minutes'],
+      }),
+    },
+  });
+
+  const error = await screen.findByText(/Invalid time preset: Last 0 minutes/);
+  expect(error).toHaveTextContent('Invalid time preset: Last 0 minutes.');
+  expect(error).toHaveTextContent(
+    'Use the format "Last <number> <unit>", e.g. "Last 5 minutes".',
+  );
+  // Only the invalid entry is reported
+  expect(error).not.toHaveTextContent('Invalid time preset: Last 5 minutes');
+});
+
+test('displays validation error when there are more than 50 custom time presets', async () => {
+  mockedIsFeatureEnabled.mockReturnValue(false);
+  const props = createProps();
+  render(
+    <PropertiesModal
+      {...props}
+      dashboardInfo={{
+        ...dashboardInfo,
+        json_metadata: mockedJsonMetadata,
+        metadata: JSON.parse(mockedJsonMetadata),
+      }}
+    />,
+    { useRedux: true },
+  );
+  await screen.findByTestId('dashboard-edit-properties-form');
+
+  const advancedHeader = screen
+    .getByText('Advanced settings')
+    .closest('.ant-collapse-header');
+  await userEvent.click(advancedHeader!);
+
+  // 51 presets that are each valid on their own
+  const presets = Array.from({ length: 51 }, (_, i) => `Last ${i + 1} minutes`);
+  fireEvent.change(await screen.findByTestId('mock-json-editor'), {
+    target: { value: JSON.stringify({ custom_time_presets: presets }) },
+  });
+
+  const error = await screen.findByText(/Too many time presets/);
+  expect(error).toHaveTextContent(
+    'Too many time presets: 51. A dashboard can have at most 50.',
+  );
+});
+
+const mockSuccessfulPut = () => {
+  const put = jest.spyOn(SupersetCore.SupersetClient, 'put');
+  put.mockResolvedValue({
+    json: {
+      result: {
+        dashboard_title: 'dashboard_title',
+        slug: 'slug',
+        json_metadata: 'json_metadata',
+        editors: 'editors',
+      },
+    },
+  } as any);
+  return put;
+};
+
+const getPutJsonMetadata = (put: jest.SpyInstance) => {
+  expect(put).toHaveBeenCalledTimes(1);
+  const body = JSON.parse(put.mock.calls[0][0].body);
+  return JSON.parse(body.json_metadata);
+};
+
+test('saves an empty custom_time_presets list after the presets are cleared', async () => {
+  const put = mockSuccessfulPut();
+  mockedIsFeatureEnabled.mockReturnValue(false);
+  const props = createProps();
+  const metadataWithPresets = {
+    ...JSON.parse(mockedJsonMetadata),
+    custom_time_presets: ['Last 5 minutes', 'Last 2 hours'],
+  };
+  render(
+    <PropertiesModal
+      {...props}
+      dashboardInfo={{
+        ...dashboardInfo,
+        json_metadata: JSON.stringify(metadataWithPresets),
+        metadata: metadataWithPresets,
+      }}
+    />,
+    { useRedux: true },
+  );
+  await screen.findByTestId('dashboard-edit-properties-form');
+
+  const advancedHeader = screen
+    .getByText('Advanced settings')
+    .closest('.ant-collapse-header');
+  await userEvent.click(advancedHeader!);
+  await screen.findByTestId('dashboard-custom-time-presets');
+  expect(customTimePresetTags()).toHaveLength(2);
+
+  for (const tag of customTimePresetTags()) {
+    const remove = tag.querySelector('.ant-select-selection-item-remove');
+    await userEvent.click(remove!);
+  }
+  await waitFor(() => expect(customTimePresetTags()).toHaveLength(0));
+
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+  await waitFor(() => {
+    expect(props.onSubmit).toHaveBeenCalledTimes(1);
+  });
+  // The cleared list is sent explicitly so the saved presets are removed,
+  // rather than the key being dropped and the old presets kept.
+  expect(getPutJsonMetadata(put).custom_time_presets).toEqual([]);
+});
+
+test('saves an empty custom_time_presets list for a dashboard that never had presets', async () => {
+  const put = mockSuccessfulPut();
+  mockedIsFeatureEnabled.mockReturnValue(false);
+  const props = createProps();
+  const metadata = JSON.parse(mockedJsonMetadata);
+  expect(metadata).not.toHaveProperty('custom_time_presets');
+  render(
+    <PropertiesModal
+      {...props}
+      dashboardInfo={{
+        ...dashboardInfo,
+        json_metadata: mockedJsonMetadata,
+        metadata,
+      }}
+    />,
+    { useRedux: true },
+  );
+  await screen.findByTestId('dashboard-edit-properties-form');
+
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+  await waitFor(() => {
+    expect(props.onSubmit).toHaveBeenCalledTimes(1);
+  });
+  expect(getPutJsonMetadata(put).custom_time_presets).toEqual([]);
 });
 
 test('preserves certification fields on save without opening Certification section', async () => {
