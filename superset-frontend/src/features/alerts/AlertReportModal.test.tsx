@@ -5392,6 +5392,22 @@ const limitedTimeFilter = {
 };
 
 type LimitedChart = { id: number; form_data: { datasource?: string } };
+type RenderedChartsAnswer = {
+  rendered: number[];
+  hidden: number[];
+  unplaced_rendered: boolean;
+};
+const RENDERED_CHARTS_ENDPOINT = 'glob:*/api/v1/report/rendered_charts/*';
+// What the server answers for a layout without tabs: every chart renders.
+const everyChartRendered: RenderedChartsAnswer = {
+  rendered: [],
+  hidden: [],
+  unplaced_rendered: true,
+};
+const renderedChartsQuery = (url: string) =>
+  rison.decode(
+    decodeURIComponent(new URL(url).searchParams.get('q') ?? ''),
+  ) as { dashboard_id: number; dashboard_state: Record<string, unknown> };
 
 async function renderLimitedTimeFilterReport({
   stored,
@@ -5399,8 +5415,7 @@ async function renderLimitedTimeFilterReport({
   limits = dashboardLimits(),
   charts = [],
   anchor,
-  positionJson = null,
-  dashboard,
+  rendered = everyChartRendered,
   isReport = true,
 }: {
   stored: string | string[];
@@ -5408,8 +5423,11 @@ async function renderLimitedTimeFilterReport({
   limits?: ReturnType<typeof dashboardLimits> | { status: number };
   charts?: LimitedChart[] | { status: number } | object;
   anchor?: string;
-  positionJson?: string | null;
-  dashboard?: object;
+  rendered?:
+    | RenderedChartsAnswer
+    | ((anchor: unknown) => RenderedChartsAnswer)
+    | { status: number }
+    | object;
   isReport?: boolean;
 }) {
   const values = Array.isArray(stored) ? stored : [stored];
@@ -5455,11 +5473,19 @@ async function renderLimitedTimeFilterReport({
     Array.isArray(charts) ? { result: charts } : charts,
     { name: 'dashboard-charts' },
   );
-  fetchMock.removeRoute(dashboardOneEndpoint);
   fetchMock.get(
-    dashboardOneEndpoint,
-    dashboard ?? { result: { published: true, position_json: positionJson } },
-    { name: dashboardOneEndpoint },
+    RENDERED_CHARTS_ENDPOINT,
+    ({ url }: { url: string }) => {
+      if (typeof rendered !== 'function') {
+        return 'status' in rendered || !('rendered' in rendered)
+          ? rendered
+          : { result: rendered };
+      }
+      return {
+        result: rendered(renderedChartsQuery(url).dashboard_state.anchor),
+      };
+    },
+    { name: 'rendered-charts' },
   );
   fetchMock.get(
     'glob:*/api/v1/time_range/*',
@@ -5495,6 +5521,7 @@ const removeLimitedRoutes = () => {
     'get-limited-report',
     'dashboard-limits',
     'dashboard-charts',
+    'rendered-charts',
     'limited-time-range',
     'put-limited-report',
   ]) {
@@ -5633,16 +5660,12 @@ test.each(['off', 'on without a rule'])(
   },
 );
 
-const twoTabLayout = JSON.stringify({
-  DASHBOARD_VERSION_KEY: 'v2',
-  ROOT_ID: { type: 'ROOT', id: 'ROOT_ID', children: ['GRID_ID'] },
-  GRID_ID: { type: 'GRID', id: 'GRID_ID', children: ['TABS-1'] },
-  'TABS-1': { type: 'TABS', id: 'TABS-1', children: ['TAB_1', 'TAB_2'] },
-  TAB_1: { type: 'TAB', id: 'TAB_1', children: ['CHART-11'] },
-  TAB_2: { type: 'TAB', id: 'TAB_2', children: ['CHART-12'] },
-  'CHART-11': { type: 'CHART', id: 'CHART-11', meta: { chartId: 11 } },
-  'CHART-12': { type: 'CHART', id: 'CHART-12', meta: { chartId: 12 } },
-});
+// The server's answer for a grid holding one tab group, chart 11 on TAB_1
+// and chart 12 on TAB_2: the anchored tab, else the first one, renders.
+const twoTabRendered = (anchor: unknown): RenderedChartsAnswer =>
+  anchor === 'TAB_2'
+    ? { rendered: [12], hidden: [11], unplaced_rendered: true }
+    : { rendered: [11], hidden: [12], unplaced_rendered: true };
 const twoTabCharts = [
   { id: 11, form_data: { datasource: '5__table' } },
   { id: 12, form_data: { datasource: '6__table' } },
@@ -5661,7 +5684,7 @@ test.each([
         stored: 'Last month',
         filters: [bothTabsFilter],
         anchor,
-        positionJson: twoTabLayout,
+        rendered: twoTabRendered,
         limits: dashboardLimits([
           { id: 5, days: 30 },
           { id: 6, days: 7 },
@@ -5673,6 +5696,11 @@ test.each([
         'id',
         LIMIT_ERROR_ID,
       );
+      const [call] = fetchMock.callHistory.calls('rendered-charts');
+      expect(renderedChartsQuery(call.url)).toEqual({
+        dashboard_id: 1,
+        dashboard_state: anchor ? { anchor } : {},
+      });
     } finally {
       removeLimitedRoutes();
     }
@@ -5710,12 +5738,11 @@ test('time range limits that fail to load show the unavailable alert, and Retry 
   }
 });
 
-const gridLayout = JSON.stringify({
-  ROOT_ID: { type: 'ROOT', id: 'ROOT_ID', children: ['GRID_ID'] },
-  GRID_ID: { type: 'GRID', id: 'GRID_ID', children: ['CHART-11', 'CHART-12'] },
-  'CHART-11': { type: 'CHART', id: 'CHART-11', meta: { chartId: 11 } },
-  'CHART-12': { type: 'CHART', id: 'CHART-12', meta: { chartId: 12 } },
-});
+const gridRendered: RenderedChartsAnswer = {
+  rendered: [11, 12],
+  hidden: [],
+  unplaced_rendered: true,
+};
 
 test.each([
   ['the charts request fails', { charts: { status: 500 } }],
@@ -5724,7 +5751,7 @@ test.each([
     'the charts answer leaves out a rendered chart in scope',
     {
       charts: [{ id: 12, form_data: { datasource: '6__table' } }],
-      positionJson: gridLayout,
+      rendered: gridRendered,
     },
   ],
   [
@@ -5746,12 +5773,19 @@ test.each([
     },
   ],
   [
-    'the dashboard answer has no layout field',
-    { charts: twoTabCharts, dashboard: { result: { published: true } } },
+    'the rendered charts request fails',
+    { charts: twoTabCharts, rendered: { status: 500 } },
   ],
   [
-    'the dashboard answer has no result',
-    { charts: twoTabCharts, dashboard: {} },
+    'the rendered charts answer has no result',
+    { charts: twoTabCharts, rendered: {} },
+  ],
+  [
+    'the rendered charts answer is incomplete',
+    {
+      charts: twoTabCharts,
+      rendered: { result: { rendered: [11], hidden: [12] } },
+    },
   ],
   [
     'the limits answer has no datasets',
@@ -5831,7 +5865,6 @@ test('a scoped chart without a layout node or a charts row makes the time range 
   try {
     await renderLimitedTimeFilterReport({
       stored: 'Last month',
-      positionJson: null,
       limits: dashboardLimits([{ id: 5, days: 30 }], null),
       charts: [],
     });

@@ -16,7 +16,8 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import rison from 'rison';
 import {
   FeatureFlag,
   isFeatureEnabled,
@@ -30,9 +31,6 @@ import {
   LIMIT_REQUEST_OPTIONS,
   tableDatasetId,
 } from 'src/utils/timeRangeLimits';
-import reportRenderedChartIds, {
-  layoutChartIds,
-} from '../reportRenderedCharts';
 
 type ChartDatasource = { id: number; form_data?: { datasource?: unknown } };
 
@@ -43,9 +41,16 @@ export type ReportFilterLimits =
   | { status: 'unavailable' }
   | { status: 'on'; limits: TimeRangeLimits };
 
-type Layout = {
-  charts: Map<number, ChartDatasource>;
-  positionJson: string | null;
+/**
+ * Which charts the report renders, as the server's report save check reads
+ * them (`report_rendered_chart_ids`): the dashboard's charts and the charts
+ * its layout places split into `rendered` and `hidden`, and whether a chart
+ * the layout doesn't place renders.
+ */
+type RenderedCharts = {
+  rendered: Set<number>;
+  hidden: Set<number>;
+  unplacedRendered: boolean;
 };
 
 type Loaded =
@@ -54,12 +59,19 @@ type Loaded =
   | {
       status: 'loaded';
       payload: DashboardLimitsPayload;
-      layout: Layout | null;
+      charts: Map<number, ChartDatasource> | null;
     };
+
+type Rendered =
+  | { status: 'loading' }
+  | { status: 'failed' }
+  | { status: 'loaded'; charts: RenderedCharts };
 
 const OFF: ReportFilterLimits = { status: 'off' };
 const UNAVAILABLE: ReportFilterLimits = { status: 'unavailable' };
 const DATASOURCE = /^\d+__\w+$/;
+// The keys of a report's dashboard state that pick the tabs it renders.
+const PAGE_KEYS = ['anchor', 'hash', 'activeTabs'] as const;
 
 class IncompleteResponse extends Error {}
 
@@ -97,12 +109,22 @@ function chartsOf(result: unknown) {
   );
 }
 
-function positionJsonOf(result: unknown) {
-  const positionJson = isObject(result) ? result.position_json : undefined;
-  if (positionJson !== null && typeof positionJson !== 'string') {
+const chartIds = (value: unknown) => {
+  if (!Array.isArray(value) || !value.every(Number.isInteger)) {
     throw new IncompleteResponse();
   }
-  return positionJson;
+  return new Set(value as number[]);
+};
+
+function renderedChartsOf(result: unknown): RenderedCharts {
+  if (!isObject(result) || typeof result.unplaced_rendered !== 'boolean') {
+    throw new IncompleteResponse();
+  }
+  return {
+    rendered: chartIds(result.rendered),
+    hidden: chartIds(result.hidden),
+    unplacedRendered: result.unplaced_rendered,
+  };
 }
 
 async function loadLimits(dashboardId: number) {
@@ -110,45 +132,55 @@ async function loadLimits(dashboardId: number) {
     await getResult(`/api/v1/dashboard/${dashboardId}/time_range_limits/`),
   );
   if (!payload.datasets.length) {
-    return { payload, layout: null };
+    return { payload, charts: null };
   }
-  const [charts, dashboard] = await Promise.all([
-    getResult(`/api/v1/dashboard/${dashboardId}/charts`),
-    getResult(`/api/v1/dashboard/${dashboardId}`),
-  ]);
   return {
     payload,
-    layout: {
-      charts: chartsOf(charts),
-      positionJson: positionJsonOf(dashboard),
-    },
+    charts: chartsOf(
+      await getResult(`/api/v1/dashboard/${dashboardId}/charts`),
+    ),
   };
 }
+
+/**
+ * The parts of the report's dashboard state the server reads to pick the
+ * tabs it renders, as rison. A key set to `undefined` is sent as `null`, so
+ * it still hides the keys after it, as an `anchor` key does.
+ */
+function reportPages(dashboardState: unknown, tabsEnabled: boolean) {
+  if (!tabsEnabled || !isObject(dashboardState)) {
+    return {};
+  }
+  return Object.fromEntries(
+    PAGE_KEYS.filter(key => Object.hasOwn(dashboardState, key)).map(key => [
+      key,
+      dashboardState[key] ?? null,
+    ]),
+  );
+}
+
+const isRendered = (charts: RenderedCharts, chartId: number) =>
+  charts.rendered.has(chartId) ||
+  (!charts.hidden.has(chartId) && charts.unplacedRendered);
 
 /**
  * The dataset ids of the charts in `chartsInScope` the report renders, or
  * `null` when one of them can't be mapped to its datasource.
  */
 function renderedDatasets(
-  layout: Layout,
+  charts: Map<number, ChartDatasource>,
+  rendered: RenderedCharts,
   chartsInScope: number[] | undefined,
-  dashboardState: unknown,
-  tabsEnabled: boolean,
 ) {
   const scoped = chartsInScope ?? [
-    ...new Set([
-      ...layoutChartIds(layout.positionJson),
-      ...layout.charts.keys(),
-    ]),
+    ...new Set([...rendered.rendered, ...rendered.hidden, ...charts.keys()]),
   ];
   const datasetIds = new Set<number | null>();
-  for (const chartId of reportRenderedChartIds(
-    layout.positionJson,
-    scoped,
-    dashboardState,
-    tabsEnabled,
-  )) {
-    const datasource = layout.charts.get(chartId)?.form_data?.datasource;
+  for (const chartId of scoped) {
+    if (!isRendered(rendered, chartId)) {
+      continue;
+    }
+    const datasource = charts.get(chartId)?.form_data?.datasource;
     if (typeof datasource !== 'string' || !DATASOURCE.test(datasource)) {
       return null;
     }
@@ -164,10 +196,11 @@ function renderedDatasets(
  * The limits of a report's dashboard Time Range filters (flag on only), as the
  * dashboard's own filter bar checks them: the global and dashboard policies
  * and the policies of the datasets of the charts in a filter's scope that the
- * report renders. Limits that can't be loaded or come back incomplete, a
- * dataset policy that failed and a rendered chart in scope without a known
- * datasource make the filter `unavailable`; `retry` loads them again. With
- * no `dashboardId` (no dashboard, or not a report) every filter is `off`.
+ * report renders, as the server reports them for the report's tabs. Limits
+ * that can't be loaded or come back incomplete, a dataset policy that failed
+ * and a rendered chart in scope without a known datasource make the filter
+ * `unavailable`; `retry` loads them again. With no `dashboardId` (no
+ * dashboard, or not a report) every filter is `off`.
  */
 export default function useDashboardFilterLimits(
   dashboardId: number | undefined,
@@ -179,6 +212,9 @@ export default function useDashboardFilterLimits(
   const [loaded, setLoaded] = useState<Loaded & { dashboardId?: number }>({
     status: 'loading',
   });
+  const [rendered, setRendered] = useState<Rendered & { request?: string }>({
+    status: 'loading',
+  });
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -188,9 +224,9 @@ export default function useDashboardFilterLimits(
     let active = true;
     setLoaded({ status: 'loading', dashboardId });
     loadLimits(dashboardId)
-      .then(({ payload, layout }) => {
+      .then(({ payload, charts }) => {
         if (active) {
-          setLoaded({ status: 'loaded', payload, layout, dashboardId });
+          setLoaded({ status: 'loaded', payload, charts, dashboardId });
         }
       })
       .catch(() => {
@@ -202,6 +238,43 @@ export default function useDashboardFilterLimits(
       active = false;
     };
   }, [enabled, dashboardId, attempt]);
+
+  const pages = useMemo(
+    () => rison.encode(reportPages(dashboardState, tabsEnabled)),
+    [dashboardState, tabsEnabled],
+  );
+  const needsRendered =
+    loaded.status === 'loaded' &&
+    loaded.dashboardId === dashboardId &&
+    !!loaded.charts;
+  const request = `${dashboardId}:${pages}:${attempt}`;
+
+  useEffect(() => {
+    if (!needsRendered || !dashboardId) {
+      return undefined;
+    }
+    let active = true;
+    setRendered({ status: 'loading', request });
+    const query = `(dashboard_id:${dashboardId},dashboard_state:${pages})`;
+    getResult(`/api/v1/report/rendered_charts/?q=${encodeURIComponent(query)}`)
+      .then(result => {
+        if (active) {
+          setRendered({
+            status: 'loaded',
+            charts: renderedChartsOf(result),
+            request,
+          });
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setRendered({ status: 'failed', request });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [needsRendered, dashboardId, pages, request]);
 
   const retry = useCallback(() => setAttempt(current => current + 1), []);
 
@@ -216,15 +289,16 @@ export default function useDashboardFilterLimits(
       if (loaded.status === 'failed') {
         return UNAVAILABLE;
       }
-      const { payload, layout } = loaded;
+      const { payload, charts } = loaded;
       let datasetIds: Set<number | null> | null = null;
-      if (layout) {
-        datasetIds = renderedDatasets(
-          layout,
-          chartsInScope,
-          dashboardState,
-          tabsEnabled,
-        );
+      if (charts) {
+        if (rendered.request !== request || rendered.status === 'loading') {
+          return { status: 'loading' };
+        }
+        if (rendered.status === 'failed') {
+          return UNAVAILABLE;
+        }
+        datasetIds = renderedDatasets(charts, rendered.charts, chartsInScope);
         if (
           !datasetIds ||
           payload.datasets.some(
@@ -237,7 +311,7 @@ export default function useDashboardFilterLimits(
       const limits = dashboardFilterLimits(payload, dashboardId, datasetIds);
       return hasLimits(limits.levels) ? { status: 'on', limits } : OFF;
     },
-    [enabled, loaded, dashboardId, dashboardState, tabsEnabled],
+    [enabled, loaded, rendered, request, dashboardId],
   );
 
   return { limitsFor, retry };
