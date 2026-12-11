@@ -69,7 +69,9 @@ def set_checked_form_data(query_context: QueryContext) -> None:
     that read the request's form data, which can carry keys the check never
     reads.
     """
-    form_data = query_context.form_data or {}
-    g.form_data_checked = next(
-        (_serialize_query(query, form_data) for query in query_context.queries), {}
+    from superset.time_range_limits.enforcement import first_checked_query
+
+    query = first_checked_query(query_context)
+    g.form_data_checked = (
+        _serialize_query(query, query_context.form_data or {}) if query else {}
     )

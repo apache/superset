@@ -45,7 +45,11 @@ from superset.semantic_layers.chart_types import (
     saved_chart_form_data,
     semantic_chart_refusal,
 )
-from superset.time_range_limits.policy import FEATURE_FLAG
+from superset.time_range_limits.policy import (
+    FEATURE_FLAG,
+    TimeRangeLimitError,
+    TimeRangeLimitsUnavailableError,
+)
 from superset.utils import json
 from superset.utils.excel_streaming import StreamingXlsxWriter
 
@@ -269,6 +273,30 @@ def _skip_reason(chart: Any, skipped: dict[int, str]) -> str | None:
     return None
 
 
+def _write_chart(  # pylint: disable=too-many-arguments
+    writer: StreamingXlsxWriter,
+    chart: Any,
+    mode: str,
+    resolved: ResolvedQueryContexts,
+    dashboard: Any,
+    active_data_mask: dict[str, Any],
+    user: Any,
+) -> str | None:
+    """Write the sheets of ``chart``, or return why it has none."""
+    if renders_as_image(chart, mode):
+        # Image charts do not need a query context.
+        _write_chart_image_sheet(writer, chart, dashboard.id, active_data_mask, user)
+        return None
+    # Reuse a planned context or resolve one here.
+    json_body = (
+        resolved[chart.id] if chart.id in resolved else resolve_query_context(chart)
+    )
+    if json_body is None:
+        return email.ERROR_NO_QUERY_CONTEXT
+    _write_chart_sheets(writer, chart, json_body, dashboard.id, active_data_mask)
+    return None
+
+
 def build_workbook(  # pylint: disable=too-many-arguments
     path: str,
     dashboard: Any,
@@ -304,29 +332,23 @@ def build_workbook(  # pylint: disable=too-many-arguments
                 errored.setdefault(reason, []).append(label)
                 continue
             try:
-                if renders_as_image(chart, mode):
-                    # Image charts do not need a query context.
-                    _write_chart_image_sheet(
-                        writer, chart, dashboard.id, active_data_mask, user
+                if (
+                    reason := _write_chart(
+                        writer, chart, mode, resolved, dashboard, active_data_mask, user
                     )
-                else:
-                    # Reuse a planned context or resolve one here.
-                    json_body = (
-                        resolved[chart.id]
-                        if chart.id in resolved
-                        else resolve_query_context(chart)
-                    )
-                    if json_body is None:
-                        errored.setdefault(email.ERROR_NO_QUERY_CONTEXT, []).append(
-                            label
-                        )
-                        continue
-                    _write_chart_sheets(
-                        writer, chart, json_body, dashboard.id, active_data_mask
-                    )
+                ) is not None:
+                    errored.setdefault(reason, []).append(label)
             except SoftTimeLimitExceeded:
                 # Let the task handler report the timeout and clean up.
                 raise
+            except (TimeRangeLimitError, TimeRangeLimitsUnavailableError) as ex:
+                logger.info(
+                    "Skipping chart %s in dashboard export %s: %s",
+                    chart.id,
+                    job_id,
+                    ex.error.message,
+                )
+                errored.setdefault(email.ERROR_TIME_RANGE_LIMITS, []).append(label)
             except ChartSkippedError:
                 logger.warning(
                     "Skipping chart %s in dashboard export %s (could not render)",

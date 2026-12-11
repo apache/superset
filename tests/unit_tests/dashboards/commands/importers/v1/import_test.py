@@ -1543,6 +1543,44 @@ def test_import_v1_dashboard_clamps_limits_when_metadata_is_omitted(
     assert metadata["refresh_frequency"] == 60
 
 
+@pytest.mark.parametrize("flag", [True, False], ids=["flag on", "flag off"])
+@pytest.mark.parametrize("stored", ["null", "[]", "{"], ids=["null", "list", "broken"])
+def test_import_v1_dashboard_without_metadata_over_odd_stored_metadata(
+    session_with_schema: Session,
+    time_range_limits_enabled: None,
+    mocker: MockerFixture,
+    stored: str,
+    flag: bool,
+) -> None:
+    from superset import db
+    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
+
+    db.session.add(
+        Dashboard(
+            dashboard_title="Odd", uuid=dashboard_config["uuid"], json_metadata=stored
+        )
+    )
+    db.session.flush()
+    mocker.patch.object(security_manager, "can_access_dashboard", return_value=True)
+    mocker.patch.object(security_manager, "is_admin", return_value=True)
+    flags = feature_flag_manager._feature_flags or {}
+    mocker.patch.object(
+        feature_flag_manager,
+        "get_feature_flags",
+        return_value={**flags, FEATURE_FLAG: flag},
+    )
+    contents = bundle(None)
+    config = yaml.safe_load(contents[DASHBOARD_FILE])
+    del config["metadata"]
+    contents[DASHBOARD_FILE] = yaml.safe_dump(config)
+
+    ImportDashboardsCommand(contents, overwrite=True).run()
+
+    dashboard = db.session.query(Dashboard).one()
+    assert dashboard.dashboard_title == config["dashboard_title"]
+    assert dashboard.json_metadata == stored
+
+
 def test_import_v1_dashboard_with_a_fresh_uuid_clamps_the_slug_holders_stale_override(
     session_with_schema: Session, time_range_limits_enabled: None, mocker: MockerFixture
 ) -> None:

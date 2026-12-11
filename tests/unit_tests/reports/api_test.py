@@ -295,3 +295,34 @@ def test_rendered_charts_bad_query_is_400(
 
     assert rv.status_code == 400
     rendered.assert_not_called()
+
+
+@with_feature_flags(ALERT_REPORTS=True, TIME_RANGE_LIMITS=True, ALERT_REPORT_TABS=True)
+def test_rendered_charts_reads_a_deeply_nested_anchor_as_no_anchor(
+    mocker: Any, client: Any, full_api_access: None
+) -> None:
+    position = {
+        "ROOT_ID": {"type": "ROOT", "children": ["TABS-1"]},
+        "TABS-1": {"type": "TABS", "children": ["TAB-A", "TAB-B"]},
+        "TAB-A": {"type": "TAB", "children": ["CHART-1"]},
+        "TAB-B": {"type": "TAB", "children": ["CHART-2"]},
+        "CHART-1": {"type": "CHART", "meta": {"chartId": 1}},
+        "CHART-2": {"type": "CHART", "meta": {"chartId": 2}},
+    }
+    mocker.patch(
+        "superset.reports.api.DashboardDAO.get_by_id_or_slug",
+        return_value=mocker.MagicMock(
+            slices=[mocker.MagicMock(id=1), mocker.MagicMock(id=2)],
+            position_json=json.dumps(position),
+        ),
+    )
+    params = rison.dumps({"dashboard_id": 7, "dashboard_state": {"anchor": "[" * 5000}})
+
+    rv = client.get(f"/api/v1/report/rendered_charts/?q={params}")
+
+    assert rv.status_code == 200
+    assert rv.json["result"] == {
+        "rendered": [1],
+        "hidden": [2],
+        "unplaced_rendered": True,
+    }

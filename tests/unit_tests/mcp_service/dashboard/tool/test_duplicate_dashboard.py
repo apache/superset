@@ -206,6 +206,33 @@ def _mock_dashboard(
 # ---------------------------------------------------------------------------
 
 
+@patch("superset.commands.dashboard.copy.CopyDashboardCommand")
+@patch("superset.daos.dashboard.DashboardDAO.get_by_id_or_slug")
+@pytest.mark.asyncio
+async def test_unavailable_time_range_limits_return_a_retryable_error(
+    mock_get_by_id_or_slug: Mock,
+    mock_copy_cmd_cls: Mock,
+    mcp_server: object,
+) -> None:
+    from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
+
+    mock_get_by_id_or_slug.return_value = _mock_dashboard(id=1)
+    mock_copy_cmd_cls.return_value.run.side_effect = TimeRangeLimitsUnavailableError(
+        source="global", field="max_span"
+    )
+
+    async with Client(mcp_server) as client:
+        result = await client.call_tool(
+            "duplicate_dashboard",
+            {"request": {"dashboard_id": 1, "dashboard_title": "Copy"}},
+        )
+
+    content = result.structured_content
+    assert content["dashboard"] is None
+    assert "time range limits could not be checked" in (content["error"] or "")
+    assert "try again" in (content["error"] or "").lower()
+
+
 @patch("superset.daos.dashboard.DashboardDAO.find_by_id")
 @patch("superset.commands.dashboard.copy.CopyDashboardCommand")
 @patch("superset.daos.dashboard.DashboardDAO.get_by_id_or_slug")

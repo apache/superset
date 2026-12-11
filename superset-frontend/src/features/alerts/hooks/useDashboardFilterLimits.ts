@@ -160,6 +160,29 @@ function reportPages(dashboardState: unknown) {
   );
 }
 
+const quoted = (value: string) =>
+  `'${value.replace(/!/g, '!!').replace(/'/g, "!'")}'`;
+
+/**
+ * `value` as rison with every string quoted: the rison encoder leaves strings
+ * such as `["TAB-1"]`, `[]` or `#h` bare, and the server's parser rejects them.
+ */
+function risonQuoted(value: unknown): string {
+  if (typeof value === 'string') {
+    return quoted(value);
+  }
+  if (Array.isArray(value)) {
+    return `!(${value.map(risonQuoted).join(',')})`;
+  }
+  if (isObject(value)) {
+    return `(${Object.entries(value)
+      .filter(([, item]) => item !== undefined)
+      .map(([key, item]) => `${quoted(key)}:${risonQuoted(item)}`)
+      .join(',')})`;
+  }
+  return rison.encode(value ?? null);
+}
+
 const isRendered = (charts: RenderedCharts, chartId: number) =>
   charts.rendered.has(chartId) ||
   (!charts.hidden.has(chartId) && charts.unplacedRendered);
@@ -241,7 +264,7 @@ export default function useDashboardFilterLimits(
   }, [enabled, dashboardId, attempt]);
 
   const pages = useMemo(
-    () => rison.encode(reportPages(dashboardState)),
+    () => risonQuoted(reportPages(dashboardState)),
     [dashboardState],
   );
   const needsRendered =

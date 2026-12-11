@@ -28,9 +28,9 @@ under the License.
 
 Feature flag: `TIME_RANGE_LIMITS` (development, off by default).
 
-Time range limits cap how wide a time range a chart query may ask for, how far back it may start and how far forward it may end. An admin sets them for the whole deployment; a dataset or a dashboard can only make them stricter. The server checks every chart data query before the data cache, the async task queue and any SQL.
+Time range limits cap how wide a time range a chart query may ask for, how far back it may start and how far forward it may end. An admin sets them for the whole deployment; a dataset or a dashboard can only make them stricter. The server checks the time ranges of every chart data query before the data cache, the async task queue and any SQL.
 
-Time range limits protect the databases from expensive chart queries. They aren't an access control or a security boundary: they don't change which rows a user may read, and paths outside chart data, such as SQL Lab and alert SQL, aren't checked. Limits apply to the time ranges in a chart's structured query; time filters written in a chart's SQL or Jinja aren't checked either.
+Time range limits protect the databases from expensive chart queries. They aren't an access control or a security boundary: they don't change which rows a user may read, and paths outside chart data, such as SQL Lab and alert SQL, aren't checked. Limits apply to the time ranges in a chart's structured query; time filters written in a chart's SQL or Jinja aren't checked either, and a chart's own Jinja can remove the checked filter from the SQL (see [Rules](#rules)).
 
 With the flag off no query is checked and the endpoints below answer 404. Writes check only the shape of a dashboard's `time_range_limits`, not its units or the global limits, and a dataset's value isn't checked (see [Writes](#writes-400-and-422)). A stored value that isn't valid fails queries closed once the flag is on, see [What fails closed](#what-fails-closed) before turning it on.
 
@@ -86,7 +86,7 @@ The duration is `quantity × time_grain`. Ranges are end-exclusive. For units un
 - **Units under a day** are elapsed time from `now`, with one second of slack either way. They follow the server's wall clock, as Superset's own date parser does.
 - A query on a datasource with a temporal column and no time range is refused while any rule applies (`UNBOUNDED_RANGE`), except a value list, which gets a window (see [Value lists](#value-lists)). This includes charts that display no time field on a datasource that has one.
 - Queries on datasources with no temporal columns, including semantic views with no temporal dimensions, run unchanged even when a global, dataset or dashboard policy is invalid or the policy endpoint is unavailable. The server applies this only after verifying that no query object in the final request has a temporal range, filter, shift or comparison. Missing column metadata or an unreadable request context never qualifies for this exception. `No filter` without a temporal filter or time column represents the absence of a range.
-- Time comparison ranges and annotation layer charts are checked as well. Limits apply to the time ranges in a chart's structured query. Time filters written in SQL or Jinja (for example a custom SQL metric that calls `get_time_filter(..., remove_filter=True)`) are not checked, like SQL Lab. Jinja macros that read the request's form data, such as `get_time_filter`, `get_filters` and `filter_values`, read the checked query instead.
+- Time comparison ranges and annotation layer charts are checked as well. Limits apply to the time ranges in a chart's structured query. Time filters written in SQL or Jinja are not checked, like SQL Lab. A chart's own Jinja (a custom SQL metric, column or filter) that calls `get_time_filter`, `get_filters` or `filter_values` with `remove_filter=True` removes the checked filter from the SQL, so that query is bounded only by what the template writes. In a dataset's SQL, these macros read the first query the check covers, not the raw form data of the request.
 
 ## What users see
 
@@ -103,6 +103,7 @@ Range-length refusals show the length in the limit's own unit, rounded up to a w
 - `POST /api/v1/query/` and `POST /api/v1/datasource/<type>/<id>/query`
 - Samples and Drill to detail (`POST /datasource/samples`)
 - Cache warm-up (`PUT /api/v1/chart/warm_up_cache`, `PUT /api/v1/dataset/warm_up_cache`); a refused chart is reported in its `errors`
+- The dashboard Excel export, which leaves out a refused chart's sheet with the reason
 - The MCP chart, dataset, dashboard and semantic layer data tools, which return the error in their own error shape
 - Scheduled reports, before anything renders (see [Scheduled reports](#scheduled-reports))
 - The dashboard example export with data (`GET /api/v1/dashboard/<pk>/export_as_example/?export_data=true` and `superset export-example --export-data`), which leaves out the data file of a dataset a limit applies to
@@ -169,6 +170,7 @@ All endpoints answer 404 with the flag off. After an upgrade, run `superset init
 | `GET /api/v1/dashboard/<id_or_slug>/time_range_limits/` | The global, dashboard and dataset limits of a dashboard, what they enforce together, and the current user's editor notice (`editor_notice`: `turned_on`, `tightened` or `null`). Embedded guests get only the rules that can bind, see below | Anyone who can read the dashboard |
 | `PUT /api/v1/dashboard/<id_or_slug>/time_range_limits/` | Replaces the dashboard's limits, or removes them with `"policy": null` | Dashboard editors and admins |
 | `GET /api/v1/dashboard/<id_or_slug>/time_range_limits/charts/` | The charts and time range filter defaults a proposed policy would refuse | Dashboard editors and admins |
+| `GET /api/v1/report/rendered_charts/` | The charts of a dashboard a report with the given tabs renders, as the report save check reads them (`dashboard_id`, `dashboard_state`) | Anyone who can read reports and the dashboard |
 | `GET /api/v1/dataset/<pk>/time_range_limits/` | The global and dataset limits of a dataset | Anyone who can read the dataset |
 | `GET /api/v1/dataset/<pk>/time_range_limits/charts/` | The charts a proposed dataset policy would refuse. Only the first 50 charts of the dataset, by ID, are checked; `truncated` is `true` when it has more | Dataset editors and admins |
 | `PUT /api/v1/time_range_limits/notice/` | Acknowledges the editor notice: stores the current global limits as the ones the user saw. The body is ignored | Any logged-in user who can read dashboards, for their own notice only; guests and anonymous users get 403 |

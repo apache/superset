@@ -144,3 +144,25 @@ test('sends the tab keys with ALERT_REPORT_TABS off and lets the server decide',
     dashboard_state: { anchor: 'TAB-A', activeTabs: ['TAB-B'] },
   });
 });
+
+test.each([
+  [{ anchor: '["TAB-1"]' }, `('anchor':'["TAB-1"]')`],
+  [{ anchor: '[]' }, `('anchor':'[]')`],
+  [{ hash: '#h' }, `('hash':'#h')`],
+  [
+    { activeTabs: ["it's", 'a!b'], anchor: null },
+    `('anchor':!n,'activeTabs':!('it!'s','a!!b'))`,
+  ],
+])(
+  'quotes every string of the dashboard state %j for the server',
+  async (state, sent) => {
+    fetchMock.get(RENDERED, answer([11, 12], []));
+
+    const { result } = renderLimits(state);
+    await waitFor(() =>
+      expect(datasets(result.current.limitsFor([11, 12]))).toEqual([5, 6]),
+    );
+
+    expect(sentQuery()).toBe(`(dashboard_id:1,dashboard_state:${sent})`);
+  },
+);

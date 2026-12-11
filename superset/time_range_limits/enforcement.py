@@ -397,55 +397,63 @@ def _known_non_temporal_datasource(datasource: Explorable) -> bool:
     return not has_temporal_column(datasource)
 
 
-def _has_time_request(value: Any) -> bool:
-    """Find temporal request fields even when no temporal column resolves them."""
-    if isinstance(value, Mapping):
-        if (
-            str(value.get("op") or value.get("operator") or "").upper()
-            == FilterOperator.TEMPORAL_RANGE
-        ):
-            return True
-        time_fields = {
-            "time_range",
-            "time_range_b",
-            "granularity",
-            "granularity_sqla",
-            "granularity_sqla_b",
-            "time_shift",
-            "time_offsets",
-            "time_compare",
-            "time_compare_b",
-            "time_compare_full_range",
-            "from_dttm",
-            "to_dttm",
-            "inner_from_dttm",
-            "inner_to_dttm",
-            "since",
-            "until",
-            "is_timeseries",
-        }
-        return any(
-            (
-                key in time_fields
-                and item is not None
-                and item != ""
-                and not (
-                    key in {"time_range", "time_range_b"} and item == NO_TIME_RANGE
-                )
-                and not (
-                    key in {"time_offsets", "time_compare", "time_compare_b"}
-                    and item == []
-                )
-                and not (
-                    key in {"is_timeseries", "time_compare_full_range"}
-                    and item is False
-                )
-            )
-            or _has_time_request(item)
-            for key, item in value.items()
+_TIME_FIELDS = frozenset(
+    {
+        "time_range",
+        "time_range_b",
+        "granularity",
+        "granularity_sqla",
+        "granularity_sqla_b",
+        "time_shift",
+        "time_offsets",
+        "time_compare",
+        "time_compare_b",
+        "time_compare_full_range",
+        "from_dttm",
+        "to_dttm",
+        "inner_from_dttm",
+        "inner_to_dttm",
+        "since",
+        "until",
+        "is_timeseries",
+    }
+)
+
+
+def _is_time_field(key: Any, item: Any) -> bool:
+    return (
+        key in _TIME_FIELDS
+        and item is not None
+        and item != ""
+        and not (key in {"time_range", "time_range_b"} and item == NO_TIME_RANGE)
+        and not (
+            key in {"time_offsets", "time_compare", "time_compare_b"} and item == []
         )
-    if isinstance(value, (list, tuple)):
-        return any(_has_time_request(item) for item in value)
+        and not (key in {"is_timeseries", "time_compare_full_range"} and item is False)
+    )
+
+
+def _has_time_request(value: Any) -> bool:
+    """
+    Find temporal request fields even when no temporal column resolves them.
+    Walks with a stack, so deeply nested form data can't exhaust the recursion
+    limit.
+    """
+    stack = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, Mapping):
+            if (
+                str(current.get("op") or current.get("operator") or "").upper()
+                == FilterOperator.TEMPORAL_RANGE
+            ):
+                return True
+            for key, item in current.items():
+                if _is_time_field(key, item):
+                    return True
+                stack.append(item)
+        elif isinstance(current, (list, tuple)):
+            stack.extend(current)
     return False
 
 
@@ -1212,6 +1220,11 @@ def _checked_queries(
         elif result_type in _UNCHECKED_RESULT_TYPES:
             continue
         yield index, query_object, result_type, index == totals_index
+
+
+def first_checked_query(query_context: QueryContext) -> QueryObject | None:
+    """The first query of ``query_context`` the time range limits check."""
+    return next((query for _, query, _, _ in _checked_queries(query_context)), None)
 
 
 def check_query_context_date_ranges(query_context: QueryContext) -> None:
@@ -2315,7 +2328,7 @@ def _report_pages(
         anchor = dashboard_state.get("anchor")
         try:
             anchor_list = json.loads(anchor) if anchor else None
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
             anchor_list = None
         tab = dashboard_state.get("anchor", dashboard_state.get("hash"))
         if isinstance(anchor_list, list):

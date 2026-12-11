@@ -275,6 +275,38 @@ def test_restore_keeping_the_live_time_range_limits_is_accepted(
         _restore_to(command_cls, _limits_text(13), _limits_text(9))
 
 
+@pytest.mark.parametrize(
+    "command_cls, accepted",
+    [(RestoreDashboardVersionCommand, True), (RestoreDatasetVersionCommand, False)],
+    ids=["dashboard", "dataset"],
+)
+def test_restore_keeping_a_live_rule_whose_unit_is_denylisted_since(
+    command_cls: type[BaseRestoreVersionCommand], accepted: bool, app_context: None
+) -> None:
+    from flask import current_app
+
+    from superset.commands.exceptions import TimeRangeLimitsRestoreError
+    from superset.utils import json
+
+    daily = json.dumps(
+        {
+            "time_range_limits": {
+                **_LIMITS_GLOBAL,
+                "max_span": {"quantity": 30, "time_grain": "P1D"},
+            }
+        }
+    )
+    with (
+        _limits_on(),
+        patch.dict(current_app.config, {"TIME_GRAIN_DENYLIST": ["P1D"]}),
+    ):
+        if accepted:
+            _restore_to(command_cls, daily, daily)
+        else:
+            with pytest.raises(TimeRangeLimitsRestoreError):
+                _restore_to(command_cls, daily, daily)
+
+
 @pytest.mark.parametrize("command_cls", list(_LIMITS_COLUMNS))
 def test_restore_checks_no_time_range_limits_while_the_flag_is_off(
     command_cls: type[BaseRestoreVersionCommand], app_context: None

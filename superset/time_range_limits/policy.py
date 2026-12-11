@@ -549,12 +549,15 @@ def validate_extra_time_range_limits(
     return None
 
 
-def load_level(raw: str | None, source: str) -> TimeRangeLimits | None:
+def load_level(
+    raw: str | None, source: str, unchanged: dict[str, Any] | None = None
+) -> TimeRangeLimits | None:
     """
     Read the policy from a JSON text column.
 
     Text that isn't a JSON object sets no limit, unless it mentions
     ``time_range_limits``: then someone tried to set limits, and it raises.
+    ``unchanged`` is passed on to ``parse_time_range_limits``.
     """
     if not raw:
         return None
@@ -568,7 +571,7 @@ def load_level(raw: str | None, source: str) -> TimeRangeLimits | None:
         if TIME_RANGE_LIMITS_KEY in raw:
             raise TimeRangeLimitsInvalidError(f"{source} is not a JSON object")
         return None
-    return parse_time_range_limits(data.get(TIME_RANGE_LIMITS_KEY))
+    return parse_time_range_limits(data.get(TIME_RANGE_LIMITS_KEY), unchanged=unchanged)
 
 
 def load_global() -> TimeRangeLimits | None:
@@ -1887,15 +1890,22 @@ def explore_limits_payload(datasource: Explorable, now: datetime) -> dict[str, A
 
 
 def check_restored_limits(
-    restored: str | None, live: str | None, level: str, prefix: str
+    restored: str | None,
+    live: str | None,
+    level: str,
+    prefix: str,
+    *,
+    keep_unchanged_units: bool = False,
 ) -> None:
     """
     Raise ``TimeRangeLimitsRestoreError`` when the ``restored`` JSON text
     (dashboard ``json_metadata`` or dataset ``extra``) has a bad policy, or one
     looser than the global policy unless unchanged from the ``live`` text read
-    under the row lock. Raises ``TimeRangeLimitsUnavailableError`` as
-    ``check_stricter_than_global`` does. Checks nothing while the feature flag
-    is off: the user sends no value, so there is no shape check to keep.
+    under the row lock. With ``keep_unchanged_units``, a rule equal to the live
+    one keeps a unit removed since, as a dashboard update does. Raises
+    ``TimeRangeLimitsUnavailableError`` as ``check_stricter_than_global`` does.
+    Checks nothing while the feature flag is off: the user sends no value, so
+    there is no shape check to keep.
     """
     if not feature_flag_manager.is_feature_enabled(FEATURE_FLAG):
         return
@@ -1903,7 +1913,10 @@ def check_restored_limits(
 
     stored = stored_limits(live)
     shape, errors, _policy = policy_errors(
-        lambda: load_level(restored, prefix), stored, level, prefix
+        lambda: load_level(restored, prefix, stored if keep_unchanged_units else None),
+        stored,
+        level,
+        prefix,
     )
     if shape or errors:
         raise TimeRangeLimitsRestoreError(exceptions=[ValidationError(shape or errors)])

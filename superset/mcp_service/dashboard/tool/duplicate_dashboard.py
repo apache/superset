@@ -47,6 +47,7 @@ from superset.mcp_service.utils.tool_errors import (
     report_tool_error,
 )
 from superset.mcp_service.utils.url_utils import get_superset_base_url
+from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
 from superset.utils import json
 
 logger = logging.getLogger(__name__)
@@ -280,14 +281,24 @@ async def _resolve_source(
             )
 
 
-def _invalid_copy_response(exc: CommandInvalidError) -> DuplicateDashboardResponse:
+def _invalid_copy_response(
+    exc: CommandInvalidError | TimeRangeLimitsUnavailableError,
+) -> DuplicateDashboardResponse:
     """The tool error for a copy the command refused as invalid. A refused time
-    range limits value carries field-keyed messages, and a copy whose time
-    ranges would change lists the changes."""
+    range limits value carries field-keyed messages, a copy whose time ranges
+    would change lists the changes, and limits that can't be loaded ask for a
+    retry."""
     from superset.time_range_limits.adjustments import (
         TimeRangeAdjustmentsRequiredError,
     )
 
+    if isinstance(exc, TimeRangeLimitsUnavailableError):
+        return DuplicateDashboardResponse(
+            error=(
+                "The time range limits could not be checked, so the dashboard "
+                f"was not duplicated: {exc.error.message} Try again later."
+            ),
+        )
     if isinstance(exc, TimeRangeAdjustmentsRequiredError):
         changes = "; ".join(item.describe() for item in exc.adjustments)
         return DuplicateDashboardResponse(
@@ -436,7 +447,11 @@ async def duplicate_dashboard(
                 "Repair the source layout before duplicating the dashboard."
             ),
         )
-    except (DashboardInvalidError, TimeRangeAdjustmentsRequiredError) as exc:
+    except (
+        DashboardInvalidError,
+        TimeRangeAdjustmentsRequiredError,
+        TimeRangeLimitsUnavailableError,
+    ) as exc:
         return _invalid_copy_response(exc)
     except DashboardCopyError as exc:
         _safe_rollback("dashboard duplication")

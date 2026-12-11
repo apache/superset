@@ -32,6 +32,7 @@ from superset.exceptions import QueryObjectValidationError
 from superset.extensions import feature_flag_manager, security_manager
 from superset.time_range_limits.enforcement import sourced_query_checks
 from superset.time_range_limits.policy import (
+    _iso,
     FEATURE_FLAG,
     TimeRangeLimitError,
     TimeRangeLimitsUnavailableError,
@@ -262,8 +263,8 @@ def test_several_queries_only_the_second_breaks(
         check(context)
     assert excinfo.value.error.extra["reason_code"] == "MAX_SPAN_EXCEEDED"
     assert excinfo.value.error.extra["actual"] == {
-        "start": "2025-10-21T00:00:00+00:00",
-        "end": "2026-10-21T00:00:00+00:00",
+        "start": _iso(datetime(2025, 10, 21)),
+        "end": _iso(datetime(2026, 10, 21)),
     }
     check(
         make_context(
@@ -821,6 +822,43 @@ def test_non_temporal_datasource_with_time_request_still_fails_closed(
     context = make_context(
         [{"columns": ["name"], "metrics": ["count"], **query}], form_data
     )
+    with pytest.raises(TimeRangeLimitsUnavailableError):
+        check(context)
+
+
+def nested(depth: int, inner: dict[str, Any]) -> dict[str, Any]:
+    value = inner
+    for _ in range(depth):
+        value = {"x": value}
+    return value
+
+
+@freeze_time(NOW)
+@with_feature_flags(**FLAG_ON)
+def test_non_temporal_datasource_with_deep_form_data_passes(
+    mocker: MockerFixture,
+) -> None:
+    use_datasource(mocker, make_dataset(temporal=False))
+    set_limits(mocker, policy(max_span=(-1, "P1D")))
+    context = make_context(
+        [{"columns": ["name"], "metrics": ["count"]}], nested(5000, {"a": 1})
+    )
+
+    check(context)
+
+
+@freeze_time(NOW)
+@with_feature_flags(**FLAG_ON)
+def test_non_temporal_datasource_finds_a_deep_time_request(
+    mocker: MockerFixture,
+) -> None:
+    use_datasource(mocker, make_dataset(temporal=False))
+    set_limits(mocker, policy(max_span=(-1, "P1D")))
+    context = make_context(
+        [{"columns": ["name"], "metrics": ["count"]}],
+        nested(5000, {"time_range": "Last week"}),
+    )
+
     with pytest.raises(TimeRangeLimitsUnavailableError):
         check(context)
 
@@ -3243,10 +3281,12 @@ def run_chart(
     result_type: ChartDataResultType | None = None,
     form_data: dict[str, Any] | None = None,
     request: dict[str, Any] | None = None,
+    sql_index: int = 0,
 ) -> tuple[str | None, int, str]:
     """
     The reason code the chart data API gives, how many queries ran on the
-    datasource, and the SQL Superset builds for the first query (or its error).
+    datasource, and the SQL Superset builds for the query at ``sql_index`` (or
+    its error).
 
     The request (a JSON body unless ``request`` gives the request arguments) also
     carries a ``TEMPORAL_RANGE`` adhoc filter on ``ds``, which ``get_time_filter``
@@ -3280,7 +3320,7 @@ def run_chart(
         try:
             sql = " ".join(
                 datasource.get_query_str_extended(
-                    context.queries[0].to_dict(), mutate=False
+                    context.queries[sql_index].to_dict(), mutate=False
                 ).sql.split()
             )
         except Exception as ex:  # noqa: BLE001
@@ -3392,6 +3432,31 @@ def test_dataset_template_reads_the_checked_query(
     assert (reason, ran) == (None, 1)
     assert "ds >= '2026-09-21 00:00:00'" in sql
     assert "1900-01-01" not in sql
+
+
+@freeze_time(NOW)
+@with_feature_flags(**JINJA_FLAGS)
+@pytest.mark.parametrize("result_type", ["columns", "timegrains"])
+def test_dataset_template_skips_an_unchecked_first_query(
+    mocker: MockerFixture, chart: Any, result_type: str
+) -> None:
+    chart.sql = (
+        "SELECT * FROM t WHERE ds >= {{ get_time_filter('ds', remove_filter=True)"
+        ".from_expr or \"'1900-01-01'\" }}"
+    )
+    unchecked = chart_query(
+        result_type=result_type, filters=[tr("1901-01-01 : 2100-01-01")]
+    )
+    query = chart_query()
+    request = {"json": {"queries": [unchecked, query], "form_data": {}}}
+
+    reason, _ran, sql = run_chart(
+        mocker, chart, [unchecked, query], request=request, sql_index=1
+    )
+
+    assert reason is None
+    assert "ds >= '2026-09-21 00:00:00'" in sql
+    assert "1901-01-01" not in sql
 
 
 @freeze_time(NOW)

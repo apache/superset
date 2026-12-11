@@ -64,6 +64,7 @@ class RestoreDashboardVersionCommand(BaseRestoreVersionCommand):
             live,
             "dashboard",
             "json_metadata.time_range_limits",
+            keep_unchanged_units=True,
         )
 
     def run(self) -> RestoreResult:

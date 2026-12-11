@@ -322,6 +322,15 @@ def update_cross_filter_scoping(
     return fixed
 
 
+def _stored_metadata(text: str | None) -> dict[str, Any]:
+    """A stored ``json_metadata``, ``{}`` when it isn't a readable JSON object."""
+    try:
+        metadata = json.loads(text or "{}")
+    except (TypeError, ValueError, RecursionError):
+        return {}
+    return metadata if isinstance(metadata, dict) else {}
+
+
 def import_dashboard(  # noqa: C901
     config: dict[str, Any],
     overwrite: bool = False,
@@ -510,7 +519,11 @@ def import_dashboard(  # noqa: C901
     if existing:
         stored = stored_limits(existing.json_metadata)
         metadata = config.get("metadata")
-        metadata = existing.params_dict if metadata is None else metadata.copy()
+        metadata = (
+            _stored_metadata(existing.json_metadata)
+            if metadata is None
+            else metadata.copy()
+        )
         raw = metadata.get(TIME_RANGE_LIMITS_KEY)
         try:
             clamped = clamp_imported_dashboard_limits(metadata, stored)
