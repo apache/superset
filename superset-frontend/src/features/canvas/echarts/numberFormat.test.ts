@@ -30,6 +30,8 @@ test('formats numbers in the default format and leaves other values', () => {
   expect(formatNumberValue(226243.46999999997)).toBe('226k');
   expect(formatNumberValue('Trains')).toBe('Trains');
   expect(formatNumberValue(null)).toBe('-');
+  expect(formatNumberValue(NaN)).toBe('-');
+  expect(formatNumberValue(Infinity)).toBe('-');
 });
 
 test("an ECharts template's {c} reads formatted, the rest as ECharts fills it", () => {
@@ -93,6 +95,38 @@ test('tooltips without a formatter get a default valueFormatter', () => {
   expect((plain.valueFormatter as Fn)(1110916.5199999993)).toBe('1.11M');
   expect((plain.valueFormatter as Fn)(['a', 2.5])).toEqual(['a', '2.5']);
   expect(own.valueFormatter).toBe(custom);
+});
+
+test('a tooltip showing a date or category dimension keeps its values as ECharts shows them', () => {
+  const dataset = {
+    dimensions: [
+      { name: 'date', type: 'time' },
+      { name: 'year', type: 'ordinal' },
+      'sales',
+    ],
+    source: [[1735689600000, 2024, 3919615.66]],
+  };
+  const tooltipOf = (shown: unknown[]) =>
+    withNumberFormats({
+      tooltip: { trigger: 'item' },
+      dataset,
+      series: [{ type: 'scatter', encode: { tooltip: shown } }],
+    }).tooltip as Rec;
+
+  expect(tooltipOf(['date', 'sales']).valueFormatter).toBeUndefined();
+  expect(tooltipOf([1, 2]).valueFormatter).toBeUndefined();
+  expect(tooltipOf(['sales']).valueFormatter).toBeDefined();
+  const ownDimensions = withNumberFormats({
+    tooltip: {},
+    series: [
+      {
+        type: 'line',
+        dimensions: [{ name: 'day', type: 'time' }, 'sales'],
+        encode: { tooltip: 'day' },
+      },
+    ],
+  }).tooltip as Rec;
+  expect(ownDimensions.valueFormatter).toBeUndefined();
 });
 
 test('a time axis keeps tooltip templates for ECharts to fill', () => {

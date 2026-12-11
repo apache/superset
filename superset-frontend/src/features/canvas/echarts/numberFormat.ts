@@ -34,8 +34,8 @@ type Params = Record<string, unknown>;
 
 /** A number in Superset's default format; anything else as text. */
 export function formatNumberValue(value: unknown): string {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return getNumberFormatter()(value);
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? getNumberFormatter()(value) : '-';
   }
   if (value === null || value === undefined || value === '') return '-';
   return String(value);
@@ -143,11 +143,15 @@ function withLabelFormat(label: unknown, valueLabel: boolean): unknown {
   return formatter ? { ...record, formatter } : label;
 }
 
-function withTooltipFormat(tooltip: unknown, templates: boolean): unknown {
+function withTooltipFormat(
+  tooltip: unknown,
+  templates: boolean,
+  values: boolean,
+): unknown {
   if (!isPlainObject(tooltip)) return tooltip;
   const record = tooltip as Option;
   if (record.formatter === undefined) {
-    return record.valueFormatter === undefined
+    return values && record.valueFormatter === undefined
       ? { ...record, valueFormatter: tooltipValue }
       : tooltip;
   }
@@ -226,6 +230,47 @@ const hasTimeAxis = (option: Option): boolean =>
     );
   });
 
+const TYPED_DIMENSIONS = new Set(['time', 'ordinal']);
+
+const seriesDimensions = (option: Option, series: Option): unknown[] => {
+  if (Array.isArray(series.dimensions)) return series.dimensions;
+  const datasets = Array.isArray(option.dataset)
+    ? option.dataset
+    : [option.dataset];
+  const dataset = datasets[Number(series.datasetIndex ?? 0)];
+  return isPlainObject(dataset) && Array.isArray((dataset as Option).dimensions)
+    ? ((dataset as Option).dimensions as unknown[])
+    : [];
+};
+
+// A tooltip's valueFormatter gets every value it shows, dates and categories
+// included, without their dimension's type, so it would format a timestamp
+// or a year as a number. Those are only shown when `encode.tooltip` names a
+// time or ordinal dimension.
+const tooltipShowsTypedValues = (option: Option): boolean =>
+  (Array.isArray(option.series) ? option.series : [option.series]).some(
+    item => {
+      if (!isPlainObject(item)) return false;
+      const series = item as Option;
+      const encode = series.encode as Option | undefined;
+      const shown = encode?.tooltip;
+      if (shown === undefined) return false;
+      const typed = new Set<unknown>();
+      seriesDimensions(option, series).forEach((dimension, index) => {
+        if (
+          isPlainObject(dimension) &&
+          TYPED_DIMENSIONS.has((dimension as Option).type as string)
+        ) {
+          typed.add((dimension as Option).name);
+          typed.add(index);
+        }
+      });
+      return (Array.isArray(shown) ? shown : [shown]).some(dimension =>
+        typed.has(dimension),
+      );
+    },
+  );
+
 /**
  * `option` with Superset's default number format on every series label,
  * tooltip and value-axis label that has no formatter of its own.
@@ -234,10 +279,11 @@ export function withNumberFormats(option: Option): Option {
   // On a time axis ECharts fills a tooltip template's date tokens before
   // its `{c}`; a function standing in for the template can't.
   const tooltipTemplates = !hasTimeAxis(option);
+  const tooltipValues = !tooltipShowsTypedValues(option);
   const next: Option = { ...option };
   if (option.tooltip !== undefined) {
     next.tooltip = mapOneOrMany(option.tooltip, tooltip =>
-      withTooltipFormat(tooltip, tooltipTemplates),
+      withTooltipFormat(tooltip, tooltipTemplates, tooltipValues),
     );
   }
   if (option.series !== undefined) {
