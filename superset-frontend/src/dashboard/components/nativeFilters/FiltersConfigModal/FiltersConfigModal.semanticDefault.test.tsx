@@ -232,7 +232,7 @@ const findDatasourceField = () =>
 
 const openColumnOptions = async () => {
   await userEvent.click(
-    await screen.findByRole('combobox', { name: 'Column select' }),
+    await screen.findByRole('combobox', { name: /^Column select/ }),
   );
 };
 
@@ -296,7 +296,7 @@ const pickOpenOption = async (text: string) => {
 /** The selected value shown by the column select, if any. */
 const selectedColumn = () =>
   screen
-    .getByRole('combobox', { name: 'Column select' })
+    .getByRole('combobox', { name: /^Column select/ })
     // eslint-disable-next-line testing-library/no-node-access
     .closest('.ant-select')
     // eslint-disable-next-line testing-library/no-node-access
@@ -439,7 +439,7 @@ test('a semantic-only dashboard does not offer Dynamic group by', async () => {
   // select, closing it before its option can be clicked.
   fireEvent.click(await screen.findByText('Add display control'));
   await userEvent.click(
-    await screen.findByRole('combobox', { name: 'Customization type' }),
+    await screen.findByRole('combobox', { name: /^Customization type/ }),
   );
   expect(screen.queryByText('Dynamic group by')).not.toBeInTheDocument();
 });
@@ -453,7 +453,7 @@ test('an ordinary-dataset dashboard still offers Dynamic group by', async () => 
   await userEvent.hover(screen.getByTestId('new-item-dropdown-button'));
   fireEvent.click(await screen.findByText('Add display control'));
   await userEvent.click(
-    await screen.findByRole('combobox', { name: 'Customization type' }),
+    await screen.findByRole('combobox', { name: /^Customization type/ }),
   );
   expect(await screen.findByText('Dynamic group by')).toBeInTheDocument();
 });
@@ -463,7 +463,7 @@ test('an empty dashboard still offers Dynamic group by for a future SQL dataset'
   await userEvent.hover(screen.getByTestId('new-item-dropdown-button'));
   fireEvent.click(await screen.findByText('Add display control'));
   await userEvent.click(
-    await screen.findByRole('combobox', { name: 'Customization type' }),
+    await screen.findByRole('combobox', { name: /^Customization type/ }),
   );
   expect(await screen.findByText('Dynamic group by')).toBeInTheDocument();
 });
@@ -481,7 +481,7 @@ test('Dynamic group by defaults to an ordinary dataset on a mixed dashboard', as
   await userEvent.hover(screen.getByTestId('new-item-dropdown-button'));
   fireEvent.click(await screen.findByText('Add display control'));
   await userEvent.click(
-    await screen.findByRole('combobox', { name: 'Customization type' }),
+    await screen.findByRole('combobox', { name: /^Customization type/ }),
   );
   await userEvent.click(await screen.findByText('Dynamic group by'));
   expect(
@@ -522,7 +522,7 @@ test('a saved semantic Dynamic group by is shown as an unsupported removable con
     ),
   ).toBeInTheDocument();
   expect(
-    screen.queryByRole('combobox', { name: 'Customization type' }),
+    screen.queryByRole('combobox', { name: /^Customization type/ }),
   ).not.toBeInTheDocument();
   expect(screen.queryByText('Datasource is required')).not.toBeInTheDocument();
   expect(
@@ -1873,7 +1873,7 @@ test('a failed load reports its error for a filter type without a column select'
 
   await expectUnboundDatasourceSelect(store);
   expect(
-    screen.queryByRole('combobox', { name: 'Column select' }),
+    screen.queryByRole('combobox', { name: /^Column select/ }),
   ).not.toBeInTheDocument();
   expect(dangerToasts(store)).toHaveLength(1);
   const [toast] = dangerToasts(store);
@@ -1959,13 +1959,13 @@ test('switching filter type cannot let an old column picker clear the replacemen
   ).toBeInTheDocument();
   await chooseDatasource(VIEW_NAME);
   await waitForDatasourceRequest(VIEW_ID);
-  await userEvent.click(screen.getByRole('combobox', { name: 'Filter type' }));
+  await userEvent.click(screen.getByRole('combobox', { name: /^Filter type/ }));
   await pickOpenOption('Time grain');
   expect(
-    screen.queryByRole('combobox', { name: 'Column select' }),
+    screen.queryByRole('combobox', { name: /^Column select/ }),
   ).not.toBeInTheDocument();
   await chooseDatasource('sql_orders');
-  await userEvent.click(screen.getByRole('combobox', { name: 'Filter type' }));
+  await userEvent.click(screen.getByRole('combobox', { name: /^Filter type/ }));
   await pickOpenOption('Value');
   await openColumnOptions();
   await pickOpenOption('sql_only_column');

@@ -2252,3 +2252,151 @@ test('Select border uses colorTextTertiary for non-text contrast', () => {
     supersetTheme.colorTextTertiary,
   );
 });
+
+// A single-mode Select must expose its selected label next to its name, so
+// that assistive technology reads "Name: Label" whichever way the value is
+// supplied (WCAG 4.1.2 Name, Role, Value).
+test('announces the selected label when the value is a primitive', () => {
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      options={OPTIONS}
+      value={OPTIONS[0].value}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', {
+      name: `${ARIA_LABEL}: ${OPTIONS[0].label}`,
+    }),
+  ).toBeInTheDocument();
+});
+
+test('announces the selected label when the value is a primitive in grouped options', () => {
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      options={GROUPED_STABLE_OPTIONS}
+      value={4}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', { name: `${ARIA_LABEL}: Blueberry` }),
+  ).toBeInTheDocument();
+});
+
+test('announces the selected label when the value is a labeled value in grouped options', () => {
+  render(
+    <Select
+      {...defaultProps}
+      options={GROUPED_STABLE_OPTIONS}
+      value={{ value: 4, label: 'Blueberry' }}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', { name: `${ARIA_LABEL}: Blueberry` }),
+  ).toBeInTheDocument();
+});
+
+test('announces the displayed text when a primitive value is not in the options', () => {
+  render(
+    <Select {...defaultProps} labelInValue={false} options={[]} value={99} />,
+  );
+  expect(
+    screen.getByRole('combobox', { name: `${ARIA_LABEL}: 99` }),
+  ).toBeInTheDocument();
+});
+
+test.each([
+  [1, 'Numeric'],
+  ['1', 'String'],
+])(
+  'announces the option whose value has the same type as the value %p',
+  (value, label) => {
+    render(
+      <Select
+        ariaLabel="Choice"
+        labelInValue={false}
+        options={[
+          { value: 1, label: 'Numeric' },
+          { value: '1', label: 'String' },
+        ]}
+        value={value}
+      />,
+    );
+    expect(
+      screen.getByRole('combobox', { name: `Choice: ${label}` }),
+    ).toBeInTheDocument();
+  },
+);
+
+test('uses the name alone as the accessible name when nothing is selected', () => {
+  render(<Select {...defaultProps} labelInValue={false} value={undefined} />);
+  expect(
+    screen.getByRole('combobox', { name: ARIA_LABEL }),
+  ).toBeInTheDocument();
+});
+
+test('does not announce the selected label for a non-string option label', () => {
+  const options = [{ label: <strong>Bold</strong>, value: 1 }];
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      options={options as unknown as typeof OPTIONS}
+      value={1}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', { name: ARIA_LABEL }),
+  ).toBeInTheDocument();
+});
+
+test('does not announce selected labels in multiple mode', () => {
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      mode="multiple"
+      options={OPTIONS}
+      value={[OPTIONS[0].value, OPTIONS[1].value]}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', { name: ARIA_LABEL }),
+  ).toBeInTheDocument();
+});
+
+test('keeps announcing the selected label for a consumer-supplied aria-label', () => {
+  render(
+    <Select
+      {...defaultProps}
+      ariaLabel={undefined}
+      aria-label="Pick a person"
+      labelInValue={false}
+      options={OPTIONS}
+      value={OPTIONS[0].value}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', {
+      name: `Pick a person: ${OPTIONS[0].label}`,
+    }),
+  ).toBeInTheDocument();
+});
+
+test('does not double a trailing colon in the accessible name', () => {
+  render(
+    <Select
+      {...defaultProps}
+      ariaLabel="Page Size:"
+      labelInValue={false}
+      options={OPTIONS}
+      value={OPTIONS[0].value}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', { name: `Page Size: ${OPTIONS[0].label}` }),
+  ).toBeInTheDocument();
+});

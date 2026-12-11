@@ -2710,3 +2710,56 @@ test('AsyncSelect border uses colorTextTertiary for non-text contrast', async ()
     supersetTheme.colorTextTertiary,
   );
 });
+
+test('announces the selected label when the value is a primitive', async () => {
+  render(
+    <AsyncSelect
+      {...defaultProps}
+      labelInValue={false}
+      lazyLoading={false}
+      value={OPTIONS[0].value}
+    />,
+  );
+  expect(
+    await screen.findByRole('combobox', {
+      name: `${ARIA_LABEL}: ${OPTIONS[0].label}`,
+    }),
+  ).toBeInTheDocument();
+});
+
+test('announces the selected label when the value is a labeled value', async () => {
+  render(<AsyncSelect {...defaultProps} value={OPTIONS[0]} />);
+  expect(
+    await screen.findByRole('combobox', {
+      name: `${ARIA_LABEL}: ${OPTIONS[0].label}`,
+    }),
+  ).toBeInTheDocument();
+});
+
+test.each([
+  [1, 'Numeric'],
+  ['1', 'String'],
+])(
+  'announces the option whose value has the same type as the value %p',
+  async (value, label) => {
+    const mixedTypeOptions = async () => ({
+      data: [
+        { value: 1, label: 'Numeric' },
+        { value: '1', label: 'String' },
+      ],
+      totalCount: 2,
+    });
+    render(
+      <AsyncSelect
+        ariaLabel="Choice"
+        labelInValue={false}
+        lazyLoading={false}
+        options={mixedTypeOptions}
+        value={value}
+      />,
+    );
+    expect(
+      await screen.findByRole('combobox', { name: `Choice: ${label}` }),
+    ).toBeInTheDocument();
+  },
+);

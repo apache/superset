@@ -188,10 +188,10 @@ test('triggers onChange when the mode changes', async () => {
     store,
   });
   await waitForElementToBeRemoved(() => screen.queryByLabelText('Loading'));
-  await userEvent.click(screen.getByLabelText('Start (inclusive)'));
+  await userEvent.click(screen.getByLabelText(/^Start \(inclusive\)/));
   await userEvent.click(await screen.findByTitle('Relative Date/Time'));
   await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
-  await userEvent.click(screen.getByLabelText('End (exclusive)'));
+  await userEvent.click(screen.getByLabelText(/^End \(exclusive\)/));
   const specificOptions = await screen.findAllByTitle('Specific Date/Time');
   await userEvent.click(specificOptions[specificOptions.length - 1]);
   await waitFor(() => expect(onChange).toHaveBeenCalledTimes(2));

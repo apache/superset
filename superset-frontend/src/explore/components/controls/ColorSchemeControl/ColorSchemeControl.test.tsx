@@ -109,7 +109,7 @@ test('displays color scheme options when only "other" group is registered', asyn
   );
   setup();
   await userEvent.click(
-    screen.getByLabelText('Select color scheme', { selector: 'input' }),
+    screen.getByLabelText(/^Select color scheme/, { selector: 'input' }),
   );
   await waitFor(() => {
     expect(screen.getByText('D3 Category 10')).toBeInTheDocument();
@@ -136,7 +136,7 @@ test('displays color scheme options', async () => {
   );
   setup();
   await userEvent.click(
-    screen.getByLabelText('Select color scheme', { selector: 'input' }),
+    screen.getByLabelText(/^Select color scheme/, { selector: 'input' }),
   );
   await waitFor(() => {
     expect(screen.getByText('D3 Category 10')).toBeInTheDocument();
@@ -157,7 +157,7 @@ test('grouped-option styles reach the popup portaled to document.body', async ()
   );
   const { container } = setup();
   await userEvent.click(
-    screen.getByLabelText('Select color scheme', { selector: 'input' }),
+    screen.getByLabelText(/^Select color scheme/, { selector: 'input' }),
   );
   await waitFor(() => {
     expect(screen.getByText('Featured color palettes')).toBeInTheDocument();
@@ -183,7 +183,7 @@ test('Renders control with dashboard id and dashboard color scheme', () => {
   setup({ dashboardId: 1, hasDashboardColorScheme: true });
   expect(screen.getByText('Dashboard scheme')).toBeInTheDocument();
   expect(
-    screen.getByLabelText('Select color scheme', { selector: 'input' }),
+    screen.getByLabelText(/^Select color scheme/, { selector: 'input' }),
   ).toBeDisabled();
 });
 
@@ -221,7 +221,7 @@ test('should show tooltip on hover when text overflows', async () => {
 
     // Open the dropdown
     await userEvent.click(
-      screen.getByLabelText('Select color scheme', { selector: 'input' }),
+      screen.getByLabelText(/^Select color scheme/, { selector: 'input' }),
     );
 
     // Find D3 Category 10 and hover over it
@@ -284,7 +284,7 @@ test('should handle tooltip content verification for color schemes', async () =>
 
   // Open dropdown and verify our test scheme appears
   await userEvent.click(
-    screen.getByLabelText('Select color scheme', { selector: 'input' }),
+    screen.getByLabelText(/^Select color scheme/, { selector: 'input' }),
   );
 
   const testColorScheme = await screen.findByText('Test Color Scheme');
@@ -320,7 +320,7 @@ test('should support search functionality for color schemes', async () => {
   setup();
 
   // Open the dropdown
-  const selectInput = screen.getByLabelText('Select color scheme', {
+  const selectInput = screen.getByLabelText(/^Select color scheme/, {
     selector: 'input',
   });
   await userEvent.click(selectInput);
@@ -343,7 +343,7 @@ test('should NOT show tooltip for search results (original Cypress contract)', a
   setup();
 
   // Open dropdown and search (matching original Cypress flow)
-  const selectInput = screen.getByLabelText('Select color scheme', {
+  const selectInput = screen.getByLabelText(/^Select color scheme/, {
     selector: 'input',
   });
   await userEvent.click(selectInput);
@@ -373,7 +373,7 @@ test('searching for a color scheme and selecting it calls onChange with the sche
   const onChange = jest.fn();
   setup({ onChange });
 
-  const selectInput = screen.getByLabelText('Select color scheme', {
+  const selectInput = screen.getByLabelText(/^Select color scheme/, {
     selector: 'input',
   });
   await userEvent.click(selectInput);
@@ -390,7 +390,7 @@ test('searching by label matches a scheme and filters out non-matching schemes',
   );
   setup();
 
-  const selectInput = screen.getByLabelText('Select color scheme', {
+  const selectInput = screen.getByLabelText(/^Select color scheme/, {
     selector: 'input',
   });
   await userEvent.click(selectInput);
@@ -426,7 +426,7 @@ test('isLinear: searching a sequential scheme and selecting it calls onChange wi
     onChange,
   });
 
-  const selectInput = screen.getByLabelText('Select color scheme', {
+  const selectInput = screen.getByLabelText(/^Select color scheme/, {
     selector: 'input',
   });
   await userEvent.click(selectInput);
@@ -440,4 +440,16 @@ test('isLinear: searching a sequential scheme and selecting it calls onChange wi
 
   await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
   expect(onChange).toHaveBeenCalledWith('testGreens');
+});
+
+test('announces the selected color scheme in the accessible name', () => {
+  CategoricalD3.forEach(scheme =>
+    getCategoricalSchemeRegistry().registerValue(scheme.id, scheme),
+  );
+  setup({ value: CategoricalD3[0].id });
+  expect(
+    screen.getByRole('combobox', {
+      name: `Select color scheme: ${CategoricalD3[0].label}`,
+    }),
+  ).toBeInTheDocument();
 });

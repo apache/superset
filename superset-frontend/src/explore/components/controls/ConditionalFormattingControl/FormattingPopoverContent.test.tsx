@@ -87,7 +87,12 @@ const getBoundInputs = () => ({
 // *unscoped* "first match" query. Scope explicitly to the target Select's own
 // open popup.
 const selectFieldOption = async (option: string, selectName: string) => {
-  const trigger = await screen.findByRole('combobox', { name: selectName });
+  // a select that has a value is named "<name>: <selected label>"
+  const trigger = await screen.findByRole('combobox', {
+    name: accessibleName =>
+      accessibleName === selectName ||
+      accessibleName.startsWith(`${selectName}: `),
+  });
   await userEvent.click(trigger);
   // closed dropdowns keep a hidden node, so only an open one is a match
   const dropdown = await waitFor(() => {
@@ -113,7 +118,7 @@ test('renders FormattingPopoverContent component', () => {
   // Assert that the component renders correctly
   expect(screen.getByLabelText('Column')).toBeInTheDocument();
   expect(screen.getByLabelText('Color scheme')).toBeInTheDocument();
-  expect(screen.getByLabelText('Operator')).toBeInTheDocument();
+  expect(screen.getByLabelText(/^Operator/)).toBeInTheDocument();
   expect(screen.queryByLabelText('Left value')).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Right value')).not.toBeInTheDocument();
   expect(screen.getByText('Apply')).toBeInTheDocument();
@@ -147,7 +152,7 @@ test('renders the correct input fields based on the selected operator', async ()
   );
 
   // Select the 'Between' operator
-  fireEvent.change(screen.getAllByLabelText('Operator')[0], {
+  fireEvent.change(screen.getAllByLabelText(/^Operator/)[0], {
     target: { value: Comparator.Between },
   });
   fireEvent.click(await screen.findByTitle('< x <'));
@@ -190,7 +195,7 @@ test('renders None for operator when Green for increase is selected', async () =
   expect(safeGreenPreset).toBeInTheDocument();
   await userEvent.click(safeGreenPreset);
 
-  const operatorInput = screen.getByLabelText('Operator');
+  const operatorInput = screen.getByLabelText(/^Operator/);
   expect(operatorInput).toBeInTheDocument();
 
   const operatorSelect = operatorInput.closest('.ant-select-content');
@@ -207,7 +212,7 @@ test('displays the correct input fields based on the selected string type operat
     />,
   );
 
-  fireEvent.change(screen.getAllByLabelText('Operator')[0], {
+  fireEvent.change(screen.getAllByLabelText(/^Operator/)[0], {
     target: { value: Comparator.BeginsWith },
   });
   fireEvent.click(await screen.findByTitle('begins with'));
@@ -223,7 +228,7 @@ test('does not display the input fields when selected a boolean type operator', 
     />,
   );
 
-  fireEvent.change(screen.getAllByLabelText('Operator')[0], {
+  fireEvent.change(screen.getAllByLabelText(/^Operator/)[0], {
     target: { value: Comparator.IsTrue },
   });
   fireEvent.click(await screen.findByTitle('is true'));
@@ -445,7 +450,7 @@ test('hides formatting column and formatting object when metricOnly is true', ()
 
   expect(screen.getByLabelText('Column')).toBeInTheDocument();
   expect(screen.getByLabelText('Color scheme')).toBeInTheDocument();
-  expect(screen.getByLabelText('Operator')).toBeInTheDocument();
+  expect(screen.getByLabelText(/^Operator/)).toBeInTheDocument();
   expect(screen.queryByText('Use gradient')).toBeInTheDocument();
   expect(screen.queryByText('Formatting column')).not.toBeInTheDocument();
   expect(screen.queryByText('Formatting object')).not.toBeInTheDocument();
@@ -467,7 +472,7 @@ test('shows formatting column and formatting object when metricOnly is false', (
 
   expect(screen.getByLabelText('Column')).toBeInTheDocument();
   expect(screen.getByLabelText('Color scheme')).toBeInTheDocument();
-  expect(screen.getByLabelText('Operator')).toBeInTheDocument();
+  expect(screen.getByLabelText(/^Operator/)).toBeInTheDocument();
   expect(screen.queryByText('Use gradient')).toBeInTheDocument();
   expect(screen.queryByText('Formatting column')).toBeInTheDocument();
   expect(screen.queryByText('Formatting object')).toBeInTheDocument();
@@ -526,7 +531,7 @@ test('shows only the Max bound field when a greater-than operator is selected', 
     />,
   );
 
-  fireEvent.change(screen.getAllByLabelText('Operator')[0], {
+  fireEvent.change(screen.getAllByLabelText(/^Operator/)[0], {
     target: { value: Comparator.GreaterThan },
   });
   fireEvent.click(await screen.findByTitle('>'));
@@ -551,7 +556,7 @@ test('shows only the Min bound field when a less-than operator is selected', asy
     />,
   );
 
-  fireEvent.change(screen.getAllByLabelText('Operator')[0], {
+  fireEvent.change(screen.getAllByLabelText(/^Operator/)[0], {
     target: { value: Comparator.LessThan },
   });
   fireEvent.click(await screen.findByTitle('<'));
@@ -576,7 +581,7 @@ test('hides min/max bound fields for operators that already take two values', as
     />,
   );
 
-  fireEvent.change(screen.getAllByLabelText('Operator')[0], {
+  fireEvent.change(screen.getAllByLabelText(/^Operator/)[0], {
     target: { value: Comparator.Between },
   });
   fireEvent.click(await screen.findByTitle('< x <'));
@@ -738,7 +743,7 @@ test('requires max bound to be greater than a greater-than target', async () => 
     />,
   );
 
-  fireEvent.change(screen.getAllByLabelText('Operator')[0], {
+  fireEvent.change(screen.getAllByLabelText(/^Operator/)[0], {
     target: { value: Comparator.GreaterThan },
   });
   fireEvent.click(await screen.findByTitle('>'));
@@ -766,7 +771,7 @@ test('requires min bound to be smaller than a less-than target', async () => {
     />,
   );
 
-  fireEvent.change(screen.getAllByLabelText('Operator')[0], {
+  fireEvent.change(screen.getAllByLabelText(/^Operator/)[0], {
     target: { value: Comparator.LessThan },
   });
   fireEvent.click(await screen.findByTitle('<'));
@@ -858,7 +863,7 @@ test('hides Center value and Low/Mid/High color fields for a boundable direction
     />,
   );
 
-  fireEvent.change(screen.getAllByLabelText('Operator')[0], {
+  fireEvent.change(screen.getAllByLabelText(/^Operator/)[0], {
     target: { value: Comparator.GreaterThan },
   });
   fireEvent.click(await screen.findByTitle('>'));
@@ -1077,23 +1082,23 @@ test('shows the percent denominator select only when Bound unit is set to percen
     />,
   );
 
-  expect(screen.getByLabelText('Bound unit')).toBeInTheDocument();
+  expect(screen.getByLabelText(/^Bound unit/)).toBeInTheDocument();
   expect(
-    screen.queryByLabelText('Percent denominator'),
+    screen.queryByLabelText(/^Percent denominator/),
   ).not.toBeInTheDocument();
 
   await selectFieldOption('% of column', 'Bound unit');
-  expect(screen.getByLabelText('Percent denominator')).toBeInTheDocument();
+  expect(screen.getByLabelText(/^Percent denominator/)).toBeInTheDocument();
 
   await selectFieldOption('Value', 'Bound unit');
   expect(
-    screen.queryByLabelText('Percent denominator'),
+    screen.queryByLabelText(/^Percent denominator/),
   ).not.toBeInTheDocument();
 
   // Also present for a directional operator (only Max bound shows for '>',
   // per getBoundVisibility) -- Bound unit isn't None-specific.
   await selectFieldOption('>', 'Operator');
-  expect(screen.getByLabelText('Bound unit')).toBeInTheDocument();
+  expect(screen.getByLabelText(/^Bound unit/)).toBeInTheDocument();
 
   rerender(
     <FormattingPopoverContent
@@ -1103,7 +1108,7 @@ test('shows the percent denominator select only when Bound unit is set to percen
     />,
   );
   // String columns never show bound fields, so Bound unit must not appear.
-  expect(screen.queryByLabelText('Bound unit')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(/^Bound unit/)).not.toBeInTheDocument();
 });
 
 test('submits boundUnit and percentDenominator to onChange with the correct field names', async () => {
@@ -1188,7 +1193,7 @@ test('disables the % of column option when serverPagination is true', async () =
     />,
   );
 
-  const trigger = await screen.findByRole('combobox', { name: 'Bound unit' });
+  const trigger = await screen.findByRole('combobox', { name: /^Bound unit/ });
   await userEvent.click(trigger);
   const option = await screen.findByText('% of column');
   await userEvent.click(option);
@@ -1196,7 +1201,7 @@ test('disables the % of column option when serverPagination is true', async () =
   // The disabled option must not be selected: the denominator select stays
   // hidden and the submitted config keeps Bound unit at its Value default.
   expect(
-    screen.queryByLabelText('Percent denominator'),
+    screen.queryByLabelText(/^Percent denominator/),
   ).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByText('Apply'));
@@ -1217,11 +1222,11 @@ test('keeps formatting values when the formatting block remounts', async () => {
     />,
   );
 
-  const objectSelect = screen.getByLabelText('Select object name');
+  const objectSelect = screen.getByLabelText(/^Select object name/);
   fireEvent.change(objectSelect, { target: { value: 'TEXT_COLOR' } });
   fireEvent.click(await screen.findByTitle('text color'));
 
-  const columnSelect = screen.getByLabelText('Select column name');
+  const columnSelect = screen.getByLabelText(/^Select column name/);
   fireEvent.change(columnSelect, { target: { value: 'column2' } });
   fireEvent.click(await screen.findByTitle('Column 2'));
 
@@ -1229,7 +1234,9 @@ test('keeps formatting values when the formatting block remounts', async () => {
   rerender(
     <FormattingPopoverContent onChange={mockOnChange} columns={columns} />,
   );
-  expect(screen.queryByLabelText('Select object name')).not.toBeInTheDocument();
+  expect(
+    screen.queryByLabelText(/^Select object name/),
+  ).not.toBeInTheDocument();
   rerender(
     <FormattingPopoverContent
       onChange={mockOnChange}
@@ -1243,7 +1250,7 @@ test('keeps formatting values when the formatting block remounts', async () => {
   await waitFor(() => {
     expect(
       screen
-        .getByLabelText('Select object name')
+        .getByLabelText(/^Select object name/)
         .closest('.ant-select')
         ?.querySelector('.ant-select-content'),
     ).toHaveTextContent('text color');
@@ -1251,7 +1258,7 @@ test('keeps formatting values when the formatting block remounts', async () => {
   await waitFor(() => {
     expect(
       screen
-        .getByLabelText('Select column name')
+        .getByLabelText(/^Select column name/)
         .closest('.ant-select')
         ?.querySelector('.ant-select-content'),
     ).toHaveTextContent('Column 2');
@@ -1271,7 +1278,7 @@ test('keeps the gradient selection when the gradient row remounts', async () => 
   fireEvent.click(gradientCheckbox);
   expect(gradientCheckbox).not.toBeChecked();
 
-  const objectSelect = screen.getByLabelText('Select object name');
+  const objectSelect = screen.getByLabelText(/^Select object name/);
   // Switch away from background color to unmount the gradient row
   fireEvent.change(objectSelect, { target: { value: 'TEXT_COLOR' } });
   fireEvent.click(await screen.findByTitle('text color'));
@@ -1307,7 +1314,7 @@ test('opens a saved rule with the stored operator, target value, bound unit, and
   await waitFor(() => {
     expect(
       screen
-        .getByLabelText('Operator')
+        .getByLabelText(/^Operator/)
         .closest('.ant-select')
         ?.querySelector('.ant-select-content'),
     ).toHaveTextContent('>');
@@ -1316,7 +1323,7 @@ test('opens a saved rule with the stored operator, target value, bound unit, and
   await waitFor(() => {
     expect(
       screen
-        .getByLabelText('Bound unit')
+        .getByLabelText(/^Bound unit/)
         .closest('.ant-select')
         ?.querySelector('.ant-select-content'),
     ).toHaveTextContent('% of column');
@@ -1324,7 +1331,7 @@ test('opens a saved rule with the stored operator, target value, bound unit, and
   await waitFor(() => {
     expect(
       screen
-        .getByLabelText('Percent denominator')
+        .getByLabelText(/^Percent denominator/)
         .closest('.ant-select')
         ?.querySelector('.ant-select-content'),
     ).toHaveTextContent('Column sum');
@@ -1389,7 +1396,7 @@ test('shows Add condition for a comparison operator, and clicking it shows the s
 
   expect(await screen.findByLabelText('Join')).toBeInTheDocument();
   expect(screen.getByLabelText('Second column')).toBeInTheDocument();
-  expect(screen.getByLabelText('Second operator')).toBeInTheDocument();
+  expect(screen.getByLabelText(/^Second operator/)).toBeInTheDocument();
   expect(screen.getByText('Remove condition')).toBeInTheDocument();
   expect(screen.queryByText('Add condition')).not.toBeInTheDocument();
   expect(screen.queryByText('Use gradient')).not.toBeInTheDocument();
@@ -1410,12 +1417,12 @@ test('hides the bound fields once a second condition is added', async () => {
     />,
   );
 
-  expect(await screen.findByLabelText('Bound unit')).toBeInTheDocument();
+  expect(await screen.findByLabelText(/^Bound unit/)).toBeInTheDocument();
 
   await userEvent.click(screen.getByText('Add condition'));
 
   expect(await screen.findByLabelText('Join')).toBeInTheDocument();
-  expect(screen.queryByLabelText('Bound unit')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(/^Bound unit/)).not.toBeInTheDocument();
 });
 
 test('drops the bounds from a rule that has a second condition', async () => {

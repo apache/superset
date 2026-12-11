@@ -1759,7 +1759,7 @@ const getAppliedTimeMask = (store: Store) =>
 
 async function selectCurrentMonth(currentLabel: string) {
   await userEvent.click(screen.getByText(currentLabel));
-  await userEvent.click(screen.getByLabelText('Range type'));
+  await userEvent.click(screen.getByLabelText(/^Range type/));
   await userEvent.click(screen.getByText('Current'));
   await userEvent.click(screen.getByRole('radio', { name: 'Current month' }));
   await userEvent.click(

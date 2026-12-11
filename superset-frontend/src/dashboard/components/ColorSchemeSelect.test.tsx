@@ -82,3 +82,24 @@ test('attaches the grouped-option styles to the popup root', async () => {
     `.${emotionClass} .ant-select-item-option-grouped`,
   );
 });
+
+test('announces the selected color scheme in the accessible name', () => {
+  CategoricalD3.forEach(scheme =>
+    getCategoricalSchemeRegistry().registerValue(scheme.id, scheme),
+  );
+  render(
+    <ColorSchemeSelect onChange={jest.fn()} value={CategoricalD3[0].id} />,
+  );
+  expect(
+    screen.getByRole('combobox', {
+      name: `Select color scheme: ${CategoricalD3[0].label}`,
+    }),
+  ).toBeInTheDocument();
+});
+
+test('uses the name alone when no color scheme is selected', () => {
+  render(<ColorSchemeSelect onChange={jest.fn()} />);
+  expect(
+    screen.getByRole('combobox', { name: 'Select color scheme' }),
+  ).toBeInTheDocument();
+});

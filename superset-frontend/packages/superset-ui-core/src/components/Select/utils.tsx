@@ -22,7 +22,13 @@ import { ReactElement, RefObject } from 'react';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { LabeledValue as AntdLabeledValue, SELECT_ALL_VALUE } from '.';
 import { StyledHelperText, StyledLoadingText, StyledSpin } from './styles';
-import { CustomLabeledValue, RawValue, SelectOptionsType, V } from './types';
+import {
+  CustomLabeledValue,
+  RawValue,
+  SelectOptionsType,
+  SelectValue,
+  V,
+} from './types';
 
 export function isObject(value: unknown): value is Record<string, unknown> {
   return (
@@ -137,6 +143,72 @@ export function hasOption(
   checkLabel = false,
 ): boolean {
   return getOption(value, options, checkLabel) !== undefined;
+}
+
+/**
+ * Finds the leaf option whose value is strictly equal to the given value,
+ * descending into grouped options. Unlike `getOption`, a number never matches
+ * its string form, as in the selection the Select renders.
+ */
+const findOptionByStrictValue = (
+  value: RawValue,
+  options: unknown,
+): CustomLabeledValue | undefined => {
+  for (const option of ensureIsArray(options)) {
+    if (isObject(option)) {
+      if (Array.isArray(option.options)) {
+        const nested = findOptionByStrictValue(value, option.options);
+        if (nested) {
+          return nested;
+        }
+      } else if (option.value === value) {
+        return option as CustomLabeledValue;
+      }
+    }
+  }
+  return undefined;
+};
+
+/**
+ * Plain-text label of the selected value of a single-mode Select, used to
+ * announce the selection in its accessible name. The label is taken from the
+ * value itself when it is a labeled value, otherwise from the option with the
+ * same value (nested options of grouped lists included). A value without a
+ * matching option is shown as itself. Labels that are not plain strings, such
+ * as React nodes, are not announced.
+ */
+export function getSelectedLabel(
+  value: SelectValue,
+  options?: V | CustomLabeledValue | (V | CustomLabeledValue)[],
+): string | undefined {
+  if (value === undefined || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  let label: unknown;
+  if (isLabeledValue(value)) {
+    ({ label } = value);
+  } else {
+    const option = findOptionByStrictValue(value, options);
+    label = option ? option.label : String(value);
+  }
+  return typeof label === 'string' && label !== '' ? label : undefined;
+}
+
+/**
+ * Accessible name of a Select: the name followed by the selected label, e.g.
+ * "Color scheme: Superset Colors". A trailing colon on the name is not
+ * doubled, and a missing name falls back to the selected label.
+ */
+export function getAccessibleName(
+  name?: string,
+  selectedLabel?: string,
+): string | undefined {
+  if (!selectedLabel) {
+    return name;
+  }
+  return name
+    ? `${name.replace(/:\s*$/, '')}: ${selectedLabel}`
+    : selectedLabel;
 }
 
 /**

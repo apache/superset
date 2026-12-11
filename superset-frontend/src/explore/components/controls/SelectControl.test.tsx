@@ -444,7 +444,7 @@ test('selecting a string "none" option round-trips through onChange', async () =
     />,
   );
 
-  const selectorInput = screen.getByLabelText('Legend Position', {
+  const selectorInput = screen.getByLabelText(/^Legend Position/, {
     selector: 'input',
   });
   await user.click(selectorInput);

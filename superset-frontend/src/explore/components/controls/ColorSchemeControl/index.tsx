@@ -172,6 +172,13 @@ const ColorSchemeControl = ({
     return result;
   }, [defaultScheme, schemes, showDashboardLockedOption, value]);
 
+  // The option labels are rich nodes, so the selected scheme is named in
+  // plain text for the accessible name.
+  const currentSchemeLabel = useMemo(() => {
+    const schemesObject = typeof schemes === 'function' ? schemes() : schemes;
+    return currentScheme ? schemesObject?.[currentScheme]?.label : undefined;
+  }, [currentScheme, schemes]);
+
   const options = useMemo(() => {
     if (showDashboardLockedOption) {
       return [
@@ -325,7 +332,11 @@ const ColorSchemeControl = ({
                 `,
               },
             }}
-            aria-label={t('Select color scheme')}
+            aria-label={
+              currentSchemeLabel
+                ? `${t('Select color scheme')}: ${currentSchemeLabel}`
+                : t('Select color scheme')
+            }
             allowClear={clearable}
             disabled={hasDashboardScheme || hasSharedLabelsColor}
             onChange={handleOnChange}

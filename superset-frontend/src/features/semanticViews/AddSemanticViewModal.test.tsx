@@ -66,7 +66,11 @@ const createProps = () => ({
 });
 
 const selectOption = async (name: string, optionLabel: string) => {
-  const select = await screen.findByRole('combobox', { name });
+  // a select that has a value is named "<name>: <selected label>"
+  const select = await screen.findByRole('combobox', {
+    name: accessibleName =>
+      accessibleName === name || accessibleName.startsWith(`${name}: `),
+  });
   await userEvent.click(select);
   await userEvent.click(await screen.findByText(optionLabel));
 };
@@ -1066,7 +1070,12 @@ type PendingSchema = {
 };
 
 async function chooseDependentOption(name: string, value: string) {
-  fireEvent.mouseDown(await screen.findByRole('combobox', { name }));
+  fireEvent.mouseDown(
+    await screen.findByRole('combobox', {
+      name: accessibleName =>
+        accessibleName === name || accessibleName.startsWith(`${name}: `),
+    }),
+  );
   const option = await waitFor(() => {
     const item = document.querySelector(
       `.ant-select-item-option[title="${value}"]`,
@@ -1138,7 +1147,7 @@ test.each(['shared', 'old_only'])(
     const { pending } = await openDependentSchemaForm();
     await chooseDependentOption('Schema', selection);
     await chooseDependentOption('Database', 'second');
-    const schema = screen.getByRole('combobox', { name: 'Schema' });
+    const schema = screen.getByRole('combobox', { name: /^Schema(: |$)/ });
     expect(schema).toBeDisabled();
     expect(pending).toHaveLength(1);
     await act(async () => {
@@ -1238,7 +1247,9 @@ test('a runtime schema response delivered after unmount fetches no views', async
 test('a form change delivered after unmount schedules no refresh', async () => {
   const { pending, unmount } = await openDependentSchemaForm();
   const viewsBefore = viewsRequests().length;
-  fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Database' }));
+  fireEvent.mouseDown(
+    screen.getByRole('combobox', { name: /^Database(: |$)/ }),
+  );
   const option = await waitFor(() => {
     const item = document.querySelector(
       '.ant-select-item-option[title="second"]',
@@ -1265,7 +1276,7 @@ test('dependent options ignore an older response while the latest refresh is pen
     jest.advanceTimersByTime(SCHEMA_REFRESH_DEBOUNCE_MS);
   });
   await chooseDependentOption('Database', 'third');
-  const schema = screen.getByRole('combobox', { name: 'Schema' });
+  const schema = screen.getByRole('combobox', { name: /^Schema(: |$)/ });
   await act(async () => {
     pending[1].resolve(databaseSchema(['wrong_database']));
   });
@@ -1298,7 +1309,7 @@ test('dependent options stay unavailable after an error and recover on the bound
   expect(props.addDangerToast).toHaveBeenCalledWith(
     'An error occurred while refreshing the runtime schema',
   );
-  const schema = screen.getByRole('combobox', { name: 'Schema' });
+  const schema = screen.getByRole('combobox', { name: /^Schema(: |$)/ });
   expect(schema).toBeDisabled();
   expect(schema.closest('.ant-select')).toHaveTextContent('shared');
   fireEvent.change(screen.getByRole('textbox', { name: 'Note' }), {
@@ -1355,7 +1366,7 @@ test('failed scalar narrowing keeps Add and views unavailable until a matching r
   await act(async () => {
     pending[2].resolve(databaseSchema(['shared', 'new_only']));
   });
-  expect(screen.getByRole('combobox', { name: 'Schema' })).toBeEnabled();
+  expect(screen.getByRole('combobox', { name: /^Schema(: |$)/ })).toBeEnabled();
 });
 
 test('manual text entered while options are stale survives an empty-enum refresh', async () => {
@@ -1423,7 +1434,9 @@ test('a refresh response without a schema reports failure and permits one retry'
   expect(props.addDangerToast).toHaveBeenCalledWith(
     'An error occurred while refreshing the runtime schema',
   );
-  expect(screen.getByRole('combobox', { name: 'Schema' })).toBeDisabled();
+  expect(
+    screen.getByRole('combobox', { name: /^Schema(: |$)/ }),
+  ).toBeDisabled();
   fireEvent.change(screen.getByRole('textbox', { name: 'Note' }), {
     target: { value: 'retry' },
   });
@@ -1459,7 +1472,7 @@ test.each([{ values: ['new_only'] }, { values: [] }])(
 
 test('dependent options are unavailable when a dependency is cleared', async () => {
   const { pending } = await openDependentSchemaForm();
-  const database = screen.getByRole('combobox', { name: 'Database' });
+  const database = screen.getByRole('combobox', { name: /^Database(: |$)/ });
   const clear = database
     .closest('.ant-select')
     ?.querySelector('.ant-select-clear');
@@ -1469,7 +1482,7 @@ test('dependent options are unavailable when a dependency is cleared', async () 
     jest.advanceTimersByTime(10);
   });
   expect(database.closest('.ant-select')).not.toHaveTextContent('first');
-  const schema = screen.getByRole('combobox', { name: 'Schema' });
+  const schema = screen.getByRole('combobox', { name: /^Schema(: |$)/ });
   expect(schema).toBeDisabled();
   await act(async () => {
     jest.advanceTimersByTime(SCHEMA_REFRESH_DEBOUNCE_MS);
@@ -1494,7 +1507,7 @@ const optionalDatabaseSchema = (schemas: string[]) => ({
 test('clearing an optional dependency on a valid form refreshes options and fetches views', async () => {
   const { pending } = await openDependentSchemaForm(optionalDatabaseSchema);
   await chooseDependentOption('Schema', 'shared');
-  const database = screen.getByRole('combobox', { name: 'Database' });
+  const database = screen.getByRole('combobox', { name: /^Database(: |$)/ });
   const clear = database
     .closest('.ant-select')
     ?.querySelector('.ant-select-clear');
@@ -1503,7 +1516,7 @@ test('clearing an optional dependency on a valid form refreshes options and fetc
   await act(async () => {
     jest.advanceTimersByTime(10);
   });
-  const schema = screen.getByRole('combobox', { name: 'Schema' });
+  const schema = screen.getByRole('combobox', { name: /^Schema(: |$)/ });
   expect(schema).toBeDisabled();
   await act(async () => {
     jest.advanceTimersByTime(SCHEMA_REFRESH_DEBOUNCE_MS);
@@ -1575,7 +1588,9 @@ test('a dependency satisfied by its schema default refreshes dependent options',
     pending[0].resolve(initial);
   });
   await waitFor(() =>
-    expect(screen.getByRole('combobox', { name: 'Schema' })).toBeEnabled(),
+    expect(
+      screen.getByRole('combobox', { name: /^Schema(: |$)/ }),
+    ).toBeEnabled(),
   );
 });
 
@@ -1610,7 +1625,7 @@ test('an empty optional dependency does not block a required dependent field', a
   await act(async () => {
     pending[0].resolve(optionalDatabaseSchema(['no_database']));
   });
-  const schema = screen.getByRole('combobox', { name: 'Schema' });
+  const schema = screen.getByRole('combobox', { name: /^Schema(: |$)/ });
   await waitFor(() => expect(schema).toBeEnabled());
   fireEvent.mouseDown(schema);
   expect(await screen.findByText('no_database')).toBeInTheDocument();
@@ -1619,7 +1634,7 @@ test('an empty optional dependency does not block a required dependent field', a
 test('a refresh that drops the dependent value keeps the new options available', async () => {
   const { pending } = await openDependentSchemaForm(optionalDatabaseSchema);
   await chooseDependentOption('Schema', 'old_only');
-  const database = screen.getByRole('combobox', { name: 'Database' });
+  const database = screen.getByRole('combobox', { name: /^Database(: |$)/ });
   const clear = database
     .closest('.ant-select')
     ?.querySelector('.ant-select-clear');
@@ -1639,7 +1654,7 @@ test('a refresh that drops the dependent value keeps the new options available',
   await act(async () => {
     jest.advanceTimersByTime(10);
   });
-  const schema = screen.getByRole('combobox', { name: 'Schema' });
+  const schema = screen.getByRole('combobox', { name: /^Schema(: |$)/ });
   await waitFor(() => expect(schema).toBeEnabled());
   expect(selectedTag('old_only')).toBeNull();
 });
@@ -1757,11 +1772,13 @@ test('a dependency change discards an in-flight views response', async () => {
 test('closing and reopening clears stale dependent-option state', async () => {
   const { props, rerender } = await openDependentSchemaForm();
   await chooseDependentOption('Database', 'second');
-  expect(screen.getByRole('combobox', { name: 'Schema' })).toBeDisabled();
+  expect(
+    screen.getByRole('combobox', { name: /^Schema(: |$)/ }),
+  ).toBeDisabled();
   rerender(<AddSemanticViewModal {...props} show={false} />);
   rerender(<AddSemanticViewModal {...props} />);
   await chooseDependentOption('Semantic layer', 'Snowflake SL');
-  expect(screen.getByRole('combobox', { name: 'Schema' })).toBeEnabled();
+  expect(screen.getByRole('combobox', { name: /^Schema(: |$)/ })).toBeEnabled();
 });
 
 test('switching layers clears stale dependent-option state', async () => {
@@ -1782,9 +1799,11 @@ test('switching layers clears stale dependent-option state', async () => {
   render(<AddSemanticViewModal {...createProps()} />);
   await chooseDependentOption('Semantic layer', 'Snowflake SL');
   await chooseDependentOption('Database', 'first');
-  expect(screen.getByRole('combobox', { name: 'Schema' })).toBeDisabled();
+  expect(
+    screen.getByRole('combobox', { name: /^Schema(: |$)/ }),
+  ).toBeDisabled();
   await chooseDependentOption('Semantic layer', 'Second SL');
-  expect(screen.getByRole('combobox', { name: 'Schema' })).toBeEnabled();
+  expect(screen.getByRole('combobox', { name: /^Schema(: |$)/ })).toBeEnabled();
 });
 
 test('a persistently failing refresh retries once, not on every edit', async () => {
@@ -1840,7 +1859,7 @@ test('a superseded refresh failure cannot toast or clobber a newer response', as
   await act(async () => {
     pending[2].resolve(databaseSchema(['shared', 'third_only']));
   });
-  const schema = screen.getByRole('combobox', { name: 'Schema' });
+  const schema = screen.getByRole('combobox', { name: /^Schema(: |$)/ });
   expect(schema.closest('.ant-select')).toHaveTextContent('shared');
   await act(async () => {
     pending[1].reject(new Error('stale refresh boom'));
@@ -1950,7 +1969,7 @@ test.each(['resolve', 'reject'])(
       else rejectOld(new Error('stale request'));
     });
     await userEvent.click(
-      screen.getByRole('combobox', { name: 'Semantic layer' }),
+      screen.getByRole('combobox', { name: /^Semantic layer(: |$)/ }),
     );
     expect(await screen.findByText('Current layer')).toBeInTheDocument();
     expect(
