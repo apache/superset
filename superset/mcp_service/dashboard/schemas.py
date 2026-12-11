@@ -117,6 +117,10 @@ from superset.mcp_service.common.pagination_schemas import (
     PaginatedResponse,
 )
 from superset.mcp_service.common.time_range_validation import validate_time_range
+from superset.mcp_service.common.version_schemas import (
+    ListVersionsRequestFields,
+    RestoreVersionRequestFields,
+)
 from superset.mcp_service.dashboard.constants import (
     GRID_COLUMN_COUNT,
     GRID_DEFAULT_CHART_WIDTH,
@@ -3955,6 +3959,14 @@ class RestoreDashboardResponse(DashboardMutationErrorFields):
     )
 
 
+class ListDashboardVersionsRequest(ListVersionsRequestFields):
+    """Request schema for list_dashboard_versions."""
+
+
+class RestoreDashboardVersionRequest(RestoreVersionRequestFields):
+    """Request schema for restore_dashboard_version."""
+
+
 class GetDashboardDataRequest(BaseModel):
     """Request schema for get_dashboard_data."""
 
@@ -4100,6 +4112,10 @@ class DashboardChartData(BaseModel):
     )
     error: str | None = Field(
         None, description="Set when this chart's data could not be retrieved"
+    )
+    error_type: str | None = Field(
+        None,
+        description="Chart error type; NoData means the query matched no rows",
     )
 
 

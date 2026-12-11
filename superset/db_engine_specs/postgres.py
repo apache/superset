@@ -51,7 +51,7 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetException, SupersetSecurityException
 from superset.models.sql_lab import Query
 from superset.sql.dialects.postgres import normalize_date_trunc_units
-from superset.sql.parse import process_jinja_sql
+from superset.sql.parse import SQLScript
 from superset.utils import core as utils, json
 from superset.utils.core import GenericDataType, QuerySource
 
@@ -231,6 +231,64 @@ def _named_schemas(search_path: str, user: str) -> list[str]:
     return utils.remove_duplicates(schemas)
 
 
+#: Python ``strftime`` directives and the PostgreSQL ``TO_TIMESTAMP`` template
+#: patterns that read the same text. One known difference: ``YY`` and ``%y``
+#: pivot two-digit years differently at ``69`` (PostgreSQL reads 2069, Python
+#: 1969); every other two-digit year parses the same.
+PYTHON_TO_POSTGRES_DATE_FORMAT = {
+    "%Y": "YYYY",
+    "%y": "YY",
+    "%m": "MM",
+    "%d": "DD",
+    "%H": "HH24",
+    "%I": "HH12",
+    "%M": "MI",
+    "%S": "SS",
+    "%f": "US",
+    "%j": "DDD",
+    "%p": "AM",
+    "%b": "Mon",
+    "%B": "Month",
+    "%a": "Dy",
+    "%A": "Day",
+}
+
+
+def python_date_format_to_postgres(pdf: str) -> str | None:
+    """
+    Translate a Python ``strftime`` format into a PostgreSQL ``TO_TIMESTAMP``
+    template.
+
+    Letters outside a directive are double-quoted so ``TO_TIMESTAMP`` reads them
+    as literal text (an unquoted ``T`` after ``DD`` would form the ``TH``
+    suffix). Spaces and the separators ``-/:.,_`` pass through as-is.
+
+    :param pdf: Python date format, e.g. ``%d/%m/%Y``
+    :return: The template, e.g. ``DD/MM/YYYY``, or ``None`` when the format uses
+        a directive with no template equivalent (e.g. ``%z``) or a character
+        that is not safe to embed in a SQL string literal
+    """
+    out: list[str] = []
+    i = 0
+    while i < len(pdf):
+        char = pdf[i]
+        if char == "%":
+            pattern = PYTHON_TO_POSTGRES_DATE_FORMAT.get(pdf[i : i + 2])
+            if pattern is None:
+                return None
+            out.append(pattern)
+            i += 2
+        elif char.isascii() and char.isalpha():
+            out.append(f'"{char}"')
+            i += 1
+        elif char in " -/:.,_":
+            out.append(char)
+            i += 1
+        else:
+            return None
+    return "".join(out)
+
+
 class PostgresBaseEngineSpec(BaseEngineSpec):
     """Abstract class for Postgres 'like' databases"""
 
@@ -240,6 +298,12 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
     # ``partition_col = T(v)`` agrees with the ``col = v`` it stands in for.
     binary_string_comparison = True
     supports_multivalues_insert = True
+
+    #: Whether ``TO_TIMESTAMP(text, text)`` takes a PostgreSQL template, so a
+    #: temporal string column with a ``python_date_format`` can be parsed with
+    #: it instead of a plain ``CAST``. Off here because Snowflake, Vertica, HANA
+    #: and the other specs inheriting this class use their own format syntax.
+    supports_to_timestamp_template = False
 
     # The time grain templates below spell ``DATE_TRUNC`` units in lowercase.
     # PostgreSQL-like engines compare a metric's ``DATE_TRUNC`` call against
@@ -370,7 +434,9 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
 
         String columns explicitly marked as temporal are cast to ``TIMESTAMP`` before
         applying a time grain because Postgres does not implicitly cast strings for
-        ``DATE_TRUNC`` or ``EXTRACT``.
+        ``DATE_TRUNC`` or ``EXTRACT``. When the column's ``python_date_format`` is
+        one ``CAST`` cannot read (e.g. ``%d/%m/%Y``), the value is parsed with
+        ``TO_TIMESTAMP`` and the matching template instead, where supported.
 
         See https://github.com/apache/superset/issues/42254.
         See https://github.com/apache/superset/issues/42386.
@@ -379,7 +445,7 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
         col_type = getattr(col, "type", None)
         if time_grain and isinstance(col_type, String) and pdf not in EPOCH_FORMATS:
             expr = TimestampExpression(
-                expr.name.replace("{col}", "CAST({col} AS TIMESTAMP)"),
+                expr.name.replace("{col}", cls._string_to_timestamp(pdf)),
                 col,
                 type_=DateTime(),
             )
@@ -388,6 +454,33 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
         if time_grain and isinstance(col_type, Date):
             return TimestampExpression(f"CAST({expr.name} AS DATE)", col, type_=Date())
         return expr
+
+    @classmethod
+    def _string_to_timestamp(cls, pdf: str | None) -> str:
+        """
+        SQL template converting a temporal string column (``{col}``) to
+        ``TIMESTAMP``, honoring its ``python_date_format`` when ``CAST`` cannot.
+
+        ``TO_TIMESTAMP`` returns ``TIMESTAMP WITH TIME ZONE`` and reads the text in
+        the session time zone, where a wall-clock time inside a DST gap (e.g.
+        02:30 on a spring-forward night in Europe/Paris) doesn't exist and moves
+        an hour. The text is parsed as UTC instead (``+00`` read by ``TZH``) and
+        converted back with ``AT TIME ZONE 'UTC'``, which keeps the wall-clock
+        value and gives the ``TIMESTAMP`` type a plain ``CAST`` would. The offset
+        goes first because ``TO_TIMESTAMP`` ignores input past the end of the
+        template, so text the format doesn't describe is never read as an offset.
+        """
+        if (
+            pdf
+            and cls.supports_to_timestamp_template
+            and pdf not in cls.temporal_literal_formats
+            and (template := python_date_format_to_postgres(pdf)) is not None
+        ):
+            return (
+                "(TO_TIMESTAMP('+00 ' || ({col}), "
+                f"'TZH {template}') AT TIME ZONE 'UTC')"
+            )
+        return "CAST({col} AS TIMESTAMP)"
 
     @classmethod
     def convert_dttm(
@@ -457,6 +550,7 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
     engine_aliases = {"postgres"}
 
     temporal_literal_formats = POSTGRES_TEMPORAL_LITERAL_FORMATS
+    supports_to_timestamp_template = True
 
     supports_dynamic_schema = True
     supports_catalog = True
@@ -888,19 +982,7 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
         return schemas, {table: found for table, found in resolved.items() if found}
 
     @classmethod
-    def get_default_schema_for_query(
-        cls,
-        database: Database,
-        query: Query,
-        template_params: Optional[dict[str, Any]] = None,
-    ) -> str | None:
-        """
-        Return the default schema for a given query.
-
-        This method simply uses the parent method after checking that the query
-        cannot rebind the schema used to resolve unqualified table names.
-        """
-        script = process_jinja_sql(query.sql, database, template_params).script
+    def raise_for_default_schema_change(cls, script: SQLScript) -> None:
         if script.changes_default_schema():
             raise SupersetSecurityException(
                 SupersetError(
@@ -911,8 +993,6 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
                     level=ErrorLevel.ERROR,
                 )
             )
-
-        return super().get_default_schema_for_query(database, query, template_params)
 
     @classmethod
     def adjust_engine_params(
