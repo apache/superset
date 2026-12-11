@@ -60,7 +60,11 @@ from superset.commands.chart.exceptions import (
     ChartDataQueryFailedError,
 )
 from superset.commands.streaming_export.base import encode_csv_stream
-from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
+from superset.common.chart_data import (
+    ChartDataFilterMetadata,
+    ChartDataResultFormat,
+    ChartDataResultType,
+)
 from superset.common.chart_data_timing import (
     cache_age_seconds,
     ChartDataExecutionResult,
@@ -98,6 +102,7 @@ from superset.utils.error_sanitization import (
     redact_sensitive_query_fields,
     sanitize_error_message,
 )
+from superset.utils.export_metadata import filters_csv, merge_filter_rows
 from superset.utils.timing_metrics import (
     emit_pre_handler_timer,
     start_pre_handler_timer,
@@ -666,6 +671,11 @@ class ChartDataRestApi(ChartRestApi):
                 return self.response_400(_("Empty query result"))
 
             is_csv_format = result_format == ChartDataResultFormat.CSV
+            include_filters_file = (
+                is_csv_format
+                and materialized_result["query_context"].filter_metadata
+                == ChartDataFilterMetadata.SEPARATE
+            )
 
             # A chart's saved query context rarely carries a slice_id in its
             # form data, so the query context factory can't resolve the slice
@@ -673,10 +683,16 @@ class ChartDataRestApi(ChartRestApi):
             # and the factory-resolved slice covers the rest.
             slice_ = slice_ or materialized_result["query_context"].slice_
 
-            # Check if we should use streaming for large datasets
-            if is_csv_format and self._should_use_streaming(
-                materialized_result,
-                form_data,
+            # Check if we should use streaming for large datasets. A separate
+            # filters file needs a ZIP, which can't be streamed; the query has
+            # already run and its data is in memory, so return the ZIP.
+            if (
+                is_csv_format
+                and not include_filters_file
+                and self._should_use_streaming(
+                    materialized_result,
+                    form_data,
+                )
             ):
                 return self._create_streaming_csv_response(
                     materialized_result,
@@ -696,6 +712,13 @@ class ChartDataRestApi(ChartRestApi):
                 r"\.(csv|xlsx|zip)$", "", export_filename, flags=re.IGNORECASE
             )
 
+            if include_filters_file:
+                return self._create_csv_with_filters_response(
+                    materialized_result["queries"],
+                    export_filename,
+                    self._get_export_chart_name(form_data, slice_),
+                )
+
             if len(materialized_result["queries"]) == 1:
                 # return single query results
                 data = materialized_result["queries"][0]["data"]
@@ -709,19 +732,9 @@ class ChartDataRestApi(ChartRestApi):
                 )
 
             # return multi-query results bundled as a zip file
-            def _process_data(query_data: Any) -> Any:
-                if result_format == ChartDataResultFormat.CSV:
-                    # CSV data is already encoded to bytes by the query context
-                    # processor, honoring the CSV_EXPORT encoding config.
-                    if isinstance(query_data, str):
-                        encoding = app.config["CSV_EXPORT"].get("encoding", "utf-8")
-                        return query_data.encode(encoding)
-                return query_data
-
-            files = {
-                f"query_{idx + 1}.{result_format}": _process_data(query["data"])
-                for idx, query in enumerate(materialized_result["queries"])
-            }
+            files = self._build_query_files(
+                materialized_result["queries"], result_format
+            )
             return Response(
                 create_zip(files),
                 headers=generate_download_headers("zip", export_filename),
@@ -765,6 +778,101 @@ class ChartDataRestApi(ChartRestApi):
             return resp
 
         return self.response_400(message=f"Unsupported result_format: {result_format}")
+
+    @staticmethod
+    def _build_query_files(
+        queries: list[dict[str, Any]],
+        result_format: ChartDataResultFormat,
+        single_file_name: str | None = None,
+    ) -> dict[str, Any]:
+        """
+        Name each query's data for a ZIP export.
+
+        Queries are named ``query_<n>.<format>``; a single query is named
+        ``single_file_name`` instead when one is given. CSV data is already
+        encoded to bytes by the query context processor, following the
+        ``CSV_EXPORT`` encoding; any CSV text is encoded the same way.
+
+        :param queries: the materialized queries, each holding its ``data``
+        :param result_format: the export format, used for names and encoding
+        :param single_file_name: the name for the data of a single query
+        :return: the ZIP's files, by name
+        """
+        encoding = app.config["CSV_EXPORT"].get("encoding", "utf-8")
+
+        def _process_data(query_data: Any) -> Any:
+            if result_format == ChartDataResultFormat.CSV and isinstance(
+                query_data, str
+            ):
+                return query_data.encode(encoding)
+            return query_data
+
+        if single_file_name and len(queries) == 1:
+            return {single_file_name: _process_data(queries[0]["data"])}
+        return {
+            f"query_{idx + 1}.{result_format}": _process_data(query["data"])
+            for idx, query in enumerate(queries)
+        }
+
+    @classmethod
+    def _create_csv_with_filters_response(
+        cls,
+        queries: list[dict[str, Any]],
+        export_filename: str,
+        chart_name: str,
+    ) -> Response:
+        """
+        Return the CSV data and a ``filters.csv`` listing the applied filters
+        as a ZIP archive.
+
+        The data files are those of the regular multi-query ZIP, except that a
+        single query's data keeps the export's own name. The filters file lists
+        each distinct filter once and uses the same encoding and separator as
+        the data files, following ``CSV_EXPORT``.
+        """
+        csv_export = app.config["CSV_EXPORT"]
+        filters_filename = "filters.csv"
+        data_filename = f"{export_filename}.csv"
+        if data_filename == filters_filename:
+            data_filename = "data.csv"
+
+        files = cls._build_query_files(
+            queries, ChartDataResultFormat.CSV, single_file_name=data_filename
+        )
+        rows = merge_filter_rows(query.get("filter_rows") for query in queries)
+        files[filters_filename] = filters_csv(
+            rows,
+            chart_name,
+            sep=csv_export.get("sep", ","),
+        ).encode(csv_export.get("encoding", "utf-8"))
+        return Response(
+            create_zip(files),
+            headers=generate_download_headers("zip", export_filename),
+            mimetype="application/zip",
+        )
+
+    @staticmethod
+    def _get_export_chart_name(
+        form_data: dict[str, Any] | None,
+        slice_: Slice | None = None,
+    ) -> str:
+        """
+        Name the exported chart for people reading the export, in the same
+        order of preference as ``_get_default_export_filename``.
+        """
+        candidates = (
+            form_data.get("slice_name") if form_data else None,
+            slice_.slice_name if slice_ is not None else None,
+            form_data.get("viz_type") if form_data else None,
+        )
+        return next(
+            (
+                candidate
+                for candidate in candidates
+                if isinstance(candidate, str) and candidate.strip()
+            ),
+            "",
+        )
 
     @staticmethod
     def _get_default_export_filename(
@@ -1061,8 +1169,11 @@ class ChartDataRestApi(ChartRestApi):
         Only raw data (``FULL``) qualifies: post-processed results such as pivot
         tables need the regular execution path. Multi-query contexts also stay
         on the regular path: the streaming command exports a single query,
-        while the regular path bundles every query into a zip.
+        while the regular path bundles every query into a zip. So do exports
+        asking for a separate filters file, which is returned in a zip.
         """
+        if query_context.filter_metadata == ChartDataFilterMetadata.SEPARATE:
+            return False
         if len(query_context.queries) != 1:
             return False
         if query_context.result_format != ChartDataResultFormat.CSV:

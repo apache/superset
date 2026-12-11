@@ -25,6 +25,7 @@ from flask import request
 
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.utils.error_sanitization import (
+    can_view_query_sql,
     GENERIC_ACCESS_MESSAGE,
     GENERIC_ERROR_MESSAGE,
     is_sanitization_required,
@@ -80,6 +81,24 @@ def test_db_error_is_replaced_for_guest_users(app: SupersetApp, guest: None) -> 
     assert sanitized.error_type == SupersetErrorType.GENERIC_BACKEND_ERROR
     assert sanitized.level == ErrorLevel.ERROR
     assert "engine_name" not in (sanitized.extra or {})
+
+
+def test_regular_users_can_view_query_sql(app: SupersetApp, not_guest: None) -> None:
+    with patch("superset.security.SupersetSecurityManager.can_access") as can_access:
+        assert can_view_query_sql() is True
+    can_access.assert_not_called()
+
+
+@pytest.mark.parametrize("has_permission", [True, False])
+def test_guests_can_view_query_sql_only_with_permission(
+    app: SupersetApp, guest: None, has_permission: bool
+) -> None:
+    with patch(
+        "superset.security.SupersetSecurityManager.can_access",
+        return_value=has_permission,
+    ) as can_access:
+        assert can_view_query_sql() is has_permission
+    can_access.assert_called_once_with("can_view_query", "Dashboard")
 
 
 def test_redact_query_fields_strips_sql_for_guest_without_permission(
