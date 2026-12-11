@@ -17,6 +17,7 @@
  * under the License.
  */
 import {
+  AxisType,
   ChartDataResponseResult,
   ChartProps,
   DataRecord,
@@ -1229,4 +1230,70 @@ describe('Bar Chart X-axis Time Formatting', () => {
       expect(stackKeys.size).toBeGreaterThanOrEqual(2);
     });
   });
+});
+
+const barAxisType = (
+  formDataOverrides: Partial<EchartsTimeseriesFormData>,
+  xAxisType: GenericDataType = GenericDataType.Numeric,
+  defaultFormData: Partial<EchartsTimeseriesFormData> = DEFAULT_FORM_DATA,
+) => {
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsTimeseriesFormData,
+    EchartsTimeseriesChartProps
+  >({
+    defaultFormData: defaultFormData as EchartsTimeseriesFormData,
+    defaultVizType: 'echarts_timeseries_bar',
+    formData: {
+      seriesType: EchartsTimeseriesSeriesType.Bar,
+      metrics: ['Sales'],
+      x_axis: 'year',
+      ...formDataOverrides,
+    },
+    queriesData: [
+      createTestQueryData(
+        [
+          { year: 2001, Sales: 100 },
+          { year: 2003, Sales: 200 },
+        ],
+        {
+          colnames: ['year', 'Sales'],
+          coltypes: [xAxisType, GenericDataType.Numeric],
+        },
+      ),
+    ],
+  });
+  return (transformProps(chartProps).echartOptions.xAxis as { type: string })
+    .type;
+};
+
+test('saved numeric bar chart that stored xAxisForceCategorical=false keeps a Category axis', () => {
+  // The control always defaulted to `false` and Explore serializes defaults,
+  // so `false` alone is not an opt-out.
+  expect(barAxisType({ xAxisForceCategorical: false })).toBe(AxisType.Category);
+});
+
+test('numeric bar payload that omits the axis flags gets a Category axis', () => {
+  const { xAxisForceCategorical, ...withoutFlag } = DEFAULT_FORM_DATA;
+  expect(xAxisForceCategorical).toBe(false);
+  expect(barAxisType({}, GenericDataType.Numeric, withoutFlag)).toBe(
+    AxisType.Category,
+  );
+});
+
+test('explicit numeric x-axis opt-out renders bars on a Value axis', () => {
+  expect(
+    barAxisType({ xAxisForceCategorical: false, xAxisContinuousNumeric: true }),
+  ).toBe(AxisType.Value);
+});
+
+test('Force categorical still wins over the numeric x-axis opt-out', () => {
+  expect(
+    barAxisType({ xAxisForceCategorical: true, xAxisContinuousNumeric: true }),
+  ).toBe(AxisType.Category);
+});
+
+test('temporal bar chart keeps a Time axis with the bar control defaults', () => {
+  expect(
+    barAxisType({ xAxisForceCategorical: false }, GenericDataType.Temporal),
+  ).toBe(AxisType.Time);
 });
