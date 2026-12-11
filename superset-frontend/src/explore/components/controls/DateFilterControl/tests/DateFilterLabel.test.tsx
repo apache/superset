@@ -3237,6 +3237,7 @@ const presetRequests = () => timeRangeRequests().filter(isPresetRequest);
 
 let holds: Record<string, Promise<void>> = {};
 let draftHolds: Record<string, Promise<void>> = {};
+let startAfterEnd: string[] = [];
 let failPresets = false;
 let failCustomPresets = false;
 
@@ -3279,7 +3280,16 @@ function mockServer() {
     if (!presets) {
       await Promise.all(timeRanges.map(timeRange => draftHolds[timeRange]));
     }
-    return cannedAnswer(request);
+    const answer = cannedAnswer(request);
+    return {
+      ...answer,
+      ranges: {
+        ...answer.ranges,
+        ...Object.fromEntries(
+          startAfterEnd.map(timeRange => [timeRange, { startAfterEnd: true }]),
+        ),
+      },
+    };
   });
 }
 
@@ -3289,6 +3299,7 @@ afterEach(() => {
   fetchMock.clearHistory().removeRoutes();
   holds = {};
   draftHolds = {};
+  startAfterEnd = [];
   failPresets = false;
   failCustomPresets = false;
   clock = CLOCK;
@@ -4448,6 +4459,44 @@ test('near midnight a "Specific Date/Time" Start defaults to the browser day, wh
   expect(document.querySelector('td[title="2025-01-02"]')).not.toHaveClass(
     'ant-picker-cell-disabled',
   );
+});
+
+test('a range the server finds starting after its end says it could not be checked', async () => {
+  startAfterEnd = ['Last week'];
+  renderPicker('Last week', limitsOn());
+  await openPicker();
+
+  await waitFor(() =>
+    expect(rowAlert()).toHaveTextContent(/^Time range could not be checked\.$/),
+  );
+  expect(applyButton()).toBeDisabled();
+});
+
+const pickerContent = () =>
+  document.getElementById(trigger().getAttribute('aria-controls')!)!;
+
+test('the picker is busy while the check of the draft is pending', async () => {
+  const release = hold('Last week');
+  renderPicker('Last week', limitsOn());
+  await openPicker();
+
+  expect(pickerContent()).toHaveAttribute('aria-busy', 'true');
+  expect(applyButton()).toBeDisabled();
+
+  release();
+  await waitFor(() => expect(applyButton()).toBeEnabled());
+  expect(pickerContent()).not.toHaveAttribute('aria-busy');
+});
+
+test('limits off leave the picker without aria-busy', async () => {
+  renderPicker('Last week');
+  await userEvent.click(
+    within(screen.getByTestId(DateFilterTestKey.PopoverOverlay)).getByRole(
+      'button',
+    ),
+  );
+  await screen.findByText('Actual time range');
+  expect(document.querySelector('[aria-busy]')).not.toBeInTheDocument();
 });
 
 test('an unknown time grain blocks Apply and says range could not be checked', async () => {

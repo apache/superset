@@ -440,6 +440,7 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     <ContentStyleWrapper
       ref={contentRef}
       id={limitsOn ? ids.popover : undefined}
+      aria-busy={pickerView.busy || undefined}
       onKeyDown={pickerView.onContentKeyDown}
       onMouseDown={() => {
         focusOnCheckRef.current = false;

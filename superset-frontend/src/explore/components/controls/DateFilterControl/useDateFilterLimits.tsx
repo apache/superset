@@ -604,6 +604,7 @@ export function useDateFilterLimitsView({
     frameLimits,
     afterOpenChange,
     draftValid,
+    busy: limitsOn && draftPending,
     summaryShown: !draftPending && failures.length > 1,
     appliedOpenEnded,
     onContentKeyDown,
