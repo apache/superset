@@ -354,6 +354,7 @@ export const useHeaderAutoRefresh = ({
           return;
         }
 
+        const tickStartedAt = Date.now();
         const affectedCharts = getAutoRefreshCharts();
         const force = autoRefreshMode !== 'fetch';
 
@@ -381,9 +382,10 @@ export const useHeaderAutoRefresh = ({
             ) {
               return;
             }
+            const elapsed = Date.now() - tickStartedAt;
             refreshTimerRef.current = setTimeout(
               runPeriodicRefresh,
-              intervalMs,
+              intervalMs - (elapsed % intervalMs),
             );
           });
       };
