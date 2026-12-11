@@ -26,6 +26,7 @@ import {
 } from 'src/logger/LogUtils';
 import { DRAFT_TOKEN_HEADER } from './useCanvasDefinition';
 import { useCanvasLogger } from './useCanvasLogger';
+import type { DraftSaveNotes } from './types';
 
 export interface DraftActions {
   /** Replay the draft onto the canvas, making it everyone's. */
@@ -34,6 +35,12 @@ export interface DraftActions {
   discard: () => Promise<void>;
   /** Whether either is running. */
   busy: boolean;
+  /**
+   * What the widgets the draft would save want the editor to read first.
+   * Empty when there are none or they can't be read: notes inform a save,
+   * they never stand in its way.
+   */
+  saveNotes?: () => Promise<DraftSaveNotes[]>;
 }
 
 /**
@@ -120,5 +127,25 @@ export function useDraftActions(
     [run, token],
   );
 
-  return { publish, discard, busy };
+  // Busy while it reads, as a publish is: a change made meanwhile would
+  // leave the publish that follows naming a revision the draft has passed.
+  const saveNotes = useCallback(async (): Promise<DraftSaveNotes[]> => {
+    setBusy(true);
+    onBusyChange?.(true);
+    try {
+      const { json } = await SupersetClient.get({
+        endpoint: '/api/v1/canvas/draft/notes',
+        headers,
+      });
+      return Array.isArray(json?.result) ? json.result : [];
+    } catch {
+      return [];
+    } finally {
+      setBusy(false);
+      onBusyChange?.(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onBusyChange, token]);
+
+  return { publish, discard, busy, saveNotes };
 }
