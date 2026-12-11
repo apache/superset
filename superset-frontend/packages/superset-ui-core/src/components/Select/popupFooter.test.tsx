@@ -16,8 +16,15 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ConfigProvider } from 'antd';
-import { render, userEvent, screen, waitFor } from '@superset-ui/core/spec';
+import { ReactElement } from 'react';
+import { ConfigProvider, Modal } from 'antd';
+import {
+  fireEvent,
+  render,
+  userEvent,
+  screen,
+  waitFor,
+} from '@superset-ui/core/spec';
 import { AsyncSelect, Select } from '.';
 
 const ARIA_LABEL = 'Test';
@@ -30,6 +37,18 @@ const loadOptions = async () => ({
   data: options,
   totalCount: options.length,
 });
+
+const inModal = (select: ReactElement, onCancel?: () => void) => (
+  <Modal
+    open
+    title="Modal"
+    transitionName=""
+    maskTransitionName=""
+    onCancel={onCancel}
+  >
+    {select}
+  </Modal>
+);
 
 const openPopup = async () => {
   await userEvent.click(screen.getByRole('combobox', { name: ARIA_LABEL }));
@@ -44,56 +63,6 @@ const isPopupOpen = () =>
       '.ant-select-dropdown:not(.ant-select-dropdown-hidden)',
     ),
   );
-
-test.each([
-  [
-    'Select',
-    () => <Select ariaLabel={ARIA_LABEL} options={options} mode="multiple" />,
-  ],
-  [
-    'AsyncSelect',
-    () => (
-      <AsyncSelect
-        ariaLabel={ARIA_LABEL}
-        options={loadOptions}
-        mode="multiple"
-      />
-    ),
-  ],
-] as const)(
-  '%s multi-select "Done" closes the popup and keeps the selection',
-  async (_name, renderSelect) => {
-    render(renderSelect());
-    await openPopup();
-    await userEvent.click(await screen.findByText('One'));
-    await waitFor(() => expect(isPopupOpen()).toBe(true));
-
-    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
-
-    await waitFor(() => expect(isPopupOpen()).toBe(false));
-    expect(
-      document.querySelector('.ant-select-selection-item'),
-    ).toHaveTextContent('One');
-  },
-);
-
-test.each([
-  ['Select', () => <Select ariaLabel={ARIA_LABEL} options={options} />],
-  [
-    'AsyncSelect',
-    () => <AsyncSelect ariaLabel={ARIA_LABEL} options={loadOptions} />,
-  ],
-] as const)(
-  '%s single-select has no "Done" action',
-  async (_name, renderSelect) => {
-    render(renderSelect());
-    await openPopup();
-    await screen.findByText('One');
-    expect(
-      screen.queryByRole('button', { name: 'Done' }),
-    ).not.toBeInTheDocument();
-  },
-);
 
 const multiSelects = [
   [
@@ -120,6 +89,55 @@ const multiSelects = [
   ],
 ] as const;
 
+test.each(multiSelects)(
+  '%s multi-select in a modal: "Done" closes the popup and keeps the selection',
+  async (_name, renderSelect) => {
+    const onCancel = jest.fn();
+    render(inModal(renderSelect(), onCancel));
+    await openPopup();
+    await userEvent.click(await screen.findByText('One'));
+    await waitFor(() => expect(isPopupOpen()).toBe(true));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+
+    await waitFor(() => expect(isPopupOpen()).toBe(false));
+    expect(
+      document.querySelector('.ant-select-selection-item'),
+    ).toHaveTextContent('One');
+    expect(onCancel).not.toHaveBeenCalled();
+  },
+);
+
+test.each(multiSelects)(
+  '%s multi-select outside a modal has no "Done" action',
+  async (_name, renderSelect) => {
+    render(renderSelect());
+    await openPopup();
+    await screen.findByText('One');
+    expect(
+      screen.queryByRole('button', { name: 'Done' }),
+    ).not.toBeInTheDocument();
+  },
+);
+
+test.each([
+  ['Select', () => <Select ariaLabel={ARIA_LABEL} options={options} />],
+  [
+    'AsyncSelect',
+    () => <AsyncSelect ariaLabel={ARIA_LABEL} options={loadOptions} />,
+  ],
+] as const)(
+  '%s single-select in a modal has no "Done" action',
+  async (_name, renderSelect) => {
+    render(inModal(renderSelect()));
+    await openPopup();
+    await screen.findByText('One');
+    expect(
+      screen.queryByRole('button', { name: 'Done' }),
+    ).not.toBeInTheDocument();
+  },
+);
+
 const clickDone = async () => {
   await userEvent.click(await screen.findByRole('button', { name: 'Done' }));
   await waitFor(() => expect(isPopupOpen()).toBe(false));
@@ -129,7 +147,7 @@ test.each(multiSelects)(
   '%s "Done" reports the close through onOpenChange',
   async (_name, renderSelect) => {
     const onOpenChange = jest.fn();
-    render(renderSelect({ onOpenChange }));
+    render(inModal(renderSelect({ onOpenChange })));
     await openPopup();
     await clickDone();
     expect(onOpenChange).toHaveBeenLastCalledWith(false);
@@ -137,9 +155,39 @@ test.each(multiSelects)(
 );
 
 test.each(multiSelects)(
+  '%s in a modal still closes on Esc without closing the modal',
+  async (_name, renderSelect) => {
+    const onCancel = jest.fn();
+    render(inModal(renderSelect(), onCancel));
+    await openPopup();
+    // As in Select.test.tsx, userEvent's {Escape} isn't picked up by rc-select
+    // under jsdom, so dispatch the key event directly.
+    fireEvent.keyDown(screen.getByRole('combobox', { name: ARIA_LABEL }), {
+      key: 'Escape',
+      code: 'Escape',
+      keyCode: 27,
+    });
+    await waitFor(() => expect(isPopupOpen()).toBe(false));
+    expect(onCancel).not.toHaveBeenCalled();
+  },
+);
+
+test.each(multiSelects)(
+  '%s in a modal still closes on a click elsewhere in the modal',
+  async (_name, renderSelect) => {
+    const onCancel = jest.fn();
+    render(inModal(renderSelect(), onCancel));
+    await openPopup();
+    await userEvent.click(screen.getByText('Modal'));
+    await waitFor(() => expect(isPopupOpen()).toBe(false));
+    expect(onCancel).not.toHaveBeenCalled();
+  },
+);
+
+test.each(multiSelects)(
   '%s reopens on click after "Done"',
   async (_name, renderSelect) => {
-    render(renderSelect());
+    render(inModal(renderSelect()));
     await openPopup();
     await clickDone();
     await userEvent.click(screen.getByRole('combobox', { name: ARIA_LABEL }));
@@ -150,7 +198,7 @@ test.each(multiSelects)(
 test.each(multiSelects)(
   '%s reopens on typing after "Done"',
   async (_name, renderSelect) => {
-    render(renderSelect());
+    render(inModal(renderSelect()));
     await openPopup();
     await clickDone();
     await userEvent.type(
@@ -162,25 +210,25 @@ test.each(multiSelects)(
 );
 
 test.each(multiSelects)(
-  '%s closes when disabled while open and stays closed when re-enabled',
+  '%s in a modal closes when disabled while open and stays closed when re-enabled',
   async (_name, renderSelect) => {
     const onOpenChange = jest.fn();
-    const { rerender } = render(renderSelect({ onOpenChange }));
+    const { rerender } = render(inModal(renderSelect({ onOpenChange })));
     await openPopup();
-    rerender(renderSelect({ onOpenChange, disabled: true }));
+    rerender(inModal(renderSelect({ onOpenChange, disabled: true })));
     await waitFor(() => expect(onOpenChange).toHaveBeenLastCalledWith(false));
-    rerender(renderSelect({ onOpenChange }));
+    rerender(inModal(renderSelect({ onOpenChange })));
     await waitFor(() => expect(isPopupOpen()).toBe(false));
   },
 );
 
 test.each(multiSelects)(
-  '%s closes when antd context disables it and stays closed when re-enabled',
+  '%s in a modal closes when antd context disables it and stays closed when re-enabled',
   async (_name, renderSelect) => {
     const onOpenChange = jest.fn();
     const tree = (componentDisabled: boolean) => (
       <ConfigProvider componentDisabled={componentDisabled}>
-        {renderSelect({ onOpenChange })}
+        {inModal(renderSelect({ onOpenChange }))}
       </ConfigProvider>
     );
     const { rerender } = render(tree(false));
