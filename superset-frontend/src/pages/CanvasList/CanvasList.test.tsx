@@ -82,11 +82,31 @@ test('lists canvases linking to their pages', async () => {
   expect(screen.getByText('canvas 0')).toBeInTheDocument();
 });
 
-test('creates a canvas and opens it', async () => {
+test('names a new canvas, then opens it', async () => {
   fetchMock.post('glob:*/api/v1/canvas/', { id: 42, result: {} });
   renderList();
 
   fireEvent.click(await screen.findByText('Canvas'));
+  fireEvent.change(await screen.findByTestId('new-canvas-title'), {
+    target: { value: '  Exec overview ' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+
+  await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/canvas/42/'));
+  const [call] = fetchMock.callHistory.calls('glob:*/api/v1/canvas/', {
+    method: 'POST',
+  });
+  expect(JSON.parse(call.options.body as string)).toEqual({
+    title: 'Exec overview',
+  });
+});
+
+test('a canvas created without a name is untitled', async () => {
+  fetchMock.post('glob:*/api/v1/canvas/', { id: 42, result: {} });
+  renderList();
+
+  fireEvent.click(await screen.findByText('Canvas'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Create' }));
 
   await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/canvas/42/'));
   const [call] = fetchMock.callHistory.calls('glob:*/api/v1/canvas/', {

@@ -31,6 +31,8 @@ import {
   CertifiedBadge,
   ConfirmStatusChange,
   DeleteModal,
+  Input,
+  Modal,
 } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import {
@@ -98,10 +100,13 @@ function CanvasList({
   );
   const canWrite = hasPerm('can_write');
 
+  // `undefined` while the name modal is closed.
+  const [newTitle, setNewTitle] = useState<string>();
+
   const createCanvas = () => {
     SupersetClient.post({
       endpoint: '/api/v1/canvas/',
-      jsonPayload: { title: t('Untitled canvas') },
+      jsonPayload: { title: newTitle?.trim() || t('Untitled canvas') },
     }).then(
       ({ json }) => history.push(`/canvas/${json.id}/`),
       createErrorHandler(errMsg =>
@@ -241,7 +246,7 @@ function CanvasList({
         name: t('Canvas'),
         buttonStyle: 'primary',
         icon: <Icons.PlusOutlined iconSize="m" />,
-        onClick: createCanvas,
+        onClick: () => setNewTitle(''),
       },
     );
   }
@@ -280,6 +285,25 @@ function CanvasList({
   return (
     <>
       <SubMenu {...menuData} />
+      <Modal
+        show={newTitle !== undefined}
+        title={t('New canvas')}
+        primaryButtonName={t('Create')}
+        onHandledPrimaryAction={createCanvas}
+        onHide={() => setNewTitle(undefined)}
+        name="new-canvas"
+      >
+        <Input
+          autoFocus
+          aria-label={t('Canvas title')}
+          data-test="new-canvas-title"
+          placeholder={t('Untitled canvas')}
+          value={newTitle ?? ''}
+          onChange={event => setNewTitle(event.target.value)}
+          onPressEnter={createCanvas}
+          maxLength={500}
+        />
+      </Modal>
       {canvasDeleting && (
         <DeleteModal
           description={t(
