@@ -34,6 +34,11 @@ class GreenplumEngineSpec(PostgresEngineSpec):
     engine_name = "Greenplum"
     default_driver = "psycopg2"
 
+    # Greenplum 6 is built on PostgreSQL 9.4, whose ``TO_TIMESTAMP`` rejects the
+    # ``TZH`` template pattern (added in PostgreSQL 11), so temporal string
+    # columns keep the plain ``CAST``.
+    supports_to_timestamp_template = False
+
     # `PostgresEngineSpec._extended_aggregations` (MEDIAN/STDDEV_SAMP/VAR_SAMP) is
     # verified against real Postgres behavior, not Greenplum's MPP query engine;
     # disable it here until someone confirms the same expressions against a live

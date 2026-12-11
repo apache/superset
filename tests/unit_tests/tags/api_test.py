@@ -162,3 +162,33 @@ def test_delete_tag_by_pk_delete_failed_surfaces_as_422(
     response = client.delete("/api/v1/tag/1")
 
     assert response.status_code == 422
+
+
+def test_get_objects_includes_viewers(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """``GET /api/v1/tag/get_objects/`` returns each object's viewers next to
+    its editors, so the tag page can show who an asset is shared with."""
+    mocker.patch(
+        "superset.tags.api.TagDAO.get_tagged_objects_by_tag_ids",
+        return_value=[
+            {
+                "id": 1,
+                "type": "dashboard",
+                "name": "Sales",
+                "url": "/superset/dashboard/1/",
+                "tags": [],
+                "editors": [{"id": 1, "label": "Admin User", "type": 1}],
+                "viewers": [{"id": 2, "label": "Jane Viewer", "type": 1}],
+            }
+        ],
+    )
+
+    response = client.get("/api/v1/tag/get_objects/?tagIds=1")
+
+    assert response.status_code == 200
+    assert response.json["result"][0]["viewers"] == [
+        {"id": 2, "label": "Jane Viewer", "type": 1}
+    ]

@@ -24,10 +24,88 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Chart-data responses (`/api/v1/chart/data`, `/datasource/samples`,
+  `POST /api/v1/datasource/<type>/<id>/query` and the legacy `/api/v1/query/`)
+  include the generated SQL under `query` only when the requesting role has
+  the `can view query on Dashboard` permission. This was previously enforced
+  for embedded guest tokens only; it now applies to every role, including
+  Public. Admin, Alpha and Gamma hold the permission by default, as does a
+  Public role copied from Gamma through `PUBLIC_ROLE_LIKE = "Gamma"`, so they
+  see no change. Custom roles, and a Public role assembled by hand with
+  `PUBLIC_ROLE_LIKE` unset, that lack the permission receive chart data
+  without the SQL, and "View query" in Explore comes back empty for them
+  ("Run in SQL Lab" reports that no SQL query was found). To keep the
+  previous behavior for such a role, grant it `can view query on Dashboard`.
+- The built-in Public role (`PUBLIC_ROLE_LIKE = "Public"`) does not carry
+  `can view query on Dashboard`, so anonymous viewers no longer receive the
+  generated SQL. Granting the permission to that role by hand does not last:
+  `superset init` resets the built-in Public role to its defaults and removes
+  it. To keep the SQL for anonymous viewers, create a custom role with the
+  Public role's permissions plus `can view query on Dashboard` and set
+  `PUBLIC_ROLE_LIKE` to that role's name. `superset init` then copies the
+  custom role onto Public (keeping dataset grants already on Public) instead
+  of resetting it; permissions added to the built-in Public defaults in later
+  releases need to be added to the custom role by hand.
+- Changing a chart's datasource with `PUT /api/v1/chart/<id>` without supplying
+  `query_context` clears its saved query context. Send a context for the new
+  datasource in the same request, or re-save the chart in Explore before using
+  saved chart-data requests or reports. Concurrent updates that change the
+  datasource after validation are rejected with "Chart changed; reload before
+  retrying." Reload the chart before retrying the save.
+
+- `PUT /api/v1/chart/<id>` now rejects (422) a `query_context` whose
+  `datasource` does not match the chart's datasource, or the datasource the same
+  request sets via `datasource_id`/`datasource_type`. This check already applied
+  to chart creation and to query-context-only updates. API clients that copy a
+  `query_context` between charts must send one built for the target datasource.
+
+- [43932](https://github.com/apache/superset/pull/43932): `tables.offset` (and `tables_version.offset`) changed from integer to float so fractional-hour timezone offsets such as `3.5` are stored. The dataset API may now return `3.0` where it previously returned `3`, and the migration's downgrade rounds fractional offsets to whole hours.
+
+- Dashboard "Export as Example" (`GET /api/v1/dashboard/<pk>/export_as_example/`)
+  is now gated by its own `can_export_as_example on Dashboard` permission
+  instead of `can_export on Dashboard`. The permission is granted only to the
+  `Admin` role by default, so Alpha, Gamma and other roles that could export a
+  dashboard as YAML can no longer export it as an example. Run `superset init`
+  to create the permission, and grant it to additional roles if needed.
+
+- [46163](https://github.com/apache/superset/pull/46163): Deleting a user who has
+  created or changed anything no longer fails with a foreign key error, from the
+  Users API and from the legacy `/users/delete/<pk>` view alike. Their personal
+  state (favorites, SQL Lab tabs, user attributes, favorite tags) is deleted with
+  them; audit references to them (`created_by`, `changed_by`, `last_saved_by`,
+  the action log, query history, saved-query owner) are cleared and the rows are
+  kept. Admins can edit and delete saved queries that have no owner. Active alerts
+  and reports left with nobody to run them are deactivated; those that still
+  resolve an executor may now run as a different user, such as their creator. A
+  delete is refused (HTTP 422) for your own account, the last active admin, and
+  an account named as a `FixedExecutor` in `ALERT_REPORTS_EXECUTORS`,
+  `THUMBNAIL_EXECUTORS` or `CACHE_WARMUP_EXECUTORS`, or as
+  `SUPERSET_CACHE_WARMUP_USER`.
+
+- [47078](https://github.com/apache/superset/pull/47078): `THEME_DARK = None`,
+  or an empty dict, now disables dark mode even when a theme has been
+  designated as the system dark theme through the UI; previously that database
+  row was served regardless and dark mode stayed available. A deployment that
+  has both will lose the Light / Dark / Match system selector on upgrade, and
+  users who had chosen dark mode are returned to light mode. Define
+  `THEME_DARK` again to keep dark mode available.
+
 - The default Superset Docker image now uses Python 3.12.
 - The project replaces [`pre-commit`](https://pre-commit.com/) hooks with [`prek`](https://prek.j178.dev/) to run pre-commit checks
   during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory
   for reconfiguration.
+
+- [47004](https://github.com/apache/superset/pull/47004): SQL Lab, the query cost
+  estimate and MCP `execute_sql` always pass the `rendered_sql` keyword to
+  `security_manager.raise_for_access`. Custom security managers that override
+  `raise_for_access` without a `rendered_sql` parameter (or `**kwargs`) need to add it.
+- [47004](https://github.com/apache/superset/pull/47004): `Database.get_default_schema_for_query`
+  runs the engine spec's `raise_for_default_schema_change` check (the Postgres search
+  path check) before calling `get_default_schema_for_query` on the engine spec, which
+  no longer does it on `PostgresEngineSpec`. Call the `Database` method rather than the
+  engine spec's. The engine spec method may receive already-rendered SQL, so custom
+  engine specs that override it should not render `query.sql` again; statement checks
+  belong in `raise_for_default_schema_change`.
 
 - [35662](https://github.com/apache/superset/pull/35662): `DatasetDAO.get_table_by_catalog_schema_and_name`
   changed its signature from `(database_id, schema, table_name, catalog=None)` to
@@ -159,6 +237,12 @@ assists people when migrating to a new version.
   `superset.security.session_invalidation`) after a successful `login_user()`;
   otherwise these sessions are rejected: API fetches return 401, while browser
   captures can redirect to login and fail.
+
+- Embedded (guest) dashboard PDF/PNG downloads authenticate the screenshot
+  browser with the guest's own token, sent as the `GUEST_TOKEN_HEADER_NAME` header
+  to the `WEBDRIVER_BASEURL` origin only, instead of a session cookie. A custom
+  `MACHINE_AUTH_PROVIDER_CLASS` that overrides `get_auth_cookies` is no longer
+  consulted for guest users; a `WEBDRIVER_AUTH_FUNC` override still applies to them.
 
 - The MCP service verifies the Redis server certificate and hostname for
   `rediss://` URLs in `MCP_STORE_CONFIG["CACHE_REDIS_URL"]`. Previously
@@ -345,6 +429,23 @@ assists people when migrating to a new version.
   for time series or Table with an explicit time dimension;
   use an explicit count metric in Bar/Table for frequencies. Ordinary datasets
   are unaffected.
+- An alert or report stuck in `Working` past its working timeout (its worker
+  died, for example from OOM or pod eviction) is no longer moved straight to
+  `Error`. The next scheduled run takes over the stuck execution, records a
+  `Not triggered` execution-log row with the message "Working timeout reached:
+  previous execution appears stuck ...", and runs the schedule immediately. If
+  that retried execution gets stuck too, the following run sets `Error` and
+  emails the schedule's editors (subject to the error grace period) rather than
+  retrying again. Monitoring that counted working-timeout `Error` rows should
+  also watch for the new log message.
+
+- Semantic views reject Partition charts that use any Time Series option other
+  than "Not Time Series", including saved charts, reports, Excel exports and
+  cached chart images. Semantic views return no timestamp column for them, so
+  most rendered wrong values (for example, a Difference of 0). Aggregate Sum is
+  refused as a precaution; for additive metrics "Not Time Series" gives the same
+  answer. Partition charts using "Not Time Series" and ordinary datasets are
+  unaffected.
 
 - Dashboard lookups by ID or slug return HTTP 403 when the dashboard exists but
   the caller cannot view it, rather than treating an access-filtered dashboard
@@ -511,6 +612,20 @@ assists people when migrating to a new version.
   not show the OAuth2 or embedded credential sections; and turning off **Impersonate
   logged in user** moves embedded viewers, and logged-in users, onto the base account.
 
+- **Chart-sourced annotation layers follow the host chart's time range and
+  time grain.** On an Event, Interval or Time Series annotation layer that
+  reads another chart, **Override time range** and **Override time grain** now
+  take effect: the source chart's query is run with the host chart's time
+  range (including a dashboard time range filter) or time grain. These
+  checkboxes previously had no effect on charts with a generic x-axis, and
+  **Override time range** is checked by default when a source chart is picked,
+  so existing layers that relied on the source chart's own saved time range
+  will start showing only the annotations inside the host's range (an
+  Interval layer keeps every interval that overlaps it). Uncheck
+  **Override time range** or **Override time grain** on the layer to keep the
+  source chart's own settings. Explicit `overrides` values sent through the
+  chart data API (for example `{"time_range": "Last year"}`) are also applied.
+
 - Aborting or timing out an async chart-data query on Impala now cancels the
   statement that is running. The cancel used to target the `USE <database>`
   operation the driver runs when it opens a cursor, so the query ran to
@@ -575,6 +690,12 @@ assists people when migrating to a new version.
   year and each year ended with a 1–2 day stub week. Existing Week-grain charts
   on these engines will regroup, and cached results may show the old buckets
   until they expire.
+
+- The `Week` time grain for Teradata now uses `TRUNC(..., 'IW')`, so weeks
+  always start on Monday, as they do for Oracle and Impala above. Previously
+  `'WW'` aligned weeks to the weekday of January 1. Existing Week-grain charts
+  on Teradata will regroup, and cached results may show the old buckets until
+  they expire.
 
 - [45929](https://github.com/apache/superset/pull/45929): Partition filter
   mapping (`PARTITION_FILTER_MAPPING`) only applies on engines whose spec sets
@@ -1751,6 +1872,14 @@ grain now shifts the first day of the week to Monday as part of this change.
 IBM Db2 for i inherits its engine spec from Db2 but does not support the DATE_TRUNC
 scalar function, so it will use the previous arithmetic expressions defined for Db2.
 Its `WEEK` time grain now uses `DAYOFWEEK_ISO` to align with the Db2 change.
+
+### IBM Db2 for i Week, Month, Quarter and Year grains on TIMESTAMP columns
+The `Week`, `Month`, `Quarter` and `Year` time grains for IBM Db2 for i now start
+from `DATE(col)`. Subtracting labeled durations from a `TIMESTAMP` keeps its time
+of day, so these grains used to leave rows of the same period in separate buckets.
+They now return the first day of the period as a `DATE`, like the `Day` grain.
+Existing charts using these grains on `TIMESTAMP` columns will regroup, and cached
+results may show the old buckets until they expire.
 
 ### Scheduled rendered reports fail closed after capture rejection
 
@@ -3405,6 +3534,24 @@ Charts and dashboards using these anchors will compute a different (correct) tim
 - Minimum modulus size of 2048 bit for SHA256 Diffie-Hellman key-exchange algorithm.
 - SHA256/SHA512 Diffie-Hellman key-exchange algorithm.
 - SHA2-based signature with RSA keys.
+
+### Event logger payload redaction
+
+- Event loggers now receive redacted request payloads.
+  `AbstractEventLogger.log_with_context` masks sensitive values in the records
+  it passes to `log()`: values under sensitive key names, the credentials and
+  query values of a connection URI, and the JSON text of `extra`,
+  `engine_params`, `metadata_params`, `templateParams` and `template_params`.
+  Custom loggers should read the redacted `records`. Only `explode=events`
+  batches are expanded into records: any other `explode` selector, and an
+  `events` batch that cannot be decoded as a list of objects, logs identifiers
+  only (path, URL rule, ids, engine and object reference). An accepted
+  `events` batch is no longer copied into `curated_payload`, so a custom
+  logger that lists `events` in `curated_payload_params` no longer finds that
+  key and should read the events from `records`. The built-in loggers,
+  `DBEventLogger` and `StdOutEventLogger`, receive the redacted payloads too;
+  neither reads `events` from `curated_payload`, so the removal of that key does
+  not affect them.
 
 ## 6.1.0
 

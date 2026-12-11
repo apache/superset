@@ -1523,6 +1523,24 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         return sqlalchemy_uri.database or None
 
     @classmethod
+    def raise_for_default_schema_change(cls, script: SQLScript) -> None:
+        """
+        Reject a parsed script that rebinds how unqualified table names resolve,
+        for engines that do not allow it.
+
+        Checks the script as given, without rendering it again, so callers can
+        pass the exact SQL that executes. Allowed by default.
+
+        ``Database.get_default_schema_for_query`` runs this before
+        :meth:`get_default_schema_for_query`, on the rendered text when the query
+        is already rendered, so engine specs and their subclasses get the check
+        on every path without rendering ``query.sql`` themselves.
+
+        :param script: The parsed script to check
+        :raises SupersetSecurityException: If the engine rejects the script
+        """
+
+    @classmethod
     def get_default_schema_for_query(
         cls,
         database: Database,
@@ -1549,6 +1567,10 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
 
         Determining the correct schema is crucial for managing access to data, so please
         make sure you understand this logic when working on a new DB engine spec.
+
+        ``query.sql`` may already be rendered (``template_params`` is then None), so
+        overrides should not render it again. Checks on the statements belong in
+        :meth:`raise_for_default_schema_change`, which the caller runs first.
         """  # noqa: E501
         # dynamic schema varies on a per-query basis
         if cls.supports_dynamic_schema:
@@ -1696,11 +1718,17 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
     def get_temporal_column_shift_expr(
         cls,
         col: ColumnClause,
-        offset_hours: int,
+        offset_hours: float,
     ) -> TimestampExpression:
         """Shift a temporal SQL expression by a bounded number of hours."""
+        if float(offset_hours).is_integer():
+            interval = f"INTERVAL '{int(offset_hours)}' HOUR"
+        else:
+            # A fractional quantity in an INTERVAL ... HOUR literal is truncated
+            # by some engines (e.g. PostgreSQL), so express it in whole seconds.
+            interval = f"INTERVAL '{round(offset_hours * 3600)}' SECOND"
         return TimestampExpression(
-            f"{{col}} + INTERVAL '{offset_hours}' HOUR",
+            f"{{col}} + {interval}",
             col,
             type_=col.type,
         )
@@ -2100,6 +2128,10 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         """
         try:
             script = SQLScript(sql, engine=cls.engine)
+            if not script.statements:
+                # No executable statements (empty, whitespace-only, or
+                # comment-only SQL) means there is no limit to extract.
+                return None
             return script.statements[-1].get_limit_value()
         except SupersetParseError:
             # SQL with a malformed LIMIT clause (e.g. LIMIT without a value) is
@@ -2390,6 +2422,17 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         return utils.error_msg_from_exception(ex)
 
     @classmethod
+    def validate_connection_target(  # noqa: B027
+        cls, database: Database, conn: Any
+    ) -> None:
+        """
+        Hook for checks beyond liveness, run on the connection that just passed
+        the ping during dynamic-form validation (e.g. that a catalog exists).
+
+        Raise to fail validation; the exception goes through ``extract_errors``.
+        """
+
+    @classmethod
     def get_database_custom_errors(
         cls, database_name: str | None
     ) -> dict[Any, tuple[str, SupersetErrorType, dict[str, Any]]]:
@@ -2609,6 +2652,25 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             escaped_schema = re.escape(schema)
             views = {re.sub(f"^{escaped_schema}\\.", "", view) for view in views}
         return views
+
+    @classmethod
+    def has_unreflected_view(  # pylint: disable=unused-argument
+        cls,
+        database: Database,
+        table: Table,
+    ) -> bool:
+        """
+        Whether the table is a view that table reflection cannot find.
+
+        Called when reflection reports that a table does not exist. Engine specs
+        can override this for views the driver does not reflect, such as built-in
+        system views. By default no such views exist.
+
+        :param database: The database to inspect
+        :param table: The table that reflection did not find
+        :returns: True if the view exists
+        """
+        return False
 
     @classmethod
     def get_materialized_view_names(
