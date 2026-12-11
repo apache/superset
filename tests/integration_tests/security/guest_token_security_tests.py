@@ -16,16 +16,19 @@
 # under the License.
 """Unit tests for Superset"""
 
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
 from flask import g
 
 from superset import db, security_manager
+from superset.charts.schemas import ChartDataQueryContextSchema
 from superset.connectors.sqla.models import SqlaTable
 from superset.daos.dashboard import EmbeddedDashboardDAO
 from superset.exceptions import SupersetSecurityException
 from superset.models.dashboard import Dashboard
+from superset.models.slice import Slice
 from superset.security.guest_token import GuestTokenResourceType
 from superset.utils import json
 from superset.utils.core import get_example_default_schema
@@ -468,6 +471,68 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
                         )
                     }
                 )
+
+    def test_raise_for_access__deck_multi_layer_request(self) -> None:
+        """
+        A deck.gl Multiple Layers container on the dashboard renders a layer
+        chart that is not placed on the dashboard itself. The layer request
+        Multi.tsx sends (``result_type: results``) is granted; the same request
+        asking for ``samples`` or ``drill_detail`` is rejected.
+        """
+        datasource = self.datasource
+        assert datasource is not None
+        layer = Slice(
+            slice_name="Layer chart",
+            viz_type="deck_scatter",
+            datasource_id=datasource.id,
+            datasource_type=datasource.type,
+            params=json.dumps({"viz_type": "deck_scatter"}),
+        )
+        db.session.add(layer)
+        db.session.flush()
+        container = Slice(
+            slice_name="Multiple layers",
+            viz_type="deck_multi",
+            datasource_id=datasource.id,
+            datasource_type=datasource.type,
+            params=json.dumps({"viz_type": "deck_multi", "deck_slices": [layer.id]}),
+        )
+        db.session.add(container)
+        self.dash.slices.append(container)
+        db.session.flush()
+
+        def layer_payload(result_type: str) -> dict[str, Any]:
+            return {
+                "datasource": {"id": datasource.id, "type": datasource.type},
+                "queries": [{"columns": ["gender"], "metrics": []}],
+                "form_data": {
+                    "viz_type": "deck_scatter",
+                    "slice_id": layer.id,
+                    "parent_slice_id": container.id,
+                    "dashboardId": self.dash.id,
+                },
+                "result_type": result_type,
+                "result_format": "json",
+            }
+
+        try:
+            g.user = self.authorized_guest
+            query_context = ChartDataQueryContextSchema().load(layer_payload("results"))
+            # The layer resolves to no stored chart for the guest.
+            assert query_context.slice_ is None
+            query_context.raise_for_access()
+
+            for result_type in ("samples", "drill_detail"):
+                query_context = ChartDataQueryContextSchema().load(
+                    layer_payload(result_type)
+                )
+                with self.assertRaises(SupersetSecurityException):  # noqa: PT027
+                    query_context.raise_for_access()
+        finally:
+            self.dash.slices.remove(container)
+            db.session.delete(container)
+            db.session.delete(layer)
+            db.session.commit()
 
     def test_raise_for_access__chart_not_on_dashboard(self):
         g.user = self.authorized_guest

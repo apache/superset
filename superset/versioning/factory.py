@@ -91,7 +91,7 @@ def _has_dirty_versioned_children(
     for a row added by foreign key).
 
     Used by :meth:`SkipUnmodifiedPlugin._is_no_op_update` so a parent
-    UPDATE that was force-flagged by
+    UPDATE that was queued by
     :func:`baseline.force_parent_dirty_on_child_change` is preserved
     even though the parent's own scalars match the previous version.
     """
@@ -257,7 +257,7 @@ class SkipUnmodifiedPlugin(Plugin):
 
         1. If any versioned child (e.g. a ``TableColumn`` whose ``table``
            is *target*) has an operation in ``uow.operations``, the parent
-           is being force-touched by
+           has a version queued by
            ``baseline.force_parent_dirty_on_child_change`` to anchor the
            child changes against a parent shadow row. Keep the row.
         2. ``is_modified(target)`` — cheap SQLAlchemy attribute-history
