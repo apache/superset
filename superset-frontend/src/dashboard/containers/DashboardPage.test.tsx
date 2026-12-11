@@ -1523,8 +1523,8 @@ const signedInStore = (
         userId: 1,
         roles: {
           Viewer: [
-            ['can_read', 'DashboardSavedViewRestApi'],
-            ['can_write', 'DashboardSavedViewRestApi'],
+            ['can_read', 'DashboardSavedView'],
+            ['can_write', 'DashboardSavedView'],
           ],
         },
       },

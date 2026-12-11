@@ -83,7 +83,9 @@ class DashboardSavedViewRestApi(BaseSupersetApi):
     edit_model_schema = DashboardSavedViewPutSchema()
     method_permission_name = MODEL_API_RW_METHOD_PERMISSION_MAP
     allow_browser_login = True
-    class_permission_name = "DashboardSavedViewRestApi"
+    class_permission_name = "DashboardSavedView"
+    previous_class_permission_name = "DashboardSavedViewRestApi"
+    previous_method_permission_name = MODEL_API_RW_METHOD_PERMISSION_MAP
     resource_name = "dashboard"
     openapi_spec_tag = "Dashboard Saved Views"
     openapi_spec_component_schemas = (

@@ -41,8 +41,8 @@ from superset.mcp_service.dashboard.saved_views import (
     view_info,
 )
 from superset.mcp_service.dashboard.schemas import (
-    ApplyDashboardViewRequest,
-    ApplyDashboardViewResponse,
+    ApplySavedViewRequest,
+    ApplySavedViewResponse,
     DashboardData,
     GetDashboardDataRequest,
     SkippedViewFilter,
@@ -57,7 +57,7 @@ logger = logging.getLogger(__name__)
 
 @tool(
     tags=["core"],
-    class_permission_name="DashboardSavedViewRestApi",
+    class_permission_name="DashboardSavedView",
     method_permission_name="read",  # per-user state only
     annotations=ToolAnnotations(
         title="Apply a dashboard view",
@@ -67,9 +67,9 @@ logger = logging.getLogger(__name__)
         openWorldHint=False,
     ),
 )
-async def apply_dashboard_view(
-    request: ApplyDashboardViewRequest, ctx: Context
-) -> ApplyDashboardViewResponse:
+async def apply_saved_view(
+    request: ApplySavedViewRequest, ctx: Context
+) -> ApplySavedViewResponse:
     """Apply one of the calling user's saved views to a dashboard.
 
     Returns a permalink that opens the dashboard with the view, and (unless
@@ -84,14 +84,14 @@ async def apply_dashboard_view(
         % (request.dashboard_id, request.include_data)
     )
     try:
-        with event_logger.log_context(action="mcp.apply_dashboard_view.lookup"):
+        with event_logger.log_context(action="mcp.apply_saved_view.lookup"):
             dashboard, view = find_view(
                 request.dashboard_id, request.view_id, request.view_name
             )
             # An explicit apply: re-read values missing from a cached list.
             resolved = resolve_view(dashboard, view, refresh_missing=True)
             configs = native_filter_configs(dashboard)
-        with event_logger.log_context(action="mcp.apply_dashboard_view.permalink"):
+        with event_logger.log_context(action="mcp.apply_saved_view.permalink"):
             key = create_dashboard_permalink(
                 dashboard.id, {"dataMask": resolved.data_mask}
             )
@@ -112,7 +112,7 @@ async def apply_dashboard_view(
                 exc,
                 dashboard_id=request.dashboard_id,
             )
-        return ApplyDashboardViewResponse(error=message)
+        return ApplySavedViewResponse(error=message)
 
     data: DashboardData | None = None
     if request.include_data:
@@ -138,7 +138,7 @@ async def apply_dashboard_view(
         else:
             await ctx.warning("Chart data unavailable: %s" % (result.error,))
 
-    return ApplyDashboardViewResponse(
+    return ApplySavedViewResponse(
         dashboard_id=dashboard.id,
         view=view_info(view, configs),
         dashboard_url=build_dashboard_permalink_url(key),

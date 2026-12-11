@@ -24,6 +24,15 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Saved dashboard views use the MCP tool names `list_saved_views`,
+  `save_saved_view`, `apply_saved_view`, and `set_my_default_saved_view`, with
+  `superset:saved_view:read` / `superset:saved_view:write` scopes. Installations
+  using the earlier preview names must update MCP clients and issue tokens
+  with the renamed scopes. Run `superset init` to transfer existing custom-role
+  grants from `DashboardSavedViewRestApi` to `DashboardSavedView` and grant
+  read/write access to Admin, Alpha, and Gamma. The saved-view cap is per user
+  per dashboard.
+
 - `PUT /api/v1/chart/<id>` now rejects (422) a `query_context` whose
   `datasource` does not match the chart's datasource, or the datasource the same
   request sets via `datasource_id`/`datasource_type`. This check already applied

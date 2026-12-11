@@ -847,13 +847,13 @@ async def test_clear_default_reads_after_user_lock(
     from unittest.mock import AsyncMock
 
     from superset.daos.dashboard_saved_view import DashboardSavedViewDAO
-    from superset.mcp_service.dashboard.schemas import SetDashboardDefaultViewRequest
+    from superset.mcp_service.dashboard.schemas import SetMyDefaultSavedViewRequest
 
     # Load only the tool body: worker/auth lifecycle is covered by MCP tests,
     # while this test keeps the command on the fixture's database session.
     mocker.patch("superset_core.mcp.decorators.tool", return_value=lambda fn: fn)
     source_module = import_module(
-        "superset.mcp_service.dashboard.tool.set_dashboard_default_view"
+        "superset.mcp_service.dashboard.tool.set_my_default_saved_view"
     )
     spec = spec_from_file_location(
         "saved_view_default_tool_test", source_module.__file__
@@ -875,8 +875,8 @@ async def test_clear_default_reads_after_user_lock(
     mocker.patch.object(DashboardSavedViewDAO, "lock_user", side_effect=replace_default)
     ctx = MagicMock()
     ctx.info = AsyncMock()
-    result = await tool_module.set_dashboard_default_view(
-        SetDashboardDefaultViewRequest(dashboard_id=100), ctx
+    result = await tool_module.set_my_default_saved_view(
+        SetMyDefaultSavedViewRequest(dashboard_id=100), ctx
     )
     assert result.error is None
     assert result.dashboard_id == 100

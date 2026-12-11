@@ -566,9 +566,9 @@ The creation dialog can restrict an API key to MCP resource actions such as
 restriction: it never grants a permission that the creating user does not
 already have through Superset RBAC. Write scopes also cover update and delete
 operations for that resource; `superset:sqllab:write` covers SQL execution.
-`superset:dashboardview:read` and `superset:dashboardview:write` cover a
+`superset:saved_view:read` and `superset:saved_view:write` cover a
 user's own saved dashboard views and follow the permissions of
-`DashboardSavedViewRestApi`, not those of `Dashboard`.
+`DashboardSavedView`, not those of `Dashboard`.
 
 Keys created without scopes retain legacy RBAC-only behavior. The scoped-key
 restrictions described here are enforced by the MCP server; regular REST API

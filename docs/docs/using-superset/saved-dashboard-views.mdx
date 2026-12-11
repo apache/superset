@@ -58,9 +58,9 @@ substituted for the missing values.
 
 Saved views are gated by the `DASHBOARD_SAVED_VIEWS` feature flag. They are
 shown only to users with both `can_read` and `can_write` on
-`DashboardSavedViewRestApi`. They are not available to anonymous users or on embedded dashboards, are removed with
-their dashboard or user, and are not part of dashboard export and import. A
-user can keep up to `DASHBOARD_SAVED_VIEWS_MAX_PER_USER` (25 by default) views
-per dashboard.
+`DashboardSavedView`. They are not available to anonymous users or on embedded
+dashboards, are removed with their dashboard or user, and are not part of
+dashboard export and import. The cap is
+`DASHBOARD_SAVED_VIEWS_MAX_PER_USER` (25 by default), per user per dashboard.
 
 :::

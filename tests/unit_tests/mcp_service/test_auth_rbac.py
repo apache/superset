@@ -570,7 +570,7 @@ def test_resource_scope_name_covers_all_tool_resource_classes() -> None:
         "Annotation",
         "Chart",
         "Dashboard",
-        "DashboardSavedViewRestApi",
+        "DashboardSavedView",
         "Database",
         "Dataset",
         "Explore",
@@ -776,10 +776,10 @@ def test_duplicate_chart_uses_creation_write_capability(
 @pytest.mark.parametrize(
     ("tool_name", "method"),
     [
-        ("save_dashboard_view", "write"),
-        ("set_dashboard_default_view", "write"),
-        ("list_dashboard_views", "read"),
-        ("apply_dashboard_view", "read"),
+        ("save_saved_view", "write"),
+        ("set_my_default_saved_view", "write"),
+        ("list_saved_views", "read"),
+        ("apply_saved_view", "read"),
     ],
 )
 def test_saved_view_tools_require_rest_permission(
@@ -810,7 +810,7 @@ def test_saved_view_tools_require_rest_permission(
         # The token scope follows the REST permission, not the dashboard's.
         with patch(
             "superset.mcp_service.auth._get_token_scopes",
-            return_value={f"superset:dashboardview:{method}"},
+            return_value={f"superset:saved_view:{method}"},
         ):
             assert check_tool_permission(tool) is True
         with patch(
@@ -818,24 +818,24 @@ def test_saved_view_tools_require_rest_permission(
             return_value={f"superset:dashboard:{method}"},
         ):
             assert check_tool_permission(tool) is False
-        assert getattr(tool, CLASS_PERMISSION_ATTR) == "DashboardSavedViewRestApi"
+        assert getattr(tool, CLASS_PERMISSION_ATTR) == "DashboardSavedView"
         assert getattr(tool, METHOD_PERMISSION_ATTR, "read") == method
 
 
 @pytest.mark.parametrize("method", ["read", "write"])
 def test_saved_view_resource_scope_matches_rest_permission(method: str) -> None:
     """Saving a personal view needs the saved-view scope, as REST needs
-    ``can_write`` on ``DashboardSavedViewRestApi`` and not on ``Dashboard``."""
+    ``can_write`` on ``DashboardSavedView`` and not on ``Dashboard``."""
     from superset.security.api_key_scopes import (
         get_resource_scope,
         RESOURCE_SCOPE_CLASS,
     )
 
     assert (
-        _required_resource_scope("DashboardSavedViewRestApi", method)
-        == get_resource_scope("DashboardSavedViewRestApi", method)
-        == f"superset:dashboardview:{method}"
+        _required_resource_scope("DashboardSavedView", method)
+        == get_resource_scope("DashboardSavedView", method)
+        == f"superset:saved_view:{method}"
     )
     # Issuing the scope checks the same class permission the REST API uses.
-    assert RESOURCE_SCOPE_CLASS["dashboardview"] == "DashboardSavedViewRestApi"
+    assert RESOURCE_SCOPE_CLASS["saved_view"] == "DashboardSavedView"
     assert RESOURCE_SCOPE_CLASS["dashboard"] == "Dashboard"

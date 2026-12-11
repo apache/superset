@@ -89,8 +89,8 @@ const stateWith = ({
     userId: 1,
     roles: {
       Viewer: [
-        ['can_read', 'DashboardSavedViewRestApi'],
-        ['can_write', 'DashboardSavedViewRestApi'],
+        ['can_read', 'DashboardSavedView'],
+        ['can_write', 'DashboardSavedView'],
       ],
     },
   },
@@ -503,7 +503,7 @@ test.each(['can_read', 'can_write'])(
               ['can_read', 'Dashboard'],
               ...['can_read', 'can_write']
                 .filter(permission => permission !== missing)
-                .map(permission => [permission, 'DashboardSavedViewRestApi']),
+                .map(permission => [permission, 'DashboardSavedView']),
             ],
           },
         },
@@ -511,5 +511,58 @@ test.each(['can_read', 'can_write'])(
     });
     expect(screen.queryByTestId('saved-views-trigger')).not.toBeInTheDocument();
     expect(fetchMock.callHistory.calls()).toHaveLength(0);
+  },
+);
+
+test.each<[FilterBarOrientation, 'save' | 'manage']>([
+  [FilterBarOrientation.Vertical, 'save'],
+  [FilterBarOrientation.Horizontal, 'save'],
+  [FilterBarOrientation.Vertical, 'manage'],
+  [FilterBarOrientation.Horizontal, 'manage'],
+])(
+  'returns focus to the %s picker after closing the %s dialog',
+  async (orientation, dialog) => {
+    renderControl(orientation);
+    const trigger = screen.getByTestId('saved-views-trigger');
+    await userEvent.click(trigger);
+    await userEvent.click(
+      await screen.findByText(
+        dialog === 'save'
+          ? 'Save current filters as a view…'
+          : 'Manage my views',
+      ),
+    );
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    if (dialog === 'save') {
+      await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    } else {
+      await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    }
+    await waitFor(() => expect(trigger).toHaveFocus());
+  },
+);
+
+test.each([FilterBarOrientation.Vertical, FilterBarOrientation.Horizontal])(
+  'returns focus to the %s picker after saving a new view',
+  async orientation => {
+    fetchMock.post(LIST_URL, {
+      result: { ...apac, name: 'Another selection' },
+    });
+    renderControl(orientation);
+    await userEvent.click(screen.getByTestId('saved-views-trigger'));
+    await userEvent.click(
+      await screen.findByText('Save current filters as a view…'),
+    );
+    await userEvent.type(
+      await screen.findByTestId('saved-view-name-input'),
+      'Another selection',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('saved-views-trigger')).toHaveTextContent(
+        'Another selection',
+      );
+      expect(screen.getByTestId('saved-views-trigger')).toHaveFocus();
+    });
   },
 );

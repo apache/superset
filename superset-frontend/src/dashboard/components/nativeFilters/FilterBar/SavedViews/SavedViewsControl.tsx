@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
 import {
@@ -143,6 +143,7 @@ export default function SavedViewsControl({
   orientation,
 }: SavedViewsControlProps) {
   const theme = useTheme();
+  const openerRef = useRef<HTMLButtonElement>(null);
   const {
     available,
     dashboardId,
@@ -157,6 +158,10 @@ export default function SavedViewsControl({
   } = useSavedViews();
   const [saveOpen, setSaveOpen] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
+  const closeDialogs = () => {
+    setSaveOpen(false);
+    setManageOpen(false);
+  };
 
   const showError = useCallback(
     (message: string) => dispatch(addDangerToast(message)),
@@ -294,7 +299,7 @@ export default function SavedViewsControl({
       type: 'group',
       key: 'saved-views-help',
       label: atLimit
-        ? t('You can save up to %s views on a dashboard.', maxCount)
+        ? t('You can save up to %s views per user per dashboard.', maxCount)
         : t('★ = opens by default for you. Only you see your views.'),
     },
   ];
@@ -325,19 +330,21 @@ export default function SavedViewsControl({
     <>
       <SaveViewModal
         show={saveOpen}
+        openerRef={openerRef}
         views={views}
         summary={currentSummary}
-        onHide={() => setSaveOpen(false)}
+        onHide={closeDialogs}
         onSave={(name, isDefault) =>
           dispatch(createSavedView(dashboardId, name, isDefault))
         }
       />
       <ManageViewsModal
         show={manageOpen}
+        openerRef={openerRef}
         dashboardTitle={dashboardTitle}
         views={views}
         filters={filters}
-        onHide={() => setManageOpen(false)}
+        onHide={closeDialogs}
         onRename={(viewId, name) =>
           dispatch(renameSavedView(dashboardId, viewId, name))
         }
@@ -353,31 +360,31 @@ export default function SavedViewsControl({
     return (
       <>
         {dropdown(
-          activeView ? (
+          <Tooltip title={activeView ? undefined : t('Saved views')}>
             <HorizontalTrigger
-              buttonStyle="secondary"
+              ref={openerRef}
+              buttonStyle={activeView ? 'secondary' : 'link'}
               buttonSize="small"
               data-test="saved-views-trigger"
-              aria-label={t('View: %s', viewLabel)}
+              aria-label={
+                activeView ? t('View: %s', viewLabel) : t('Saved views')
+              }
             >
-              {activeView.is_default && star(true)}
-              <span className="saved-view-name">{activeView.name}</span>
-              {isDirty && <ChangedDot aria-label={t('Filters changed')} />}
-              <Icons.DownOutlined iconSize="s" />
+              {activeView ? (
+                <>
+                  {activeView.is_default && star(true)}
+                  <span className="saved-view-name">{activeView.name}</span>
+                  {isDirty && <ChangedDot aria-label={t('Filters changed')} />}
+                  <Icons.DownOutlined iconSize="s" />
+                </>
+              ) : (
+                <>
+                  <Icons.MoreOutlined iconSize="l" />
+                  {isDirty && <ChangedDot aria-label={t('Filters changed')} />}
+                </>
+              )}
             </HorizontalTrigger>
-          ) : (
-            <Tooltip title={t('Saved views')}>
-              <HorizontalTrigger
-                buttonStyle="link"
-                buttonSize="small"
-                data-test="saved-views-trigger"
-                aria-label={t('Saved views')}
-              >
-                <Icons.MoreOutlined iconSize="l" />
-                {isDirty && <ChangedDot aria-label={t('Filters changed')} />}
-              </HorizontalTrigger>
-            </Tooltip>
-          ),
+          </Tooltip>,
         )}
         {modals}
       </>
@@ -398,6 +405,7 @@ export default function SavedViewsControl({
       </Typography.Text>
       {dropdown(
         <PickerButton
+          ref={openerRef}
           buttonStyle="secondary"
           data-test="saved-views-trigger"
           aria-label={t('View: %s', viewLabel)}

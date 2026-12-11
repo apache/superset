@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useState } from 'react';
+import { type RefObject, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { css, useTheme } from '@apache-superset/core/theme';
 import { getClientErrorObject, type Filters } from '@superset-ui/core';
@@ -38,6 +38,7 @@ import { VIEW_NAME_MAX_LENGTH } from './SaveViewModal';
 
 type ManageViewsModalProps = {
   show: boolean;
+  openerRef?: RefObject<HTMLButtonElement>;
   dashboardTitle: string;
   views: SavedView[];
   filters: Filters;
@@ -49,6 +50,7 @@ type ManageViewsModalProps = {
 
 export default function ManageViewsModal({
   show,
+  openerRef,
   dashboardTitle,
   views,
   filters,
@@ -179,6 +181,7 @@ export default function ManageViewsModal({
   return (
     <Modal
       show={show}
+      openerRef={openerRef}
       name="manage-dashboard-views"
       title={t('My views on %s', dashboardTitle)}
       onHide={onHide}

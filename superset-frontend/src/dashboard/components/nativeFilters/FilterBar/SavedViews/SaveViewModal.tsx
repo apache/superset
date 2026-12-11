@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect, useState } from 'react';
+import { type RefObject, useEffect, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { css, styled } from '@apache-superset/core/theme';
 import { getClientErrorObject } from '@superset-ui/core';
@@ -42,6 +42,7 @@ const Field = styled.div`
 
 type SaveViewModalProps = {
   show: boolean;
+  openerRef?: RefObject<HTMLButtonElement>;
   views: SavedView[];
   /** What the view will keep, e.g. "Region: EMEA · Quarter: Q4". */
   summary: string;
@@ -51,6 +52,7 @@ type SaveViewModalProps = {
 
 export default function SaveViewModal({
   show,
+  openerRef,
   views,
   summary,
   onHide,
@@ -92,6 +94,7 @@ export default function SaveViewModal({
   return (
     <Modal
       show={show}
+      openerRef={openerRef}
       name="save-dashboard-view"
       title={t('Save view')}
       onHide={onHide}

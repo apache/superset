@@ -31,8 +31,8 @@ from superset.commands.dashboard.saved_view.resolve import (
 from superset.extensions import event_logger
 from superset.mcp_service.dashboard.saved_views import known_error_message, view_info
 from superset.mcp_service.dashboard.schemas import (
-    ListDashboardViewsRequest,
-    ListDashboardViewsResponse,
+    ListSavedViewsRequest,
+    ListSavedViewsResponse,
 )
 from superset.mcp_service.utils.tool_errors import report_tool_error
 
@@ -41,7 +41,7 @@ logger = logging.getLogger(__name__)
 
 @tool(
     tags=["discovery"],
-    class_permission_name="DashboardSavedViewRestApi",
+    class_permission_name="DashboardSavedView",
     annotations=ToolAnnotations(
         title="List my dashboard views",
         readOnlyHint=True,
@@ -49,23 +49,23 @@ logger = logging.getLogger(__name__)
         openWorldHint=False,
     ),
 )
-async def list_dashboard_views(
-    request: ListDashboardViewsRequest, ctx: Context
-) -> ListDashboardViewsResponse:
+async def list_saved_views(
+    request: ListSavedViewsRequest, ctx: Context
+) -> ListSavedViewsResponse:
     """List the calling user's saved views of a dashboard.
 
     A view is a named set of native filter selections that only its owner
     sees. One view can be the user's default: the dashboard then opens with
-    it. Apply one with apply_dashboard_view.
+    it. Apply one with apply_saved_view.
     """
     await ctx.info("Listing saved views: dashboard_id=%s" % (request.dashboard_id,))
     try:
-        with event_logger.log_context(action="mcp.list_dashboard_views.query"):
+        with event_logger.log_context(action="mcp.list_saved_views.query"):
             dashboard, views = ListDashboardSavedViewsCommand(
                 request.dashboard_id
             ).run()
             configs = native_filter_configs(dashboard)
-            return ListDashboardViewsResponse(
+            return ListSavedViewsResponse(
                 dashboard_id=dashboard.id,
                 views=[view_info(view, configs) for view in views],
                 max_count=max_views_per_user(),
@@ -78,4 +78,4 @@ async def list_dashboard_views(
                 exc,
                 dashboard_id=request.dashboard_id,
             )
-        return ListDashboardViewsResponse(error=message)
+        return ListSavedViewsResponse(error=message)

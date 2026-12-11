@@ -36,7 +36,7 @@ from superset.commands.dashboard.saved_view.resolve import (
 from superset.mcp_service.dashboard.saved_views import chart_filters
 from superset.mcp_service.dashboard.schemas import (
     DashboardData,
-    SaveDashboardViewRequest,
+    SaveSavedViewRequest,
 )
 from superset.models.dashboard import Dashboard
 from superset.utils import json
@@ -51,10 +51,10 @@ HELPERS = "superset.mcp_service.dashboard.saved_views"
 
 
 @pytest.mark.parametrize("name", [" ", "\t\n", "\u2003"])
-def test_save_dashboard_view_rejects_blank_name(name: str) -> None:
+def test_save_saved_view_rejects_blank_name(name: str) -> None:
     """MCP must reject names the REST schema and save dialog refuse."""
     with pytest.raises(ValidationError, match="Name cannot be blank"):
-        SaveDashboardViewRequest(dashboard_id=3, name=name)
+        SaveSavedViewRequest(dashboard_id=3, name=name)
 
 
 CONFIGS: list[dict[str, Any]] = [
@@ -132,10 +132,10 @@ async def _call(mcp_server: object, name: str, request: dict[str, Any]) -> Any:
 
 
 @pytest.mark.asyncio
-async def test_list_dashboard_views(mcp_server: object) -> None:
+async def test_list_saved_views(mcp_server: object) -> None:
     command = _list_command([_view(is_default=True)])
-    with patch(f"{TOOLS}.list_dashboard_views.ListDashboardSavedViewsCommand", command):
-        result = await _call(mcp_server, "list_dashboard_views", {"dashboard_id": 3})
+    with patch(f"{TOOLS}.list_saved_views.ListDashboardSavedViewsCommand", command):
+        result = await _call(mcp_server, "list_saved_views", {"dashboard_id": 3})
 
     command.assert_called_once_with(3)
     assert result["dashboard_id"] == 3
@@ -150,31 +150,31 @@ async def test_list_dashboard_views(mcp_server: object) -> None:
 
 
 @pytest.mark.asyncio
-async def test_list_dashboard_views_when_disabled(mcp_server: object) -> None:
+async def test_list_saved_views_when_disabled(mcp_server: object) -> None:
     command = Mock()
     command.return_value.run.side_effect = DashboardSavedViewDisabledError()
-    with patch(f"{TOOLS}.list_dashboard_views.ListDashboardSavedViewsCommand", command):
-        result = await _call(mcp_server, "list_dashboard_views", {"dashboard_id": 3})
+    with patch(f"{TOOLS}.list_saved_views.ListDashboardSavedViewsCommand", command):
+        result = await _call(mcp_server, "list_saved_views", {"dashboard_id": 3})
 
     assert result["views"] == []
     assert "not enabled" in result["error"]
 
 
 @pytest.mark.asyncio
-async def test_save_dashboard_view_from_a_permalink(mcp_server: object) -> None:
+async def test_save_saved_view_from_a_permalink(mcp_server: object) -> None:
     create = Mock()
     create.return_value.run.return_value = _view(name="APAC")
     with (
-        patch(f"{TOOLS}.save_dashboard_view.get_dashboard", return_value=_dashboard()),
+        patch(f"{TOOLS}.save_saved_view.get_dashboard", return_value=_dashboard()),
         patch(
-            f"{TOOLS}.save_dashboard_view.get_dashboard_permalink_data_mask",
+            f"{TOOLS}.save_saved_view.get_dashboard_permalink_data_mask",
             return_value={REGION: REGION_MASK},
         ) as read_permalink,
-        patch(f"{TOOLS}.save_dashboard_view.CreateDashboardSavedViewCommand", create),
+        patch(f"{TOOLS}.save_saved_view.CreateDashboardSavedViewCommand", create),
     ):
         result = await _call(
             mcp_server,
-            "save_dashboard_view",
+            "save_saved_view",
             {
                 "dashboard_id": "sales",
                 "name": "APAC",
@@ -202,21 +202,21 @@ async def test_save_dashboard_view_from_a_permalink(mcp_server: object) -> None:
 
 
 @pytest.mark.asyncio
-async def test_save_dashboard_view_rejects_a_foreign_permalink(
+async def test_save_saved_view_rejects_a_foreign_permalink(
     mcp_server: object,
 ) -> None:
     create = Mock()
     with (
-        patch(f"{TOOLS}.save_dashboard_view.get_dashboard", return_value=_dashboard()),
+        patch(f"{TOOLS}.save_saved_view.get_dashboard", return_value=_dashboard()),
         patch(
-            f"{TOOLS}.save_dashboard_view.get_dashboard_permalink_data_mask",
+            f"{TOOLS}.save_saved_view.get_dashboard_permalink_data_mask",
             side_effect=ValueError("Base permalink does not belong to dashboard 3."),
         ),
-        patch(f"{TOOLS}.save_dashboard_view.CreateDashboardSavedViewCommand", create),
+        patch(f"{TOOLS}.save_saved_view.CreateDashboardSavedViewCommand", create),
     ):
         result = await _call(
             mcp_server,
-            "save_dashboard_view",
+            "save_saved_view",
             {"dashboard_id": 3, "name": "APAC", "permalink_key": "abc"},
         )
 
@@ -225,17 +225,17 @@ async def test_save_dashboard_view_rejects_a_foreign_permalink(
 
 
 @pytest.mark.asyncio
-async def test_save_dashboard_view_reports_a_taken_name(mcp_server: object) -> None:
+async def test_save_saved_view_reports_a_taken_name(mcp_server: object) -> None:
     create = Mock()
     create.return_value.run.side_effect = DashboardSavedViewInvalidError(
         exceptions=[DashboardSavedViewNameExistsValidationError()]
     )
     with (
-        patch(f"{TOOLS}.save_dashboard_view.get_dashboard", return_value=_dashboard()),
-        patch(f"{TOOLS}.save_dashboard_view.CreateDashboardSavedViewCommand", create),
+        patch(f"{TOOLS}.save_saved_view.get_dashboard", return_value=_dashboard()),
+        patch(f"{TOOLS}.save_saved_view.CreateDashboardSavedViewCommand", create),
     ):
         result = await _call(
-            mcp_server, "save_dashboard_view", {"dashboard_id": 3, "name": "APAC"}
+            mcp_server, "save_saved_view", {"dashboard_id": 3, "name": "APAC"}
         )
 
     # Without a permalink the dashboard's default selections are saved.
@@ -250,7 +250,7 @@ async def test_save_dashboard_view_reports_a_taken_name(mcp_server: object) -> N
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("clear_quarter", [False, True])
-async def test_apply_dashboard_view_returns_the_filtered_data(
+async def test_apply_saved_view_returns_the_filtered_data(
     mcp_server: object,
     clear_quarter: bool,
 ) -> None:
@@ -290,21 +290,21 @@ async def test_apply_dashboard_view_returns_the_filtered_data(
     with (
         patch(f"{HELPERS}.ListDashboardSavedViewsCommand", _list_command([view])),
         patch(
-            f"{TOOLS}.apply_dashboard_view.resolve_view", return_value=resolved
+            f"{TOOLS}.apply_saved_view.resolve_view", return_value=resolved
         ) as resolve,
         patch(
-            f"{TOOLS}.apply_dashboard_view.create_dashboard_permalink",
+            f"{TOOLS}.apply_saved_view.create_dashboard_permalink",
             return_value="perma",
         ) as create_permalink,
-        patch(f"{TOOLS}.apply_dashboard_view.log_view_event") as log_event,
+        patch(f"{TOOLS}.apply_saved_view.log_view_event") as log_event,
         patch(
-            f"{TOOLS}.apply_dashboard_view.collect_dashboard_data",
+            f"{TOOLS}.apply_saved_view.collect_dashboard_data",
             side_effect=collect_data,
         ),
     ):
         result = await _call(
             mcp_server,
-            "apply_dashboard_view",
+            "apply_saved_view",
             {"dashboard_id": 3, "view_name": "apac WEEKLY", "max_charts": 5},
         )
 
@@ -346,7 +346,7 @@ async def test_apply_dashboard_view_returns_the_filtered_data(
 
 
 @pytest.mark.asyncio
-async def test_apply_dashboard_view_without_data(mcp_server: object) -> None:
+async def test_apply_saved_view_without_data(mcp_server: object) -> None:
     view = _view()
     resolved = ResolvedDashboardSavedView(
         view=view,  # type: ignore[arg-type]
@@ -354,17 +354,17 @@ async def test_apply_dashboard_view_without_data(mcp_server: object) -> None:
     )
     with (
         patch(f"{HELPERS}.ListDashboardSavedViewsCommand", _list_command([view])),
-        patch(f"{TOOLS}.apply_dashboard_view.resolve_view", return_value=resolved),
+        patch(f"{TOOLS}.apply_saved_view.resolve_view", return_value=resolved),
         patch(
-            f"{TOOLS}.apply_dashboard_view.create_dashboard_permalink",
+            f"{TOOLS}.apply_saved_view.create_dashboard_permalink",
             return_value="perma",
         ),
-        patch(f"{TOOLS}.apply_dashboard_view.log_view_event"),
-        patch(f"{TOOLS}.apply_dashboard_view.collect_dashboard_data") as collect,
+        patch(f"{TOOLS}.apply_saved_view.log_view_event"),
+        patch(f"{TOOLS}.apply_saved_view.collect_dashboard_data") as collect,
     ):
         result = await _call(
             mcp_server,
-            "apply_dashboard_view",
+            "apply_saved_view",
             {"dashboard_id": 3, "view_id": str(VIEW_UUID), "include_data": False},
         )
 
@@ -374,11 +374,11 @@ async def test_apply_dashboard_view_without_data(mcp_server: object) -> None:
 
 
 @pytest.mark.asyncio
-async def test_apply_dashboard_view_unknown_view(mcp_server: object) -> None:
+async def test_apply_saved_view_unknown_view(mcp_server: object) -> None:
     with patch(f"{HELPERS}.ListDashboardSavedViewsCommand", _list_command([_view()])):
         result = await _call(
             mcp_server,
-            "apply_dashboard_view",
+            "apply_saved_view",
             {"dashboard_id": 3, "view_id": str(OTHER_UUID)},
         )
 
@@ -386,19 +386,19 @@ async def test_apply_dashboard_view_unknown_view(mcp_server: object) -> None:
 
 
 @pytest.mark.asyncio
-async def test_set_dashboard_default_view(mcp_server: object) -> None:
+async def test_set_my_default_saved_view(mcp_server: object) -> None:
     update = Mock()
     update.return_value.run.return_value = _view(is_default=True)
     with (
         patch(f"{HELPERS}.ListDashboardSavedViewsCommand", _list_command([_view()])),
         patch(
-            f"{TOOLS}.set_dashboard_default_view.UpdateDashboardSavedViewCommand",
+            f"{TOOLS}.set_my_default_saved_view.UpdateDashboardSavedViewCommand",
             update,
         ),
     ):
         result = await _call(
             mcp_server,
-            "set_dashboard_default_view",
+            "set_my_default_saved_view",
             {"dashboard_id": 3, "view_name": "APAC weekly"},
         )
 
@@ -411,11 +411,11 @@ async def test_clear_dashboard_default_view(mcp_server: object) -> None:
     clear = Mock()
     clear.return_value.run.return_value = _dashboard()
     with patch(
-        f"{TOOLS}.set_dashboard_default_view.ClearDashboardSavedViewDefaultCommand",
+        f"{TOOLS}.set_my_default_saved_view.ClearDashboardSavedViewDefaultCommand",
         clear,
     ):
         result = await _call(
-            mcp_server, "set_dashboard_default_view", {"dashboard_id": 3}
+            mcp_server, "set_my_default_saved_view", {"dashboard_id": 3}
         )
 
     clear.assert_called_once_with(3)
@@ -485,7 +485,7 @@ def test_saved_view_write_instructions_match_permissions() -> None:
     from superset.mcp_service.app import get_default_instructions
 
     instructions = get_default_instructions()
-    for name in ("save_dashboard_view", "set_dashboard_default_view"):
+    for name in ("save_saved_view", "set_my_default_saved_view"):
         line = next(
             line for line in instructions.splitlines() if line.startswith(f"- {name}:")
         )

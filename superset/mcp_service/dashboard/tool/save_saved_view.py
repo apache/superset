@@ -37,8 +37,8 @@ from superset.mcp_service.dashboard.permalink import (
 )
 from superset.mcp_service.dashboard.saved_views import known_error_message, view_info
 from superset.mcp_service.dashboard.schemas import (
-    SaveDashboardViewRequest,
-    SaveDashboardViewResponse,
+    SaveSavedViewRequest,
+    SaveSavedViewResponse,
 )
 from superset.mcp_service.utils.tool_errors import report_tool_error
 
@@ -51,7 +51,7 @@ PERMALINK_REJECTED = (
 
 @tool(
     tags=["mutate"],
-    class_permission_name="DashboardSavedViewRestApi",
+    class_permission_name="DashboardSavedView",
     method_permission_name="write",
     annotations=ToolAnnotations(
         title="Save a dashboard view",
@@ -61,9 +61,9 @@ PERMALINK_REJECTED = (
         openWorldHint=False,
     ),
 )
-async def save_dashboard_view(
-    request: SaveDashboardViewRequest, ctx: Context
-) -> SaveDashboardViewResponse:
+async def save_saved_view(
+    request: SaveSavedViewRequest, ctx: Context
+) -> SaveSavedViewResponse:
     """Save filter selections as a named view for the calling user.
 
     The view is personal: it never changes the dashboard for anyone else.
@@ -77,7 +77,7 @@ async def save_dashboard_view(
         % (request.dashboard_id, request.is_default)
     )
     try:
-        with event_logger.log_context(action="mcp.save_dashboard_view.lookup"):
+        with event_logger.log_context(action="mcp.save_saved_view.lookup"):
             dashboard = get_dashboard(request.dashboard_id)
         # Capture defaults as selections, not as a pointer to future dashboard
         # defaults. A permalink may contain only the filters it overrides.
@@ -87,9 +87,7 @@ async def save_dashboard_view(
         }
         if request.permalink_key:
             try:
-                with event_logger.log_context(
-                    action="mcp.save_dashboard_view.permalink"
-                ):
+                with event_logger.log_context(action="mcp.save_saved_view.permalink"):
                     overrides = get_dashboard_permalink_data_mask(
                         extract_dashboard_permalink_key(request.permalink_key),
                         dashboard.id,
@@ -101,8 +99,8 @@ async def save_dashboard_view(
                 await ctx.warning(
                     "Permalink rejected: dashboard_id=%s" % (dashboard.id,)
                 )
-                return SaveDashboardViewResponse(error=PERMALINK_REJECTED)
-        with event_logger.log_context(action="mcp.save_dashboard_view.db_write"):
+                return SaveSavedViewResponse(error=PERMALINK_REJECTED)
+        with event_logger.log_context(action="mcp.save_saved_view.db_write"):
             view = CreateDashboardSavedViewCommand(
                 dashboard.id,
                 {
@@ -111,7 +109,7 @@ async def save_dashboard_view(
                     "is_default": request.is_default,
                 },
             ).run()
-        return SaveDashboardViewResponse(
+        return SaveSavedViewResponse(
             dashboard_id=dashboard.id,
             view=view_info(view, native_filter_configs(dashboard)),
         )
@@ -123,4 +121,4 @@ async def save_dashboard_view(
                 exc,
                 dashboard_id=request.dashboard_id,
             )
-        return SaveDashboardViewResponse(error=message)
+        return SaveSavedViewResponse(error=message)

@@ -62,7 +62,7 @@ class DashboardSavedViewLimitValidationError(ValidationError):
         super().__init__(
             [
                 _(
-                    "You can save at most %(limit)s views on a dashboard. "
+                    "You can save at most %(limit)s views per user per dashboard. "
                     "Delete a view to save a new one.",
                     limit=limit,
                 )

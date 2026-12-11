@@ -46,8 +46,8 @@ export function useSavedViewsAvailable(): boolean {
   return (
     isFeatureEnabled(FeatureFlag.DashboardSavedViews) &&
     user?.userId != null &&
-    findPermission('can_read', 'DashboardSavedViewRestApi', user.roles) &&
-    findPermission('can_write', 'DashboardSavedViewRestApi', user.roles) &&
+    findPermission('can_read', 'DashboardSavedView', user.roles) &&
+    findPermission('can_write', 'DashboardSavedView', user.roles) &&
     !isEmbedded()
   );
 }

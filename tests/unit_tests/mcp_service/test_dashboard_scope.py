@@ -1319,7 +1319,7 @@ def test_saved_view_rows_are_refused_under_scope(include_data: bool | None) -> N
         scope_header(encode(CHART_SCOPE)),
         pytest.raises(MCPDashboardScopeError, match="include_data=false"),
     ):
-        _rewrite("apply_dashboard_view", request)
+        _rewrite("apply_saved_view", request)
 
 
 def test_saved_view_permalink_is_allowed_under_scope() -> None:
@@ -1330,7 +1330,7 @@ def test_saved_view_permalink_is_allowed_under_scope() -> None:
         "include_data": False,
     }
     with scope_header(encode(CHART_SCOPE)):
-        assert _rewrite("apply_dashboard_view", request) is request
+        assert _rewrite("apply_saved_view", request) is request
 
 
 def test_definition_changes_are_allowed_without_a_scope() -> None:

@@ -4193,12 +4193,12 @@ class DashboardViewReference(BaseModel):
         return value
 
 
-class ListDashboardViewsRequest(DashboardViewReference):
-    """Request schema for list_dashboard_views."""
+class ListSavedViewsRequest(DashboardViewReference):
+    """Request schema for list_saved_views."""
 
 
-class ListDashboardViewsResponse(BaseModel):
-    """Response schema for list_dashboard_views."""
+class ListSavedViewsResponse(BaseModel):
+    """Response schema for list_saved_views."""
 
     dashboard_id: int | None = Field(None, description="Dashboard ID")
     views: List[DashboardViewInfo] = Field(
@@ -4210,8 +4210,8 @@ class ListDashboardViewsResponse(BaseModel):
     error: str | None = Field(None, description="Error message, if any")
 
 
-class SaveDashboardViewRequest(DashboardViewReference):
-    """Request schema for save_dashboard_view."""
+class SaveSavedViewRequest(DashboardViewReference):
+    """Request schema for save_saved_view."""
 
     name: str = Field(
         ...,
@@ -4241,19 +4241,19 @@ class SaveDashboardViewRequest(DashboardViewReference):
         return value
 
 
-class SaveDashboardViewResponse(BaseModel):
-    """Response schema for save_dashboard_view."""
+class SaveSavedViewResponse(BaseModel):
+    """Response schema for save_saved_view."""
 
     dashboard_id: int | None = Field(None, description="Dashboard ID")
     view: DashboardViewInfo | None = Field(None, description="The saved view")
     error: str | None = Field(None, description="Error message, if any")
 
 
-class ApplyDashboardViewRequest(DashboardViewReference):
-    """Request schema for apply_dashboard_view."""
+class ApplySavedViewRequest(DashboardViewReference):
+    """Request schema for apply_saved_view."""
 
     view_id: str | None = Field(
-        None, min_length=1, description="View ID from list_dashboard_views"
+        None, min_length=1, description="View ID from list_saved_views"
     )
     view_name: str | None = Field(
         None,
@@ -4275,7 +4275,7 @@ class ApplyDashboardViewRequest(DashboardViewReference):
     )
 
     @model_validator(mode="after")
-    def require_one_view(self) -> "ApplyDashboardViewRequest":
+    def require_one_view(self) -> "ApplySavedViewRequest":
         if bool(self.view_id) == bool(self.view_name):
             raise ValueError("Pass exactly one of view_id or view_name")
         return self
@@ -4295,8 +4295,8 @@ class SkippedViewFilter(BaseModel):
     values: List[Any] = Field(default_factory=list, description="Skipped values")
 
 
-class ApplyDashboardViewResponse(BaseModel):
-    """Response schema for apply_dashboard_view."""
+class ApplySavedViewResponse(BaseModel):
+    """Response schema for apply_saved_view."""
 
     dashboard_id: int | None = Field(None, description="Dashboard ID")
     view: DashboardViewInfo | None = Field(None, description="The applied view")
@@ -4317,8 +4317,8 @@ class ApplyDashboardViewResponse(BaseModel):
     error: str | None = Field(None, description="Error message, if any")
 
 
-class SetDashboardDefaultViewRequest(DashboardViewReference):
-    """Request schema for set_dashboard_default_view."""
+class SetMyDefaultSavedViewRequest(DashboardViewReference):
+    """Request schema for set_my_default_saved_view."""
 
     view_id: str | None = Field(
         None,
@@ -4330,14 +4330,14 @@ class SetDashboardDefaultViewRequest(DashboardViewReference):
     )
 
     @model_validator(mode="after")
-    def at_most_one_view(self) -> "SetDashboardDefaultViewRequest":
+    def at_most_one_view(self) -> "SetMyDefaultSavedViewRequest":
         if self.view_id and self.view_name:
             raise ValueError("Pass at most one of view_id or view_name")
         return self
 
 
-class SetDashboardDefaultViewResponse(BaseModel):
-    """Response schema for set_dashboard_default_view."""
+class SetMyDefaultSavedViewResponse(BaseModel):
+    """Response schema for set_my_default_saved_view."""
 
     dashboard_id: int | None = Field(None, description="Dashboard ID")
     default_view: DashboardViewInfo | None = Field(

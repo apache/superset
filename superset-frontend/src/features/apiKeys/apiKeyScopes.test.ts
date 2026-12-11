@@ -29,8 +29,8 @@ test('offers read and write scopes for every supported resource', () => {
     value: 'superset:dashboard:read',
   });
   expect(API_KEY_SCOPE_OPTIONS).toContainEqual({
-    label: 'superset:dashboardview:write',
-    value: 'superset:dashboardview:write',
+    label: 'superset:saved_view:write',
+    value: 'superset:saved_view:write',
   });
   expect(API_KEY_SCOPE_OPTIONS).toContainEqual({
     label: 'superset:sqllab:write',

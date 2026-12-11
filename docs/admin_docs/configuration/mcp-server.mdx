@@ -297,23 +297,24 @@ them.
 
 With the `DASHBOARD_SAVED_VIEWS` feature flag on, agents can also work with
 the calling user's saved dashboard views, the named personal filter selections
-users keep in the dashboard filter bar. `list_dashboard_views` lists them,
-`save_dashboard_view` saves the selections of an `apply_dashboard_filters`
+users keep in the dashboard filter bar. The cap is
+`DASHBOARD_SAVED_VIEWS_MAX_PER_USER` (25 by default), per user per dashboard. `list_saved_views` lists them,
+`save_saved_view` saves the selections of an `apply_dashboard_filters`
 `permalink_key` (or the dashboard defaults) under a name, and
-`set_dashboard_default_view` sets or clears the view the dashboard opens with
-for the user. `apply_dashboard_view` returns a permalink with the view applied
+`set_my_default_saved_view` sets or clears the view the dashboard opens with
+for the user. `apply_saved_view` returns a permalink with the view applied
 and, unless `include_data` is false, the charts' data as `get_dashboard_data`
 returns it: filters the view does not cover keep their defaults, and charts run
 with the caller's own permissions and row level security. Selections of removed
 filters and select values that no longer exist are skipped and listed in
 `skipped`. These tools enforce the same permissions as the saved-view REST
-API: `can_read` on `DashboardSavedViewRestApi` for list/apply, and `can_write`
+API: `can_read` on `DashboardSavedView` for list/apply, and `can_write`
 for saving or changing the default. Scoped tokens need
-`superset:dashboardview:read` or `superset:dashboardview:write`, respectively,
+`superset:saved_view:read` or `superset:saved_view:write`, respectively,
 which a user can issue with the same saved-view permissions; dashboard scopes
 do not cover saved views, and a read-only token cannot save a view or change
 the default. They are refused for guest-token and anonymous users. In a
-dashboard-scoped conversation `apply_dashboard_view` only runs with
+dashboard-scoped conversation `apply_saved_view` only runs with
 `include_data=false`.
 
 After creating a dashboard permalink, `apply_dashboard_filters` attempts a
@@ -1449,8 +1450,8 @@ Each tool declares one or more required FAB permissions. The table below maps to
 | `list_charts`, `get_chart_info`, `get_chart_data`, `get_chart_preview`, `generate_chart`, `update_chart` | `can_read` on `Chart` (read), `can_write` on `Chart` (mutate)         |
 | `list_dashboards`, `get_dashboard_info`, `generate_dashboard`, `add_chart_to_existing_dashboard`         | `can_read` on `Dashboard` (read), `can_write` on `Dashboard` (mutate) |
 | `get_dashboard_data`                                                                                     | `can_read` on `Dashboard` **and** `can_read` on `Chart` (it reads chart data across the dashboard) |
-| `list_dashboard_views`, `apply_dashboard_view` | `can_read` on `DashboardSavedViewRestApi`; applying with data also needs `can_read` on `Chart` |
-| `save_dashboard_view`, `set_dashboard_default_view` | `can_write` on `DashboardSavedViewRestApi` |
+| `list_saved_views`, `apply_saved_view` | `can_read` on `DashboardSavedView`; applying with data also needs `can_read` on `Chart` |
+| `save_saved_view`, `set_my_default_saved_view` | `can_write` on `DashboardSavedView` |
 | `list_datasets`, `get_dataset_info`, `create_virtual_dataset`                                            | `can_read` on `Dataset` (read), `can_write` on `Dataset` (mutate)     |
 | `list_metrics`, `get_table`, `get_compatible_dimensions`, `get_compatible_metrics`                        | `can_read` on `Dataset`, plus a data-model metadata permission (`can_get_drill_info`, `can_get_or_create_dataset`, or `can_write` on `Dataset`); external semantic views also enforce their own datasource access check |
 | `list_databases`, `get_database_info`                                                                    | `can_read` on `Database`                                              |

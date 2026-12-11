@@ -35,8 +35,8 @@ from superset.mcp_service.dashboard.saved_views import (
     view_info,
 )
 from superset.mcp_service.dashboard.schemas import (
-    SetDashboardDefaultViewRequest,
-    SetDashboardDefaultViewResponse,
+    SetMyDefaultSavedViewRequest,
+    SetMyDefaultSavedViewResponse,
 )
 from superset.mcp_service.utils.tool_errors import report_tool_error
 
@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 
 @tool(
     tags=["mutate"],
-    class_permission_name="DashboardSavedViewRestApi",
+    class_permission_name="DashboardSavedView",
     method_permission_name="write",  # a personal setting, not a dashboard change
     annotations=ToolAnnotations(
         title="Set my default dashboard view",
@@ -55,9 +55,9 @@ logger = logging.getLogger(__name__)
         openWorldHint=False,
     ),
 )
-async def set_dashboard_default_view(
-    request: SetDashboardDefaultViewRequest, ctx: Context
-) -> SetDashboardDefaultViewResponse:
+async def set_my_default_saved_view(
+    request: SetMyDefaultSavedViewRequest, ctx: Context
+) -> SetMyDefaultSavedViewResponse:
     """Choose the saved view a dashboard opens with for the calling user.
 
     Pass view_id or view_name to make that view the default (replacing any
@@ -67,7 +67,7 @@ async def set_dashboard_default_view(
     """
     await ctx.info("Setting default view: dashboard_id=%s" % (request.dashboard_id,))
     try:
-        with event_logger.log_context(action="mcp.set_dashboard_default_view.db_write"):
+        with event_logger.log_context(action="mcp.set_my_default_saved_view.db_write"):
             if request.view_id or request.view_name:
                 dashboard, view = find_view(
                     request.dashboard_id, request.view_id, request.view_name
@@ -81,7 +81,7 @@ async def set_dashboard_default_view(
                     request.dashboard_id
                 ).run()
                 default = None
-        return SetDashboardDefaultViewResponse(
+        return SetMyDefaultSavedViewResponse(
             dashboard_id=dashboard.id, default_view=default
         )
     except Exception as exc:  # noqa: BLE001
@@ -92,4 +92,4 @@ async def set_dashboard_default_view(
                 exc,
                 dashboard_id=request.dashboard_id,
             )
-        return SetDashboardDefaultViewResponse(error=message)
+        return SetMyDefaultSavedViewResponse(error=message)
