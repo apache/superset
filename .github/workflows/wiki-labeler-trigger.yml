@@ -22,6 +22,8 @@ name: "Wiki Labeler Trigger"
 
 on:
   pull_request:
+    # Keeps ready_for_review, unlike the CI workflows: wiki-labeler.yml skips
+    # review requests on drafts, so the ready pass is the one that sends them.
     types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled]
 
 # wiki-labeler.yml reads the action and PR number back out of this name.
