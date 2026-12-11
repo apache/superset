@@ -69,6 +69,10 @@ from superset.mcp_service.common.pagination_schemas import (
     PaginatedResponse,
 )
 from superset.mcp_service.common.time_range_validation import validate_time_range
+from superset.mcp_service.common.version_schemas import (
+    ListVersionsRequestFields,
+    RestoreVersionRequestFields,
+)
 from superset.mcp_service.privacy import (
     filter_user_directory_fields,
     strip_user_directory_fields_from_schema,
@@ -7628,6 +7632,14 @@ class RestoreChartResponse(BaseModel):
             "retry; ask the user)."
         ),
     )
+
+
+class ListChartVersionsRequest(ListVersionsRequestFields):
+    """Request schema for list_chart_versions."""
+
+
+class RestoreChartVersionRequest(RestoreVersionRequestFields):
+    """Request schema for restore_chart_version."""
 
 
 # Rebuild ChartInfo so Pydantic can resolve the ChartFiltersInfo forward reference.
