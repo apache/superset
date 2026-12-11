@@ -11,6 +11,7 @@ on:
   pull_request:
     paths:
     - ".github/scripts/**"
+    - ".github/workflows/pr-lint.yml"
     - ".github/workflows/wiki-labels-lint.yml"
 
 concurrency:
@@ -51,18 +52,22 @@ jobs:
           const wiki = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/wiki-labels.js`);
           await wiki.lintPages({ github, context, core }, `${process.env.GITHUB_WORKSPACE}/wiki`);
 
-  # Unit tests for the script, for PRs that change it.
+  # Unit tests for the scripts (wiki labels and pr-sweep.yml's), for PRs
+  # that change them.
   test:
     name: wiki-labels-test
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-26.04
     steps:
-    - name: Check out the wiki label script
+    - name: Check out the scripts
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-        sparse-checkout: .github/scripts
+        # pr-sweep.test.js compares its title regex with pr-lint.yml's.
+        sparse-checkout: |
+          .github/scripts
+          .github/workflows/pr-lint.yml
         sparse-checkout-cone-mode: false
 
     - name: Run the tests
-      run: node --test .github/scripts/wiki-labels.test.js
+      run: node --test .github/scripts/*.test.js
