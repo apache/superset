@@ -30,7 +30,6 @@ import {
   type LimitFailure,
   type LimitField,
   type LimitReason,
-  parseServerDate,
 } from './rules';
 
 export type LimitCheck = { timeRange: string; seeded?: boolean } & (
@@ -86,7 +85,6 @@ export const asLimitFailure = (failure: CheckFailurePayload): LimitFailure => ({
   rule: failure.rule,
   field: failure.field,
   limit: failure.limit,
-  bound: parseServerDate(failure.bound) ?? undefined,
   lengthText: failure.length_text,
   message: failure.message,
 });

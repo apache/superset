@@ -424,10 +424,7 @@ export default function useExploreTimeRangeCheck({
           status: judgement.status,
           optionReasons,
           earliestStart,
-          // Dates as the server sent them, so the store stays serializable.
-          failures: judgement.failures.map(
-            ({ bound: _bound, ...rest }) => rest,
-          ),
+          failures: judgement.failures,
           ...timeRangeCheckErrors(judgement.failures, {
             controls: controlsNow,
             formData: body,

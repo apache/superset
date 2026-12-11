@@ -29,15 +29,10 @@ export {
 export {
   SEPARATOR,
   fetchTimeRange,
-  fetchTimeRanges,
-  fetchTimeRangeList,
   formatResolvedTimeRange,
 } from './fetchTimeRange';
 export type {
   ResolvedTimeRange,
-  ResolvedTimeRanges,
-  ResolvedTimeRangeList,
-  TimeRangeError,
   TimeRangeRequestOptions,
 } from './fetchTimeRange';
 export { customTimeRangeDecode } from './customTimeRangeDecode';
