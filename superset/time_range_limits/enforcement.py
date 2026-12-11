@@ -2374,7 +2374,8 @@ def _report_shows(
             _shown(position, parents, path, active_tabs) for path in anchor_paths
         )
 
-    return shows, list(chart_parents)
+    # A ``chartId`` of ``true`` is the chart id 1, as ``_layout_walk`` reads it.
+    return shows, list(map(int, chart_parents))
 
 
 def report_dashboard_charts(

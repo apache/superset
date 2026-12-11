@@ -65,7 +65,7 @@ type Loaded =
 type Rendered =
   | { status: 'loading' }
   | { status: 'failed' }
-  | { status: 'loaded'; charts: RenderedCharts };
+  | { status: 'loaded'; charts: RenderedCharts; dashboardId: number };
 
 const OFF: ReportFilterLimits = { status: 'off' };
 const UNAVAILABLE: ReportFilterLimits = { status: 'unavailable' };
@@ -145,10 +145,11 @@ async function loadLimits(dashboardId: number) {
 /**
  * The parts of the report's dashboard state the server reads to pick the
  * tabs it renders, as rison. A key set to `undefined` is sent as `null`, so
- * it still hides the keys after it, as an `anchor` key does.
+ * it still hides the keys after it, as an `anchor` key does. The server
+ * ignores them while `ALERT_REPORT_TABS` is off.
  */
-function reportPages(dashboardState: unknown, tabsEnabled: boolean) {
-  if (!tabsEnabled || !isObject(dashboardState)) {
+function reportPages(dashboardState: unknown) {
+  if (!isObject(dashboardState)) {
     return {};
   }
   return Object.fromEntries(
@@ -199,13 +200,13 @@ function renderedDatasets(
  * report renders, as the server reports them for the report's tabs. Limits
  * that can't be loaded or come back incomplete, a dataset policy that failed
  * and a rendered chart in scope without a known datasource make the filter
- * `unavailable`; `retry` loads them again. With no `dashboardId` (no
- * dashboard, or not a report) every filter is `off`.
+ * `unavailable`; `retry` loads them again. While a tab change loads, the
+ * last answer stays. With no `dashboardId` (no dashboard, or not a report)
+ * every filter is `off`.
  */
 export default function useDashboardFilterLimits(
   dashboardId: number | undefined,
   dashboardState: unknown,
-  tabsEnabled: boolean,
 ) {
   const enabled =
     !!dashboardId && isFeatureEnabled(FeatureFlag.TimeRangeLimits);
@@ -240,8 +241,8 @@ export default function useDashboardFilterLimits(
   }, [enabled, dashboardId, attempt]);
 
   const pages = useMemo(
-    () => rison.encode(reportPages(dashboardState, tabsEnabled)),
-    [dashboardState, tabsEnabled],
+    () => rison.encode(reportPages(dashboardState)),
+    [dashboardState],
   );
   const needsRendered =
     loaded.status === 'loaded' &&
@@ -254,7 +255,6 @@ export default function useDashboardFilterLimits(
       return undefined;
     }
     let active = true;
-    setRendered({ status: 'loading', request });
     const query = `(dashboard_id:${dashboardId},dashboard_state:${pages})`;
     getResult(`/api/v1/report/rendered_charts/?q=${encodeURIComponent(query)}`)
       .then(result => {
@@ -262,6 +262,7 @@ export default function useDashboardFilterLimits(
           setRendered({
             status: 'loaded',
             charts: renderedChartsOf(result),
+            dashboardId,
             request,
           });
         }
@@ -292,7 +293,11 @@ export default function useDashboardFilterLimits(
       const { payload, charts } = loaded;
       let datasetIds: Set<number | null> | null = null;
       if (charts) {
-        if (rendered.request !== request || rendered.status === 'loading') {
+        const current =
+          rendered.request === request ||
+          (rendered.status === 'loaded' &&
+            rendered.dashboardId === dashboardId);
+        if (!current || rendered.status === 'loading') {
           return { status: 'loading' };
         }
         if (rendered.status === 'failed') {

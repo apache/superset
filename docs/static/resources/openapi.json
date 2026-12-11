@@ -15854,29 +15854,6 @@
         },
         "type": "object"
       },
-      "TimeRangeLimitsReportChartsSchema": {
-        "properties": {
-          "charts": {
-            "additionalProperties": {
-              "nullable": true
-            },
-            "description": "Each chart id the report renders: its dataset id; null when its datasource isn't a dataset; \"unknown\" when the caller can't access the chart, it has no datasource or it isn't a chart of the dashboard.",
-            "type": "object"
-          },
-          "known_charts": {
-            "description": "The ids of the dashboard's charts and of the charts its layout places.",
-            "items": {
-              "type": "integer"
-            },
-            "type": "array"
-          },
-          "missing_rendered": {
-            "description": "Whether a chart that isn't in the layout renders.",
-            "type": "boolean"
-          }
-        },
-        "type": "object"
-      },
       "TimeRangeLimitsResponseSchema": {
         "properties": {
           "display_labels": {
@@ -17261,6 +17238,20 @@
         },
         "type": "object"
       },
+      "get_rendered_charts_schema": {
+        "properties": {
+          "dashboard_id": {
+            "type": "integer"
+          },
+          "dashboard_state": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "dashboard_id"
+        ],
+        "type": "object"
+      },
       "get_slack_channels_schema": {
         "properties": {
           "exact_match": {
@@ -17345,31 +17336,6 @@
         "properties": {
           "force": {
             "type": "boolean"
-          }
-        },
-        "type": "object"
-      },
-      "time_range_limits_report_charts_schema": {
-        "properties": {
-          "dashboard_state": {
-            "properties": {
-              "activeTabs": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              "anchor": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "hash": {
-                "type": "string"
-              }
-            },
-            "type": "object"
           }
         },
         "type": "object"
@@ -24217,74 +24183,6 @@
           }
         ],
         "summary": "List the charts and filter defaults a dashboard policy would refuse",
-        "tags": [
-          "Dashboards"
-        ]
-      }
-    },
-    "/api/v1/dashboard/{id_or_slug}/time_range_limits/report_charts/": {
-      "get": {
-        "description": "The charts a report with the given dashboard state (its tabs and anchor) renders, as a report checks its time range limits, each with the dataset the caller may see. Writes nothing and runs no data query.",
-        "parameters": [
-          {
-            "description": "Either the id of the dashboard, or its slug",
-            "in": "path",
-            "name": "id_or_slug",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/time_range_limits_report_charts_schema"
-                }
-              }
-            },
-            "in": "query",
-            "name": "q"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "result": {
-                      "$ref": "#/components/schemas/TimeRangeLimitsReportChartsSchema"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "The charts the report renders"
-          },
-          "400": {
-            "$ref": "#/components/responses/400"
-          },
-          "401": {
-            "$ref": "#/components/responses/401"
-          },
-          "403": {
-            "$ref": "#/components/responses/403"
-          },
-          "404": {
-            "$ref": "#/components/responses/404"
-          }
-        },
-        "security": [
-          {
-            "jwt": []
-          },
-          {
-            "api_key": []
-          }
-        ],
-        "summary": "List the charts a dashboard report renders, with their datasets",
         "tags": [
           "Dashboards"
         ]
@@ -33399,6 +33297,82 @@
           }
         ],
         "summary": "Get related fields data",
+        "tags": [
+          "Report Schedules"
+        ]
+      }
+    },
+    "/api/v1/report/rendered_charts/": {
+      "get": {
+        "description": "Splits the dashboard's charts into those a report with the given dashboard state (anchor, hash, activeTabs) renders and those it doesn't, as a report save checks the report's time range filters.",
+        "parameters": [
+          {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get_rendered_charts_schema"
+                }
+              }
+            },
+            "in": "query",
+            "name": "q"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "properties": {
+                        "hidden": {
+                          "items": {
+                            "type": "integer"
+                          },
+                          "type": "array"
+                        },
+                        "rendered": {
+                          "items": {
+                            "type": "integer"
+                          },
+                          "type": "array"
+                        },
+                        "unplaced_rendered": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The chart ids the report renders and hides"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "List the charts of a dashboard a report renders",
         "tags": [
           "Report Schedules"
         ]

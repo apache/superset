@@ -424,6 +424,8 @@ def test_report_rendered_chart_ids_match_report_state_charts(
         expected
     )
     assert set(slices) <= {*result["rendered"], *result["hidden"]}
+    assert all(type(chart_id) is int for chart_id in result["rendered"])
+    assert all(type(chart_id) is int for chart_id in result["hidden"])
 
 
 def test_report_rendered_chart_ids_include_layout_charts_not_on_the_dashboard() -> None:
@@ -462,3 +464,23 @@ def test_report_rendered_chart_ids_unreadable_layout_renders_every_chart() -> No
     result = report_rendered_chart_ids(dashboard, {"anchor": "TAB-B"}, True)
 
     assert result == {"rendered": [1, 2], "hidden": [], "unplaced_rendered": True}
+
+
+def test_report_rendered_chart_ids_read_a_boolean_chart_id_as_1() -> None:
+    from superset.time_range_limits.enforcement import report_rendered_chart_ids
+
+    position = {
+        "ROOT_ID": {"type": "ROOT", "children": ["TABS-ROOT"]},
+        "TABS-ROOT": {"type": "TABS", "children": ["TAB-A", "TAB-B"]},
+        "TAB-A": {"type": "TAB", "children": ["CHART-2"]},
+        "TAB-B": {"type": "TAB", "children": ["CHART-1"]},
+        "CHART-1": {"type": "CHART", "meta": {"chartId": True}},
+        "CHART-2": {"type": "CHART", "meta": {"chartId": 2}},
+    }
+    dashboard = _dashboard(None, json.dumps(position), [2])
+
+    result = report_rendered_chart_ids(dashboard, {"anchor": "TAB-B"}, True)
+
+    assert json.dumps(result) == (
+        '{"rendered": [1], "hidden": [2], "unplaced_rendered": false}'
+    )
