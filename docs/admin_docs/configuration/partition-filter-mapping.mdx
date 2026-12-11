@@ -90,14 +90,76 @@ An engine spec opts in by setting `supports_partition_filter_mapping = True`.
 
 ## Configuring a mapping
 
-In the dataset editor's **Columns** tab, under *Default Column Settings*, pick a
-**Partition column**. By default the mapping follows the dataset's default datetime column,
-so re-pointing that column moves the mapping with it; set an explicit override if you want it
-pinned to a different column.
+The whole setting is one **Partition filter** card in the dataset editor.
 
-Expand the mapped column's row in *Column Settings* and set the **value transform**: a SQL
-expression containing a `:value` placeholder, which stands for the filter value being
-mirrored. The **Transform preserves ordering** checkbox sits directly beneath it.
+1. Open the dataset, choose **Edit dataset**, and go to the **Columns** tab.
+2. Under *Default Column Settings*, click **+ Set up partition filter**.
+3. Check the three fields, which read as a sentence:
+   - **When charts filter on** — the column whose filters are also applied to the
+     partition column. It follows the dataset's default datetime column, shown as
+     `end_of_call (default)`, unless you pick another column.
+   - **Convert the value** — how a filter value becomes a partition value. Pick one
+     of the engine's presets, or **Custom expression…** to write your own.
+   - **Also filter partition column** — the column the table is partitioned by.
+4. Check the **Example** line under the fields, then **Save**.
+
+Setting up pre-fills all three fields: the default datetime column, the column most
+likely to be the partition column (its name contains `partition`, is `dt` or ends in
+`_key`; otherwise the first integer column that is not temporal), and the preset that
+matches the partition column's type — an epoch preset for an integer key, *Date
+string* for a text key, *Same value* for a date or timestamp key. The Example line
+previews the guess straight away, so correct any field that is wrong before saving.
+
+To remove the partition filter, click the delete icon at the end of the row, or clear
+**Also filter partition column**. This removes the partition column, the column
+override and the conversion together; nothing falls back to the default datetime
+column. Click **Undo** in the confirmation message to put back exactly what was there.
+
+The conversion belongs to the filter, not to a column. Picking another column in
+**When charts filter on** carries the conversion over, and picking the default
+datetime column again goes back to following it, with the conversion unchanged. If you
+change the default datetime column while the filter follows it, the filter moves with
+it and a message says so; click **Keep** in that message to stay on the old column.
+
+In the Columns table, the two columns the filter uses are tagged **Partition** and
+**Mapped**. Their row details say so in one line, with an **Edit partition filter**
+link; the tags and the link scroll back to the card.
+
+### Presets
+
+Hive, Impala and the engines whose specs inherit from them (Spark SQL, Databricks
+Interactive Cluster, Ascend) offer these presets. Each one casts the filter value to a
+timestamp and buckets it, so it is never refused as a raw epoch (see below), and each
+declares that it keeps date order, so time ranges are sped up as soon as it is chosen.
+
+| Preset | Hive / Spark | Impala |
+|---|---|---|
+| Epoch seconds · day | `CAST(floor(unix_timestamp(CAST(:value AS TIMESTAMP)) / 86400) * 86400 AS BIGINT)` | same |
+| Epoch seconds · hour | `CAST(floor(unix_timestamp(CAST(:value AS TIMESTAMP)) / 3600) * 3600 AS BIGINT)` | same |
+| Epoch milliseconds · day | `CAST(floor(unix_timestamp(CAST(:value AS TIMESTAMP)) / 86400) * 86400000 AS BIGINT)` | same |
+| Date string (yyyy-MM-dd) | `date_format(CAST(:value AS TIMESTAMP), 'yyyy-MM-dd')` | `from_timestamp(CAST(:value AS TIMESTAMP), 'yyyy-MM-dd')` |
+| Date number (yyyyMMdd) | `CAST(date_format(CAST(:value AS TIMESTAMP), 'yyyyMMdd') AS INT)` | `CAST(from_timestamp(CAST(:value AS TIMESTAMP), 'yyyyMMdd') AS INT)` |
+| Same value | `:value` | `:value` |
+
+The date presets apply to a date or timestamp column only; choosing one for another
+column says so under the field. No preset converts timezones, and `unix_timestamp`
+reads the value in the evaluating session's timezone, so check that it is UTC — or
+write a custom expression for your pipeline. An engine spec offers presets by setting
+`partition_value_transform_presets`.
+
+A saved or imported expression that matches a preset exactly (ignoring whitespace and
+case), with **Keeps date order** on, reopens under the preset's name. Anything else
+reopens as **Custom expression…** with its SQL.
+
+### Custom expressions
+
+Choosing **Custom expression…** keeps the current preset's SQL in an **Expression**
+field for you to edit: a SQL expression containing a `:value` placeholder, which stands
+for the filter value. **Keeps date order** starts unticked for a custom expression;
+tick it once you are sure the expression keeps order (see below). Editing the
+expression never changes the checkbox. Problems with the expression — a missing
+`:value`, Jinja, a non-deterministic function, or an error from the database — show
+under the field.
 
 No engine default can infer how your pipeline buckets a numeric partition key.
 Enter the expression that actually populates it, including units and timezone.
@@ -136,65 +198,67 @@ microseconds or nanoseconds, the transform returns raw instants, however it is s
 `floor(unix_timestamp(:value))` and `utc_to_unix_micros(:value)` are all declined. A key
 that really stores raw epoch instants is declined too; queries then scan every partition
 but return correct rows. This check cannot catch a wrong bucket size or timezone, so still
-check every transform with **Validate against data**.
+check every transform with **Check against data**.
 
 Dataset time-range bounds already pass through Superset's timezone/hour-offset adjustment
 before mirroring. Do not convert those bounds from the dataset timezone a second time.
 The added partition predicate remains visible in **View query**.
 
-The transform belongs to the column it was written for, so moving the mapping clears it.
-That happens when you change the default datetime column, move the mapping to another
-column, or clear the partition column. The editor asks for confirmation first. **Cancel**
-leaves everything as it was. Selecting the old column again does not restore the transform.
+### The Example line
 
-The editor says filters will be mirrored only once the engine has confirmed the transform.
-That confirmation comes from a preview or from the last stored check. Until then, it says
-pruning has not been confirmed. A new dashboard filter on a mapped dataset starts with a
-*Last week* time range only after that same confirmation.
-The confirmation means the transform produced a filter on this partition column, not that
-it matches your data; use **Validate against data** for that.
+The Example line under the fields shows a sample filter on the column charts filter on
+and the predicate Superset adds for it, exactly as the query carries it, with
+**✓ Works on** and the engine's name once the database has evaluated the conversion.
+For a date column whose conversion keeps date order, the sample is a time range — one
+month, `>= start AND < end` — and the added predicate shows how its bounds come out: the
+upper bound is inclusive (`<=`, see *Strict bounds* below) and the `NULL` partition is
+always admitted. The tag before it says which timezone the sample is read in: UTC, or the
+dataset timezone when one is set in the dataset's Extra JSON (`timezone`).
 
-Each confirmation belongs to one dataset, mapped column and partition column, so a transform
-that works on one column says nothing about the same text on another. Explore's partition
-icon follows the same confirmation: until a chart or preview on that mapping has carried a
-mirror, it stays hidden, and a confirmation recorded while a page is open appears after a
-reload. It reports the mapping, so a filter whose value the query declines to mirror can
-still show it; **View query** remains the authority.
+The example confirms that the database can evaluate the conversion and that Superset can
+build a predicate from it, not that it matches your data; use **Check against data** for
+that. Explore's ⚡ follows the same confirmation: until a chart or preview on that mapping
+has carried a mirror, it stays hidden, and a confirmation recorded while a page is open
+appears after a reload. Each confirmation belongs to one dataset, mapped column and
+partition column. A new dashboard filter on a mapped dataset starts with a *Last week*
+time range only after that same confirmation. The ⚡ reports the mapping, so a filter
+whose value the query declines to mirror can still show it; **View query** remains the
+authority.
 
-### Validate against stored data
+### Check against data
 
-The automatic preview reports **Expression evaluated — data not checked**. This means
-Superset could evaluate the expression and build a predicate, not that it matches your data.
-
-For a physical dataset with a numeric epoch key, enter one to three **existing partition
-keys** (whole numbers within the 64-bit range), then choose **Validate against data**. The
-section is not shown for a text partition key, and a disabled button says what is missing. Superset reads at most 50 rows from each
+For a physical dataset with a numeric epoch key, click **Check against data** under the
+Example line, enter one to three **existing partition keys** (whole numbers within the
+64-bit range), and click **Check against data** again. The link is not shown for a text
+partition key. Superset reads at most 50 rows from each
 selected partition and compares each transformed business value with that same row's
 stored key. It applies your data-access permissions and row-level security. It does not
 run a total-count query or infer sample partitions from the candidate expression.
 
 - **Matched sampled rows** reports the checked rows and covered partitions. This is
   evidence about that sample, not proof for all rows, backfills, or future ingestion.
-- **Partition mismatch found** shows the business value, stored key, and transform output.
-  An output found in another partition still fails the same-row comparison.
-- **Validation inconclusive** names each selected key that had no checkable rows or whose
+- **Partition mismatch found** shows a business value, what the conversion turns it
+  into, and the row's stored key. An output found in another partition still fails the
+  same-row comparison.
+- **Check inconclusive** names each selected key that had no checkable rows or whose
   evaluation/query failed. NULL business values cannot establish a match.
-- **Filters will not be mirrored** means the mapping itself refuses the transform, for
+- **This conversion isn't used** means the mapping itself refuses the transform, for
   example one that answers raw epoch instants. No rows are sampled: rows on the hour
   boundary would match it exactly and report a transform the mirror declines as matching.
 
 Choose partitions containing off-boundary business timestamps, such as 10:47:23, and repeat
 across relevant dates and timezone transitions. The read is restricted to the selected keys;
 a row limit does not guarantee a cheap scan within a large partition. Existing warehouse
-query limits still apply. Changing the candidate clears the displayed validation.
-Validation does not save a global verdict, change chart behavior, or override the bare-epoch
+query limits still apply. Changing the candidate clears the displayed result.
+The check does not save a global verdict, change chart behavior, or override the bare-epoch
 safety refusal. Before enabling a production mapping, compare chart row IDs and counts with
 and without its partition predicates, including equality, IN, and partial-bucket ranges.
 
-### Transform preserves ordering
+### Keeps date order
 
 Range filters — including the Explore time range, the most important case — are only
-mirrored when you check **Transform preserves ordering**.
+mirrored when the conversion keeps date order. Every preset declares that it does; for a
+custom expression, tick **Keeps date order**.
 
 Monotonicity is a property of the *transform*, not of the column's data type.
 `CAST(floor(unix_timestamp(:value) / 3600) * 3600 AS BIGINT)` preserves ordering. `hour(:value)`,
@@ -207,7 +271,7 @@ declare it rather than guessing.
 A *bucketing* transform preserves ordering and is the common case rather than
 an exception: `to_char(:value, 'YYYYMMDD')`, `date(:value)` and
 `CAST(floor(unix_timestamp(:value) / 86400) * 86400 AS BIGINT)` each map a whole day onto one
-partition key, which is exactly what a daily-partitioned table wants. Check the
+partition key, which is exactly what a daily-partitioned table wants. Tick the
 box for these.
 
 One caveat if your partition column is **temporal** and the transform answers with *text*: a
@@ -224,14 +288,15 @@ to make the transform's return type match the column: `date(:value)` or
 `cast(... as date)` rather than `to_char(...)`. A *numeric* partition column — the
 epoch shape, such as `CAST(floor(unix_timestamp(:value) / 3600) * 3600 AS BIGINT)` — is unaffected by any of this.
 
-When the box is unchecked, `=` and `IN` filters still mirror; ranges do not.
+When the box is unticked, `=` and `IN` filters still mirror; ranges do not, and the
+card says so under the checkbox.
 
 ## What is and isn't mirrored
 
 | Filter | Mirrored |
 |---|---|
 | `=`, `IN` | Always, except on a text column whose engine does not compare text exactly, or when the engine compares less of the value than the filter carries |
-| `>`, `>=`, `<`, `<=`, time ranges | Only when the transform preserves ordering — and a strict bound mirrors non-strictly |
+| `>`, `>=`, `<`, `<=`, time ranges | Only when the conversion keeps date order — and a strict bound mirrors non-strictly |
 | `!=`, `NOT IN`, `LIKE`, `ILIKE`, `IS NULL`, `IS TRUE` | Never |
 
 **Strict bounds.** Preserving ordering means non-decreasing, not strictly
@@ -253,8 +318,8 @@ mirror on engines whose default text comparison is exact. Hive and Impala, and t
 that inherit partition filter mapping support from them, compare text exactly, so text
 mappings mirror normally on them. An engine spec that opts in to partition filter mapping but compares text
 case-insensitively would mirror no `=` or `IN` filter through a text mapping. Numeric and
-temporal comparison is exact everywhere, and ranges are unaffected either way — checking
-**Transform preserves ordering** is already a statement about the column's own ordering.
+temporal comparison is exact everywhere, and ranges are unaffected either way — declaring
+that a conversion keeps date order is already a statement about the column's own ordering.
 
 A **fixed-width** character type is its own case, on every engine: `CHAR(2)`, `CHARACTER(2)`
 and PostgreSQL's `bpchar` compare without their trailing blanks, so a stored `'US'` matches a
@@ -341,12 +406,16 @@ Known gaps, all of which are out of scope rather than bugs:
   `Array(Int32)` key, or `region_keys = 'us'` on a PostgreSQL `text[]` one, is not an
   operator that exists. The mapping stores and shows, and the preview says why. Map a scalar
   partition column instead.
-- Dashboard native filters and cross-filters *do* mirror — they arrive as ordinary filters —
-  they just carry no visual indicator in the filter bar.
-- **The Explore glyph is advisory.** It is computed from the dataset's mapping, which knows
-  nothing about any one chart's SQL. A virtual dataset whose SQL consumes a filter through
-  `get_filters(..., remove_filter=True)` gets neither that filter nor its mirror — the
-  query path skips both — yet the glyph still shows. **View query** is the authority.
+- Dashboard native filters and cross-filters *do* mirror — they arrive as ordinary filters.
+  The filter bar carries no indicator, because one filter can reach several datasets;
+  a chart's applied-filters popover shows the ⚡ next to each filter that narrows its
+  dataset's partition column.
+- **The Explore ⚡ is advisory.** It sits at the end of a filter chip or the Time range
+  control, and clicking it opens **View query**. It is computed from the dataset's
+  mapping, which knows nothing about any one chart's SQL. A virtual dataset whose SQL
+  consumes a filter through `get_filters(..., remove_filter=True)` gets neither that
+  filter nor its mirror — the query path skips both — yet the ⚡ still shows.
+  **View query** is the authority.
 
 ## The assumption this rests on
 
@@ -457,7 +526,7 @@ The same goes for a transform that evaluates but answers with something the part
 cannot hold — a number against a text key, or text against a numeric one. Not every engine
 accepts a comparison across those types: Postgres, Trino and BigQuery refuse it outright, and
 SQLite compares it as never equal rather than erroring, which would drop every row the filter
-keeps. So Superset declines the mirror instead. The preview panel names the column and the
+keeps. So Superset declines the mirror instead. The card names the column and the
 value it got, and the fix is to cast the result to the key's own type —
 `date_format(:value, 'yyyyMMddHH')` for a text partition key holding hours.
 
@@ -510,7 +579,7 @@ column resolved back to it.
 | `PARTITION_TRANSFORM_PROBE_FAILURE_CACHE_TIMEOUT` | 5 minutes | How long a failed evaluation is remembered before the database is asked again; 0 retries on every query |
 | `PARTITION_TRANSFORM_PROBE_MAX_VALUES` | 1,000 | Most distinct inputs one evaluation covers, across all of a query's mirrored filters, with each timestamp counted twice; a wider query does not prune. 0 for no cap |
 | `PARTITION_TRANSFORM_PROBE_TIMEOUT` | 10 seconds | How long one evaluation may run before it is abandoned; 0 to disable |
-| `PARTITION_TRANSFORM_PREVIEW_RATE_LIMIT` | 30 | Per-user, per-dataset preview requests per minute; the editor's preview panel runs a real query |
+| `PARTITION_TRANSFORM_PREVIEW_RATE_LIMIT` | 30 | Per-user, per-dataset preview requests per minute; the editor's Example line runs a real query |
 
 ### Configure a shared cache backend
 
@@ -542,12 +611,12 @@ leaves previews unthrottled rather than blocked.
 
 Mappings travel with the dataset in import/export.
 
-### Troubleshooting the preview
+### Troubleshooting the Example line
 
-The preview describes the candidate transform; it does not save the mapping.
+The Example line describes the candidate conversion; it does not save the mapping.
 An unmatched parenthesis or multiple SQL expressions must be corrected before
-previewing. Use `:value` to represent the filter value. An unfinished transform
-or one without that placeholder can be saved inactive; the preview is not a
+it can be previewed. Use `:value` to represent the filter value. An unfinished expression
+or one without that placeholder can be saved inactive; the example is not a
 promise that the dataset's save validation will accept every expression.
 
 If the transform returns **NULL** for one or more preview values, no partition
@@ -557,9 +626,10 @@ has an incompatible type, return a value compatible with the partition column,
 using an explicit `CAST` where appropriate. A compatible type alone does not
 establish that the value identifies the correct partition.
 
-**Preview temporarily unavailable** means the request did not produce a mapping
-verdict. If too many previews were requested, wait a moment and select **Retry**.
-This message does not mean that the mapping is broken.
+**The example could not be loaded** means the request did not produce a mapping
+verdict; select **Retry**. **Example paused** means too many previews were requested
+in the last minute; the example updates again on its own shortly. Neither message
+means that the mapping is broken.
 
 Hive strict mode can reject Samples or drill-to-detail queries without a
 partition filter. Add a filter on the partition column, or a time range on a
