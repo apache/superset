@@ -24,6 +24,13 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Changing a chart's datasource with `PUT /api/v1/chart/<id>` without supplying
+  `query_context` clears its saved query context. Send a context for the new
+  datasource in the same request, or re-save the chart in Explore before using
+  saved chart-data requests or reports. Concurrent updates that change the
+  datasource after validation are rejected with "Chart changed; reload before
+  retrying." Reload the chart before retrying the save.
+
 - `PUT /api/v1/chart/<id>` now rejects (422) a `query_context` whose
   `datasource` does not match the chart's datasource, or the datasource the same
   request sets via `datasource_id`/`datasource_type`. This check already applied
