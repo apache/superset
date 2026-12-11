@@ -349,6 +349,18 @@ assists people when migrating to a new version.
   `logout` in a custom OAuth view) to send users elsewhere or end the provider
   session.
 
+- The extension storage REST routes
+  (`/api/v1/extensions/<publisher>/<name>/storage/...`) no longer serve an
+  extension's shared scope (`?shared=true`) by default; they return 403. This
+  is what the frontend `ctx.storage.ephemeral.shared` and
+  `ctx.storage.persistent.shared` accessors call. An extension whose frontend
+  reads shared storage must set `"frontendSharedStorage": "read"` in its
+  `extension.json` (`"readwrite"` if it also writes or removes shared entries)
+  and be rebuilt with the `superset-extensions` CLI. Backend
+  `get_context().storage.*.shared` access and user-scoped storage are
+  unchanged. See
+  [Shared Storage from the Frontend](docs/developer_docs/extensions/storage.md#shared-storage-from-the-frontend).
+
 - `list` and `pages` are now reserved extension publisher names. An
   extension already published under either will fail manifest validation
   and the `superset-extensions` CLI will refuse to build it; the host owns

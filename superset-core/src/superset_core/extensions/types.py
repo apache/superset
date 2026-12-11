@@ -25,6 +25,8 @@ Two distinct schemas:
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import (  # noqa: I001
     BaseModel,
     computed_field,
@@ -82,6 +84,17 @@ class BaseExtension(BaseModel):
     permissions: list[str] = Field(
         default_factory=list,
         description="Permissions required by this extension",
+    )
+    frontendSharedStorage: Literal["none", "read", "readwrite"] = Field(  # noqa: N815
+        default="none",
+        description=(
+            "How much of this extension's shared (all-users) Tier 2 and Tier 3 "
+            "storage the host's storage REST routes expose, which is what the "
+            "frontend `.shared` accessors call. `none` keeps the shared scope "
+            "to the extension's backend; `read` also serves reads over REST; "
+            "`readwrite` also accepts writes and deletes over REST. "
+            "User-scoped storage is unaffected."
+        ),
     )
 
     @field_validator("publisher")
