@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-11 12:19+0300\n"
+"POT-Creation-Date: 2026-12-11 17:21+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3318,6 +3318,9 @@ msgstr ""
 msgid "Canvas parameters are invalid."
 msgstr ""
 
+msgid "Canvas title"
+msgstr ""
+
 msgid "Canvases"
 msgstr ""
 
@@ -6280,6 +6283,9 @@ msgid "Drag and drop components to this tab"
 msgstr ""
 
 msgid "Drag columns and metrics here to customize tooltip content. Order matters - items will appear in the same order in tooltips. Click the button to manually select columns and metrics."
+msgstr ""
+
+msgid "Drag to move"
 msgstr ""
 
 msgid "Drag to reorder"
@@ -10429,6 +10435,9 @@ msgid "New"
 msgstr ""
 
 msgid "New Semantic Layer"
+msgstr ""
+
+msgid "New canvas"
 msgstr ""
 
 msgid "New chart"
@@ -15544,6 +15553,10 @@ msgid "The canvas changed since this draft started; start a new draft."
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+#, python-format
+msgid "The canvas could not be renamed: %s"
 msgstr ""
 
 #, python-format
