@@ -46,12 +46,12 @@ def test_prophet_valid():
         "b",
     }
     assert df[DTTM_ALIAS].iloc[0].to_pydatetime() == datetime(2018, 12, 31)
-    assert df[DTTM_ALIAS].iloc[-1].to_pydatetime() == datetime(2022, 3, 1)
+    assert df[DTTM_ALIAS].iloc[-1].to_pydatetime() == datetime(2022, 3, 31)
     assert len(df) == 7
 
     df = prophet(df=prophet_df, time_grain="P1M", periods=5, confidence_interval=0.9)
     assert df[DTTM_ALIAS].iloc[0].to_pydatetime() == datetime(2018, 12, 31)
-    assert df[DTTM_ALIAS].iloc[-1].to_pydatetime() == datetime(2022, 5, 1)
+    assert df[DTTM_ALIAS].iloc[-1].to_pydatetime() == datetime(2022, 5, 31)
     assert len(df) == 9
 
     df = prophet(
@@ -494,3 +494,77 @@ def test_prophet_forecast_continues_at_period_start(
 
     dates = [ts.to_pydatetime() for ts in df[DTTM_ALIAS]]
     assert dates == history + expected_forecast
+
+
+@pytest.mark.parametrize(
+    ("time_grain", "history", "expected_forecast"),
+    [
+        # Month buckets labelled in a dataset timezone west of UTC: each March 1
+        # UTC bucket is shown as the evening of the last day of February.
+        (
+            "P1M",
+            [
+                datetime(2021, 12, 31, 19),
+                datetime(2022, 1, 31, 19),
+                datetime(2022, 2, 28, 19),
+            ],
+            [datetime(2022, 3, 31, 19), datetime(2022, 4, 30, 19)],
+        ),
+        # Month buckets resampled to month end before the forecast.
+        (
+            "P1M",
+            [datetime(2022, 1, 31), datetime(2022, 2, 28), datetime(2022, 3, 31)],
+            [datetime(2022, 4, 30), datetime(2022, 5, 31)],
+        ),
+        (
+            "P1Y",
+            [datetime(2019, 12, 31), datetime(2020, 12, 31), datetime(2021, 12, 31)],
+            [datetime(2022, 12, 31), datetime(2023, 12, 31)],
+        ),
+        # Monday-starting weeks labelled in a timezone west of UTC.
+        (
+            "1969-12-29T00:00:00Z/P1W",
+            [
+                datetime(2022, 1, 2, 19),
+                datetime(2022, 1, 9, 19),
+                datetime(2022, 1, 16, 19),
+            ],
+            [datetime(2022, 1, 23, 19), datetime(2022, 1, 30, 19)],
+        ),
+    ],
+)
+def test_prophet_forecast_keeps_the_history_offset_from_period_start(
+    time_grain: str,
+    history: list[datetime],
+    expected_forecast: list[datetime],
+) -> None:
+    """Forecast points keep the history's offset from the period boundary, so
+    the first one never lands inside the last period of history."""
+    df = prophet(
+        df=pd.DataFrame({DTTM_ALIAS: history, "x": [1.0, 2.0, 3.0]}),
+        time_grain=time_grain,
+        periods=len(expected_forecast),
+        confidence_interval=0.9,
+    )
+
+    dates = [ts.to_pydatetime() for ts in df[DTTM_ALIAS]]
+    assert dates == history + expected_forecast
+
+
+def test_prophet_forecast_keeps_offset_for_timezone_aware_history() -> None:
+    """Month buckets truncated in Tokyo time arrive as UTC timestamps on the
+    afternoon before each first of the month."""
+    history = pd.to_datetime(
+        ["2022-01-01", "2022-02-01", "2022-03-01"]
+    ).tz_localize("Asia/Tokyo")
+    df = prophet(
+        df=pd.DataFrame({DTTM_ALIAS: history, "x": [1.0, 2.0, 3.0]}),
+        time_grain="P1M",
+        periods=2,
+        confidence_interval=0.9,
+    )
+
+    assert [ts.to_pydatetime() for ts in df[DTTM_ALIAS].iloc[3:]] == [
+        datetime(2022, 3, 31, 15),
+        datetime(2022, 4, 30, 15),
+    ]
