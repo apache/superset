@@ -890,16 +890,13 @@ test("the root grid's resize corner sits on the widget's own corner", () => {
   expect(cornerBottom(onPlace.container)).toBe('-8px');
 });
 
-test("a nested grid lifts its resize corner clear of its container's", () => {
-  // A container's box ends where its last child's does and the container's
-  // corner paints later, so sharing the pixel makes the child's unreachable.
+test("a nested grid's resize corner sits on its frame too", () => {
+  // Not stepped in for its container's: only the innermost hovered widget's
+  // handles take presses, so the two corners never compete.
   const onPlace = renderSurface({ depth: 1 });
 
-  const bottom = Number.parseInt(cornerBottom(onPlace.container), 10);
-  // Not on the container's, which sits on its frame at -8px.
-  expect(bottom).toBeGreaterThan(-8);
-  // Still inside the widget, like the grip offsets above.
-  expect(bottom).toBeLessThan(placements.kpi.rowSpan * 40);
+  expect(cornerBottom(onPlace.container)).toBe('-8px');
+  expect(cornerBottom(onPlace.container, 'sw')).toBe('-8px');
 });
 
 test('a drag follows the content when it scrolls under the pointer', () => {

@@ -31,7 +31,7 @@ import { useWidgetRenderers } from 'src/core';
 import CanvasGridSurface from './CanvasGridSurface';
 import type { CanvasLayout } from './useCanvasLayout';
 import { CanvasDefinitionResult, DraftChange } from './types';
-import { CONTENT } from './changeMarks';
+import { CONTENT, WidgetMarkContext } from './changeMarks';
 import { CanvasDraftContext, CanvasVersionContext } from './useWidgetRows';
 import { CanvasDragProvider } from './useCanvasDrag';
 import { useCanvasLogger } from './useCanvasLogger';
@@ -382,11 +382,10 @@ export default function CanvasGrid({
   const isLeaf = (nodeId: string) =>
     definition.nodes[nodeId]?.children === undefined &&
     gridColumns[nodeId] === undefined;
-  /** Whether a card's title row carries its change tag. */
+  /** Whether a card's title row, or a widget's own label, carries its tag. */
   const titledCard = (nodeId: string) =>
     isLeaf(nodeId) &&
-    Boolean(titles[nodeId]) &&
-    !SELF_TITLED.has(widgetTypes[nodeId] ?? '');
+    (Boolean(titles[nodeId]) || SELF_TITLED.has(widgetTypes[nodeId] ?? ''));
 
   const filtersByNode = useMemo(
     () => valuesByNode(filterScopes, values.filter),
@@ -577,7 +576,15 @@ export default function CanvasGrid({
             align={display.titleAlign ?? 'left'}
           />
         )}
-        <CardBody data-test="canvas-widget-body">{widget}</CardBody>
+        <CardBody data-test="canvas-widget-body">
+          {SELF_TITLED.has(widgetType) ? (
+            <WidgetMarkContext.Provider value={mark}>
+              {widget}
+            </WidgetMarkContext.Provider>
+          ) : (
+            widget
+          )}
+        </CardBody>
       </Card>
     );
   }

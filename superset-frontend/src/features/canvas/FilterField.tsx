@@ -16,9 +16,11 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import type { ReactNode } from 'react';
+import { useContext, type ReactNode } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { css, styled } from '@apache-superset/core/theme';
+import ChangeTag from './ChangeTag';
+import { WidgetMarkContext } from './changeMarks';
 
 const Wrapper = styled.div`
   ${({ theme }) => css`
@@ -29,8 +31,29 @@ const Wrapper = styled.div`
   `}
 `;
 
+/**
+ * The label and, in a draft, the change tag beside it. Held at the label's
+ * height so the control below does not move when a tag appears.
+ */
+const LabelRow = styled.div`
+  ${({ theme }) => css`
+    display: flex;
+    align-items: center;
+    gap: ${theme.marginXS}px;
+    min-width: 0;
+    height: ${theme.fontSizeSM * theme.lineHeightSM}px;
+
+    .ant-tag {
+      flex: none;
+      margin: 0;
+    }
+  `}
+`;
+
 const Label = styled.span`
   ${({ theme }) => css`
+    flex: 0 1 auto;
+    min-width: 0;
     color: ${theme.colorTextSecondary};
     font-size: ${theme.fontSizeSM}px;
     font-weight: ${theme.fontWeightNormal};
@@ -59,11 +82,17 @@ export default function FilterField({
   label: string;
   children: ReactNode;
 }) {
+  const mark = useContext(WidgetMarkContext);
   return (
     <Wrapper>
-      <Label title={label} data-test="canvas-filter-label">
-        {label}
-      </Label>
+      <LabelRow>
+        <Label title={label} data-test="canvas-filter-label">
+          {label}
+        </Label>
+        {mark && mark !== 'removed' && (
+          <ChangeTag kind={mark} data-test="canvas-widget-mark" />
+        )}
+      </LabelRow>
       {children}
     </Wrapper>
   );

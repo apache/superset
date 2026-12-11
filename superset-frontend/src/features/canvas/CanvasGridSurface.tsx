@@ -578,28 +578,6 @@ const Interactive = styled.div<{
   `}
 `;
 
-/** Step between a container's handles and its children's, in size units. */
-const HANDLE_STEP = 8;
-/** Size units a handle itself needs, so an offset can leave room for it. */
-const HANDLE_BOX = 7;
-
-/**
- * How far a nested grid's handles sit from the widget's edge.
- *
- * Nesting steps the offset so a container's handle never lands exactly on its
- * child's, but it is clamped to the widget's own rendered box: pushing past
- * that would put the handle over the *next* widget, where it would take
- * presses meant for that one.
- */
-const handleOffset = (
-  sizeUnit: number,
-  depth: number,
-  extent: number,
-): number => {
-  const room = Math.max(sizeUnit, extent - sizeUnit * HANDLE_BOX);
-  return Math.min(sizeUnit * (1 + depth * HANDLE_STEP), room);
-};
-
 /**
  * Whether a widget's handles have a container's handles to clear.
  *
@@ -928,20 +906,18 @@ const CORNER_NAMES: Record<ResizeCorner, () => string> = {
 const ResizeCorner = styled.button<{
   corner: ResizeCorner;
   depth: number;
-  extent: number;
 }>`
-  ${({ theme, corner, depth, extent }) => {
+  ${({ theme, corner, depth }) => {
     const west = corner === 'nw' || corner === 'sw';
     const north = corner === 'nw' || corner === 'ne';
     /*
-     * Stepped like the grip: a container's box shares its edges with its
-     * first and last child's, and the container's handles paint later, so
-     * sharing the pixel would make the child's corner unreachable.
+     * On the frame at every depth. Where a container's corner is also its
+     * child's, the two never compete: only the innermost hovered widget's
+     * handles take presses, so the child's corner is the one reached from
+     * inside it and the container's the one reached along its own edge.
      */
     // Out on the outline, which sits 2 units outside the box.
-    const inset =
-      (depth === 0 ? 0 : handleOffset(theme.sizeUnit, depth - 1, extent)) -
-      theme.sizeUnit * 2;
+    const inset = -theme.sizeUnit * 2;
     return css`
       position: absolute;
       ${west ? 'left' : 'right'}: ${inset}px;
@@ -1960,10 +1936,6 @@ export default function CanvasGridSurface({
         // thing a resize is asking to see.
         const carried = dragging && gesture?.kind === 'move';
         const placed = carried ? placements[childId] : shown[childId];
-        // Rows plus the gaps between them: how tall this widget renders.
-        const extent = placed
-          ? placed.rowSpan * rowUnit + (placed.rowSpan - 1) * gap
-          : 0;
         // The handles stay in one row along the top. A child whose top-right
         // corner is its container's moves its cluster left of the container's
         // rather than sharing the spot.
@@ -2080,7 +2052,6 @@ export default function CanvasGridSurface({
                       type="button"
                       corner={corner}
                       depth={depth}
-                      extent={extent}
                       className="canvas-handle"
                       aria-label={t(
                         'Resize widget from the %s corner',

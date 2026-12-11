@@ -34,6 +34,7 @@
  * - **Removed** is the one that cannot be seen on the canvas at all, since
  *   the widget is gone from it, so the list is the only place it is said.
  */
+import { createContext } from 'react';
 import { t } from '@apache-superset/core/translation';
 import type { DraftChange } from './types';
 
@@ -53,3 +54,12 @@ export const MARKS: Record<
 
 /** Content changed, which outranks a layout change on the same widget. */
 export const CONTENT = new Set<DraftChange['kind']>(['new', 'edited']);
+
+/**
+ * The change mark of the card a widget is on, for a widget that draws its own
+ * label (a filter): the tag goes beside that label, as it does beside a
+ * card's title, rather than floating over the widget.
+ */
+export const WidgetMarkContext = createContext<DraftChange['kind'] | undefined>(
+  undefined,
+);

@@ -1182,6 +1182,21 @@ test('a filter labels itself rather than taking a title row', () => {
   expect(screen.getByTestId('canvas-filter-label')).toHaveTextContent('Region');
 });
 
+test('a filter carries its change tag beside its label', () => {
+  renderGrid(emptyScopeValues(), jest.fn(), {
+    ...marked({ kind: 'resized', nodeId: 'f', by: 'user' }),
+    widgetTypes: { ...result.widgetTypes, f: 'filter.select' },
+    titles: { f: 'Region' },
+  });
+
+  const mark = screen.getByTestId('canvas-widget-mark');
+  expect(mark).toHaveTextContent('Resized');
+  // In the label's row, not floating over the control.
+  expect(mark.parentElement).toContainElement(
+    screen.getByTestId('canvas-filter-label'),
+  );
+});
+
 test('a mark is shown on a canvas at rest and takes no presses', () => {
   const { container } = renderGrid(
     emptyScopeValues(),
