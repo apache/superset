@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import memoizeOne from 'memoize-one';
+import { memoizeOne } from 'memoize-one';
 import { t } from '@apache-superset/core/translation';
 import {
   ComparisonType,
