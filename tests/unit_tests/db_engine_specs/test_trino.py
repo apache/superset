@@ -278,7 +278,9 @@ def test_auth_custom_auth_denied() -> None:
         ("REAL", types.FLOAT, None, GenericDataType.NUMERIC, False),
         ("DOUBLE", types.FLOAT, None, GenericDataType.NUMERIC, False),
         ("DECIMAL", types.DECIMAL, None, GenericDataType.NUMERIC, False),
-        ("TIME", types.Time, None, GenericDataType.TEMPORAL, True),
+        ("TIME", types.Time, None, GenericDataType.STRING, False),
+        ("TIME(3)", types.Time, None, GenericDataType.STRING, False),
+        ("TIME(3) WITH TIME ZONE", types.Time, None, GenericDataType.STRING, False),
         ("INTERVAL DAY TO SECOND", Interval, None, GenericDataType.TEMPORAL, True),
         ("VARCHAR", types.String, None, GenericDataType.STRING, False),
         ("VARCHAR(20)", types.VARCHAR, {"length": 20}, GenericDataType.STRING, False),
@@ -3331,6 +3333,136 @@ def test_apply_offset_before_limit_ignores_non_trailing_limit_offset() -> None:
 
     sql = "SELECT x FROM (SELECT x FROM t LIMIT 5 OFFSET 1) s WHERE x > 0"
     assert TrinoEngineSpec.apply_offset_before_limit(sql) == sql
+
+
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        pytest.param(
+            "SELECT count(*) FROM nation",
+            "SELECT count(*) AS _col0 FROM nation",
+            id="count-star",
+        ),
+        pytest.param(
+            "SELECT regionkey, sum(nationkey) FROM nation GROUP BY regionkey",
+            "SELECT regionkey, sum(nationkey) AS _col1 FROM nation GROUP BY regionkey",
+            id="column-and-aggregate",
+        ),
+        pytest.param(
+            "SELECT n.name, (regionkey), regionkey + 1, cast(nationkey AS varchar), 'x'"
+            " FROM nation n",
+            "SELECT n.name, (regionkey), regionkey + 1 AS _col2,"
+            " cast(nationkey AS varchar) AS _col3, 'x' AS _col4 FROM nation n",
+            id="positions-count-every-projection",
+        ),
+        pytest.param(
+            "SELECT (r).f, count(*) FROM t",
+            "SELECT (r).f, count(*) AS _col1 FROM t",
+            id="field-access-keeps-its-name",
+        ),
+        pytest.param(
+            "SELECT count(*) -- total\nFROM t",
+            "SELECT count(*) AS _col0 -- total\nFROM t",
+            id="comment-beside-projection",
+        ),
+        pytest.param(
+            "SELECT region, count(*), NULL FROM t GROUP BY region",
+            "SELECT region, count(*) AS _col1, NULL FROM t GROUP BY region",
+            id="unanchored-projection-skipped",
+        ),
+        pytest.param(
+            "SELECT count(*) FROM nation UNION ALL SELECT count(*) FROM region",
+            "SELECT count(*) AS _col0 FROM nation"
+            " UNION ALL SELECT count(*) FROM region",
+            id="union-first-branch-only",
+        ),
+        pytest.param(
+            "(SELECT count(*) FROM nation) UNION ALL (SELECT count(*) FROM region)",
+            "(SELECT count(*) AS _col0 FROM nation)"
+            " UNION ALL (SELECT count(*) FROM region)",
+            id="parenthesized-union",
+        ),
+        pytest.param(
+            "WITH t AS (SELECT count(*) FROM nation) SELECT regionkey, max(name)"
+            " FROM nation GROUP BY regionkey",
+            "WITH t AS (SELECT count(*) FROM nation) SELECT regionkey,"
+            " max(name) AS _col1 FROM nation GROUP BY regionkey",
+            id="cte-outer-select-only",
+        ),
+        pytest.param(
+            "SELECT name, (SELECT count(*) FROM region) FROM nation",
+            "SELECT name, (SELECT count(*) FROM region) AS _col1 FROM nation",
+            id="scalar-subquery-not-rewritten-inside",
+        ),
+        pytest.param(
+            "SELECT EXISTS (SELECT 1 FROM u), count(*) FROM t",
+            "SELECT EXISTS (SELECT 1 FROM u) AS _col0, count(*) AS _col1 FROM t",
+            id="exists-subquery",
+        ),
+        pytest.param(
+            "SELECT log(10, x) FROM t",
+            "SELECT log(10, x) AS _col0 FROM t",
+            id="expressions-kept-as-written",
+        ),
+        pytest.param(
+            "SELECT CASE WHEN a IS NULL THEN 1 END, a IS DISTINCT FROM b, -(a + 1),"
+            " x IS NULL\nFROM t -- trailing comment",
+            "SELECT CASE WHEN a IS NULL THEN 1 END AS _col0,"
+            " a IS DISTINCT FROM b AS _col1, -(a + 1) AS _col2,"
+            " x IS NULL AS _col3\nFROM t -- trailing comment",
+            id="keywords-and-layout",
+        ),
+        pytest.param(
+            "select count(*) filter (where x > 0), sum(x) over (partition by y)"
+            " from t limit 10",
+            "select count(*) filter (where x > 0) AS _col0,"
+            " sum(x) over (partition by y) AS _col1 from t limit 10",
+            id="filter-and-window",
+        ),
+    ],
+)
+def test_alias_unnamed_projections(sql: str, expected: str) -> None:
+    """
+    Unaliased expressions of the outermost SELECT get Trino's positional name
+    as an explicit alias, inserted into the SQL as written.
+    """
+    from superset.db_engine_specs.trino import TrinoEngineSpec
+
+    assert TrinoEngineSpec.alias_unnamed_projections(sql) == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param("SELECT count(*) AS cnt FROM nation", id="already-aliased"),
+        pytest.param("SELECT regionkey, name FROM nation", id="plain-columns"),
+        pytest.param("SELECT *, count(*) FROM nation", id="star"),
+        pytest.param("SELECT n.*, 1 FROM nation n", id="qualified-star"),
+        pytest.param(
+            "WITH t AS (SELECT count(*) FROM nation) SELECT * FROM t",
+            id="cte-star",
+        ),
+        pytest.param(
+            "SELECT name AS _col1, count(*) FROM nation GROUP BY name",
+            id="positional-name-taken",
+        ),
+        pytest.param(
+            "SELECT count(*) FROM t GROUP BY _col0 ORDER BY _col0",
+            id="positional-name-used-as-source-column",
+        ),
+        pytest.param("SELECT count(* FROM nation", id="unparseable"),
+        pytest.param("SELECT 1; SELECT 2", id="multiple-statements"),
+        pytest.param("SHOW TABLES", id="not-a-select"),
+    ],
+)
+def test_alias_unnamed_projections_unchanged(sql: str) -> None:
+    """
+    SQL that needs no alias, or can't be rewritten safely, is returned verbatim
+    (not round-tripped through the formatter).
+    """
+    from superset.db_engine_specs.trino import TrinoEngineSpec
+
+    assert TrinoEngineSpec.alias_unnamed_projections(sql) == sql
 
 
 def test_default_driver_and_parameters_schema() -> None:

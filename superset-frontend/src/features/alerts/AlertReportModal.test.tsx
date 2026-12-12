@@ -4293,6 +4293,41 @@ test('invalid BCC email blocks submit', async () => {
   });
 });
 
+test('CC email on a dotless or IP host does not block submit', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
+    useRedux: true,
+  });
+
+  await screen.findByText('Edit alert');
+  await waitFor(
+    () => {
+      expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
+    },
+    { timeout: 5000 },
+  );
+
+  await userEvent.click(screen.getByTestId('notification-method-panel'));
+  const addCcButton = await screen.findByText(/Add CC Recipients/i);
+  await userEvent.click(addCcButton);
+
+  await addAsyncSelectValue(
+    /cc recipients/i,
+    'me@localmailserver',
+    reportUsersEndpoint,
+  );
+  await addAsyncSelectValue(
+    /cc recipients/i,
+    'me@192.168.6.7',
+    reportUsersEndpoint,
+  );
+  expect(await screen.findAllByText('me@localmailserver')).not.toHaveLength(0);
+  expect(await screen.findAllByText('me@192.168.6.7')).not.toHaveLength(0);
+
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
+  });
+});
+
 test('invalid saved anchor is reset on dashboard load', async () => {
   fetchMock.removeRoute(tabsEndpoint);
   fetchMock.get(tabsEndpoint, tabsWithFilters, { name: tabsEndpoint });
