@@ -284,7 +284,8 @@ rows or silently skip cleanup, since neither announces itself:
   callbacks and says so with `accounts_for_own_listeners` -- without which
   such a root could not have a policy admitted at all;
 - it declares a block, which would run but records a reason code in the purge
-  audit log, whose vocabulary is a closed set. A host refuses a purge by
+  audit log, whose vocabulary is a closed set (see
+  [Purge reason codes](#purge-reason-codes)). A host refuses a purge by
   raising `PurgeBlockedError` from its own validator instead, where the code
   it records is plainly its own;
 - it declares a table that owns itself, an owned edge whose target is the
@@ -457,3 +458,18 @@ exit status 0 alone as proof of erasure.
 The purge removes the entity together with its
 [version history](./version-history.mdx). The retention window for version history
 itself is configured separately and is described on that page.
+
+### Purge reason codes
+
+When a purge is blocked, its row in the `purge_audit_log` table records a
+machine-readable code in the `reason` column. The column is empty for purges
+that were not blocked. The codes are fixed identifiers:
+
+| Code | Recorded when |
+| ---- | ------------- |
+| `report_schedule` | An alert or report still uses the chart, dashboard or semantic view. |
+| `user_attribute` | A user has the dashboard set as their welcome page. |
+| `cascade_integrity_failure` | A database integrity constraint failed during cleanup. The constraint detail is logged at `WARNING` by the worker or CLI that ran the purge. |
+
+When more than one blocker applies, the first matching one is recorded. A host
+validator that raises `PurgeBlockedError` records its own code.
