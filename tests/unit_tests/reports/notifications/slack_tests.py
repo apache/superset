@@ -1519,6 +1519,56 @@ def test_v2_send_with_csv_calls_files_upload_v2(
     )
 
 
+@pytest.mark.parametrize(
+    "result_format, query_count, extension",
+    [
+        ("csv", 2, "zip"),
+        ("xlsx", 2, "zip"),
+        ("xlsx", 1, "xlsx"),
+    ],
+)
+@patch("superset.reports.notifications.slackv2.g")
+@patch("superset.reports.notifications.slackv2.get_slack_client")
+def test_v2_send_names_tabular_file_by_its_content(
+    slack_client_mock: MagicMock,
+    flask_global_mock: MagicMock,
+    result_format: str,
+    query_count: int,
+    extension: str,
+    mock_header_data,
+    raw_upload_mock: MagicMock,
+) -> None:
+    """
+    A chart with several queries exports a zip of files, which is named .zip.
+    """
+    from superset.utils.core import create_zip
+    from superset.utils.excel import df_to_excel
+
+    flask_global_mock.logs_context = {}
+    client = _configure_v2_upload_client(slack_client_mock.return_value)
+    query_data = (
+        b"a\n1\n"
+        if result_format == "csv"
+        else df_to_excel(pd.DataFrame({"a": [1]}), index=False)
+    )
+    data = (
+        create_zip(
+            {f"query_{i + 1}.{result_format}": query_data for i in range(query_count)}
+        ).getvalue()
+        if query_count > 1
+        else query_data
+    )
+    content = _make_content(mock_header_data, **{result_format: data})
+    notification = _make_v2_notification(content, target="C12345")
+
+    notification.send()
+
+    client.files_getUploadURLExternal.assert_called_once_with(
+        filename=f"test alert.{extension}",
+        length=len(data),
+    )
+
+
 @patch("superset.reports.notifications.slackv2.g")
 @patch("superset.reports.notifications.slackv2.get_slack_client")
 def test_v2_send_with_pdf_calls_files_upload_v2(

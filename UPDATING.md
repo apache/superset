@@ -31,6 +31,28 @@ assists people when migrating to a new version.
   -50%). Positive earlier values give the same results as before, and a zero
   earlier value still gives an infinite or empty result.
 
+- Chart-data responses (`/api/v1/chart/data`, `/datasource/samples`,
+  `POST /api/v1/datasource/<type>/<id>/query` and the legacy `/api/v1/query/`)
+  include the generated SQL under `query` only when the requesting role has
+  the `can view query on Dashboard` permission. This was previously enforced
+  for embedded guest tokens only; it now applies to every role, including
+  Public. Admin, Alpha and Gamma hold the permission by default, as does a
+  Public role copied from Gamma through `PUBLIC_ROLE_LIKE = "Gamma"`, so they
+  see no change. Custom roles, and a Public role assembled by hand with
+  `PUBLIC_ROLE_LIKE` unset, that lack the permission receive chart data
+  without the SQL, and "View query" in Explore comes back empty for them
+  ("Run in SQL Lab" reports that no SQL query was found). To keep the
+  previous behavior for such a role, grant it `can view query on Dashboard`.
+- The built-in Public role (`PUBLIC_ROLE_LIKE = "Public"`) does not carry
+  `can view query on Dashboard`, so anonymous viewers no longer receive the
+  generated SQL. Granting the permission to that role by hand does not last:
+  `superset init` resets the built-in Public role to its defaults and removes
+  it. To keep the SQL for anonymous viewers, create a custom role with the
+  Public role's permissions plus `can view query on Dashboard` and set
+  `PUBLIC_ROLE_LIKE` to that role's name. `superset init` then copies the
+  custom role onto Public (keeping dataset grants already on Public) instead
+  of resetting it; permissions added to the built-in Public defaults in later
+  releases need to be added to the custom role by hand.
 - Changing a chart's datasource with `PUT /api/v1/chart/<id>` without supplying
   `query_context` clears its saved query context. Send a context for the new
   datasource in the same request, or re-save the chart in Explore before using
