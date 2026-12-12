@@ -16,10 +16,11 @@
 # under the License.
 from __future__ import annotations
 
+import copy
 import re
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, cast, NamedTuple
 
 import pandas as pd
 import pytest
@@ -800,37 +801,81 @@ def test_non_temporal_query_ignores_broken_limits(
     check(context)
 
 
-@freeze_time(NOW)
-@with_feature_flags(**FLAG_ON)
-@pytest.mark.parametrize(
-    "query,form_data",
-    [
-        ({"time_range": "Last week"}, {}),
-        ({"time_shift": "1 year ago"}, {}),
-        ({"time_offsets": ["1 year ago"]}, {}),
-        ({"filters": [tr("Last week", col="name")]}, {}),
-        ({}, {"extra_form_data": {"time_range": "Last week"}}),
-        ({}, {"time_compare": ["1 year ago"]}),
-    ],
-)
-def test_non_temporal_datasource_with_time_request_still_fails_closed(
-    mocker: MockerFixture, query: dict[str, Any], form_data: dict[str, Any]
-) -> None:
-    """Empty extracted ranges cannot exempt supplied temporal request fields."""
-    use_datasource(mocker, make_dataset(temporal=False))
-    set_limits(mocker, policy(max_span=(-1, "P1D")))
-    context = make_context(
-        [{"columns": ["name"], "metrics": ["count"], **query}], form_data
-    )
-    with pytest.raises(TimeRangeLimitsUnavailableError):
-        check(context)
-
-
 def nested(depth: int, inner: dict[str, Any]) -> dict[str, Any]:
     value = inner
     for _ in range(depth):
         value = {"x": value}
     return value
+
+
+BY_NAME: dict[str, Any] = {"columns": ["name"], "metrics": ["count"]}
+
+
+class Closed(NamedTuple):
+    """A non-temporal datasource request that still has to pass a broken policy."""
+
+    queries: list[dict[str, Any]]
+    form_data: dict[str, Any] | None = None
+    guest: bool = False
+    no_column_metadata: bool = False
+
+
+@freeze_time(NOW)
+@with_feature_flags(**FLAG_ON)
+@pytest.mark.parametrize(
+    "case",
+    [
+        # Empty extracted ranges cannot exempt supplied temporal request fields.
+        pytest.param(Closed([{**BY_NAME, "time_range": "Last week"}]), id="range"),
+        pytest.param(Closed([{**BY_NAME, "time_shift": "1 year ago"}]), id="shift"),
+        pytest.param(
+            Closed([{**BY_NAME, "time_offsets": ["1 year ago"]}]), id="offsets"
+        ),
+        pytest.param(
+            Closed([{**BY_NAME, "filters": [tr("Last week", col="name")]}]),
+            id="filter",
+        ),
+        pytest.param(
+            Closed([BY_NAME], {"extra_form_data": {"time_range": "Last week"}}),
+            id="extra_form_data",
+        ),
+        pytest.param(
+            Closed([BY_NAME], {"time_compare": ["1 year ago"]}), id="time_compare"
+        ),
+        pytest.param(
+            Closed([BY_NAME], nested(5000, {"time_range": "Last week"})),
+            id="deep_time_request",
+        ),
+        # One temporal query object prevents a request-wide exemption.
+        pytest.param(
+            Closed([{"columns": ["name"]}, {"filters": [tr("Last week", col="name")]}]),
+            id="mixed_request",
+        ),
+        # Missing column metadata must not prove the datasource is non-temporal.
+        pytest.param(
+            Closed([{"metrics": ["count"]}], no_column_metadata=True),
+            id="empty_metadata",
+        ),
+        # A guest's unreadable dashboard context is not a non-temporal exemption.
+        pytest.param(
+            Closed([{"metrics": ["count"]}], {"dashboardId": "broken"}, guest=True),
+            id="unreadable_dashboard",
+        ),
+    ],
+)
+def test_non_temporal_datasource_still_fails_closed(
+    mocker: MockerFixture, case: Closed
+) -> None:
+    datasource = make_dataset(temporal=False)
+    if case.no_column_metadata:
+        datasource.columns = []
+    use_datasource(mocker, datasource)
+    if case.guest:
+        as_user(mocker, "guest")
+        use_dashboards(mocker)
+    set_limits(mocker, policy(max_span=(-1, "P1D")))
+    with pytest.raises(TimeRangeLimitsUnavailableError):
+        check(make_context(copy.deepcopy(case.queries), case.form_data))
 
 
 @freeze_time(NOW)
@@ -840,64 +885,8 @@ def test_non_temporal_datasource_with_deep_form_data_passes(
 ) -> None:
     use_datasource(mocker, make_dataset(temporal=False))
     set_limits(mocker, policy(max_span=(-1, "P1D")))
-    context = make_context(
-        [{"columns": ["name"], "metrics": ["count"]}], nested(5000, {"a": 1})
-    )
 
-    check(context)
-
-
-@freeze_time(NOW)
-@with_feature_flags(**FLAG_ON)
-def test_non_temporal_datasource_finds_a_deep_time_request(
-    mocker: MockerFixture,
-) -> None:
-    use_datasource(mocker, make_dataset(temporal=False))
-    set_limits(mocker, policy(max_span=(-1, "P1D")))
-    context = make_context(
-        [{"columns": ["name"], "metrics": ["count"]}],
-        nested(5000, {"time_range": "Last week"}),
-    )
-
-    with pytest.raises(TimeRangeLimitsUnavailableError):
-        check(context)
-
-
-@freeze_time(NOW)
-@with_feature_flags(**FLAG_ON)
-def test_non_temporal_mixed_request_keeps_temporal_check(mocker: MockerFixture) -> None:
-    """One temporal query object prevents a request-wide exemption."""
-    use_datasource(mocker, make_dataset(temporal=False))
-    set_limits(mocker, policy(max_span=(-1, "P1D")))
-    context = make_context(
-        [{"columns": ["name"]}, {"filters": [tr("Last week", col="name")]}]
-    )
-    with pytest.raises(TimeRangeLimitsUnavailableError):
-        check(context)
-
-
-@freeze_time(NOW)
-@with_feature_flags(**FLAG_ON)
-def test_empty_datasource_metadata_is_not_non_temporal(mocker: MockerFixture) -> None:
-    """Missing column metadata must not prove that the datasource is non-temporal."""
-    datasource = make_dataset(temporal=False)
-    datasource.columns = []
-    use_datasource(mocker, datasource)
-    set_limits(mocker, policy(max_span=(-1, "P1D")))
-    with pytest.raises(TimeRangeLimitsUnavailableError):
-        check(make_context([{"metrics": ["count"]}]))
-
-
-@freeze_time(NOW)
-@with_feature_flags(**FLAG_ON)
-def test_non_temporal_unreadable_dashboard_stays_closed(mocker: MockerFixture) -> None:
-    """A guest's unreadable dashboard context is not a non-temporal exemption."""
-    use_datasource(mocker, make_dataset(temporal=False))
-    as_user(mocker, "guest")
-    use_dashboards(mocker)
-    set_limits(mocker, policy(max_span=(-1, "P1D")))
-    with pytest.raises(TimeRangeLimitsUnavailableError):
-        check(make_context([{"metrics": ["count"]}], {"dashboardId": "broken"}))
+    check(make_context([dict(BY_NAME)], nested(5000, {"a": 1})))
 
 
 @freeze_time(NOW)
@@ -1091,14 +1080,17 @@ def test_native_filter_range_gets_the_dashboard_limit(
     }
 
 
+def select_body(
+    query: dict[str, Any] | None = None, **form_data: Any
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The select filter's own body, changed by ``query`` or ``form_data``."""
+    return native_body("NATIVE_FILTER-select", ["name"], [], query, **form_data)
+
+
 NATIVE_FAIL = {
-    "no dashboardId": native_body(
-        "NATIVE_FILTER-select", ["name"], [], dashboardId=None
-    ),
+    "no dashboardId": select_body(dashboardId=None),
     "unknown filter id": native_body("NATIVE_FILTER-nope", ["name"], []),
-    "another dashboard": native_body(
-        "NATIVE_FILTER-select", ["name"], [], dashboardId=4
-    ),
+    "another dashboard": select_body(dashboardId=4),
     "extra column": native_body("NATIVE_FILTER-select", ["name", "value"], []),
     "extra metric": native_body("NATIVE_FILTER-sorted", ["name"], ["count", "sum"]),
     "metric without sort metric": native_body(
@@ -1106,29 +1098,16 @@ NATIVE_FAIL = {
     ),
     "min of another column": native_body("NATIVE_FILTER-range", [], min_max("name")),
     "plain chart": native_body("NATIVE_FILTER-select", ["name", "ds"], ["count"]),
-    "is_timeseries + granularity": native_body(
-        "NATIVE_FILTER-select",
-        ["name"],
-        [],
-        {"granularity": "ds", "is_timeseries": True},
+    "is_timeseries + granularity": select_body(
+        {"granularity": "ds", "is_timeseries": True}
     ),
     "granularity not the filter's time column": native_body(
         "NATIVE_FILTER-timed", ["name"], [], {"granularity": "other_ts"}
     ),
-    "adhoc SQL orderby": native_body(
-        "NATIVE_FILTER-select",
-        ["name"],
-        [],
-        {
-            "orderby": [
-                [{"expressionType": "SQL", "sqlExpression": "SUM(value)"}, False]
-            ]
-        },
+    "adhoc SQL orderby": select_body(
+        {"orderby": [[{"expressionType": "SQL", "sqlExpression": "SUM(value)"}, False]]}
     ),
-    "series_limit_metric": native_body(
-        "NATIVE_FILTER-select",
-        ["name"],
-        [],
+    "series_limit_metric": select_body(
         {
             "series_columns": ["name"],
             "series_limit": 5,
@@ -1137,54 +1116,31 @@ NATIVE_FAIL = {
                 "sqlExpression": "SUM(value)",
                 "label": "s",
             },
-        },
+        }
     ),
-    "extras.having": native_body(
-        "NATIVE_FILTER-select",
-        ["name"],
-        [],
-        {"extras": {"having": "SUM(value) > 10"}},
-    ),
-    "time_offsets": native_body(
-        "NATIVE_FILTER-select", ["name"], [], {"time_offsets": ["1 year ago"]}
-    ),
+    "extras.having": select_body({"extras": {"having": "SUM(value) > 10"}}),
+    "time_offsets": select_body({"time_offsets": ["1 year ago"]}),
     "is_timeseries on the filter's time column": native_body(
         "NATIVE_FILTER-timed",
         ["name"],
         [],
         {"granularity": "ds", "is_timeseries": True},
     ),
-    "series_columns": native_body(
-        "NATIVE_FILTER-select", ["name"], [], {"series_columns": ["name"]}
+    "series_columns": select_body({"series_columns": ["name"]}),
+    "series_limit": select_body({"series_limit": 5}),
+    "series_limit_metric alone": select_body({"series_limit_metric": "count"}),
+    "post_processing": select_body(
+        {"post_processing": [{"operation": "sort", "options": {"by": "name"}}]}
     ),
-    "series_limit": native_body(
-        "NATIVE_FILTER-select", ["name"], [], {"series_limit": 5}
-    ),
-    "series_limit_metric alone": native_body(
-        "NATIVE_FILTER-select", ["name"], [], {"series_limit_metric": "count"}
-    ),
-    "post_processing": native_body(
-        "NATIVE_FILTER-select",
-        ["name"],
-        [],
-        {"post_processing": [{"operation": "sort", "options": {"by": "name"}}]},
-    ),
-    "annotation_layers": native_body(
-        "NATIVE_FILTER-select",
-        ["name"],
-        [],
+    "annotation_layers": select_body(
         {
             "annotation_layers": [
                 {"annotationType": "EVENT", "sourceType": "NATIVE", "value": 1}
             ]
-        },
+        }
     ),
-    "empty orderby item": native_body(
-        "NATIVE_FILTER-select", ["name"], [], {"orderby": [[]]}
-    ),
-    "orderby on None": native_body(
-        "NATIVE_FILTER-select", ["name"], [], {"orderby": [[None, True]]}
-    ),
+    "empty orderby item": select_body({"orderby": [[]]}),
+    "orderby on None": select_body({"orderby": [[None, True]]}),
 }
 
 
@@ -2763,29 +2719,92 @@ def test_overlap_over_the_limit_names_the_overlap(
     assert error.extra["actual"]["end"].startswith("2026-10-21T00:00:00")
 
 
+SPAN_90_DAYS = policy(max_span=(90, "P1D"))
+SPAN_AND_YEAR_BACK = policy(max_span=(90, "P1D"), max_look_back=(1, "P1Y"))
+
+
+def combined_case(
+    case_id: str,
+    filters: list[dict[str, Any]],
+    reason: str | None,
+    limits: dict[str, Any] = SPAN_90_DAYS,
+) -> Any:
+    return pytest.param(filters, reason, limits, id=case_id)
+
+
 @freeze_time(NOW)
 @with_feature_flags(**FLAG_ON)
 @pytest.mark.parametrize(
-    "filters,reason",
+    "filters,reason,limits",
     [
-        pytest.param(
+        # Every bounded column is checked.
+        combined_case(
+            "C2 each column is checked",
             [tr("Last 30 days"), tr("Last 6 months", col="other_ts")],
             "MAX_SPAN_EXCEEDED",
-            id="C2 each column is checked",
         ),
-        pytest.param(
+        combined_case(
+            "half-open column next to a closed one",
             [tr("2026-06-01 : "), tr("Last 30 days", col="other_ts")],
             "UNBOUNDED_RANGE",
-            id="half-open column next to a closed one",
+        ),
+        # An empty overlap checks each range alone.
+        combined_case(
+            "B5 January and March",
+            [tr("2026-01-01 : 2026-02-01"), tr("2026-03-01 : 2026-04-01")],
+            None,
+            SPAN_AND_YEAR_BACK,
+        ),
+        combined_case(
+            "adjacent months",
+            [tr("2026-01-01 : 2026-02-01"), tr("2026-02-01 : 2026-03-01")],
+            None,
+            SPAN_AND_YEAR_BACK,
+        ),
+        combined_case(
+            "zero-length overlap",
+            [tr(" : 2026-10-01"), tr("2026-10-01 : ")],
+            None,
+            SPAN_AND_YEAR_BACK,
+        ),
+        combined_case(
+            "E1 both too far back",
+            [tr("2024-01-01 : 2024-02-01"), tr("2024-03-01 : 2024-04-01")],
+            "MAX_LOOK_BACK_EXCEEDED",
+            SPAN_AND_YEAR_BACK,
+        ),
+        combined_case(
+            "E2 January and half-open June",
+            [tr("2026-01-01 : 2026-02-01"), tr("2026-06-01 : ")],
+            "UNBOUNDED_RANGE",
+            SPAN_AND_YEAR_BACK,
+        ),
+        # The grain is applied before combining.
+        combined_case(
+            "Q5a grain alone", [grained("Last 90 days", "P1M")], "MAX_SPAN_EXCEEDED"
+        ),
+        combined_case(
+            "Q5b",
+            [tr("Last 6 months"), grained("2026-08-15 : 2026-10-15", "P1M")],
+            None,
+        ),
+        combined_case(
+            "Q5c",
+            [grained("2026-07-01 : 2026-10-01", "P1M"), tr("2026-07-15 : 2026-10-10")],
+            None,
         ),
     ],
 )
-def test_every_bounded_column_is_checked(
-    mocker: MockerFixture, dataset: Any, filters: list[dict[str, Any]], reason: str
+def test_combined_filters_outcome(
+    mocker: MockerFixture,
+    dataset: Any,
+    filters: list[dict[str, Any]],
+    reason: str | None,
+    limits: dict[str, Any],
 ) -> None:
-    set_limits(mocker, policy(max_span=(90, "P1D")))
+    set_limits(mocker, limits)
 
-    assert reason_of(combined_context(filters)) == reason
+    assert outcome(combined_context(filters)) == reason
 
 
 @freeze_time(NOW)
@@ -2811,49 +2830,6 @@ def test_time_column_bounds_join_its_filters(
     assert ranges_of(context) == [LAST_30_DAYS]
     assert sql_overlap(dataset, context.queries[0].to_dict()) == [LAST_30_DAYS]
     check(context)
-
-
-@freeze_time(NOW)
-@with_feature_flags(**FLAG_ON)
-@pytest.mark.parametrize(
-    "filters,reason",
-    [
-        pytest.param(
-            [tr("2026-01-01 : 2026-02-01"), tr("2026-03-01 : 2026-04-01")],
-            None,
-            id="B5 January and March",
-        ),
-        pytest.param(
-            [tr("2026-01-01 : 2026-02-01"), tr("2026-02-01 : 2026-03-01")],
-            None,
-            id="adjacent months",
-        ),
-        pytest.param(
-            [tr(" : 2026-10-01"), tr("2026-10-01 : ")],
-            None,
-            id="zero-length overlap",
-        ),
-        pytest.param(
-            [tr("2024-01-01 : 2024-02-01"), tr("2024-03-01 : 2024-04-01")],
-            "MAX_LOOK_BACK_EXCEEDED",
-            id="E1 both too far back",
-        ),
-        pytest.param(
-            [tr("2026-01-01 : 2026-02-01"), tr("2026-06-01 : ")],
-            "UNBOUNDED_RANGE",
-            id="E2 January and half-open June",
-        ),
-    ],
-)
-def test_empty_overlap_checks_each_range_alone(
-    mocker: MockerFixture,
-    dataset: Any,
-    filters: list[dict[str, Any]],
-    reason: str | None,
-) -> None:
-    set_limits(mocker, policy(max_span=(90, "P1D"), max_look_back=(1, "P1Y")))
-
-    assert outcome(combined_context(filters)) == reason
 
 
 @freeze_time(NOW)
@@ -2913,48 +2889,13 @@ def test_time_comparison_helper_is_checked_alone(
     assert error.extra["actual"]["start"].startswith("2025-04-21T00:00:00")
 
 
-@freeze_time(NOW)
-@with_feature_flags(**FLAG_ON)
-@pytest.mark.parametrize(
-    "filters,reason",
-    [
-        pytest.param(
-            [{**tr("Last 90 days"), "grain": "P1M"}],
-            "MAX_SPAN_EXCEEDED",
-            id="Q5a grain alone",
-        ),
-        pytest.param(
-            [tr("Last 6 months"), {**tr("2026-08-15 : 2026-10-15"), "grain": "P1M"}],
-            None,
-            id="Q5b",
-        ),
-        pytest.param(
-            [
-                {**tr("2026-07-01 : 2026-10-01"), "grain": "P1M"},
-                tr("2026-07-15 : 2026-10-10"),
-            ],
-            None,
-            id="Q5c",
-        ),
-    ],
-)
-def test_grain_is_applied_before_combining(
-    mocker: MockerFixture,
-    dataset: Any,
-    filters: list[dict[str, Any]],
-    reason: str | None,
-) -> None:
-    set_limits(mocker, policy(max_span=(90, "P1D")))
-
-    assert outcome(combined_context(filters)) == reason
-
-
 TEMPLATED_METRIC = (
     "SUM(CASE WHEN ds >= "
     "{{ get_time_filter('ds', remove_filter=True).from_expr or \"'1900-01-01'\" }} "
     "THEN 1 END)"
 )
 TEMPLATED_COLUMN = "'{{ get_time_filter('ds', remove_filter=True).time_range }}'"
+NO_FILTER_AND_30_DAYS = [tr("No filter"), tr("Last 30 days")]
 
 
 def add_template(dataset: Any, where: str, template: str) -> None:
@@ -2973,56 +2914,41 @@ def add_template(dataset: Any, where: str, template: str) -> None:
 @pytest.mark.parametrize(
     "where,template,filters,reason",
     [
-        pytest.param(
-            "sql",
-            "SELECT * FROM t WHERE ds >= "
-            "{{ get_time_filter('ds', remove_filter=True).from_expr }}",
-            [tr("No filter"), tr("Last 30 days")],
-            "UNBOUNDED_RANGE",
-            id="J1 expression",
-        ),
-        pytest.param(
-            "sql",
-            "SELECT * FROM t {% if 1 %}WHERE 1 = 1{% endif %}",
-            [tr("No filter"), tr("Last 30 days")],
-            "UNBOUNDED_RANGE",
-            id="statement",
-        ),
-        pytest.param(
-            "sql",
-            "SELECT * FROM t",
-            [tr("No filter"), tr("Last 30 days")],
-            None,
-            id="no template",
-        ),
-        pytest.param(
-            "metric",
-            TEMPLATED_METRIC,
-            [tr("No filter"), tr("Last 30 days")],
-            "UNBOUNDED_RANGE",
-            id="saved metric",
-        ),
-        pytest.param(
-            "column",
-            TEMPLATED_COLUMN,
-            [tr("No filter"), tr("Last 30 days")],
-            "UNBOUNDED_RANGE",
-            id="calculated column",
-        ),
-        pytest.param(
-            "metric",
-            TEMPLATED_METRIC,
-            [tr("Last 6 months"), tr("Last 30 days")],
-            "MAX_SPAN_EXCEEDED",
-            id="J-metric 2",
-        ),
-        pytest.param(
-            "metric",
-            "{% if 1 %}COUNT(*){% endif %}",
-            [tr("No filter"), tr("Last 30 days")],
-            "UNBOUNDED_RANGE",
-            id="saved metric statement",
-        ),
+        pytest.param(where, template, filters or NO_FILTER_AND_30_DAYS, reason, id=id_)
+        for id_, where, template, reason, filters in [
+            (
+                "J1 expression",
+                "sql",
+                "SELECT * FROM t WHERE ds >= "
+                "{{ get_time_filter('ds', remove_filter=True).from_expr }}",
+                "UNBOUNDED_RANGE",
+                None,
+            ),
+            (
+                "statement",
+                "sql",
+                "SELECT * FROM t {% if 1 %}WHERE 1 = 1{% endif %}",
+                "UNBOUNDED_RANGE",
+                None,
+            ),
+            ("no template", "sql", "SELECT * FROM t", None, None),
+            ("saved metric", "metric", TEMPLATED_METRIC, "UNBOUNDED_RANGE", None),
+            ("calculated column", "column", TEMPLATED_COLUMN, "UNBOUNDED_RANGE", None),
+            (
+                "J-metric 2",
+                "metric",
+                TEMPLATED_METRIC,
+                "MAX_SPAN_EXCEEDED",
+                [tr("Last 6 months"), tr("Last 30 days")],
+            ),
+            (
+                "saved metric statement",
+                "metric",
+                "{% if 1 %}COUNT(*){% endif %}",
+                "UNBOUNDED_RANGE",
+                None,
+            ),
+        ]
     ],
 )
 def test_templated_dataset_checks_each_range_alone(
