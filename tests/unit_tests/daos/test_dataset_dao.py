@@ -26,8 +26,15 @@ from superset.daos.dataset import DatasetDAO
         ("epoch_ms", True),
         ("epoch_us", True),
         ("%Y-%m-%dT%H:%M:%S.%f", True),
-        ("%d%m%Y", False),
+        ("%d%m%Y", True),
+        ("%d/%m/%Y", True),
+        ("%m/%d/%Y", True),
+        ("%d-%m-%Y %H:%M", True),
+        ("2024-01-01", True),
         ("epoch_ns", False),
+        ("not a format", False),
+        ("%Q", False),
+        ("%Y-%m-%d'", False),
     ],
 )
 def test_validate_python_date_format(dt_format: str, valid: bool) -> None:

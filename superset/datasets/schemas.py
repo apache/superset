@@ -15,11 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 import re
-from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from dateutil.parser import isoparse
 from flask_babel import lazy_gettext as _
 from marshmallow import (
     fields,
@@ -37,13 +35,13 @@ from superset.connectors.sqla.partition_mapping import (
     MAX_TRANSFORM_LENGTH,
     PREVIEWABLE_OPERATORS,
 )
-from superset.constants import EPOCH_FORMATS
 from superset.exceptions import SupersetMarshmallowValidationError
 from superset.models.sql_types import parse_currency_string
 from superset.subjects.schemas import SubjectReferenceField
 from superset.utils import json
 from superset.utils.core import FilterOperator
 from superset.utils.date_parser import get_since_until
+from superset.utils.dates import is_valid_python_date_format
 from superset.utils.number_format import is_valid_d3_format
 from superset.utils.schema import DiscardIsManagedExternallyMixin
 
@@ -79,13 +77,8 @@ openapi_spec_methods_override = {
 
 
 def validate_python_date_format(dt_format: str) -> bool:
-    if dt_format in EPOCH_FORMATS:
-        return True
-    try:
-        dt_str = datetime.now().strftime(dt_format)
-        isoparse(dt_str)
-    except ValueError as ex:
-        raise ValidationError([_("Invalid date/timestamp format")]) from ex
+    if not is_valid_python_date_format(dt_format):
+        raise ValidationError([_("Invalid date/timestamp format")])
     return True
 
 

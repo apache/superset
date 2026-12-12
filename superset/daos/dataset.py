@@ -20,7 +20,6 @@ import logging
 from datetime import datetime
 from typing import Any, Dict, List
 
-import dateutil.parser
 from sqlalchemy import or_, select
 from sqlalchemy.exc import NoSuchTableError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, Query
@@ -37,7 +36,6 @@ from superset.connectors.sqla.partition_mapping import (
     FEATURE_FLAG as PARTITION_FILTER_MAPPING_FLAG,
     follow_partition_column_renames,
 )
-from superset.constants import EPOCH_FORMATS
 from superset.daos.base import BaseDAO, ColumnOperator, ColumnOperatorEnum
 from superset.dashboards.dataset_references import (
     dashboard_dataset_ids,
@@ -50,6 +48,7 @@ from superset.models.slice import Slice
 from superset.sql.parse import SQLScript, Table
 from superset.utils.class_utils import _Unset
 from superset.utils.core import DatasourceType
+from superset.utils.dates import is_valid_python_date_format
 from superset.views.base import DatasourceFilter
 
 logger = logging.getLogger(__name__)
@@ -493,14 +492,7 @@ class DatasetDAO(BaseDAO[SqlaTable]):
 
     @staticmethod
     def validate_python_date_format(dt_format: str) -> bool:
-        if dt_format in EPOCH_FORMATS:
-            return True
-        try:
-            dt_str = datetime.now().strftime(dt_format)
-            dateutil.parser.isoparse(dt_str)
-            return True
-        except ValueError:
-            return False
+        return is_valid_python_date_format(dt_format)
 
     @classmethod
     def update(

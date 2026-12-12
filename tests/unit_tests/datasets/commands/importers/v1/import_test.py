@@ -371,6 +371,63 @@ def test_export_import_round_trip_preserves_metric_folder_membership(
     ]
 
 
+def test_export_import_round_trip_keeps_non_iso_python_date_format(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A dataset whose temporal string column uses a non-ISO
+    ``python_date_format`` (``%d/%m/%Y``, which PostgreSQL parses with
+    ``TO_TIMESTAMP``) can be exported and imported again: the import schema
+    accepts the exported value and the imported column keeps it.
+    """
+    from superset.commands.dataset.export import ExportDatasetsCommand
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    source_db = Database(database_name="source_db", sqlalchemy_uri="sqlite://")
+    db.session.add(source_db)
+    db.session.flush()
+
+    sqla_table = SqlaTable(
+        table_name="my_table",
+        database=source_db,
+        columns=[
+            TableColumn(
+                column_name="ds",
+                type="VARCHAR(10)",
+                is_dttm=True,
+                python_date_format="%d/%m/%Y",
+            ),
+        ],
+    )
+    db.session.add(sqla_table)
+    db.session.flush()
+
+    config = yaml.safe_load(ExportDatasetsCommand._file_content(sqla_table))  # pylint: disable=protected-access
+    assert config["columns"][0]["python_date_format"] == "%d/%m/%Y"
+
+    loaded = ImportV1DatasetSchema().load(config)
+    assert loaded["columns"][0]["python_date_format"] == "%d/%m/%Y"
+
+    db.session.delete(sqla_table)
+    db.session.flush()
+
+    target_db = Database(database_name="target_db", sqlalchemy_uri="sqlite://")
+    db.session.add(target_db)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+    loaded["uuid"] = uuid.uuid4()
+
+    imported = import_dataset(loaded)
+
+    imported_column = next(c for c in imported.columns if c.column_name == "ds")
+    assert imported_column.python_date_format == "%d/%m/%Y"
+    assert imported_column.is_dttm is True
+
+
 def test_import_dataset_clone_with_duplicate_child_uuid_gets_fresh_uuid(
     mocker: MockerFixture, session: Session
 ) -> None:
