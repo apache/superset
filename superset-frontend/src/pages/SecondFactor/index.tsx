@@ -31,7 +31,7 @@ import {
   Typography,
 } from '@superset-ui/core/components';
 import { useEffect, useState } from 'react';
-import { ensureAppRoot } from 'src/utils/navigationUtils';
+import { ensureAppRoot, redirect } from 'src/utils/navigationUtils';
 import { RoutePaths } from 'src/views/routePaths';
 import { StyledCard, StyledLabel } from 'src/pages/Login/styles';
 
@@ -110,10 +110,10 @@ export default function SecondFactor() {
       // Stay on this site whatever the server answers: the URL parser reads
       // backslashes and stray whitespace the way the browser will.
       const target = new URL(json.redirect, window.location.href);
-      window.location.assign(
+      redirect(
         target.origin === window.location.origin
-          ? target.href
-          : ensureAppRoot('/'),
+          ? `${target.pathname}${target.search}${target.hash}`
+          : '/',
       );
     } catch (response) {
       form.setFieldsValue({ code: '' });

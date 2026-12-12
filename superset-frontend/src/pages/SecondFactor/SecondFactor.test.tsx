@@ -32,30 +32,15 @@ const prompt = {
   can_resend: false,
 };
 
-jest.mock('src/utils/pathUtils', () => ({
-  ensureAppRoot: (path: string) => path,
+const mockRedirect = jest.fn();
+jest.mock('src/utils/navigationUtils', () => ({
+  ...jest.requireActual('src/utils/navigationUtils'),
+  redirect: (path: string) => mockRedirect(path),
 }));
-
-const assign = jest.fn();
-const originalLocation = window.location;
-
-beforeAll(() => {
-  Object.defineProperty(window, 'location', {
-    configurable: true,
-    value: { ...originalLocation, assign },
-  });
-});
-
-afterAll(() => {
-  Object.defineProperty(window, 'location', {
-    configurable: true,
-    value: originalLocation,
-  });
-});
 
 afterEach(() => {
   fetchMock.clearHistory().removeRoutes();
-  assign.mockReset();
+  mockRedirect.mockReset();
 });
 
 const enterCode = async (code: string) => {
@@ -80,9 +65,7 @@ test('shows the prompt and signs in with the right code', async () => {
     factor: prompt.factor,
     code: '123456',
   });
-  expect(assign).toHaveBeenCalledWith(
-    `${window.location.origin}/dashboard/list/`,
-  );
+  expect(mockRedirect).toHaveBeenCalledWith('/dashboard/list/');
 });
 
 test.each([
@@ -91,6 +74,7 @@ test.each([
   '//evil.example',
   '/\t/evil.example',
   'https://evil.example/',
+  // oxlint-disable-next-line no-script-url -- testing that dangerous schemes are blocked
   'javascript:alert(1)',
 ])('never leaves the site for the redirect %p', async redirect => {
   fetchMock.get(promptEndpoint, { result: prompt });
@@ -100,7 +84,7 @@ test.each([
   await enterCode('123456');
 
   await screen.findByTestId('verify-button');
-  expect(assign).toHaveBeenCalledWith('/');
+  expect(mockRedirect).toHaveBeenCalledWith('/');
 });
 
 test('keeps the form and shows the error after a wrong code', async () => {
@@ -115,7 +99,7 @@ test('keeps the form and shows the error after a wrong code', async () => {
 
   expect(await screen.findByText('The code is not valid.')).toBeInTheDocument();
   expect(screen.getByTestId('code-input')).toHaveValue('');
-  expect(assign).not.toHaveBeenCalled();
+  expect(mockRedirect).not.toHaveBeenCalled();
 });
 
 test('asks to sign in again once attempts run out', async () => {
