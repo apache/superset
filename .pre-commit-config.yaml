@@ -247,8 +247,16 @@ repos:
         name: no private issue-tracker IDs or URLs
         # Describe the failure in plain words, or link a public
         # apache/superset issue, instead of citing an ID or URL from a
-        # private error tracker that contributors can't open.
-        entry: 'SUPERSET-PYTHON-[0-9A-Z]+|[a-z0-9-]+\.sentry\.io/'
+        # private error tracker or issue tracker (`sc-NNNNNN` ticket IDs)
+        # that contributors can't open. Past release changelogs quote PR
+        # titles verbatim, so they are left as they are.
+        entry: 'SUPERSET-PYTHON-[0-9A-Z]+|[a-z0-9-]+\.sentry\.io/|\b[sS][cC]-[0-9]{4,}\b'
         language: pygrep
         types: [text]
-        exclude: ^\.pre-commit-config\.yaml$
+        exclude: |
+          (?x)^(
+            \.pre-commit-config\.yaml|
+            CHANGELOG/.*\.md|
+            RELEASING/release-notes-[^/]+/changelog\.md|
+            (.*/)?CHANGELOG\.md
+          )$
