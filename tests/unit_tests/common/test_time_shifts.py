@@ -325,6 +325,82 @@ def test_join_offset_dfs_week_grain_sub_week_offset_still_aligns(
     assert result["B"].tolist() == [5]
 
 
+@mark.parametrize(
+    ("grain", "offset", "main_dates", "offset_dates"),
+    [
+        # Sunday-start: 2015-01-04 shifted back 3 days is Thu 2015-01-01,
+        # whose bucket is Sun 2014-12-28. ``%Y-W%U`` numbers it 2015-W00,
+        # a key no Sunday bucket ever has.
+        (
+            TimeGrain.WEEK_STARTING_SUNDAY,
+            "3 days ago",
+            ["2015-01-04", "2015-01-11", "2015-01-18"],
+            ["2014-12-28", "2015-01-04", "2015-01-11"],
+        ),
+        # Monday-start: 2015-01-05 shifted back 3 days is Fri 2015-01-02,
+        # whose bucket is Mon 2014-12-29 (``%Y-W%W`` gives 2015-W00).
+        (
+            TimeGrain.WEEK,
+            "3 days ago",
+            ["2015-01-05", "2015-01-12"],
+            ["2014-12-29", "2015-01-05"],
+        ),
+        (
+            TimeGrain.WEEK_STARTING_MONDAY,
+            "3 days ago",
+            ["2015-01-05", "2015-01-12"],
+            ["2014-12-29", "2015-01-05"],
+        ),
+        # Saturday-end: 2015-01-03 shifted back 3 days is Wed 2014-12-31,
+        # whose bucket ends Sat 2015-01-03 (``%Y-W%U`` gives 2014-W52,
+        # while the bucket row itself keys as 2015-W00).
+        (
+            TimeGrain.WEEK_ENDING_SATURDAY,
+            "3 days ago",
+            ["2015-01-03", "2015-01-10"],
+            ["2015-01-03", "2015-01-10"],
+        ),
+        # Sunday-end: 2015-01-04 shifted back 6 days is Mon 2014-12-29,
+        # whose bucket ends Sun 2015-01-04 (``%Y-W%W`` gives 2014-W52,
+        # while the bucket row itself keys as 2015-W00).
+        (
+            TimeGrain.WEEK_ENDING_SUNDAY,
+            "6 days ago",
+            ["2015-01-04", "2015-01-11"],
+            ["2015-01-04", "2015-01-11"],
+        ),
+    ],
+)
+def test_join_offset_dfs_week_grain_sub_week_offset_year_boundary(
+    grain: TimeGrain,
+    offset: str,
+    main_dates: list[str],
+    offset_dates: list[str],
+) -> None:
+    """
+    A sub-week offset crossing a year boundary must still align.
+
+    The week join key formatted the shifted date with ``%Y-W%U``/``%Y-W%W``,
+    which numbers the days before the year's first Sunday/Monday as week
+    00 of the new year -- a key no week bucket ever carries, since those
+    days belong to the previous year's last bucket (start-of-week grains)
+    or the new year's first bucket (week-ending grains). The comparison
+    value for the year-boundary week silently became null.
+    """
+    expected = [100 * (i + 1) for i in range(len(main_dates))]
+    df = DataFrame(
+        {"ds": [Timestamp(d) for d in main_dates], "D": list(range(len(main_dates)))}
+    )
+    offset_df = DataFrame({"ds": [Timestamp(d) for d in offset_dates], "B": expected})
+    offset_dfs = {offset: offset_df}
+
+    result = query_context_processor.join_offset_dfs(
+        df, offset_dfs, grain, join_keys=["ds"]
+    )
+
+    assert result["B"].tolist() == expected
+
+
 def test_join_offset_dfs_week_grain_multi_year_offset_is_injective() -> None:
     """
     Rounding each row's calendar-shift span independently is not injective:
