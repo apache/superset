@@ -81,7 +81,12 @@ def test_validate_logs_missing_password_rejection_as_debug(
     logged at DEBUG here too, mirroring the overwrite-rejection carve-out."""
 
     def _load_configs(
-        contents: Any, schemas: Any, passwords: Any, exceptions: Any, *args: Any
+        contents: Any,
+        schemas: Any,
+        passwords: Any,
+        exceptions: Any,
+        *args: Any,
+        **kwargs: Any,
     ) -> dict[str, Any]:
         exceptions.append(
             ValidationError(
