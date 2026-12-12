@@ -1163,6 +1163,43 @@ test('Try again on a permalink restores tabs, chart states and anchor like the f
   });
 });
 
+test('Try again keeps the active_tabs from the URL over the permalink tabs', async () => {
+  mockFetchPermalinkValue
+    .mockRejectedValueOnce(new Error('network'))
+    .mockRejectedValueOnce(new Error('network'))
+    .mockResolvedValue({ state: { dataMask: {}, activeTabs: ['TAB-saved'] } });
+  mockGetUrlParam.mockImplementation((param: { name: string }) => {
+    if (param.name === 'permalink_key') return 'perma';
+    if (param.name === 'active_tabs') return 'TAB-url';
+    return null;
+  });
+  render(
+    <Suspense fallback="loading">
+      <DashboardPage idOrSlug="1" />
+    </Suspense>,
+    {
+      useRedux: true,
+      useRouter: true,
+      initialState: {
+        dashboardInfo: { id: 1, metadata: {} },
+        dashboardState: { sliceIds: [] },
+        nativeFilters: { filters: {} },
+        dataMask: {},
+      },
+    },
+  );
+
+  await screen.findByText(FAILED_BANNER);
+  (hydrateDashboard as jest.Mock).mockClear();
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+  await waitFor(() => {
+    expect(hydrateDashboard).toHaveBeenCalledWith(
+      expect.objectContaining({ activeTabs: ['TAB-url'] }),
+    );
+  });
+});
+
 test('the banner goes away once the viewer changes a filter', async () => {
   mockFetchFilterValue.mockRejectedValue(new Error('network'));
   renderWithFilterKey();

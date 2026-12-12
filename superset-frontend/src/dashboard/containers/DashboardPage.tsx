@@ -348,12 +348,30 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
     if (!isDashboardHydrated.current) {
       isDashboardHydrated.current = true;
     }
+    // An explicit active_tabs param holds the latest tab state, so it takes
+    // precedence over the one stored in a permalink. Applying it here covers
+    // both the initial load and the shared-state retry.
+    const activeTabsFromUrl = parseActiveTabsParam(
+      getUrlParam(URL_PARAMS.activeTabs),
+    );
+    const hasUrlTabs = activeTabsFromUrl.length > 0;
+    if (hasUrlTabs) {
+      // A click path left over from a previous visit would otherwise outrank
+      // the tabs requested by the URL. Deep links (hash, focused chart) still
+      // win, as hydration derives their path itself.
+      if (
+        !getLocationHash() &&
+        !getUrlParam(URL_PARAMS.dashboardFocusedChart)
+      ) {
+        dispatch(setDirectPathToChild([]));
+      }
+    }
     dispatch(
       hydrateDashboard({
         history,
         dashboard: dashboard!,
         charts: charts!,
-        activeTabs: activeTabs ?? null,
+        activeTabs: hasUrlTabs ? activeTabsFromUrl : (activeTabs ?? null),
         dataMask,
         chartStates: chartStates ?? null,
       } as unknown as Parameters<typeof hydrateDashboard>[0]),
@@ -443,23 +461,6 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
             filterConfig: (dashboard?.metadata?.native_filter_configuration ??
               []) as FilterConfigEntry[],
           }) ?? dataMask;
-      }
-      // An explicit active_tabs param holds the latest tab state, so it takes
-      // precedence over the one stored in a permalink
-      const activeTabsFromUrl = parseActiveTabsParam(
-        getUrlParam(URL_PARAMS.activeTabs),
-      );
-      if (activeTabsFromUrl.length > 0) {
-        activeTabs = activeTabsFromUrl;
-        // A click path left over from a previous visit would otherwise outrank
-        // the tabs requested by the URL. Deep links (hash, focused chart) still
-        // win, as hydration derives their path itself.
-        if (
-          !getLocationHash() &&
-          !getUrlParam(URL_PARAMS.dashboardFocusedChart)
-        ) {
-          dispatch(setDirectPathToChild([]));
-        }
       }
       if (isOldRison) {
         // Normalize legacy `currentState` → `filterState`. Pre-2021 URLs stored
