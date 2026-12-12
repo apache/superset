@@ -682,7 +682,7 @@ class TestLoadConfigsNonMappingYaml:
         """YAML that ``load_yaml`` cannot parse raises a ValidationError
         *before* ``config`` is assigned. The ``except ValidationError``
         handler's ``isinstance(config, dict)`` diagnostic must not then crash
-        with an UnboundLocalError (regression for SUPERSET-PYTHON-176W)."""
+        with an UnboundLocalError."""
         from superset.commands.importers.v1.utils import load_configs
         from superset.databases.schemas import ImportV1DatabaseSchema
         from superset.models.core import Database
@@ -691,7 +691,7 @@ class TestLoadConfigsNonMappingYaml:
         Database.metadata.create_all(engine)  # pylint: disable=no-member
 
         # An unterminated quoted scalar raises yaml.scanner.ScannerError,
-        # mirroring the malformed chart YAML seen in the Sentry report.
+        # mirroring a malformed chart YAML export.
         contents = {"databases/malformed.yaml": 'key: "unterminated string'}
         exceptions: list[ValidationError] = []
 
