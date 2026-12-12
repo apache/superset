@@ -1223,7 +1223,23 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
         exploreState={props.exploreState}
       />
     ),
-    [props, chartIsStale, dataTabErrorMessage, onQuery],
+    [
+      props,
+      chartIsStale,
+      dataTabErrorMessage,
+      onQuery,
+      queryFormData,
+      limitsOn,
+      isQueryAllowed,
+      timeRangeBusy,
+      timeRangeFailed,
+      checkRetrying,
+      onTimeRangeRetry,
+      rejectionRetryShown,
+      timeRangeReason,
+      onUserCachedQuery,
+      onUserQuery,
+    ],
   );
 
   if (props.standalone === ExploreStandaloneMode.HideNav) {
