@@ -72,6 +72,7 @@ export default function transformProps(
       columnFormats = {},
       currencyCodeColumn,
       metrics: datasourceMetrics,
+      columns: datasourceColumns,
       verboseMap,
     },
     theme,
@@ -169,6 +170,7 @@ export default function transformProps(
 
   let secondaryMetricDisplay: SecondaryMetricDisplay | undefined;
   let complianceRatio: number | null = null;
+  let hasLiteralRatioMetric = false;
   let colorThresholdValues: Record<string, number | null> | undefined;
   if (secondaryMetric != null && secondaryMetric !== '') {
     // Keep secondary formatting independent of primary column type so a
@@ -189,28 +191,47 @@ export default function transformProps(
       primaryNumericValue !== null &&
       secondaryData.numericValue !== null &&
       secondaryData.numericValue !== 0
-        ? (primaryNumericValue / secondaryData.numericValue) * 100
+        ? (primaryNumericValue * 100) / secondaryData.numericValue
         : null;
+    hasLiteralRatioMetric =
+      metricName === COMPLIANCE_RATIO_COLUMN ||
+      secondaryData.name === COMPLIANCE_RATIO_COLUMN;
     colorThresholdValues = {
       [metricName]: primaryNumericValue,
       ...(secondaryData.name !== metricName
         ? { [secondaryData.name]: secondaryData.numericValue }
         : {}),
-      [COMPLIANCE_RATIO_COLUMN]: complianceRatio,
+      ...(!hasLiteralRatioMetric
+        ? { [COMPLIANCE_RATIO_COLUMN]: complianceRatio }
+        : {}),
     };
   }
 
   const { onContextMenu } = hooks;
 
   const defaultColorFormatters = [] as ColorFormatters;
+  const knownOtherColumns = !secondaryMetricDisplay
+    ? new Set<string>([
+        ...Object.keys(data[0] ?? {}),
+        ...metrics.map(m => m.metric_name),
+        ...(datasourceColumns || []).map(c => c.column_name),
+      ])
+    : undefined;
+  knownOtherColumns?.delete(metricName);
+
   const activeConditionalFormatting = secondaryMetricDisplay
     ? conditionalFormatting
-    : conditionalFormatting?.filter(
-        (rule: ConditionalFormattingConfig) =>
-          rule.column !== COMPLIANCE_RATIO_COLUMN,
-      );
+    : conditionalFormatting?.filter((rule: ConditionalFormattingConfig) => {
+        if (!rule.column || rule.column === metricName) {
+          return true;
+        }
+        if (rule.column === COMPLIANCE_RATIO_COLUMN) {
+          return false;
+        }
+        return !knownOtherColumns?.has(rule.column);
+      });
   const formatterData =
-    secondaryMetricDisplay && data.length > 0
+    secondaryMetricDisplay && !hasLiteralRatioMetric && data.length > 0
       ? [
           { ...data[0], [COMPLIANCE_RATIO_COLUMN]: complianceRatio },
           ...data.slice(1),

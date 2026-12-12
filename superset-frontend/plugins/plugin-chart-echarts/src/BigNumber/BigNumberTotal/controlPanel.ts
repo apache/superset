@@ -17,7 +17,7 @@
  * under the License.
  */
 import { t } from '@apache-superset/core/translation';
-import { SMART_DATE_ID } from '@superset-ui/core';
+import { getMetricLabel, SMART_DATE_ID } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import {
   ControlPanelConfig,
@@ -129,6 +129,20 @@ export default {
                     ? explore.controls.secondary_metric?.value
                     : explore?.form_data?.secondary_metric;
                 const hasSecondaryMetric = Boolean(secondaryMetricValue);
+                const previousSecondaryMetric =
+                  explore?.form_data?.secondary_metric;
+                const secondaryMetricCleared =
+                  Boolean(previousSecondaryMetric) && !hasSecondaryMetric;
+                const primaryMetricValue =
+                  explore?.controls && 'metric' in explore.controls
+                    ? explore.controls.metric?.value
+                    : explore?.form_data?.metric;
+                const primaryMetricLabel = primaryMetricValue
+                  ? getMetricLabel(primaryMetricValue)
+                  : undefined;
+                const clearedSecondaryLabel = secondaryMetricCleared
+                  ? getMetricLabel(previousSecondaryMetric)
+                  : undefined;
                 const { colnames, coltypes } =
                   chart?.queriesResponse?.[0] ?? {};
                 const numericColumns =
@@ -148,26 +162,41 @@ export default {
                             colnames && coltypes[colnames?.indexOf(colname)],
                         }))
                     : [];
+                const filteredNumericColumns =
+                  clearedSecondaryLabel &&
+                  clearedSecondaryLabel !== primaryMetricLabel
+                    ? numericColumns.filter(
+                        col => col.value !== clearedSecondaryLabel,
+                      )
+                    : numericColumns;
+                const hasLiteralRatioMetric = filteredNumericColumns.some(
+                  col => col.value === COMPLIANCE_RATIO_COLUMN,
+                );
                 const ratioLabel = t('Ratio (%)');
-                const columnOptions = hasSecondaryMetric
-                  ? [
-                      ...numericColumns,
-                      {
-                        value: COMPLIANCE_RATIO_COLUMN,
-                        label: ratioLabel,
-                        dataType: GenericDataType.Numeric,
-                      },
-                    ]
-                  : numericColumns;
-                const verboseMap = hasSecondaryMetric
-                  ? {
-                      ...verboseMapObject,
-                      [COMPLIANCE_RATIO_COLUMN]: ratioLabel,
-                    }
-                  : verboseMapObject;
+                const columnOptions =
+                  hasSecondaryMetric && !hasLiteralRatioMetric
+                    ? [
+                        ...filteredNumericColumns,
+                        {
+                          value: COMPLIANCE_RATIO_COLUMN,
+                          label: ratioLabel,
+                          dataType: GenericDataType.Numeric,
+                        },
+                      ]
+                    : filteredNumericColumns;
+                const verboseMap =
+                  hasSecondaryMetric && !hasLiteralRatioMetric
+                    ? {
+                        ...verboseMapObject,
+                        [COMPLIANCE_RATIO_COLUMN]: ratioLabel,
+                      }
+                    : verboseMapObject;
                 return {
                   columnOptions,
                   verboseMap,
+                  ...(secondaryMetricCleared
+                    ? { removeIrrelevantConditions: true }
+                    : {}),
                 };
               },
             },

@@ -396,12 +396,117 @@ describe('BigNumberTotal controlPanel', () => {
       successChart as never,
     );
 
-    expect(
-      mapped.columnOptions.some(
-        (opt: { value: string }) => opt.value === COMPLIANCE_RATIO_COLUMN,
-      ),
-    ).toBe(false);
+    expect(mapped.columnOptions).toEqual([
+      {
+        value: 'completed',
+        label: 'Completed',
+        dataType: GenericDataType.Numeric,
+      },
+    ]);
     expect(mapped.verboseMap).not.toHaveProperty(COMPLIANCE_RATIO_COLUMN);
+    expect(mapped.removeIrrelevantConditions).toBe(true);
+  });
+
+  test('excludes cleared adhoc secondary_metric and enables removeIrrelevantConditions while preserving primary metric', () => {
+    const cfControl = findChartOptionControl('conditional_formatting');
+    const mapStateToProps = cfControl!.config.mapStateToProps!;
+
+    const adhocSecondary: AdhocMetricSimple = {
+      expressionType: 'SIMPLE',
+      column: { column_name: 'total' },
+      aggregate: 'SUM',
+      label: 'SUM(total)',
+    };
+
+    const exploreWithClearedAdhoc = {
+      controls: {
+        metric: { value: 'completed' },
+        secondary_metric: { value: null },
+      },
+      form_data: {
+        metric: 'completed',
+        secondary_metric: adhocSecondary,
+      },
+      datasource: {
+        verbose_map: { completed: 'Completed' },
+      },
+    } as unknown as ControlPanelState;
+
+    const successChart = {
+      chartStatus: 'success',
+      queriesResponse: [
+        {
+          colnames: ['completed', 'SUM(total)'],
+          coltypes: [GenericDataType.Numeric, GenericDataType.Numeric],
+        },
+      ],
+    };
+
+    const mapped = mapStateToProps(
+      exploreWithClearedAdhoc,
+      {} as never,
+      successChart as never,
+    );
+
+    expect(mapped.columnOptions).toEqual([
+      {
+        value: 'completed',
+        label: 'Completed',
+        dataType: GenericDataType.Numeric,
+      },
+    ]);
+    expect(mapped.removeIrrelevantConditions).toBe(true);
+  });
+
+  test('does not duplicate __ratio__ option or overwrite verboseMap when a real metric is literally named __ratio__', () => {
+    const cfControl = findChartOptionControl('conditional_formatting');
+    const mapStateToProps = cfControl!.config.mapStateToProps!;
+
+    const exploreWithLiteralRatio = {
+      controls: {
+        metric: { value: COMPLIANCE_RATIO_COLUMN },
+        secondary_metric: { value: 'total' },
+      },
+      datasource: {
+        verbose_map: {
+          [COMPLIANCE_RATIO_COLUMN]: 'Actual Ratio Metric',
+          total: 'Total',
+        },
+      },
+    } as unknown as ControlPanelState;
+
+    const successChart = {
+      chartStatus: 'success',
+      queriesResponse: [
+        {
+          colnames: [COMPLIANCE_RATIO_COLUMN, 'total'],
+          coltypes: [GenericDataType.Numeric, GenericDataType.Numeric],
+        },
+      ],
+    };
+
+    const mapped = mapStateToProps(
+      exploreWithLiteralRatio,
+      {} as never,
+      successChart as never,
+    );
+
+    expect(mapped.columnOptions).toEqual([
+      {
+        value: COMPLIANCE_RATIO_COLUMN,
+        label: 'Actual Ratio Metric',
+        dataType: GenericDataType.Numeric,
+      },
+      {
+        value: 'total',
+        label: 'Total',
+        dataType: GenericDataType.Numeric,
+      },
+    ]);
+    expect(mapped.verboseMap).toEqual({
+      [COMPLIANCE_RATIO_COLUMN]: 'Actual Ratio Metric',
+      total: 'Total',
+    });
   });
 });
 
@@ -1340,4 +1445,138 @@ describe('BigNumberTotal Compliance Ratio conditional formatting', () => {
       );
     },
   );
+
+  test('drops conditional formatting rules targeting a cleared secondary metric when it matches another datasource metric or query column', () => {
+    const clearedSecondaryRule: ConditionalFormattingConfig[] = [
+      {
+        column: 'total',
+        operator: Comparator.LessThan,
+        targetValue: 50,
+        colorScheme: 'colorError',
+      },
+    ];
+
+    const fromDatasourceMetrics = transformProps(
+      createChartProps({
+        data: [{ completed: 16 }],
+        metrics: [{ metric_name: 'total' } as Metric],
+        formData: {
+          metric: 'completed',
+          secondaryMetric: undefined,
+          conditionalFormatting: clearedSecondaryRule,
+        },
+      }),
+    );
+    expect(fromDatasourceMetrics.colorThresholdFormatters).toHaveLength(0);
+    const { container: datasourceContainer } = render(
+      <BigNumberVis {...fromDatasourceMetrics} />,
+    );
+    expect(datasourceContainer.querySelector('.header-line')).toHaveStyle({
+      color: supersetTheme.colorText,
+    });
+
+    const fromStaleQueryData = transformProps(
+      createChartProps({
+        data: [{ completed: 16, total: 100 }],
+        formData: {
+          metric: 'completed',
+          secondaryMetric: undefined,
+          conditionalFormatting: clearedSecondaryRule,
+        },
+      }),
+    );
+    expect(fromStaleQueryData.colorThresholdFormatters).toHaveLength(0);
+    const { container: staleDataContainer } = render(
+      <BigNumberVis {...fromStaleQueryData} />,
+    );
+    expect(staleDataContainer.querySelector('.header-line')).toHaveStyle({
+      color: supersetTheme.colorText,
+    });
+  });
+
+  test('avoids floating-point underflow at exact percentage boundaries (29/100 matches >= 29)', () => {
+    const boundaryRule: ConditionalFormattingConfig[] = [
+      {
+        column: COMPLIANCE_RATIO_COLUMN,
+        operator: Comparator.GreaterOrEqual,
+        targetValue: 29,
+        colorScheme: 'colorSuccess',
+      },
+    ];
+
+    const vizProps = transformProps(
+      createChartProps({
+        data: [{ completed: 29, total: 100 }],
+        formData: {
+          metric: 'completed',
+          secondaryMetric: 'total',
+          conditionalFormatting: boundaryRule,
+        },
+      }),
+    );
+
+    expect(vizProps.colorThresholdValues?.[COMPLIANCE_RATIO_COLUMN]).toBe(29);
+
+    const { container } = render(<BigNumberVis {...vizProps} />);
+    expect(container.querySelector('.header-line')).toHaveStyle({
+      color: supersetTheme.colorSuccess,
+    });
+  });
+
+  test('preserves rules for a real metric literally named __ratio__ in single-metric and dual-metric modes', () => {
+    const singleRule: ConditionalFormattingConfig[] = [
+      {
+        column: COMPLIANCE_RATIO_COLUMN,
+        operator: Comparator.LessThan,
+        targetValue: 20,
+        colorScheme: 'colorError',
+      },
+    ];
+
+    const singleVizProps = transformProps(
+      createChartProps({
+        data: [{ [COMPLIANCE_RATIO_COLUMN]: 10 }],
+        formData: {
+          metric: COMPLIANCE_RATIO_COLUMN,
+          conditionalFormatting: singleRule,
+        },
+      }),
+    );
+    expect(singleVizProps.colorThresholdFormatters).toHaveLength(1);
+    const { container: singleContainer } = render(
+      <BigNumberVis {...singleVizProps} />,
+    );
+    expect(singleContainer.querySelector('.header-line')).toHaveStyle({
+      color: supersetTheme.colorError,
+    });
+
+    const dualRule: ConditionalFormattingConfig[] = [
+      {
+        column: COMPLIANCE_RATIO_COLUMN,
+        operator: Comparator.GreaterOrEqual,
+        targetValue: 10,
+        colorScheme: 'colorSuccess',
+      },
+    ];
+
+    const dualVizProps = transformProps(
+      createChartProps({
+        data: [{ [COMPLIANCE_RATIO_COLUMN]: 15, total: 200 }],
+        formData: {
+          metric: COMPLIANCE_RATIO_COLUMN,
+          secondaryMetric: 'total',
+          conditionalFormatting: dualRule,
+        },
+      }),
+    );
+    expect(dualVizProps.colorThresholdValues?.[COMPLIANCE_RATIO_COLUMN]).toBe(
+      15,
+    );
+    const { container: dualContainer } = render(
+      <BigNumberVis {...dualVizProps} />,
+    );
+    expect(dualContainer.querySelector('.header-line')).toHaveStyle({
+      color: supersetTheme.colorSuccess,
+    });
+  });
 });
