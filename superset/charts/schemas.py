@@ -51,6 +51,13 @@ from superset.utils.core import (
     PostProcessingBoxplotWhiskerType,
     PostProcessingContributionOrientation,
 )
+from superset.utils.pandas_postprocessing.density import (
+    DENSITY_BANDWIDTH_DEFAULT,
+    DENSITY_BANDWIDTH_MAX,
+    DENSITY_BANDWIDTH_MIN,
+    DENSITY_POINTS_MAX,
+    DENSITY_POINTS_MIN,
+)
 from superset.utils.pandas_postprocessing.utils import PROPHET_TIME_GRAIN_MAP
 
 if TYPE_CHECKING:
@@ -142,6 +149,13 @@ def validate_prophet_periods(value: int) -> None:
 MAX_VIZ_TYPE_ORDER_LENGTH = 256
 MAX_VIZ_TYPE_LENGTH = 250
 
+
+def validate_chart_name(value: str) -> None:
+    """Reject chart names that contain only whitespace."""
+    if value and not value.replace("\ufeff", "").strip():
+        raise ValidationError([_("Name cannot consist of whitespace only.")])
+
+
 chart_get_list_schema = {
     **get_list_schema,
     "properties": {
@@ -154,6 +168,15 @@ chart_get_list_schema = {
             "description": (
                 "Visualization type slugs in display-name order. Used only when "
                 "order_column is viz_type."
+            ),
+        },
+        "include_archived_dashboards": {
+            "type": "boolean",
+            "default": False,
+            "description": (
+                "Append archived dashboards the caller may enumerate to each "
+                "returned chart's dashboards, marked archived. Ignored unless "
+                "soft delete is enabled."
             ),
         },
     },
@@ -198,6 +221,10 @@ get_fav_star_ids_schema = {
 #
 id_description = "The id of the chart."
 slice_name_description = "The name of the chart."
+localized_name_description = (
+    "The chart name resolved for the viewer's locale (read-only). "
+    "Falls back to slice_name when no translation applies."
+)
 description_description = "A description of the chart propose."
 viz_type_description = "The type of chart visualization used."
 editors_description = (
@@ -277,6 +304,11 @@ class ChartEntityResponseSchema(Schema):
 
     id = fields.Integer(metadata={"description": id_description})
     slice_name = fields.String(metadata={"description": slice_name_description})
+    localized_name = fields.String(
+        dump_only=True,
+        allow_none=True,
+        metadata={"description": localized_name_description},
+    )
     cache_timeout = fields.Integer(metadata={"description": cache_timeout_description})
     changed_on = fields.DateTime(metadata={"description": changed_on_description})
     description = fields.String(metadata={"description": description_description})
@@ -299,7 +331,7 @@ class ChartPostSchema(Schema):
     slice_name = fields.String(
         metadata={"description": slice_name_description},
         required=True,
-        validate=Length(1, 250),
+        validate=[Length(1, 250), validate_chart_name],
     )
     description = fields.String(
         metadata={"description": description_description}, allow_none=True
@@ -366,7 +398,7 @@ class ChartPutSchema(utils.DiscardIsManagedExternallyMixin, Schema):
     slice_name = fields.String(
         metadata={"description": slice_name_description},
         allow_none=True,
-        validate=Length(0, 250),
+        validate=[Length(0, 250), validate_chart_name],
     )
     description = fields.String(
         metadata={"description": description_description}, allow_none=True
@@ -897,6 +929,26 @@ class ChartDataBoxplotOptionsSchema(ChartDataPostProcessingOperationOptionsSchem
     Boxplot operation config.
     """
 
+    density_points = fields.Integer(
+        strict=True,
+        allow_none=True,
+        validate=Range(min=DENSITY_POINTS_MIN, max=DENSITY_POINTS_MAX),
+        metadata={
+            "description": "Number of density curve points per group and metric. "
+            "Omit or use null to keep ordinary boxplot output. "
+            "Violin chart requests use 100 points.",
+            "example": 100,
+        },
+    )
+    density_bandwidth = fields.Float(
+        validate=Range(min=DENSITY_BANDWIDTH_MIN, max=DENSITY_BANDWIDTH_MAX),
+        metadata={
+            "description": "Multiplier on the automatically chosen density bandwidth. "
+            "Defaults to 1.0 and is used only when density_points is supplied.",
+            "example": DENSITY_BANDWIDTH_DEFAULT,
+        },
+    )
+
     groupby = fields.List(
         fields.String(
             metadata={"description": "Columns by which to group the query."},
@@ -1179,9 +1231,11 @@ class ChartDataFilterSchema(Schema):
     )
     grain = fields.String(
         metadata={
-            "description": "Optional time grain for temporal filters",
+            "description": "Optional time grain for temporal filters. Omit it to "
+            "use the dimension's default; null compares the native value.",
             "example": "PT1M",
         },
+        allow_none=True,
     )
     isExtra = fields.Boolean(  # noqa: N815
         metadata={
@@ -1192,6 +1246,13 @@ class ChartDataFilterSchema(Schema):
 
 
 class ChartDataExtrasSchema(Schema):
+    dimension_grains: fields.Dict = fields.Dict(
+        keys=fields.String(),
+        values=fields.String(allow_none=True),
+        metadata={
+            "description": "Explicit semantic dimension grains; null selects native."
+        },
+    )
     semantic_selection_version: fields.String = fields.String(
         allow_none=True,
         metadata={
@@ -1381,6 +1442,7 @@ class ChartDataDatasourceSchema(Schema):
     )
     type = fields.String(
         metadata={"description": "Datasource type"},
+        required=True,
         validate=validate.OneOf(choices=[ds.value for ds in DatasourceType]),
     )
 
@@ -1627,6 +1689,16 @@ class ChartDataQueryObjectSchema(Schema):
         metadata={"description": "Should the rowcount of the actual query be returned"},
         allow_none=True,
     )
+    is_window_totals = fields.Boolean(
+        metadata={
+            "description": "Return the sum of each metric over the first "
+            "`row_limit` rows of the query. Used as the denominator of "
+            "percentages over the row limit when the chart is paged; see the "
+            "`window_row_limit` option of the `contribution` post-processing "
+            "operation."
+        },
+        allow_none=True,
+    )
     time_offsets = fields.List(
         fields.String(),
         allow_none=True,
@@ -1690,8 +1762,13 @@ class ChartDataStopSchema(Schema):
 
 class ChartDataQueryContextSchema(Schema):
     query_context_factory: QueryContextFactory | None = None
-    datasource = fields.Nested(ChartDataDatasourceSchema)
-    queries = fields.List(fields.Nested(ChartDataQueryObjectSchema))
+    # Both fields are required: QueryContextFactory.create() takes them as
+    # required keyword-only arguments, so a payload missing either one cannot
+    # build a QueryContext. Declaring them required makes schema.load() raise
+    # a ValidationError (HTTP 400) instead of letting the post_load hook raise
+    # a raw TypeError (HTTP 500).
+    datasource = fields.Nested(ChartDataDatasourceSchema, required=True)
+    queries = fields.List(fields.Nested(ChartDataQueryObjectSchema), required=True)
     custom_cache_timeout = fields.Integer(
         metadata={"description": "Override the default cache timeout"},
         required=False,
@@ -2157,6 +2234,7 @@ class ChartGetResponseSchema(Schema):
     description = fields.String()
     params = fields.String()
     slice_name = fields.String()
+    localized_name = fields.String(dump_only=True, allow_none=True)
     thumbnail_url = fields.String()
     viz_type = fields.String()
     query_context = fields.String()

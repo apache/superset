@@ -54,6 +54,10 @@ import { ErrorAlert, ErrorMessageWithStackTrace } from 'src/components';
 import withToasts from 'src/components/MessageToasts/withToasts';
 import isPrivateKeyField from 'src/components/ImportModal/isPrivateKeyField';
 import {
+  ImportUnknownFields,
+  useImportWarningsToast,
+} from 'src/components/ImportModal/ImportUnknownFields';
+import {
   testDatabaseConnection,
   useSingleViewResource,
   useAvailableDatabases,
@@ -64,7 +68,7 @@ import {
 } from 'src/views/CRUD/hooks';
 import { FileEncryptedExtraFields } from 'src/views/CRUD/types';
 import { useCommonConf } from 'src/features/databases/state';
-import { isEmpty, pick } from 'lodash-es';
+import { isEmpty, isEqual, pick } from 'lodash-es';
 import { OnlyKeyWithType } from 'src/utils/types';
 import { ModalTitleWithIcon } from 'src/components/ModalTitleWithIcon';
 import {
@@ -78,6 +82,8 @@ import {
   DatabaseParameters,
 } from '../types';
 import ExtraOptions from './ExtraOptions';
+import StoredSecretExpiryAlert from './StoredSecretExpiryAlert';
+import { ReplacedTokens, replacedTokens } from './expiry';
 import SqlAlchemyForm from './SqlAlchemyForm';
 import DatabaseConnectionForm from './DatabaseConnectionForm';
 import {
@@ -750,6 +756,36 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   const [tabKey, setTabKey] = useState<string>(DEFAULT_TAB_KEY);
   // Bumped after each successful update, so revealed secret endings reset.
   const [secretsGeneration, setSecretsGeneration] = useState(0);
+  // Bumped to ask the Advanced tab to open and scroll to Secure extra. Never
+  // reset, so a pane that stays mounted across close and reopen sees each new
+  // request; the pending flag keeps a handled or abandoned one from replaying.
+  const [secureExtraFocusRequest, setSecureExtraFocusRequest] = useState(0);
+  const [secureExtraFocusPending, setSecureExtraFocusPending] = useState(false);
+  const onSecureExtraFocused = useCallback(
+    () => setSecureExtraFocusPending(false),
+    [],
+  );
+  // Stored tokens the Secure extra editor replaces, for the alert and the note
+  // to agree. Invalid JSON mid-paste keeps the database's last reading.
+  const editedTokens = replacedTokens(
+    dbFetched?.id === db?.id ? dbFetched?.masked_encrypted_extra : undefined,
+    db?.masked_encrypted_extra,
+    Object.keys(db?.engine_information?.encrypted_extra_expirations ?? {}),
+  );
+  const [lastEditedTokens, setLastEditedTokens] = useState<{
+    id?: number;
+    tokens: ReplacedTokens;
+  }>({ tokens: {} });
+  if (
+    editedTokens &&
+    (lastEditedTokens.id !== db?.id ||
+      !isEqual(editedTokens, lastEditedTokens.tokens))
+  ) {
+    setLastEditedTokens({ id: db?.id, tokens: editedTokens });
+  }
+  const replacedSecrets =
+    editedTokens ??
+    (lastEditedTokens.id === db?.id ? lastEditedTokens.tokens : {});
   const [availableDbs, getAvailableDbs] = useAvailableDatabases();
   const [
     validationErrors,
@@ -776,6 +812,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   const [sshTunnelPrivateKeyPasswords, setSSHTunnelPrivateKeyPasswords] =
     useState<Record<string, string>>({});
   const [confirmedOverwrite, setConfirmedOverwrite] = useState<boolean>(false);
+  const [ignoreUnknownFields, setIgnoreUnknownFields] =
+    useState<boolean>(false);
   const [fileList, setFileList] = useState<UploadFile[]>([]);
   const [importingModal, setImportingModal] = useState<boolean>(false);
   const [importingErrorMessage, setImportingErrorMessage] = useState<string>();
@@ -1019,7 +1057,10 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     setEncryptedExtraFields([]);
     setEncryptedExtraSecrets({});
     setConfirmedOverwrite(false);
+    setIgnoreUnknownFields(false);
     setUseSSHTunneling(undefined);
+    // A request to open Secure extra belongs to this session only.
+    setSecureExtraFocusPending(false);
     onHide();
   };
 
@@ -1036,6 +1077,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       sshPrivateKeyNeeded,
       sshPrivateKeyPasswordNeeded,
       encryptedExtraFieldsNeeded,
+      unknownFields,
+      importWarnings,
       loading: importLoading,
       failed: importErrored,
     },
@@ -1257,6 +1300,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
         sshTunnelPrivateKeyPasswords,
         encryptedExtraSecrets,
         confirmedOverwrite,
+        false,
+        ignoreUnknownFields,
       );
       if (dbId) {
         if (onDatabaseAdd) onDatabaseAdd();
@@ -1486,6 +1531,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     if (
       importLoading ||
       (alreadyExists.length && !confirmedOverwrite) ||
+      (unknownFields.length && !ignoreUnknownFields) ||
       (passwordsNeeded.length && JSON.stringify(passwords) === '{}') ||
       (sshPasswordNeeded.length &&
         JSON.stringify(sshTunnelPasswords) === '{}') ||
@@ -1609,6 +1655,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     if (
       !importLoading &&
       !alreadyExists.length &&
+      !unknownFields.length &&
       !passwordsNeeded.length &&
       !sshPasswordNeeded.length &&
       !sshPrivateKeyNeeded.length &&
@@ -1622,6 +1669,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     }
   }, [
     alreadyExists,
+    unknownFields,
     passwordsNeeded,
     importLoading,
     importErrored,
@@ -1706,6 +1754,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     setEncryptedExtraFields([...encryptedExtraFieldsNeeded]);
   }, [encryptedExtraFieldsNeeded]);
 
+  useImportWarningsToast(importWarnings);
+
   useEffect(() => {
     if (db?.parameters?.ssh !== undefined) {
       setUseSSHTunneling(db.parameters.ssh);
@@ -1724,6 +1774,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     setSSHTunnelPrivateKeys({});
     setSSHTunnelPrivateKeyPasswords({});
     setEncryptedExtraSecrets({});
+    setIgnoreUnknownFields(false);
     setImportingModal(true);
     setFileList([
       {
@@ -1916,6 +1967,20 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     setConfirmedOverwrite(targetValue.toUpperCase() === t('OVERWRITE'));
   };
 
+  const unknownFieldsField = () => {
+    if (!unknownFields.length) return null;
+
+    return (
+      <StyledAlertMargin>
+        <ImportUnknownFields
+          unknownFields={unknownFields}
+          ignoreUnknownFields={ignoreUnknownFields}
+          onIgnoreUnknownFieldsChange={setIgnoreUnknownFields}
+        />
+      </StyledAlertMargin>
+    );
+  };
+
   const confirmOverwriteField = () => {
     if (!alreadyExists.length) return null;
 
@@ -1949,6 +2014,12 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   };
 
   const tabChange = (key: string) => setTabKey(key);
+
+  const goToSecureExtra = () => {
+    setTabKey(TABS_KEYS.ADVANCED);
+    setSecureExtraFocusRequest(request => request + 1);
+    setSecureExtraFocusPending(true);
+  };
 
   const renderStepTwoAlert = () => {
     const { hostname } = window.location;
@@ -2182,6 +2253,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   if (
     fileList.length > 0 &&
     (alreadyExists.length ||
+      unknownFields.length ||
       passwordFields.length ||
       sshTunnelPasswordFields.length ||
       sshTunnelPrivateKeyFields.length ||
@@ -2222,6 +2294,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
           isLoading={isLoading}
           useSqlAlchemyForm={useSqlAlchemyForm}
         />
+        {unknownFieldsField()}
         {confirmOverwriteField()}
         {importingErrorAlert()}
         {passwordNeededField()}
@@ -2278,6 +2351,15 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
           />
         </TabHeader>
       </StyledStickyHeader>
+      <StoredSecretExpiryAlert
+        isEditMode={isEditMode}
+        sensitiveFields={
+          db?.engine_information?.encrypted_extra_sensitive_fields
+        }
+        expirations={db?.engine_information?.encrypted_extra_expirations}
+        replacedSecrets={replacedSecrets}
+        onGoToSecureExtra={goToSecureExtra}
+      />
       <TabsStyled
         defaultActiveKey={DEFAULT_TAB_KEY}
         activeKey={tabKey}
@@ -2394,6 +2476,11 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
                 extraExtension={dbConfigExtraExtension}
                 db={db as DatabaseObject}
                 secretsGeneration={secretsGeneration}
+                replacedSecrets={replacedSecrets}
+                focusSecureExtra={
+                  secureExtraFocusPending ? secureExtraFocusRequest : 0
+                }
+                onSecureExtraFocused={onSecureExtraFocused}
                 onInputChange={(e: CheckboxChangeEvent) => {
                   const { target } = e;
                   handleChangeWithValidation(ActionType.InputChange, {

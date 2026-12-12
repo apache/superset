@@ -47,8 +47,11 @@ from superset_core.queries.types import (
 )
 
 from superset.db_engine_specs.base import TIME_LIMIT_EXCEPTIONS
+from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+from superset.db_engine_specs.postgres import PostgresEngineSpec
 from superset.models.core import Database
 from superset.sql.parse import LimitMethod, SQLScript
+from tests.unit_tests.conftest import with_feature_flags
 
 # Note: database, database_with_dml, mock_db_session fixtures and
 # mock_query_execution helper are imported from conftest.py
@@ -479,10 +482,61 @@ def test_check_disallowed_functions_matches_ast_function_nodes(
         {"DISALLOWED_SQL_FUNCTIONS": {"postgresql": {"version"}}},
     )
 
+    mock_database.db_engine_spec = PostgresEngineSpec
     executor = SQLExecutor(mock_database)
     script = SQLScript(sql, engine="postgresql")
 
     assert executor._check_disallowed_functions(script) == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM remote('host', db, tbl)",
+        "SELECT * FROM url('http://example.com/data', 'CSV')",
+    ],
+)
+def test_check_disallowed_functions_uses_parent_engine_spec_entries(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    app_context: None,
+    sql: str,
+) -> None:
+    """
+    ``clickhousedb`` subclasses ``clickhouse``; functions listed only under
+    ``clickhouse`` still apply to a ``clickhousedb`` database.
+    """
+    from superset.sql.execution.executor import SQLExecutor
+
+    mocker.patch.dict(
+        current_app.config,
+        {"DISALLOWED_SQL_FUNCTIONS": {"clickhouse": {"remote", "url"}}},
+    )
+
+    mock_database.db_engine_spec = ClickHouseConnectEngineSpec
+    executor = SQLExecutor(mock_database)
+    script = SQLScript(sql, engine=ClickHouseConnectEngineSpec.engine)
+
+    assert executor._check_disallowed_functions(script)
+
+
+def test_check_disallowed_functions_without_config(
+    mocker: MockerFixture, mock_database: MagicMock, app_context: None
+) -> None:
+    """An absent function configuration behaves like an empty mapping."""
+    from superset.sql.execution.executor import SQLExecutor
+
+    mocker.patch.dict(current_app.config)
+    current_app.config.pop("DISALLOWED_SQL_FUNCTIONS", None)
+    mock_database.db_engine_spec = ClickHouseConnectEngineSpec
+    executor = SQLExecutor(mock_database)
+
+    assert (
+        executor._check_disallowed_functions(
+            SQLScript("SELECT version()", engine="clickhousedb")
+        )
+        is None
+    )
 
 
 def test_check_disallowed_functions_traverses_script_once(
@@ -503,6 +557,7 @@ def test_check_disallowed_functions_traverses_script_once(
         script.statements[0], "get_disallowed_functions"
     )
 
+    mock_database.db_engine_spec = PostgresEngineSpec
     executor = SQLExecutor(mock_database)
 
     assert executor._check_disallowed_functions(script) == {"version"}
@@ -1156,6 +1211,42 @@ def test_execute_async_dml_without_permission_raises(
         database.execute_async("INSERT INTO users (name) VALUES ('test')")
 
 
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_execute_async_undefined_template_var_raises_superset_template_exception(
+    mocker: MockerFixture, database: Database, app_context: None
+) -> None:
+    """A Jinja template referencing an undefined variable (not called as a
+    function) must not leak a raw ``jinja2.exceptions.UndefinedError`` out of
+    ``execute_async`` - it should surface as ``SupersetTemplateException``."""
+    from superset.exceptions import SupersetTemplateException
+
+    mocker.patch.dict(
+        current_app.config, {"SQL_QUERY_MUTATOR": None, "SQLLAB_TIMEOUT": 30}
+    )
+
+    options = QueryOptions(template_params={"foo": "bar"})
+
+    with pytest.raises(SupersetTemplateException):
+        database.execute_async("SELECT {{ missing_var[0] }}", options=options)
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_execute_sync_undefined_template_var_returns_failed_result(
+    mocker: MockerFixture, database: Database, app_context: None
+) -> None:
+    """The sync ``execute`` path's broad ``except Exception`` still catches the
+    template rendering failure and returns a FAILED ``QueryResult``, unchanged
+    by the ``_render_sql_template`` fix."""
+    mocker.patch.dict(
+        current_app.config, {"SQL_QUERY_MUTATOR": None, "SQLLAB_TIMEOUT": 30}
+    )
+
+    options = QueryOptions(template_params={"foo": "bar"})
+    result = database.execute("SELECT {{ missing_var[0] }}", options=options)
+
+    assert result.status == QueryStatus.FAILED
+
+
 def test_async_handle_get_status(
     mocker: MockerFixture,
     database: Database,
@@ -1294,8 +1385,11 @@ def test_execute_multi_statement_updates_query_progress(
     mock_db_session: MagicMock,
 ) -> None:
     """Test that multi-statement execution updates Query.progress."""
+    from sqlalchemy import inspect
+
     from superset.models.sql_lab import Query as QueryModel
     from superset.result_set import SupersetResultSet
+    from superset.sql.execution.executor import SQLExecutor
 
     # Mock raw connection for multi-statement execution
     mock_cursor = MagicMock()
@@ -1337,12 +1431,23 @@ def test_execute_multi_statement_updates_query_progress(
     mock_query = MagicMock(spec=QueryModel)
     mock_query.limit = None
     mock_query.id = 123
-    mocker.patch("superset.models.sql_lab.Query", return_value=mock_query)
+    # Replace only the tracking record, not the mapped schema-resolution probe.
+    create_record = mocker.patch.object(
+        SQLExecutor, "_create_query_record", return_value=mock_query
+    )
+    resolve_schema = mocker.spy(database, "get_default_schema_for_query")
 
     # Execute multiple statements
     result = database.execute("SELECT 1; SELECT 2;")
 
     assert result.status == QueryStatus.SUCCESS
+    create_record.assert_called_once()
+    resolve_schema.assert_called_once()
+    probe = resolve_schema.call_args.args[0]
+    assert isinstance(probe, QueryModel)
+    assert inspect(probe).transient
+    assert probe.database is database
+    assert result.query_id == mock_query.id
     # Query.progress should have been updated
     assert mock_query.progress == 100  # Final progress after completion
     # set_extra_json_key should have been called for progress messages
@@ -2458,8 +2563,8 @@ def test_resolve_query_schema_uses_query_aware_resolution(
 ) -> None:
     """``_resolve_query_schema`` resolves through the query-aware
     ``get_default_schema_for_query`` (which runs per-query engine security gates),
-    handing it a transient probe Query that carries the request's SQL, schema,
-    catalog and template params."""
+    handing it a transient probe Query that carries the rendered SQL, schema and
+    catalog. The SQL is already rendered, so it is read as-is."""
     from superset.models.sql_lab import Query
     from superset.sql.execution.executor import SQLExecutor
 
@@ -2478,7 +2583,8 @@ def test_resolve_query_schema_uses_query_aware_resolution(
     assert probe.sql == "SELECT 1"
     assert probe.schema == "explicit"
     assert probe.catalog == "cat"
-    assert template_params == {"p": 1}
+    assert template_params is None
+    assert resolve_mock.call_args.kwargs == {"rendered": True}
 
 
 def test_resolve_query_schema_omits_blank_schema(
@@ -2500,6 +2606,30 @@ def test_resolve_query_schema_omits_blank_schema(
     probe = resolve_mock.call_args.args[0]
     assert probe.schema is None
     assert probe.catalog is None
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_prepare_sql_schema_gate_reads_rendered_sql_as_is(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    With ``template_params=None`` the SQL is already rendered and runs as-is,
+    so the per-query schema gate reads it as-is too, rather than rendering it
+    again into text without the ``SET``.
+    """
+    from superset.exceptions import SupersetSecurityException
+    from superset.sql.execution.executor import SQLExecutor
+
+    database = Database(
+        id=1, database_name="pg", sqlalchemy_uri="postgresql://u:p@h/analytics"
+    )
+    rendered = (
+        "SELECT 1; /* {% if 0 %} */ SET search_path TO s; /* {% endif %} */ "
+        "SELECT * FROM t"
+    )
+
+    with pytest.raises(SupersetSecurityException, match="search path"):
+        SQLExecutor(database)._prepare_sql(rendered, QueryOptions(template_params=None))
 
 
 def test_prepare_sql_runs_schema_gate_with_explicit_schema(
@@ -4001,3 +4131,105 @@ def test_truncation_survives_cache_round_trip(
     cached = executor._get_from_cache("SELECT 1", QueryOptions())
     assert cached is not None
     assert cached.statements[0].truncated is truncated
+
+
+@pytest.mark.parametrize("budget", [100, None, 0])
+def test_generate_cache_key_tracks_fetch_memory_budget(
+    mocker: MockerFixture, database: Database, app_context: None, budget: int | None
+) -> None:
+    """A changed BigQuery fetch budget must not reuse capped executor results."""
+    from unittest.mock import PropertyMock
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.sql.execution.executor import SQLExecutor
+
+    mocker.patch.object(
+        type(database),
+        "db_engine_spec",
+        new_callable=PropertyMock,
+        return_value=BigQueryEngineSpec,
+    )
+    executor = SQLExecutor(database)
+    options = QueryOptions(limit=100000)
+    mocker.patch.dict(current_app.config, {"BQ_FETCH_MAX_MB": 200})
+    capped_key = executor._generate_cache_key("SELECT * FROM t", options)
+    current_app.config["BQ_FETCH_MAX_MB"] = budget
+    assert executor._generate_cache_key("SELECT * FROM t", options) != capped_key
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_render_reads_partitions_in_the_selected_schema(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    The access check qualifies a table named in ``latest_partition`` with the
+    request's schema, so the render reads the partitions of that same table,
+    not of the connection's default schema.
+    """
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+    from superset.sql.execution.executor import SQLExecutor
+    from superset.sql.parse import Table
+
+    database = Database(database_name="presto_db", sqlalchemy_uri="presto://host/hive")
+    latest_partition = mocker.patch.object(
+        PrestoEngineSpec, "latest_partition", return_value=(["ds"], ["2024-01-01"])
+    )
+
+    original_script, *_ = SQLExecutor(database)._prepare_sql(
+        "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('t') }}'",
+        QueryOptions(catalog="hive", schema="selected", template_params={}),
+    )
+
+    assert "'2024-01-01'" in original_script.format()
+    assert latest_partition.call_args.kwargs["table"] == Table("t", "selected", "hive")
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_prepare_checks_the_rendered_script_for_search_path_changes(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    The Postgres ``search_path`` check runs on the script that executes, not
+    only on a second render of the template, which can differ from the first.
+    """
+    from superset.exceptions import SupersetSecurityException
+    from superset.sql.execution.executor import SQLExecutor
+
+    renders = iter(range(1, 10))
+    mocker.patch(
+        "superset.jinja_context.context_addons",
+        return_value={"render_number": lambda: next(renders)},
+    )
+    database = Database(
+        database_name="pg", sqlalchemy_uri="postgresql://user:pass@host/db"
+    )
+
+    with pytest.raises(SupersetSecurityException, match="search path"):
+        SQLExecutor(database)._prepare_sql(
+            "{% if render_number() == 1 %}SET search_path TO other;{% endif %}"
+            "SELECT * FROM t",
+            QueryOptions(schema="public", template_params={}),
+        )
+
+
+def test_build_statement_blocks_rejects_statementless_sql(
+    mocker: MockerFixture, mock_database: MagicMock, app_context: None
+) -> None:
+    """
+    A script with no executable statements (empty or comment-only SQL)
+    has no blocks to build. With ``MUTATE_AFTER_SPLIT`` enabled it used
+    to return an empty block list silently, which left the result set
+    unassigned on the execution success path. It must fail with a typed
+    invalid-SQL error instead.
+    """
+    from superset.exceptions import SupersetErrorException
+    from superset.sql.execution.executor import build_statement_blocks
+    from superset.sql.parse import SQLScript
+
+    mocker.patch.dict(current_app.config, {"MUTATE_AFTER_SPLIT": True})
+    parsed_script = SQLScript("-- nothing to run", engine="sqlite")
+
+    with pytest.raises(SupersetErrorException):
+        build_statement_blocks(
+            parsed_script, mock_database.db_engine_spec, mock_database
+        )

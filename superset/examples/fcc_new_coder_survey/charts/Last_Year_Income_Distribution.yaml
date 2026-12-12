@@ -45,7 +45,7 @@ params:
   datasource: 42__table
   groupby: []
   label_colors: {}
-  link_length: '10'
+  bins: 10
   row_limit: null
   url_params: {}
   viz_type: histogram_v2

@@ -23,9 +23,11 @@ import userEvent from '@testing-library/user-event';
 import { isFeatureEnabled } from '@superset-ui/core';
 
 import {
+  act,
   render,
   screen,
   fireEvent,
+  waitFor,
   within,
 } from 'spec/helpers/testing-library';
 import { SubjectType } from 'src/types/Subject';
@@ -260,37 +262,37 @@ test('clicking the thumbnail navigates to the dashboard exactly once', () => {
   expect(navigations).toEqual(['PUSH /dashboard/1']);
 });
 
-describe('thumbnail URL construction', () => {
-  let fetchSpy: jest.SpyInstance;
+let fetchSpy: jest.SpyInstance;
 
-  beforeEach(() => {
-    fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
-      blob: () => Promise.resolve(new Blob([''], { type: 'image/png' })),
-    } as Response);
-  });
-
-  afterEach(() => {
+function spyOnThumbnailFetch() {
+  fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+    blob: () => Promise.resolve(new Blob([''], { type: 'image/png' })),
+  } as Response);
+  return () => {
     fetchSpy.mockRestore();
-  });
+  };
+}
 
-  const renderCard = (dashboard: object) =>
-    render(
-      <MemoryRouter>
-        <DashboardCard
-          dashboard={dashboard as any}
-          hasPerm={() => true}
-          bulkSelectEnabled={false}
-          loading={false}
-          showThumbnails
-          saveFavoriteStatus={() => {}}
-          favoriteStatus={false}
-          handleBulkDashboardExport={() => {}}
-          onDelete={() => {}}
-        />
-      </MemoryRouter>,
-    );
+const renderCard = (dashboard: object) =>
+  render(
+    <MemoryRouter>
+      <DashboardCard
+        dashboard={dashboard as any}
+        hasPerm={() => true}
+        bulkSelectEnabled={false}
+        loading={false}
+        showThumbnails
+        saveFavoriteStatus={() => {}}
+        favoriteStatus={false}
+        handleBulkDashboardExport={() => {}}
+        onDelete={() => {}}
+      />
+    </MemoryRouter>,
+  );
 
-  test('constructs thumbnail URL from dashboard id and changed_on_utc', () => {
+test('constructs thumbnail URL from dashboard id and changed_on_utc', async () => {
+  const restoreFetch = spyOnThumbnailFetch();
+  try {
     renderCard({
       id: 2,
       changed_by_name: '',
@@ -302,12 +304,22 @@ describe('thumbnail URL construction', () => {
       changed_on_utc: '2024-01-01T00:00:00',
     });
 
-    expect(fetchSpy).toHaveBeenCalledWith(
-      '/api/v1/dashboard/2/thumbnail/2024-01-01T00%3A00%3A00/',
+    await waitFor(() =>
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /\/api\/v1\/dashboard\/2\/thumbnail\/2024-01-01T00%3A00%3A00\/$/,
+        ),
+        expect.objectContaining({ method: 'GET' }),
+      ),
     );
-  });
+  } finally {
+    restoreFetch();
+  }
+});
 
-  test('falls back to changed_on when changed_on_utc is absent', () => {
+test('falls back to changed_on when changed_on_utc is absent', async () => {
+  const restoreFetch = spyOnThumbnailFetch();
+  try {
     renderCard({
       id: 3,
       changed_by_name: '',
@@ -319,12 +331,22 @@ describe('thumbnail URL construction', () => {
       changed_on: '2024-06-01T12:00:00',
     });
 
-    expect(fetchSpy).toHaveBeenCalledWith(
-      '/api/v1/dashboard/3/thumbnail/2024-06-01T12%3A00%3A00/',
+    await waitFor(() =>
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /\/api\/v1\/dashboard\/3\/thumbnail\/2024-06-01T12%3A00%3A00\/$/,
+        ),
+        expect.objectContaining({ method: 'GET' }),
+      ),
     );
-  });
+  } finally {
+    restoreFetch();
+  }
+});
 
-  test('renders no thumbnail when both changed_on_utc and changed_on are absent', () => {
+test('renders no thumbnail when both changed_on_utc and changed_on are absent', async () => {
+  const restoreFetch = spyOnThumbnailFetch();
+  try {
     renderCard({
       id: 4,
       changed_by_name: '',
@@ -335,6 +357,14 @@ describe('thumbnail URL construction', () => {
       editors: [aliceEditor, bobEditor],
     });
 
+    // The thumbnail request starts asynchronously (after auth), so drain
+    // pending effects and promises before asserting nothing was fetched.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+
     expect(fetchSpy).not.toHaveBeenCalled();
-  });
+  } finally {
+    restoreFetch();
+  }
 });

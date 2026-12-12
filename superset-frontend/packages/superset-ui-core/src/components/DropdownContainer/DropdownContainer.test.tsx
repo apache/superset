@@ -315,3 +315,32 @@ test('enables popover scrolling when its content grows while open', () => {
 
   jest.useRealTimers();
 });
+
+const renderWithOpenPopover = () => {
+  render(
+    <DropdownContainer
+      items={generateItems(3)}
+      dropdownContent={() => <input aria-label="Search" />}
+    />,
+  );
+  fireEvent.click(screen.getByTestId('dropdown-container-btn'));
+  return screen.getByTestId('dropdown-content').closest('.ant-popover');
+};
+
+test('closes the popover when the page scrolls', () => {
+  const popover = renderWithOpenPopover();
+  expect(popover).not.toHaveClass('ant-popover-hidden');
+
+  fireEvent.scroll(document);
+
+  expect(popover).toHaveClass('ant-popover-hidden');
+});
+
+test('keeps the popover open when the page scrolls while an input in it has focus', () => {
+  const popover = renderWithOpenPopover();
+
+  screen.getByRole('textbox', { name: 'Search' }).focus();
+  fireEvent.scroll(document);
+
+  expect(popover).not.toHaveClass('ant-popover-hidden');
+});

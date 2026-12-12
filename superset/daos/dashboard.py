@@ -39,6 +39,7 @@ from superset.commands.dashboard.exceptions import (
     DashboardNotFoundError,
     DashboardUpdateFailedError,
 )
+from superset.connectors.sqla.models import SqlaTable
 from superset.daos.base import BaseDAO, ColumnOperator, ColumnOperatorEnum
 from superset.dashboards.filter_scope import derive_metadata_scopes
 from superset.dashboards.filters import DashboardAccessFilter
@@ -56,7 +57,7 @@ from superset.models.embedded_dashboard import EmbeddedDashboard
 from superset.models.helpers import skip_visibility_filter
 from superset.models.slice import Slice
 from superset.utils import json
-from superset.utils.core import get_user_id
+from superset.utils.core import DatasourceType, get_user_id
 from superset.utils.dashboard_filter_scopes_converter import copy_filter_scopes
 from superset.utils.filters import is_excluded_by_extra_access
 
@@ -77,7 +78,8 @@ DASHBOARD_CUSTOM_FIELDS = {
 # Keys ``DashboardDAO.set_dash_metadata`` recomputes or overrides itself,
 # rather than passing straight through from the incoming payload: either
 # because they're structurally transformed (positions, filter_scopes,
-# default_filters), reset to a default when absent (color_namespace, the
+# default_filters), cleared when absent (color_namespace), kept at their
+# stored value when absent and given a default only when never set (the
 # metadata_defaults fields), or always derived and never sent by the
 # frontend (shared_label_colors, map_label_colors, color_scheme_domain).
 # Excluded from the generic merge so that dedicated handling stays
@@ -637,6 +639,15 @@ class DashboardDAO(BaseDAO[Dashboard]):
     # field is empty.
     title_column = "dashboard_title"
 
+    @staticmethod
+    def unreadable_new_chart_ids(
+        charts: list[Slice], allowed_chart_ids: set[int]
+    ) -> set[int]:
+        """IDs of the *charts* that would be newly linked to a dashboard and
+        that the caller cannot read; ids in *allowed_chart_ids* are accepted
+        without a check. Shared by dashboard saves and version restores."""
+        return _unreadable_new_chart_ids(charts, allowed_chart_ids)
+
     @classmethod
     def apply_column_operators(
         cls,
@@ -803,6 +814,50 @@ class DashboardDAO(BaseDAO[Dashboard]):
         ).all()
 
     @staticmethod
+    def prefetch_dataset_metadata(dashboard: Dashboard) -> list[SqlaTable]:
+        """
+        Load the columns, metrics and editors of a dashboard's datasets up front.
+
+        The datasets payload reads all three on every member dataset, so without
+        this they are three lazy loads per dataset rather than four queries in
+        total.
+
+        Hold the returned list until the payloads are built. The session's
+        identity map is weak, and when the dashboard's charts are not loaded yet
+        nothing else references these datasets, so they could be discarded along
+        with the relationships loaded here.
+
+        :param dashboard: The dashboard
+        :returns: The dashboard's table-backed datasets
+        """
+        return (
+            db.session.query(SqlaTable)
+            .options(
+                # SqlaTable has no eager relationships of its own; this keeps
+                # the editors' joined user/role/group loads from firing, as the
+                # payload reads only each editor's id, label and type.
+                lazyload("*"),
+                selectinload(SqlaTable.columns),
+                selectinload(SqlaTable.metrics),
+                selectinload(SqlaTable.editors),
+            )
+            .filter(
+                # Select the ids through the association table instead of
+                # binding one parameter per dataset, for the same reason as
+                # prefetch_chart_access.
+                SqlaTable.id.in_(  # type: ignore[attr-defined,unused-ignore]
+                    select(Slice.datasource_id)
+                    .join(dashboard_slices, dashboard_slices.c.slice_id == Slice.id)
+                    .where(
+                        dashboard_slices.c.dashboard_id == dashboard.id,
+                        Slice.datasource_type == DatasourceType.TABLE,
+                    )
+                )
+            )
+            .all()
+        )
+
+    @staticmethod
     def validate_layout_chart_nodes(positions: dict[str, Any]) -> None:
         """Refuse *positions* if a ``CHART`` node has an unusable ``chartId``.
 
@@ -820,6 +875,8 @@ class DashboardDAO(BaseDAO[Dashboard]):
     ) -> list[tuple[Any, dict[str, Any]]]:
         """Load datasets, sharing the endpoint's datasource authorization check."""
         dashboard = DashboardDAO.get_by_id_or_slug(id_or_slug)
+        # Kept alive until the payloads are built, see prefetch_dataset_metadata.
+        _datasets = DashboardDAO.prefetch_dataset_metadata(dashboard)
         return dashboard.datasets_trimmed_for_slices(
             can_access_datasource=can_access_datasource
         )
@@ -970,9 +1027,11 @@ class DashboardDAO(BaseDAO[Dashboard]):
         membership from ``data["positions"]`` when present.
 
         A chart the layout adds is linked only if the caller can read it, it
-        is already a member, or it is in *allowed_chart_ids*: a copy passes the
-        source's members, or its new clones when it duplicates charts. Any
-        other chart's tile becomes the missing-chart placeholder.
+        is already a member, or it is in *allowed_chart_ids*. A copy passes
+        only the charts it cloned, so a copy that does not duplicate charts
+        passes none; ``copy_dashboard`` refuses a source chart the caller
+        cannot read before this call. Any other chart's tile becomes the
+        missing-chart placeholder.
         """
         new_filter_scopes = {}
         md = dashboard.params_dict

@@ -47,6 +47,7 @@ from superset.mcp_service.dashboard_scope import (
     DashboardScope,
     MCPDashboardScopeError,
 )
+from superset.mcp_service.utils.tool_errors import log_tool_exception
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable, TableColumn
@@ -169,8 +170,8 @@ def scope_sql(
     script, catalog, schema = _parse_script(database, sql, catalog, schema)
     method = database.db_engine_spec.get_rls_method()
     if method != RLSMethod.AS_SUBQUERY:
-        # The predicate form only attaches to a table read directly under FROM
-        # or JOIN, so a parenthesised read would run unfiltered.
+        # Dashboard filters are only applied with the sub-query form, which
+        # swaps each read for a filtered sub-query whatever join it sits in.
         raise MCPDashboardScopeError(
             "this database cannot run the sub-query form the dashboard filters "
             "are applied with.",
@@ -247,8 +248,9 @@ def _parse_script(
             "Check the SQL syntax.",
         ) from ex
     except Exception as ex:  # noqa: BLE001 - engine-specific resolution gates
+        log_tool_exception("Failed to resolve query default schema", ex)
         raise MCPDashboardScopeError(
-            f"the query's default schema could not be resolved ({ex}).",
+            "the query's default schema could not be resolved.",
             _SQL_GUIDANCE,
         ) from ex
 
@@ -382,7 +384,7 @@ def _filter_clause(
     """
     import sqlalchemy as sa
 
-    from superset.models.helpers import keep_null_rows
+    from superset.models.helpers import keep_null_rows, needs_string_cast_for_like
     from superset.utils.core import FilterOperator, GenericDataType
 
     values = clause["val"] if isinstance(clause["val"], list) else [clause["val"]]
@@ -418,7 +420,11 @@ def _filter_clause(
     if op in (FilterOperator.IS_NULL, FilterOperator.IS_NOT_NULL):
         return db_engine_spec.handle_null_filter(sqla_col, op)
     if op in (FilterOperator.LIKE, FilterOperator.ILIKE):
-        if target_type != GenericDataType.STRING:
+        if needs_string_cast_for_like(
+            target_type,
+            column.type,
+            column_spec.sqla_type if column_spec else None,
+        ):
             sqla_col = sa.cast(sqla_col, sa.String)
         return (
             sqla_col.like(value) if op == FilterOperator.LIKE else sqla_col.ilike(value)

@@ -255,6 +255,14 @@ class HostProviderTransport(ProviderTransport):
 
     @staticmethod
     def _failure_for(exc: Exception, deadline: float) -> ProviderRequestError:
+        """
+        Map a request failure to a category: REFUSED, then TIMEOUT, then the rest.
+
+        Only explicit links (arguments, ``__cause__`` and ``reason``) are
+        followed. Implicit ``__context__`` is not: urllib3 and Requests carry
+        every wrapped error through those links, and the context may be an
+        exception the caller was already handling, unrelated to this request.
+        """
         if time.monotonic() >= deadline or isinstance(
             exc, (TimeoutError, requests.Timeout)
         ):
@@ -263,6 +271,7 @@ class HostProviderTransport(ProviderTransport):
             return exc
         pending: list[BaseException] = [exc]
         seen: set[int] = set()
+        timed_out: bool = False
         while pending:
             cause: BaseException = pending.pop()
             if id(cause) in seen:
@@ -270,6 +279,9 @@ class HostProviderTransport(ProviderTransport):
             seen.add(id(cause))
             if isinstance(cause, NonPublicAddressError):
                 return ProviderRequestError(Failure.REFUSED)
+            # urllib3 and Requests wrap errors raised while connecting, e.g. a
+            # resolver that ran out of time, so look through the wrappers.
+            timed_out = timed_out or isinstance(cause, TimeoutError)
             pending.extend(
                 item
                 for item in (
@@ -279,6 +291,8 @@ class HostProviderTransport(ProviderTransport):
                 )
                 if isinstance(item, BaseException)
             )
+        if timed_out:
+            return ProviderRequestError(Failure.TIMEOUT)
         return ProviderRequestError(
             Failure.INVALID_URL if isinstance(exc, ValueError) else Failure.UNREACHABLE
         )

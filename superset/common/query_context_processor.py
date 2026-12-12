@@ -20,6 +20,7 @@ import copy
 import logging
 import re
 import time
+from contextlib import nullcontext
 from datetime import timedelta
 from typing import Any, cast, ClassVar, Sequence, TYPE_CHECKING
 
@@ -30,7 +31,7 @@ from flask_babel import gettext as _
 from jinja2.exceptions import TemplateError
 from pandas.api.types import infer_dtype
 
-from superset.common.chart_data import ChartDataResultFormat
+from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
 from superset.common.chart_data_timing import (
     QueryAcquisitionResult,
     QueryAcquisitionTiming,
@@ -40,9 +41,15 @@ from superset.common.db_query_status import QueryStatus
 from superset.common.grouping_sets import grouping_marker_label
 from superset.common.query_actions import get_query_results_with_timing
 from superset.common.utils.query_cache_manager import QueryCacheManager
-from superset.common.utils.time_range_utils import get_since_until_from_time_range
+from superset.common.utils.time_range_utils import (
+    get_since_until_from_time_range,
+    get_time_range_from_filters,
+)
 from superset.connectors.sqla.models import SqlaTable
-from superset.constants import CACHE_DISABLED_TIMEOUT, CacheRegion
+from superset.constants import (
+    CACHE_DISABLED_TIMEOUT,
+    CacheRegion,
+)
 from superset.daos.annotation_layer import AnnotationLayerDAO
 from superset.daos.chart import ChartDAO
 from superset.daos.datasource import DatasourceDAO
@@ -52,6 +59,7 @@ from superset.daos.exceptions import (
     DatasourceValueIsIncorrect,
 )
 from superset.dataframe import df_to_records
+from superset.db_engine_specs.base import reuse_discovered_default_schema
 from superset.errors import SupersetErrorType
 from superset.exceptions import (
     CacheLoadError,
@@ -64,7 +72,8 @@ from superset.exceptions import (
 )
 from superset.explorables.base import Explorable
 from superset.extensions import cache_manager, security_manager
-from superset.models.helpers import QueryResult
+from superset.models.core import track_default_schema_cache_reads
+from superset.models.helpers import ExploreMixin, QueryResult
 from superset.models.sql_lab import Query
 from superset.semantic_layers.exceptions import (
     SemanticLayerExecutionError,
@@ -82,9 +91,11 @@ from superset.utils.cache import generate_cache_key, set_and_log_cache
 from superset.utils.cache_keys import embedded_guest_cache_key
 from superset.utils.core import (
     ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE,
+    AnnotationType,
     DatasourceType,
     DTTM_ALIAS,
     error_msg_from_exception,
+    FilterOperator,
     GenericDataType,
     get_column_name,
     get_column_names_from_columns,
@@ -93,6 +104,7 @@ from superset.utils.core import (
     is_adhoc_column,
     is_adhoc_metric,
 )
+from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
 from superset.utils.pandas_postprocessing.utils import unescape_separator
 from superset.utils.timing_metrics import (
     elapsed_ms,
@@ -111,6 +123,56 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Two row and two column dimensions with totals and subtotals can need
+# (2 + 1) * (2 + 1) rollup levels. Requests with more levels are refused.
+MAX_SEMANTIC_PIVOT_LEVELS: int = 9
+MAX_SEMANTIC_PIVOT_ROWS_PER_LEVEL: int = 10000
+
+
+def _window_rules(post_processing: Any) -> list[dict[str, Any]]:
+    """The ``contribution`` rules that declare a row-limit window."""
+    return [
+        rule
+        for rule in post_processing or []
+        if isinstance(rule, dict)
+        and rule.get("operation") == "contribution"
+        and (rule.get("options") or {}).get("window_row_limit") is not None
+    ]
+
+
+def declares_window(query: QueryObject) -> bool:
+    """Whether the query is one page of a paged "Row limit" percentage chart."""
+    return bool(_window_rules(getattr(query, "post_processing", None)))
+
+
+def _wire_window_totals(
+    queries: list[QueryObject], cache_values: dict[str, Any], window_idx: int
+) -> list[int]:
+    """Give every page that declares a window the window-totals query.
+
+    The declared ``window_row_limit`` is set to the window query's own
+    (processed) ``row_limit`` on both the ``QueryObject`` and its
+    ``cache_values`` entry, so each page's cache key names the window its
+    shares were computed over -- also when a caller overrode the limits or the
+    server capped them.
+    """
+    limit = queries[window_idx].row_limit
+    raw_queries = cache_values.get("queries", [])
+    pages: list[int] = []
+    for index, query in enumerate(queries):
+        if index == window_idx or not declares_window(query):
+            continue
+        raw = raw_queries[index] if index < len(raw_queries) else None
+        for rule in [
+            *_window_rules(query.post_processing),
+            *_window_rules(
+                raw.get("post_processing") if isinstance(raw, dict) else None
+            ),
+        ]:
+            rule["options"]["window_row_limit"] = limit
+        pages.append(index)
+    return pages
+
 
 def normalize_contribution_totals(
     queries: list[QueryObject],
@@ -120,16 +182,40 @@ def normalize_contribution_totals(
 
     Returns the indices of queries whose contribution post-processing needs a
     shared totals row, and the index of the totals query itself (or ``None``).
-    The totals query's ``row_limit`` is cleared on both the ``QueryObject`` and
-    the matching ``cache_values`` entry so cache keys align with cached results.
-    Shared by ``QueryContext`` and ``QueryContextProcessor`` so the two stay in
-    lockstep.
+
+    Two kinds of totals query exist:
+
+    - A window-totals query (``is_window_totals``) sums the first ``row_limit``
+      rows. It serves only the contribution queries that declare a
+      ``window_row_limit``: the pages of a paged chart in "Row limit" mode.
+      Its ``row_limit`` is the window, so it is kept.
+    - Otherwise the first query with metrics, no columns and no
+      post-processing is an "All records" totals query. It serves every
+      contribution query that declares no window, and its ``row_limit`` is
+      cleared on both the ``QueryObject`` and the matching ``cache_values``
+      entry so cache keys align with cached results.
+
+    A page declaring a window without a window-totals query is given no
+    totals, and its contribution step then refuses rather than dividing by the
+    page alone. Shared by ``QueryContext`` and ``QueryContextProcessor`` so the
+    two stay in lockstep.
     """
+    window_idx = next(
+        (
+            index
+            for index, query in enumerate(queries)
+            if getattr(query, "is_window_totals", False)
+        ),
+        None,
+    )
+    if window_idx is not None:
+        return _wire_window_totals(queries, cache_values, window_idx), window_idx
+
     queries_needing_totals: list[int] = []
     totals_idx: int | None = None
 
     for index, query in enumerate(queries):
-        if any(
+        if not declares_window(query) and any(
             pp.get("operation") == "contribution"
             for pp in getattr(query, "post_processing", None) or []
         ):
@@ -152,6 +238,42 @@ def normalize_contribution_totals(
     return queries_needing_totals, totals_idx
 
 
+def window_totals_frame(df: pd.DataFrame, labels: Sequence[str]) -> pd.DataFrame:
+    """Sum each metric column of a window into a single row.
+
+    Mirrors how ``contribution`` totals the rows it is given (nulls count as
+    zero), after converting object columns to numbers: semantic views return
+    nullable integers as Python objects, some drivers return ``Decimal`` or
+    numeric strings. A missing or non-numeric metric is refused, since it
+    would otherwise give a 0% share without any error. An empty window sums to
+    zero.
+    """
+    if df.empty:
+        return pd.DataFrame([dict.fromkeys(labels, 0)], columns=list(labels))
+    if missing := [label for label in labels if label not in df.columns]:
+        raise QueryObjectValidationError(
+            _(
+                "Cannot compute percentages over the row limit: the result has "
+                "no %(columns)s column.",
+                columns=", ".join(missing),
+            )
+        )
+    sums: dict[str, Any] = {}
+    for label in labels:
+        try:
+            values = pd.to_numeric(df[label])
+        except (TypeError, ValueError) as ex:
+            raise QueryObjectValidationError(
+                _(
+                    "Cannot compute percentages over the row limit: %(column)s "
+                    "is not numeric.",
+                    column=label,
+                )
+            ) from ex
+        sums[label] = values.sum()
+    return pd.DataFrame([sums], columns=list(labels))
+
+
 def is_summable(series: pd.Series) -> bool:
     """
     Whether a column holds values the contribution totals can be summed over.
@@ -167,6 +289,193 @@ def is_summable(series: pd.Series) -> bool:
     if series.dtype.kind in "biufc":
         return True
     return infer_dtype(series, skipna=True) == "decimal"
+
+
+def _resolve_override(overrides: dict[str, Any], key: str, inherited: Any) -> Any:
+    """Return the value an annotation layer override resolves to.
+
+    An absent key means "no override". A key stored as ``None`` means
+    "inherit from the host chart", which is what the layer popover checkboxes
+    write, and resolves to ``inherited``. Any other value is used as given.
+    """
+    if key not in overrides:
+        return None
+    value = overrides[key]
+    return inherited if value is None else value
+
+
+def _host_time_range(host_query: QueryObject | None) -> str | None:
+    """Return the host chart's time range expression, or ``None`` without one."""
+    if host_query is None:
+        return None
+    has_temporal_filter = any(
+        flt.get("op") == FilterOperator.TEMPORAL_RANGE for flt in host_query.filter
+    )
+    if not host_query.time_range and not has_temporal_filter:
+        return None
+    return get_time_range_from_filters(
+        host_query.time_range, host_query.filter, host_query.columns
+    )
+
+
+def _host_time_grain(host_query: QueryObject | None) -> str | None:
+    """Return the host chart's time grain, or ``None`` when it has none.
+
+    Charts with a generic x-axis carry the grain on their BASE_AXIS column;
+    legacy charts carry it in ``extras["time_grain_sqla"]``.
+    """
+    if host_query is None:
+        return None
+    for column in host_query.columns:
+        if is_adhoc_column(column) and column.get("columnType") == "BASE_AXIS":
+            if grain := column.get("timeGrain"):
+                return grain
+    return host_query.extras.get("time_grain_sqla")
+
+
+def _apply_time_range(
+    query_context: QueryContext, time_range: str, annotation_layer: dict[str, Any]
+) -> None:
+    """Run every query of an annotation source chart over ``time_range``.
+
+    Mirrors ``QueryContextFactory._apply_filters``: the range is written to
+    ``time_range`` and to every TEMPORAL_RANGE filter, which is where charts
+    with a generic x-axis read it, and ``from_dttm``/``to_dttm`` are
+    recomputed for charts on the legacy ``granularity`` path. A source query
+    without a TEMPORAL_RANGE filter gets one on the layer's time column when
+    that column belongs to the source dataset.
+
+    An Interval layer whose start (``timeColumn``) and end
+    (``intervalEndColumn``) columns both belong to the source dataset keeps
+    every interval that overlaps the range instead: its TEMPORAL_RANGE
+    filters on those two columns are replaced by ``start < until`` and
+    ``end >= since``, so an interval that begins before the range and runs
+    into it is not dropped.
+    """
+    column_names = query_context.datasource.column_names
+    time_column = annotation_layer.get("timeColumn")
+    end_column = annotation_layer.get("intervalEndColumn")
+    interval_columns = (
+        (time_column, end_column)
+        if annotation_layer.get("annotationType") == AnnotationType.INTERVAL
+        and isinstance(time_column, str)
+        and isinstance(end_column, str)
+        and time_column in column_names
+        and end_column in column_names
+        else None
+    )
+    for query_object in query_context.queries:
+        query_object.time_range = time_range
+        if interval_columns:
+            _apply_interval_overlap(query_object, *interval_columns)
+            continue
+        temporal_filters = [
+            flt
+            for flt in query_object.filter
+            if flt.get("op") == FilterOperator.TEMPORAL_RANGE
+        ]
+        if temporal_filters:
+            for flt in temporal_filters:
+                flt["val"] = time_range
+        elif isinstance(time_column, str) and time_column in column_names:
+            query_object.filter.append(
+                {
+                    "col": time_column,
+                    "op": FilterOperator.TEMPORAL_RANGE,
+                    "val": time_range,
+                }
+            )
+        else:
+            logger.debug(
+                "Annotation source query has no TEMPORAL_RANGE filter and the "
+                "layer time column %r is not a column of the source dataset; "
+                "no time range filter was added",
+                time_column,
+            )
+        query_object.from_dttm, query_object.to_dttm = get_since_until_from_time_range(
+            time_range, query_object.time_shift, query_object.extras
+        )
+
+
+def _apply_interval_overlap(
+    query_object: QueryObject, start_column: str, end_column: str
+) -> None:
+    """Filter an Interval source query on overlap with its ``time_range``.
+
+    Each bound becomes a one-sided TEMPORAL_RANGE filter, so the source
+    dataset's own date handling still applies. They replace the filters on
+    the start and end columns only; a TEMPORAL_RANGE filter on any other
+    column is the source chart's own and is kept. The bounds are left unshifted
+    because the query's ``time_shift`` is applied when each filter is rendered.
+    ``from_dttm``/``to_dttm`` are cleared so a legacy ``granularity`` bound
+    on the start column does not drop the intervals again.
+    """
+    since, until = get_since_until_from_time_range(
+        query_object.time_range, extras=query_object.extras
+    )
+    query_object.filter = [
+        flt
+        for flt in query_object.filter
+        if flt.get("op") != FilterOperator.TEMPORAL_RANGE
+        or flt.get("col") not in (start_column, end_column)
+    ]
+    if until:
+        query_object.filter.append(
+            {
+                "col": start_column,
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": f" : {until}",
+            }
+        )
+    if since:
+        query_object.filter.append(
+            {
+                "col": end_column,
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": f"{since} : ",
+            }
+        )
+    query_object.from_dttm = query_object.to_dttm = None
+
+
+def _apply_time_grain(query_context: QueryContext, time_grain: str) -> None:
+    """Run every query of an annotation source chart at ``time_grain``.
+
+    Charts with a generic x-axis read the grain from their BASE_AXIS column;
+    legacy charts read ``extras["time_grain_sqla"]``.
+    """
+    for query_object in query_context.queries:
+        query_object.extras["time_grain_sqla"] = time_grain
+        for column in query_object.columns:
+            if is_adhoc_column(column) and column.get("columnType") == "BASE_AXIS":
+                column["timeGrain"] = time_grain
+
+
+def _apply_annotation_overrides(
+    query_context: QueryContext,
+    annotation_layer: dict[str, Any],
+    host_query: QueryObject | None,
+) -> None:
+    """Apply an annotation layer's ``overrides`` to its source chart queries.
+
+    Each override key is either absent (the source chart's own setting is
+    kept), ``None`` (the host chart's setting is inherited; the layer popover
+    checkboxes store this) or an explicit value (applied as given).
+    """
+    overrides = annotation_layer.get("overrides") or {}
+    time_range = _resolve_override(
+        overrides, "time_range", _host_time_range(host_query)
+    )
+    if isinstance(time_range, str) and time_range:
+        _apply_time_range(query_context, time_range, annotation_layer)
+    # The popover stores ``granularity`` next to ``time_grain_sqla``, but it
+    # names the host dataset's time column, which the source dataset may not
+    # have, so only the grain is applied.
+    time_grain = _resolve_override(
+        overrides, "time_grain_sqla", _host_time_grain(host_query)
+    )
+    if isinstance(time_grain, str) and time_grain:
+        _apply_time_grain(query_context, time_grain)
 
 
 class QueryContextProcessor:
@@ -310,7 +619,10 @@ class QueryContextProcessor:
             # This ensures sanitize_clause() is called and extras are normalized
             query_obj.validate()
 
-        with timed("chart_data.cache.key"):
+        with (
+            timed("chart_data.cache.key"),
+            track_default_schema_cache_reads() as schema_reads,
+        ):
             cache_key = self.query_cache_key(query_obj)
         timeout = self.get_cache_timeout()
         force_query = (
@@ -376,6 +688,13 @@ class QueryContextProcessor:
                 ]:
                     raise QueryObjectValidationError(
                         _(
+                            "Fields missing in semantic view: %(invalid_columns)s. "
+                            "Reselect them from the semantic view; they may have "
+                            "been renamed or removed.",
+                            invalid_columns=invalid_columns,
+                        )
+                        if self._qc_datasource.type == DatasourceType.SEMANTIC_VIEW
+                        else _(
                             "Columns missing in dataset: %(invalid_columns)s",
                             invalid_columns=invalid_columns,
                         )
@@ -405,6 +724,17 @@ class QueryContextProcessor:
                 phases["data_acquisition_ns"] = data_acquisition_ns
 
             if cache.status != QueryStatus.FAILED:
+                # Execution can discover a different schema than a cold worker
+                # borrowed for its key. Bind the stored rows to the live RLS.
+                cache_key = (
+                    cast(str, self.query_cache_key(query_obj))
+                    if any(
+                        engine.dialect.default_schema_name is not None
+                        and engine.dialect.default_schema_name != shared_schema
+                        for engine, shared_schema in schema_reads
+                    )
+                    else cache_key
+                )
                 cache.set_query_result(
                     key=cache_key,
                     query_result=query_result,
@@ -484,7 +814,14 @@ class QueryContextProcessor:
             "cache_key": cache_key,
             "cached_dttm": cache.cache_dttm,
             "queried_dttm": cache.queried_dttm,
-            "cache_timeout": self.get_cache_timeout(),
+            # The TTL the served value was stored with; it can differ from the
+            # timeout resolved for this request (async floor, per-request TTL,
+            # settings changed since the write).
+            "cache_timeout": (
+                cache.cache_timeout
+                if cache.cache_timeout is not None
+                else self.get_cache_timeout()
+            ),
             "df": cache.df,
             "applied_template_filters": cache.applied_template_filters,
             "applied_filter_columns": cache.applied_filter_columns,
@@ -589,6 +926,13 @@ class QueryContextProcessor:
                 emit_timing(key, value)
         emit_timing("chart_data.query.total", elapsed_ms(started_ns))
 
+    def _is_download(self) -> bool:
+        """Whether the result is downloaded rather than rendered."""
+        return (
+            self._query_context.result_format in ChartDataResultFormat.table_like()
+            or getattr(self._query_context, "is_download", False) is True
+        )
+
     def query_cache_key(self, query_obj: QueryObject, **kwargs: Any) -> str | None:
         """
         Returns a QueryObject cache key for objects in self.queries
@@ -603,6 +947,18 @@ class QueryContextProcessor:
         if query_obj and query_obj.annotation_layers:
             kwargs["annotation_context"] = self._annotation_cache_context(query_obj)
 
+        # Downloads fetch past an engine's memory cap (see
+        # ``_execute_query_object``), so key them apart: a capped on-screen
+        # result must not be served as an export, and an uncapped export must
+        # not reach the browser. Rendered results also bind the configured
+        # budget so changing it cannot reuse results fetched under another cap.
+        database = getattr(datasource, "database", None)
+        db_engine_spec = getattr(database, "db_engine_spec", None)
+        if db_engine_spec and db_engine_spec.has_fetch_memory_cap():
+            kwargs["fetch_memory_cap"] = (
+                False if self._is_download() else db_engine_spec.get_fetch_memory_cap()
+            )
+
         cache_key = (
             query_obj.cache_key(
                 datasource=datasource.uid,
@@ -616,6 +972,7 @@ class QueryContextProcessor:
         )
         return cache_key
 
+    @reuse_discovered_default_schema()
     def _annotation_cache_context(  # noqa: C901
         self, query_obj: QueryObject
     ) -> dict[str, Any]:
@@ -679,9 +1036,13 @@ class QueryContextProcessor:
         context: dict[str, Any] = {
             "user_id": get_user_id(),
             "source_rls": source_rls,
-            "semantic_filter_protocol": "semantic-null-filters-v1",
+            "semantic_filter_protocol": "semantic-null-filters-v2",
             "source_versions": metadata_versions,
         }
+        if metadata_versions:
+            # Semantic sources with an empty Sort by now rank series by the first
+            # metric; keep annotations cached before that change apart.
+            context["semantic_series_rank"] = "first-metric-v1"
         # Omit optional components when empty to preserve unaffected key bytes.
         for key, component in (
             ("semantic_result_versions", source_versions),
@@ -732,9 +1093,82 @@ class QueryContextProcessor:
         combined result matches the shape the native path produces (SIP.md,
         phase 3b). Engines that support it run the single native query.
         """
+        if query_object.is_window_totals:
+            return self._window_totals_result(query_object)
         if query_object.grouping_sets and not self._supports_grouping_sets():
             return self._grouping_sets_fallback(query_object)
         return self._execute_query_object(query_object)
+
+    def _window_totals_result(self, query_object: QueryObject) -> QueryResult:
+        """Sum each metric over the first ``row_limit`` rows of the query.
+
+        The query's metrics are the percentage metrics; its grouping, filters
+        and ordering are the page's.
+
+        - SQL datasources sum in the database, over the same ordered and
+          limited subquery the pages are cut from, and return one row.
+        - Semantic views have no "sum of the first N rows" request, so the
+          grouped window is read -- the read an unpaged chart with the same row
+          limit makes -- and summed here. The read is bounded by
+          ``SQL_MAX_ROW``, the limit unpaged charts have; a provider signals an
+          incomplete result by raising, which propagates.
+
+        Time comparison is refused: offset metrics are joined to the window's
+        groups after the query, so SQL cannot sum them, and reading the window
+        instead would rely on engine truncation signals that are not reliable.
+        """
+        if query_object.grouping_sets:
+            # A rollup has no single "first N rows" (and its query has no LIMIT).
+            raise QueryObjectValidationError(
+                _("Percentages over the row limit do not support rollups.")
+            )
+        if query_object.time_offsets:
+            raise QueryObjectValidationError(
+                _(
+                    "Percentages over the row limit of a paged table cannot be "
+                    "combined with time comparison. Compute percentages over "
+                    "all records, or turn off server pagination."
+                )
+            )
+        if isinstance(self._qc_datasource, ExploreMixin):
+            result = self._execute_query_object(query_object)
+        else:
+            result = self._read_and_sum_window(query_object)
+        if result.status == QueryStatus.FAILED:
+            return result
+        result.df = window_totals_frame(result.df, query_object.metric_names)
+        return result
+
+    def _read_and_sum_window(self, query_object: QueryObject) -> QueryResult:
+        max_rows = current_app.config["SQL_MAX_ROW"]
+        if not query_object.row_limit or query_object.row_limit > max_rows:
+            raise QueryObjectValidationError(
+                _(
+                    "Percentages over the row limit of a paged table can be "
+                    "computed for at most %(max_rows)s rows on this "
+                    "datasource. Lower the row limit, or compute "
+                    "percentages over all records.",
+                    max_rows=f"{max_rows:,}",
+                )
+            )
+        window = copy.copy(query_object)
+        window.is_window_totals = False
+        # Select the metrics the window is ordered by, so the provider orders
+        # the same rows the pages show; only the percentage metrics are summed.
+        # Every grouping column counts by its label, ad hoc ones included (a
+        # time-grained axis is an ad hoc column named after its dimension).
+        selected = set(query_object.metric_names) | {
+            get_column_name(column) for column in query_object.columns
+        }
+        window.metrics = [
+            *(query_object.metrics or []),
+            *(
+                element
+                for element, _ascending in query_object.orderby
+                if isinstance(element, str) and element not in selected
+            ),
+        ]
+        return self._execute_query_object(window)
 
     def _execute_query_object(self, query_object: QueryObject) -> QueryResult:
         """Run one statement on the datasource, unless its owner asked to stop.
@@ -746,7 +1180,8 @@ class QueryContextProcessor:
         """
         if chart_query_cancel_requested(self._query_context.client_id):
             return self._stopped_query_result()
-        result = self._qc_datasource.get_query_result(query_object)
+        with fetch_memory_cap_disabled() if self._is_download() else nullcontext():
+            result = self._qc_datasource.get_query_result(query_object)
         # A Stop that kills a statement the datasource ran internally (e.g. a
         # time-offset subquery) leaves a partial frame behind with a SUCCESS
         # status; recheck so that result is never served or cached.
@@ -776,19 +1211,55 @@ class QueryContextProcessor:
         )
         return bool(engine_spec and engine_spec.supports_grouping_sets)
 
+    @staticmethod
+    def _limit_level_by_series(sub_query: QueryObject) -> None:
+        """
+        Limit a rollup level to the same top series as the native GROUPING SETS
+        query, whose series-limit join sits under every level, so totals agree
+        across engines even for levels that do not select the series columns.
+        """
+        if sub_query.series_limit and sub_query.series_columns:
+            sub_query.extras = {**sub_query.extras, "series_limit_all_levels": True}
+
     def _grouping_sets_fallback(self, query_object: QueryObject) -> QueryResult:
         """
         Emulate a GROUPING SETS query on engines without native support: run one
         query per rollup level and concatenate, tagging each level's rows with
         the same per-column markers the native path emits.
 
-        This issues one sequential query per rollup level, with no cap on the
-        number of levels. The level count is bounded by the pivot's row/column
-        dimensionality (powerset of grouped dimensions in the worst case), so a
-        chart with many dimensions on an engine lacking native GROUPING SETS
-        support could fan out to a non-trivial number of queries per render.
+        This issues one sequential query per rollup level. Semantic pivots are
+        capped at nine levels; other datasources retain their existing fallback
+        behavior. The level count grows with the pivot's row/column dimensions.
         """
         levels: list[list[str]] = query_object.grouping_sets
+        is_semantic_pivot: bool = (
+            query_object.datasource is not None
+            and query_object.datasource.type == "semantic_view"
+        )
+        semantic_row_limit: int | None = None
+        if is_semantic_pivot:
+            if len(levels) > MAX_SEMANTIC_PIVOT_LEVELS:
+                raise QueryObjectValidationError(
+                    _(
+                        "Pivot Table has too many rollup levels for a semantic view. "
+                        "Remove row or column dimensions and try again."
+                    )
+                )
+            if query_object.row_offset:
+                raise QueryObjectValidationError(
+                    _(
+                        "Pivot Table pagination is not supported on semantic views. "
+                        "Clear the row offset and try again."
+                    )
+                )
+            semantic_row_limit = max(
+                1,
+                min(
+                    query_object.row_limit or MAX_SEMANTIC_PIVOT_ROWS_PER_LEVEL,
+                    current_app.config["ROW_LIMIT"],
+                    MAX_SEMANTIC_PIVOT_ROWS_PER_LEVEL,
+                ),
+            )
         # Use the same label derivation as the native path (physical column name
         # or adhoc column label) so both column kinds are represented and each
         # label maps back to its own column, in the same order as the source
@@ -804,22 +1275,22 @@ class QueryContextProcessor:
             level_labels: set[str] = set(level)
             sub_query = copy.copy(query_object)
             sub_query.grouping_sets = []
+            self._limit_level_by_series(sub_query)
             sub_query.columns = [
                 label_to_column[label] for label in all_labels if label in level_labels
             ]
-            # A GROUPING SETS query computes a bounded set of rollup levels, so
-            # the native path never applies row_limit to it (see the
-            # `use_grouping_sets` check in models/helpers.py). Match that here:
-            # limiting each level's fallback sub-query independently would
-            # truncate subtotal/grand-total rows and diverge from the native
-            # result shape. The native path applies `row_offset` exactly once,
+            # The SQL native path does not apply row_limit to GROUPING SETS
+            # (see `use_grouping_sets` in models/helpers.py). Semantic pivots
+            # bound every level and refuse a result that reaches the limit;
+            # other datasources retain the unbounded fallback. The native path
+            # applies `row_offset` exactly once,
             # to the combined multi-level result (see the unconditional
             # `qry.offset()` call in models/helpers.py). Applying the same
             # offset to each per-level sub-query independently would apply it
             # once per level instead of once overall, and can silently drop
             # low-row-count levels (e.g. the single grand-total row) entirely.
             # Zero it here and apply it once after concatenation instead.
-            sub_query.row_limit = None
+            sub_query.row_limit = semantic_row_limit if is_semantic_pivot else None
             sub_query.row_offset = 0
             result = self._execute_query_object(sub_query)
             if result.status == QueryStatus.FAILED:
@@ -827,6 +1298,14 @@ class QueryContextProcessor:
                 # carrying on would let a later level's status overwrite it,
                 # and an incomplete concatenation would be cached as success.
                 return result
+            if semantic_row_limit is not None and len(result.df) >= semantic_row_limit:
+                raise QueryObjectValidationError(
+                    _(
+                        "Pivot Table level reached the row limit on a semantic "
+                        "view; it may be complete or truncated. Add filters or "
+                        "remove row or column dimensions and try again."
+                    )
+                )
             level_df = result.df.copy()
             for label in all_labels:
                 level_df[grouping_marker_label(label)] = (
@@ -867,9 +1346,52 @@ class QueryContextProcessor:
                 )
             elif self._query_context.result_format == ChartDataResultFormat.XLSX:
                 excel.apply_column_types(df, coltypes)
-                result = excel.df_to_excel(
-                    df, index=include_index, **current_app.config["EXCEL_EXPORT"]
+                form_data = self._query_context.form_data
+                export_kwargs = {
+                    **current_app.config["EXCEL_EXPORT"],
+                    "index": include_index,
+                }
+                # Reports request a post-processed workbook. Table and Pivot
+                # XLSX are read back and written again in apply_client_processing,
+                # which is where fractions, formats, and conditional formatting
+                # belong. Decorating this copy only to throw it away wastes the
+                # openpyxl pass. An empty frame is returned unchanged, so it
+                # still needs the decorations here.
+                viz_type = (
+                    form_data.get("viz_type") if isinstance(form_data, dict) else None
                 )
+                client_rewrites_workbook = (
+                    self._query_context.result_type
+                    == ChartDataResultType.POST_PROCESSED
+                    and viz_type in {"table", "pivot_table_v2"}
+                    and len(df) > 0
+                )
+                # Explore and dashboard downloads (RESULTS / FULL) are this
+                # response. Formats and default bars are written with
+                # xlsxwriter; openpyxl runs only for custom rules on frames
+                # small enough to reload. Percent formats stay off this path:
+                # pivot percent fractions are produced later, during client
+                # processing.
+                if isinstance(form_data, dict) and not client_rewrites_workbook:
+                    from superset.utils.excel_conditional import write_explore_xlsx
+                    from superset.utils.excel_display import attach_datasource_formats
+
+                    resolved_verbose = (
+                        verbose_map if isinstance(verbose_map, dict) else None
+                    )
+                    result = write_explore_xlsx(
+                        df,
+                        attach_datasource_formats(form_data, self._qc_datasource.data),
+                        include_index=include_index,
+                        number_format=None,
+                        export_kwargs=export_kwargs,
+                        verbose_map=resolved_verbose,
+                    )
+                else:
+                    result = excel.df_to_excel(
+                        df,
+                        **export_kwargs,
+                    )
             return result or ""
 
         # QueryObject post-processing has completed before this materialization
@@ -913,14 +1435,29 @@ class QueryContextProcessor:
             or totals_timeout == CACHE_DISABLED_TIMEOUT
         )
 
-        # The totals query is a warehouse query of its own, run before the
-        # chart's main queries; give Stop the same reach over it.
-        with cancellable_chart_query(
-            self._query_context.client_id,
-            getattr(self._qc_datasource, "database", None),
-        ):
-            result = self._query_context.get_query_result(totals_query)
-        df = result.df
+        if totals_query.is_window_totals:
+            # Read through the result cache: every page of the window shares
+            # this one entry, and the request's own read of the window query
+            # below is a cache hit. A forced refresh, or a disabled cache, runs
+            # it twice, as it does the all-records totals query.
+            payload = self.get_df_payload(totals_query)
+            if payload["status"] == QueryStatus.FAILED:
+                raise QueryObjectValidationError(
+                    _(
+                        "Could not compute percentages over the row limit: %(error)s",
+                        error=payload["error"],
+                    )
+                )
+            df = payload["df"]
+        else:
+            # The totals query is a warehouse query of its own, run before the
+            # chart's main queries; give Stop the same reach over it.
+            with cancellable_chart_query(
+                self._query_context.client_id,
+                getattr(self._qc_datasource, "database", None),
+            ):
+                result = self._query_context.get_query_result(totals_query)
+            df = result.df
 
         totals = {col: df[col].sum() for col in df.columns if is_summable(df[col])}
 
@@ -1145,7 +1682,7 @@ class QueryContextProcessor:
         ]:
             name = annotation_layer["name"]
             annotation_data[name] = self.get_viz_annotation_data(
-                annotation_layer, self._query_context.force
+                annotation_layer, self._query_context.force, host_query=query_obj
             )
         return annotation_data
 
@@ -1197,9 +1734,16 @@ class QueryContextProcessor:
         return annotation_data
 
     @staticmethod
-    def get_viz_annotation_data(  # noqa: C901
-        annotation_layer: dict[str, Any], force: bool
+    def get_viz_annotation_data(
+        annotation_layer: dict[str, Any],
+        force: bool,
+        host_query: QueryObject | None = None,
     ) -> dict[str, Any]:
+        """Run the chart an annotation layer is sourced from and return its rows.
+
+        ``host_query`` is the query of the chart drawing the layer; the layer's
+        ``overrides`` may inherit its time range and time grain.
+        """
         # pylint: disable=import-outside-toplevel
         from superset.commands.chart.data.get_data_command import ChartDataCommand
 
@@ -1233,17 +1777,7 @@ class QueryContextProcessor:
             for query_object in query_context.queries:
                 query_object.annotation_layers = []
 
-            if overrides := annotation_layer.get("overrides"):
-                if time_grain_sqla := overrides.get("time_grain_sqla"):
-                    for query_object in query_context.queries:
-                        query_object.extras["time_grain_sqla"] = time_grain_sqla
-
-                if time_range := overrides.get("time_range"):
-                    from_dttm, to_dttm = get_since_until_from_time_range(time_range)
-
-                    for query_object in query_context.queries:
-                        query_object.from_dttm = from_dttm
-                        query_object.to_dttm = to_dttm
+            _apply_annotation_overrides(query_context, annotation_layer, host_query)
 
             query_context.force = force
             command = ChartDataCommand(query_context)

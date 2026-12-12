@@ -49,7 +49,7 @@ const formData: SqlaFormData = {
 
 const chartProps = (
   overrides: Partial<SqlaFormData> = {},
-  data: Array<Record<string, string | number>> = [{ sum__num: 120 }],
+  data: Array<Record<string, string | number | null>> = [{ sum__num: 120 }],
 ) =>
   new ChartProps({
     width: 800,
@@ -481,7 +481,7 @@ test('escapes literal comparison text in every Bullet tooltip', () => {
     expect(element.querySelector('img')).toBeNull();
   });
   const element = document.createElement('div');
-  element.innerHTML = tips[0];
+  [element.innerHTML] = tips;
   expect(element.textContent).toContain(metric);
   expect(element.textContent).toContain(`${range}: ${label}`);
   expect(element.querySelector('b')).not.toBeNull();
@@ -549,16 +549,34 @@ test('labels a translucent band from the opaque custom fill beneath it', () => {
 
 test('keeps the default label color for an opaque fill it cannot parse', () => {
   const { echartOptions } = transformProps(
+    chartProps({
+      showLabels: true,
+      rangeColors: ['not-a-color', '#000000', ''],
+    }),
+  );
+  const labelColors = (echartOptions as any).series[0].markArea.data.map(
+    (d: any) => d[0].label.color,
+  );
+  // drawn largest-first: unset, black, an unparseable value covering the black band
+  expect(labelColors).toEqual([
+    supersetTheme.colorTextSecondary,
+    '#ffffff',
+    supersetTheme.colorTextSecondary,
+  ]);
+});
+
+test('derives the label color from a named fill', () => {
+  const { echartOptions } = transformProps(
     chartProps({ showLabels: true, rangeColors: ['yellow', '#000000', ''] }),
   );
   const labelColors = (echartOptions as any).series[0].markArea.data.map(
     (d: any) => d[0].label.color,
   );
-  // drawn largest-first: unset, black, a named color covering the black band
+  // drawn largest-first: unset, black, yellow covering the black band
   expect(labelColors).toEqual([
     supersetTheme.colorTextSecondary,
     '#ffffff',
-    supersetTheme.colorTextSecondary,
+    '#1f1f1f',
   ]);
 });
 
@@ -658,4 +676,73 @@ test('ignores range_colors when ranges is empty and the automatic fallback band 
     (d: any) => d[0].itemStyle.color,
   );
   expect(bandColors).toEqual([supersetTheme.colorFillQuaternary]);
+});
+
+const targetRows = [
+  { region: 'West', sum__num: 84, quota: 90 },
+  { region: 'East', sum__num: 70, quota: 60 },
+];
+
+test('draws a target tick on each row that has a target value', () => {
+  const { echartOptions } = transformProps(
+    chartProps(
+      {
+        groupby: ['region'],
+        targetMetric: 'quota',
+        ranges: '50',
+        markers: '',
+        markerLines: '',
+      },
+      [...targetRows, { region: 'North', sum__num: 50, quota: null }],
+    ),
+  );
+  const { series, xAxis } = echartOptions as any;
+
+  const targets = series.find((s: any) => s.name === 'quota');
+  expect(targets.data.map((d: any) => d.value)).toEqual([
+    [90, 0],
+    [60, 1],
+  ]);
+  // the axis stretches to fit the largest target
+  expect(xAxis.max).toBe(90);
+});
+
+test('scales relative ranges with each row target', () => {
+  const { echartOptions } = transformProps(
+    chartProps(
+      {
+        groupby: ['region'],
+        targetMetric: 'quota',
+        ranges: '50,100',
+        rangesRelative: true,
+      },
+      targetRows,
+    ),
+  );
+  const { series } = echartOptions as any;
+
+  // per-row bands replace the chart-wide markArea
+  expect(series[0].markArea.data).toEqual([]);
+  const bands = series.filter((s: any) => s.type === 'custom');
+  // largest band first, one [start, end, row] item per row
+  expect(bands[0].data).toEqual([
+    [0, 90, 0],
+    [0, 60, 1],
+  ]);
+  expect(bands[1].data).toEqual([
+    [0, 45, 0],
+    [0, 30, 1],
+  ]);
+});
+
+test('treats relative ranges as absolute without a target metric', () => {
+  const { echartOptions } = transformProps(
+    chartProps({ ranges: '50,100', rangesRelative: true }),
+  );
+  const { series } = echartOptions as any;
+
+  expect(series.filter((s: any) => s.type === 'custom')).toHaveLength(0);
+  expect(series[0].markArea.data.map((d: any) => d[1].xAxis)).toEqual([
+    100, 50,
+  ]);
 });

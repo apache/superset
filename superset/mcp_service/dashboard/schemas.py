@@ -117,6 +117,10 @@ from superset.mcp_service.common.pagination_schemas import (
     PaginatedResponse,
 )
 from superset.mcp_service.common.time_range_validation import validate_time_range
+from superset.mcp_service.common.version_schemas import (
+    ListVersionsRequestFields,
+    RestoreVersionRequestFields,
+)
 from superset.mcp_service.dashboard.constants import (
     GRID_COLUMN_COUNT,
     GRID_DEFAULT_CHART_WIDTH,
@@ -746,6 +750,13 @@ class NativeFilterSummary(BaseModel):
     targets: List[Dict[str, Any]] = Field(
         default_factory=list,
         description="Filter targets (column name and dataset ID)",
+    )
+    cascade_parent_ids: List[str] = Field(
+        default_factory=list,
+        description=(
+            "IDs of the direct parent filters that narrow this filter's "
+            "choices (its dependencies). Empty when the filter is independent."
+        ),
     )
 
 
@@ -2050,6 +2061,26 @@ def _parse_json_metadata(json_metadata_str: str | None) -> Dict[str, Any] | None
     return metadata
 
 
+def native_filter_cascade_parent_ids(
+    conf: Dict[str, Any], existing_ids: set[str] | None = None
+) -> List[str]:
+    """Return a filter's direct parent filter IDs, ignoring malformed entries.
+
+    Dividers never have dependencies, so they always report none.
+    When projecting a dashboard, omit parents absent from ``existing_ids``.
+    """
+    if _is_divider(conf):
+        return []
+    parents = conf.get("cascadeParentIds")
+    if not isinstance(parents, list):
+        return []
+    return [
+        parent
+        for parent in parents
+        if isinstance(parent, str) and (existing_ids is None or parent in existing_ids)
+    ]
+
+
 def _extract_native_filters(
     json_metadata_str: str | None,
     *,
@@ -2058,9 +2089,10 @@ def _extract_native_filters(
     """Extract native filter summaries from raw json_metadata string.
 
     Parses the json_metadata JSON blob and pulls out only the filter
-    name, type, and optionally targets — dropping verbose fields like controlValues,
-    defaultDataMask, scope, and cascadeParentIds. Restricted users keep filter
-    names and types, but target columns and dataset IDs are data-model metadata.
+    name, type, parent filter IDs, and optionally targets — dropping verbose
+    fields like controlValues, defaultDataMask, and scope. Restricted users keep
+    filter names, types, and dependencies, but target columns and dataset IDs
+    are data-model metadata.
 
     Dividers (visual separators with no dataset/column) are stored under
     ``title`` rather than ``name`` and have no ``filterType``; both are
@@ -2075,6 +2107,11 @@ def _extract_native_filters(
     if not isinstance(native_filters, list):
         return []
 
+    existing_ids = {
+        f["id"]
+        for f in native_filters
+        if isinstance(f, dict) and isinstance(f.get("id"), str)
+    }
     summaries: List[NativeFilterSummary] = []
     for f in native_filters:
         if not isinstance(f, dict):
@@ -2094,6 +2131,7 @@ def _extract_native_filters(
                 name=f.get("title") if is_divider else f.get("name"),
                 filter_type="divider" if is_divider else f.get("filterType"),
                 targets=targets,
+                cascade_parent_ids=native_filter_cascade_parent_ids(f, existing_ids),
             )
         )
     return summaries
@@ -2655,17 +2693,36 @@ _TYPE_SPECIFIC_FILTER_FIELDS: dict[str, frozenset[str]] = {
             "column",
             "multi_select",
             "default_to_first_item",
+            "auto_select_single_value",
             "default_value",
             "enable_empty_filter",
             "sort_ascending",
             "search_all_options",
+            "cascade_parent_ids",
         }
     ),
-    "filter_range": frozenset({"dataset_id", "column", "enable_empty_filter"}),
-    "filter_time": frozenset({"default_time_range"}),
+    "filter_range": frozenset(
+        {"dataset_id", "column", "enable_empty_filter", "cascade_parent_ids"}
+    ),
+    "filter_time": frozenset({"default_time_range", "cascade_parent_ids"}),
     "filter_timegrain": frozenset({"dataset_id", "enable_empty_filter"}),
     "filter_timecolumn": frozenset({"dataset_id", "enable_empty_filter"}),
 }
+
+
+def native_filter_supports_cascade(filter_type: str | None) -> bool:
+    """Allow stored native plugins, excluding core types without dependencies.
+
+    Plugin registration and capability metadata live in the frontend registry,
+    not the backend. Preserve its NativeFilter default for stored plugin types.
+    """
+    return bool(filter_type) and filter_type not in {
+        "filter_timegrain",
+        "filter_timecolumn",
+        "divider",
+    }
+
+
 _ALL_TYPE_SPECIFIC_FILTER_FIELDS: frozenset[str] = frozenset().union(
     *_TYPE_SPECIFIC_FILTER_FIELDS.values()
 )
@@ -2680,6 +2737,8 @@ def validate_native_filter_type_fields(
             "Divider does not support scope_chart_ids; dividers are always in scope."
         )
     allowed = _TYPE_SPECIFIC_FILTER_FIELDS.get(filter_type or "", frozenset())
+    if not is_divider and native_filter_supports_cascade(filter_type):
+        allowed = allowed | {"cascade_parent_ids"}
     invalid_fields = sorted(
         field
         for field in _ALL_TYPE_SPECIFIC_FILTER_FIELDS
@@ -2725,6 +2784,10 @@ class BaseNewFilterSpec(_NativeFilterTypeFieldsSpec):
             "apply it to all charts on the dashboard."
         ),
     )
+    cascade_parent_ids: List[str] | None = Field(
+        None,
+        description="Direct parent filter IDs that narrow this filter's choices.",
+    )
 
     @field_validator("dataset_id", mode="before", check_fields=False)
     @classmethod
@@ -2739,15 +2802,10 @@ class FilterSelectSpec(BaseNewFilterSpec):
         ..., description="Discriminator - must be 'filter_select'"
     )
     dataset_id: int = Field(..., description="ID of the dataset to filter on")
-    column: str = Field(
-        ..., min_length=1, description="Name of the dataset column to filter on"
-    )
-    multi_select: bool = Field(
-        True, description="Allow selecting multiple values (default True)"
-    )
-    default_to_first_item: bool = Field(
-        False, description="Default the filter to the first item in the list"
-    )
+    column: str = Field(..., min_length=1, description="Dataset column name")
+    multi_select: bool = Field(True, description="Allow multiple values")
+    default_to_first_item: bool = Field(False, description="Default to first option")
+    auto_select_single_value: bool = Field(False, description="Select sole option")
     enable_empty_filter: bool = Field(
         False, description="Require a value before the filter is applied"
     )
@@ -2910,6 +2968,9 @@ class NativeFilterUpdateSpec(BaseModel):
     default_to_first_item: bool | None = Field(
         None, description="Default to first item (filter_select only)"
     )
+    auto_select_single_value: bool | None = Field(
+        None, description="Select sole option (filter_select only)"
+    )
     enable_empty_filter: bool | None = Field(
         None,
         description=("Require a value (not filter_time)"),
@@ -2936,6 +2997,13 @@ class NativeFilterUpdateSpec(BaseModel):
         description=(
             "Chart IDs this filter should apply to. Replaces the current "
             "scope. All IDs must belong to charts on the dashboard."
+        ),
+    )
+    cascade_parent_ids: List[str] | None = Field(
+        None,
+        description=(
+            "Direct parent filter IDs narrowing this filter's choices; "
+            "replaces current parents, [] clears."
         ),
     )
 
@@ -3890,6 +3958,14 @@ class RestoreDashboardResponse(DashboardMutationErrorFields):
     )
 
 
+class ListDashboardVersionsRequest(ListVersionsRequestFields):
+    """Request schema for list_dashboard_versions."""
+
+
+class RestoreDashboardVersionRequest(RestoreVersionRequestFields):
+    """Request schema for restore_dashboard_version."""
+
+
 class GetDashboardDataRequest(BaseModel):
     """Request schema for get_dashboard_data."""
 
@@ -4035,6 +4111,10 @@ class DashboardChartData(BaseModel):
     )
     error: str | None = Field(
         None, description="Set when this chart's data could not be retrieved"
+    )
+    error_type: str | None = Field(
+        None,
+        description="Chart error type; NoData means the query matched no rows",
     )
 
 

@@ -22,6 +22,7 @@ import {
   ensureIsArray,
   getNumberFormatter,
   getTimeFormatter,
+  getTimeFormatterForGranularity,
   isSavedMetric,
   NumberFormats,
   NumberFormatter,
@@ -46,6 +47,13 @@ export const getSmartDateFormatter = (timeGrain?: string) => {
     return baseFormatter;
   }
 
+  // SMART_DATE has no quarter concept, so reuse the core grain formatter
+  // (`TimeFormatsForGranularity[QUARTER]` = `%Y Q%q`) instead of collapsing
+  // to a month or year.
+  if (timeGrain === TimeGranularity.QUARTER) {
+    return getTimeFormatterForGranularity(TimeGranularity.QUARTER);
+  }
+
   // Create a wrapper that normalizes dates based on time grain
   return new TimeFormatter({
     id: SMART_DATE_ID,
@@ -62,15 +70,6 @@ export const getSmartDateFormatter = (timeGrain?: string) => {
         // Set to January 1st at midnight UTC - smart formatter will show year
         const year = normalizedDate.getUTCFullYear();
         const cleanDate = new Date(Date.UTC(year, 0, 1, 0, 0, 0, 0));
-        return baseFormatter(cleanDate);
-      } else if (timeGrain === TimeGranularity.QUARTER) {
-        // Set to first month of quarter, first day, midnight UTC
-        const year = normalizedDate.getUTCFullYear();
-        const month = normalizedDate.getUTCMonth();
-        const quarterStartMonth = Math.floor(month / 3) * 3;
-        const cleanDate = new Date(
-          Date.UTC(year, quarterStartMonth, 1, 0, 0, 0, 0),
-        );
         return baseFormatter(cleanDate);
       } else if (timeGrain === TimeGranularity.MONTH) {
         // Set to first of month at midnight UTC - smart formatter will show month name or year
@@ -272,6 +271,18 @@ type XAxisFormatterFn =
   | ((value: number | string) => string);
 
 /**
+ * Preserve the formatter ID that ECharts uses to cache rendered labels.
+ */
+function copyFormatterId(
+  wrapper: (value: number | string) => string,
+  formatter: XAxisFormatterFn | undefined,
+): void {
+  if (typeof formatter === 'function' && 'id' in formatter) {
+    (wrapper as { id?: unknown }).id = (formatter as { id?: unknown }).id;
+  }
+}
+
+/**
  * Wraps an x-axis time formatter so that consecutive ticks that format to
  * identical text are blanked (e.g. the boundary label forced by
  * showMaxLabel duplicating the last real tick).
@@ -311,9 +322,7 @@ export function createDedupXAxisFormatter(
     lastLabel = label;
     return label;
   };
-  if (typeof xAxisFormatter === 'function' && 'id' in xAxisFormatter) {
-    (wrapper as { id?: unknown }).id = (xAxisFormatter as { id?: unknown }).id;
-  }
+  copyFormatterId(wrapper, xAxisFormatter);
   return wrapper;
 }
 
@@ -462,9 +471,7 @@ export function createSpacedXAxisFormatter(
   };
   // The renderer supplies live axis geometry so zoom and pan share the same spacing.
   wrapper.getAxisLayout = undefined;
-  if (typeof xAxisFormatter === 'function' && 'id' in xAxisFormatter) {
-    (wrapper as { id?: unknown }).id = (xAxisFormatter as { id?: unknown }).id;
-  }
+  copyFormatterId(wrapper, xAxisFormatter);
   return wrapper;
 }
 
@@ -524,4 +531,26 @@ export function getXAxisDomain(
     });
   });
   return [domainMin, domainMax];
+}
+
+/** Wraps a time formatter to floor only ticks outside the data extent. */
+export function createPaddedExtentFloorFormatter(
+  formatter: XAxisFormatterFn | undefined,
+  domainMin: number | undefined,
+  domainMax: number | undefined,
+): (value: number | string) => string {
+  const wrapper = (value: number | string) => {
+    if (
+      typeof value === 'number' &&
+      formatter &&
+      (value < (domainMin ?? -Infinity) || value > (domainMax ?? Infinity))
+    ) {
+      return formatter(Math.floor(value / 1000) * 1000);
+    }
+    return typeof formatter === 'function'
+      ? (formatter as Function)(value)
+      : String(value);
+  };
+  copyFormatterId(wrapper, formatter);
+  return wrapper;
 }

@@ -25,6 +25,7 @@ from io import BytesIO
 from typing import Any, cast
 from zipfile import is_zipfile, ZipFile
 
+import sshtunnel
 from deprecation import deprecated
 from flask import (
     current_app as app,
@@ -37,7 +38,13 @@ from flask_appbuilder.api import expose, protect, rison as parse_rison, safe
 from flask_appbuilder.api.schemas import get_list_schema
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from marshmallow import ValidationError
-from sqlalchemy.exc import NoSuchTableError, OperationalError, SQLAlchemyError
+from shillelagh.exceptions import Error as ShillelaghError
+from sqlalchemy.exc import (
+    DBAPIError,
+    NoSuchTableError,
+    OperationalError,
+    SQLAlchemyError,
+)
 
 from superset import event_logger
 from superset.commands.database.create import CreateDatabaseCommand
@@ -93,6 +100,7 @@ from superset.commands.importers.v1.utils import (
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
 from superset.daos.database import DatabaseDAO
 from superset.databases.decorators import check_table_access
+from superset.databases.error_provenance import is_database_engine_error
 from superset.databases.filters import (
     DatabaseFilter,
     DatabaseOAuth2TokensUserFilter,
@@ -129,7 +137,7 @@ from superset.databases.schemas import (
     ValidateSQLRequest,
     ValidateSQLResponse,
 )
-from superset.databases.utils import get_table_metadata
+from superset.databases.utils import get_table_metadata, is_connection_failure
 from superset.db_engine_specs import get_available_engine_specs
 from superset.db_engine_specs.databricks import DatabricksNativeEngineSpec
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -149,6 +157,7 @@ from superset.superset_typing import FlaskResponse
 from superset.utils.core import (
     error_msg_from_exception,
     get_username,
+    parse_boolean_string,
     parse_js_uri_path_item,
     send_export_zip,
     write_zip_entry,
@@ -388,10 +397,13 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             "result": database_connection_schema.dump(database, many=False),
         }
         # editors get the sensitive fields stored for this database, not the
-        # engine's declared patterns
+        # engine's declared patterns, and when each stored JWT expires
         if database and (information := response["result"].get("engine_information")):
             information["encrypted_extra_sensitive_fields"] = (
                 database.stored_sensitive_fields()
+            )
+            information["encrypted_extra_expirations"] = (
+                database.stored_secret_expirations()
             )
         try:
             if database and database.ssh_tunnel:
@@ -839,6 +851,8 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
               $ref: '#/components/responses/401'
             404:
               $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
             500:
               $ref: '#/components/responses/500'
         """
@@ -856,15 +870,33 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                 catalogs,
             )
             return self.response(200, result=list(catalogs))
-        except OperationalError:
+        except DBAPIError as ex:
+            if not is_database_engine_error(ex):
+                raise
+            logger.warning(
+                "Error connecting to database %s to list catalogs", pk, exc_info=True
+            )
             return self.response(
-                500,
+                422,
                 message="There was an error connecting to the database",
             )
         except OAuth2RedirectError:
             raise
         except SupersetException as ex:
             return self.response(ex.status, message=ex.message)
+        except sshtunnel.BaseSSHTunnelForwarderError:
+            # let the app-level handler return its structured 400
+            raise
+        except Exception as ex:
+            # Driver-specific connection failures (e.g. a MongoDB auth or TLS
+            # error) aren't SQLAlchemy OperationalErrors and would otherwise
+            # escape as an unhandled 500. They're a customer-config problem,
+            # not a Superset bug, so report them as a 4xx with a warning.
+            logger.warning("Unexpected error fetching catalogs", exc_info=True)
+            return json_error_response(
+                database.db_engine_spec.extract_errors(ex),
+                status=422,
+            )
 
     @expose("/<int:pk>/schemas/")
     @protect()
@@ -874,7 +906,7 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.schemas",
         log_to_statsd=False,
     )
-    def schemas(self, pk: int, **kwargs: Any) -> FlaskResponse:
+    def schemas(self, pk: int, **kwargs: Any) -> FlaskResponse:  # noqa: C901
         """Get all schemas from a database.
         ---
         get:
@@ -904,6 +936,8 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
               $ref: '#/components/responses/401'
             404:
               $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
             500:
               $ref: '#/components/responses/500'
         """
@@ -941,14 +975,32 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                         ],
                     )
             return self.response(200, result=list(schemas))
-        except OperationalError:
+        except DBAPIError as ex:
+            if not is_database_engine_error(ex):
+                raise
+            logger.warning(
+                "Error connecting to database %s to list schemas", pk, exc_info=True
+            )
             return self.response(
-                500, message="There was an error connecting to the database"
+                422, message="There was an error connecting to the database"
             )
         except OAuth2RedirectError:
             raise
         except SupersetException as ex:
             return self.response(ex.status, message=ex.message)
+        except sshtunnel.BaseSSHTunnelForwarderError:
+            # let the app-level handler return its structured 400
+            raise
+        except Exception as ex:
+            # Driver-specific connection failures (e.g. a MongoDB auth or TLS
+            # error) aren't SQLAlchemy OperationalErrors and would otherwise
+            # escape as an unhandled 500. They're a customer-config problem,
+            # not a Superset bug, so report them as a 4xx with a warning.
+            logger.warning("Unexpected error fetching schemas", exc_info=True)
+            return json_error_response(
+                database.db_engine_spec.extract_errors(ex),
+                status=422,
+            )
 
     @expose("/<int:pk>/tables/")
     @protect()
@@ -1066,7 +1118,7 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
         self.incr_stats("init", self.table_metadata_deprecated.__name__)
         try:
             table_info = get_table_metadata(database, Table(table_name, schema_name))
-        except SQLAlchemyError as ex:
+        except (SQLAlchemyError, ShillelaghError) as ex:
             self.incr_stats("error", self.table_metadata_deprecated.__name__)
             return self.response_422(error_msg_from_exception(ex))
         except SupersetException as ex:
@@ -1197,6 +1249,8 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
               $ref: '#/components/responses/401'
             404:
               $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
             500:
               $ref: '#/components/responses/500'
         """
@@ -1228,7 +1282,48 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
         # Partition info is engine-agnostic at this layer: the generic dispatch
         # passes it to the engine spec, which decides whether to use it. Non-ODPS
         # specs ignore the parameter.
-        payload = database.db_engine_spec.get_table_metadata(database, table, partition)
+        try:
+            payload = database.db_engine_spec.get_table_metadata(
+                database, table, partition
+            )
+        except (SQLAlchemyError, ShillelaghError) as ex:
+            # ``OperationalError`` also wraps query-level failures, so only a
+            # genuine connection failure gets the curated message; anything
+            # else falls through to the reflection-failure response below.
+            if isinstance(ex, OperationalError) and is_connection_failure(ex):
+                logger.warning(
+                    "Unable to fetch table metadata due to a database "
+                    "connection error: %s",
+                    ex,
+                    exc_info=True,
+                )
+                return self.response(
+                    422,
+                    message=(
+                        "Unable to connect to the database. "
+                        "Please check your database connection."
+                    ),
+                )
+            # Reflection (get_pk_constraint/get_foreign_keys/get_indexes/
+            # get_table_comment) issues catalog queries tailored to the
+            # declared dialect. A customer database that only partially
+            # implements that dialect (e.g. a postgres-wire-protocol engine
+            # missing pg_catalog.pg_index columns SQLAlchemy's postgres
+            # dialect queries) raises here - that's the target
+            # database's limitation, not a Superset bug: answer with a
+            # typed 422 and a warning instead of an unhandled 500 + ERROR,
+            # matching the sibling table_metadata_deprecated endpoint above.
+            # Shillelagh-backed tables (Google Sheets, CSV, etc.) raise their
+            # own DB-API ``Error`` instead of a ``SQLAlchemyError`` subclass
+            # when a requested table name has no matching adapter, which is
+            # the same "target source can't answer this" shape.
+            logger.warning(
+                "table_metadata: reflection failed for database=%s table=%s",
+                pk,
+                table_name,
+                exc_info=True,
+            )
+            return self.response_422(error_msg_from_exception(ex))
 
         return self.response(200, **payload)
 
@@ -1309,7 +1404,20 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             # instead of raising 403, raise 404 to hide table existence
             raise TableNotFoundException("No such table") from ex
 
-        payload = database.db_engine_spec.get_extra_table_metadata(database, table)
+        try:
+            payload = database.db_engine_spec.get_extra_table_metadata(database, table)
+        except SQLAlchemyError as ex:
+            # Failures talking to the customer's database (e.g. unreachable or
+            # overloaded workers) are not Superset errors; log below ERROR so they
+            # are not reported to error trackers.
+            logger.warning(
+                "Failed to fetch extra metadata for table %s on database %s: %s",
+                table,
+                pk,
+                ex,
+            )
+            self.incr_stats("error", self.table_extra_metadata.__name__)
+            return self.response_422(error_msg_from_exception(ex))
 
         return self.response(200, **payload)
 
@@ -1772,6 +1880,11 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                         (e.g., `{"databases/MyDatabase.yaml":
                         {"$.credentials_info.private_key": "actual_key"}}`).
                       type: string
+                    ignore_unknown_fields:
+                      description: >-
+                        skip fields this Superset version doesn't recognise;
+                        skipped fields are returned in `warnings`
+                      type: boolean
           responses:
             200:
               description: Database import result
@@ -1782,6 +1895,13 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                     properties:
                       message:
                         type: string
+                      warnings:
+                        description: >-
+                          fields skipped because this Superset version doesn't
+                          recognise them, as `<file>: <field path>`
+                        type: array
+                        items:
+                          type: string
             400:
               $ref: '#/components/responses/400'
             401:
@@ -1804,6 +1924,9 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
 
         passwords = parse_json_form_field("passwords")
         overwrite = request.form.get("overwrite") == "true"
+        ignore_unknown_fields = parse_boolean_string(
+            request.form.get("ignore_unknown_fields", "false")
+        )
         ssh_tunnel_passwords = parse_json_form_field("ssh_tunnel_passwords")
         ssh_tunnel_private_keys = parse_json_form_field("ssh_tunnel_private_keys")
         ssh_tunnel_priv_key_passwords = parse_json_form_field(
@@ -1815,13 +1938,14 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             contents,
             passwords=passwords,
             overwrite=overwrite,
+            ignore_unknown_fields=ignore_unknown_fields,
             ssh_tunnel_passwords=ssh_tunnel_passwords,
             ssh_tunnel_private_keys=ssh_tunnel_private_keys,
             ssh_tunnel_priv_key_passwords=ssh_tunnel_priv_key_passwords,
             encrypted_extra_secrets=encrypted_extra_secrets,
         )
         command.run()
-        return self.response(200, message="OK")
+        return self.response(200, message="OK", warnings=command.warnings)
 
     @expose("/upload_metadata/", methods=("POST",))
     @protect()
