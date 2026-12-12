@@ -370,8 +370,19 @@ RUN /app/docker/apt-install.sh \
 # build-essential just for the build and purges it afterward (the lean base
 # ships no compiler). The mysql client lib installed above stays, so the
 # compiled extension can link against it at runtime.
+#
+# The extras are installed at the versions locked in
+# requirements/development.txt (compiled against base.txt, so the pins
+# agree with what `lean` already installed), used as a constraints file.
+# Its `-e` lines are local editable installs, which a constraints file
+# can't carry, so they're stripped first. Installing `-e .[...]` keeps the
+# editable install from `lean` instead of replacing it with a copy.
+COPY requirements/development.txt requirements/
 RUN --mount=type=cache,target=${SUPERSET_HOME}/.cache/uv \
-    /app/docker/pip-install.sh --requires-build-essential .[postgres,mysql,fastmcp]
+    grep -v -- "^-e " requirements/development.txt > /tmp/locked-constraints.txt && \
+    /app/docker/pip-install.sh --requires-build-essential \
+        -c /tmp/locked-constraints.txt -e ".[postgres,mysql,fastmcp]" && \
+    rm /tmp/locked-constraints.txt
 
 # Bundle Playwright + a headless Chromium so Alerts & Reports and thumbnail
 # generation work out of the box. Installed directly (rather than via the
