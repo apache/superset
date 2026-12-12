@@ -64,7 +64,7 @@ from sqlalchemy.orm import (
 from sqlalchemy.orm.mapper import Mapper
 from sqlalchemy.schema import UniqueConstraint
 from sqlalchemy.sql import column, ColumnElement, literal_column, quoted_name, table
-from sqlalchemy.sql.elements import ColumnClause, Grouping, TextClause
+from sqlalchemy.sql.elements import ColumnClause, TextClause
 from sqlalchemy.sql.expression import Label
 from sqlalchemy.sql.selectable import Alias, TableClause
 from sqlalchemy.types import JSON
@@ -129,6 +129,7 @@ from superset.models.helpers import (
     CertificationMixin,
     ExploreMixin,
     get_effective_hours_offset,
+    grouped_literal_column,
     ImportExportMixin,
     QueryResult,
     SoftDeleteMixin,
@@ -1665,15 +1666,10 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
                         self.table.schema if self.table else None,
                     )
             expression = self._validate_stored_expression(expression)
-            if "--" in expression or "#" in expression:
-                # A trailing single-line comment (``--``/``#``) would otherwise
-                # let Grouping's closing paren be swallowed by the comment
-                # (``(... -- x)`` -> unclosed paren); emit it on a new line.
-                expression = f"{expression}\n"
             # Parenthesize calculated-column expressions so a bare boolean
             # operator (e.g. OR) inside the expression cannot leak into the
             # surrounding operator precedence (e.g. COUNT(DISTINCT ...)).
-            col = Grouping(literal_column(expression, type_=type_))
+            col = grouped_literal_column(expression, type_=type_)
         else:
             col = column(
                 db_engine_spec.prepare_identifier(
@@ -1760,7 +1756,10 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
                         self.table.schema if self.table else None,
                     )
             expression = self._validate_stored_expression(expression)
-            col = literal_column(expression, type_=type_)
+            # Parenthesized for the same reason as in ``get_sqla_col``: the
+            # time-range and time-grain filters, the time-grain and epoch
+            # templates and the dataset offset shift all embed the expression.
+            col = grouped_literal_column(expression, type_=type_)
         else:
             col = column(
                 db_engine_spec.prepare_identifier(

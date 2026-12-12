@@ -49,6 +49,7 @@ if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
     from superset.jinja_context import BaseTemplateProcessor
     from superset.models.core import Database
+    from superset.models.helpers import SqlaQuery
 
 
 @pytest.fixture
@@ -3768,7 +3769,7 @@ def test_multiple_calculated_columns_each_parenthesized(
 CALC_EXPR = "state = 'CA' OR state = 'NY'"
 
 
-def _calc_table(database: Database) -> Any:
+def _calc_table(database: Database) -> SqlaTable:
     """A table with a boolean/OR calculated column and a ``count`` metric."""
     from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 
@@ -3788,7 +3789,7 @@ def _calc_table(database: Database) -> Any:
     )
 
 
-def _compile(database: Database, sqla_query: Any) -> str:
+def _compile(database: Database, sqla_query: SqlaQuery) -> str:
     with database.get_sqla_engine() as engine:
         return str(
             sqla_query.sqla_query.compile(
@@ -4210,6 +4211,186 @@ def test_calculated_column_with_trailing_comment_closes_paren_on_new_line(
     # not inside it — otherwise the paren would be commented out.
     assert "-- coasts\n) AS" in sql, (
         f"Closing paren must not be swallowed by the trailing comment. SQL: {sql}"
+    )
+
+
+TEMPORAL_CALC_EXPR = "a + b"
+
+
+def _temporal_calc_table(
+    database: Database, expression: str = TEMPORAL_CALC_EXPR
+) -> SqlaTable:
+    """A table whose temporal column is calculated from an expression."""
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    return SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[
+            TableColumn(column_name="a", type="INTEGER"),
+            TableColumn(
+                column_name="ds_calc",
+                expression=expression,
+                type="TIMESTAMP",
+                is_dttm=True,
+            ),
+        ],
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+    )
+
+
+def test_calculated_temporal_column_time_range_filter_with_grain_is_parenthesized(
+    database: Database,
+) -> None:
+    """
+    With a time grain, the time-range filter resolves a calculated temporal
+    column through ``TableColumn.get_timestamp_expression``; the expression is
+    parenthesized there too, so it can't mix with the grain template.
+    """
+    table = _temporal_calc_table(database)
+    time_col = table.get_column("ds_calc")
+    assert time_col is not None
+
+    time_filter = table.get_time_filter(
+        time_col=time_col,
+        start_dttm=datetime(2024, 1, 1),
+        end_dttm=datetime(2024, 2, 1),
+        time_grain="P1D",
+    )
+    assert time_filter is not None
+
+    with database.get_sqla_engine() as engine:
+        sql = str(
+            time_filter.compile(
+                dialect=engine.dialect,
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+
+    assert f"({TEMPORAL_CALC_EXPR})" in sql, (
+        f"Time-range filter should parenthesize the expression. SQL: {sql}"
+    )
+
+
+def test_calculated_temporal_column_grain_filter_is_parenthesized(
+    database: Database,
+) -> None:
+    """
+    A temporal-range filter with a ``grain`` on a calculated temporal column
+    (the ``filter_grain`` path in ``get_sqla_query``) and the time-grain
+    SELECT expression both parenthesize the expression.
+    """
+    table = _temporal_calc_table(database)
+
+    sqla_query = table.get_sqla_query(
+        columns=[],
+        metrics=["count"],
+        granularity="ds_calc",
+        from_dttm=datetime(2024, 1, 1),
+        to_dttm=datetime(2024, 2, 1),
+        filter=[
+            {
+                "col": "ds_calc",
+                "op": "TEMPORAL_RANGE",
+                "val": "2024-01-01 : 2024-02-01",
+                "grain": "P1D",
+            }
+        ],
+        extras={"time_grain_sqla": "P1D"},
+        is_timeseries=True,
+    )
+    sql = _compile(database, sqla_query)
+
+    select, where = sql.split("WHERE", 1)
+    assert f"({TEMPORAL_CALC_EXPR})" in select, (
+        f"Time-grain SELECT expression should be parenthesized. SQL: {sql}"
+    )
+    assert f"({TEMPORAL_CALC_EXPR})" in where, (
+        f"Grain filter should parenthesize the expression. SQL: {sql}"
+    )
+    assert f"DATETIME({TEMPORAL_CALC_EXPR}," not in sql, (
+        f"Grain template must not embed the bare expression. SQL: {sql}"
+    )
+
+
+def test_calculated_temporal_column_epoch_template_is_parenthesized(
+    database: Database,
+) -> None:
+    """
+    An epoch-format calculated temporal column is embedded in the engine's
+    epoch template without a grain; it is parenthesized there as well.
+    """
+    table = _temporal_calc_table(database)
+    time_col = table.get_column("ds_calc")
+    assert time_col is not None
+    time_col.python_date_format = "epoch_s"
+
+    with database.get_sqla_engine() as engine:
+        sql = str(
+            time_col.get_timestamp_expression(time_grain=None).compile(
+                dialect=engine.dialect,
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+
+    assert f"({TEMPORAL_CALC_EXPR})" in sql, (
+        f"Epoch template should parenthesize the expression. SQL: {sql}"
+    )
+
+
+def test_calculated_temporal_column_trailing_comment_closes_paren_on_new_line(
+    database: Database,
+) -> None:
+    """
+    A calculated temporal column ending in a single-line comment keeps its
+    closing paren out of the comment on the time-grain path too.
+    """
+    table = _temporal_calc_table(database, f"{TEMPORAL_CALC_EXPR} -- shifted")
+    time_col = table.get_column("ds_calc")
+    assert time_col is not None
+
+    with database.get_sqla_engine() as engine:
+        sql = str(
+            time_col.get_timestamp_expression(time_grain="P1D").compile(
+                dialect=engine.dialect,
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+
+    assert "-- shifted\n)" in sql, (
+        f"Closing paren must not be swallowed by the trailing comment. SQL: {sql}"
+    )
+
+
+def test_query_timestamp_expression_is_parenthesized(database: Database) -> None:
+    """
+    ``ExploreMixin.get_timestamp_expression`` (the SQL Lab ``Query`` path)
+    parenthesizes a rendered column expression before the grain template
+    embeds it.
+    """
+    from superset.models.sql_lab import Query
+
+    query = Query(database=database, sql="SELECT a, b FROM t")
+    template_processor = MagicMock()
+    template_processor.process_template.side_effect = lambda sql, **kwargs: sql
+
+    expr = query.get_timestamp_expression(
+        {"column_name": TEMPORAL_CALC_EXPR, "type": "TIMESTAMP"},
+        time_grain="P1D",
+        template_processor=template_processor,
+    )
+
+    with database.get_sqla_engine() as engine:
+        sql = str(
+            expr.compile(
+                dialect=engine.dialect,
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+
+    assert f"({TEMPORAL_CALC_EXPR})" in sql, (
+        f"Query timestamp expression should be parenthesized. SQL: {sql}"
     )
 
 
@@ -7030,7 +7211,6 @@ def test_get_sqla_query_calculated_column_inlined_in_raw_records(
     column in a raw-records query (no groupby/metrics) must have its stored
     SQL expression inlined, not emitted as a bare column reference."""
     from superset.connectors.sqla.models import SqlaTable, TableColumn
-    from superset.models.helpers import SqlaQuery
 
     table: SqlaTable = SqlaTable(
         database=database,
