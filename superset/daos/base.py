@@ -316,6 +316,17 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
                     return uuid_lib.UUID(value)
                 except (ValueError, AttributeError):
                     return None
+        if (
+            hasattr(column.type, "python_type")
+            and column.type.python_type is int
+            and isinstance(value, str)
+        ):
+            # Reject non-numeric strings (e.g. the JS literal "undefined" sent
+            # by a buggy client) before they reach the database, where they'd
+            # raise a DataError/InvalidTextRepresentation instead of cleanly
+            # resolving to "not found".
+            # isdecimal() (not bare int()) so "1_0" isn't coerced to 10.
+            return int(value) if value.isdecimal() else None
         return value
 
     @classmethod
