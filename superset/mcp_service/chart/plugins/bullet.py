@@ -268,14 +268,15 @@ class BulletChartPlugin(BaseChartPlugin):
         explicit_fields = set(config.model_fields_set)
         config_dict = config.model_dump(exclude_unset=True)
         columns = [column["name"] for column in dataset_context.available_columns]
-        metrics = [metric["name"] for metric in dataset_context.available_metrics]
 
         metric = config_dict["metric"]
         if not metric.get("sql_expression"):
-            metric["name"] = _canonical_reference(
-                metric["name"],
-                metrics if metric.get("saved_metric") else columns,
-                "saved metric" if metric.get("saved_metric") else "metric column",
+            metric["name"] = (
+                DatasetValidator.get_canonical_metric_name(
+                    metric["name"], dataset_context
+                )
+                if metric.get("saved_metric")
+                else _canonical_reference(metric["name"], columns, "metric column")
             )
         for dimension in config_dict.get("dimensions") or []:
             dimension["name"] = _canonical_reference(

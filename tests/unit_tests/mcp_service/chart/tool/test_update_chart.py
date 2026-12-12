@@ -4055,7 +4055,7 @@ def _case_collision_columns() -> list[Mock]:
 
 
 _AMBIGUOUS_COLUMN_GUIDANCE = (
-    "reference 'sales' is ambiguous because the dataset contains names that "
+    "reference 'sales' is ambiguous because it matches multiple names that "
     "differ only by case: 'SALES', 'Sales'."
 )
 

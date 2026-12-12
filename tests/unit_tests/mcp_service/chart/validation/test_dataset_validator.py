@@ -429,7 +429,7 @@ def test_nonexact_case_twins_are_actionably_ambiguous_for_every_role(
     assert valid is False
     assert error is not None
     assert error.error_type == "ambiguous_dataset_reference"
-    assert "Use the exact dataset spelling" in error.details
+    assert "Use the exact technical spelling" in error.details
     assert len(error.suggestions) == 2
 
 

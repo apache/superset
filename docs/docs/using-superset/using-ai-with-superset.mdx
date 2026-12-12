@@ -369,7 +369,7 @@ to see which columns are calculated.
 
 | Tool                         | Description                                                                                                                       |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `list_metrics`                | Discover metrics by name/description across built-in datasets and external semantic views; pass `include_compatible_dimensions` to embed each metric's compatible dimensions (off by default)    |
+| `list_metrics`                | Discover metrics by technical name, display name, or description across built-in datasets and external semantic views; pass `include_compatible_dimensions` to embed each metric's compatible dimensions (off by default)    |
 | `get_table`                   | Query a dataset or semantic view by metric and dimension names, with optional filters, time range, and sorting                    |
 | `get_compatible_dimensions`   | Given metrics/dimensions already selected, return the full set of dimensions compatible with that selection (may include ones already selected) |
 | `get_compatible_metrics`      | Given metrics/dimensions already selected, return the compatible metrics; already-selected metrics are excluded for built-in datasets, while external semantic views return whatever their connector reports and may include ones already selected |

@@ -72,8 +72,15 @@ def _match_y_metric_name(raw_lower: str, y_configs: list[dict[str, Any]]) -> str
 
 
 def _resolve_xy_sort_name_and_metric_status(
-    raw_name: str, config_dict: dict[str, Any], dataset_context: Any
+    raw_name: str,
+    config_dict: dict[str, Any],
+    dataset_context: Any,
+    saved_metric: bool = False,
 ) -> tuple[str, bool]:
+    if saved_metric:
+        return DatasetValidator.get_canonical_metric_name(
+            raw_name, dataset_context
+        ), True
     raw_lower = raw_name.lower()
     if matched_y := _match_y_metric_name(raw_lower, config_dict.get("y") or []):
         return matched_y, False
@@ -110,7 +117,10 @@ def _update_sort_by_column(
 ) -> Any:
     if isinstance(sort_item, dict) and "column" in sort_item:
         canonical_name, is_saved = _resolve_xy_sort_name_and_metric_status(
-            sort_item["column"], config_dict, dataset_context
+            sort_item["column"],
+            config_dict,
+            dataset_context,
+            saved_metric=bool(sort_item.get("saved_metric")),
         )
         sort_item["column"] = canonical_name
         if is_saved:
@@ -127,7 +137,10 @@ def _update_sort_by_column(
         }
     if isinstance(sort_item, SortByConfig):
         canonical_name, is_saved = _resolve_xy_sort_name_and_metric_status(
-            sort_item.column, config_dict, dataset_context
+            sort_item.column,
+            config_dict,
+            dataset_context,
+            saved_metric=bool(sort_item.saved_metric),
         )
         return SortByConfig(
             column=canonical_name,

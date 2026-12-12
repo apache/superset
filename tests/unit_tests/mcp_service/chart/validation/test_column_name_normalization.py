@@ -26,7 +26,7 @@ from typing import Any, Dict
 from unittest.mock import patch
 
 import pytest
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
 from superset.extensions import feature_flag_manager
 from superset.mcp_service.chart.schemas import (
@@ -1279,3 +1279,278 @@ class TestNormalizePivotTableColumnRefs:
         assert normalized.rows[1].name == "DISTANCE"
         assert normalized.metrics[0].name == "DEPARTURE_DELAY"
         assert normalized.metrics[1].name == "ARRIVAL_DELAY"
+
+
+@pytest.mark.parametrize(
+    "name", ["gross_margin", "Gross Margin", "  gRoSs MaRgIn  ", " GROSS_MARGIN "]
+)
+def test_saved_metric_display_name_normalization(name: str) -> None:
+    """Display aliases resolve to saved identity, never an adhoc SQL metric."""
+    context = DatasetContext(
+        id=1,
+        table_name="sales",
+        schema=None,
+        database_name="test",
+        available_columns=[],
+        available_metrics=[{"name": "gross_margin", "verbose_name": " Gross Margin "}],
+    )
+    ref = ColumnRef(name=name, saved_metric=True)
+    assert DatasetValidator._validate_saved_metrics([ref], context) is None
+    assert DatasetValidator.get_canonical_metric_name(name, context) == "gross_margin"
+
+
+@pytest.mark.parametrize(
+    ("name", "metrics", "expected"),
+    [
+        (
+            "Gross Margin",
+            [
+                {"name": "Gross Margin"},
+                {"name": "other", "verbose_name": "Gross Margin"},
+            ],
+            "Gross Margin",
+        ),
+        (
+            "gross_margin",
+            [
+                {"name": "gross_margin", "verbose_name": "Margin"},
+                {"name": "other", "verbose_name": "Margin"},
+            ],
+            "gross_margin",
+        ),
+        ("Total", [{"name": "total", "verbose_name": "TOTAL"}], "total"),
+        ("missing", [{"name": "gross_margin", "verbose_name": None}], "missing"),
+    ],
+)
+def test_saved_metric_exact_name_precedence(
+    name: str, metrics: list[dict[str, str | None]], expected: str
+) -> None:
+    """Exact canonical spelling wins, and one metric's own aliases do not collide."""
+    context = DatasetContext(
+        id=1,
+        table_name="sales",
+        schema=None,
+        database_name="test",
+        available_columns=[],
+        available_metrics=metrics,
+    )
+    assert DatasetValidator.get_canonical_metric_name(name, context) == expected
+
+
+@pytest.mark.parametrize(
+    "metrics",
+    [
+        [
+            {"name": "gross_margin", "verbose_name": "Margin"},
+            {"name": "net_margin", "verbose_name": " margin "},
+        ],
+        [{"name": "Margin"}, {"name": "net_margin", "verbose_name": "Margin"}],
+    ],
+)
+def test_saved_metric_display_name_ambiguity(metrics: list[dict[str, str]]) -> None:
+    """Non-exact aliases cannot hide another metric's technical or display name."""
+    from superset.mcp_service.chart.validation.dataset_validator import (
+        AmbiguousDatasetReferenceError,
+    )
+
+    context = DatasetContext(
+        id=1,
+        table_name="sales",
+        schema=None,
+        database_name="test",
+        available_columns=[],
+        available_metrics=metrics,
+    )
+    with pytest.raises(AmbiguousDatasetReferenceError) as exc:
+        DatasetValidator.get_canonical_metric_name(" MARGIN ", context)
+    assert exc.value.matches == sorted(metric["name"] for metric in metrics)
+    error = DatasetValidator._validate_unambiguous_references(
+        [ColumnRef(name=" MARGIN ", saved_metric=True)], context
+    )
+    assert error is not None
+    assert error.error_code == "AMBIGUOUS_DATASET_REFERENCE"
+    for metric in metrics:
+        assert metric["name"] in error.details
+
+
+@pytest.mark.parametrize("chart_type", ["xy", "bullet", "gantt"])
+def test_chart_config_saved_metric_display_name(chart_type: str) -> None:
+    """Shared and specialized plugin normalizers preserve saved metric identity."""
+    from superset.mcp_service.chart.registry import get_registry
+    from superset.mcp_service.chart.schemas import BulletChartConfig, GanttChartConfig
+
+    metric = ColumnRef(name=" Gross Margin ", saved_metric=True)
+    configs = {
+        "xy": XYChartConfig(x=ColumnRef(name="date"), y=[metric]),
+        "bullet": BulletChartConfig(metric=metric),
+        "gantt": GanttChartConfig(
+            start_time=ColumnRef(name="date"),
+            end_time=ColumnRef(name="end_date"),
+            category=ColumnRef(name="category"),
+            tooltip_metrics=[" Gross Margin "],
+        ),
+    }
+    context = DatasetContext(
+        id=1,
+        table_name="sales",
+        schema=None,
+        database_name="test",
+        available_columns=[
+            {"name": "date"},
+            {"name": "end_date"},
+            {"name": "category"},
+        ],
+        available_metrics=[{"name": "gross_margin", "verbose_name": "Gross Margin"}],
+    )
+    plugin = get_registry().get(chart_type, include_disabled=True)
+    assert plugin is not None
+    normalized = plugin.normalize_column_refs(configs[chart_type], context)
+    metrics = [
+        ref for ref in plugin.extract_column_refs(normalized) if ref.saved_metric
+    ]
+    assert len(metrics) == 1
+    assert metrics[0].name == "gross_margin"
+    assert metrics[0].aggregate is None
+
+
+@pytest.mark.parametrize("name", ["Gross Margin", "  gRoSs MaRgIn  "])
+def test_unmarked_metric_display_name_hint(name: str) -> None:
+    """An unmarked saved alias suggests the canonical saved-metric reference."""
+    context = DatasetContext(
+        id=1,
+        table_name="sales",
+        schema=None,
+        database_name="test",
+        available_columns=[],
+        available_metrics=[{"name": "gross_margin", "verbose_name": "Gross Margin"}],
+    )
+    ref = ColumnRef(name=name, aggregate="SUM")
+    error = DatasetValidator._validate_columns_exist([ref], context)
+    assert error is not None
+    assert error.error_code == "SAVED_METRIC_NOT_MARKED"
+    assert '{"name": "gross_margin", "saved_metric": true}' in error.suggestions[0]
+    context.available_columns = [{"name": ref.name}]
+    assert DatasetValidator._validate_columns_exist([ref], context) is None
+
+
+@pytest.mark.parametrize("key", ["name", "column_name", "column"])
+@pytest.mark.parametrize("saved_metric", [False, True])
+def test_metric_name_whitespace_is_trimmed_through_schema_round_trip(
+    key: str, saved_metric: bool
+) -> None:
+    """Columns and saved references share trimming and sanitization."""
+    ref = ColumnRef.model_validate(
+        {key: " \x0b<b>Gross\u200b Margin</b> ", "saved_metric": saved_metric}
+    )
+    expected = "Gross Margin"
+    assert ref.name == expected
+    assert ColumnRef.model_validate(ref.model_dump()).name == expected
+
+
+@pytest.mark.parametrize(
+    "name", ["  ", " \u200b ", " DROP table ", " javascript:alert(1) ", "x" * 256]
+)
+def test_saved_metric_names_retain_sanitization(name: str) -> None:
+    """Preserving alias whitespace must not bypass input validation."""
+    with pytest.raises(ValidationError):
+        ColumnRef(name=name, saved_metric=True)
+
+
+def test_xy_saved_display_name_sort_survives_mapping() -> None:
+    """A saved-metric display-name sort must reach native x-axis sorting."""
+    from superset.mcp_service.chart.chart_utils import map_config_to_form_data
+
+    context = DatasetContext(
+        id=1,
+        table_name="sales",
+        schema=None,
+        database_name="test",
+        available_columns=[{"name": "region", "type": "STRING"}],
+        available_metrics=[{"name": "gross_margin", "verbose_name": "Gross Margin"}],
+    )
+    config = XYChartConfig(
+        kind="bar",
+        x=ColumnRef(name="region"),
+        y=[ColumnRef(name="gross_margin", saved_metric=True)],
+        sort_by=SortByConfig(column="Gross Margin", saved_metric=True, ascending=True),
+    )
+    normalized = DatasetValidator.normalize_column_names(
+        config, 1, dataset_context=context
+    )
+    form_data = map_config_to_form_data(normalized, temporal_columns=set())
+    assert form_data["x_axis_sort"] == "gross_margin"
+    assert form_data["x_axis_sort_asc"] is True
+    assert not form_data.get("_mcp_warnings")
+
+
+def test_bullet_saved_metric_whitespace_matches_order_by() -> None:
+    """Trim saved names before schema-level order-by label validation."""
+    from superset.mcp_service.chart.schemas import BulletChartConfig
+
+    config = BulletChartConfig(
+        metric=ColumnRef(name=" Revenue ", saved_metric=True),
+        order_by=[{"column": "Revenue"}],
+    )
+    assert config.metric.name == "Revenue"
+
+
+def test_xy_saved_metric_whitespace_cannot_hide_duplicate_labels() -> None:
+    """Schema validation rejects identical output names with different padding."""
+    with pytest.raises(ValidationError, match="[Dd]uplicate"):
+        XYChartConfig(
+            x=ColumnRef(name="region"),
+            y=[
+                ColumnRef(name="Revenue", saved_metric=True),
+                ColumnRef(name=" Revenue ", saved_metric=True),
+            ],
+        )
+
+
+@pytest.mark.parametrize("saved_metric", [False, True])
+def test_empty_markup_column_name_is_rejected(saved_metric: bool) -> None:
+    """An empty sanitized name is invalid for both columns and saved metrics."""
+    with pytest.raises(ValidationError):
+        ColumnRef(name=" <b></b> ", saved_metric=saved_metric)
+
+
+def test_unmarked_ambiguous_metric_display_name_lists_candidates() -> None:
+    """Missing saved_metric must not hide an ambiguous display-name match."""
+    context = DatasetContext(
+        id=1,
+        table_name="sales",
+        schema=None,
+        database_name="test",
+        available_columns=[],
+        available_metrics=[
+            {"name": "gross_margin", "verbose_name": "Margin"},
+            {"name": "net_margin", "verbose_name": "Margin"},
+        ],
+    )
+    error = DatasetValidator._validate_columns_exist(
+        [ColumnRef(name="Margin")], context
+    )
+    assert error is not None
+    assert error.error_code == "AMBIGUOUS_DATASET_REFERENCE"
+    assert "gross_margin" in error.details
+    assert "net_margin" in error.details
+
+
+def test_padded_exact_technical_metric_wins_over_display_alias() -> None:
+    """Trim schema names before choosing exact technical names over display aliases."""
+    context = DatasetContext(
+        id=1,
+        table_name="sales",
+        schema=None,
+        database_name="test",
+        available_columns=[],
+        available_metrics=[
+            {"name": "Revenue", "verbose_name": "Gross Revenue"},
+            {"name": "net_revenue", "verbose_name": "Revenue"},
+        ],
+    )
+    refs, error = DatasetValidator.normalize_metric_references(
+        [ColumnRef(name=" Revenue ", saved_metric=True)], 1, dataset_context=context
+    )
+    assert error is None
+    assert refs[0].name == "Revenue"
+    assert refs[0].saved_metric is True

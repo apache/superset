@@ -60,6 +60,7 @@ def _mock_view(view_id: int = 7, name: str = "Jaffle Shop") -> Mock:
     view.columns = [time_col, region]
     revenue: Mock = Mock()
     revenue.metric_name = "revenue"
+    revenue.verbose_name = None
     revenue.expression = "revenue"
     revenue.description = "Sum of order revenue"
     view.metrics = [revenue]
@@ -138,6 +139,7 @@ def test_build_context_from_explorable_maps_columns_and_metrics() -> None:
     assert context.available_metrics == [
         {
             "name": "revenue",
+            "verbose_name": None,
             "expression": "revenue",
             "description": "Sum of order revenue",
         }

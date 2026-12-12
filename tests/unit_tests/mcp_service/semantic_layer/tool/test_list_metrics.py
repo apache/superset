@@ -1104,3 +1104,34 @@ async def test_complete_catalog_has_no_refusals(mcp_server: FastMCP) -> None:
     assert {metric["source"] for metric in data["metrics"]} == {"builtin", "external"}
     assert data["incomplete"] is False
     assert data["refused_views"] == []
+
+
+@pytest.mark.parametrize("source", ["builtin", "external"])
+@pytest.mark.parametrize("search", ["Gross Margin", "  gRoSs MaRgIn  ", "gross_margin"])
+def test_search_metric_display_name(source: str, search: str) -> None:
+    """Discovery returns both canonical identity and display name for either source."""
+    metric = _make_metric("gross_margin")
+    metric.verbose_name = "Gross Margin"
+    request = ListMetricsRequest(
+        search=search, dataset_id=1 if source == "builtin" else None
+    )
+    if source == "builtin":
+        dataset = _make_dataset()
+        dataset.metrics = [metric]
+        with patch.object(
+            list_metrics_module.DatasetDAO, "find_by_id", return_value=dataset
+        ):
+            results = list_metrics_module._collect_builtin_metrics(request)
+    else:
+        view = _make_view()
+        view.metrics = [metric]
+        results = list_metrics_module._collect_view_metrics(view, request)
+    assert [(result.name, result.verbose_name) for result in results] == [
+        ("gross_margin", "Gross Margin")
+    ]
+
+
+@pytest.mark.parametrize("text", [None, "", "Gross Margin"])
+def test_blank_metric_search_is_absent(text: str | None) -> None:
+    """Blank search places no constraint even on absent metadata fields."""
+    assert list_metrics_module._matches_search(text, "  \t ") is True

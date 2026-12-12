@@ -117,6 +117,7 @@ def build_context_from_explorable(target: ChartDatasource) -> DatasetContext:
         available_metrics=[
             {
                 "name": metric.metric_name,
+                "verbose_name": metric.verbose_name,
                 "expression": metric.expression,
                 "description": metric.description,
             }

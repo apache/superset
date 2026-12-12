@@ -172,7 +172,6 @@ class GanttChartPlugin(BaseChartPlugin):
         explicit_fields = set(config.model_fields_set)
         config_dict = config.model_dump()
         column_names = [column["name"] for column in dataset_context.available_columns]
-        metric_names = [metric["name"] for metric in dataset_context.available_metrics]
 
         def canonical_column(name: str, _context: Any) -> str:
             try:
@@ -185,10 +184,7 @@ class GanttChartPlugin(BaseChartPlugin):
 
         def canonical_metric(name: str, _context: Any) -> str:
             try:
-                return (
-                    resolve_dataset_reference(name, metric_names, "saved metric")
-                    or name
-                )
+                return DatasetValidator.get_canonical_metric_name(name, dataset_context)
             except AmbiguousDatasetReferenceError as ex:
                 raise GanttSemanticNormalizationError(f"Gantt {ex}") from ex
 

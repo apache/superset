@@ -774,12 +774,13 @@ def _validate_update_against_dataset(  # noqa: C901
     )
 
 
-def _resolve_and_normalize_update_config(
+def _resolve_and_normalize_update_config(  # noqa: C901
     request: UpdateChartRequest,
     chart: Slice,
     rebind_id: int | None,
     rebind_type: str,
     is_rebind: bool,
+    semantic_target: ChartDatasource | None = None,
 ) -> (
     tuple[UpdateChartRequest, ChartConfig | None, ChartConfig | None]
     | GenerateChartResponse
@@ -816,11 +817,26 @@ def _resolve_and_normalize_update_config(
     # When rebinding to a new dataset, normalize against the target dataset —
     # not the chart's current datasource — so canonical names are resolved
     # against the schema that will actually be used after the update.
-    # Semantic views have no dataset columns to normalize against.
+    # Semantic views use their authorized context, never a table lookup by ID.
     effective_norm_dataset_id: int | None = (
         rebind_id if rebind_id is not None else getattr(chart, "datasource_id", None)
     )
-    if rebind_type != DatasourceType.TABLE.value:
+    norm_context: DatasetContext | None = None
+    if (
+        rebind_type == DatasourceType.SEMANTIC_VIEW.value
+        and semantic_target is not None
+        and (validation_config is not None or request.replace_metrics is not None)
+    ):
+        effective_norm_dataset_id = semantic_target.id
+        if validation_config is not None:
+            valid, error, norm_context = validate_semantic_view_config(
+                validation_config, semantic_target, validate_temporal_values=False
+            )
+            if not valid:
+                return GenerateChartResponse(success=False, error=error)
+        else:
+            norm_context = build_context_from_explorable(semantic_target)
+    elif rebind_type != DatasourceType.TABLE.value:
         effective_norm_dataset_id = None
     if validation_config is not None and effective_norm_dataset_id is not None:
         from superset.mcp_service.chart.validation.dataset_validator import (
@@ -830,7 +846,9 @@ def _resolve_and_normalize_update_config(
 
         try:
             validation_config = DatasetValidator.normalize_column_names(
-                validation_config, effective_norm_dataset_id
+                validation_config,
+                effective_norm_dataset_id,
+                dataset_context=norm_context,
             )
             if parsed_config is not None:
                 parsed_config = validation_config
@@ -852,7 +870,9 @@ def _resolve_and_normalize_update_config(
         )
 
         refs, error = DatasetValidator.normalize_metric_references(
-            [entry.new for entry in request.replace_metrics], effective_norm_dataset_id
+            [entry.new for entry in request.replace_metrics],
+            effective_norm_dataset_id,
+            dataset_context=norm_context,
         )
         if error is not None:
             return GenerateChartResponse(success=False, error=error)
@@ -1405,7 +1425,7 @@ async def update_chart(  # noqa: C901
         new_form_data: dict[str, Any] | None = None
 
         resolved = _resolve_and_normalize_update_config(
-            request, chart, rebind_id, rebind_type, is_rebind
+            request, chart, rebind_id, rebind_type, is_rebind, semantic_target
         )
         if isinstance(resolved, GenerateChartResponse):
             return _finalize_response(resolved)
