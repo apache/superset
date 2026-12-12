@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-11 16:33-0500\n"
+"POT-Creation-Date: 2026-12-12 08:34-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -15763,6 +15763,9 @@ msgstr ""
 msgid "The dashboard has been saved"
 msgstr ""
 
+msgid "The dashboard layout (position_json) is not a JSON object"
+msgstr ""
+
 msgid "The dashboard this report targets was deleted. Restore the dashboard, or update the report to point at an active dashboard."
 msgstr ""
 
@@ -20287,10 +20290,7 @@ msgstr ""
 msgid "extra.dashboard must be an object"
 msgstr ""
 
-msgid "extra.dashboard.position_json is not valid JSON"
-msgstr ""
-
-msgid "extra.nativeFilters could not be validated: dashboard metadata is not valid JSON"
+msgid "extra.nativeFilters could not be validated: dashboard metadata is not a valid JSON object"
 msgstr ""
 
 msgid "failed"

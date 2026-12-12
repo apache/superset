@@ -81,6 +81,23 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _load_json_object(raw: str | None) -> dict[str, Any] | None:
+    """
+    Parse a dashboard JSON column that should hold an object.
+
+    :param raw: The stored JSON text (``position_json`` or ``json_metadata``)
+    :returns: The parsed object (``{}`` when empty or ``null``), or ``None``
+        when the text is not valid JSON or holds a non-object such as a list
+    """
+    try:
+        data = json.loads(raw or "{}")
+    except json.JSONDecodeError:
+        return None
+    if data is None:
+        return {}
+    return data if isinstance(data, dict) else None
+
+
 def resolve_save_time_executor(
     *,
     run_as_type: str | None,
@@ -362,12 +379,11 @@ class BaseReportScheduleCommand(BaseCommand):
             )
             return
 
-        try:
-            position_data = json.loads(dashboard.position_json or "{}")
-        except json.JSONDecodeError:
+        position_data = _load_json_object(dashboard.position_json)
+        if position_data is None:
             exceptions.append(
                 ValidationError(
-                    _("extra.dashboard.position_json is not valid JSON"),
+                    _("The dashboard layout (position_json) is not a JSON object"),
                     "extra",
                 )
             )
@@ -470,14 +486,18 @@ class BaseReportScheduleCommand(BaseCommand):
                 )
                 continue
             if valid_filter_ids is None:
-                try:
-                    json_metadata = json.loads(dashboard.json_metadata or "{}")
-                except json.JSONDecodeError:
+                json_metadata = _load_json_object(dashboard.json_metadata)
+                filter_config = (
+                    json_metadata.get("native_filter_configuration") or []
+                    if json_metadata is not None
+                    else None
+                )
+                if not isinstance(filter_config, list):
                     exceptions.append(
                         ValidationError(
                             _(
                                 "extra.nativeFilters could not be validated: "
-                                "dashboard metadata is not valid JSON"
+                                "dashboard metadata is not a valid JSON object"
                             ),
                             "extra",
                         )
@@ -485,8 +505,8 @@ class BaseReportScheduleCommand(BaseCommand):
                     break
                 valid_filter_ids = {
                     f["id"]
-                    for f in json_metadata.get("native_filter_configuration", [])
-                    if "id" in f
+                    for f in filter_config
+                    if isinstance(f, dict) and isinstance(f.get("id"), str)
                 }
             if filter_id not in valid_filter_ids:
                 exceptions.append(
