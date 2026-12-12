@@ -27,7 +27,7 @@ import {
 import { JsonObject, JsonValue } from '@superset-ui/core';
 import { useTheme } from '@apache-superset/core/theme';
 import { Constants } from '@superset-ui/core/components';
-import { debounce, DebouncedFunc } from 'lodash-es';
+import { debounce, DebouncedFunc, omit } from 'lodash-es';
 import { ControlFormItemNode } from './ControlFormItem';
 
 export * from './ControlFormItem';
@@ -74,10 +74,14 @@ export default function ControlForm({
   const theme = useTheme();
   const latestValue = useRef<JsonObject>(value ?? {});
   const latestOnChange = useRef(onChange);
+  // One debounced writer per field, so a single field's pending write can be
+  // cancelled without dropping the timers of the other fields.
   const debouncedOnChange = useMemo(
-    () => ({}) as Record<number, DebouncedFunc<() => void>>,
+    () => new Map<string, DebouncedFunc<() => void>>(),
     [],
   );
+  const cancelPendingWrites = () =>
+    debouncedOnChange.forEach(callback => callback.cancel());
 
   useEffect(() => {
     latestOnChange.current = onChange;
@@ -85,12 +89,12 @@ export default function ControlForm({
 
   useEffect(() => {
     latestValue.current = value ?? {};
-    Object.values(debouncedOnChange).forEach(callback => callback.cancel());
+    debouncedOnChange.forEach(callback => callback.cancel());
   }, [value, debouncedOnChange]);
 
   useEffect(
     () => () => {
-      Object.values(debouncedOnChange).forEach(callback => callback.cancel());
+      debouncedOnChange.forEach(callback => callback.cancel());
     },
     [debouncedOnChange],
   );
@@ -107,6 +111,7 @@ export default function ControlForm({
             width,
             debounceDelay = Constants.FAST_DEBOUNCE,
             onChange: onItemValueChange,
+            onReset: onItemReset,
           } = item.props;
           return cloneElement(item, {
             width: width || defaultWidth,
@@ -125,19 +130,32 @@ export default function ControlForm({
                 [name]: fieldValue,
               };
               if (debounceDelay === 0) {
-                Object.values(debouncedOnChange).forEach(callback =>
-                  callback.cancel(),
-                );
+                cancelPendingWrites();
                 latestOnChange.current(latestValue.current);
                 return;
               }
-              if (!(debounceDelay in debouncedOnChange)) {
-                debouncedOnChange[debounceDelay] = debounce(
+              let debounced = debouncedOnChange.get(name);
+              if (!debounced) {
+                debounced = debounce(
                   () => latestOnChange.current(latestValue.current),
                   debounceDelay,
                 );
+                debouncedOnChange.set(name, debounced);
               }
-              debouncedOnChange[debounceDelay]();
+              debounced();
+            },
+            onReset() {
+              // Drop this field's pending write so it can't put the key back
+              // after the reset, then remove the key from the latest values,
+              // which still carry other fields' pending edits. Those edits
+              // are written out here too, so their timers are redundant.
+              debouncedOnChange.get(name)?.cancel();
+              latestValue.current = omit(latestValue.current, name);
+              cancelPendingWrites();
+              latestOnChange.current(latestValue.current);
+              if (onItemReset) {
+                onItemReset();
+              }
             },
           });
         }),
