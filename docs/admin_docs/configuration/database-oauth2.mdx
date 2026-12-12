@@ -1,0 +1,191 @@
+---
+title: Database OAuth2
+hide_title: true
+sidebar_position: 8
+version: 1
+---
+
+{/*
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements. See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership. The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License. You may obtain a copy of the License at
+
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied. See the License for the
+specific language governing permissions and limitations
+under the License.
+*/}
+
+# Database OAuth2
+
+Some database engines can run each user's queries with that user's own OAuth2 access
+token instead of a shared service account, so the database applies its own per-user
+permissions. This page covers that per-user database authentication. Signing in to
+Superset itself with OAuth is a separate setting: see
+[Custom OAuth2 Configuration](/admin-docs/configuration/configuring-superset#custom-oauth2-configuration).
+
+## Supported engines
+
+These engines support database OAuth2:
+
+| Engine | `DATABASE_OAUTH2_CLIENTS` key | Notes |
+| ------ | ----------------------------- | ----- |
+| Google Sheets | `"Google Sheets"` | Scope and endpoints have built-in defaults, so a client needs only `id` and `secret`. |
+| Snowflake | `"Snowflake"` | Endpoints live on your Snowflake account, so they must always be set. See [Snowflake](#snowflake). |
+| Databricks | `"Databricks"`, `"Databricks (legacy)"` | Default scope `sql`. |
+| Trino | `"Trino"` | Endpoints and scope come from your identity provider. |
+
+## How it works
+
+1. A user runs a query (in SQL Lab, a chart or a dashboard) on a database that has an
+   OAuth2 client and no stored token for that user.
+2. Superset opens a new browser tab at the provider's authorization page. The request
+   uses PKCE, and its state is a JWT signed with `SECRET_KEY`.
+3. After the user approves, the provider redirects to Superset's redirect URI, which
+   exchanges the code for an access token (and a refresh token if the provider issues
+   one) and stores them for that user and database.
+4. The tab closes, and the original tab re-runs the query with the user's token.
+   Superset refreshes expired access tokens with the refresh token when it has one.
+
+The token is sent to the database only when **Impersonate logged in user** is on for
+the connection (**Advanced** tab, **Security**).
+
+## Configuring a client
+
+A client can be configured for every database of an engine, in `superset_config.py`,
+or for a single connection, in the connection dialog. A connection's own client takes
+precedence over the deployment-wide one.
+
+### For every database of an engine
+
+Add an entry to `DATABASE_OAUTH2_CLIENTS`, keyed by the engine name from the table
+above:
+
+```python
+# superset_config.py
+DATABASE_OAUTH2_CLIENTS = {
+    "Google Sheets": {
+        "id": "XXX.apps.googleusercontent.com",
+        "secret": "GOCSPX-YYY",
+        "scope": " ".join(
+            [
+                "https://www.googleapis.com/auth/drive.readonly",
+                "https://www.googleapis.com/auth/spreadsheets",
+                "https://spreadsheets.google.com/feeds",
+            ]
+        ),
+        "authorization_request_uri": "https://accounts.google.com/o/oauth2/v2/auth",
+        "token_request_uri": "https://oauth2.googleapis.com/token",
+    },
+}
+```
+
+`id` and `secret` are required. `scope`, `authorization_request_uri` and
+`token_request_uri` fall back to the engine's defaults when it has them. An optional
+`request_content_type` (`"data"` for form-encoded or `"json"`) sets how the token
+request body is sent; the default depends on the engine.
+
+### For a single connection
+
+Engines whose connection dialog has an **OAuth2 client information** section on the
+**Basic** tab (Google Sheets and Snowflake) take the client ID, client secret,
+authorization request URI, token request URI and scope there. For other engines, set
+the same values as `oauth2_client_info` in the connection's **Secure extra**
+(**Advanced** tab, **Security**):
+
+```json
+{
+  "oauth2_client_info": {
+    "id": "<client id>",
+    "secret": "<client secret>",
+    "scope": "<scope>",
+    "authorization_request_uri": "https://idp.example.com/oauth/authorize",
+    "token_request_uri": "https://idp.example.com/oauth/token"
+  }
+}
+```
+
+The secret is stored encrypted and masked when the connection is read back. All five
+values are required, unless the engine can derive one from the connection (Databricks
+derives the authorization endpoint from the workspace host).
+
+## Registering the redirect URI
+
+Register Superset's redirect URI with the OAuth2 application at your provider. By
+default it is `/api/v1/database/oauth2/` on your Superset host, for example
+`https://superset.example.com/api/v1/database/oauth2/`.
+
+To use a different URI, set `DATABASE_OAUTH2_REDIRECT_URI`. This helps when several
+Superset instances share one registered redirect URI through a proxy: the OAuth2 state
+carries a `default_redirect_uri` value naming the instance that started the flow, which
+the proxy can use to forward the request.
+
+## Configuration reference
+
+| Key | Default | Description |
+| --- | ------- | ----------- |
+| `DATABASE_OAUTH2_CLIENTS` | `{}` | Deployment-wide clients, keyed by engine name. |
+| `DATABASE_OAUTH2_REDIRECT_URI` | Not set (`/api/v1/database/oauth2/` on the Superset host) | Redirect URI sent to the provider. |
+| `DATABASE_OAUTH2_JWT_ALGORITHM` | `"HS256"` | Algorithm used to sign the OAuth2 state JWT with `SECRET_KEY`. |
+| `DATABASE_OAUTH2_TIMEOUT` | `timedelta(seconds=30)` | Timeout for requests that fetch or refresh tokens. |
+| `DATABASE_OAUTH2_ALLOW_INTERNAL_HOSTS` | `False` | Allow authorization and token endpoint URIs that resolve to private or internal addresses (loopback, link-local, private ranges). Endpoints must use `http` or `https` either way. |
+
+By default, an authorization or token endpoint that resolves to a private or internal
+address is refused with `Invalid OAuth2 endpoint URI`. Set
+`DATABASE_OAUTH2_ALLOW_INTERNAL_HOSTS = True` only when your identity provider is on an
+internal network, and leave it `False` in any deployment where untrusted users can
+create or edit database connections.
+
+## Managing stored tokens
+
+Admins can review and delete users' stored tokens from the database list: the
+**Manage OAuth2 tokens** action appears on connections with OAuth2 enabled. It
+requires the `can manage oauth2 tokens on Database` permission, which only the Admin
+role has by default. A deleted token means the user goes through the authorization
+flow again on their next query.
+
+Changing a connection's client ID, scope or endpoints deletes that connection's stored
+tokens automatically. Changing a client in `DATABASE_OAUTH2_CLIENTS` does not: delete
+the affected tokens with **Manage OAuth2 tokens** after such a change.
+
+## Limitations
+
+- Alerts and reports, and other work without a logged-in user, have no user token. For
+  Snowflake, OAuth2 is not used in that case and the connection's own credentials apply.
+- Embedded guests have no Superset account and so no token. See
+  [`EMBEDDED_CREDENTIAL_FALLBACK`](/user-docs/using-superset/embedding#embedded_credential_fallback)
+  for serving embedded dashboards from a Snowflake connection that uses OAuth2.
+
+## Snowflake
+
+Snowflake OAuth2 uses a Snowflake
+[custom OAuth security integration](https://docs.snowflake.com/en/user-guide/oauth-custom).
+Create one with `OAUTH_REDIRECT_URI` set to Superset's redirect URI, then use its
+client ID and secret. The endpoints are on your Snowflake account:
+
+```python
+# superset_config.py
+DATABASE_OAUTH2_CLIENTS = {
+    "Snowflake": {
+        "id": "<client id>",
+        "secret": "<client secret>",
+        "scope": "session:role:ANALYST refresh_token",
+        "authorization_request_uri": "https://<account>.snowflakecomputing.com/oauth/authorize",
+        "token_request_uri": "https://<account>.snowflakecomputing.com/oauth/token-request",
+    },
+}
+```
+
+Set the scope explicitly to match the integration: `session:role:<ROLE>` selects the
+session role, and `refresh_token` requests a refresh token. Without a role scope,
+Snowflake uses the user's default role. Turn on **Impersonate logged in user** on the
+connection. Testing the connection in the connection dialog uses the connection's own
+credentials, not OAuth2.
