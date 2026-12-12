@@ -24,6 +24,7 @@ import pytest
 from freezegun import freeze_time
 from pytest_mock import MockerFixture
 from pytz import timezone
+
 from tests.unit_tests.conftest import with_feature_flags
 
 if TYPE_CHECKING:
@@ -612,6 +613,16 @@ def test_email_notification_embedded_data_float_format() -> None:
             }
         ),
         description="Float test",
+        header_data={
+            "notification_format": "PNG",
+            "notification_type": "Alert",
+            "editors": [1],
+            "notification_source": None,
+            "chart_id": None,
+            "dashboard_id": None,
+            "slack_channels": None,
+            "execution_id": "test-execution-id",
+        },
     )
     recipient = ReportRecipients(
         type=ReportRecipientType.EMAIL,
@@ -622,4 +633,4 @@ def test_email_notification_embedded_data_float_format() -> None:
 
     assert "12345678901234.56" in body
     assert "0.1234567891" in body
-    assert "1.5" in body
+    assert "<td>1.5</td>" in body
