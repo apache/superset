@@ -88,6 +88,13 @@ def test_validator_config_accepts_consecutive_checks(
     assert result["consecutive_checks"] == consecutive_checks
 
 
+def test_validator_config_rejects_fractional_consecutive_checks() -> None:
+    with pytest.raises(ValidationError):
+        ValidatorConfigJSONSchema().load(
+            {"op": ">", "threshold": 10, "consecutive_checks": 2.9}
+        )
+
+
 def test_validator_config_defaults_mode_to_fixed_and_allows_omitted_direction() -> None:
     result = ValidatorConfigJSONSchema().load({"op": ">", "threshold": 10})
 

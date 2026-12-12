@@ -672,6 +672,20 @@ test('renders all Alert Condition fields', async () => {
   expect(threshold).not.toHaveAttribute('type', 'number');
 });
 
+test('rounds consecutive runs input to integer precision', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
+    useRedux: true,
+  });
+  await userEvent.click(screen.getByTestId('alert-condition-panel'));
+  const [, consecutiveRuns] = screen.getAllByRole('spinbutton');
+
+  await userEvent.clear(consecutiveRuns);
+  await userEvent.type(consecutiveRuns, '2.9');
+  await userEvent.tab();
+
+  expect(consecutiveRuns).toHaveValue('3');
+});
+
 test('explains that only successful runs count toward consecutive runs', async () => {
   render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
     useRedux: true,

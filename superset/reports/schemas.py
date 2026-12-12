@@ -193,6 +193,7 @@ class ValidatorConfigJSONSchema(Schema):
     )
     consecutive_checks = fields.Integer(
         required=False,
+        strict=True,
         validate=Range(
             min=1,
             max=100,
