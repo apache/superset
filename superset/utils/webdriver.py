@@ -70,6 +70,7 @@ from superset.utils.screenshot_utils import (
     validate_report_screenshot,
     wait_for_stable_readiness,
 )
+from superset.utils.urls import sanitize_url_for_logging
 
 WindowSize = tuple[int, int]
 logger = logging.getLogger(__name__)
@@ -153,6 +154,10 @@ class _PlaywrightBrowserManager:
         """Lock to hold around any use of the browser or of Playwright."""
         return self._lock
 
+    def _start_playwright(self) -> Any:
+        """Start the driver before launching a browser, allowing lifecycle hooks."""
+        return sync_playwright().start()
+
     def get_browser(self, browser_args: list[str]) -> Any:
         """Return a reusable browser, creating one if needed."""
         with self._lock:
@@ -169,7 +174,7 @@ class _PlaywrightBrowserManager:
                     self._playwright = None
             from greenlet import getcurrent
 
-            self._playwright = sync_playwright().start()
+            self._playwright = self._start_playwright()
             self._owner = getcurrent()
             self._browser = self._playwright.chromium.launch(args=browser_args)
             return self._browser
@@ -1185,13 +1190,16 @@ class WebDriverPlaywright(WebDriverProxy):
                     ),
                 )
             except PlaywrightTimeout:
-                logger.exception(
+                # Navigation tracebacks contain the original URL's credentials.
+                logger.warning(
                     "Web event %s not detected. Page %s might not have been fully loaded%s",  # noqa: E501
                     app.config["SCREENSHOT_PLAYWRIGHT_WAIT_EVENT"],
-                    url,
+                    sanitize_url_for_logging(url),
                     context_suffix,
                 )
 
+            # Only navigation needs the original URL; subsequent uses are diagnostics.
+            url = sanitize_url_for_logging(url)
             selenium_headstart = app.config["SCREENSHOT_SELENIUM_HEADSTART"]
             if report_execution_context:
                 selenium_headstart = min(

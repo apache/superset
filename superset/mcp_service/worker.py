@@ -377,6 +377,37 @@ class WorkerCall:
         self.user_id: int | None = None
         self.is_guest: bool | None = None
         self.query_id: int | None = None
+        self._abandon_callbacks: list[Callable[[], None]] = []
+
+    def remaining(self) -> float:
+        """Seconds left before this call's deadline (negative once past)."""
+        return self.deadline - time.monotonic()
+
+    def on_abandon(self, callback: Callable[[], None]) -> Callable[[], None]:
+        """Run ``callback`` when this call is abandoned, or at once if it was.
+
+        For work the worker cannot interrupt by itself, such as a subprocess:
+        the tool's own task is never cancelled when its caller stops waiting.
+        Callbacks run on the transport loop and must not block. Returns a
+        function that unregisters the callback once the work has ended.
+        """
+        with self.lock:
+            if not self.expired.is_set():
+                self._abandon_callbacks.append(callback)
+                return functools.partial(self._forget_abandon_callback, callback)
+        self._run_abandon_callback(callback)
+        return lambda: None
+
+    def _forget_abandon_callback(self, callback: Callable[[], None]) -> None:
+        with self.lock:
+            if callback in self._abandon_callbacks:
+                self._abandon_callbacks.remove(callback)
+
+    def _run_abandon_callback(self, callback: Callable[[], None]) -> None:
+        try:
+            callback()
+        except Exception:  # noqa: BLE001
+            logger.exception("MCP call %s: abandonment callback failed", self.call_id)
 
     def record_query(self, query_id: int) -> None:
         """Remember the query history row of this call's run for a deadline reply."""
@@ -427,7 +458,11 @@ class WorkerCall:
 
     def abandon(self) -> None:
         """Signal abandonment and dispatch cancellation without blocking asyncio."""
-        self.expired.set()
+        with self.lock:
+            self.expired.set()
+            callbacks, self._abandon_callbacks = self._abandon_callbacks, []
+        for callback in callbacks:
+            self._run_abandon_callback(callback)
         dispatched = self.dispatch_cancel()
         logger.warning(
             "MCP call %s exceeded its deadline or disconnected; "
@@ -475,6 +510,11 @@ class TransportContext:
             return result
 
         return forward
+
+
+def active_call() -> WorkerCall | None:
+    """The tool call the current code runs in, or None outside a worker."""
+    return _active_call.get()
 
 
 @contextmanager

@@ -94,6 +94,33 @@ def mock_app():
     return app
 
 
+def test_non_timeout_navigation_error_propagates_without_logging_url(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Navigation errors bypass the post-navigation screenshot error logger."""
+    manager = MagicMock()
+    context = manager.get_browser.return_value.new_context.return_value
+    page = context.new_page.return_value
+    url = "https://fixture:synthetic@host.invalid/?token=example#fragment"
+    error = PlaywrightError(f"Page.goto failed navigating to {url}")
+    page.goto.side_effect = error
+    driver = WebDriverPlaywright("", (80, 60), browser_manager=manager)
+
+    with (
+        patch("superset.utils.webdriver.PLAYWRIGHT_AVAILABLE", True),
+        patch("superset.utils.webdriver.logger") as logger,
+        pytest.raises(PlaywrightError) as caught,
+    ):
+        driver.get_screenshot(url, "chart-container")
+
+    assert caught.value is error
+    page.goto.assert_called_once()
+    page.locator.assert_not_called()
+    context.close.assert_called_once()
+    logger.exception.assert_not_called()
+    assert url not in caplog.text
+
+
 class TestPlaywrightAvailabilityCheck:
     """Test comprehensive Playwright availability checking."""
 
@@ -703,8 +730,8 @@ class TestWebDriverPlaywrightFallback:
     @patch("superset.utils.webdriver._browser_manager")
     @patch("superset.utils.webdriver.logger")
     def test_get_screenshot_handles_playwright_timeout(
-        self, mock_logger, mock_browser_manager
-    ):
+        self, mock_logger: MagicMock, mock_browser_manager: MagicMock
+    ) -> None:
         """Test WebDriverPlaywright handles PlaywrightTimeout gracefully."""
         from superset.utils.webdriver import PlaywrightTimeout
 
@@ -747,9 +774,13 @@ class TestWebDriverPlaywrightFallback:
         # continues to the element waits, which succeed here, so a screenshot
         # is taken and returned (not None).
         assert result is not None
-        mock_logger.exception.assert_called()
-        exception_call = mock_logger.exception.call_args[0][0]
-        assert "Web event %s not detected" in exception_call
+        mock_logger.exception.assert_not_called()
+        mock_logger.warning.assert_any_call(
+            "Web event %s not detected. Page %s might not have been fully loaded%s",
+            "networkidle",
+            "http://example.com",
+            "",
+        )
 
 
 class TestWebDriverConstantsWithImportError:
@@ -3229,3 +3260,18 @@ class TestEmptyTabReportCapture:
 
         predicates = [call.args[0] for call in page.wait_for_function.call_args_list]
         assert CHART_HOLDERS_MOUNTED_JS not in predicates
+
+
+def test_browser_manager_starts_and_reuses_driver() -> None:
+    """The default lifecycle hook preserves shared-browser startup and cleanup."""
+    manager = _PlaywrightBrowserManager()
+    with patch("superset.utils.webdriver.sync_playwright") as factory:
+        playwright = factory.return_value.start.return_value
+        browser = playwright.chromium.launch.return_value
+        assert manager.get_browser(["--example"]) is browser
+        assert manager.get_browser(["--example"]) is browser
+        factory.return_value.start.assert_called_once_with()
+        playwright.chromium.launch.assert_called_once_with(args=["--example"])
+        manager._cleanup()
+        browser.close.assert_called_once_with()
+        playwright.stop.assert_called_once_with()

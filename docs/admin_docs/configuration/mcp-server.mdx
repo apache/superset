@@ -43,6 +43,32 @@ flowchart LR
 
 ## Tool deadlines and concurrency
 
+PNG chart previews require `MCP_PNG_PREVIEW_ENABLED = True`, Playwright with
+Chromium installed, and a `WEBDRIVER_BASEURL` reachable from the MCP host's
+browser. A refused connection or unresolvable host returns `ConfigurationError`
+naming that setting without exposing the internal URL. Only the boolean `True`
+enables PNG; environment-variable strings must be converted explicitly. The host
+also needs psutil, included in `apache-superset[fastmcp]`. Other navigation failures
+return `NavigationError`, browser launch failures return `BrowserUnavailable`,
+and page or chart readiness timeouts return
+`Timeout`. The default `http://0.0.0.0:8080/` may need an override for the deployment.
+
+Each user may run at most one PNG capture per MCP process, within the global
+`MCP_PNG_PREVIEW_MAX_CONCURRENT` cap. Excess requests return `ServerBusy` without
+queuing or consuming rate quota. The capture pool's capacity is fixed by the
+first admission or pool initialization. Lowering the configured concurrency cap
+takes effect for subsequent admissions; raising it above that initial capacity
+requires restarting the MCP process.
+Concurrency must be a positive integer, the per-user rate limit a
+nonnegative integer (`0` disables it), and the rate window positive and finite.
+Count limits reject strings, booleans, and floats, including whole-number floats.
+Invalid numeric limits return `ConfigurationError` without reserving a capture.
+
+Each PNG capture closes its own browser and reaps its tracked orphaned descendants
+after normal completion as well as forced teardown when the MCP process is their
+reaper (for example, PID 1). If another process is PID 1, it must reap orphans;
+use an init such as `docker run --init` or tini.
+
 Protected synchronous and asynchronous MCP tools run in isolated thread workers,
 each with its own Flask app
 context and metadata database session. Warehouse I/O does not run on the

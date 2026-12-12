@@ -22,8 +22,9 @@ MCP tool: get_chart_preview
 import asyncio
 import base64
 import logging
+import traceback
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
 from contextvars import copy_context
 from io import BytesIO
 from typing import Any, Dict, List, Protocol
@@ -45,6 +46,7 @@ from superset.exceptions import (
 )
 from superset.extensions import db, event_logger
 from superset.mcp_service import guest_scope
+from superset.mcp_service.chart import png_capture
 from superset.mcp_service.chart.ascii_charts import (
     generate_ascii_chart,
     generate_ascii_table,
@@ -104,9 +106,6 @@ from superset.superset_typing import Column, Metric
 from superset.utils.core import DatasourceType
 
 logger = logging.getLogger(__name__)
-
-# Keep browser captures separate from the default pool used for transport auth.
-_PNG_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mcp-png")
 
 
 def _finalize_response(
@@ -1238,31 +1237,157 @@ class PreviewFormatGenerator:
         return strategy.generate()
 
 
+def _nothing_to_forget() -> None:
+    """Stand-in unregistration when a render is not inside an MCP tool call."""
+
+
+def _bind_to_tool_call(
+    handle: png_capture.CaptureHandle | None, timeout: float | None
+) -> tuple[float | None, Callable[[], None], bool]:
+    """Tie a capture to the MCP tool call it runs in, if any.
+
+    Returns the absolute capture deadline on the running loop, the function
+    that unregisters the kill-on-abandonment hook, and whether the call has
+    already ended (so the capture must not start).
+    """
+    from superset.mcp_service.worker import active_call
+
+    loop = asyncio.get_running_loop()
+    # Anchor before any binding/submission work can consume the budget.
+    started = loop.time()
+    call = active_call()
+    if call is not None and timeout is not None:
+        timeout = png_capture.capture_budget(timeout, call.remaining())
+    deadline = None if timeout is None else started + timeout
+    forget = (
+        _nothing_to_forget
+        if call is None or handle is None
+        else call.on_abandon(handle.kill)
+    )
+    ended = (handle is not None and handle.killed) or (
+        timeout is not None and timeout <= 0
+    )
+    return deadline, forget, ended
+
+
 async def _run_png_render(
     render: Callable[[], PNGPreview | ChartError],
+    *,
+    handle: png_capture.CaptureHandle | None = None,
+    timeout: float | None = None,
+    on_done: Callable[[], None] | None = None,
 ) -> PNGPreview | ChartError:
     """Run the blocking PNG render in a worker thread with error mapping.
 
+    With a ``handle``, a timeout or cancellation kills the capture's browser so
+    the worker returns promptly instead of holding its slot until Playwright
+    gives up. ``on_done`` runs when the worker thread finishes (or immediately
+    if it never started), never earlier, so a slot is not freed while a browser
+    still runs.
+
+    Inside an MCP tool call this coroutine is not cancelled when the caller
+    disconnects or the call's deadline passes: the call is abandoned instead,
+    so abandonment kills the browser too, and the timeout is cut to end before
+    the call's deadline.
+
     Chart-level access denials raised inside render() surface as Forbidden,
-    not as a rendering failure. Browser errors may contain URLs or page data,
-    so those stay server-side.
+    not as a rendering failure. Browser errors may contain credentials or page data,
+    so only sanitized diagnostics are logged.
     """
-    try:
-        context = copy_context()
-        return await asyncio.get_running_loop().run_in_executor(
-            _PNG_EXECUTOR, context.run, render
+    deadline, forget, call_ended = _bind_to_tool_call(handle, timeout)
+    timeout = (
+        None
+        if deadline is None
+        else max(0.0, deadline - asyncio.get_running_loop().time())
+    )
+
+    def finished() -> None:
+        # Abandonment can still kill the browser until the worker has exited.
+        forget()
+        if on_done:
+            on_done()
+
+    if call_ended:
+        finished()
+        return ChartError(
+            error="PNG chart rendering was not started: the tool call has ended.",
+            error_type="Cancelled",
         )
+    context = copy_context()
+    try:
+        worker = png_capture.get_executor().submit(context.run, render)
+    except BaseException:
+        finished()
+        raise
+    worker.add_done_callback(lambda _: finished())
+    waiting = asyncio.wrap_future(worker)
+    try:
+        remaining = (
+            None
+            if deadline is None
+            else max(0.0, deadline - asyncio.get_running_loop().time())
+        )
+        done, _ = await asyncio.wait({waiting}, timeout=remaining)
+        if not done:
+            return await _stop_timed_out_capture(worker, handle, timeout)
+        return waiting.result()
+    except asyncio.CancelledError:
+        if handle is not None:
+            handle.kill()
+        raise
     except SupersetSecurityException:
         return ChartError(error="Chart access denied", error_type="Forbidden")
-    except Exception:
-        logger.exception("PNG chart rendering failed")
-        return ChartError(error="Chart rendering failed", error_type="RenderError")
+    except Exception as ex:
+        error = png_capture.capture_failure_error(ex)
+        _log_png_render_failure(ex, error)
+        return error
 
 
-async def _generate_png_preview(
+def _log_png_render_failure(ex: Exception, error: ChartError) -> None:
+    """Log actionable failures without browser text, source lines or locals."""
+    from superset.utils.webdriver import PlaywrightError
+
+    # Playwright tracebacks include navigation URLs, including credentials.
+    logger.error("PNG chart rendering failed (%s): %s", type(ex).__name__, error.error)
+    if not isinstance(ex, PlaywrightError):
+        # An empty source line prevents traceback.format_list fetching it from
+        # disk. Exception messages, source and locals may contain private data.
+        frames = [
+            (frame.f_code.co_filename, lineno, frame.f_code.co_name, "")
+            for frame, lineno in traceback.walk_tb(ex.__traceback__)
+        ]
+        logger.debug(
+            "PNG render traceback:\n%s", "".join(traceback.format_list(frames))
+        )
+
+
+async def _stop_timed_out_capture(
+    worker: Future[PNGPreview | ChartError],
+    handle: png_capture.CaptureHandle | None,
+    timeout: float | None,
+) -> ChartError:
+    """Kill a capture that exceeded its budget and confirm its worker exited."""
+    logger.error("PNG chart capture exceeded %ss; killing its browser", timeout)
+    if handle is not None:
+        handle.kill()
+        await asyncio.wait(
+            {asyncio.wrap_future(worker)}, timeout=png_capture.KILL_GRACE_SECONDS
+        )
+        if not worker.done():
+            logger.error("PNG capture worker did not exit after its browser was killed")
+    return ChartError(
+        error=(
+            f"PNG chart rendering timed out after {timeout:.3g} seconds and was "
+            "stopped. Try a smaller chart or viewport, or another preview format."
+        ),
+        error_type="Timeout",
+    )
+
+
+def _png_request_error(
     chart_id: int, request: GetChartPreviewRequest
-) -> PNGPreview | ChartError:
-    """Render saved charts as the caller in an isolated browser and app context."""
+) -> ChartError | None:
+    """Reject requests the PNG renderer cannot serve, before any admission."""
     if (
         not chart_id
         or request.form_data_key
@@ -1274,8 +1399,7 @@ async def _generate_png_preview(
             "without unsaved state or extra filters.",
             error_type="UnsupportedFormat",
         )
-    user_id = getattr(getattr(g, "user", None), "id", None)
-    if not isinstance(user_id, int):
+    if not isinstance(getattr(getattr(g, "user", None), "id", None), int):
         return ChartError(error="Authentication required", error_type="Forbidden")
     width = 800 if request.width is None else request.width
     height = 600 if request.height is None else request.height
@@ -1284,6 +1408,30 @@ async def _generate_png_preview(
             error="PNG dimensions must be between 64 and 4096 pixels.",
             error_type="ValidationError",
         )
+    return png_capture.prerequisite_error()
+
+
+async def _generate_png_preview(
+    chart_id: int, request: GetChartPreviewRequest
+) -> PNGPreview | ChartError:
+    """Render saved charts as the caller in an isolated browser and app context."""
+    if not png_capture.png_preview_enabled():
+        return png_capture.disabled_error()
+    if (invalid := _png_request_error(chart_id, request)) is not None:
+        return invalid
+    user_id: int = g.user.id
+    width = 800 if request.width is None else request.width
+    height = 600 if request.height is None else request.height
+    try:
+        timeout = png_capture.capture_timeout_seconds()
+    except (TypeError, ValueError, OverflowError):
+        return ChartError(
+            error="MCP_PNG_PREVIEW_TIMEOUT_SECONDS must be a positive, finite number.",
+            error_type="ConfigurationError",
+        )
+    if (denied := png_capture.admission.acquire(user_id)) is not None:
+        return denied.error
+    handle = png_capture.CaptureHandle()
 
     def render() -> PNGPreview | ChartError:
         from superset import is_feature_enabled
@@ -1294,15 +1442,12 @@ async def _generate_png_preview(
             validate_screenshot_image,
         )
         from superset.utils.urls import get_url_path
-        from superset.utils.webdriver import (
-            _PlaywrightBrowserManager,
-            WebDriverPlaywright,
-        )
+        from superset.utils.webdriver import WebDriverPlaywright
 
         # Resolve ORM objects in a fresh context; neither the request session nor
         # Flask's mutable g is shared with the rendering worker.
         with _mcp_tool_call_context():
-            user = security_manager.find_user(id=user_id)
+            user = security_manager.get_user_by_id(user_id)
             if user is None or not user.is_active:
                 return ChartError(
                     error="Authentication required", error_type="Forbidden"
@@ -1321,7 +1466,7 @@ async def _generate_png_preview(
                 url = get_url_path(
                     "Superset.slice", slice_id=chart_id, standalone="true"
                 )
-                manager = _PlaywrightBrowserManager()
+                manager = png_capture.TrackedBrowserManager(handle)
                 try:
                     driver = WebDriverPlaywright(
                         "",
@@ -1348,7 +1493,12 @@ async def _generate_png_preview(
                 finally:
                     manager._cleanup()
 
-    return await _run_png_render(render)
+    return await _run_png_render(
+        render,
+        handle=handle,
+        timeout=timeout,
+        on_done=lambda: png_capture.admission.release(user_id),
+    )
 
 
 async def _get_chart_preview_internal(  # noqa: C901
@@ -1762,7 +1912,8 @@ async def get_chart_preview(
     Returns preview URL or formatted content (ascii, table, vega_lite, png).
 
     PNG renders saved charts as the calling non-guest user; unsaved state and
-    extra filters are unsupported.
+    extra filters are unsupported. It may be disabled, rate limited or busy
+    (error types Disabled, RateLimited, ServerBusy): use another format then.
 
     Pass extra_form_data (e.g. a dashboard's active native filters) to render
     the preview over the filtered data rather than the full dataset.

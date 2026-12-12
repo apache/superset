@@ -21,6 +21,14 @@ from urllib.parse import urlparse
 from flask import current_app as app, has_request_context, url_for
 
 
+def sanitize_url_for_logging(url: str) -> str:
+    """Remove URL credentials, query parameters and fragments from diagnostics."""
+    parsed = urlparse(url)
+    return parsed._replace(
+        netloc=parsed.netloc.rsplit("@", 1)[-1], query="", fragment=""
+    ).geturl()
+
+
 def get_url_host(user_friendly: bool = False) -> str:
     if user_friendly:
         return app.config["WEBDRIVER_BASEURL_USER_FRIENDLY"]
