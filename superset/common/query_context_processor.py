@@ -791,15 +791,16 @@ class QueryContextProcessor:
                         str(query_obj.metrics[idx])
                         if not is_adhoc_metric(query_obj.metrics[idx])
                         else (
-                            str(
-                                cast(AdhocMetric, query_obj.metrics[idx])[
-                                    "sqlExpression"
-                                ]
-                            )
-                            if cast(AdhocMetric, query_obj.metrics[idx])[
+                            str(sql_expression)
+                            if cast(AdhocMetric, query_obj.metrics[idx]).get(
                                 "expressionType"
-                            ]
+                            )
                             == "SQL"
+                            and (
+                                sql_expression := cast(
+                                    AdhocMetric, query_obj.metrics[idx]
+                                ).get("sqlExpression")
+                            )
                             else metric_name
                         )
                     ),

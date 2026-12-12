@@ -1119,6 +1119,33 @@ def test_get_label_map(app_context, virtual_dataset_comma_in_column_value):
     }
 
 
+def test_get_label_map_malformed_sql_adhoc_metric(app_context, physical_dataset):
+    """A SQL-type adhoc metric missing ``sqlExpression`` must not crash label_map
+    building; it should fall back to the metric's label instead (SUPERSET-PYTHON-1DYC).
+    """
+    malformed_metric = {
+        "label": "bad_metric",
+        "expressionType": "SQL",
+    }
+    qc = QueryContextFactory().create(
+        datasource={
+            "type": physical_dataset.type,
+            "id": physical_dataset.id,
+        },
+        queries=[
+            {
+                "columns": ["col1"],
+                "metrics": [malformed_metric],
+            }
+        ],
+        result_type=ChartDataResultType.FULL,
+        force=True,
+    )
+    query_object = qc.queries[0]
+    label_map = qc.get_df_payload(query_object)["label_map"]
+    assert label_map["bad_metric"] == ["bad_metric"]
+
+
 def test_time_column_with_time_grain(app_context, physical_dataset):
     column_on_axis: AdhocColumn = {
         "label": "I_AM_AN_ORIGINAL_COLUMN",
