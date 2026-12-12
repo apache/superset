@@ -430,6 +430,9 @@ To explore metrics across all data sources (built-in datasets + external semanti
    - Use "view_id" when list_metrics returned source="external"
    - For external views, select current member IDs and pass semantic_selection_version
      from list_metrics when non-null. Never infer a version or upgrade saved title keys.
+   - For specific calendar dates (a named month, year or week), pass "start_date" and
+     "end_date" as the first and last days to include instead of "time_range": August
+     2025 is "2025-08-01" to "2025-08-31". An explicit time_range excludes its end.
 
 To progressively refine a query (compatible dimensions/metrics):
 - get_compatible_dimensions(request={{

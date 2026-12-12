@@ -19,7 +19,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -28,7 +28,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from superset.mcp_service.chart.schemas import DataColumn, PerformanceMetadata
 from superset.mcp_service.common.cache_schemas import CacheStatus
 from superset.mcp_service.common.error_schemas import MCPBaseError
-from superset.mcp_service.common.time_range_validation import validate_time_range
+from superset.mcp_service.common.time_range_validation import (
+    calendar_dates_to_time_range,
+    END_DATE_DESCRIPTION,
+    EXPLICIT_RANGE_EXAMPLE,
+    START_DATE_DESCRIPTION,
+    validate_time_range,
+)
 from superset.mcp_service.utils.serialization import (
     JsonSafeRows,
     OptionalRowCount,
@@ -325,11 +331,13 @@ class GetTableRequest(BaseModel):
             "Optional time range string. Use Superset relative shorthands "
             "like 'Last 7 days', 'Last 30 days', 'Last year', 'Current "
             "week', 'previous calendar year', or an ISO-8601 range like "
-            "'2024-01-01 : 2024-12-31'. Requires a temporal dimension. "
-            "Bracket shorthands like '[year]' or '[quarter]' are also "
-            "accepted and normalized to the equivalent 'Last <unit>' form."
+            f"{EXPLICIT_RANGE_EXAMPLE}; for calendar dates use start_date and "
+            "end_date instead. Requires a temporal dimension. '[year]'-style "
+            "shorthands mean 'Last <unit>'."
         ),
     )
+    start_date: date | None = Field(default=None, description=START_DATE_DESCRIPTION)
+    end_date: date | None = Field(default=None, description=END_DATE_DESCRIPTION)
     time_column: str | None = Field(
         default=None,
         description=(
@@ -389,6 +397,13 @@ class GetTableRequest(BaseModel):
     @classmethod
     def _validate_time_range(cls, v: str | None) -> str | None:
         return validate_time_range(v)
+
+    @model_validator(mode="after")
+    def _apply_calendar_dates(self) -> "GetTableRequest":
+        self.time_range = calendar_dates_to_time_range(
+            self.time_range, self.start_date, self.end_date
+        )
+        return self
 
 
 class GetTableResponse(BaseModel):

@@ -116,7 +116,10 @@ from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
 )
-from superset.mcp_service.common.time_range_validation import validate_time_range
+from superset.mcp_service.common.time_range_validation import (
+    EXPLICIT_RANGE_EXAMPLE,
+    validate_time_range,
+)
 from superset.mcp_service.common.version_schemas import (
     ListVersionsRequestFields,
     RestoreVersionRequestFields,
@@ -2848,7 +2851,7 @@ class FilterTimeSpec(BaseNewFilterSpec):
         None,
         description=(
             "Default time range value, e.g. 'Last week', 'Last month', "
-            "'2024-01-01 : 2024-12-31'. When omitted the filter has no default."
+            f"{EXPLICIT_RANGE_EXAMPLE}. When omitted the filter has no default."
         ),
     )
 
@@ -3402,7 +3405,7 @@ class ApplyFilterValueSpec(BaseModel):
         None,
         description=(
             "Time range to apply, for a filter_time filter, e.g. "
-            "'Last week', 'Last month', '2024-01-01 : 2024-12-31'. Pass "
+            f"'Last week', 'Last month', {EXPLICIT_RANGE_EXAMPLE}. Pass "
             "'No filter' to clear the filter."
         ),
     )
