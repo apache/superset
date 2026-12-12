@@ -1914,6 +1914,35 @@ def test_stop_data_rejects_invalid_bodies(body: dict[str, Any]) -> None:
     cancel.assert_not_called()
 
 
+def test_apply_dashboard_filter_context_gives_the_factory_the_time_range() -> None:
+    """M38: the factory sees the dashboard range and cross-filters to scope them."""
+    cross_filter = {"col": "ds", "op": "TEMPORAL_RANGE", "val": "Last week"}
+    query_context_json: dict[str, Any] = {
+        "datasource": {"id": 1, "type": "table"},
+        "queries": [
+            {"filters": [{"col": "created_at", "op": "TEMPORAL_RANGE", "val": None}]}
+        ],
+        "form_data": {"x_axis": "ds"},
+    }
+    apply_dashboard_filter_context(
+        query_context_json,
+        {
+            "time_range": "Last week",
+            "filters": [cross_filter, {"col": "country", "op": "IN", "val": ["USA"]}],
+        },
+    )
+    assert query_context_json["form_data"] == {
+        "x_axis": "ds",
+        "extra_form_data": {"time_range": "Last week", "filters": [cross_filter]},
+    }
+    # The factory, not this function, marks the filters the range lands on.
+    assert query_context_json["queries"][0]["filters"][0] == {
+        "col": "created_at",
+        "op": "TEMPORAL_RANGE",
+        "val": None,
+    }
+
+
 # Coercing a filter value is the documented templating pattern, and the
 # ``None`` arrives whenever that filter is absent.
 UNEVALUABLE = "{{ ('abc'|int(default=none)) + 1 }}"

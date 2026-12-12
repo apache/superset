@@ -376,7 +376,11 @@ const config: ControlPanelConfig = {
     {
       label: t('Shared query fields'),
       expanded: true,
-      controlSetRows: [['x_axis'], ['time_grain_sqla']],
+      controlSetRows: [
+        ['x_axis'],
+        ['x_axis_time_filter_declined'],
+        ['time_grain_sqla'],
+      ],
     },
     createQuerySection(t('Query A'), ''),
     createAdvancedAnalyticsSection(t('Advanced analytics Query A'), ''),

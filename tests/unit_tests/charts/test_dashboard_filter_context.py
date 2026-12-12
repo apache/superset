@@ -794,7 +794,11 @@ def test_get_dashboard_filter_context_chart_not_in_layout_receives_root_filters(
 
 
 def test_apply_dashboard_filter_context_time_range_keeps_bounded_range() -> None:
-    """A bounded saved range keeps its value and stays the chart's own predicate."""
+    """A bounded saved range keeps its value and stays the chart's own predicate.
+
+    The dashboard range reaches the query context factory in the form data,
+    which applies it to the chart's time columns (#39681).
+    """
     query_context: dict[str, Any] = {
         "queries": [
             {
@@ -819,13 +823,19 @@ def test_apply_dashboard_filter_context_time_range_keeps_bounded_range() -> None
                 ],
                 "extra_form_data": {"time_range": DASHBOARD_TIME_RANGE},
             }
-        ]
+        ],
+        "form_data": {"extra_form_data": {"time_range": DASHBOARD_TIME_RANGE}},
     }
 
 
 def test_apply_dashboard_filter_context_time_range_marks_unbounded_range() -> None:
-    """A saved "No filter" predicate keeps its value and is marked as
-    dashboard-supplied."""
+    """A saved "No filter" predicate keeps its value until the factory runs.
+
+    The query context factory, not this function, fills it with the
+    dashboard range and marks it as dashboard-supplied when it is one of the
+    chart's time filters (#39681), so the dashboard range goes to the form
+    data it reads.
+    """
     query_context: dict[str, Any] = {
         "queries": [
             {
@@ -841,17 +851,11 @@ def test_apply_dashboard_filter_context_time_range_marks_unbounded_range() -> No
         "queries": [
             {
                 "time_range": DASHBOARD_TIME_RANGE,
-                "filters": [
-                    {
-                        "col": "ds",
-                        "op": "TEMPORAL_RANGE",
-                        "val": "No filter",
-                        "isExtra": True,
-                    }
-                ],
+                "filters": [{"col": "ds", "op": "TEMPORAL_RANGE", "val": "No filter"}],
                 "extra_form_data": {"time_range": DASHBOARD_TIME_RANGE},
             }
-        ]
+        ],
+        "form_data": {"extra_form_data": {"time_range": DASHBOARD_TIME_RANGE}},
     }
 
 
