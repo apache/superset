@@ -35,6 +35,12 @@ assists people when migrating to a new version.
   maximum `components_limit=100`). Follow `components_next_offset` with
   `components_offset` until null; `components_total` counts the scoped placements.
   Chart positions are not paginated by these controls.
+- Time comparison with the "Percentage change" calculation type divides by the
+  absolute value of the earlier period, as Big Number with Time Comparison and
+  the Table charts already do. Timeseries charts whose earlier period is negative
+  show the opposite sign from before (previous -100, current -50 is +50%, not
+  -50%). Positive earlier values give the same results as before, and a zero
+  earlier value still gives an infinite or empty result.
 
 - Chart-data responses (`/api/v1/chart/data`, `/datasource/samples`,
   `POST /api/v1/datasource/<type>/<id>/query` and the legacy `/api/v1/query/`)

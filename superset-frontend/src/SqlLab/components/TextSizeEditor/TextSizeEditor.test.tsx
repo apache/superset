@@ -16,7 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { render, screen, fireEvent } from 'spec/helpers/testing-library';
+import {
+  render,
+  screen,
+  fireEvent,
+  within,
+} from 'spec/helpers/testing-library';
 import {
   MAX_EDITOR_FONT_SIZE,
   MIN_EDITOR_FONT_SIZE,
@@ -74,4 +79,13 @@ test('disables the increase button at the maximum size', () => {
   fireEvent.click(increase);
   expect(onIncreaseFontSize).not.toHaveBeenCalled();
   expect(screen.getByLabelText('Decrease')).toBeEnabled();
+});
+
+test('groups the controls under the "Font size" label', () => {
+  setup();
+
+  const group = screen.getByRole('group', { name: 'Font size' });
+  expect(within(group).getByRole('button', { name: 'Decrease' })).toBeVisible();
+  expect(within(group).getByRole('button', { name: 'Increase' })).toBeVisible();
+  expect(within(group).getByRole('button', { name: 'Reset' })).toBeVisible();
 });
