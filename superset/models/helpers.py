@@ -526,11 +526,12 @@ def _apply_temporal_join_format(
     if not datetime_format:
         return series
     if _has_multiple_utc_offsets(series):
-        return series.map(
+        converted = series.map(
             lambda value: pd.to_datetime(
                 value, format=datetime_format, errors="coerce", exact=False
             )
         )
+        return converted if converted.notna().any() else series
     working_df = pd.DataFrame({column_name: series.copy()})
     normalize_dttm_col(
         working_df,

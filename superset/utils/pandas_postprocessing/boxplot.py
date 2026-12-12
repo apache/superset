@@ -171,7 +171,7 @@ def boxplot(  # noqa: C901
             try:
                 df[column] = to_numeric(
                     df[column].replace(r"(?i)^nan$", np.nan, regex=True),
-                    errors="coerce" if density_points is not None else "raise",
+                    errors="coerce",
                 )
             except (TypeError, ValueError) as ex:
                 raise InvalidPostProcessingError(

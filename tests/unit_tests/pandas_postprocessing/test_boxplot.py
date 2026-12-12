@@ -53,16 +53,26 @@ def test_boxplot_accepts_nan_text(
 
 @pytest.mark.parametrize("dtype", ["object", "str"])
 @pytest.mark.parametrize("whisker_type", list(PostProcessingBoxplotWhiskerType))
-def test_boxplot_rejects_malformed_metrics(dtype, whisker_type):
-    frame = pd.DataFrame({"value": pd.Series(["1", "invalid", None], dtype=dtype)})
-    with pytest.raises(InvalidPostProcessingError, match="numeric"):
-        boxplot(
-            df=frame,
-            groupby=[],
-            metrics=["value"],
-            whisker_type=whisker_type,
-            percentiles=[1, 99],
-        )
+@pytest.mark.parametrize("density_points", [None, 20])
+def test_boxplot_ignores_malformed_metrics(
+    dtype: str,
+    whisker_type: PostProcessingBoxplotWhiskerType,
+    density_points: int | None,
+) -> None:
+    frame = pd.DataFrame(
+        {"value": pd.Series(["1", "3", "invalid", "N/A", "", " ", None], dtype=dtype)}
+    )
+    result = boxplot(
+        df=frame,
+        groupby=[],
+        metrics=["value"],
+        whisker_type=whisker_type,
+        percentiles=[1, 99],
+        density_points=density_points,
+    )
+    assert result["value__mean"].iloc[0] == 2
+    assert result["value__median"].iloc[0] == 2
+    assert result["value__count"].iloc[0] == 2
 
 
 @pytest.mark.parametrize("dtype", ["object", "str"])
