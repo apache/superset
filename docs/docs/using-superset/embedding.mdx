@@ -106,6 +106,73 @@ guest checks reuse the dashboard grant. Non-guest checks reuse the request's den
 datasource decision and prefetched chart editors and viewers without repeating
 datasource permission queries for every chart.
 
+## Limiting a guest token to some datasets
+
+By default a guest token can query every dataset used by the dashboards it names. To narrow
+that, add a `datasets` list of dataset IDs to the guest token request:
+
+```json
+POST /api/v1/security/guest_token/
+{
+  "user": { "username": "embedded-viewer" },
+  "resources": [{ "type": "dashboard", "id": "dashboard-uuid-here" }],
+  "rls": [],
+  "datasets": [12, 15]
+}
+```
+
+With `datasets` present, the guest can only query the listed SQL datasets. Charts on the
+dashboard that use any other dataset, or a semantic view, fail with an access error. An empty
+list allows no dataset. Leave `datasets` out (or send `null`) to keep the default.
+
+The list only narrows access: listing a dataset the dashboard doesn't use grants nothing.
+
+## Revoking guest tokens
+
+A guest token stays valid until it expires (`GUEST_TOKEN_JWT_EXP_SECONDS`). Two mechanisms end
+outstanding tokens earlier. Neither affects tokens issued afterwards, so the host application's
+next token request works as usual.
+
+### All guest tokens
+
+Turn on version-based revocation in `superset_config.py`:
+
+```python
+GUEST_TOKEN_REVOCATION_ENABLED = True  # default: False
+```
+
+Each token then records a revocation version when it is issued. To end every outstanding guest
+token, run:
+
+```bash
+superset revoke-guest-tokens
+```
+
+The command increments the version stored in the metadata database, and tokens issued with a
+lower version are refused from then on. Tokens issued before the setting was turned on count as
+version 0, so they are only affected once the command has run. The command also works while the
+setting is off, but the new version is not checked until the setting is turned on; it prints a
+warning in that case.
+
+### Tokens for one embedded dashboard
+
+To end the tokens issued for a single embedded dashboard, call
+`revoke_guest_token_access` on the security manager with the dashboard's embedded ID (the ID
+from the dashboard's **Embed** settings that you pass to `embedDashboard`), for example from
+`superset shell`:
+
+```python
+from superset import security_manager
+
+security_manager.revoke_guest_token_access("embedded-uuid-here")
+```
+
+This stores a cutoff time on the embedded dashboard. Guest tokens for that dashboard issued
+before the cutoff, or carrying no issue time, are refused; it doesn't need
+`GUEST_TOKEN_REVOCATION_ENABLED`. The cutoff defaults to the current time rounded up to the next
+second, so a token requested in the same second is refused too. Pass `before=<epoch seconds>` to
+set a different cutoff. An unknown embedded ID is ignored.
+
 ---
 
 ## Callbacks
@@ -149,6 +216,26 @@ EMBEDDED_DISABLE_PERMALINK_ORIGIN_REWRITE = True
 ```
 
 This defaults to `False` (rewrite enabled) and only affects non-embedded permalinks. Flipping the default would regress the common proxied/subdirectory deployment by exposing an unreachable internal host in copied permalinks.
+
+### `guestTokenFetchTimeoutMs`
+
+The SDK calls `fetchGuestToken` when the dashboard loads and again before each token expires.
+`guestTokenFetchTimeoutMs` (default `30000`) limits how long it waits for each call:
+
+```javascript
+embedDashboard({
+  /* ... */
+  fetchGuestToken: () => fetchTokenFromYourBackend(),
+  guestTokenFetchTimeoutMs: 10000,
+});
+```
+
+- If the first call fails or times out, the embed is removed and the promise returned by
+  `embedDashboard()` rejects with the error.
+- If a later refresh fails or times out, the SDK keeps the current token and tries again after
+  10 seconds.
+
+Set it to `0` to wait without a time limit.
 
 ---
 
