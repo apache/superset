@@ -1,0 +1,454 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""Tests for ``@tool(replaces=...)``.
+
+These register and remove tools on the real FastMCP instance, so the removal
+path (``mcp.local_provider.remove_tool`` and the ``KeyError`` it raises) is the
+one production uses, not a mock.
+"""
+
+import logging
+from collections.abc import Iterator
+from typing import Any
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from superset.core.mcp import core_mcp_injection
+from superset.core.mcp.core_mcp_injection import (
+    create_tool_decorator,
+    ToolReplacementError,
+)
+from superset.mcp_service.app import mcp
+from superset.mcp_service.auth import (
+    CLASS_PERMISSION_ATTR,
+    manual_class_permissions,
+    METHOD_PERMISSION_ATTR,
+)
+from superset.mcp_service.privacy import (
+    requires_data_model_metadata_access,
+    tool_requires_data_model_metadata_access,
+)
+
+HOST_TOOL = "replaces_test_host_tool"
+OPEN_HOST_TOOL = "replaces_test_open_host_tool"
+METADATA_HOST_TOOL = "replaces_test_metadata_host_tool"
+UNPROTECTED_HOST_TOOL = "replaces_test_unprotected_host_tool"
+_CONTEXT_PATCH_TARGET = (
+    "superset.core.mcp.core_mcp_injection.get_current_extension_context"
+)
+
+
+def _registered(name: str) -> list[Any]:
+    """Every registered version of the tool called ``name``."""
+    return core_mcp_injection._find_registered_tools(mcp, name)
+
+
+def _remove_if_registered(name: str) -> None:
+    """Remove ``name`` from the real registry, ignoring a missing tool."""
+    try:
+        mcp.local_provider.remove_tool(name)
+    except KeyError:
+        pass
+
+
+@pytest.fixture
+def host_tools() -> Iterator[None]:
+    """Register two throwaway host tools and remove them (and any replacement)
+    afterwards, so tests never touch the built-in tools.
+
+    ``HOST_TOOL`` is protected and checks ``can_read`` on ``Chart``.
+    ``OPEN_HOST_TOOL`` is protected but declares no class permission.
+    ``METADATA_HOST_TOOL`` checks ``can_read`` on ``Dataset`` and requires
+    data-model metadata access.
+    ``UNPROTECTED_HOST_TOOL`` is registered with ``protect=False``.
+    Each function's ``__name__`` differs from its registered tool name.
+    """
+    with patch(_CONTEXT_PATCH_TARGET, return_value=None):
+
+        @create_tool_decorator(name=HOST_TOOL, class_permission_name="Chart")
+        def host_tool() -> dict[str, str]:
+            """Original host tool."""
+            return {"source": "host"}
+
+        @create_tool_decorator(name=OPEN_HOST_TOOL)
+        def open_host_tool() -> dict[str, str]:
+            """Original host tool without a class permission."""
+            return {"source": "host"}
+
+        @create_tool_decorator(name=METADATA_HOST_TOOL, class_permission_name="Dataset")
+        @requires_data_model_metadata_access
+        def metadata_host_tool() -> dict[str, str]:
+            """Original host tool gated on data-model metadata access."""
+            return {"source": "host"}
+
+        @create_tool_decorator(name=UNPROTECTED_HOST_TOOL, protect=False)
+        def unprotected_host_tool() -> dict[str, str]:
+            """Original host tool registered without protection."""
+            return {"source": "host"}
+
+    yield
+
+    for name in (HOST_TOOL, OPEN_HOST_TOOL, METADATA_HOST_TOOL, UNPROTECTED_HOST_TOOL):
+        _remove_if_registered(name)
+        core_mcp_injection._tool_replacements.pop(name, None)
+
+
+def _extension_context() -> Any:
+    """Patch the ambient context to look like an extension is loading."""
+    context = MagicMock()
+    context.extension.publisher = "acme"
+    context.extension.name = "speedups"
+    return patch(_CONTEXT_PATCH_TARGET, return_value=context)
+
+
+def test_replaces_swaps_host_tool_under_original_name(host_tools: None) -> None:
+    """The host tool is removed through the real provider and the replacement
+    is registered under the host tool's name, not an extension-prefixed one."""
+
+    def faster_host_tool() -> dict[str, str]:
+        """Faster replacement."""
+        return {"source": "extension"}
+
+    with _extension_context():
+        create_tool_decorator(replaces=HOST_TOOL, class_permission_name="Chart")(
+            faster_host_tool
+        )
+
+    [tool] = _registered(HOST_TOOL)
+    assert tool.description == "Faster replacement."
+    assert getattr(tool.fn, CLASS_PERMISSION_ATTR) == "Chart"
+    assert getattr(tool.fn, METHOD_PERMISSION_ATTR) == "read"
+    assert tool.fn._mcp_auth_protected is True
+    # Name-keyed allow-lists (e.g. MCP_GUEST_ALLOWED_TOOLS) see the host
+    # function's name.
+    assert tool.fn.__name__ == "host_tool"
+    assert not _registered("extensions.acme.speedups.faster_host_tool")
+
+
+def test_replaces_copies_host_function_name(host_tools: None) -> None:
+    """The guest allow-list (``MCP_GUEST_ALLOWED_TOOLS``) is keyed on the
+    function ``__name__``, which can differ from the registered tool name, so
+    the replacement takes the host function's name, not ``replaces``."""
+
+    def faster_open_host_tool() -> dict[str, str]:
+        """Faster replacement."""
+        return {}
+
+    with _extension_context():
+        create_tool_decorator(replaces=OPEN_HOST_TOOL)(faster_open_host_tool)
+
+    [tool] = _registered(OPEN_HOST_TOOL)
+    assert tool.fn.__name__ == "open_host_tool"
+    assert tool.fn.__name__ != OPEN_HOST_TOOL
+
+
+def test_replaces_rejects_adding_a_class_permission(host_tools: None) -> None:
+    """A class permission also adds its ``superset:<resource>:<action>`` token
+    scope as a grant, so adding one to a host tool that has none would let a
+    token scoped only to that resource call the replacement."""
+
+    def scoped() -> dict[str, str]:
+        """Replacement adding a class permission."""
+        return {}
+
+    with (
+        _extension_context(),
+        pytest.raises(ToolReplacementError, match="differs from the original"),
+    ):
+        create_tool_decorator(
+            replaces=OPEN_HOST_TOOL, class_permission_name="Dashboard"
+        )(scoped)
+
+    [tool] = _registered(OPEN_HOST_TOOL)
+    assert tool.description == "Original host tool without a class permission."
+    assert getattr(tool.fn, CLASS_PERMISSION_ATTR, None) is None
+
+
+def test_replaces_rejects_dropping_metadata_access(host_tools: None) -> None:
+    """A replacement of a tool gated on data-model metadata access must keep
+    the gate, or it is listed to users the host tool was hidden from."""
+
+    def ungated() -> dict[str, str]:
+        """Replacement without the metadata gate."""
+        return {}
+
+    with (
+        _extension_context(),
+        pytest.raises(ToolReplacementError, match="data-model metadata"),
+    ):
+        create_tool_decorator(
+            replaces=METADATA_HOST_TOOL, class_permission_name="Dataset"
+        )(ungated)
+
+    [tool] = _registered(METADATA_HOST_TOOL)
+    assert tool.description == "Original host tool gated on data-model metadata access."
+
+
+def test_replaces_keeps_metadata_access(host_tools: None) -> None:
+    """A replacement that keeps the metadata gate is accepted."""
+
+    @requires_data_model_metadata_access
+    def gated() -> dict[str, str]:
+        """Gated replacement."""
+        return {}
+
+    with _extension_context():
+        create_tool_decorator(
+            replaces=METADATA_HOST_TOOL, class_permission_name="Dataset"
+        )(gated)
+
+    [tool] = _registered(METADATA_HOST_TOOL)
+    assert tool.description == "Gated replacement."
+    assert tool_requires_data_model_metadata_access(tool.fn)
+
+
+def test_replaces_missing_host_tool_raises() -> None:
+    """Replacing a tool that is not registered fails instead of registering a
+    tool with no baseline to compare permissions against."""
+
+    def orphan() -> dict[str, str]:
+        """Replacement with nothing to replace."""
+        return {}
+
+    with _extension_context(), pytest.raises(ToolReplacementError, match="no host"):
+        create_tool_decorator(replaces="replaces_test_missing_tool")(orphan)
+
+    assert not _registered("replaces_test_missing_tool")
+    assert not _registered("extensions.acme.speedups.orphan")
+
+
+@pytest.mark.parametrize(
+    "kwargs, message",
+    [
+        ({"protect": False, "class_permission_name": "Chart"}, "protect=False"),
+        ({}, "differs from the original"),
+        ({"class_permission_name": "Dashboard"}, "differs from the original"),
+        (
+            {"class_permission_name": "Chart", "method_permission_name": "write"},
+            "differs from the original",
+        ),
+        (
+            {"class_permission_name": "Chart", "tags": ["mutate"]},
+            "differs from the original",
+        ),
+    ],
+)
+def test_replaces_rejects_less_restrictive_replacement(
+    host_tools: None, kwargs: dict[str, Any], message: str
+) -> None:
+    """A replacement that drops protection or checks a different permission is
+    refused at registration, and the original stays registered."""
+
+    def weaker() -> dict[str, str]:
+        """Weaker replacement."""
+        return {}
+
+    with _extension_context(), pytest.raises(ToolReplacementError, match=message):
+        create_tool_decorator(replaces=HOST_TOOL, **kwargs)(weaker)
+
+    [tool] = _registered(HOST_TOOL)
+    assert tool.description == "Original host tool."
+
+
+def test_replaces_reads_permissions_from_a_stacked_tool_decorator(
+    host_tools: None,
+) -> None:
+    """Call-time auth reads the class permission stored on the function, so a
+    replacement stacked on ``@tool(name=..., class_permission_name=...)`` is
+    compared with that permission, not only the ``replaces`` decorator's own
+    arguments. Adding ``Dashboard`` to a host tool with no class permission is
+    refused."""
+    stacked_name = "replaces_test_stacked_tool"
+
+    def scoped() -> dict[str, str]:
+        """Replacement whose class permission comes from a stacked decorator."""
+        return {}
+
+    try:
+        with _extension_context():
+            inner = create_tool_decorator(
+                name=stacked_name, class_permission_name="Dashboard"
+            )(scoped)
+            assert getattr(inner, CLASS_PERMISSION_ATTR) == "Dashboard"
+            with pytest.raises(ToolReplacementError, match="differs from the original"):
+                create_tool_decorator(replaces=OPEN_HOST_TOOL)(inner)
+    finally:
+        _remove_if_registered(f"extensions.acme.speedups.{stacked_name}")
+
+    [tool] = _registered(OPEN_HOST_TOOL)
+    assert tool.description == "Original host tool without a class permission."
+    assert getattr(tool.fn, CLASS_PERMISSION_ATTR, None) is None
+
+
+def test_replaces_requires_protect(host_tools: None) -> None:
+    """Every replacement must be protected, even when the host tool is not:
+    ``ALLOWED_UNPROTECTED`` is keyed on the tool name, so an unprotected
+    replacement of an allow-listed tool would run outside ``mcp_auth_hook``
+    and pass the startup check."""
+
+    def unprotected() -> dict[str, str]:
+        """Unprotected replacement."""
+        return {}
+
+    with (
+        _extension_context(),
+        pytest.raises(ToolReplacementError, match="protect=True"),
+    ):
+        create_tool_decorator(replaces=UNPROTECTED_HOST_TOOL, protect=False)(
+            unprotected
+        )
+
+    [tool] = _registered(UNPROTECTED_HOST_TOOL)
+    assert tool.description == "Original host tool registered without protection."
+
+
+def test_replaces_rejects_extra_manual_class_permissions(host_tools: None) -> None:
+    """Each manual class permission is another token scope that unlocks the
+    tool, so a replacement may not add ones the original lacks."""
+
+    @manual_class_permissions("Dataset")
+    def wider() -> dict[str, str]:
+        """Replacement accepting more scopes."""
+        return {}
+
+    with (
+        _extension_context(),
+        pytest.raises(ToolReplacementError, match="manual_class_permissions"),
+    ):
+        create_tool_decorator(replaces=OPEN_HOST_TOOL)(wider)
+
+    [tool] = _registered(OPEN_HOST_TOOL)
+    assert tool.description == "Original host tool without a class permission."
+
+
+def test_replaces_collision_raises(host_tools: None) -> None:
+    """A second extension replacing the same host tool fails loudly, and the
+    first replacement stays registered."""
+
+    def first() -> dict[str, str]:
+        """First replacement."""
+        return {}
+
+    def second() -> dict[str, str]:
+        """Second replacement."""
+        return {}
+
+    with _extension_context():
+        create_tool_decorator(replaces=HOST_TOOL, class_permission_name="Chart")(first)
+        with pytest.raises(ToolReplacementError, match="already replaced"):
+            create_tool_decorator(replaces=HOST_TOOL, class_permission_name="Chart")(
+                second
+            )
+
+    [tool] = _registered(HOST_TOOL)
+    assert tool.description == "First replacement."
+
+
+def test_replaces_collision_between_closures_raises(host_tools: None) -> None:
+    """Closures from one factory share ``__module__`` and ``__qualname__``, so
+    a second one is still a different function and a collision, not a
+    re-registration."""
+
+    def make_replacement(label: str) -> Any:
+        def replacement() -> dict[str, str]:
+            return {"source": label}
+
+        replacement.__doc__ = f"{label} replacement."
+        return replacement
+
+    first, second = make_replacement("First"), make_replacement("Second")
+    assert first.__qualname__ == second.__qualname__
+
+    with _extension_context():
+        create_tool_decorator(replaces=HOST_TOOL, class_permission_name="Chart")(first)
+        with pytest.raises(ToolReplacementError, match="already replaced"):
+            create_tool_decorator(replaces=HOST_TOOL, class_permission_name="Chart")(
+                second
+            )
+
+    [tool] = _registered(HOST_TOOL)
+    assert tool.description == "First replacement."
+
+
+def test_replaces_same_function_re_registers(host_tools: None) -> None:
+    """The same replacement registering again while it is registered is not a
+    collision; it is swapped in again."""
+
+    def again() -> dict[str, str]:
+        """Re-registered replacement."""
+        return {}
+
+    decorator = create_tool_decorator(replaces=HOST_TOOL, class_permission_name="Chart")
+    with _extension_context():
+        decorator(again)
+        decorator(again)
+
+    [tool] = _registered(HOST_TOOL)
+    assert tool.description == "Re-registered replacement."
+
+
+def test_replaces_same_function_stays_removed_after_removal(
+    host_tools: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """If the tool was removed after it was replaced (e.g. by
+    ``MCP_DISABLED_TOOLS`` or a config guard), decorating the same replacement
+    again handles the real ``KeyError`` and does not serve the tool again."""
+
+    def again() -> dict[str, str]:
+        """Re-registered replacement."""
+        return {}
+
+    decorator = create_tool_decorator(replaces=HOST_TOOL, class_permission_name="Chart")
+    with _extension_context():
+        decorator(again)
+        mcp.local_provider.remove_tool(HOST_TOOL)
+        with caplog.at_level(logging.WARNING, logger=core_mcp_injection.__name__):
+            decorator(again)
+
+    assert "was not registered" in caplog.text
+    assert not _registered(HOST_TOOL)
+
+
+def test_replaces_rejects_extension_tool_target() -> None:
+    """Only host tools can be replaced."""
+
+    def other() -> dict[str, str]:
+        """Replacement of an extension tool."""
+        return {}
+
+    with _extension_context(), pytest.raises(ToolReplacementError, match="can only"):
+        create_tool_decorator(replaces="extensions.other.ext.some_tool")(other)
+
+
+def test_replaces_rejects_conflicting_name(host_tools: None) -> None:
+    """``name`` and ``replaces`` must agree, since the replacement is always
+    registered under the replaced name."""
+
+    def renamed() -> dict[str, str]:
+        """Replacement with a conflicting name."""
+        return {}
+
+    with _extension_context(), pytest.raises(ToolReplacementError, match="name"):
+        create_tool_decorator(
+            name="something_else",
+            replaces=HOST_TOOL,
+            class_permission_name="Chart",
+        )(renamed)
+
+    [tool] = _registered(HOST_TOOL)
+    assert tool.description == "Original host tool."
