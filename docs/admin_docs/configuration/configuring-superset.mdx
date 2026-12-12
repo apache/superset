@@ -961,6 +961,53 @@ A few things that commonly trip people up:
   routes are already registered, so the assignment has no effect on the `/` route. Use
   `FAB_INDEX_VIEW` instead.
 
+## Database connection notices (`superset_text.yml`)
+
+The **Connect a database** modal can show your own notices: a line on the connection step that
+lists the network addresses to allow (for example, the egress IPs your users need to allow in
+their database firewalls), and a message on the first step with a contact link. Set them under
+`DB_CONNECTION_ALERTS` in `superset_text.yml` at the root of the repository. The frontend reads
+this file when it is built, so rebuild the frontend (or your image) after changing it.
+
+```yaml
+DB_CONNECTION_ALERTS:
+  DEFAULT:
+    lead: "Using a firewall?"
+    link: "Show the IP addresses to allow"
+    popover_title: "IP addresses to allow"
+    popover_description: "Allow these addresses in your database's firewall or network policy."
+  REGIONAL_IPS:
+    default: "203.0.113.10 / 203.0.113.11"
+    "\\.eu\\.": ["198.51.100.0/24", "198.51.100.200"]
+  ADD_DATABASE:
+    message: "Need a database that isn't listed?"
+    contact_link: "https://example.com/support"
+    contact_description_link: "Contact support"
+    description: "and we'll help you connect it."
+```
+
+`DEFAULT` controls the line on the connection step:
+
+- When `REGIONAL_IPS` yields at least one address, the line shows `lead` followed by a `link`.
+  The link opens a popover with `popover_title`, `popover_description`, the addresses, and a
+  button that copies them. Every key is optional and falls back to built-in text. The older
+  `message` and `description` keys still work as the popover's title and text when
+  `popover_title` and `popover_description` aren't set.
+- When there are no addresses, the line shows only the first of `lead`, `description` or
+  `message` that is set.
+- Without `DEFAULT`, nothing is shown on the connection step, and `REGIONAL_IPS` is not used.
+- The line isn't shown when connecting a Google Sheets database.
+
+`REGIONAL_IPS` maps hostname patterns to addresses. Every key, `default` included, is a regular
+expression matched against the hostname Superset is served from. Keys are checked in order and
+the **last** matching key wins; `default` applies when nothing else matches. A value can be a
+string or a YAML list. Addresses in a string are separated by ` / `, commas or new lines, and CIDR
+ranges such as `198.51.100.0/24` stay whole.
+
+`ADD_DATABASE` replaces the built-in "Any database with a SQLAlchemy URI can be added." message
+below the database type picker on the first step with `message`, a `contact_link` labeled `contact_description_link`, and
+`description`, in that order.
+
 ## Feature Flags
 
 To support a diverse set of users, Superset has some features that are not enabled by default. For
