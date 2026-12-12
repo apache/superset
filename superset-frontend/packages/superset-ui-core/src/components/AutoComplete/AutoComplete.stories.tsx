@@ -43,7 +43,6 @@ export default {
     disabled: {
       control: 'boolean',
       description: 'Disable the AutoComplete',
-      defaultValue: false,
       table: {
         type: { summary: 'boolean' },
         defaultValue: { summary: 'false' },
@@ -52,12 +51,13 @@ export default {
     popupMatchSelectWidth: {
       control: 'number',
       description: 'Width of the dropdown',
-      defaultValue: 252,
+      table: {
+        defaultValue: { summary: 'true' },
+      },
     },
     allowClear: {
       control: 'boolean',
       description: 'Show clear button',
-      defaultValue: false,
       table: {
         type: { summary: 'boolean' },
         defaultValue: { summary: 'false' },
@@ -66,7 +66,6 @@ export default {
     autoFocus: {
       control: 'boolean',
       description: 'If get focus when component mounted',
-      defaultValue: false,
       table: {
         type: { summary: 'boolean' },
         defaultValue: { summary: 'false' },
@@ -75,7 +74,6 @@ export default {
     backfill: {
       control: 'boolean',
       description: 'If backfill selected item the input when using keyboard',
-      defaultValue: false,
       table: {
         type: { summary: 'boolean' },
         defaultValue: { summary: 'false' },
@@ -89,7 +87,6 @@ export default {
       control: 'boolean',
       description:
         'If true, filters options by input. If a function, filters options using `inputValue` and `option`. Returns true to include the option, false to exclude it.',
-      defaultValue: true,
       table: {
         type: { summary: 'boolean | function(inputValue, option)' },
         defaultValue: { summary: 'true' },
@@ -98,7 +95,6 @@ export default {
     notFoundContent: {
       control: 'text',
       description: 'Specify content to show when no result matches.',
-      defaultValue: undefined,
       table: {
         type: { summary: 'ReactNode' },
         defaultValue: { summary: '-' },
@@ -107,7 +103,6 @@ export default {
     open: {
       control: 'boolean',
       description: 'Controlled open state of dropdown',
-      defaultValue: undefined,
       table: {
         type: { summary: 'boolean' },
       },
@@ -116,24 +111,23 @@ export default {
       control: 'select',
       options: [undefined, 'error', 'warning'],
       description: 'Set validation status',
-      defaultValue: undefined,
     },
     size: {
       control: 'select',
       options: [undefined, 'large', 'middle', 'small'],
       description: 'The size of the input box',
-      defaultValue: undefined,
     },
     variant: {
       control: 'select',
       options: ['outlined', 'borderless', 'filled'],
       description: 'Variants of input',
-      defaultValue: 'outlined',
+      table: {
+        defaultValue: { summary: 'outlined' },
+      },
     },
     virtual: {
       control: 'boolean',
       description: 'Disable virtual scroll when set to false',
-      defaultValue: true,
       table: {
         type: { summary: 'boolean' },
         defaultValue: { summary: 'true' },
@@ -150,7 +144,6 @@ export default {
     defaultOpen: {
       control: false,
       description: 'Initial open state of dropdown',
-      defaultValue: undefined,
       table: {
         type: { summary: 'boolean' },
         defaultValue: { summary: 'false' },
@@ -159,7 +152,6 @@ export default {
     defaultActiveFirstOption: {
       control: false,
       description: 'Whether active first option by default',
-      defaultValue: undefined,
       table: {
         type: { summary: 'boolean' },
         defaultValue: { summary: 'false' },
@@ -201,7 +193,6 @@ export default {
       control: false,
       description:
         'Parent node of the dropdown. Defaults to `body`. If you encounter positioning issues during scrolling, try setting it to the scrollable area and positioning it relative to that.',
-      defaultValue: () => document.body,
       table: {
         type: { summary: '(triggerNode) => HTMLElement' },
         defaultValue: { summary: '() => document.body' },
