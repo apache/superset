@@ -17,7 +17,7 @@
 """Endpoint-level tests: filter-value suggestions for semantic views.
 
 The datasource values endpoint duck-types its datasource; these tests pin the
-wiring for ``DatasourceType.SEMANTIC_VIEW`` end to end (sc-119006): 200 with
+wiring for ``DatasourceType.SEMANTIC_VIEW`` end to end: 200 with
 values, search pass-through, the 400 naming an unknown column, and the cache
 header contract.
 """

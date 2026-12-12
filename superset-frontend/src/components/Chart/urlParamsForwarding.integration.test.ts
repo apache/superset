@@ -22,7 +22,7 @@ import { getChartDataRequest } from 'src/components/Chart/chartAction';
 
 /**
  * Integration (mocked-network) port of the deprecated Cypress spec
- * `cypress/e2e/dashboard/_skip.url_params.test.ts` (sc-107448).
+ * `cypress/e2e/dashboard/_skip.url_params.test.ts`.
  *
  * The original test loaded a dashboard with query-string params, intercepted
  * `/api/v1/chart/data`, and asserted each query in the request body carried

@@ -1457,7 +1457,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
     def test_get_dashboard_derives_stale_filter_scope(self):
         """
         Dashboard API: ``chartsInScope`` is derived from the layout, not read
-        back from the stored cache (sc-116923).
+        back from the stored cache.
         """
         admin = self.get_user("admin")
         slices = db.session.query(Slice).limit(2).all()
@@ -2770,7 +2770,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         db.session.commit()
 
     def test_create_dashboard_slug_held_by_soft_deleted(self) -> None:
-        """sc-107581: a slug held by a soft-deleted dashboard is actionable.
+        """A slug held by a soft-deleted dashboard is actionable.
 
         Whether a soft-deleted dashboard still reserves its slug depends on
         the schema, not the code: migration 9e1f3b8c4d2a gives PostgreSQL and
@@ -3254,7 +3254,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
 
     def test_update_dashboard_reconciles_dangling_position_json(self) -> None:
         """PUT: a raw ``position_json`` layout node referencing a chart absent
-        from every Slice row is persisted as a markdown placeholder (sc-115325).
+        from every Slice row is persisted as a markdown placeholder.
 
         Pins that ``UpdateDashboardCommand.run`` actually invokes
         ``reconcile_position_json`` on the raw-``position_json`` path — the DAO
@@ -3581,7 +3581,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
     def test_update_dashboard_position_json_non_object_is_left_intact(self) -> None:
         """A raw ``position_json`` that is valid JSON but not an object
         (``"[]"``, ``"null"``, a scalar) must survive the PUT unchanged, not
-        500 (sc-115325 python-review: the reconcile guard and the tab-diff
+        500 (the reconcile guard and the tab-diff
         guard both tolerate a non-dict layout). Exercises the whole command,
         where tab-diff processing runs before reconciliation."""
         admin: User = self.get_user("admin")

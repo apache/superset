@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Tests for the chart tools' semantic-view target resolution (sc-120959)."""
+"""Tests for the chart tools' semantic-view target resolution."""
 
 from typing import Any
 from unittest.mock import Mock, patch, PropertyMock

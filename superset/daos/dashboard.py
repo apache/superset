@@ -200,8 +200,8 @@ def _repair_dangling_chart_nodes(
     ``position_json`` is a plain column with no coordination against
     ``dashboard_slices``: a chart hard-deleted while it was a live member
     leaves a layout node referencing an id that no longer resolves to any
-    ``Slice`` row, and a restore-with-skips reproduces the same divergence
-    (sc-115325). Left alone, such a slot silently accumulates
+    ``Slice`` row, and a restore-with-skips reproduces the same divergence.
+    Left alone, such a slot silently accumulates
     ``meta.uuid = None`` on every save.
 
     The repair mirrors the frontend ``swapUnreachableChartSlots`` (#41551):
@@ -1125,7 +1125,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
             # filter bypassed, so a soft-deleted member stays valid and is
             # preserved; only genuinely-absent references become placeholders.
             # Done before the loop below so a repaired (now MARKDOWN) node is
-            # skipped there instead of getting ``meta.uuid = None`` (sc-115325).
+            # skipped there instead of getting ``meta.uuid = None``.
             _repair_dangling_chart_nodes(positions, set(uuid_map), dashboard.id)
             for obj in positions.values():
                 if (chart_id := _layout_chart_id(obj)) is not None:
@@ -1417,7 +1417,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
                     )
                 )
             _replace_archived_copy_slots(metadata.get("positions"), archived_ids)
-            # Reconcile before cloning (sc-115325, reviewer finding in #44028):
+            # Reconcile before cloning (reviewer finding in #44028):
             # a chart hard-deleted while a member has no clone, so remapping
             # its layout ID would write None and fail strict save validation.
             # The old IDs still identify the original rows here, and no clone

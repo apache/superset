@@ -210,7 +210,7 @@ def test_prophet_incorrect_time_grain():
 
 def test_prophet_missing_time_grain_raises_readable_error():
     """
-    Regression for SC-113749: when the ``prophet`` post-processing operation is
+    Regression: when the ``prophet`` post-processing operation is
     dispatched with an options dict that lacks ``time_grain`` (e.g. a saved or
     dashboard chart whose Time Grain was cleared, so the frontend drops the
     ``undefined`` key during ``JSON.stringify``), the call must raise a readable

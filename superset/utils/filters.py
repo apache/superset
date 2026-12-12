@@ -73,8 +73,8 @@ def table_backed_slice_join(
     single authoritative definition of the type constraint shared by the
     dashboard and chart list filters: a bare id join can bind a chart on
     another datasource type (e.g. a semantic view) to an unrelated table
-    sharing its numeric id — the id-collision class behind SC-111233 and
-    SC-119500 — so the join must always be qualified by ``datasource_type``.
+    sharing its numeric id, so the join must always be qualified by
+    ``datasource_type``.
     """
     # pylint: disable=import-outside-toplevel
     from superset.models.slice import Slice
@@ -117,7 +117,7 @@ def semantic_layer_grant_clause() -> "ColumnElement[bool]":
     """Grant clause admitting rows covered by a semantic-LAYER-level grant.
 
     A ``datasource_access`` grant on a semantic layer covers its views, as
-    ``SemanticView.raise_for_access`` enforces on the data path (sc-119501);
+    ``SemanticView.raise_for_access`` enforces on the data path;
     the list filters splice this clause into ``get_dataset_access_filters``.
     The datasource_access perms are fetched here and again inside that
     helper — an accepted cost: deduping would need the helper to accept

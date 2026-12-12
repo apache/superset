@@ -490,7 +490,7 @@ test('resets search filter value on clear', async () => {
   expect((searchInput as HTMLInputElement).value).toBe('');
 });
 
-// The blocking-alerts/reports pre-flight in the Archive modal (sc-117151).
+// The blocking-alerts/reports pre-flight in the Archive modal.
 // Each test registers its report-API route BEFORE setupMocks so it takes
 // precedence over the catch-all route.
 const adminChartUser = { ...mockUser, username: 'admin', permissions: {} };

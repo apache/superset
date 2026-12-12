@@ -277,7 +277,7 @@ test('"+ Query" button pushes a router-relative path (subdirectory deployment)',
   // instead of being a no-op. React Router's <Router basename> prefixes the
   // app root on its own, so history.push MUST receive a path without the
   // app-root prefix — otherwise navigation lands at /superset/superset/sqllab
-  // and shows a blank page (sc-103661).
+  // and shows a blank page.
   const applicationRootSpy = jest
     .spyOn(getBootstrapData, 'applicationRoot')
     .mockReturnValue('/superset');

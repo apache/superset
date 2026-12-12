@@ -14,11 +14,11 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""sc-120397: module-level user-facing constants must be LAZY gettext.
+"""Module-level user-facing constants must be LAZY gettext.
 
 A module-level constant is evaluated once at import time, outside any
 request, so eager ``__()`` freezes it in the default locale for every
-user forever. The convention (paired with sc-120052's inverse): eager
+user forever. The convention (the inverse of test_error_bodies.py): eager
 ``__()`` for strings built inside request handlers; lazy ``_()`` for
 module-scope constants, coerced with ``str()`` at the point of use.
 """

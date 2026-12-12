@@ -320,7 +320,7 @@ test('drill by only offers dimension columns', async () => {
 });
 
 /**
- * sc-111089 T014: a semantic-view datasource resolves its drill metadata
+ * A semantic-view datasource resolves its drill metadata
  * from the view's structure — never from the colliding regular dataset's
  * drill_info — and the menu renders cleanly against the narrowed
  * (dimension-derived) column shape. The mapped dimensions carry groupby:

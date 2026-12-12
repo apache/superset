@@ -66,7 +66,7 @@ export const displayControlBindingKey = (
  * Semantic views and regular datasets have independent numeric-id
  * sequences, so a binding must be resolved by BOTH id and datasourceType —
  * an id-only lookup silently reads whatever regular dataset shares the
- * view's number (sc-111089). The default branch preserves the legacy
+ * view's number. The default branch preserves the legacy
  * display-control request (`GET /api/v1/dataset/<id>`, full resource, no
  * projection) byte-for-byte; changing that shape is a deliberate,
  * separately-tested decision, not a drive-by.

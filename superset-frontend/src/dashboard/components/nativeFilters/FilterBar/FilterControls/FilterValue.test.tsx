@@ -517,7 +517,7 @@ const stateWithDefaultFirstItemParent = {
 };
 
 test('guard: does not fetch while a defaultToFirstItem parent has not yet auto-selected', () => {
-  // Reproduces sc-108451: B should not fetch from unfiltered data before A selects.
+  // B should not fetch from unfiltered data before A selects.
   mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
   mockUseFilterDependencies.mockReturnValue({});
 

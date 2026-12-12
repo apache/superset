@@ -849,7 +849,7 @@ def test_generic_find_fk_constraint_none_exist():
 
 
 def test_generic_find_uq_constraint_accepts_list():
-    """Regression pin for the ``list == set`` foot-gun (sc-112173).
+    """Regression pin for the ``list == set`` foot-gun.
 
     Migration ``df3d7e2eb9a4`` passed a list and silently never matched,
     because the helper compared it with ``==`` against a set. The helper

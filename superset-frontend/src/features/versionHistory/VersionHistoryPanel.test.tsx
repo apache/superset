@@ -210,7 +210,7 @@ test('long groups cap visible rows behind a show-more expander', async () => {
   expect(screen.getAllByTestId('version-history-action-row')).toHaveLength(12);
 });
 
-// Dashboards share the chart container model (sc-107283 guide, 2026-06-12):
+// Dashboards share the chart container model:
 // the save's date/time heads the group and expands to descriptive per-change
 // rows — no compact "Filters"/"Edit mode" category headline.
 test('dashboard groups head with the save date and expand to descriptive rows', async () => {
@@ -516,8 +516,7 @@ test('header preview follows current-version probe transitions', () => {
 });
 
 // Search is server-side: the panel forwards the term to the container, which
-// debounces it and refetches; the panel renders whatever matches come back
-// (sc-107283 guide, 2026-06-12).
+// debounces it and refetches; the panel renders whatever matches come back.
 test('typing in the search box forwards the term to the container', async () => {
   const props = defaultProps([group()]);
   render(<VersionHistoryPanel {...props} />);

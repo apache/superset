@@ -35,7 +35,7 @@ def test_export_maps_inaccessible_nested_object_to_not_found(
     full_api_access: None,
     error: type[Exception],
 ) -> None:
-    """sc-124110: a nested chart or dataset the caller cannot access returns
+    """A nested chart or dataset the caller cannot access returns
     the bare 404 the chart and dataset exports return, instead of a 500."""
 
     def run() -> Iterator[tuple[str, Callable[[], str]]]:

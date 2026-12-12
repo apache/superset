@@ -359,7 +359,7 @@ test('should transform all publicControls and sharedControls', () => {
 test('strips inherit/custom time shifts when target viz does not support them', () => {
   // Table/Big Number period-over-period offer "inherit" and "custom" time
   // shifts; the timeseries advanced-analytics target (target_viz) does not.
-  // Carrying them over leaves un-removable tags on the new chart (SC-99170).
+  // Carrying them over leaves un-removable tags on the new chart.
   const store = {
     ...sourceMockStore,
     form_data: {
@@ -389,7 +389,7 @@ test('preserves inherit/custom time shifts when target viz supports them', () =>
 test('clears time_compare to null when every shift is unsupported', () => {
   // When only special markers carry over and none survive, the control value
   // must serialize to null (not an empty array) so the target chart shows an
-  // empty "Time shift" rather than a stray tag (SC-99170).
+  // empty "Time shift" rather than a stray tag.
   const store = {
     ...sourceMockStore,
     form_data: {
@@ -405,7 +405,7 @@ test('clears time_compare to null when every shift is unsupported', () => {
 test('strips a scalar time shift after getControlsState coerces it to an array', () => {
   // Table/Big Number store `time_compare` as a scalar string; getControlsState
   // coerces it to an array before the strip runs, so a lone unsupported marker
-  // must still serialize to null on the target viz (SC-99170).
+  // must still serialize to null on the target viz.
   const store = {
     ...sourceMockStore,
     form_data: {

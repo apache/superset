@@ -1182,8 +1182,7 @@ def test_import_database_refuses_impersonation_off_with_embedded_credential(
     """
     A file that turns impersonation off on a connection that keeps an embedded
     credential is refused with a 400, whether the file carries the credential or
-    leaves the stored one attached; otherwise viewers run as the base account
-    (sc-130268).
+    leaves the stored one attached; otherwise viewers run as the base account.
     """
     from superset.commands.database.importers.v1.utils import import_database
     from superset.commands.exceptions import ImportRefusedError
@@ -1220,8 +1219,7 @@ def test_import_database_refuses_changed_embedded_credential_when_flag_off(
 ) -> None:
     """
     With the fallback off nothing validates a credential, so a new or changed
-    one is refused with a 400, as the API refuses it; the stored one stays
-    (sc-130270).
+    one is refused with a 400, as the API refuses it; the stored one stays.
     """
     from superset.commands.database.importers.v1.utils import import_database
     from superset.commands.exceptions import ImportRefusedError
@@ -1328,7 +1326,7 @@ def test_import_database_refuses_embedded_credential_missing_private_key(
 ) -> None:
     """
     An overwrite whose embedded key-pair credential leaves out the private key
-    is refused, naming the key, and the stored key stays (sc-127530).
+    is refused, naming the key, and the stored key stays.
 
     The dialog and the API refuse the same half-filled credential; without this
     the import replaced the stored credential with one no viewer can log in with.

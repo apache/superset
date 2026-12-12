@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""sc-120955: an activity read must not poison the session for later
+"""An activity read must not poison the session for later
 writes. ``fetch_change_records`` used to flip the session connection
 into server-side-cursor mode in place; on PostgreSQL every subsequent
 INSERT/SAVEPOINT on the request then failed with a syntax error

@@ -115,7 +115,7 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
             # and reconcile it against membership: a layout node referencing a
             # chart that no longer resolves to any Slice row (hard-deleted) is
             # swapped for a placeholder so ``position_json`` cannot keep
-            # accumulating dangling chart references (sc-115325).
+            # accumulating dangling chart references.
             #
             # Precedence: when ``json_metadata`` carries a non-null ``positions``
             # (the frontend always sends them there), ``set_dash_metadata``

@@ -4138,7 +4138,7 @@ class TestDatasetApi(SupersetTestCase):
 
 
 class TestRequiresJsonReturns400(SupersetTestCase):
-    """sc-120966: a body-less POST to a @safe + @requires_json endpoint
+    """A body-less POST to a @safe + @requires_json endpoint
     must be the structured 400, not FAB safe's generic 500 "Fatal error".
 
     ``requires_json`` returns the response directly (built with the same

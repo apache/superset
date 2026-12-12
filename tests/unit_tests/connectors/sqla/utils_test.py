@@ -296,7 +296,7 @@ def test_get_columns_description_retries_with_comment_safe_sql_when_empty(
     mocker: MockerFixture,
 ) -> None:
     """
-    Regression test for SC-114843: when the mutated query comes back with an
+    Regression test: when the mutated query comes back with an
     empty cursor.description (e.g. clickhouse-connect 0.14.1 failing to
     backfill metadata for a comment-prefixed, zero-row query), and the engine
     spec provides a comment-safe retry query via

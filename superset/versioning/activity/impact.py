@@ -100,7 +100,7 @@ def batch_chart_impacts(
     No join: ``chart_attachment_windows_for_dashboard`` supplies each member chart's
     ``[attach, detach)`` windows from the association shadow (Continuum never
     closes an M2M shadow's ``end_transaction_id``, so a validity-window filter
-    on it would include a chart removed before ``target_tx`` — sc-119907), and a
+    on it would include a chart removed before ``target_tx``), and a
     member-scoped scan of ``slices_version`` supplies the chart→dataset window
     (whose ``end_transaction_id`` the validity backfill *does* close, so the
     ordinary validity predicate is right there) plus the chart's name at that
@@ -132,7 +132,7 @@ def batch_chart_impacts(
     # Attachment membership per slice. chart_attachment_windows_for_dashboard owns the
     # association-shadow read and the attach/detach window pairing — the single
     # place that must never filter the M2M shadow by end_transaction_id, which
-    # Continuum never closes (sc-119907). Reused here so restore.py, the
+    # Continuum never closes. Reused here so restore.py, the
     # activity relationship walk, and this rollup share one implementation.
     attach_windows: dict[int, list[Window]] = {}
     for slice_id, window in chart_attachment_windows_for_dashboard(dashboard_id):
@@ -153,7 +153,7 @@ def batch_chart_impacts(
     # scalar binds must stay < 999. When there are too many requested datasets,
     # the DB-side dataset predicate is dropped and the combiner filters datasets
     # in Python (it already keys on pairs_by_dataset), so a wide dashboard does
-    # not overflow the bind limit (sc-119907 review).
+    # not overflow the bind limit.
     filter_datasets_in_sql = (
         len(dataset_ids) <= 999 - ENTITY_ID_CHUNK_SIZE - _SCALAR_BIND_HEADROOM
     )

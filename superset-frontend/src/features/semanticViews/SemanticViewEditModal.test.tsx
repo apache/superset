@@ -185,7 +185,7 @@ test('fetches structure on mount', async () => {
   });
 });
 
-// sc-107904: the caller passes its own copy of description/cache_timeout, and
+// The caller passes its own copy of description/cache_timeout, and
 // that copy goes stale as soon as this modal saves — Explore feeds the
 // pre-edit datasource straight back into the store. The modal must therefore
 // hydrate the Details tab from /structure, not from the prop.
@@ -464,7 +464,7 @@ test('details tab save still works after viewing structure tabs', async () => {
 });
 
 // ---------------------------------------------------------------------------
-// Large-catalog structure rendering (sc-107832 / spec US2)
+// Large-catalog structure rendering
 // ---------------------------------------------------------------------------
 
 const LARGE_STRUCTURE = {

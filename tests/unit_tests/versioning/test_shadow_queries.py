@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Unit tests for the change-record shadow queries (sc-120007).
+"""Unit tests for the change-record shadow queries.
 
 ``_dashboard_slice_uuids_at_txs`` takes a dashboard's precomputed attachment
 windows (from :func:`chart_attachment_windows_for_dashboard`, which pairs the
@@ -94,7 +94,7 @@ def test_dashboard_slice_uuids_excludes_chart_detached_before_tx(
 ) -> None:
     """A chart removed before the target tx is not resolved as a member.
 
-    sc-120007: a chart attached@1 and removed@5 (window ``[1, 5)``) is NOT a
+    A chart attached@1 and removed@5 (window ``[1, 5)``) is NOT a
     member at tx=10, while a still-attached chart (open-ended window) is — so
     only the live chart is resolved. The never-closed association-shadow row
     would pass a naive validity filter; the ``window.contains(tx)`` resolution
@@ -115,7 +115,7 @@ def test_dashboard_slice_uuids_excludes_chart_detached_before_tx(
     assert 202 in bind_values, "still-attached chart must be resolved"
     assert 101 not in bind_values, (
         "a chart removed before the target tx must not be resolved as a member "
-        "(sc-120007: never-closed association shadow must not over-report)"
+        "(never-closed association shadow must not over-report)"
     )
 
 
@@ -171,7 +171,7 @@ def test_dashboard_slice_uuids_chunks_wide_membership_under_bind_floor(
 ) -> None:
     """A wide dashboard's membership IN is chunked to stay under the bind floor.
 
-    sc-120007 MEDIUM: with more than ``ENTITY_ID_CHUNK_SIZE`` attached charts a
+    With more than ``ENTITY_ID_CHUNK_SIZE`` attached charts a
     single IN would exceed SQLite's ~999 bind-variable floor. The read chunks
     the id set; assert multiple statements are issued, each compiles to well
     under 999 binds, and every id is resolved across the chunks. Dropping the
@@ -215,7 +215,7 @@ def test_child_records_threads_committing_session_into_membership(
 ) -> None:
     """The membership read runs on the committing session, not global db.session.
 
-    sc-120007 HIGH regression guard: ``_dashboard_child_records_for_tx_from_shadows``
+    Regression guard: ``_dashboard_child_records_for_tx_from_shadows``
     runs during commit finalization, when the current transaction's association
     rows are flushed-but-not-committed and visible only on the committing
     connection. It must pass that session to ``chart_attachment_windows_for_dashboard``;

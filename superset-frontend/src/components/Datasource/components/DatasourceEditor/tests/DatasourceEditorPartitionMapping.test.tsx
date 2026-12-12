@@ -71,7 +71,7 @@ const lastValidationErrors = (props: DatasourceEditorProps): string[] => {
 /**
  * Record that the engine confirmed `transform` mirrors, as the dataset read's
  * summary does once a probe has passed. Without one the editor no longer
- * promises a mirror (SC-130302).
+ * promises a mirror.
  */
 const confirmStoredVerdict = (
   props: DatasourceEditorProps,
@@ -925,7 +925,7 @@ const workingImplicitMapping = () => {
 };
 
 test('cancelling a default datetime change keeps the column and its transform', async () => {
-  // SC-130258. Re-pointing the default datetime column is an edit unrelated to
+  // Re-pointing the default datetime column is an edit unrelated to
   // partitioning, and it used to clear the mapped transform without a word --
   // pruning stopped for every chart on the dataset once it was saved.
   const props = workingImplicitMapping();

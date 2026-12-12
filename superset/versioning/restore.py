@@ -86,7 +86,7 @@ class PrunedChildHistoryError(Exception):
     ``version_transaction`` rows) once they age out; a restore that
     proceeded anyway would persist an INCOMPLETE column/metric set for a
     ``SqlaTable`` — a durable partial write. Restore fails closed
-    instead (sc-120012). The message is user-facing.
+    instead. The message is user-facing.
     """
 
     def __init__(self, model_name: str, detail: str) -> None:
@@ -275,9 +275,9 @@ def _verify_child_history_complete(entity: Any, target_tx: int) -> None:
     :func:`_child_state_provable_at` for the interval semantics.
 
     Anything else means a pruned row MAY have covered ``target_tx`` —
-    fail closed (sc-120012).
+    fail closed.
 
-    Known limitation (ratified, sc-120012): the fail-closed guard refuses
+    Known limitation (ratified): the fail-closed guard refuses
     every DETECTABLE pruning of needed child history, including a pruned
     closed row whose successor survives, and protects all restores
     targeting versions within the retention window. Missing evidence can
@@ -306,7 +306,7 @@ def _verify_child_history_complete(entity: Any, target_tx: int) -> None:
     cannot reconstruct what pruning erased. Only reachable for targets
     older than the retention window (the closing DELETE row's own tx must
     itself have been prunable). Dependency-closure retention is the
-    separate post-GA sc-120945 follow-up, not implemented by this guard.
+    separate post-GA follow-up, not implemented by this guard.
     """
     # pylint: disable=import-outside-toplevel
     # Local imports: the models pull in the initialised-app graph (same
@@ -425,7 +425,7 @@ def _child_state_provable_at(
       be distinguished if earlier history was erased);
     * a DELETE → provably absent, UNCONDITIONALLY — even with a closed
       end whose closer row no longer survives. Two invariants make this
-      sound (ratified, sc-120012): retention cannot erase the closer of
+      sound (ratified): retention cannot erase the closer of
       a surviving closed DELETE (the pruner deletes rows whose CLOSE
       transaction is pruned, so this DELETE row would have gone with
       it), and purge never touches the live parent's own rows — so a
@@ -445,7 +445,7 @@ def _child_state_provable_at(
     accepted as absence. Only reachable for targets inside a
     retention-pruned window (older than the cutoff); the consequence is
     a silently omitted column that existed only in that window. Closing
-    it is sc-120945's separate post-GA dependency-closure retention work.
+    it is separate post-GA dependency-closure retention work.
     Similarly, if only a later re-insertion INSERT survives, the born-after
     branch cannot distinguish it from the child's original birth.
     """
@@ -683,7 +683,7 @@ def restore_version(
     # race, and so the change-records listener sees the complete state in
     # one ``after_flush`` pass. See ``single_flush_scope`` for the full
     # rationale.
-    # SC-120012 (fail closed): ``revert(relations=...)`` reconstructs
+    # Fail closed: ``revert(relations=...)`` reconstructs
     # children from the child shadow rows valid at the target transaction,
     # and retention can have pruned exactly those rows while the parent's
     # row survives — proceeding would persist an incomplete column/metric
@@ -782,7 +782,7 @@ def _restore_dashboard_membership(
     so that filter would re-attach a chart that had been removed before T
     (attached@1, removed@5, restore to tx10 → the chart wrongly returns).
     ``shadow_rows_valid_at`` stays correct for parent/child shadows, whose
-    ``end_transaction_id`` the validity backfill does close (sc-119907).
+    ``end_transaction_id`` the validity backfill does close.
 
     Returns the ids of snapshot members that are no longer available and
     were skipped, and the ids of charts whose membership the restore changes:
@@ -816,7 +816,7 @@ def _restore_dashboard_membership(
     # chart_attachment_windows_for_dashboard owns the association-shadow read and the
     # attach/detach window pairing (the single place that must never filter the
     # M2M shadow by end_transaction_id — Continuum never closes it). A slice was
-    # a member at transaction_id iff one of its windows contains it (sc-119907).
+    # a member at transaction_id iff one of its windows contains it.
     member_ids = sorted(
         {
             slice_id

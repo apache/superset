@@ -1088,7 +1088,7 @@ test('samples follow the mapped column type, not just whether it is temporal', (
 });
 
 test('discardedMappedTransform names the mapped column only when its transform goes', () => {
-  // SC-130258: the editor asks before a change costs the transform the mapping
+  // The editor asks before a change costs the transform the mapping
   // mirrors, and only then.
   const datasource = {
     main_dttm_col: 'event_time',

@@ -1383,7 +1383,7 @@ test('FilterBar with orientation=Horizontal routes to Horizontal layout instead 
 });
 
 test('FilterBar with orientation=Horizontal and no filters shows empty state alongside default actions', async () => {
-  // Covers the second half of sc-107387 task #107390 ("show all default
+  // Covers the second half of the horizontal filter bar work ("show all default
   // actions in horizontal mode"). The original Cypress spec asserted four
   // affordances render when the bar is horizontal with no filters: the
   // empty-state copy, the settings gear, the action-buttons block, and the

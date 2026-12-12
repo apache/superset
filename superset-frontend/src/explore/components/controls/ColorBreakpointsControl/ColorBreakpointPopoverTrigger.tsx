@@ -56,7 +56,7 @@ const ColorBreakpointsPopoverTrigger = ({
     >
       {/* Keep a ref-compatible, block-width anchor even when the add-new
           placeholder has zero height. Right placement depends on its width,
-          not on adding artificial height (sc-120502). */}
+          not on adding artificial height. */}
       <span style={{ display: 'block' }}>{props.children}</span>
     </ControlPopover>
   );

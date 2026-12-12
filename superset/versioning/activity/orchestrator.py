@@ -327,7 +327,7 @@ def get_activity(
     if q:
         records = [r for r in records if _record_matches(r, q)]
 
-    # Synthetic starting-version row (sc-120488): op=0 transactions emit
+    # Synthetic starting-version row: op=0 transactions emit
     # zero change records by design, so the entity's creation — INSERT,
     # import, or retroactive pre-tracking baseline — never rides the
     # stream above. Appended as the OLDEST entry, and only when the

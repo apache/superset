@@ -499,7 +499,7 @@ export function MultiEnumControl(props: ControlProps) {
         loading={!!refreshingSchema}
         allowClear
         // Stability fix only: the wrapped Select's bulk select-all/clear
-        // affordance is out of scope for this control (sc-107832).
+        // affordance is out of scope for this control.
         allowSelectAll={false}
         optionFilterProps={['label']}
         placeholder={

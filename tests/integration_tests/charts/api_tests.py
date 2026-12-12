@@ -1101,7 +1101,7 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         db.session.commit()
 
     def test_update_chart_refuses_externally_managed(self) -> None:
-        """sc-120011: PUT on an externally managed chart is refused with 403.
+        """PUT on an externally managed chart is refused with 403.
 
         Refused server-side even for an admin who could otherwise edit it:
         the update would be overwritten on the next external sync, and the

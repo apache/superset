@@ -87,7 +87,7 @@ class BaseRestoreVersionCommand(BaseCommand):
         # ``catches`` widens past the SQLAlchemyError default so the
         # restore engine's fail-closed registry guard (``LookupError``
         # for a model missing from ``_RESTORE_RELATIONS``) maps to
-        # ``failed_exc`` → 422 instead of a raw 500 (sc-115326). The
+        # ``failed_exc`` → 422 instead of a raw 500. The
         # tuple is deliberately this narrow: other non-SQLAlchemy
         # exceptions must keep passing through untouched for the
         # endpoint to map explicitly.

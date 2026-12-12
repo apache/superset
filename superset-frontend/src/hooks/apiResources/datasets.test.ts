@@ -564,7 +564,7 @@ test('useDatasetDrillInfo falls back to REST API when extension exists but formD
 });
 
 /**
- * sc-111089 T012: type-aware resolution — semantic views resolve their own
+ * Type-aware resolution — semantic views resolve their own
  * structure and never touch /drill_info/ (which would hit the colliding
  * regular dataset id), including when a drillby extension is registered.
  */

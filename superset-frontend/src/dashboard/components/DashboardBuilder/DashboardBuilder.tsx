@@ -213,7 +213,7 @@ const StyledContent = styled.div<{
 `;
 
 // The version-history panel lives in the dashboard CONTENT area, below the
-// header, mirroring the chart panel's placement in Explore (sc-120489): the
+// header, mirroring the chart panel's placement in Explore: the
 // page header, the global nav and the dashboard's Share / Edit / ⋯ controls
 // stay in the document flow above it and remain visible and clickable.
 //
@@ -221,7 +221,7 @@ const StyledContent = styled.div<{
 // zoom never change where it opens. It cannot be an in-flow grid column:
 // the content column cannot shrink below the dashboard's min-content width,
 // so below roughly 1450px the panel would be pushed past the page's right
-// edge (sc-119737).
+// edge.
 //
 // The column is therefore an absolutely-positioned grid item placed in the
 // content cell (column 2, row 2) — an absolutely-positioned grid item uses
@@ -250,8 +250,7 @@ const VersionHistoryColumn = styled.div<{
     /* Load-bearing contract with DashboardVersionHistory's closed state:
        it must render nothing in place (its restore modal portals out), so
        :empty hides the host and its shadow at the content's right edge.
-       Pinned by the closed-state test in DashboardVersionHistory.test.tsx
-       (sc-119737). */
+       Pinned by the closed-state test in DashboardVersionHistory.test.tsx. */
     &:empty {
       display: none;
     }

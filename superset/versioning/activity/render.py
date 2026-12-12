@@ -211,7 +211,7 @@ def apply_record_decoration(
                 #     at the related entity at that transaction — the
                 #     requester's own dashboard members, which
                 #     ``raise_for_access`` already gated, and version history
-                #     is itself edit-gated (sc-120001) — not the deleted entity
+                #     is itself edit-gated — not the deleted entity
                 #     or its editors, which is what this block withholds;
                 #   * chart titles are visible to a dashboard's viewers today
                 #     regardless of datasource access, and the historical
@@ -223,7 +223,7 @@ def apply_record_decoration(
                 #     tombstoned-related case, so redacting here would gut it.
                 # Not a SECURITY.md role/capability matrix row.
             elif not can_edit.get((api_kind, entity_id), False):
-                # sc-120470 extends the sc-120001 edit gate to related detail:
+                # The edit gate extends to related detail:
                 # withhold the editor identity and raw diff from non-editors.
                 # Name and presence remain read-gated by the visibility filter.
                 # Rebuild the summary only from fields surviving redaction, so

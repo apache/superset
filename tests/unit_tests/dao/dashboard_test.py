@@ -554,7 +554,7 @@ def test_set_dash_metadata_repairs_dangling_chart_tiles(session: Session) -> Non
     deleted / never existed) is swapped for a markdown placeholder on save,
     while live AND soft-deleted members keep their CHART node and uuid.
 
-    sc-115325. Keys the dangling check on ``chartId ∉ uuid_map`` (resolved with
+    Keys the dangling check on ``chartId ∉ uuid_map`` (resolved with
     the visibility filter bypassed), so a soft-deleted member is preserved and
     only a genuinely-absent reference is repaired. Reverting the repair leaves
     the dangling node a CHART with ``meta.uuid = None``, failing the MARKDOWN
@@ -664,7 +664,7 @@ def test_reconcile_position_json_repairs_only_absent_charts(session: Session) ->
     a node whose chart no longer exists, leaves live and soft-deleted charts'
     CHART nodes untouched, and does not disturb non-chart layout nodes.
 
-    sc-115325 — the second write path, which has no ``uuid_map`` to reuse and
+    The second write path, which has no ``uuid_map`` to reuse and
     resolves membership itself with the soft-delete filter bypassed.
     """
     Dashboard.metadata.create_all(session.get_bind())
@@ -719,7 +719,7 @@ def test_reconcile_position_json_ignores_non_dict_layout() -> None:
     """A ``position_json`` that is valid JSON but not an object (``"[]"``,
     ``"null"``, a scalar) reaches ``reconcile_position_json`` as a non-dict —
     the PUT schema only validates parseability. It must be left untouched and
-    return 0, not raise (sc-115325 python-review regression guard: the old
+    return 0, not raise (regression guard: the old
     ``json.dumps(json.loads(...))`` round-trip accepted any JSON value)."""
     non_dict_layouts: list[Any] = [[], None, 5, "just a string"]
     payload: Any
@@ -733,8 +733,8 @@ def test_reconcile_position_json_handles_edge_and_malformed_nodes(
 ) -> None:
     """``chartId == 0`` is a real-but-absent reference (no Slice has id 0) and
     is repaired to a placeholder; malformed nodes — a non-dict ``meta`` or a
-    non-int ``chartId`` — are ignored, not crashed (sc-115325 python-review:
-    ``position_json`` is only validated as parseable JSON)."""
+    non-int ``chartId`` — are ignored, not crashed
+    (``position_json`` is only validated as parseable JSON)."""
     Dashboard.metadata.create_all(session.get_bind())
 
     dataset: SqlaTable = SqlaTable(

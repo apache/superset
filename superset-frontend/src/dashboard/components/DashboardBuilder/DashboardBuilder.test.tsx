@@ -301,7 +301,7 @@ test('hands the sticky header height to tab bars in the grid while viewing', asy
 test('mounts the version-history panel inside the dashboard content area, below the header, on every breakpoint', async () => {
   const restoreDashboardStubs = installDashboardBuilderStubs();
   try {
-    // sc-120489: the sc-119737 overflow fix had turned the panel into a
+    // An earlier overflow fix had turned the panel into a
     // fixed, full-viewport overlay (z 101) that covered the global nav and
     // the dashboard's Share / Edit / ⋯ controls. It must instead live in the
     // content area like the chart panel in Explore.

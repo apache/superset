@@ -67,7 +67,7 @@ def test_get_dataset_access_filters(mocker: MockerFixture) -> None:
 def test_get_dataset_access_filters_extra_clauses(mocker: MockerFixture) -> None:
     """Named ``extra_access_clauses`` are OR-ed into the filter (the seam the
     dashboard and chart list filters use for the semantic-layer grant
-    clause, SC-119500)."""
+    clause)."""
     # pylint: disable=import-outside-toplevel
     from sqlalchemy import column
 

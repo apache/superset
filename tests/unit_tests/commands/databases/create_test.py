@@ -172,7 +172,7 @@ def test_create_succeeds_when_permission_sync_needs_oauth2(
 ) -> None:
     """
     A valid create is not reported as failed when only the permission sync needs
-    the creating admin's OAuth2 token (sc-126623).
+    the creating admin's OAuth2 token.
 
     The connection test passes on the connection's own settings; listing catalogs
     runs through impersonation as the admin, who has no token yet. Reporting a 422
