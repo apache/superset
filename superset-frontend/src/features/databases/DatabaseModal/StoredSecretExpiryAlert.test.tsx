@@ -28,7 +28,7 @@ import StoredSecretExpiryAlert from './StoredSecretExpiryAlert';
 const EXPIRED = { expires_at: '2026-11-03T12:00:00+00:00', expired: true };
 const expirations = { '$.connect_args.jwt': EXPIRED };
 const sensitiveFields = { '$.connect_args.jwt': 'JWT Token' };
-const ACTION = 'Paste a new token into Secure extra and click Finish.';
+const ACTION = 'Paste a new token into Secure extra and click Save.';
 
 // Noon UTC is 07:00 on Nov 5 under the jest timezone, America/New_York.
 const NOW = new Date('2026-11-05T12:00:00Z');
