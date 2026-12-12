@@ -33,9 +33,9 @@ assists people when migrating to a new version.
   Public role copied from Gamma through `PUBLIC_ROLE_LIKE = "Gamma"`, so they
   see no change. Custom roles, and a Public role assembled by hand with
   `PUBLIC_ROLE_LIKE` unset, that lack the permission receive chart data
-  without the SQL, and "View query" in Explore comes back empty for them
-  ("Run in SQL Lab" reports that no SQL query was found). To keep the
-  previous behavior for such a role, grant it `can view query on Dashboard`.
+  without the SQL, and the "View query" and "Run in SQL Lab" menu items are
+  hidden for them. To keep the previous behavior for such a role, grant it
+  `can view query on Dashboard`.
 - The built-in Public role (`PUBLIC_ROLE_LIKE = "Public"`) does not carry
   `can view query on Dashboard`, so anonymous viewers no longer receive the
   generated SQL. Granting the permission to that role by hand does not last:
