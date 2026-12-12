@@ -80,7 +80,15 @@ def set_version_etag_by_uuid(
 
 
 class StaleEntityError(Exception):
-    """The request's ``If-Match`` doesn't match the entity's live version."""
+    """The request's ``If-Match`` doesn't match the entity's live version.
+
+    Carries the entity's live validator so the 412 response can return it as
+    the ``ETag`` a client refetching the entity would see.
+    """
+
+    def __init__(self, current_version_uuid: str | None = None) -> None:
+        super().__init__()
+        self.current_version_uuid = current_version_uuid
 
 
 def _entity_tag(tag: str) -> str:
@@ -119,4 +127,4 @@ def raise_for_stale_write(current_version_uuid: str | None) -> None:
         return
     live = _entity_tag(str(current_version_uuid))
     if not any(_entity_tag(tag) == live for tag in if_match.as_set(True)):
-        raise StaleEntityError()
+        raise StaleEntityError(str(current_version_uuid))
