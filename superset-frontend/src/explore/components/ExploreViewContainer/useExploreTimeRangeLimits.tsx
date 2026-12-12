@@ -93,15 +93,20 @@ export function useExploreLimitsRun(props: ExploreViewContainerProps) {
       props.datasource.datasource_name ?? props.datasource.name ?? '',
   });
   // The guards read the request at call time, not the last render's key.
-  const currentCheckKey = () =>
-    timeRangeCheckKey(props.controls, props.ownState, props.dashboardId);
-  const isQueryAllowed = () =>
-    !limitsOn ||
-    exploreRunAllowed(
-      props.timeRangeLimits,
-      props.timeRangeCheck,
-      currentCheckKey(),
-    );
+  const currentCheckKey = useCallback(
+    () => timeRangeCheckKey(props.controls, props.ownState, props.dashboardId),
+    [props.controls, props.ownState, props.dashboardId],
+  );
+  const isQueryAllowed = useCallback(
+    () =>
+      !limitsOn ||
+      exploreRunAllowed(
+        props.timeRangeLimits,
+        props.timeRangeCheck,
+        currentCheckKey(),
+      ),
+    [limitsOn, props.timeRangeLimits, props.timeRangeCheck, currentCheckKey],
+  );
   // The request key of the last run the user started (Update chart,
   // Ctrl+Enter), until its answer.
   const userRunKeyRef = useRef<string | null>(null);
