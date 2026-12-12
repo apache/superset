@@ -381,8 +381,6 @@ export async function fetchColumnUsage(
   ) {
     batches.push(columns.slice(start, start + COLUMN_USAGE_BATCH_SIZE));
   }
-  // Sequential on purpose: every request rescans all charts of the dataset,
-  // and the first failure stops the remaining requests.
   const results: ColumnUsage[] = [];
   for (const batch of batches) {
     const { json } = await SupersetClient.post({

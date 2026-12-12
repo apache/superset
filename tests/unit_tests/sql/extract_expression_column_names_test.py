@@ -15,10 +15,6 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""
-Tests for extract_expression_column_names in superset/sql/parse.py
-"""
-
 import pytest
 from pytest_mock import MockerFixture
 
