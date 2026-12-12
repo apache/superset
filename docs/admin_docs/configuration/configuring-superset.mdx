@@ -126,7 +126,12 @@ Entries come in two forms:
   reference resolves to that schema, either written explicitly or as an
   unqualified name read from that schema at runtime (for example, through the
   session `search_path`). A user table called `tables` in another schema is
-  not affected.
+  not affected, with two exceptions where Superset can't tell which schema an
+  unqualified reference reads from: when the search path can't be looked up,
+  and when a script that changes the database (`CREATE`, `DROP`, `ALTER`...)
+  runs with several schemas on its search path. Then an unqualified `tables`
+  is taken to be in any schema on the path (or any schema at all, if the path
+  is unknown) and can match this entry. Qualify the table name to avoid that.
 
 The defaults in `superset/config.py` cover system catalog tables for
 `postgresql` (including the `information_schema` views), `mysql`, `mariadb`
