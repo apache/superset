@@ -145,11 +145,16 @@ const isFilterValueSet = (value: unknown): boolean =>
 
 /**
  * True when a native filter (including a default value) or a cross-filter
- * has a value, i.e. rendered charts may not show every label.
+ * has a value, or applies filters without one (unmatched URL filters, an
+ * empty Select with the empty-filter option), i.e. rendered charts may not
+ * show every label.
  */
 export const hasActiveFiltersSelector = (state: RootState): boolean =>
-  Object.values(state.dataMask ?? {}).some(mask =>
-    isFilterValueSet(mask?.filterState?.value),
+  Object.values(state.dataMask ?? {}).some(
+    mask =>
+      isFilterValueSet(mask?.filterState?.value) ||
+      Boolean(mask?.extraFormData?.filters?.length) ||
+      Boolean(mask?.extraFormData?.adhoc_filters?.length),
   );
 
 const TOP_OF_PAGE_RANGE = 220;

@@ -1440,3 +1440,51 @@ test('hasActiveFiltersSelector is true when a native filter or cross-filter has 
     } as any),
   ).toBe(true);
 });
+
+test('hasActiveFiltersSelector is true when filters are applied without a value', () => {
+  // Unmatched ?f= URL filter: only extraFormData.filters is set
+  expect(
+    hasActiveFiltersSelector({
+      dataMask: {
+        'NATIVE_FILTER-1': {
+          id: 'NATIVE_FILTER-1',
+          filterState: {},
+          extraFormData: {
+            filters: [{ col: 'country', op: 'IN', val: ['CA'] }],
+          },
+        },
+      },
+    } as any),
+  ).toBe(true);
+  // Select filter with the empty-filter option and nothing selected
+  expect(
+    hasActiveFiltersSelector({
+      dataMask: {
+        'NATIVE_FILTER-1': {
+          id: 'NATIVE_FILTER-1',
+          filterState: { value: null },
+          extraFormData: {
+            adhoc_filters: [
+              {
+                expressionType: 'SQL',
+                clause: 'WHERE',
+                sqlExpression: '1 = 0',
+              },
+            ],
+          },
+        },
+      },
+    } as any),
+  ).toBe(true);
+  expect(
+    hasActiveFiltersSelector({
+      dataMask: {
+        'NATIVE_FILTER-1': {
+          id: 'NATIVE_FILTER-1',
+          filterState: { value: null },
+          extraFormData: { filters: [], adhoc_filters: [] },
+        },
+      },
+    } as any),
+  ).toBe(false);
+});
