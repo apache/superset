@@ -591,6 +591,196 @@ def test_update_virtual_dataset_location_change_rechecks_sql(
     mock_dataset_dao.update.assert_not_called()
 
 
+def _mock_postgres_virtual_dataset_update(
+    mocker: MockerFixture, allow_multi_catalog: bool = False
+) -> tuple[MagicMock, MagicMock, MagicMock]:
+    """
+    ``_mock_virtual_dataset_update`` on a Postgres connection, so the SQL
+    parses for schema derivation, with data access allowed. Returns the DAO,
+    the dataset and the ``raise_for_access`` mock.
+    """
+    mock_dataset_dao, database, _, dataset = _mock_virtual_dataset_update(
+        mocker, allow_multi_catalog=allow_multi_catalog
+    )
+    database.backend = "postgresql"
+    database.db_engine_spec.engine = "postgresql"
+    raise_for_access = mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+    )
+    return mock_dataset_dao, dataset, raise_for_access
+
+
+def _updated_attributes(mock_dataset_dao: MagicMock) -> dict[str, Any]:
+    return mock_dataset_dao.update.call_args.kwargs["attributes"]
+
+
+def test_update_virtual_dataset_schema_derived_from_edited_sql(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Editing the SQL to read a single explicit schema rebinds the dataset to
+    it, as create does, and the SQL is authorized against that schema.
+    """
+    mock_dataset_dao, _, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+
+    UpdateDatasetCommand(1, {"sql": "SELECT * FROM sales.orders"}).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "sales"
+    assert raise_for_access.call_args.kwargs["schema"] == "sales"
+
+
+def test_update_virtual_dataset_derived_schema_beats_conflicting_submitted_schema(
+    mocker: MockerFixture,
+) -> None:
+    """A submitted schema that contradicts the SQL gives way to the SQL's."""
+    mock_dataset_dao, _, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+
+    UpdateDatasetCommand(
+        1, {"sql": "SELECT * FROM sales.orders", "schema": "analytics"}
+    ).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "sales"
+    assert raise_for_access.call_args.kwargs["schema"] == "sales"
+
+
+def test_update_virtual_dataset_schema_only_change_is_reconciled_with_sql(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A schema-only edit on a dataset whose stored SQL names its schema is
+    reconciled against that SQL too, so it can't unbind the two.
+    """
+    mock_dataset_dao, dataset, _ = _mock_postgres_virtual_dataset_update(mocker)
+    dataset.sql = "SELECT * FROM sales.orders"
+    dataset.schema = "sales"
+
+    UpdateDatasetCommand(1, {"schema": "analytics"}).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "sales"
+
+
+@pytest.mark.parametrize(
+    ("payload", "schema"),
+    [
+        ({"sql": "SELECT * FROM orders", "schema": "analytics"}, "analytics"),
+        ({"sql": "SELECT * FROM orders"}, None),
+        ({"sql": "SELECT * FROM sales.orders JOIN hr.people ON true"}, None),
+    ],
+)
+def test_update_virtual_dataset_keeps_schema_when_sql_names_none(
+    mocker: MockerFixture, payload: dict[str, Any], schema: str | None
+) -> None:
+    """
+    SQL with no single explicit schema keeps the submitted schema, or the
+    stored one when none is submitted.
+    """
+    mock_dataset_dao, _, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+
+    UpdateDatasetCommand(1, payload).run()
+
+    assert _updated_attributes(mock_dataset_dao).get("schema") == schema
+    assert raise_for_access.call_args.kwargs["schema"] == (schema or "public")
+
+
+def test_update_virtual_dataset_metadata_edit_does_not_derive_schema(
+    mocker: MockerFixture,
+) -> None:
+    """An edit that leaves the SQL and schema alone doesn't rebind the dataset."""
+    mock_dataset_dao, dataset, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+    dataset.sql = "SELECT * FROM sales.orders"
+
+    UpdateDatasetCommand(1, {"description": "notes"}).run()
+
+    assert "schema" not in _updated_attributes(mock_dataset_dao)
+    raise_for_access.assert_not_called()
+
+
+def test_update_physical_dataset_schema_is_not_derived(
+    mocker: MockerFixture,
+) -> None:
+    """A physical dataset's schema is taken as submitted."""
+    mock_dataset_dao, dataset, _ = _mock_postgres_virtual_dataset_update(mocker)
+    dataset.sql = None
+
+    UpdateDatasetCommand(1, {"schema": "analytics"}).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "analytics"
+
+
+@pytest.mark.parametrize(
+    ("allow_multi_catalog", "catalog", "schema"),
+    [(True, "warehouse", "sales"), (False, "catalog", "public")],
+)
+def test_update_virtual_dataset_derived_catalog(
+    mocker: MockerFixture,
+    allow_multi_catalog: bool,
+    catalog: str,
+    schema: str,
+) -> None:
+    """
+    A three-part reference rebinds the catalog as well, unless the connection
+    is single-catalog: then the location is kept as it was.
+    """
+    mock_dataset_dao, _, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker, allow_multi_catalog=allow_multi_catalog
+    )
+
+    UpdateDatasetCommand(1, {"sql": "SELECT * FROM warehouse.sales.orders"}).run()
+
+    assert raise_for_access.call_args.kwargs["catalog"] == catalog
+    assert raise_for_access.call_args.kwargs["schema"] == schema
+    mock_dataset_dao.update.assert_called_once()
+
+
+def test_update_virtual_dataset_params_only_change_rederives_schema(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A params-only edit that repoints a templated table reference rebinds the
+    dataset to the schema the SQL renders to.
+    """
+    mock_dataset_dao, dataset, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+    dataset.sql = "SELECT * FROM {{ src }}.orders"
+    dataset.schema = "sales"
+    dataset.template_params = '{"src": "sales"}'
+
+    UpdateDatasetCommand(1, {"template_params": '{"src": "hr"}'}).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "hr"
+    assert raise_for_access.call_args.kwargs["schema"] == "hr"
+
+
+@pytest.mark.parametrize("allow_multi_catalog", [True, False])
+def test_update_virtual_dataset_default_catalog_is_not_a_move_for_legacy_row(
+    mocker: MockerFixture, allow_multi_catalog: bool
+) -> None:
+    """
+    SQL naming the default catalog on a row stored without one stays where it
+    was: the derived catalog isn't written in, so it doesn't read as a move.
+    """
+    mock_dataset_dao, dataset, _ = _mock_postgres_virtual_dataset_update(
+        mocker, allow_multi_catalog=allow_multi_catalog
+    )
+    dataset.catalog = None
+
+    command = UpdateDatasetCommand(1, {"sql": "SELECT * FROM catalog.public.orders"})
+    command.run()
+
+    assert command._location_changed is False
+    if allow_multi_catalog:
+        assert "catalog" not in _updated_attributes(mock_dataset_dao)
+
+
 def test_update_dataset_reserialized_template_params_is_not_a_change(
     mocker: MockerFixture,
 ) -> None:

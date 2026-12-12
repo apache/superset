@@ -48,6 +48,7 @@ from superset.commands.dataset.exceptions import (
     TEMPLATE_RENDER_ERRORS,
     TemplateParamsInvalidValidationError,
 )
+from superset.commands.dataset.sql_location import derive_catalog_schema_from_sql
 from superset.commands.utils import compute_subjects, raise_if_managed_externally
 from superset.connectors.sqla.models import SqlaTable, validate_stored_expression
 from superset.connectors.sqla.partition_mapping import (
@@ -234,6 +235,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         new_db_connection = self._get_new_database_connection(database_id, exceptions)
         db = new_db_connection or self._model.database
         database_changed = new_db_connection is not None
+        self._derive_location_from_sql(db)
 
         # Detect a caller-supplied change to the source binding, inspected
         # before the catalog normalization below injects derived values. The
@@ -287,6 +289,70 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             self._validate_table_access(db, table, exceptions)
 
         self._validate_sql_access(db, catalog, schema, location_changed, exceptions)
+
+    def _derive_location_from_sql(self, db: Database) -> None:
+        """
+        Reconcile a virtual dataset's catalog and schema with its SQL.
+
+        Same derivation as ``CreateDatasetCommand``: when every table the SQL
+        reads is qualified with one ``(catalog, schema)``, that location wins
+        over the submitted (or stored) one, so the dataset is bound where its
+        SQL actually reads. Only asked when the request changes the SQL, its
+        template params or the schema; anything the derivation can't settle
+        keeps the values as sent.
+        Runs before the move detection, so a derived schema that differs from
+        the stored one counts as a move.
+        """
+        model = cast(SqlaTable, self._model)
+        sql = self._properties.get("sql", model.sql)
+        if not sql:
+            return  # physical dataset
+
+        sql_changed = "sql" in self._properties and self._properties["sql"] != model.sql
+        schema_changed = "schema" in self._properties and (
+            (self._properties["schema"] or None) != (model.schema or None)
+        )
+        # A params-only edit can repoint a templated table reference.
+        params_changed = "template_params" in self._properties and (
+            _template_params_differ(
+                self._properties["template_params"], model.template_params
+            )
+        )
+        if not (sql_changed or schema_changed or params_changed):
+            return
+
+        try:
+            template_params = parse_template_params(
+                self._properties.get("template_params", model.template_params)
+            )
+        except ValueError:
+            return  # reported by the access check, which fails closed on it
+
+        if not (location := derive_catalog_schema_from_sql(sql, db, template_params)):
+            return
+        derived_catalog, derived_schema = location
+        if (
+            derived_catalog is not None
+            and not db.allow_multi_catalog
+            and derived_catalog != db.get_default_catalog()
+        ):
+            # The dataset can't be bound to another catalog on this connection,
+            # and the derived schema belongs to that catalog.
+            logger.debug(
+                "Keeping submitted dataset schema because the SQL reads a "
+                "non-default catalog on a single-catalog connection"
+            )
+            return
+        self._properties["schema"] = derived_schema
+        if derived_catalog is not None and not (
+            # A legacy row stored without a catalog already lives in the
+            # connection's default one; writing it in would read as a move.
+            not model.catalog
+            and not self._properties.get("catalog")
+            and db.id == model.database.id
+            and derived_catalog == db.get_default_catalog()
+        ):
+            self._properties["catalog"] = derived_catalog
 
     def _moves_location(self, database_changed: bool) -> bool:
         """Whether the request moves the dataset to another database or location."""
