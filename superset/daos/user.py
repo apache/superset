@@ -174,6 +174,10 @@ class UserDAO(BaseDAO[User]):
                         setting=setting,
                     )
                 )
+        if not user.active:
+            # Deleting an inactive user does not change how many active
+            # administrators there are.
+            return
         admin_role_name = current_app.config["AUTH_ROLE_ADMIN"]
         # Roles can come from the user's groups as well as directly.
         user_roles = security_manager.get_user_roles(user)
