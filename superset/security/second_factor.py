@@ -45,9 +45,10 @@ sign-in and per user.
 
 A user whose role is enforced but who is not enrolled yet (``ENROLL``) is
 refused, and the message names the provider's ``enroll_page``. The host has no
-enrollment-only session: extension pages load only for a signed-in user. An
-administrator enrolls the user, or the role is enforced only once its members
-have enrolled.
+enrollment-only session: extension pages load only for a signed-in user.
+List a role only once its members have enrolled; for a later
+member, an administrator lets them sign in once without the role enforced,
+and they enroll themselves.
 
 With no provider registered and no enforced role every hook returns before
 touching the session, so sign-in behaves exactly as without this module.
@@ -237,13 +238,15 @@ def _verdict(user: Any) -> tuple[Optional[str], list[str]]:
     if needs_enrollment and enroll_page:
         return __(
             "Your role requires a second sign-in factor and you are not "
-            "enrolled. Ask an administrator to enroll you at %(page)s.",
+            "enrolled. Ask an administrator to let you sign in once without "
+            "it, then enroll at %(page)s.",
             page=enroll_page,
         ), []
     if needs_enrollment:
         return __(
             "Your role requires a second sign-in factor and you are not "
-            "enrolled. Ask an administrator to enroll you."
+            "enrolled. Ask an administrator to let you sign in once without "
+            "it, then enroll."
         ), []
     return __(
         "Your role requires a second sign-in factor, but none is "

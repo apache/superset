@@ -483,7 +483,7 @@ def test_enforced_role_needing_enrollment_names_the_enroll_page(
     assert "_user_id" not in stored
     assert second_factor.PENDING_KEY not in stored
     assert any(
-        "enroll you at /extensions/pages/fake.settings" in message
+        "then enroll at /extensions/pages/fake.settings" in message
         for _, message in stored["_flashes"]
     )
 
