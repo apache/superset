@@ -118,6 +118,39 @@ export const getIntervalBoundsAndColors = (
   });
 };
 
+const CENTER_Y_PERCENT = 55;
+
+const parseAngle = (angle: number | string | null | undefined): number => {
+  if (angle == null || (typeof angle === 'string' && angle.trim() === '')) {
+    return NaN;
+  }
+  return Number(angle);
+};
+
+const getMaxDownwardFactor = (
+  startAngle: number | string | null | undefined,
+  endAngle: number | string | null | undefined,
+): number => {
+  const start = parseAngle(startAngle);
+  const end = parseAngle(endAngle);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) {
+    return 1;
+  }
+  // ECharts Gauge sweeps clockwise by default from startAngle down to effectiveEnd.
+  const effectiveEnd =
+    end <= start ? end : end - 360 * Math.ceil((end - start) / 360);
+  const crossesBottom =
+    Math.ceil((effectiveEnd - 270) / 360) <= Math.floor((start - 270) / 360);
+  if (crossesBottom) {
+    return 1;
+  }
+  return Math.max(
+    0,
+    -Math.sin((start * Math.PI) / 180),
+    -Math.sin((end * Math.PI) / 180),
+  );
+};
+
 const calculateAxisLineWidth = (
   data: DataRecord[],
   fontSize: number,
@@ -167,6 +200,7 @@ export default function transformProps(
     showProgress,
     overlap,
     roundCap,
+    showAxisLabel = true,
     showAxisTick,
     showSplitLine,
     splitNumber,
@@ -345,7 +379,9 @@ export default function transformProps(
       color: gaugeSeriesOptions.axisLine?.lineStyle?.color,
     },
   };
+  const isAxisLabelVisible = showAxisLabel !== false;
   const axisLabel = {
+    show: isAxisLabelVisible,
     distance: -axisLabelDistance,
     fontSize,
     formatter: numberFormatter,
@@ -390,6 +426,27 @@ export default function transformProps(
     };
   }
 
+  const halfMinDimension = Math.min(width, height) / 2;
+  let radius: number;
+  if (isAxisLabelVisible) {
+    radius = halfMinDimension - axisLabelDistance - axisTickDistance;
+  } else {
+    // Only reserve radial margin for external axis decorations that remain visible.
+    let outerMargin = OFFSETS.ticksFromLine;
+    if (showSplitLine) {
+      outerMargin += splitLineLength;
+    } else if (showAxisTick) {
+      outerMargin += axisTickLength;
+    }
+    const bottomClearance = height * ((100 - CENTER_Y_PERCENT) / 100);
+    const maxDownwardFactor = getMaxDownwardFactor(startAngle, endAngle);
+    const availableRadius =
+      maxDownwardFactor > 0
+        ? Math.min(halfMinDimension, bottomClearance / maxDownwardFactor)
+        : halfMinDimension;
+    radius = Math.max(0, availableRadius - outerMargin);
+  }
+
   const series: GaugeSeriesOption[] = [
     {
       type: 'gauge',
@@ -407,9 +464,8 @@ export default function transformProps(
       pointer,
       detail,
       tooltip,
-      radius:
-        Math.min(width, height) / 2 - axisLabelDistance - axisTickDistance,
-      center: ['50%', '55%'],
+      radius,
+      center: ['50%', `${CENTER_Y_PERCENT}%`],
       data: transformedData,
     },
   ];

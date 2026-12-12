@@ -27,6 +27,7 @@ import { supersetTheme } from '@apache-superset/core/theme';
 import transformProps, {
   getIntervalBoundsAndColors,
 } from '../../src/Gauge/transformProps';
+import { FONT_SIZE_MULTIPLIERS, OFFSETS } from '../../src/Gauge/constants';
 import { EchartsGaugeChartProps } from '../../src/Gauge/types';
 
 describe('Echarts Gauge transformProps', () => {
@@ -819,6 +820,459 @@ describe('Min/Max calculation and axis labels', () => {
     const [series] = (result.echartOptions as any).series;
 
     expect(series.max).toBeGreaterThan(series.min);
+  });
+
+  test('defaults axisLabel.show to true when showAxisLabel is omitted (legacy charts) or true', () => {
+    const queriesData = [{ colnames: ['count'], data: [{ count: 50 }] }];
+
+    const legacyProps = new ChartProps({
+      formData: {
+        ...baseFormData,
+        minVal: 0,
+        maxVal: 100,
+      },
+      width: 800,
+      height: 600,
+      queriesData,
+      theme: supersetTheme,
+    });
+    const legacyResult = transformProps(legacyProps as EchartsGaugeChartProps);
+    const [legacySeries] = (legacyResult.echartOptions as any).series;
+    expect(legacySeries.axisLabel.show).toBe(true);
+
+    const explicitFormData: SqlaFormData = {
+      ...baseFormData,
+      minVal: 0,
+      maxVal: 100,
+      showAxisLabel: true,
+    };
+    const explicitProps = new ChartProps({
+      formData: explicitFormData,
+      width: 800,
+      height: 600,
+      queriesData,
+      theme: supersetTheme,
+    });
+    const explicitResult = transformProps(
+      explicitProps as EchartsGaugeChartProps,
+    );
+    const [explicitSeries] = (explicitResult.echartOptions as any).series;
+    expect(explicitSeries.axisLabel.show).toBe(true);
+
+    const undefinedFormData: SqlaFormData = {
+      ...baseFormData,
+      minVal: 0,
+      maxVal: 100,
+      showAxisLabel: undefined,
+    };
+    const undefinedProps = new ChartProps({
+      formData: undefinedFormData,
+      width: 800,
+      height: 600,
+      queriesData,
+      theme: supersetTheme,
+    });
+    const undefinedResult = transformProps(
+      undefinedProps as EchartsGaugeChartProps,
+    );
+    const [undefinedSeries] = (undefinedResult.echartOptions as any).series;
+    expect(undefinedSeries.axisLabel.show).toBe(true);
+  });
+
+  test('sets axisLabel.show to false when showAxisLabel is false while keeping detail and title intact', () => {
+    const formData: SqlaFormData = {
+      ...baseFormData,
+      minVal: 0,
+      maxVal: 100,
+      showAxisLabel: false,
+      groupby: ['year'],
+    };
+    const queriesData = [
+      {
+        colnames: ['year', 'count'],
+        data: [{ year: 2024, count: 50 }],
+      },
+    ];
+
+    const chartProps = new ChartProps({
+      formData,
+      width: 800,
+      height: 600,
+      queriesData,
+      theme: supersetTheme,
+    });
+
+    const result = transformProps(chartProps as EchartsGaugeChartProps);
+    const [series] = (result.echartOptions as any).series;
+
+    expect(series.axisLabel.show).toBe(false);
+    expect(series.detail).toBeDefined();
+    expect(series.data[0].detail.show).not.toBe(false);
+    expect(series.data[0].title.show).not.toBe(false);
+    expect(series.data[0].name).toBe('year: 2024');
+  });
+
+  test('keeps axisLabel.show false when intervals are configured while preserving interval arc colors', () => {
+    const formData: SqlaFormData = {
+      ...baseFormData,
+      minVal: 0,
+      maxVal: 100,
+      showAxisLabel: false,
+      intervals: '50,100',
+      intervalColors: ['#ff0000', '#00ff00'],
+    };
+    const queriesData = [{ colnames: ['count'], data: [{ count: 50 }] }];
+
+    const chartProps = new ChartProps({
+      formData,
+      width: 800,
+      height: 600,
+      queriesData,
+      theme: supersetTheme,
+    });
+
+    const result = transformProps(chartProps as EchartsGaugeChartProps);
+    const [series] = (result.echartOptions as any).series;
+
+    expect(series.axisLabel.show).toBe(false);
+    expect(series.axisLine.lineStyle.color).toEqual([
+      [0.5, '#ff0000'],
+      [1, '#00ff00'],
+    ]);
+  });
+});
+
+describe('Gauge radius and Outer Margin when showAxisLabel is toggled', () => {
+  const fontSize = 14;
+  const defaultWidth = 800;
+  const defaultHeight = 600;
+  const halfMinDimension = Math.min(defaultWidth, defaultHeight) / 2;
+  const splitLineLength = FONT_SIZE_MULTIPLIERS.splitLineLength * fontSize;
+  const axisTickLength = FONT_SIZE_MULTIPLIERS.axisTickLength * fontSize;
+
+  const baseFormData: SqlaFormData = {
+    datasource: '26__table',
+    viz_type: VizType.Gauge,
+    metric: 'count',
+    adhocFilters: [],
+    rowLimit: 10,
+    minVal: 0,
+    maxVal: 100,
+    startAngle: 225,
+    endAngle: -45,
+    colorScheme: 'SUPERSET_DEFAULT',
+    fontSize,
+    numberFormat: 'SMART_NUMBER',
+    valueFormatter: '{value}',
+    showPointer: true,
+    animation: true,
+    showAxisTick: false,
+    showSplitLine: false,
+    splitNumber: 10,
+    showProgress: true,
+    overlap: true,
+    roundCap: false,
+    groupby: [],
+  };
+
+  const getGaugeSeries = (
+    formDataOverrides: Partial<SqlaFormData> = {},
+    {
+      width = defaultWidth,
+      height = defaultHeight,
+      queriesData = [{ colnames: ['count'], data: [{ count: 50 }] }],
+    }: {
+      width?: number;
+      height?: number;
+      queriesData?: Array<{ colnames: string[]; data: Record<string, any>[] }>;
+    } = {},
+  ) => {
+    const chartProps = new ChartProps({
+      formData: {
+        ...baseFormData,
+        ...formDataOverrides,
+      },
+      width,
+      height,
+      queriesData,
+      theme: supersetTheme,
+    });
+    const result = transformProps(chartProps as EchartsGaugeChartProps);
+    return (result.echartOptions as any).series[0];
+  };
+
+  test('preserves the exact legacy radius when showAxisLabel is true, omitted, or null', () => {
+    const legacySeries = getGaugeSeries();
+    const explicitTrueSeries = getGaugeSeries({ showAxisLabel: true });
+    const undefinedSeries = getGaugeSeries({ showAxisLabel: undefined });
+    const nullSeries = getGaugeSeries({
+      showAxisLabel: null as unknown as boolean,
+    });
+
+    // For width=800, height=600, fontSize=14, min=0, max=100, splitNumber=10:
+    // axisLabelLength=2, axisLineWidth=14, axisTickLength=3.5
+    // axisLabelDistance = 1.5*14*0.35*2 + 10 - 14 = 10.7
+    // axisTickDistance = 14 + 3.5 + 10 = 27.5
+    // legacy radius = 300 - 10.7 - 27.5 = 261.8
+    const expectedLegacyRadius = 261.8;
+
+    expect(legacySeries.radius).toBeCloseTo(expectedLegacyRadius, 5);
+    expect(explicitTrueSeries.radius).toBe(legacySeries.radius);
+    expect(undefinedSeries.radius).toBe(legacySeries.radius);
+    expect(nullSeries.axisLabel.show).toBe(true);
+    expect(nullSeries.radius).toBe(legacySeries.radius);
+  });
+
+  test('expands radius with minimal ticksFromLine margin when showAxisLabel, showSplitLine, and showAxisTick are false, preserving center, detail, and title', () => {
+    const labeledSeries = getGaugeSeries(
+      {
+        showAxisLabel: true,
+        groupby: ['year'],
+      },
+      {
+        queriesData: [
+          { colnames: ['year', 'count'], data: [{ year: 2024, count: 50 }] },
+        ],
+      },
+    );
+    const hiddenSeries = getGaugeSeries(
+      {
+        showAxisLabel: false,
+        showSplitLine: false,
+        showAxisTick: false,
+        groupby: ['year'],
+      },
+      {
+        queriesData: [
+          { colnames: ['year', 'count'], data: [{ year: 2024, count: 50 }] },
+        ],
+      },
+    );
+
+    expect(hiddenSeries.radius).toBe(halfMinDimension - OFFSETS.ticksFromLine);
+    expect(hiddenSeries.radius).toBeGreaterThan(labeledSeries.radius);
+    expect(hiddenSeries.center).toEqual(['50%', '55%']);
+    expect(hiddenSeries.data[0].title).toEqual(labeledSeries.data[0].title);
+    expect(hiddenSeries.data[0].detail).toEqual(labeledSeries.data[0].detail);
+  });
+
+  test.each([
+    ['showAxisTick is false', false],
+    ['showAxisTick is true', true],
+  ])(
+    'reserves splitLineLength + ticksFromLine when showAxisLabel is false, showSplitLine is true, and %s',
+    (_label, showAxisTick) => {
+      const series = getGaugeSeries({
+        showAxisLabel: false,
+        showSplitLine: true,
+        showAxisTick,
+      });
+
+      expect(series.radius).toBe(
+        halfMinDimension - (splitLineLength + OFFSETS.ticksFromLine),
+      );
+    },
+  );
+
+  test('reserves axisTickLength + ticksFromLine when showAxisLabel is false, showSplitLine is false, and showAxisTick is true', () => {
+    const series = getGaugeSeries({
+      showAxisLabel: false,
+      showSplitLine: false,
+      showAxisTick: true,
+    });
+
+    expect(series.radius).toBe(
+      halfMinDimension - (axisTickLength + OFFSETS.ticksFromLine),
+    );
+  });
+
+  test('does not shrink outer radius by stacked axisLineWidth for multi-series overlap: false when showAxisLabel is false', () => {
+    const singleSeries = getGaugeSeries({
+      showAxisLabel: false,
+      showSplitLine: false,
+      showAxisTick: false,
+      overlap: false,
+    });
+    const multiSeries = getGaugeSeries(
+      {
+        showAxisLabel: false,
+        showSplitLine: false,
+        showAxisTick: false,
+        overlap: false,
+        groupby: ['year'],
+      },
+      {
+        queriesData: [
+          {
+            colnames: ['year', 'count'],
+            data: [
+              { year: 2022, count: 25 },
+              { year: 2023, count: 50 },
+              { year: 2024, count: 75 },
+            ],
+          },
+        ],
+      },
+    );
+
+    expect(multiSeries.axisLine.lineStyle.width).toBe(3 * fontSize);
+    expect(multiSeries.radius).toBe(singleSeries.radius);
+    expect(multiSeries.radius).toBe(halfMinDimension - OFFSETS.ticksFromLine);
+  });
+
+  test('clamps radius to 0 in a tiny container when showAxisLabel is false', () => {
+    const series = getGaugeSeries(
+      {
+        showAxisLabel: false,
+        showSplitLine: true,
+        showAxisTick: true,
+      },
+      { width: 10, height: 10 },
+    );
+
+    expect(series.radius).toBe(0);
+  });
+
+  test('expands radius based on width in a portrait container (width < height) when showAxisLabel is false', () => {
+    const portraitWidth = 300;
+    const portraitHeight = 600;
+    const series = getGaugeSeries(
+      {
+        showAxisLabel: false,
+        showSplitLine: false,
+        showAxisTick: false,
+      },
+      { width: portraitWidth, height: portraitHeight },
+    );
+
+    expect(series.radius).toBe(portraitWidth / 2 - OFFSETS.ticksFromLine);
+  });
+
+  test('caps radius to bottom edge when arc crosses the bottom (270 to -90) with showAxisLabel false', () => {
+    const series = getGaugeSeries({
+      showAxisLabel: false,
+      showSplitLine: false,
+      showAxisTick: false,
+      startAngle: 270,
+      endAngle: -90,
+    });
+
+    expect(series.radius).toBe(260);
+    expect(0.55 * defaultHeight + series.radius + OFFSETS.ticksFromLine).toBe(
+      defaultHeight,
+    );
+  });
+
+  test('caps radius to bottom edge with splitLine margin when arc crosses the bottom (270 to -90)', () => {
+    const series = getGaugeSeries({
+      showAxisLabel: false,
+      showSplitLine: true,
+      showAxisTick: false,
+      startAngle: 270,
+      endAngle: -90,
+    });
+
+    expect(series.radius).toBe(270 - (splitLineLength + OFFSETS.ticksFromLine));
+    expect(series.radius).toBe(246);
+  });
+
+  test('caps radius proportionally when arc approaches the bottom (260 to -80) with showAxisLabel false', () => {
+    const series = getGaugeSeries({
+      showAxisLabel: false,
+      showSplitLine: false,
+      showAxisTick: false,
+      startAngle: 260,
+      endAngle: -80,
+    });
+
+    const bottomY =
+      0.55 * defaultHeight +
+      (series.radius + OFFSETS.ticksFromLine) * Math.sin((80 * Math.PI) / 180);
+    expect(bottomY).toBeLessThanOrEqual(defaultHeight);
+    expect(bottomY).toBeCloseTo(defaultHeight, 5);
+  });
+
+  test('keeps full radius for top semicircle (180 to 0) when showAxisLabel is false', () => {
+    const series = getGaugeSeries({
+      showAxisLabel: false,
+      showSplitLine: false,
+      showAxisTick: false,
+      startAngle: 180,
+      endAngle: 0,
+    });
+
+    expect(series.radius).toBe(290);
+  });
+
+  test('keeps full radius for default arc (225 to -45) when showAxisLabel is false', () => {
+    const series = getGaugeSeries({
+      showAxisLabel: false,
+      showSplitLine: false,
+      showAxisTick: false,
+      startAngle: 225,
+      endAngle: -45,
+    });
+
+    expect(series.radius).toBe(290);
+  });
+
+  test('falls back conservatively to bottom-clearance cap for blank or null TextControl angles', () => {
+    const blankSeries = getGaugeSeries({
+      showAxisLabel: false,
+      showSplitLine: false,
+      showAxisTick: false,
+      startAngle: '' as unknown as number,
+      endAngle: 0,
+    });
+    const nullSeries = getGaugeSeries({
+      showAxisLabel: false,
+      showSplitLine: false,
+      showAxisTick: false,
+      startAngle: null as unknown as number,
+      endAngle: 0,
+    });
+
+    expect(blankSeries.radius).toBe(260);
+    expect(nullSeries.radius).toBe(260);
+  });
+
+  test('caps radius to bottom edge for multi-turn wrap (0 to 400) when showAxisLabel is false', () => {
+    const series = getGaugeSeries({
+      showAxisLabel: false,
+      showSplitLine: false,
+      showAxisTick: false,
+      startAngle: 0,
+      endAngle: 400,
+    });
+
+    expect(series.radius).toBe(260);
+  });
+
+  test('caps radius to bottom edge for single-turn clockwise wrap (45 to 135) when showAxisLabel is false', () => {
+    const series = getGaugeSeries({
+      showAxisLabel: false,
+      showSplitLine: false,
+      showAxisTick: false,
+      startAngle: 45,
+      endAngle: 135,
+    });
+
+    expect(series.radius).toBe(260);
+  });
+
+  test('remains width-bound for bottom-crossing arc (270 to -90) in a portrait container when showAxisLabel is false', () => {
+    const series = getGaugeSeries(
+      {
+        showAxisLabel: false,
+        showSplitLine: false,
+        showAxisTick: false,
+        startAngle: 270,
+        endAngle: -90,
+      },
+      { width: 300, height: 600 },
+    );
+
+    expect(series.radius).toBe(140);
   });
 });
 
