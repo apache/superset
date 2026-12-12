@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Server-only persistent entries: hidden from the REST API, open to backend.
+"""Server-only persistent entries: a scope of their own, out of the REST API.
 
 These run the real DAO and REST handlers against an in-memory SQLite
 session, since the point is what the stored rows look like afterwards.
@@ -29,19 +29,16 @@ from unittest.mock import MagicMock, patch
 import pytest
 from flask import Flask, g
 from flask_babel import Babel
-from sqlalchemy import event
 from sqlalchemy.orm.session import Session
 
 from superset.extensions.context import use_context
 from superset.extensions.storage.api import ExtensionStorageRestApi
 from superset.extensions.storage.persistent import (
+    PersistentListOptions,
     PersistentSetOptions,
     PersistentState,
 )
-from superset.extensions.storage.persistent_dao import (
-    ExtensionStorageDAO,
-    ExtensionStorageServerOnlyKey,
-)
+from superset.extensions.storage.persistent_dao import ExtensionStorageDAO
 from superset.extensions.storage.persistent_model import ExtensionStorage
 from tests.unit_tests.extensions.storage.conftest import create_context, set_user
 
@@ -64,8 +61,10 @@ def db_session(session: Session, app: Flask) -> Session:
     return session
 
 
-def _row(key: str, user_fk: int | None = 42) -> ExtensionStorage | None:
-    return ExtensionStorageDAO.get(EXT, key, user_fk=user_fk)
+def _row(
+    key: str, user_fk: int | None = 42, server_only: bool = False
+) -> ExtensionStorage | None:
+    return ExtensionStorageDAO.get(EXT, key, user_fk=user_fk, server_only=server_only)
 
 
 def _call(app: Flask, method: str, path: str, **kwargs: Any) -> tuple[Any, int]:
@@ -91,7 +90,7 @@ def _call(app: Flask, method: str, path: str, **kwargs: Any) -> tuple[Any, int]:
 
 def test_rest_api_cannot_reach_server_only_key(app: Flask, db_session: Session) -> None:
     """List omits the key, GET and DELETE answer as for a missing key, and
-    PUT is refused without touching the stored value."""
+    PUT writes a separate regular entry, leaving the server-only one as is."""
     with app.app_context():
         ExtensionStorageDAO.set(
             EXT, "secret", b'"s3cret"', user_fk=42, server_only=True
@@ -105,15 +104,18 @@ def test_rest_api_cannot_reach_server_only_key(app: Flask, db_session: Session) 
 
         assert _call(app, "GET", "/secret") == _call(app, "GET", "/missing")
         assert _call(app, "DELETE", "/secret") == _call(app, "DELETE", "/missing")
+        assert _call(app, "PUT", "/secret", json={"value": "planted"}) == _call(
+            app, "PUT", "/missing", json={"value": "planted"}
+        )
+        assert _call(app, "GET", "/secret")[0]["result"] == "planted"
 
-        body, status = _call(app, "PUT", "/secret", json={"value": "planted"})
-        assert status == 403
-        assert "server-only" in body["message"]
-
-        row = _row("secret")
+        row = _row("secret", server_only=True)
         assert row is not None
         assert row.value == b'"s3cret"'
-        assert row.server_only is True
+
+        assert _call(app, "DELETE", "/secret")[1] == 200
+        assert _row("secret") is None
+        assert _row("secret", server_only=True) is not None
 
 
 def test_rest_api_regular_key_unchanged(app: Flask, db_session: Session) -> None:
@@ -135,107 +137,49 @@ def test_rest_api_hides_shared_server_only_key(app: Flask, db_session: Session) 
         _, status = _call(
             app, "PUT", "/cfg", query_string={"shared": "true"}, json={"value": 1}
         )
-        assert status == 403
+        assert status == 200
+        row = _row("cfg", user_fk=None, server_only=True)
+        assert row is not None
+        assert row.value == b'"x"'
 
 
-def test_backend_reads_and_writes_server_only_key(
+def test_backend_server_only_and_regular_entries_are_separate(
     app: Flask, db_session: Session
 ) -> None:
-    """Backend code keeps full access through the persistent state API."""
+    """Backend code reaches each entry under a key by its own flag: get, set,
+    list and remove on one never touch the other."""
     with app.app_context(), use_context(create_context("acme", "dashboard")):
         set_user(42)
-        opts = PersistentSetOptions(server_only=True)
-        PersistentState.set("secret", "one", opts)
-        assert PersistentState.get("secret") == "one"
-        assert PersistentState.get("secret", server_only=True) == "one"
+        PersistentState.set("secret", "real", PersistentSetOptions(server_only=True))
+        PersistentState.set("secret", "plain")
+        assert PersistentState.get("secret") == "plain"
+        assert PersistentState.get("secret", server_only=True) == "real"
 
-        PersistentState.set("secret", "two", opts)
+        PersistentState.set("secret", "two", PersistentSetOptions(server_only=True))
         assert PersistentState.get("secret", server_only=True) == "two"
+        assert PersistentState.get("secret") == "plain"
+
+        listed = PersistentState.list(
+            PersistentListOptions(page=0, page_size=10, server_only=True)
+        )
+        assert (listed.count, [e.value for e in listed.entries]) == (1, ["two"])
+        listed = PersistentState.list(PersistentListOptions(page=0, page_size=10))
+        assert (listed.count, [e.value for e in listed.entries]) == (1, ["plain"])
 
         PersistentState.remove("secret")
-        assert _row("secret") is None
+        assert PersistentState.get("secret") is None
+        assert PersistentState.get("secret", server_only=True) == "two"
 
-
-def test_backend_server_only_write_takes_over_client_row(
-    app: Flask, db_session: Session
-) -> None:
-    """A value stored through the REST API before the backend wrote the key
-    is not returned by `get(server_only=True)`, and a server-only write
-    replaces it and sets the flag."""
-    with app.app_context():
-        assert _call(app, "PUT", "/secret", json={"value": "planted"})[1] == 200
-
-    with app.app_context(), use_context(create_context("acme", "dashboard")):
-        set_user(42)
-        assert PersistentState.get("secret") == "planted"
+        PersistentState.remove("secret", server_only=True)
         assert PersistentState.get("secret", server_only=True) is None
 
-        PersistentState.set("secret", "real", PersistentSetOptions(server_only=True))
-        assert PersistentState.get("secret", server_only=True) == "real"
-        row = _row("secret")
-        assert row is not None
-        assert row.server_only is True
 
-
-def test_regular_write_does_not_clear_server_only_flag(
-    app: Flask, db_session: Session
-) -> None:
-    """The flag sticks: a write without it is refused, also from backend."""
-    with app.app_context():
-        ExtensionStorageDAO.set(EXT, "secret", b'"a"', user_fk=42, server_only=True)
-        with pytest.raises(ExtensionStorageServerOnlyKey):
-            ExtensionStorageDAO.set(EXT, "secret", b'"b"', user_fk=42)
-        row = _row("secret")
-        assert row is not None
-        assert row.value == b'"a"'
-        assert row.server_only is True
-
-
-def test_dao_server_only_filter(app: Flask, db_session: Session) -> None:
-    """`server_only` on reads: None matches any row, a bool matches the flag."""
-    with app.app_context():
-        ExtensionStorageDAO.set(EXT, "secret", b"1", user_fk=42, server_only=True)
-        ExtensionStorageDAO.set(EXT, "prefs", b"2", user_fk=42)
-
-        assert ExtensionStorageDAO.get(EXT, "secret", user_fk=42) is not None
-        assert ExtensionStorageDAO.get(EXT, "secret", 42, server_only=False) is None
-        assert ExtensionStorageDAO.get(EXT, "prefs", 42, server_only=True) is None
-
-        entries, count = ExtensionStorageDAO.list_entries(EXT, user_fk=42)
-        assert count == 2
-        entries, count = ExtensionStorageDAO.list_entries(
-            EXT, user_fk=42, server_only=True
-        )
-        assert (count, [e.key for e in entries]) == (1, ["secret"])
-
-        assert not ExtensionStorageDAO.delete_by_key(
-            EXT, "secret", 42, server_only=False
-        )
-        assert ExtensionStorageDAO.delete_by_key(EXT, "secret", 42, server_only=True)
-
-
-def test_dao_delete_checks_server_only_in_the_delete_statement(
-    app: Flask, db_session: Session
-) -> None:
-    """The flag is checked by the DELETE itself, not by a lookup before it,
-    so a row turned server-only after such a lookup can't be deleted."""
-    statements: list[str] = []
-
-    def capture(*args: Any) -> None:
-        statements.append(args[2])
-
-    engine = db_session.get_bind()
-    with app.app_context():
-        ExtensionStorageDAO.set(EXT, "secret", b"1", user_fk=42, server_only=True)
-        event.listen(engine, "before_cursor_execute", capture)
-        try:
-            assert not ExtensionStorageDAO.delete_by_key(
-                EXT, "secret", 42, server_only=False
-            )
-        finally:
-            event.remove(engine, "before_cursor_execute", capture)
-
-    deletes = [s for s in statements if s.lstrip().upper().startswith("DELETE")]
-    assert len(deletes) == 1
-    assert "server_only" in deletes[0]
-    assert _row("secret") is not None
+def test_shared_accessor_server_only(app: Flask, db_session: Session) -> None:
+    """`.shared` takes the same flag."""
+    with app.app_context(), use_context(create_context("acme", "dashboard")):
+        shared = PersistentState.shared
+        shared.set("cfg", "real", PersistentSetOptions(server_only=True))
+        assert shared.get("cfg") is None
+        assert shared.get("cfg", server_only=True) == "real"
+        shared.remove("cfg", server_only=True)
+        assert shared.get("cfg", server_only=True) is None

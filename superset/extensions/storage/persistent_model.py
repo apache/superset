@@ -103,8 +103,10 @@ class ExtensionStorage(CoreExtensionStorageEntry, AuditMixinNullable, Model):
     value_size = Column(Integer, nullable=False)
     codec = Column(String(255), nullable=False, default="json")
     is_encrypted = Column(Boolean, nullable=False, default=False)
-    # Set by backend code through PersistentSetOptions(server_only=True).
-    # The storage REST API never returns, overwrites, or deletes such a row.
+    # Part of the scope, like user_fk: set by backend code through
+    # PersistentSetOptions(server_only=True), so a server-only row and a
+    # regular row can share a key. The storage REST API only ever sees rows
+    # where this is false.
     server_only = Column(Boolean, nullable=False, default=False)
 
     __table_args__ = (
@@ -118,6 +120,7 @@ class ExtensionStorage(CoreExtensionStorageEntry, AuditMixinNullable, Model):
             "resource_type",
             "resource_uuid",
             "key",
+            "server_only",
             name="uq_extension_storage_scoped_key",
         ),
         # Composite index covering all lookup dimensions

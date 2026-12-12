@@ -66,6 +66,7 @@ def _list(
         resource_uuid=options.resource_uuid,
         page=options.page,
         page_size=options.page_size,
+        server_only=options.server_only,
     )
     return PersistentListResult(
         entries=[
@@ -97,13 +98,13 @@ class SharedPersistentStateAccessor:
         Get a value from shared persistent state.
 
         :param key: The key to retrieve.
-        :param server_only: If True, return the value only if it was written
-            with `PersistentSetOptions(server_only=True)`, and None otherwise.
+        :param server_only: If True, read the server-only entry for `key`
+            (see `PersistentSetOptions.server_only`) instead of the regular one.
         :returns: The stored value, or None if not found.
         """
         extension_id = _get_extension_id()
         return ExtensionStorageDAO.get_decoded_value(
-            extension_id, key, user_fk=None, server_only=server_only or None
+            extension_id, key, user_fk=None, server_only=server_only
         )
 
     @transaction()
@@ -123,8 +124,6 @@ class SharedPersistentStateAccessor:
             MAX_VALUE_SIZE.
         :raises ExtensionStorageQuotaExceeded: if this write would exceed the
             extension's configured persistent storage quota.
-        :raises ExtensionStorageServerOnlyKey: if the key holds a server-only
-            value and `options.server_only` is not set.
         """
         extension_id = _get_extension_id()
         encrypt = options.encrypt if options is not None else False
@@ -155,14 +154,18 @@ class SharedPersistentStateAccessor:
         return _list(extension_id, user_fk=None, options=options)
 
     @transaction()
-    def remove(self, key: str) -> None:
+    def remove(self, key: str, *, server_only: bool = False) -> None:
         """
         Remove a value from shared persistent state.
 
         :param key: The key to remove.
+        :param server_only: If True, remove the server-only entry for `key`
+            instead of the regular one.
         """
         extension_id = _get_extension_id()
-        ExtensionStorageDAO.delete_by_key(extension_id, key, user_fk=None)
+        ExtensionStorageDAO.delete_by_key(
+            extension_id, key, user_fk=None, server_only=server_only
+        )
 
 
 class PersistentState(CorePersistentState):
@@ -182,14 +185,14 @@ class PersistentState(CorePersistentState):
         Get a value from user-scoped persistent state.
 
         :param key: The key to retrieve.
-        :param server_only: If True, return the value only if it was written
-            with `PersistentSetOptions(server_only=True)`, and None otherwise.
+        :param server_only: If True, read the server-only entry for `key`
+            (see `PersistentSetOptions.server_only`) instead of the regular one.
         :returns: The stored value, or None if not found.
         """
         extension_id = _get_extension_id()
         user_id = get_current_user_id("persistent_state")
         return ExtensionStorageDAO.get_decoded_value(
-            extension_id, key, user_fk=user_id, server_only=server_only or None
+            extension_id, key, user_fk=user_id, server_only=server_only
         )
 
     @staticmethod
@@ -208,8 +211,6 @@ class PersistentState(CorePersistentState):
             MAX_VALUE_SIZE.
         :raises ExtensionStorageQuotaExceeded: if this write would exceed the
             extension's configured persistent storage quota.
-        :raises ExtensionStorageServerOnlyKey: if the key holds a server-only
-            value and `options.server_only` is not set.
         """
         extension_id = _get_extension_id()
         user_id = get_current_user_id("persistent_state")
@@ -244,15 +245,19 @@ class PersistentState(CorePersistentState):
 
     @staticmethod
     @transaction()
-    def remove(key: str) -> None:
+    def remove(key: str, *, server_only: bool = False) -> None:
         """
         Remove a value from user-scoped persistent state.
 
         :param key: The key to remove.
+        :param server_only: If True, remove the server-only entry for `key`
+            instead of the regular one.
         """
         extension_id = _get_extension_id()
         user_id = get_current_user_id("persistent_state")
-        ExtensionStorageDAO.delete_by_key(extension_id, key, user_fk=user_id)
+        ExtensionStorageDAO.delete_by_key(
+            extension_id, key, user_fk=user_id, server_only=server_only
+        )
 
     #: Shared (global) persistent state accessor.
     #: Data stored via this accessor is visible to all users of the extension.

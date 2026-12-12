@@ -15028,10 +15028,6 @@ msgid "Stopped an unsafe database connection"
 msgstr ""
 
 #, python-format
-msgid "Storage key '%(key)s' is server-only and cannot be overwritten by this request."
-msgstr ""
-
-#, python-format
 msgid "Storage key exceeds the maximum allowed length of %(max_length)d characters."
 msgstr ""
 

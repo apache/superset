@@ -344,19 +344,16 @@ ctx.storage.persistent.set(
     'totp_secret', secret, PersistentSetOptions(encrypt=True, server_only=True)
 )
 secret = ctx.storage.persistent.get('totp_secret', server_only=True)
+ctx.storage.persistent.remove('totp_secret', server_only=True)
 ```
 
-For a server-only entry, the REST API:
+`server_only` is part of the entry's scope, like the user: a server-only entry and a regular entry under the same key are two separate entries. The REST API only ever works with regular entries, so it never lists, reads, changes or deletes a server-only one, and it can't tell whether one exists. A `set()` through the REST API on the same key just writes the regular entry.
 
-- leaves it out of `list()` results and of the total count
-- answers a `get()` or `remove()` as if the key did not exist
-- refuses a `set()` on the same key with HTTP 403
-
-Backend code keeps full access through `get`, `set`, `remove`, `list` and `ExtensionStorageDAO`. The flag can only be set from the backend, and it sticks: a later `set()` of the same key without `server_only=True` is refused, from the backend as well, so `remove()` the key first if it should become a regular entry again.
-
-Read the value back with `get(key, server_only=True)`. A user can still store a regular value under the same key through the REST API before the backend writes it, and this read ignores such a value. A server-only `set()` replaces it.
+Backend code reaches the server-only entry by passing `server_only=True` to `get()` and `remove()`, in `PersistentSetOptions` for `set()` and in `PersistentListOptions` for `list()`. Without it, these calls work with the regular entry, which the user can change through the REST API. With it, a value the user wrote that way is never returned in place of the server-only one. `ExtensionStorageDAO` sees both kinds, with the `server_only` column telling them apart.
 
 Server-only entries count toward the extension's `QUOTA_PER_EXTENSION` like any other entry (see [Quotas](#quotas)).
+
+Rolling the database back past the migration that adds the `server_only` column deletes the server-only entries, so they don't become reachable through the REST API again. Back them up first if you need to keep them.
 
 ### When to Use Tier 3
 

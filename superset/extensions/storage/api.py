@@ -24,9 +24,9 @@ ephemeral storage without direct backend code.
 All operations are user-scoped by default. Use `?shared=true` query param
 to access shared state visible to all users.
 
-Persistent entries that backend code wrote with `server_only=True` are out
-of reach here: list leaves them out, GET and DELETE answer as if the key did
-not exist, and PUT refuses to overwrite them (403).
+Persistent entries that backend code wrote with `server_only=True` live in
+their own scope, which this API never reads, writes or deletes. A key here
+and a server-only key of the same name are two separate entries.
 """
 
 from __future__ import annotations
@@ -49,7 +49,6 @@ from superset.extensions.storage.persistent_dao import (
     ExtensionStorageKeyTooLong,
     ExtensionStorageListPayloadTooLarge,
     ExtensionStorageQuotaExceeded,
-    ExtensionStorageServerOnlyKey,
     ExtensionStorageValueTooLarge,
 )
 from superset.extensions.storage.utils import get_extension_or_404, parse_ttl
@@ -483,7 +482,6 @@ class ExtensionStorageRestApi(BaseSupersetApi):
                 resource_uuid=resource_uuid,
                 page=page,
                 page_size=page_size,
-                server_only=False,
             )
         except ExtensionStorageListPayloadTooLarge as ex:
             return self.response(ex.status, message=ex.message)
@@ -573,9 +571,7 @@ class ExtensionStorageRestApi(BaseSupersetApi):
 
         shared = request.args.get("shared", "false").lower() == "true"
         user_fk = None if shared else g.user.id
-        entry = ExtensionStorageDAO.get(
-            extension_id, key, user_fk=user_fk, server_only=False
-        )
+        entry = ExtensionStorageDAO.get(extension_id, key, user_fk=user_fk)
         if entry is None:
             return self.response(200, result=None)
         if entry.codec not in SAFE_CODECS:
@@ -655,9 +651,6 @@ class ExtensionStorageRestApi(BaseSupersetApi):
             400:
               description: Invalid request body, codec not allowed over the
                 API, or value exceeds MAX_VALUE_SIZE
-            403:
-              description: The key holds a server-only value, which only
-                the extension backend can change
             404:
               description: Extension not found
             413:
@@ -708,7 +701,6 @@ class ExtensionStorageRestApi(BaseSupersetApi):
         except (
             ExtensionStorageKeyTooLong,
             ExtensionStorageQuotaExceeded,
-            ExtensionStorageServerOnlyKey,
             ExtensionStorageValueTooLarge,
         ) as ex:
             return self.response(ex.status, message=ex.message)
@@ -764,8 +756,6 @@ class ExtensionStorageRestApi(BaseSupersetApi):
 
         shared = request.args.get("shared", "false").lower() == "true"
         user_fk = None if shared else g.user.id
-        ExtensionStorageDAO.delete_by_key(
-            extension_id, key, user_fk=user_fk, server_only=False
-        )
+        ExtensionStorageDAO.delete_by_key(extension_id, key, user_fk=user_fk)
 
         return self.response(200, message="Value deleted successfully")

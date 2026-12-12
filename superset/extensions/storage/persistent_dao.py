@@ -149,21 +149,6 @@ class ExtensionStorageKeyTooLong(SupersetGenericErrorException):
         )
 
 
-class ExtensionStorageServerOnlyKey(SupersetGenericErrorException):
-    """Raised when a regular write targets a server-only entry."""
-
-    status = 403
-
-    def __init__(self, key: str) -> None:
-        super().__init__(
-            message=_(
-                "Storage key '%(key)s' is server-only and cannot be overwritten "
-                "by this request.",
-                key=key,
-            ),
-        )
-
-
 #: Matches the `key` column's `String(255)` definition in `ExtensionStorage`
 #: (`persistent_model.py`). Enforced here, at the DAO boundary, so every
 #: caller (REST API, ambient accessors, direct DAO use) gets a consistent
@@ -307,15 +292,14 @@ def _scope_filter(
     user_fk: int | None = None,
     resource_type: str | None = None,
     resource_uuid: str | None = None,
-    server_only: bool | None = None,
+    server_only: bool = False,
 ) -> list[object]:
     """Build the SQLAlchemy filter list for a scoped lookup."""
     filters: list[object] = [
         ExtensionStorage.extension_id == extension_id,
         ExtensionStorage.key == key,
+        ExtensionStorage.server_only == server_only,
     ]
-    if server_only is not None:
-        filters.append(ExtensionStorage.server_only == server_only)
     if user_fk is None:
         filters.append(ExtensionStorage.user_fk.is_(None))
     else:
@@ -336,16 +320,17 @@ def _list_scope_filter(
     user_fk: int | None = None,
     resource_type: str | None = None,
     resource_uuid: str | None = None,
-    server_only: bool | None = None,
+    server_only: bool = False,
 ) -> list[object]:
     """Build the SQLAlchemy filter list for a `list()` call.
 
     Same scope semantics as `_scope_filter` (an explicit None means "match
     the global/unset scope"), minus the `key` filter.
     """
-    filters: list[object] = [ExtensionStorage.extension_id == extension_id]
-    if server_only is not None:
-        filters.append(ExtensionStorage.server_only == server_only)
+    filters: list[object] = [
+        ExtensionStorage.extension_id == extension_id,
+        ExtensionStorage.server_only == server_only,
+    ]
     if user_fk is None:
         filters.append(ExtensionStorage.user_fk.is_(None))
     else:
@@ -417,12 +402,13 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         user_fk: int | None = None,
         resource_type: str | None = None,
         resource_uuid: str | None = None,
-        server_only: bool | None = None,
+        server_only: bool = False,
     ) -> ExtensionStorage | None:
         """Return the raw storage entry. The value field may be encrypted.
 
-        :param server_only: None matches any entry; True or False matches
-            only an entry whose `server_only` flag has that value.
+        :param server_only: Which of the key's two entries to return: the
+            regular one (default), or the one written with
+            `server_only=True`. Each is its own row, see `set`.
         """
         entry = (
             db.session.query(ExtensionStorage)
@@ -449,10 +435,14 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         user_fk: int | None = None,
         resource_type: str | None = None,
         resource_uuid: str | None = None,
+        server_only: bool = False,
     ) -> bytes | None:
-        """Return the raw (decrypted) value bytes, or None if not found."""
+        """Return the raw (decrypted) value bytes, or None if not found.
+
+        :param server_only: Same as `get`.
+        """
         entry = ExtensionStorageDAO.get(
-            extension_id, key, user_fk, resource_type, resource_uuid
+            extension_id, key, user_fk, resource_type, resource_uuid, server_only
         )
         if entry is None:
             return None
@@ -465,7 +455,7 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         user_fk: int | None = None,
         resource_type: str | None = None,
         resource_uuid: str | None = None,
-        server_only: bool | None = None,
+        server_only: bool = False,
     ) -> Any:
         """Return the value decoded with the codec it was written with.
 
@@ -504,7 +494,7 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         resource_uuid: str | None = None,
         page: int = 0,
         page_size: int = 10,
-        server_only: bool | None = None,
+        server_only: bool = False,
     ) -> tuple[list[ExtensionStorageListEntry], int]:
         """List entries in the given scope, most recently changed first.
 
@@ -521,9 +511,8 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         large) `value` column is fetched for any row, so an oversized
         request fails fast rather than reading data it will then reject.
 
-        :param server_only: Same as `get`. The filter is applied in SQL, so
-            `total_count`, paging and the payload size check only see
-            matching entries.
+        :param server_only: List only regular entries (default) or only
+            server-only ones, see `get`.
         :returns: (entries, total_count). `entries[i].value` is the raw
             (decrypted) payload — see `ExtensionStorageListEntry`.
         :raises ExtensionStorageListPayloadTooLarge: if the requested page's
@@ -590,12 +579,11 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
     ) -> ExtensionStorage:
         """Upsert a storage entry.  Encrypts value when encrypt=True.
 
-        `server_only=True` marks the entry as hidden from the storage REST
-        API (see `PersistentSetOptions.server_only`). The flag sticks: a
-        write with `server_only=False`, which is what every REST write is,
-        never replaces a server-only entry. The check runs inside the lock
-        below, so a concurrent backend write can't slip in between it and
-        the update.
+        `server_only` is part of the entry's scope, like `user_fk`: a
+        server-only entry and a regular entry under the same key are two
+        separate rows, and a write only ever replaces the row in its own
+        scope. The storage REST API only works with regular entries (see
+        `PersistentSetOptions.server_only`).
 
         The select-then-insert/update below is guarded by a distributed lock
         scoped to the whole extension, for two independent reasons:
@@ -624,8 +612,6 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
             MAX_VALUE_SIZE.
         :raises ExtensionStorageQuotaExceeded: if writing `value` would push
             the extension over its total storage quota.
-        :raises ExtensionStorageServerOnlyKey: if `server_only` is False and
-            the existing entry is server-only.
         """
         _validate_key_length(key)
         _validate_value_size(value)
@@ -645,14 +631,17 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
                 .filter(
                     and_(
                         *_scope_filter(
-                            extension_id, key, user_fk, resource_type, resource_uuid
+                            extension_id,
+                            key,
+                            user_fk,
+                            resource_type,
+                            resource_uuid,
+                            server_only,
                         )
                     )
                 )
                 .first()
             )
-            if entry is not None and entry.server_only and not server_only:
-                raise ExtensionStorageServerOnlyKey(key)
             new_size = len(stored_value)
             existing_size = entry.value_size if entry is not None else 0
             _check_quota(extension_id, new_size, existing_size)
@@ -661,7 +650,6 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
                 entry.value_size = new_size
                 entry.codec = codec
                 entry.is_encrypted = encrypt
-                entry.server_only = server_only
             else:
                 entry = ExtensionStorage(
                     extension_id=extension_id,
@@ -719,7 +707,7 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         user_fk: int | None = None,
         resource_type: str | None = None,
         resource_uuid: str | None = None,
-        server_only: bool | None = None,
+        server_only: bool = False,
     ) -> bool:
         """Delete a single entry by key. Returns True if a row was removed.
 
@@ -728,13 +716,10 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         docstring), so two concurrent writes to the same scoped key can
         never land as duplicate rows in the first place.
 
-        :param server_only: Same as `get`. An entry that doesn't match is
-            left in place and reported as not found. The filter is part of
-            the DELETE statement itself, not a lookup before it, so a
-            concurrent `set(server_only=True)` on the same row can't be
-            undone by a delete that only looked at the row before it.
+        :param server_only: Same as `get`. The other entry under the same
+            key, if any, is left in place.
         """
-        deleted = (
+        entry = (
             db.session.query(ExtensionStorage)
             .filter(
                 and_(
@@ -748,6 +733,10 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
                     )
                 )
             )
-            .delete(synchronize_session=False)
+            .first()
         )
-        return deleted > 0
+        if entry is None:
+            return False
+        db.session.delete(entry)
+        db.session.flush()
+        return True
