@@ -774,8 +774,12 @@ export default function transformProps(
   // Claim display names up front in sorted order, so when two series share a
   // candidate name, which one keeps it does not depend on the order the
   // series are first looked up in (query column order, value sort, legend
-  // state).
-  [...takenSeriesNames].sort().forEach(name => getSeriesDisplayName(name));
+  // state). Only data columns take part: a label map key whose column
+  // rebaseForecastDatum renamed never renders, so it must not take a name a
+  // rendered series could use.
+  Object.keys(rebasedData[0] ?? {})
+    .sort()
+    .forEach(name => getSeriesDisplayName(name));
   // `legendState` is keyed by the rendered series names, while the totals and
   // value-label helpers look series up by their data keys. Mirror the state of
   // each series renamed by getSeriesDisplayName onto its data key. A renamed

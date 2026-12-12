@@ -6054,6 +6054,49 @@ test('picks the same series to keep a shared verbose name whatever the metric or
   expect(reversed).toEqual(forward);
 });
 
+test('a label map key renamed away in the data does not claim a shared verbose name', () => {
+  // the datasource gives `sum__revenue, PS4` a verbose name of its own, so its
+  // data column is renamed and only `sum__sales, PS4` renders as `Sales, PS4`
+  const { echartOptions, labelMap } = transformProps(
+    createTestChartProps({
+      formData: {
+        metrics: ['sum__sales', 'sum__revenue'],
+        groupby: ['platform'],
+      },
+      queriesData: [
+        createTestQueryData(
+          [
+            {
+              __timestamp: BASE_TIMESTAMP,
+              'sum__sales, PS4': 50,
+              'sum__revenue, PS4': 70,
+            },
+          ],
+          {
+            label_map: {
+              'sum__sales, PS4': ['sum__sales', 'PS4'],
+              'sum__revenue, PS4': ['sum__revenue', 'PS4'],
+            },
+          },
+        ),
+      ],
+      datasource: {
+        verboseMap: {
+          sum__sales: 'Sales',
+          sum__revenue: 'Sales',
+          'sum__revenue, PS4': 'Console revenue',
+        },
+      },
+    }),
+  );
+  const names = (echartOptions.series as VerboseNameTestSeries[])
+    .map(s => s.name)
+    .sort();
+
+  expect(names).toEqual(['Console revenue', 'Sales, PS4']);
+  expect(labelMap['Sales, PS4']).toEqual(['sum__sales', 'PS4']);
+});
+
 test('counts a visible series renamed by a metric verbose name in the stacked total', () => {
   // legendState is keyed by the rendered (verbose) series names
   const chartProps = {
