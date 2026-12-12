@@ -410,6 +410,8 @@ def test_operator_validator_requires_consecutive_matching_results(
         (75.0, [100.0], "decrease", ">=", 20, True),
         (90.0, [100.0], "decrease", ">=", 20, False),
         (-60.0, [-100.0], "increase", ">=", 40, True),
+        (129.0, [100.0], "increase", ">=", 29, True),
+        (129.0, [100.0], "increase", "<", 29, False),
         (105.0, [100.0], "increase", "<", 10, True),
         (50.0, [100.0], "increase", "<", 10, False),
         (150.0, [100.0], "decrease", "<", 10, False),

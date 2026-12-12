@@ -164,7 +164,7 @@ class AlertCommand(BaseCommand):
             previous = values[index + 1]
             if previous == 0:
                 return (False, "Percent change undefined: previous value is 0")
-            pct_change = ((current - previous) / abs(previous)) * 100
+            pct_change = round(((current - previous) / abs(previous)) * 100, 9)
             if direction == "increase" and pct_change <= 0:
                 return (False, None)
             if direction == "decrease" and pct_change >= 0:
