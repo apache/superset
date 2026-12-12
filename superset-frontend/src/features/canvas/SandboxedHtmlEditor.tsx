@@ -18,6 +18,7 @@
  */
 
 import { useState } from 'react';
+import { isEqual } from 'lodash-es';
 import { t } from '@apache-superset/core/translation';
 import { Alert } from '@apache-superset/core/components';
 import { SupersetClient } from '@superset-ui/core';
@@ -37,11 +38,13 @@ interface EditorProps {
   selectedId?: string;
   disabled: boolean;
   onSaved: (revision: number) => void;
+  onConflict: () => void;
 }
 
 interface Edit {
-  revision: number;
   id?: string;
+  widgetId?: string;
+  originalProps?: Record<string, unknown>;
   description: string;
   source: string;
   bindings: string;
@@ -56,6 +59,7 @@ export default function SandboxedHtmlEditor({
   selectedId,
   disabled,
   onSaved,
+  onConflict,
 }: EditorProps) {
   const [edit, setEdit] = useState<Edit>();
   const [saving, setSaving] = useState(false);
@@ -66,10 +70,20 @@ export default function SandboxedHtmlEditor({
       : undefined;
   const props = selected ? result.widgets?.[selected]?.props : undefined;
 
+  // Follow unrelated draft updates, but never overwrite a concurrent widget edit.
+  const conflict = Boolean(
+    edit?.id &&
+    (!edit.widgetId ||
+      result.definition.nodes[edit.id]?.widgetId !== edit.widgetId ||
+      result.widgetTypes[edit.id] !== widgetType ||
+      !isEqual(result.widgets?.[edit.widgetId]?.props, edit.originalProps)),
+  );
+
   function open() {
     setError(undefined);
     setEdit({
-      revision: result.revision,
+      widgetId: selected,
+      originalProps: props,
       id: props ? selectedId : undefined,
       description: String(props?.description ?? ''),
       source: String(
@@ -82,7 +96,7 @@ export default function SandboxedHtmlEditor({
   }
 
   async function apply() {
-    if (!edit || saving || disabled) return;
+    if (!edit || saving || disabled || conflict) return;
     let bindings: unknown;
     try {
       bindings = JSON.parse(edit.bindings);
@@ -109,16 +123,23 @@ export default function SandboxedHtmlEditor({
         method: 'PATCH',
         endpoint: '/api/v1/canvas/draft',
         headers: { [DRAFT_TOKEN_HEADER]: draftToken },
-        jsonPayload: { revision: edit.revision, ops: [op] },
+        jsonPayload: { revision: result.revision, ops: [op] },
       });
       onSaved(json.result.revision);
       setEdit(undefined);
-    } catch {
-      setError(
-        t(
-          'Could not update the draft. Check the bindings, widget permissions and draft revision.',
-        ),
-      );
+    } catch (response) {
+      if (response instanceof Response && response.status === 409) {
+        onConflict();
+        setError(
+          t('The draft changed. Try applying again after it refreshes.'),
+        );
+      } else {
+        setError(
+          t(
+            'Could not update the draft. Check the bindings and widget permissions.',
+          ),
+        );
+      }
     } finally {
       setSaving(false);
     }
@@ -140,10 +161,20 @@ export default function SandboxedHtmlEditor({
           onHandledPrimaryAction={apply}
           primaryButtonName={t('Apply to draft')}
           primaryButtonLoading={saving}
+          disablePrimaryButton={disabled || conflict}
           width="760px"
         >
           <Space direction="vertical" css={{ width: '100%' }}>
-            {error && <Alert type="error" message={error} />}
+            {conflict ? (
+              <Alert
+                type="warning"
+                message={t(
+                  'This widget changed in another edit. Copy your changes before reopening it.',
+                )}
+              />
+            ) : (
+              error && <Alert type="error" message={error} />
+            )}
             <label>
               {t('Description')}
               <Input

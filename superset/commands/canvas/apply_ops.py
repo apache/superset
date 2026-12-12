@@ -326,7 +326,9 @@ class ApplyCanvasOperationsCommand(BaseCommand):
             )
 
 
-def checked_widgets(pending: dict[str, StoredWidget]) -> dict[str, StoredWidget]:
+def checked_widgets(
+    pending: dict[str, StoredWidget], rows: dict[str, Widget]
+) -> dict[str, StoredWidget]:
     """
     ``pending`` with each widget's props at its type's current schema version,
     as its type's own ``validate_control_values`` accepts them, or
@@ -345,12 +347,13 @@ def checked_widgets(pending: dict[str, StoredWidget]) -> dict[str, StoredWidget]
                     {"/widgetType": [f"unknown widget {stored.widget_type!r}"]},
                 )
             if stored.widget_type == SANDBOX_TYPE:
-                # A draft may outlive its author's dataset grants.
+                # Recheck new bindings against current grants, allowing retitles.
                 props, _ = entity_props(
                     stored.widget_type,
                     stored.props,
                     stored.schema_version,
                     widget_types,
+                    previous=rows[widget_id].props if widget_id in rows else None,
                 )
             else:
                 props = checked_props(widget, stored.props, stored.schema_version)
@@ -411,7 +414,7 @@ def save_widgets(
         )
     updated: list[str] = []
     changes: list[AppliedOperation] = []
-    for widget_id, widget in checked_widgets(pending).items():
+    for widget_id, widget in checked_widgets(pending, rows).items():
         if widget.revision is None:
             db.session.add(
                 Widget(

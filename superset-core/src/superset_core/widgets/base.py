@@ -86,24 +86,12 @@ def _unknown_keys(
         parsed = getattr(model, known[key])
         if isinstance(parsed, BaseModel):
             errors.extend(_unknown_keys(parsed, value, (*loc, key)))
-        elif isinstance(parsed, dict) and isinstance(value, dict):
-            errors.extend(_mapping_errors(parsed, value, (*loc, key)))
         elif isinstance(parsed, list) and isinstance(value, list):
             for index, (item, raw_item) in enumerate(zip(parsed, value, strict=False)):
                 if isinstance(item, BaseModel):
                     errors.extend(
                         _unknown_keys(item, raw_item, (*loc, key, str(index)))
                     )
-    return errors
-
-
-def _mapping_errors(
-    parsed: dict[str, Any], raw: dict[str, Any], loc: tuple[str, ...]
-) -> list[dict[str, Any]]:
-    errors = []
-    for name, item in parsed.items():
-        if isinstance(item, BaseModel):
-            errors.extend(_unknown_keys(item, raw.get(name), (*loc, str(name))))
     return errors
 
 

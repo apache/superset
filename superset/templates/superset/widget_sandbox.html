@@ -79,7 +79,9 @@ under the License.
       else call.resolve(data.value);
     }
   };
-  const session = new URLSearchParams(location.search).get('session');
-  parent.postMessage('superset.widget-bridge/1/' + session, location.origin, [port2]);
+  // The parent serves this shell. Use its URL origin despite the opaque sandbox.
+  const shell = new URL(location.href);
+  const session = shell.searchParams.get('session');
+  parent.postMessage('superset.widget-bridge/1/' + session, shell.origin, [port2]);
 })();
 </script>

@@ -35,6 +35,7 @@ from typing import Annotated, Any, ClassVar, Literal
 from flask import current_app
 from pydantic import (
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Discriminator,
     Field,
@@ -343,6 +344,11 @@ class DataBinding(MetricControl):
             ) from None
 
 
+def _validate_named_binding(value: Any) -> DataBinding:
+    """Reject undeclared fields before parsing a named binding can discard them."""
+    return DataBinding.model_validate(value, extra="forbid")
+
+
 class SandboxedHtmlControls(BaseModel):
     """A self-contained page and the only bindings it may request by name."""
 
@@ -351,7 +357,10 @@ class SandboxedHtmlControls(BaseModel):
         description="Self-contained HTML using window.supersetWidget.data(name).",
     )
     description: str = Field(min_length=1, max_length=1024, pattern=r"\S")
-    bindings: dict[Annotated[str, Field(pattern=BINDING_NAME)], DataBinding] = Field(
+    bindings: dict[
+        Annotated[str, Field(pattern=BINDING_NAME)],
+        Annotated[DataBinding, BeforeValidator(_validate_named_binding)],
+    ] = Field(
         default_factory=dict,
         max_length=16,
         description="Named chart bindings keyed by ASCII identifiers.",

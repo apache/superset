@@ -216,6 +216,7 @@ export default function CanvasBody({
             actions.busy ||
             layout.revision !== result.revision
           }
+          onConflict={reload}
           onSaved={revision => {
             layout.adopt(revision);
             reload();

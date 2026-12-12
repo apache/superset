@@ -1603,6 +1603,9 @@ msgstr ""
 msgid "Add required control values to save chart"
 msgstr ""
 
+msgid "Add sandboxed HTML"
+msgstr ""
+
 msgid "Add service credentials"
 msgstr ""
 
@@ -1986,6 +1989,9 @@ msgid "Allow this database to be explored"
 msgstr ""
 
 msgid "Allow this database to be queried in SQL Lab"
+msgstr ""
+
+msgid "Allow this widget to publish filters"
 msgstr ""
 
 msgid "Allow users to select multiple values"
@@ -2542,6 +2548,12 @@ msgid "Apply or Discard the changes from \"Sync columns from source\" first."
 msgstr ""
 
 msgid "Apply the level 1 date range to this level's time column."
+msgstr ""
+
+msgid "Apply to draft"
+msgstr ""
+
+msgid "Apply to preview on the draft canvas. Publishing changes a shared widget everywhere it appears."
 msgstr ""
 
 msgid "April"
@@ -4776,6 +4788,9 @@ msgstr ""
 msgid "Could not save this schedule"
 msgstr ""
 
+msgid "Could not update the draft. Check the bindings and widget permissions."
+msgstr ""
+
 msgid "Could not validate the user in the current session."
 msgstr ""
 
@@ -6605,6 +6620,9 @@ msgstr ""
 msgid "Edit role"
 msgstr ""
 
+msgid "Edit sandboxed HTML"
+msgstr ""
+
 msgid "Edit tag"
 msgstr ""
 
@@ -6867,6 +6885,9 @@ msgstr ""
 msgid "Enter Primary Credentials"
 msgstr ""
 
+msgid "Enter a description and an HTML document."
+msgstr ""
+
 msgid "Enter a name for this sheet"
 msgstr ""
 
@@ -6947,6 +6968,9 @@ msgid "Enter the values that were masked on export to import this database."
 msgstr ""
 
 msgid "Enter theme name"
+msgstr ""
+
+msgid "Enter valid JSON for the named bindings."
 msgstr ""
 
 msgid "Enter values"
@@ -8279,6 +8303,9 @@ msgid "H3"
 msgstr ""
 
 msgid "H3 Column"
+msgstr ""
+
+msgid "HTML document"
 msgstr ""
 
 msgid "HTTP Path"
@@ -10446,6 +10473,9 @@ msgstr ""
 msgid "Name your folder and to edit it later, click on the folder name"
 msgstr ""
 
+msgid "Named bindings (JSON)"
+msgstr ""
+
 msgid "Named instances can't be entered as the host. Enter only the host and the port the instance listens on, or connect with a SQLAlchemy URI instead."
 msgstr ""
 
@@ -11217,6 +11247,10 @@ msgid "Opacity of deselected series."
 msgstr ""
 
 msgid "Opacity, expects values between 0 and 100"
+msgstr ""
+
+#, python-format
+msgid "Open %s"
 msgstr ""
 
 msgid "Open Datasource tab"
@@ -13286,6 +13320,9 @@ msgid "Samples for dataset could not be retrieved."
 msgstr ""
 
 msgid "Samples for datasource could not be retrieved."
+msgstr ""
+
+msgid "Sandboxed HTML"
 msgstr ""
 
 msgid "Sankey Chart"
@@ -15897,6 +15934,9 @@ msgstr ""
 msgid "The draft changed since your revision; reload it."
 msgstr ""
 
+msgid "The draft changed. Try applying again after it refreshes."
+msgstr ""
+
 msgid "The embedded guest private key could not be read. Provide a PEM private key and its correct passphrase (leave the passphrase empty for an unencrypted key)."
 msgstr ""
 
@@ -16299,6 +16339,9 @@ msgstr ""
 
 #, python-format
 msgid "The sample row limit was reached. This %s may contain more rows."
+msgstr ""
+
+msgid "The sandboxed widget could not load."
 msgstr ""
 
 #, python-format
@@ -17464,6 +17507,9 @@ msgid "This was triggered by:"
 msgid_plural "This may be triggered by:"
 msgstr[0] ""
 msgstr[1] ""
+
+msgid "This widget changed in another edit. Copy your changes before reopening it."
+msgstr ""
 
 msgid "This widget is unavailable"
 msgstr ""

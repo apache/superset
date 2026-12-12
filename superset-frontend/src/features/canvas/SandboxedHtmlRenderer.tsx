@@ -96,7 +96,7 @@ export default function SandboxedHtmlRenderer(widget: CanvasRendererProps) {
         draftToken,
         versionUuid,
         log,
-        bindings: new Set(Object.keys(JSON.parse(bindings))),
+        bindings: JSON.parse(bindings),
         emitsFilter,
         resize,
         offerLink,

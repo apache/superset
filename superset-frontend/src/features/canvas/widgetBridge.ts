@@ -20,7 +20,9 @@
 import type { canvas } from '@apache-superset/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import {
+  type DataBinding,
   fetchPlacementData,
+  grainedColumn,
   type RuntimeFilterValue,
 } from './echarts/chartData';
 import type { CanvasLogger } from './useCanvasLogger';
@@ -33,7 +35,7 @@ interface Session {
   widgetId: string;
   draftToken?: string;
   versionUuid?: string;
-  bindings: Set<string>;
+  bindings: Record<string, DataBinding>;
   emitsFilter: boolean;
   log: CanvasLogger;
   resize: (height: number) => void;
@@ -84,6 +86,7 @@ async function readData(
     draftToken,
     versionUuid,
     namedBinding: { widgetId, name },
+    grained: grainedColumn(session.bindings[name]),
     filters: session.filters(),
   });
   const names = Object.keys(rows[0] ?? coltypes);
@@ -136,7 +139,10 @@ export function serveBridge(port: MessagePort, session: Session) {
     let result: unknown;
     switch (method) {
       case 'data': {
-        if (typeof value !== 'string' || !bindings.has(value)) {
+        if (
+          typeof value !== 'string' ||
+          !Object.prototype.hasOwnProperty.call(bindings, value)
+        ) {
           fail('unknown_binding');
           return;
         }

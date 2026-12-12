@@ -68,6 +68,14 @@ export interface DataBinding {
   orderBy?: { field: string; descending?: boolean }[];
 }
 
+/** The column the server groups by the grain: the first non-empty dimension. */
+export function grainedColumn(binding: DataBinding | undefined) {
+  const column = binding?.dimensions?.find(Boolean);
+  return binding?.timeGrain && column
+    ? { column, grain: binding.timeGrain }
+    : undefined;
+}
+
 /** The value a `filter.select` widget publishes to the widgets in its scope. */
 export interface SelectFilterValue {
   datasetId: number;
