@@ -79,6 +79,38 @@ def test_convert_dttm(
     assert_convert_dttm(spec, target_type, expected_result, dttm)
 
 
+@pytest.mark.parametrize(
+    "method,value,expected",
+    [
+        ("epoch_to_dttm", "1700000000", datetime(2023, 11, 14, 22, 13, 20)),
+        ("epoch_to_dttm", "1700000000.5", datetime(2023, 11, 14, 22, 13, 20, 500000)),
+        # A column expression must not bind to INTERVAL alone.
+        ("epoch_to_dttm", "1700003600 - 3600", datetime(2023, 11, 14, 22, 13, 20)),
+        (
+            "epoch_ms_to_dttm",
+            "1700000000123",
+            datetime(2023, 11, 14, 22, 13, 20, 123000),
+        ),
+        (
+            "epoch_us_to_dttm",
+            "1700000000123456",
+            datetime(2023, 11, 14, 22, 13, 20, 123456),
+        ),
+    ],
+)
+def test_epoch_to_dttm(method: str, value: str, expected: datetime) -> None:
+    """Epoch expressions run on DuckDB and give UTC in any session time zone."""
+    from sqlalchemy import create_engine, text
+
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+
+    expression = getattr(DuckDBEngineSpec, method)().format(col=value)
+    engine = create_engine("duckdb:///:memory:")
+    with engine.connect() as conn:
+        conn.execute(text("SET TimeZone = 'Asia/Kolkata'"))
+        assert conn.execute(text(f"SELECT {expression}")).scalar() == expected
+
+
 @with_config({"VERSION_STRING": "1.0.0"})
 def test_get_extra_params(mocker: MockerFixture) -> None:
     """
