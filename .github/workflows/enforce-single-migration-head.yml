@@ -21,7 +21,9 @@ on:
       - "master"
       - "[0-9].[0-9]*"
   pull_request:
-    types: [synchronize, opened, reopened, ready_for_review]
+    # Not on ready_for_review: no job here skips drafts, and results stay
+    # on the commit, so marking a draft ready has nothing to re-check.
+    types: [synchronize, opened, reopened]
 
 # No `paths:` filter on purpose: this job is a required status check, and a
 # required check that never runs for a given PR blocks that PR from merging
