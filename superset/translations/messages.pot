@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-11 13:16+0100\n"
+"POT-Creation-Date: 2026-12-11 16:33-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -481,6 +481,10 @@ msgstr ""
 
 #, python-format
 msgid "%s (copy from %s)"
+msgstr ""
+
+#, python-format
+msgid "%s (missing)"
 msgstr ""
 
 #, python-format
@@ -2715,10 +2719,10 @@ msgstr ""
 msgid "Apply filters"
 msgstr ""
 
-msgid "Apply or Discard the changes from \"Sync columns from source\" first."
+msgid "Apply metrics on"
 msgstr ""
 
-msgid "Apply metrics on"
+msgid "Apply or Discard the changes from \"Sync columns from source\" first."
 msgstr ""
 
 msgid "Apply the level 1 date range to this level's time column."
@@ -6285,6 +6289,12 @@ msgstr ""
 msgid "Deselect the items you cannot modify and try again."
 msgstr ""
 
+msgid "Deselected series"
+msgstr ""
+
+msgid "Deselected series opacity"
+msgstr ""
+
 msgid "Design with"
 msgstr ""
 
@@ -7072,6 +7082,9 @@ msgid "Enable row expansion in schemas"
 msgstr ""
 
 msgid "Enable server side pagination of results (experimental feature)"
+msgstr ""
+
+msgid "Enable the Highlight button in the legend."
 msgstr ""
 
 msgid "Enables rendering of icons for GeoJSON points"
@@ -8659,6 +8672,9 @@ msgid "High price"
 msgstr ""
 
 msgid "Highest value for each period."
+msgstr ""
+
+msgid "Highlight"
 msgstr ""
 
 msgid "Histogram"
@@ -11109,6 +11125,9 @@ msgstr ""
 msgid "No semantic views were deleted because other assets depend on %s."
 msgstr ""
 
+msgid "No series available"
+msgstr ""
+
 msgid "No sort (original order)"
 msgstr ""
 
@@ -11553,6 +11572,9 @@ msgid "Opacity of area chart."
 msgstr ""
 
 msgid "Opacity of bubbles, 0 means completely transparent, 1 means opaque"
+msgstr ""
+
+msgid "Opacity of deselected series."
 msgstr ""
 
 msgid "Opacity, expects values between 0 and 100"
@@ -13505,6 +13527,9 @@ msgstr ""
 msgid "Run selection"
 msgstr ""
 
+msgid "Run the chart to load series"
+msgstr ""
+
 msgid "Running"
 msgstr ""
 
@@ -14309,6 +14334,9 @@ msgstr ""
 msgid "Select semantic views"
 msgstr ""
 
+msgid "Select series"
+msgstr ""
+
 msgid "Select shape for computing values. \"FIXED\" sets all zoom levels to the same size. \"LINEAR\" increases sizes linearly based on specified slope. \"EXP\" increases sizes exponentially based on specified exponent"
 msgstr ""
 
@@ -14346,6 +14374,9 @@ msgid "Select the fixed color"
 msgstr ""
 
 msgid "Select the geojson column"
+msgstr ""
+
+msgid "Select the legend series to fade."
 msgstr ""
 
 msgid "Select the map tile provider. MapLibre is open-source and requires no API key. Mapbox requires MAPBOX_API_KEY to be configured in Superset."
@@ -14692,9 +14723,6 @@ msgid_plural "Show %s more changes"
 msgstr[0] ""
 msgstr[1] ""
 
-msgid "Show All/Invert buttons in legend"
-msgstr ""
-
 msgid "Show Bubbles"
 msgstr ""
 
@@ -14702,6 +14730,9 @@ msgid "Show CREATE VIEW statement"
 msgstr ""
 
 msgid "Show Dashboard"
+msgstr ""
+
+msgid "Show Highlight button in legend"
 msgstr ""
 
 msgid "Show Labels"
@@ -14792,6 +14823,9 @@ msgid "Show column summaries"
 msgstr ""
 
 msgid "Show columns subtotal"
+msgstr ""
+
+msgid "Show control buttons in legend"
 msgstr ""
 
 msgid "Show empty columns"
@@ -16244,15 +16278,11 @@ msgid "The default catalog that should be used for the connection."
 msgstr ""
 
 #, python-format
-msgid ""
-"The default datetime column \"%s\" is not a column of this dataset. "
-"Choose another default datetime column."
+msgid "The default datetime column \"%s\" is not a column of this dataset. Choose another default datetime column."
 msgstr ""
 
 #, python-format
-msgid ""
-"The default datetime column \"%s\" will be removed. Choose another "
-"default datetime column."
+msgid "The default datetime column \"%s\" will be removed. Choose another default datetime column."
 msgstr ""
 
 msgid "The default schema that should be used for the connection."
@@ -18229,7 +18259,7 @@ msgstr[1] ""
 msgid "Today"
 msgstr ""
 
-msgid "Toggle to show/hide the \"All/Invert\" buttons in the legend."
+msgid "Toggle to show/hide the All, Invert, and Highlight buttons in the legend."
 msgstr ""
 
 msgid "Token Request URI"
