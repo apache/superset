@@ -615,12 +615,9 @@ class TestDatasourceApi(SupersetTestCase):
 
     @pytest.mark.usefixtures("app_context", "virtual_dataset")
     def test_get_column_values_no_datasource_access(self):
-        # Allow gamma user to use this endpoint, but does not have datasource access
-        perm = security_manager.find_permission_view_menu(
-            "can_get_column_values", "Datasource"
-        )
-        gamma_role = security_manager.find_role("Gamma")
-        security_manager.add_permission_role(gamma_role, perm)
+        # The stock Gamma role may use this endpoint, but this user has no
+        # access to the datasource itself, so the object-level check refuses.
+        security_manager.sync_role_definitions()
 
         self.login(GAMMA_USERNAME)
         table = self.get_virtual_dataset()
@@ -631,6 +628,42 @@ class TestDatasourceApi(SupersetTestCase):
             response["message"]
             == "You do not have permission to access this datasource"
         )
+
+    @pytest.mark.usefixtures("app_context", "virtual_dataset")
+    def test_gamma_datasource_read_endpoints_with_access(self):
+        """Stock Gamma can use the Explore datasource read endpoints.
+
+        Column-value suggestions, compatible member discovery and SQL
+        expression validation are needed to build a chart on a granted
+        dataset. Role sync is what ``superset init`` runs on upgrade, so
+        sync first, then grant access to this dataset only.
+        """
+        security_manager.sync_role_definitions()
+        table = self.get_virtual_dataset()
+
+        with _gamma_granted(("datasource_access", table.get_perm())):
+            self.login(GAMMA_USERNAME)
+
+            rv = self.client.get(
+                f"api/v1/datasource/table/{table.id}/column/col1/values/"
+            )
+            assert rv.status_code == 200
+            assert 1 in rv.json["result"]
+
+            rv = self.client.post(
+                f"api/v1/datasource/table/{table.id}/compatible",
+                json={"selected_metrics": [], "selected_dimensions": []},
+            )
+            assert rv.status_code == 200
+            assert "compatible_metrics" in rv.json["result"]
+            assert "compatible_dimensions" in rv.json["result"]
+
+            rv = self.client.post(
+                f"api/v1/datasource/table/{table.id}/validate_expression/",
+                json={"expression": "col1 > 1", "expression_type": "where"},
+            )
+            assert rv.status_code == 200
+            assert rv.json["result"] == []
 
     @pytest.mark.usefixtures("app_context", "virtual_dataset")
     @patch("superset.models.helpers.ExploreMixin.values_for_column")

@@ -6639,6 +6639,35 @@ def test_gamma_receives_no_semantic_write_pvm() -> None:
     assert sm._is_gamma_pvm(_pvm("can_read", "SemanticView"))
 
 
+def test_gamma_receives_datasource_read_pvms() -> None:
+    """Explore read operations on a datasource reach Gamma.
+
+    Column-value suggestions, SQL expression validation and compatible
+    member discovery are read operations a Gamma user needs to build a
+    chart on a granted dataset, and each endpoint still checks access to
+    the specific datasource. ``Datasource`` is in
+    ``GAMMA_READ_ONLY_MODEL_VIEWS``, so without a ``READ_ONLY_PERMISSION``
+    entry ``_is_alpha_only`` withholds these permissions from Gamma while
+    Alpha receives them. Writes on ``Datasource`` stay Alpha-tier.
+    """
+    sm = _classifier()
+    for permission in (
+        "can_get_column_values",
+        "can_validate_expression",
+        "can_compatible",
+    ):
+        pvm = _pvm(permission, "Datasource")
+        assert permission in sm.READ_ONLY_PERMISSION
+        assert not sm._is_admin_only(pvm)
+        assert not sm._is_alpha_only(pvm)
+        assert sm._is_alpha_pvm(pvm)
+        assert sm._is_gamma_pvm(pvm)
+
+    write = _pvm("can_write", "Datasource")
+    assert sm._is_alpha_only(write)
+    assert not sm._is_gamma_pvm(write)
+
+
 def test_export_as_example_is_admin_only() -> None:
     """``can_export_as_example on Dashboard`` stays off Alpha and Gamma.
 
