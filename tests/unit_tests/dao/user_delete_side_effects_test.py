@@ -34,6 +34,7 @@ from superset.daos.user import UserDAO, UserDeletionBlockedError
 from superset.reports.models import ReportSchedule, ReportScheduleType
 from superset.subjects.sync import sync_user_subject
 from superset.tasks.types import ExecutorType, FixedExecutor
+from superset.utils.core import override_user
 from tests.unit_tests.fixtures.common import after_each  # noqa: F401
 
 
@@ -228,6 +229,41 @@ def test_alert_whose_query_ran_as_the_deleted_user_is_deactivated(
     with _dynamic_executor(), _executors(ExecutorType.EDITOR):
         _delete(leaver)
     assert _active(schedule.id) is False
+
+
+def test_report_shared_by_two_users_deleted_together_is_deactivated(
+    after_each: None,  # noqa: F811
+) -> None:
+    creator = _make_user("creator")
+    modifier = _make_user("modifier")
+    schedule = _schedule(
+        "shared", creator=creator, modifier=modifier, editors=[creator, modifier]
+    )
+    with _executors(ExecutorType.CREATOR, ExecutorType.MODIFIER):
+        UserDAO.delete([creator, modifier])
+        db.session.flush()
+    assert _active(schedule.id) is False
+
+
+def test_deactivating_a_report_keeps_its_last_modifier(
+    after_each: None,  # noqa: F811
+) -> None:
+    deleting_admin = _make_user("admin", _admin_role())
+    leaver = _make_user("leaver")
+    colleague = _make_user("colleague")
+    schedule = _schedule(
+        "created by the leaver",
+        creator=leaver,
+        modifier=colleague,
+        editors=[leaver],
+    )
+    changed_on = schedule.changed_on
+    with override_user(deleting_admin), _executors(ExecutorType.CREATOR):
+        _delete(leaver)
+    assert _active(schedule.id) is False
+    schedule = db.session.get(ReportSchedule, schedule.id)
+    assert schedule.changed_by_fk == colleague.id
+    assert schedule.changed_on == changed_on
 
 
 # --------------------------------------------------------------------------
