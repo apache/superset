@@ -126,7 +126,7 @@ jobs:
           distribution: "zulu"
           java-version: "21"
       - name: Install Graphviz
-        uses: awalsh128/cache-apt-pkgs-action@009d70260b0f2e115cfa77447f8bd04c8e797064 # v2.0.0
+        uses: awalsh128/cache-apt-pkgs-action@54581a8d1a80cd2e5c3a14980b06d1d12531a9a0 # v2.0.1
         with:
           packages: graphviz
           version: 1.0

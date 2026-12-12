@@ -195,7 +195,7 @@ def test_build_like_predicate_is_case_insensitive_and_escaped() -> None:
     # unaffected by the BigQuery-specific fix.
     assert "ESCAPE" in postgres_sql
 
-    # Regression test for SUPERSET-PYTHON-176K: BigQuery's GoogleSQL has no
+    # Regression test: BigQuery's GoogleSQL has no
     # ESCAPE keyword, so the compiled predicate must not emit one.
     from sqlalchemy_bigquery import BigQueryDialect
 
@@ -4297,8 +4297,6 @@ def test_adhoc_column_type_probe_uses_where_false(database: Database) -> None:
 
 def test_adhoc_column_type_probe_propagates_db_error(database: Database) -> None:
     """
-    Regression test for SUPERSET-PYTHON-WE6.
-
     A real DB/connectivity failure during the type-probe (surfaced by
     get_columns_description as a SupersetGenericDBErrorException) must propagate
     unchanged. It must NOT be relabeled as ColumnNotFoundException, which would
