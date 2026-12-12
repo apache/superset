@@ -11775,6 +11775,9 @@ msgstr ""
 msgid "Plain"
 msgstr ""
 
+msgid "Please check your connection details and database settings, and ensure that your database is accepting connections, then try connecting again."
+msgstr ""
+
 msgid "Please check your query and confirm that all template parameters are surround by double braces, for example, \"{{ ds }}\". Then, try running your query again."
 msgstr ""
 
