@@ -508,6 +508,135 @@ describe('BigNumberTotal controlPanel', () => {
       total: 'Total',
     });
   });
+
+  test('does not enable removeIrrelevantConditions when clearing secondary_metric while chartStatus is not success', () => {
+    const cfControl = findChartOptionControl('conditional_formatting');
+    const mapStateToProps = cfControl!.config.mapStateToProps!;
+
+    const exploreWithClearedControl = {
+      controls: {
+        metric: { value: 'completed' },
+        secondary_metric: { value: null },
+      },
+      form_data: {
+        metric: 'completed',
+        secondary_metric: 'total',
+      },
+      datasource: {
+        verbose_map: { completed: 'Completed', total: 'Total' },
+      },
+    } as unknown as ControlPanelState;
+
+    const loadingChart = {
+      chartStatus: 'loading',
+      queriesResponse: [],
+    };
+    const failedChart = {
+      chartStatus: 'failed',
+      queriesResponse: [],
+    };
+
+    const mappedLoading = mapStateToProps(
+      exploreWithClearedControl,
+      {} as never,
+      loadingChart as never,
+    );
+    expect(mappedLoading.columnOptions).toEqual([]);
+    expect(mappedLoading.removeIrrelevantConditions).toBeUndefined();
+
+    const mappedFailed = mapStateToProps(
+      exploreWithClearedControl,
+      {} as never,
+      failedChart as never,
+    );
+    expect(mappedFailed.columnOptions).toEqual([]);
+    expect(mappedFailed.removeIrrelevantConditions).toBeUndefined();
+  });
+
+  test('does not inject synthetic __ratio__ or overwrite verboseMap when a non-numeric metric is literally named __ratio__', () => {
+    const cfControl = findChartOptionControl('conditional_formatting');
+    const mapStateToProps = cfControl!.config.mapStateToProps!;
+
+    const exploreWithNonNumericPrimaryRatio = {
+      controls: {
+        metric: { value: COMPLIANCE_RATIO_COLUMN },
+        secondary_metric: { value: 'total' },
+      },
+      datasource: {
+        verbose_map: {
+          [COMPLIANCE_RATIO_COLUMN]: 'Ratio Label',
+          total: 'Total',
+        },
+      },
+    } as unknown as ControlPanelState;
+
+    const primaryNonNumericChart = {
+      chartStatus: 'success',
+      queriesResponse: [
+        {
+          colnames: [COMPLIANCE_RATIO_COLUMN, 'total'],
+          coltypes: [GenericDataType.String, GenericDataType.Numeric],
+        },
+      ],
+    };
+
+    const mappedPrimary = mapStateToProps(
+      exploreWithNonNumericPrimaryRatio,
+      {} as never,
+      primaryNonNumericChart as never,
+    );
+    expect(mappedPrimary.columnOptions).toEqual([
+      {
+        value: 'total',
+        label: 'Total',
+        dataType: GenericDataType.Numeric,
+      },
+    ]);
+    expect(mappedPrimary.verboseMap).toEqual({
+      [COMPLIANCE_RATIO_COLUMN]: 'Ratio Label',
+      total: 'Total',
+    });
+
+    const exploreWithNonNumericSecondaryRatio = {
+      controls: {
+        metric: { value: 'completed' },
+        secondary_metric: { value: COMPLIANCE_RATIO_COLUMN },
+      },
+      datasource: {
+        verbose_map: {
+          completed: 'Completed',
+          [COMPLIANCE_RATIO_COLUMN]: 'Ratio Label',
+        },
+      },
+    } as unknown as ControlPanelState;
+
+    const secondaryNonNumericChart = {
+      chartStatus: 'success',
+      queriesResponse: [
+        {
+          colnames: ['completed', COMPLIANCE_RATIO_COLUMN],
+          coltypes: [GenericDataType.Numeric, GenericDataType.String],
+        },
+      ],
+    };
+
+    const mappedSecondary = mapStateToProps(
+      exploreWithNonNumericSecondaryRatio,
+      {} as never,
+      secondaryNonNumericChart as never,
+    );
+    expect(mappedSecondary.columnOptions).toEqual([
+      {
+        value: 'completed',
+        label: 'Completed',
+        dataType: GenericDataType.Numeric,
+      },
+    ]);
+    expect(mappedSecondary.verboseMap).toEqual({
+      completed: 'Completed',
+      [COMPLIANCE_RATIO_COLUMN]: 'Ratio Label',
+    });
+  });
 });
 
 describe('BigNumberTotal Ratio Display integration', () => {

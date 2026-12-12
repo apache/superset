@@ -140,6 +140,9 @@ export default {
                 const primaryMetricLabel = primaryMetricValue
                   ? getMetricLabel(primaryMetricValue)
                   : undefined;
+                const secondaryMetricLabel = hasSecondaryMetric
+                  ? getMetricLabel(secondaryMetricValue)
+                  : undefined;
                 const clearedSecondaryLabel = secondaryMetricCleared
                   ? getMetricLabel(previousSecondaryMetric)
                   : undefined;
@@ -169,9 +172,12 @@ export default {
                         col => col.value !== clearedSecondaryLabel,
                       )
                     : numericColumns;
-                const hasLiteralRatioMetric = filteredNumericColumns.some(
-                  col => col.value === COMPLIANCE_RATIO_COLUMN,
-                );
+                const hasLiteralRatioMetric =
+                  primaryMetricLabel === COMPLIANCE_RATIO_COLUMN ||
+                  secondaryMetricLabel === COMPLIANCE_RATIO_COLUMN ||
+                  filteredNumericColumns.some(
+                    col => col.value === COMPLIANCE_RATIO_COLUMN,
+                  );
                 const ratioLabel = t('Ratio (%)');
                 const columnOptions =
                   hasSecondaryMetric && !hasLiteralRatioMetric
@@ -191,10 +197,12 @@ export default {
                         [COMPLIANCE_RATIO_COLUMN]: ratioLabel,
                       }
                     : verboseMapObject;
+                const shouldPruneClearedSecondary =
+                  secondaryMetricCleared && chart?.chartStatus === 'success';
                 return {
                   columnOptions,
                   verboseMap,
-                  ...(secondaryMetricCleared
+                  ...(shouldPruneClearedSecondary
                     ? { removeIrrelevantConditions: true }
                     : {}),
                 };
