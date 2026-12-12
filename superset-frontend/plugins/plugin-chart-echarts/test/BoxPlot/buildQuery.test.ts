@@ -79,6 +79,22 @@ describe('BoxPlot buildQuery', () => {
     expect(semanticQuery.series_limit).toBe(0);
     expect(sqlQuery.series_limit).toBe(2);
   });
+
+  test('ranks series by its limit metric without sorting by it', () => {
+    // On a semantic view the host refuses an order key that is not one of the
+    // query's metrics. Box Plot's "Series limit by" may name any metric, so it
+    // must reach the server as the series limit metric, never as `orderby`.
+    const [query] = buildQuery({
+      ...formData,
+      datasource: '5__semantic_view',
+      series_limit: 5,
+      series_limit_metric: 'baz',
+    }).queries;
+
+    expect(query.metrics).toEqual(['foo']);
+    expect(query.series_limit_metric).toBe('baz');
+    expect(query.orderby ?? []).toEqual([]);
+  });
 });
 
 test('Box Plot query forwards raw violin settings as numeric density options', () => {

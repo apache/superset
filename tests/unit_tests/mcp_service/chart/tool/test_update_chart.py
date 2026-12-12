@@ -361,6 +361,89 @@ async def test_semantic_reselection_refuses_before_publication(
     )
 
 
+@pytest.mark.asyncio
+async def test_semantic_update_refuses_off_chart_sort_metric(
+    mocker: MockerFixture,
+) -> None:
+    """An update whose series ranking metric is off the chart is not written."""
+    existing: dict[str, Any] = {
+        "viz_type": "echarts_timeseries_line",
+        "datasource": "7__semantic_view",
+        "x_axis": "metric_time",
+        "groupby": ["region"],
+        "metrics": ["revenue"],
+    }
+    chart: Mock = Mock(
+        id=12,
+        uuid=None,
+        slice_name="Revenue",
+        viz_type="echarts_timeseries_line",
+        datasource_id=7,
+        datasource_type="semantic_view",
+        params=json.dumps(existing),
+    )
+    target: ChartDatasource = ChartDatasource(
+        Mock(
+            columns=[
+                Mock(column_name="region", type="STRING", is_dttm=False),
+                Mock(column_name="metric_time", type="TIMESTAMP", is_dttm=True),
+            ],
+            metrics=[
+                Mock(metric_name=name, expression=name, description=None, **extra)
+                for name, extra in (
+                    ("revenue", {"verbose_name": None}),
+                    ("orders", {"verbose_name": "Order count"}),
+                )
+            ],
+            implementation=Mock(selection_identity_version=None),
+        ),
+        DatasourceType.SEMANTIC_VIEW,
+        7,
+        "Revenue",
+    )
+    mocker.patch.object(
+        update_chart_module, "find_chart_by_identifier", return_value=chart
+    )
+    mocker.patch.object(
+        update_chart_module, "resolve_semantic_view", return_value=target
+    )
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+    write: MagicMock = mocker.patch("superset.commands.chart.update.UpdateChartCommand")
+    compile_query: MagicMock = mocker.patch.object(
+        update_chart_module, "_compile_chart", return_value=CompileResult(success=True)
+    )
+    response: GenerateChartResponse = await update_chart_module.update_chart(
+        UpdateChartRequest(
+            identifier=12,
+            generate_preview=False,
+            config=XYChartConfig(
+                chart_type="xy",
+                kind="line",
+                x=ColumnRef(name="metric_time"),
+                y=[ColumnRef(name="revenue", saved_metric=True)],
+                group_by=[ColumnRef(name="region")],
+                series_limit=5,
+                series_limit_metric=ColumnRef(name="orders", saved_metric=True),
+            ),
+        ),
+        ctx=MagicMock(
+            info=AsyncMock(),
+            debug=AsyncMock(),
+            warning=AsyncMock(),
+            error=AsyncMock(),
+            report_progress=AsyncMock(),
+        ),
+    )
+    assert not response.success
+    assert response.error is not None
+    assert response.error.message == (
+        "Cannot sort by metric Order count because it is not among the chart's "
+        "metrics. Add it to the chart's metrics or change the sort."
+    )
+    compile_query.assert_not_called()
+    write.assert_not_called()
+
+
 @pytest.mark.parametrize("operation", ["rename", "add_columns", "config"])
 @pytest.mark.parametrize("saved_version", [None, "older-format"])
 def test_existing_semantic_updates_do_not_stamp_selection_version(

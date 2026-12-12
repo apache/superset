@@ -96,7 +96,11 @@ from superset.semantic_layers.exceptions import (
     SemanticLayerQueryRejectedError,
 )
 from superset.semantic_layers.members import members_by_key
-from superset.semantic_layers.ordering import with_default_order
+from superset.semantic_layers.ordering import (
+    unselected_sort_metric,
+    unselected_sort_metric_message,
+    with_default_order,
+)
 from superset.superset_typing import (
     AdhocColumn,
     Column,
@@ -2053,4 +2057,22 @@ def _validate_orderby(
     if not elements <= metric_names | dimension_names:
         raise SemanticQueryInputError(
             "All order by elements must be defined in the Semantic View."
+        )
+
+    # Refuse here so every provider refuses an unselected metric the same way.
+    # A name that is also a dimension orders by the metric (``_map_query_object``
+    # resolves order names that are metrics as metrics), so it is checked too.
+    # Charts that also copy their series limit metric into ``orderby``
+    # (``normalizeOrderBy``) are checked.
+    unselected_name: str | None = unselected_sort_metric(
+        query_object.orderby,
+        selected_metrics=query_object.metrics or [],
+        metric_names=metric_names,
+    )
+    if unselected_name is not None:
+        unselected: Metric = next(
+            metric for metric in metadata.metrics if metric.name == unselected_name
+        )
+        raise SemanticQueryInputError(
+            unselected_sort_metric_message(unselected.verbose_name or unselected.name)
         )
