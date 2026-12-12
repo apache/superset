@@ -1,0 +1,255 @@
+---
+title: Async Chart Queries
+hide_title: true
+sidebar_position: 4
+version: 1
+---
+
+<!--
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+-->
+
+# Async Chart Queries
+
+With async chart queries (Global Async Queries, or GAQ), dashboards and Explore don't wait on an
+open HTTP request while a chart's query runs. The query runs on a Celery worker as a
+[Global Task Framework](/developer-docs/extensions/tasks) (GTF) task, and the browser loads the
+result from the cache once the task finishes. This helps dashboards with many charts or slow
+queries, which would otherwise run into browser connection limits and web server timeouts.
+
+This page covers chart data. SQL Lab's async execution is configured separately; see
+[Async Queries via Celery](/admin-docs/configuration/async-queries-celery).
+
+## How it works
+
+1. The browser sends a `/api/v1/chart/data` request with `async_mode` set.
+2. If the result is already cached, Superset returns it right away with a `200`. Otherwise it
+   schedules one GTF task per query in the chart and returns `202` with the task IDs.
+3. A Celery worker runs each task and writes the result to the data cache.
+4. The browser learns that the tasks finished, either by polling
+   `GET /api/v1/task/status_changes` or through the optional [WebSocket server](#websocket-server).
+5. The browser sends the original request again, which is now answered from the cache.
+
+Async is opt-in per request. An API client that doesn't send `async_mode` keeps getting a
+synchronous `200` response, even with the feature enabled.
+
+## Requirements
+
+- **Celery workers**, configured with `CELERY_CONFIG` as described in
+  [Async Queries via Celery](/admin-docs/configuration/async-queries-celery). GTF tasks run as the
+  `tasks.execute` Celery task from `superset.tasks.scheduler`, which the default
+  `CELERY_CONFIG.imports` already includes.
+- **A shared data cache** (`DATA_CACHE_CONFIG`) that web servers and workers can all reach, such as
+  Redis. The worker writes the result and the web server reads it back. With `NullCache`, async
+  is turned off and chart requests run synchronously. A per-process `SimpleCache` doesn't work
+  across processes, and `FileSystemCache` needs the same `CACHE_DIR` on every web server and
+  worker. `superset doctor` checks this (see
+  [Checking the Cache Setup](/admin-docs/configuration/cache#checking-the-cache-setup)).
+- **A coordination backend** (`DISTRIBUTED_COORDINATION_CONFIG`, Redis or Valkey), recommended for
+  production and required for the WebSocket server. GTF uses it to signal task completion and
+  aborts. Without it, GTF falls back to polling the metadata database.
+
+## Enabling async chart queries
+
+```python
+FEATURE_FLAGS = {
+    "GLOBAL_ASYNC_QUERIES": True,
+}
+
+DISTRIBUTED_COORDINATION_CONFIG = {
+    "CACHE_TYPE": "RedisCache",
+    "CACHE_REDIS_HOST": "localhost",
+    "CACHE_REDIS_PORT": 6379,
+    "CACHE_REDIS_DB": 0,
+}
+```
+
+`GLOBAL_ASYNC_QUERIES` turns on `GLOBAL_TASK_FRAMEWORK` as well, so you don't need to set both.
+
+`DISTRIBUTED_COORDINATION_CONFIG` takes Flask-Caching style settings. Use
+`"CACHE_TYPE": "RedisSentinelCache"` with `CACHE_REDIS_SENTINELS` and
+`CACHE_REDIS_SENTINEL_MASTER` for Sentinel. The full list of options, including TLS, is in the
+comments above `DISTRIBUTED_COORDINATION_CONFIG` in `superset/config.py`, and
+[Caching](/admin-docs/configuration/cache) covers the Sentinel and TLS settings.
+
+### Which requests run async
+
+The built-in frontend decides whether to send `async_mode` for each chart:
+
+1. **Per dashboard.** With the feature flag on, the dashboard properties modal has an
+   **Asynchronous query execution** section with three choices: **Deployment default**,
+   **Force enabled** and **Force disabled**. The choice is stored as `async_mode` in the
+   dashboard's JSON metadata.
+2. **Deployment default.** `GLOBAL_ASYNC_QUERIES_DEFAULT` (default `True`) applies everywhere
+   else, including Explore. Set it to `False` to keep the UI synchronous and turn async on one
+   dashboard at a time.
+
+Even when `async_mode` is set, a request runs synchronously when:
+
+- the response isn't a full JSON result (for example CSV or Excel exports),
+- caching is disabled for the chart, or the data cache is a `NullCache`,
+- there is no logged-in user or guest token (an anonymous public dashboard), or
+- the caller lacks `can_read` on `Task`, which it needs to watch the task status.
+
+### Embedded dashboards
+
+Embedded guests use the role named in `GUEST_ROLE_NAME` (default `Public`), which doesn't have
+`can_read` on `Task`. Their chart requests fall back to synchronous loading. To use async in
+embedded dashboards, grant the guest role `can_read` on `Task`, plus `can_read` on `Realtime` if
+you also run the WebSocket server.
+
+## Tuning
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `GLOBAL_ASYNC_QUERIES_POLLING_DELAY` | `500` (ms) | How often the browser polls `status_changes` at first |
+| `GLOBAL_ASYNC_QUERIES_POLLING_MAX_DELAY` | `30000` (ms) | The longest poll interval. Polling backs off up to this value while the awaited tasks don't change, and goes back to the initial delay when one does |
+| `GLOBAL_ASYNC_QUERIES_POLLING_STALE_TIMEOUT` | `600000` (ms) | How long the browser waits with no change on the awaited tasks before it shows an error. With the WebSocket server enabled, it's a fixed deadline per chart request instead, counted from when the request starts waiting and not reset as its tasks progress, so a long multi-query chart can still time out |
+| `GLOBAL_ASYNC_QUERIES_MIN_CACHE_TTL` | `300` (s) | The shortest cache TTL for async results, so a result isn't evicted before the browser reads it back. See [Async Query Result Cache TTL](/admin-docs/configuration/cache#async-query-result-cache-ttl) |
+| `GLOBAL_ASYNC_QUERIES_QUERY_TIMEOUT` | `None` | Timeout in seconds for an async chart query task. When it is reached, the task is aborted and, on engines that support query cancellation, the database query is cancelled too. `None` means no limit |
+
+With the WebSocket server enabled, the browser doesn't poll on an interval; see below.
+
+## Task cleanup
+
+Two Celery beat jobs keep the tasks table healthy. Both are commented out in the default
+`CELERY_CONFIG.beat_schedule`; add them to your own:
+
+```python
+from celery.schedules import crontab
+
+class CeleryConfig:
+    ...
+    beat_schedule = {
+        # Fail tasks whose worker died, and cancel their database queries.
+        "reap_orphaned_tasks": {
+            "task": "reap_orphaned_tasks",
+            "schedule": crontab(minute="*", hour="*"),
+        },
+        # Delete old finished tasks.
+        "prune_tasks": {
+            "task": "prune_tasks",
+            "schedule": crontab(minute=0, hour=0),
+            "kwargs": {"retention_period_days": 90, "max_rows_per_run": 10000},
+        },
+    }
+```
+
+- A worker running a task writes a heartbeat every `GTF_TASK_HEARTBEAT_INTERVAL` seconds (default
+  `15`). `reap_orphaned_tasks` marks an active task as failed once its heartbeat is older than
+  `GTF_ORPHAN_TASK_TIMEOUT` (default `60`), so charts waiting on it stop waiting. Keep the timeout
+  at least three times the interval.
+- The same job fails pending tasks that no worker picked up within `GTF_QUEUED_TASK_TIMEOUT`
+  seconds (default `3600`; `None` or `0` turns this off). Set it above the longest Celery queue
+  backlog you expect.
+- Run `reap_orphaned_tasks` often (every minute) and `prune_tasks` rarely, since pruning is a
+  heavier delete.
+
+## Watching tasks
+
+Chart queries show up in the task list at **Manage → Tasks** (`/tasks/list/`), labeled with the
+chart or dataset name. Admins see every task; other users see the tasks they are subscribed to.
+The same data is available from the `/api/v1/task/` API. When a chart query fails, is aborted or
+times out, the chart shows the task's error message.
+
+## WebSocket server
+
+By default the browser polls `status_changes` to find out when tasks finish. The optional
+`superset-websocket` server pushes those updates instead, and also pushes the change
+notifications that keep list views current. When it is on, the browser doesn't poll on an
+interval. It reads `status_changes` once when it starts waiting and again after a reconnect, to
+catch anything it missed.
+
+### Superset settings
+
+```python
+WEBSOCKET_ENABLE = True
+WEBSOCKET_URL = "wss://superset-ws.example.com/"
+WEBSOCKET_JWT_SECRET = "<output of: openssl rand -base64 42>"
+```
+
+- `WEBSOCKET_URL` is the address the **browser** connects to. The default,
+  `ws://127.0.0.1:8080/`, only works when the browser runs on the same machine as the server.
+  Use `wss://` in production.
+- `WEBSOCKET_JWT_SECRET` signs the short-lived tickets the browser gets from
+  `GET /api/v1/realtime/token/` and sends to the WebSocket server. With `WEBSOCKET_ENABLE` on,
+  Superset refuses to start (outside debug and test mode) when the secret is the default
+  placeholder or shorter than 32 characters.
+- `WEBSOCKET_JWT_EXPIRATION_SECONDS` (default `900`) sets the ticket lifetime. The browser renews
+  the ticket on the open socket before it expires.
+- Users need `can_read` on `Realtime`, which the built-in Gamma role has. Grant it to custom roles
+  that should get push updates. Without it, the browser falls back to polling.
+
+### Running the server
+
+The server is part of the official Superset image:
+
+```bash
+docker run --rm -p 8080:8080 \
+  -e JWT_SECRET="<same value as WEBSOCKET_JWT_SECRET>" \
+  -e REDIS_HOST=<redis-host> \
+  apache/superset:<tag> /app/docker/entrypoints/run-websocket.sh
+```
+
+With `docker compose`, use the opt-in `websocket` profile:
+`docker compose --profile websocket up superset-websocket`.
+
+The server must connect to the same Redis or Valkey as `DISTRIBUTED_COORDINATION_CONFIG`. These
+values must match between Superset and the server:
+
+| Purpose | Superset config | WebSocket server config |
+| --- | --- | --- |
+| Ticket signing key | `WEBSOCKET_JWT_SECRET` | `jwtSecret` / `JWT_SECRET` |
+| Previous key, during rotation | not needed | `previousJwtSecret` / `PREVIOUS_JWT_SECRET` |
+| Pub/sub channel prefix | `REALTIME_CHANNEL_PREFIX` | `realtimeChannelPrefix` / `REALTIME_CHANNEL_PREFIX` |
+
+To rotate the signing key, set the server's `PREVIOUS_JWT_SECRET` to the old key and give both
+sides the new one as `WEBSOCKET_JWT_SECRET` / `JWT_SECRET`.
+
+For production, also set `ALLOWED_ORIGINS` to your Superset origin, and set connection limits
+(`maxTotalConnections`, `maxConnectionsPerChannel`, `maxPendingConnections`). The
+[WebSocket server README](https://github.com/apache/superset/blob/master/superset-websocket/README.md)
+lists every option, the Redis TLS and Sentinel settings, and the health check.
+
+### Channel prefix
+
+Superset publishes realtime messages on one Redis pub/sub channel, `realtime`, and the server
+subscribes to it. Redis pub/sub channels aren't scoped by database number, so two Superset
+deployments that share one Redis or Valkey would receive each other's messages. Give each
+deployment its own prefix, set to the same value on both sides:
+
+```python
+# superset_config.py
+REALTIME_CHANNEL_PREFIX = "tenant-a:"
+```
+
+```bash
+# WebSocket server
+REALTIME_CHANNEL_PREFIX=tenant-a:
+```
+
+The channel then becomes `tenant-a:realtime`. If you restrict the server with a Redis ACL, allow
+it to subscribe to that channel. `REALTIME_CHANNEL_PREFIX` can also be a function with no
+arguments that returns the prefix; Superset calls it once at startup. The default, an empty
+string, is fine for a single deployment. The [MCP server](/admin-docs/configuration/mcp-server)
+publishes its live dashboard updates on the same channel, so it needs the same prefix.
+
+### Upgrading the WebSocket server
+
+Upgrade the Superset web servers and the WebSocket servers together, and reload open browser
+tabs afterward. Tabs still running an older frontend can't authenticate with a newer server.
