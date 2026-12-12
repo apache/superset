@@ -170,6 +170,9 @@ const RightMenu = ({
   const canDashboard = findPermission('can_write', 'Dashboard', roles);
   const canChart = findPermission('can_write', 'Chart', roles);
   const canDatabase = findPermission('can_write', 'Database', roles);
+  const canWriteLayer =
+    isFeatureEnabled(FeatureFlag.SemanticLayers) &&
+    findPermission('can_write', 'SemanticLayer', roles);
   const canDataset = findPermission('can_write', 'Dataset', roles);
 
   const { canUploadData, canUploadCSV, canUploadColumnar, canUploadExcel } =
@@ -200,11 +203,19 @@ const RightMenu = ({
       label: t('Data'),
       icon: <Icons.DatabaseOutlined data-test={`menu-item-${t('Data')}`} />,
       childs: [
-        {
-          label: t('Connect database'),
-          name: GlobalMenuDataOptions.DbConnection,
-          perm: canDatabase && !nonExamplesDBConnected,
-        },
+        // With semantic layers, one item opens a picker that lists databases
+        // and semantic layers, and stays available after the first database.
+        canWriteLayer
+          ? {
+              label: t('Connect data'),
+              name: GlobalMenuDataOptions.DbConnection,
+              perm: true,
+            }
+          : {
+              label: t('Connect database'),
+              name: GlobalMenuDataOptions.DbConnection,
+              perm: canDatabase && !nonExamplesDBConnected,
+            },
         {
           label: t('Create dataset'),
           name: GlobalMenuDataOptions.DatasetCreation,
@@ -755,12 +766,16 @@ const RightMenu = ({
   return (
     <StyledDiv align={align}>
       <ViewListExtension viewId={ViewLocations.navbar.right} />
-      {canDatabase && (
+      {(canDatabase || canWriteLayer) && (
         <DatabaseModal
+          kind="connection"
+          canConnectDatabase={canDatabase}
+          canConnectSemanticLayer={canWriteLayer}
           onHide={handleOnHideModal}
           show={showDatabaseModal}
           dbEngine={engine}
           onDatabaseAdd={handleDatabaseAdd}
+          onSemanticLayerChange={handleDatabaseAdd}
         />
       )}
       {canUploadCSV && (

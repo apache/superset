@@ -96,6 +96,49 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+test.each([
+  ['selects a just-connected layer once the list loads', 'layer-2', true],
+  ['ignores an initial layer that is not in the list', 'missing', false],
+])('%s', async (_, initialLayerUuid, selects) => {
+  mockedGet.mockResolvedValue({
+    json: {
+      result: [
+        { uuid: 'layer-1', name: 'First layer' },
+        { uuid: 'layer-2', name: 'New layer' },
+      ],
+    },
+  });
+  mockedPost.mockImplementation(({ endpoint }: { endpoint: string }) =>
+    Promise.resolve({
+      json: {
+        result: endpoint.endsWith('/views') ? [] : { properties: {} },
+      },
+    }),
+  );
+  render(
+    <AddSemanticViewModal
+      {...createProps()}
+      initialLayerUuid={initialLayerUuid}
+    />,
+  );
+  const select = await screen.findByRole('combobox', {
+    name: 'Semantic layer',
+  });
+  await waitFor(() => expect(select).toBeEnabled());
+  if (selects) {
+    await waitFor(() =>
+      expect(select.closest('.ant-select')).toHaveTextContent('New layer'),
+    );
+    expect(mockedPost).toHaveBeenCalledWith({
+      endpoint: '/api/v1/semantic_layer/layer-2/schema/runtime',
+      jsonPayload: {},
+    });
+  } else {
+    expect(select.closest('.ant-select')).not.toHaveTextContent('New layer');
+    expect(mockedPost).not.toHaveBeenCalled();
+  }
+});
+
 test('loads layers on open and adds selected semantic views', async () => {
   mockedGet.mockResolvedValue({
     json: {
@@ -1870,7 +1913,7 @@ test('setup guidance distinguishes pending and empty layers for readers', async 
     ),
   ).toBeInTheDocument();
   expect(
-    screen.queryByRole('button', { name: 'Create semantic layer' }),
+    screen.queryByRole('button', { name: 'Connect a semantic layer' }),
   ).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
 });
@@ -1882,7 +1925,7 @@ test('setup guidance offers direct creation only when a caller supplies the acti
     <AddSemanticViewModal {...createProps()} onCreateLayer={onCreateLayer} />,
   );
   await userEvent.click(
-    await screen.findByRole('button', { name: 'Create semantic layer' }),
+    await screen.findByRole('button', { name: 'Connect a semantic layer' }),
   );
   expect(onCreateLayer).toHaveBeenCalledTimes(1);
   expect(mockedPost).not.toHaveBeenCalled();

@@ -172,6 +172,8 @@ interface AddSemanticViewModalProps {
   onSuccess: () => void;
   onCreateLayer?: () => void;
   layerCreatedSignal?: number;
+  /** Selects this layer once the list loads, e.g. one just connected. */
+  initialLayerUuid?: string;
   addDangerToast: (msg: string) => void;
   addSuccessToast: (msg: string) => void;
 }
@@ -183,6 +185,7 @@ export default function AddSemanticViewModal({
   onSuccess,
   onCreateLayer,
   layerCreatedSignal,
+  initialLayerUuid,
   addDangerToast,
   addSuccessToast,
 }: AddSemanticViewModalProps) {
@@ -411,6 +414,19 @@ export default function AddSemanticViewModal({
     },
     [applyRuntimeSchema, fetchViews, addDangerToast],
   );
+
+  const initialLayerAppliedRef = useRef<string>();
+  useEffect(() => {
+    if (
+      layerStatus !== 'success' ||
+      !initialLayerUuid ||
+      initialLayerAppliedRef.current === initialLayerUuid ||
+      !layers.some(layer => layer.uuid === initialLayerUuid)
+    )
+      return;
+    initialLayerAppliedRef.current = initialLayerUuid;
+    handleLayerChange(initialLayerUuid);
+  }, [layerStatus, layers, initialLayerUuid, handleLayerChange]);
 
   // =========================================================================
   // Runtime form change — refresh dynamic fields or auto-fetch views
@@ -909,7 +925,7 @@ export default function AddSemanticViewModal({
               <output>
                 {onCreateLayer
                   ? t(
-                      'No semantic layers are available to you. A semantic layer connects your data to its business definitions. Create a semantic layer before adding a semantic view.',
+                      'No semantic layers are available to you. A semantic layer connects your data to its business definitions. Connect a semantic layer before adding a semantic view.',
                     )
                   : t(
                       'No semantic layers are available to you. Ask your administrator to set up a semantic layer or grant you access to one.',
@@ -918,7 +934,7 @@ export default function AddSemanticViewModal({
             </p>
             {onCreateLayer && (
               <Button onClick={onCreateLayer}>
-                {t('Create semantic layer')}
+                {t('Connect a semantic layer')}
               </Button>
             )}
           </>
