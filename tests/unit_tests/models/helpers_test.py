@@ -4822,6 +4822,64 @@ def test_normalize_df_replaces_infinity_without_downcasting_warning() -> None:
     assert result["metric"].isna().tolist() == [False, True, True, False]
     assert result["count"].dtype == np.float64
     assert result["label"].dtype == "str"
+    pd.testing.assert_series_equal(result["label"], df["label"])
+
+
+@pytest.mark.parametrize("datetime_format", [None, "%Y-%m-%dT%H:%M:%S%z", "%d/%m/%Y"])
+def test_temporal_join_preserves_local_clocks_across_offsets(
+    datetime_format: str | None,
+) -> None:
+    import pandas as pd
+
+    from superset.models.helpers import _coerce_temporal_join_series
+
+    source = pd.Series(
+        ["2024-01-15T12:00:00-05:00", "2024-07-15T12:00:00-04:00"],
+        index=[10, 20],
+        name="ts",
+    )
+    comparison = pd.Series(
+        ["2024-01-15T12:00:00-05:00", "2024-07-15T12:00:00-05:00"],
+        index=source.index,
+        name="ts",
+    )
+    expected = [
+        pd.Timestamp("2024-01-15T12:00:00"),
+        pd.Timestamp("2024-07-15T12:00:00"),
+    ]
+
+    for values in (source, comparison):
+        converted = _coerce_temporal_join_series(values, "ts", datetime_format)
+        assert converted.tolist() == expected
+        assert converted.index.equals(values.index)
+        assert converted.name == values.name
+
+
+@pytest.mark.parametrize("format_matches_one", [False, True])
+def test_temporal_join_format_falls_back_only_when_all_values_are_coerced(
+    format_matches_one: bool,
+) -> None:
+    import pandas as pd
+
+    from superset.models.helpers import _apply_temporal_join_format
+
+    values = pd.Series(
+        ["2024-01-15T12:00:00-05:00", None, "2024-07-15T12:00:00-04:00"],
+        index=[10, 20, 30],
+        name="ts",
+    )
+    original = values.copy()
+    datetime_format = "%Y-%m-%dT%H:%M:%S-05:00" if format_matches_one else "%d/%m/%Y"
+    result = _apply_temporal_join_format(values, "ts", datetime_format)
+
+    if format_matches_one:
+        assert result.iloc[0] == pd.Timestamp("2024-01-15T12:00:00")
+        assert result.iloc[1:].isna().all()
+        assert result.index.equals(values.index)
+        assert result.name == values.name
+    else:
+        pd.testing.assert_series_equal(result, original)
+    pd.testing.assert_series_equal(values, original)
 
 
 @pytest.mark.parametrize(
