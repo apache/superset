@@ -20160,9 +20160,6 @@ msgstr ""
 msgid "e.g. %(example)s"
 msgstr ""
 
-msgid "e.g. ********"
-msgstr ""
-
 msgid "e.g. 127.0.0.1"
 msgstr ""
 
