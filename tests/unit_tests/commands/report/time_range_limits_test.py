@@ -18,7 +18,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -54,10 +54,18 @@ EDITOR = "owner@x.com"
 NAMES = {11: "Calls by day", 12: "Calls by agent", 13: "Queue sizes", 14: "SLA"}
 
 
+@pytest.fixture(autouse=True)
+def frozen_clock() -> Iterator[None]:
+    with freeze_time(NOW):
+        yield
+
+
 @pytest.fixture
-def sql_runs(warm: list[str]) -> list[str]:  # noqa: F811
-    """Every SQL query that runs, with the charts' dataset and an Alpha user."""
-    return warm
+def sql_runs(warm: list[str]) -> Iterator[list[str]]:  # noqa: F811
+    """Every SQL query that runs, with the charts' dataset and an Alpha user.
+    No report check runs any, which teardown asserts for every test."""
+    yield warm
+    assert warm == []
 
 
 @contextmanager
@@ -278,6 +286,14 @@ def run(
     return result
 
 
+def run_flagged(
+    mocker: MockerFixture, schedule: Any, limits: bool = True, **flag_values: bool
+) -> Run:
+    """``run`` with the limits flag (and any other ``flag_values``) set."""
+    with flags(limits, **flag_values):
+        return run(mocker, schedule)
+
+
 def assert_failed(
     result: Run,
     message: str,
@@ -322,7 +338,6 @@ def assert_rendered(result: Run, renders: list[str]) -> None:
 # Flag off, or no limits: the report runs as before
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize("source", ["chart", "dashboard", "dashboard_stored"])
 def test_flag_off_report_runs_as_before(
     sql_runs: list[str], mocker: MockerFixture, source: str
@@ -350,18 +365,15 @@ def test_flag_off_report_runs_as_before(
         )
     )
 
-    with flags(limits=False):
-        result = run(mocker, schedule)
+    result = run_flagged(mocker, schedule, limits=False)
 
     assert_rendered(result, ["screenshot"])
     assert result.logs == [("Working", None), ("Success", None)]
     find.assert_not_called()
     extras.assert_not_called()
     executor.assert_not_called()
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize(
     "source,report_format",
     [("chart", "PNG"), ("chart", "CSV"), ("chart", "TEXT"), ("dashboard", "PNG")],
@@ -386,13 +398,11 @@ def test_no_limits_report_runs_as_before(
     assert after.renders == before.renders
     assert after.sent == before.sent
     assert after.logs[-1] == ("Success", None)
-    assert sql_runs == []
 
 
 # A chart report that breaks the limits
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize("report_format", ["CSV", "PNG", "TEXT"])
 def test_chart_report_breaking_the_limits_fails(
     sql_runs: list[str], mocker: MockerFixture, report_format: str
@@ -401,8 +411,7 @@ def test_chart_report_breaking_the_limits_fails(
 
     set_global(mocker, policy(90))
 
-    with flags():
-        result = run(mocker, report(chart(11), report_format))
+    result = run_flagged(mocker, report(chart(11), report_format))
 
     assert_failed(result, GUARD)
     assert isinstance(result.error, ReportScheduleTimeRangeLimitError)
@@ -411,7 +420,6 @@ def test_chart_report_breaking_the_limits_fails(
     extra = result.error.errors[0].extra or {}
     assert extra["dashboard_id"] is None
     assert "chart_id" not in extra
-    assert sql_runs == []
 
 
 def alert_triggers(mocker: MockerFixture, triggered: bool = True) -> MagicMock:
@@ -427,7 +435,6 @@ def alert_triggers(mocker: MockerFixture, triggered: bool = True) -> MagicMock:
     return command
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize("report_format", ["CSV", "PNG"])
 def test_chart_alert_breaking_the_limits_fails(
     sql_runs: list[str], mocker: MockerFixture, report_format: str
@@ -437,16 +444,13 @@ def test_chart_alert_breaking_the_limits_fails(
     set_global(mocker, policy(90))
     alert_triggers(mocker)
 
-    with flags():
-        result = run(mocker, report(chart(11), report_format, report_type="Alert"))
+    result = run_flagged(mocker, report(chart(11), report_format, report_type="Alert"))
 
     assert_failed(result, GUARD)
     assert isinstance(result.error, ReportScheduleTimeRangeLimitError)
     assert GUARD in result.bodies[0]
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 def test_dashboard_alert_breaking_the_limits_fails(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -455,15 +459,12 @@ def test_dashboard_alert_breaking_the_limits_fails(
     use_dashboards(mocker, board)
     alert_triggers(mocker)
 
-    with flags():
-        result = run(mocker, report(board, report_type="Alert"))
+    result = run_flagged(mocker, report(board, report_type="Alert"))
 
     assert_failed(result, f"Calls by day: {GUARD}")
     assert result.error.errors[0].extra["chart_id"] == 11
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 def test_untriggered_alert_runs_no_time_range_check(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -473,18 +474,15 @@ def test_untriggered_alert_runs_no_time_range_check(
     alert_triggers(mocker, triggered=False)
     check = mocker.spy(execute.BaseReportState, "_check_date_ranges")
 
-    with flags():
-        result = run(mocker, report(chart(11), report_type="Alert"))
+    result = run_flagged(mocker, report(chart(11), report_type="Alert"))
 
     assert result.error is None, result
     assert result.logs == [("Working", None), ("Not triggered", "Alert not triggered")]
     assert result.renders == []
     assert result.sent == []
     check.assert_not_called()
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize("on_dashboard", [True, False], ids=["on", "off"])
 def test_chart_report_saved_dashboard_limits(
     sql_runs: list[str], mocker: MockerFixture, on_dashboard: bool
@@ -495,8 +493,7 @@ def test_chart_report_saved_dashboard_limits(
     board = dashboard(saved if on_dashboard else other, limits=policy(30))
     use_dashboards(mocker, board)
 
-    with flags():
-        result = run(mocker, report(saved, "CSV"))
+    result = run_flagged(mocker, report(saved, "CSV"))
 
     if on_dashboard:
         assert_failed(
@@ -505,10 +502,8 @@ def test_chart_report_saved_dashboard_limits(
         assert result.error.errors[0].extra["dashboard_id"] == 3
     else:
         assert_rendered(result, ["csv"])
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize("on_dashboard", [True, False], ids=["on", "off"])
 def test_chart_report_names_its_chart_for_the_saved_dashboard(
     sql_runs: list[str], mocker: MockerFixture, on_dashboard: bool
@@ -522,8 +517,7 @@ def test_chart_report_names_its_chart_for_the_saved_dashboard(
     board = dashboard(*on_board, chart(12), limits=policy(30))
     use_dashboards(mocker, board)
 
-    with flags():
-        result = run(mocker, report(saved, "CSV"))
+    result = run_flagged(mocker, report(saved, "CSV"))
 
     if on_dashboard:
         assert_failed(
@@ -531,13 +525,11 @@ def test_chart_report_names_its_chart_for_the_saved_dashboard(
         )
     else:
         assert_rendered(result, ["csv"])
-    assert sql_runs == []
 
 
 # Dashboard reports: defaults, chart names
 
 
-@freeze_time(NOW)
 def test_dashboard_report_uses_default_dates_and_limits(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -571,10 +563,8 @@ def test_dashboard_report_uses_default_dates_and_limits(
         "Calls by day: Range can't be longer than 30 days. This one is 60 days.",
     )
     assert by_limit.error.errors[0].extra["chart_id"] == 11
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 def test_dashboard_report_lists_every_bad_chart(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -582,17 +572,14 @@ def test_dashboard_report_lists_every_bad_chart(
     board = dashboard(chart(11), chart(12), chart(13, time_range="Last 30 days"))
     use_dashboards(mocker, board)
 
-    with flags():
-        result = run(mocker, report(board))
+    result = run_flagged(mocker, report(board))
 
     message = f"Calls by day: {GUARD};Calls by agent: {GUARD}"
     assert_failed(result, message)
     assert [error.extra["chart_id"] for error in result.error.errors] == [11, 12]
     assert message in result.bodies[0]
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize("name", ["empty", "none"])
 def test_dashboard_report_unnamed_chart_named_by_id(
     sql_runs: list[str], mocker: MockerFixture, name: str
@@ -603,8 +590,7 @@ def test_dashboard_report_unnamed_chart_named_by_id(
     board = dashboard(unnamed)
     use_dashboards(mocker, board)
 
-    with flags():
-        result = run(mocker, report(board))
+    result = run_flagged(mocker, report(board))
 
     assert_failed(result, f"Chart 11: {GUARD}")
 
@@ -966,7 +952,6 @@ def stored_select_filters(*values: str) -> list[dict[str, Any]]:
     ]
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize("default", [BAD, "No filter"], ids=["bad", "open"])
 @pytest.mark.parametrize("marker", ["North America", "!"], ids=["space", "bang"])
 @pytest.mark.parametrize("tabs_flag", [True, False], ids=["tabs-on", "tabs-off"])
@@ -988,14 +973,13 @@ def test_dashboard_report_own_values_this_decoder_cant_read_are_unchecked(
         "urlParams": [["show_filters", "0"]],
     }
 
-    with flags(ALERT_REPORT_TABS=tabs_flag):
-        result = run(mocker, report(board, extra={"dashboard": stored}))
+    result = run_flagged(
+        mocker, report(board, extra={"dashboard": stored}), ALERT_REPORT_TABS=tabs_flag
+    )
 
     assert_failed(result, f"Calls by day: {UNCHECKED}", reason="POLICY_UNAVAILABLE")
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize("tabs_flag", [True, False], ids=["tabs-on", "tabs-off"])
 def test_dashboard_report_ordinary_own_values_send(
     sql_runs: list[str], mocker: MockerFixture, tabs_flag: bool
@@ -1011,14 +995,13 @@ def test_dashboard_report_ordinary_own_values_send(
         "urlParams": [["show_filters", "0"]],
     }
 
-    with flags(ALERT_REPORT_TABS=tabs_flag):
-        result = run(mocker, report(board, extra={"dashboard": stored}))
+    result = run_flagged(
+        mocker, report(board, extra={"dashboard": stored}), ALERT_REPORT_TABS=tabs_flag
+    )
 
     assert_rendered(result, ["screenshot"])
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize("case", STORED_STATE_CASES)
 def test_dashboard_report_stored_state_as_the_page_renders_it(
     sql_runs: list[str], mocker: MockerFixture, case: str
@@ -1028,8 +1011,9 @@ def test_dashboard_report_stored_state_as_the_page_renders_it(
     board = dashboard(chart(11), native_filters=[time_filter(default)])
     use_dashboards(mocker, board)
 
-    with flags(ALERT_REPORT_TABS=tabs_flag):
-        result = run(mocker, report(board, extra={"dashboard": stored}))
+    result = run_flagged(
+        mocker, report(board, extra={"dashboard": stored}), ALERT_REPORT_TABS=tabs_flag
+    )
 
     if outcome == "guard":
         assert_failed(result, f"Calls by day: {GUARD}")
@@ -1037,10 +1021,8 @@ def test_dashboard_report_stored_state_as_the_page_renders_it(
         assert_failed(result, f"Calls by day: {UNCHECKED}", reason="POLICY_UNAVAILABLE")
     else:
         assert_rendered(result, ["screenshot"])
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize(
     "own_values,outcome",
     [
@@ -1061,14 +1043,14 @@ def test_dashboard_report_stored_mask_no_filter(
         "dataMask": time_mask(GOOD if outcome == "open" else "No filter"),
     }
 
-    with flags(ALERT_REPORT_TABS=True):
-        result = run(mocker, report(board, extra={"dashboard": stored}))
+    result = run_flagged(
+        mocker, report(board, extra={"dashboard": stored}), ALERT_REPORT_TABS=True
+    )
 
     if outcome == "open":
         assert_failed(result, f"Calls by day: {OPEN}", reason="UNBOUNDED_RANGE")
     else:
         assert_rendered(result, ["screenshot"])
-    assert sql_runs == []
 
 
 def test_quoted_stored_value_decodes_on_the_page() -> None:
@@ -1085,7 +1067,6 @@ def test_quoted_stored_value_decodes_on_the_page() -> None:
     assert BaseReportState._page_data_mask(native_filters, None) == decoded
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize("tabs_flag", [True, False], ids=["tabs-on", "tabs-off"])
 def test_dashboard_report_checks_the_own_value_the_page_decodes(
     sql_runs: list[str], mocker: MockerFixture, tabs_flag: bool
@@ -1112,8 +1093,9 @@ def test_dashboard_report_checks_the_own_value_the_page_decodes(
         "dataMask": time_mask(BAD),
     }
 
-    with flags(ALERT_REPORT_TABS=tabs_flag):
-        result = run(mocker, report(board, extra={"dashboard": stored}))
+    result = run_flagged(
+        mocker, report(board, extra={"dashboard": stored}), ALERT_REPORT_TABS=tabs_flag
+    )
 
     assert_rendered(result, ["screenshot"])
     page_check, stored_check = check.call_args_list
@@ -1131,7 +1113,6 @@ def test_dashboard_report_checks_the_own_value_the_page_decodes(
             "filterState": {"value": ["P1W"]},
         }
     }
-    assert sql_runs == []
 
 
 # Only the tabs the report renders
@@ -1218,7 +1199,6 @@ def two_groups_layout() -> dict[str, Any]:
     return position
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize(
     "layout_of,charts,anchor,checked",
     [
@@ -1270,15 +1250,12 @@ def test_report_dashboard_charts_follow_rendered_tabs(
     use_dashboards(mocker, board)
     extra = {"dashboard": {"anchor": anchor}} if anchor else {}
 
-    with flags(ALERT_REPORT_TABS=True):
-        result = run(mocker, report(board, extra=extra))
+    result = run_flagged(mocker, report(board, extra=extra), ALERT_REPORT_TABS=True)
 
     assert [error.extra["chart_id"] for error in result.error.errors] == checked
     assert result.renders == []
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize(
     "tabs_flag,anchor,fails",
     [
@@ -1304,20 +1281,19 @@ def test_report_tab_anchor_decides_what_is_checked(
     use_dashboards(mocker, board)
     extra = {"dashboard": {"anchor": anchor}} if anchor else {}
 
-    with flags(ALERT_REPORT_TABS=tabs_flag):
-        result = run(mocker, report(board, extra=extra))
+    result = run_flagged(
+        mocker, report(board, extra=extra), ALERT_REPORT_TABS=tabs_flag
+    )
 
     if fails:
         assert_failed(result, f"Calls by agent: {GUARD}")
     else:
         assert_rendered(result, ["screenshot"])
-    assert sql_runs == []
 
 
 SHOW_FILTERS = {"urlParams": [["show_filters", "0"]]}
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize(
     "tabs_flag,state,fails",
     [
@@ -1354,17 +1330,16 @@ def test_report_tab_follows_the_permalink_fragment(
     )
     use_dashboards(mocker, board)
 
-    with flags(ALERT_REPORT_TABS=tabs_flag):
-        result = run(mocker, report(board, extra={"dashboard": state}))
+    result = run_flagged(
+        mocker, report(board, extra={"dashboard": state}), ALERT_REPORT_TABS=tabs_flag
+    )
 
     if fails:
         assert_failed(result, f"Calls by agent: {GUARD}")
     else:
         assert_rendered(result, ["screenshot"])
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize(
     "layout_of,charts,state,checked",
     [
@@ -1518,10 +1493,8 @@ def test_report_dashboard_charts_follow_active_tabs(
 
     assert [error.extra["chart_id"] for error in result.error.errors] == checked
     assert result.renders == []
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize(
     "tabs_flag,state,fails",
     [
@@ -1548,14 +1521,14 @@ def test_report_active_tabs_decide_what_is_checked(
     use_dashboards(mocker, board)
     extra = {"dashboard": {**state, "activeTabs": ["TAB-y"]}}
 
-    with flags(ALERT_REPORT_TABS=tabs_flag):
-        result = run(mocker, report(board, extra=extra))
+    result = run_flagged(
+        mocker, report(board, extra=extra), ALERT_REPORT_TABS=tabs_flag
+    )
 
     if fails:
         assert_failed(result, f"Queue sizes: {GUARD}")
     else:
         assert_rendered(result, ["screenshot"])
-    assert sql_runs == []
 
 
 @pytest.mark.parametrize(
@@ -1744,7 +1717,6 @@ def test_report_state_charts_layout_edge_cases(
 # A required Time Range filter with no default
 
 
-@freeze_time(NOW)
 def test_dashboard_report_required_filter_without_default(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -1753,8 +1725,7 @@ def test_dashboard_report_required_filter_without_default(
     board = dashboard(chart(11, time_range="No filter"), native_filters=[required])
     use_dashboards(mocker, board)
 
-    with flags():
-        result = run(mocker, report(board))
+    result = run_flagged(mocker, report(board))
 
     assert_failed(
         result,
@@ -1762,13 +1733,11 @@ def test_dashboard_report_required_filter_without_default(
         "editor to add or scope a time range filter.",
         reason="UNBOUNDED_RANGE",
     )
-    assert sql_runs == []
 
 
 # No saved query context, and charts that can't be built
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize("case", ["range", "time_compare"])
 def test_chart_without_query_context_checked_from_form_data(
     sql_runs: list[str], mocker: MockerFixture, case: str
@@ -1788,15 +1757,12 @@ def test_chart_without_query_context_checked_from_form_data(
     saved.query_context = None
     params = saved.params
 
-    with flags():
-        result = run(mocker, report(saved, "CSV"))
+    result = run_flagged(mocker, report(saved, "CSV"))
 
     assert_failed(result, message, reason=reason)
     assert saved.params == params
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize(
     "saved_range,default_range,fails",
     [("Last 30 days", "Last year", True), ("Last year", "Last 30 days", False)],
@@ -1815,17 +1781,14 @@ def test_dashboard_report_chart_without_query_context_uses_dashboard_dates(
     board = dashboard(saved, native_filters=[time_filter(default_range)])
     use_dashboards(mocker, board)
 
-    with flags():
-        result = run(mocker, report(board))
+    result = run_flagged(mocker, report(board))
 
     if fails:
         assert_failed(result, f"Calls by day: {GUARD}")
     else:
         assert_rendered(result, ["screenshot"])
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 def test_chart_without_query_context_keeps_only_time_filters(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -1856,14 +1819,11 @@ def test_chart_without_query_context_keeps_only_time_filters(
     )
     saved.query_context = None
 
-    with flags():
-        result = run(mocker, report(saved, "CSV"))
+    result = run_flagged(mocker, report(saved, "CSV"))
 
     assert_failed(result, GUARD)
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 def test_unreadable_query_context_fails_closed(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -1871,14 +1831,11 @@ def test_unreadable_query_context_fails_closed(
     saved = chart(11, time_range="Last 30 days")
     saved.query_context = "{junk"
 
-    with flags():
-        result = run(mocker, report(saved, "CSV"))
+    result = run_flagged(mocker, report(saved, "CSV"))
 
     assert_failed(result, f"Calls by day: {UNCHECKED}", reason="POLICY_UNAVAILABLE")
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 def test_unbuildable_chart_fails_closed_with_only_a_dashboard_limit(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -1888,14 +1845,11 @@ def test_unbuildable_chart_fails_closed_with_only_a_dashboard_limit(
     board = dashboard(broken, chart(12, time_range="Last 7 days"), limits=policy(30))
     use_dashboards(mocker, board)
 
-    with flags():
-        result = run(mocker, report(board))
+    result = run_flagged(mocker, report(board))
 
     assert_failed(result, f"Calls by day: {UNCHECKED}", reason="POLICY_UNAVAILABLE")
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize(
     "case", ["limits", "no_limits", "broken_policy", "stored_state"]
 )
@@ -1923,8 +1877,7 @@ def test_unbuildable_chart_fails_closed(
         schedule = report(broken, "PNG")
     warning = mocker.patch("superset.commands.report.execute.logger.warning")
 
-    with flags():
-        result = run(mocker, schedule)
+    result = run_flagged(mocker, schedule)
 
     if case == "no_limits":
         assert_rendered(result, ["screenshot"])
@@ -1944,10 +1897,8 @@ def test_unbuildable_chart_fails_closed(
         assert_failed(result, f"Calls by day: {UNCHECKED}", reason="POLICY_UNAVAILABLE")
         assert result.error.errors[0].extra["chart_id"] == 11
         warning.assert_called_once()
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize("on_dashboard", [False, True])
 def test_chart_without_a_dataset_is_skipped(
     sql_runs: list[str], mocker: MockerFixture, on_dashboard: bool
@@ -1970,8 +1921,7 @@ def test_chart_without_a_dataset_is_skipped(
         schedule = report(orphan, "PNG")
     warning = mocker.patch("superset.commands.report.execute.logger.warning")
 
-    with flags():
-        result = run(mocker, schedule)
+    result = run_flagged(mocker, schedule)
 
     assert_rendered(result, ["screenshot"])
     assert result.logs == [("Working", None), ("Success", None)]
@@ -1993,7 +1943,6 @@ def unbuildable_chart(how: str = "no_queries", **form_data: Any) -> Any:
     return broken
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize("report_format", ["PNG", "CSV"])
 def test_unbuildable_chart_report_fails_closed_with_only_its_dashboard_limit(
     sql_runs: list[str], mocker: MockerFixture, report_format: str
@@ -2004,16 +1953,13 @@ def test_unbuildable_chart_report_fails_closed_with_only_its_dashboard_limit(
     use_dashboards(mocker, board)
     warning = mocker.patch("superset.commands.report.execute.logger.warning")
 
-    with flags():
-        result = run(mocker, report(broken, report_format))
+    result = run_flagged(mocker, report(broken, report_format))
 
     assert_failed(result, f"Calls by day: {UNCHECKED}", reason="POLICY_UNAVAILABLE")
     assert result.error.errors[0].extra["chart_id"] == 11
     warning.assert_called_once()
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize(
     "case", ["off_dashboard", "no_dashboard_id", "flag_off", "unreadable_context"]
 )
@@ -2028,14 +1974,11 @@ def test_unbuildable_chart_report_skips_a_dashboard_limit_the_check_skips(
     use_dashboards(mocker, dashboard(*on_board, limits=policy(30)))
     as_user(mocker, "alpha")
 
-    with flags(limits=case != "flag_off"):
-        result = run(mocker, report(broken, "PNG"))
+    result = run_flagged(mocker, report(broken, "PNG"), limits=case != "flag_off")
 
     assert_rendered(result, ["screenshot"])
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 def test_unbuildable_chart_report_off_its_dashboard_fails_closed_without_dataset_access(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -2044,14 +1987,11 @@ def test_unbuildable_chart_report_off_its_dashboard_fails_closed_without_dataset
     use_dashboards(mocker, dashboard(chart(12), limits=policy(30)))
     as_user(mocker, "rbac")
 
-    with flags():
-        result = run(mocker, report(broken, "PNG"))
+    result = run_flagged(mocker, report(broken, "PNG"))
 
     assert_failed(result, f"Calls by day: {UNCHECKED}", reason="POLICY_UNAVAILABLE")
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize("value", ["5.0", "abc", True, [3]])
 @pytest.mark.parametrize("user", ["alpha", "rbac"])
 def test_unbuildable_chart_report_with_an_unreadable_dashboard_id(
@@ -2066,18 +2006,15 @@ def test_unbuildable_chart_report_with_an_unreadable_dashboard_id(
     use_dashboards(mocker, dashboard(broken, limits=policy(30)))
     as_user(mocker, user)
 
-    with flags():
-        result = run(mocker, report(broken, "PNG"))
+    result = run_flagged(mocker, report(broken, "PNG"))
 
     if user == "rbac":
         assert isinstance(result.error, ReportScheduleTimeRangeLimitsUnavailableError)
         assert_failed(result, UNAVAILABLE, reason="POLICY_UNAVAILABLE", system=True)
     else:
         assert_rendered(result, ["screenshot"])
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 def test_unbuildable_chart_report_without_a_dataset_has_no_dashboard(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -2089,17 +2026,14 @@ def test_unbuildable_chart_report_without_a_dataset_has_no_dashboard(
     mocker.patch.object(Slice, "datasource", new=None)
     mocker.patch.object(Slice, "resolved_datasource", new=None)
 
-    with flags():
-        result = run(mocker, report(broken, "PNG"))
+    result = run_flagged(mocker, report(broken, "PNG"))
 
     assert_rendered(result, ["screenshot"])
-    assert sql_runs == []
 
 
 # The failure path: execution log, the editors' email, retries
 
 
-@freeze_time(NOW)
 def test_limits_unavailable_fails_report(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -2109,17 +2043,14 @@ def test_limits_unavailable_fails_report(
 
     set_global(mocker, BAD_GLOBAL)
 
-    with flags():
-        result = run(mocker, report(chart(11, time_range="Last 30 days")))
+    result = run_flagged(mocker, report(chart(11, time_range="Last 30 days")))
 
     assert_failed(result, UNAVAILABLE, reason="POLICY_UNAVAILABLE", system=True)
     assert isinstance(result.error, ReportScheduleTimeRangeLimitsUnavailableError)
     assert result.error.status == 500
     assert UNAVAILABLE in result.bodies[0]
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 def test_failure_after_success_emails_the_editors_at_once(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -2127,8 +2058,7 @@ def test_failure_after_success_emails_the_editors_at_once(
 
     set_global(mocker, policy(90))
 
-    with flags():
-        result = run(mocker, report(chart(11), last_state=ReportState.SUCCESS))
+    result = run_flagged(mocker, report(chart(11), last_state=ReportState.SUCCESS))
 
     assert result.logs == [
         ("Working", None),
@@ -2138,10 +2068,8 @@ def test_failure_after_success_emails_the_editors_at_once(
     assert result.sent == [("Email", EDITOR)]
     assert GUARD in result.bodies[0]
     assert result.renders == []
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 def test_error_grace_holds_back_second_email(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -2161,7 +2089,6 @@ def test_error_grace_holds_back_second_email(
     assert result.logs == [("Working", None), ("Error", GUARD)]
     assert result.sent == []
     assert result.renders == []
-    assert sql_runs == []
 
 
 def retrying_report(source: Any) -> Any:
@@ -2175,7 +2102,6 @@ def retrying_report(source: Any) -> Any:
     )
 
 
-@freeze_time(NOW)
 def test_a_limit_refusal_is_not_retried(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -2185,16 +2111,13 @@ def test_a_limit_refusal_is_not_retried(
     retry = mocker.patch.object(execute.BaseReportState, "_schedule_retry")
     reset = mocker.patch.object(execute.BaseReportState, "_reset_retry_counter")
 
-    with flags(ALERT_REPORTS_RETRY=True):
-        result = run(mocker, retrying_report(chart(11)))
+    result = run_flagged(mocker, retrying_report(chart(11)), ALERT_REPORTS_RETRY=True)
 
     assert_failed(result, GUARD)
     retry.assert_not_called()
     reset.assert_called_once()
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 def test_limits_unavailable_stays_retryable(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -2206,17 +2129,18 @@ def test_limits_unavailable_stays_retryable(
         execute.BaseReportState, "_is_retry_window_stale", return_value=False
     )
 
-    with flags(ALERT_REPORTS_RETRY=True):
-        result = run(mocker, retrying_report(chart(11, time_range="Last 30 days")))
+    result = run_flagged(
+        mocker,
+        retrying_report(chart(11, time_range="Last 30 days")),
+        ALERT_REPORTS_RETRY=True,
+    )
 
     assert result.error is None
     assert result.logs == [("Working", None), ("Retrying", UNAVAILABLE)]
     retry.assert_called_once()
     assert result.renders == []
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 def test_alert_without_attachment_not_prechecked(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -2236,8 +2160,7 @@ def test_alert_without_attachment_not_prechecked(
         "resolve_executor_user",
     )
 
-    with flags():
-        result = run(mocker, report(chart(11), report_type="Alert"))
+    result = run_flagged(mocker, report(chart(11), report_type="Alert"))
 
     assert_rendered(result, [])
     check.assert_not_called()
@@ -2247,7 +2170,6 @@ def test_alert_without_attachment_not_prechecked(
 # The report's own target and executor errors come first
 
 
-@freeze_time(NOW)
 def test_recipient_policy_refusal_comes_first(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -2264,15 +2186,12 @@ def test_recipient_policy_refusal_comes_first(
         side_effect=ReportScheduleRecipientsNotAllowedError(["boss@x.com"]),
     )
 
-    with flags():
-        result = run(mocker, report(chart(11)))
+    result = run_flagged(mocker, report(chart(11)))
 
     assert isinstance(result.error, ReportScheduleRecipientsNotAllowedError)
     check.assert_not_called()
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 def test_deleted_chart_gives_its_own_error(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -2294,10 +2213,8 @@ def test_deleted_chart_gives_its_own_error(
     assert result.logs[1] == ("Error", str(ReportScheduleTargetChartDeletedError()))
     resolve.assert_not_called()
     check.assert_not_called()
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 def test_missing_executor_gives_its_own_error(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -2316,10 +2233,8 @@ def test_missing_executor_gives_its_own_error(
     assert result.logs[1][0] == "Error"
     assert "admin" in (result.logs[1][1] or "")
     check.assert_not_called()
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 def test_executor_without_dashboard_access_gives_its_own_error(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -2337,12 +2252,10 @@ def test_executor_without_dashboard_access_gives_its_own_error(
         execute, "get_user", return_value=MagicMock(is_anonymous=False, username="m")
     )
 
-    with flags():
-        result = run(mocker, report(board))
+    result = run_flagged(mocker, report(board))
 
     assert isinstance(result.error, ReportScheduleExecutorAccessDeniedError)
     check.assert_not_called()
-    assert sql_runs == []
 
 
 # The counter and log line of a report
@@ -2371,7 +2284,6 @@ def telemetry(mocker: MockerFixture, caplog: pytest.LogCaptureFixture) -> Any:
     return recorded
 
 
-@freeze_time(NOW)
 def test_report_unchecked_is_not_an_outage(
     sql_runs: list[str], mocker: MockerFixture, telemetry: Any
 ) -> None:
@@ -2379,8 +2291,7 @@ def test_report_unchecked_is_not_an_outage(
     saved = chart(11, time_range="Last 30 days")
     saved.query_context = "{junk"
 
-    with flags():
-        result = run(mocker, report(saved, "CSV"))
+    result = run_flagged(mocker, report(saved, "CSV"))
 
     assert_failed(result, f"Calls by day: {UNCHECKED}", reason="POLICY_UNAVAILABLE")
     keys, lines = telemetry()
@@ -2393,7 +2304,6 @@ def test_report_unchecked_is_not_an_outage(
     )
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize("bad", ["limit", "unchecked"])
 def test_report_counts_each_bad_chart(
     sql_runs: list[str], mocker: MockerFixture, telemetry: Any, bad: str
@@ -2428,10 +2338,8 @@ def test_report_counts_each_bad_chart(
         (11, 3),
         (12, 3),
     ]
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 def test_limits_could_apply_names_the_level(
     sql_runs: list[str],
     mocker: MockerFixture,
@@ -2447,8 +2355,7 @@ def test_limits_could_apply_names_the_level(
     board = dashboard(broken, chart(12, time_range="Last 7 days"))
     use_dashboards(mocker, board)
 
-    with flags():
-        result = run(mocker, report(board))
+    result = run_flagged(mocker, report(board))
 
     assert_failed(result, UNAVAILABLE, reason="POLICY_UNAVAILABLE", system=True)
     (error,) = result.error.errors
@@ -2538,7 +2445,6 @@ def spy_limits_could_apply(mocker: MockerFixture) -> Any:
     return mocker.spy(execute.BaseReportState, "_limits_could_apply")
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize(
     "source_type,report_format",
     [("line", "PNG"), ("table", "PNG"), ("line", "CSV"), ("table", "TEXT")],
@@ -2553,16 +2459,13 @@ def test_chart_report_annotation_layer_breaking_the_limits_fails(
     layer_charts(mocker)
     saved = chart_with_layers(11, [annotation_layer(ANN, source_type)])
 
-    with flags():
-        result = run(mocker, report(saved, report_format))
+    result = run_flagged(mocker, report(saved, report_format))
 
     assert_failed(result, LAYER_GUARD)
     assert isinstance(result.error, ReportScheduleTimeRangeLimitError)
     assert result.error.errors[0].error_type == "TIME_RANGE_LIMIT_ERROR"
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 def test_dashboard_report_names_the_chart_of_a_bad_annotation_layer(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -2575,8 +2478,7 @@ def test_dashboard_report_names_the_chart_of_a_bad_annotation_layer(
     )
     use_dashboards(mocker, board)
 
-    with flags():
-        result = run(mocker, report(board))
+    result = run_flagged(mocker, report(board))
 
     message = (
         "Calls by day: Range can't be longer than 45 days. This one is 365 days.;"
@@ -2584,10 +2486,8 @@ def test_dashboard_report_names_the_chart_of_a_bad_annotation_layer(
     )
     assert_failed(result, message)
     assert [error.extra["chart_id"] for error in result.error.errors] == [11, 12]
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 def test_chart_without_query_context_checks_its_annotation_layers(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -2597,15 +2497,12 @@ def test_chart_without_query_context_checks_its_annotation_layers(
     saved.query_context = None
     params = saved.params
 
-    with flags():
-        result = run(mocker, report(saved, "CSV"))
+    result = run_flagged(mocker, report(saved, "CSV"))
 
     assert_failed(result, LAYER_GUARD)
     assert saved.params == params
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 def test_annotation_layer_rejection_logged_in_the_layer_scope(
     sql_runs: list[str], mocker: MockerFixture, telemetry: Any
 ) -> None:
@@ -2614,8 +2511,7 @@ def test_annotation_layer_rejection_logged_in_the_layer_scope(
     board = dashboard(chart_with_layers(12, [annotation_layer(ANN)]))
     use_dashboards(mocker, board)
 
-    with flags():
-        result = run(mocker, report(board))
+    result = run_flagged(mocker, report(board))
 
     assert_failed(result, f"Calls by agent: {LAYER_GUARD}")
     assert [error.extra["chart_id"] for error in result.error.errors] == [12]
@@ -2627,10 +2523,8 @@ def test_annotation_layer_rejection_logged_in_the_layer_scope(
         ANN,
         board.id,
     )
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 def test_annotation_layer_within_the_limits_sent(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -2638,52 +2532,32 @@ def test_annotation_layer_within_the_limits_sent(
     layer_charts(mocker)
     saved = chart_with_layers(11, [annotation_layer(ANN)])
 
-    with flags():
-        result = run(mocker, report(saved))
+    result = run_flagged(mocker, report(saved))
 
     assert_rendered(result, ["screenshot"])
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
-@pytest.mark.parametrize("case", ["missing", "broken"])
-def test_unbuildable_annotation_layer_goes_on(
+@pytest.mark.parametrize("case", ["missing", "broken", "denied"])
+def test_annotation_layer_the_check_cannot_build_goes_on(
     sql_runs: list[str], mocker: MockerFixture, case: str
 ) -> None:
+    """A layer chart that is missing, unreadable or that the executor can't
+    access isn't checked, and the report goes on."""
     set_global(mocker, policy(45))
     broken = chart(ANN, "Last 60 days")
     broken.query_context = "{junk"
-    layer_charts(mocker, None if case == "missing" else broken)
+    layer_charts(mocker, *{"missing": [None], "broken": [broken]}.get(case, []))
+    if case == "denied":
+        deny_access(mocker)
     could_apply = spy_limits_could_apply(mocker)
     saved = chart_with_layers(11, [annotation_layer(ANN)])
 
-    with flags():
-        result = run(mocker, report(saved))
+    result = run_flagged(mocker, report(saved))
 
     assert_rendered(result, ["screenshot"])
     could_apply.assert_not_called()
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
-def test_annotation_layer_the_executor_cannot_access_goes_on(
-    sql_runs: list[str], mocker: MockerFixture
-) -> None:
-    set_global(mocker, policy(45))
-    layer_charts(mocker)
-    deny_access(mocker)
-    could_apply = spy_limits_could_apply(mocker)
-    saved = chart_with_layers(11, [annotation_layer(ANN)])
-
-    with flags():
-        result = run(mocker, report(saved))
-
-    assert_rendered(result, ["screenshot"])
-    could_apply.assert_not_called()
-    assert sql_runs == []
-
-
-@freeze_time(NOW)
 def test_annotation_layers_flag_off_and_no_limits_run_as_before(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -2704,10 +2578,8 @@ def test_annotation_layers_flag_off_and_no_limits_run_as_before(
     assert after.logs == before.logs
     assert after.renders == before.renders
     assert after.sent == before.sent
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 def test_formula_and_native_annotation_layers_not_checked(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -2721,12 +2593,10 @@ def test_formula_and_native_annotation_layers_not_checked(
         ],
     )
 
-    with flags():
-        result = run(mocker, report(saved))
+    result = run_flagged(mocker, report(saved))
 
     assert_rendered(result, ["screenshot"])
     find_chart.assert_not_called()
-    assert sql_runs == []
 
 
 # The time filter values stored on a dashboard report
@@ -2739,6 +2609,7 @@ EDITOR_MESSAGE = (
 SIXTY_DAYS = "Last 60 days"
 # With a space, so the page can't decode it and only the stored value check reads it.
 UNREADABLE = "not a range"
+TIME_BAD = ("NATIVE_FILTER-time", "filter_time", BAD)
 
 
 def stored_filters(*entries: tuple[str, str, Any]) -> dict[str, Any]:
@@ -2756,10 +2627,57 @@ def stored_filters(*entries: tuple[str, str, Any]) -> dict[str, Any]:
     }
 
 
+def stored_times(*values: Any) -> dict[str, Any]:
+    """``extra`` storing the time filter once per value, in order."""
+    return {
+        "dashboard": stored_filters(
+            *(("NATIVE_FILTER-time", "filter_time", value) for value in values)
+        )
+    }
+
+
+def grain(value: str) -> tuple[str, str, str]:
+    return ("NATIVE_FILTER-grain", "filter_timegrain", value)
+
+
 def grain_filter(value: str = "P1D", **scope: Any) -> dict[str, Any]:
     return time_filter(
         value, filter_id="NATIVE_FILTER-grain", filter_type="filter_timegrain", **scope
     )
+
+
+def empty_default(shape: str) -> dict[str, Any]:
+    """A time filter with no default value, in the plugin's or no shape."""
+    native_filter = time_filter(None)
+    if shape == "plugin":
+        native_filter["defaultDataMask"] = {"filterState": {}, "extraFormData": {}}
+    else:
+        native_filter.pop("defaultDataMask", None)
+    return native_filter
+
+
+def time_board(*native_filters: dict[str, Any], **kwargs: Any) -> Any:
+    """Chart 11 on ``GOOD``, under ``native_filters`` (one ``GOOD`` time filter
+    by default)."""
+    return dashboard(
+        chart(11, time_range=GOOD),
+        native_filters=list(native_filters) or [time_filter(GOOD)],
+        **kwargs,
+    )
+
+
+def run_board(
+    mocker: MockerFixture,
+    board: Any,
+    extra: dict[str, Any] | None = None,
+    *,
+    days: int | None = 90,
+    **flag_values: bool,
+) -> Run:
+    """Run a report on ``board`` storing ``extra``, under a ``days`` global."""
+    set_global(mocker, None if days is None else policy(days))
+    use_dashboards(mocker, board)
+    return run_flagged(mocker, report(board, extra=extra), **flag_values)
 
 
 def on_limited_dataset(mocker: MockerFixture, limited: Any, days: int) -> None:
@@ -2788,310 +2706,188 @@ def on_limited_dataset(mocker: MockerFixture, limited: Any, days: int) -> None:
     )
 
 
-@freeze_time(NOW)
-def test_dashboard_report_stored_value_inside_the_limits_sends(
-    sql_runs: list[str], mocker: MockerFixture
-) -> None:
-    set_global(mocker, policy(90))
-    board = dashboard(chart(11, time_range=GOOD), native_filters=[time_filter(GOOD)])
-    use_dashboards(mocker, board)
-
-    with flags():
-        result = run(mocker, report(board, extra=stored_time_filter(GOOD)))
-
-    assert_rendered(result, ["screenshot"])
-    assert sql_runs == []
+OVER = (f"Calls by day: {GUARD}", "MAX_SPAN_EXCEEDED")
+UNBOUNDED = (f"Calls by day: {OPEN}", "UNBOUNDED_RANGE")
+NO_DEFAULT = (f"Calls by day: {EDITOR_MESSAGE}", "UNBOUNDED_RANGE")
 
 
-@freeze_time(NOW)
-@pytest.mark.parametrize("tabs_flag", [True, False], ids=["tabs-on", "tabs-off"])
-def test_dashboard_report_stored_value_over_the_limits_fails(
-    sql_runs: list[str], mocker: MockerFixture, tabs_flag: bool
-) -> None:
-    set_global(mocker, policy(90))
-    board = dashboard(chart(11, time_range=GOOD), native_filters=[time_filter(GOOD)])
-    use_dashboards(mocker, board)
-
-    with flags(ALERT_REPORT_TABS=tabs_flag):
-        result = run(mocker, report(board, extra=stored_time_filter(BAD)))
-
-    assert_failed(result, f"Calls by day: {GUARD}")
-    assert [error.extra["chart_id"] for error in result.error.errors] == [11]
-    assert sql_runs == []
-
-
-@freeze_time(NOW)
 @pytest.mark.parametrize(
-    "value,message,reason",
+    "native_filters,extra,days,tabs_flag,expected",
     [
-        ("No filter", OPEN, "UNBOUNDED_RANGE"),
-        ("", OPEN, "UNBOUNDED_RANGE"),
-        (None, OPEN, "UNBOUNDED_RANGE"),
+        pytest.param(None, stored_time_filter(GOOD), 90, False, None, id="inside"),
+        pytest.param(None, stored_time_filter(BAD), 90, True, OVER, id="over-tabs-on"),
+        pytest.param(
+            None, stored_time_filter(BAD), 90, False, OVER, id="over-tabs-off"
+        ),
+        pytest.param(
+            None, stored_times("No filter"), 90, False, UNBOUNDED, id="no-filter"
+        ),
+        pytest.param(None, stored_times(""), 90, False, UNBOUNDED, id="empty"),
+        pytest.param(None, stored_times(None), 90, False, UNBOUNDED, id="none"),
+        pytest.param(
+            None, stored_times("No filter"), None, False, None, id="no-limits"
+        ),
+        pytest.param(
+            [time_filter(BAD)],
+            stored_times(BAD),
+            90,
+            False,
+            OVER,
+            id="both-passes-fail",
+        ),
+        # Duplicate stored ids: the last entry is the one checked.
+        pytest.param(
+            None, stored_times(GOOD, BAD), 90, False, OVER, id="good-then-bad"
+        ),
+        pytest.param(
+            None, stored_times(BAD, GOOD), 90, False, None, id="bad-then-good"
+        ),
+        # No stored value: the dashboard's default is checked.
+        pytest.param(
+            [time_filter("No filter")], None, 90, False, NO_DEFAULT, id="open-api-shape"
+        ),
+        pytest.param(
+            [empty_default("plugin")], None, 90, False, NO_DEFAULT, id="empty-plugin"
+        ),
+        pytest.param(
+            [empty_default("missing")], None, 90, False, NO_DEFAULT, id="empty-missing"
+        ),
+        pytest.param(
+            [
+                time_filter(GOOD),
+                time_filter("No filter", filter_id="NATIVE_FILTER-open"),
+            ],
+            None,
+            90,
+            False,
+            None,
+            id="bounded-then-open",
+        ),
+        pytest.param(
+            [
+                time_filter("No filter", filter_id="NATIVE_FILTER-open"),
+                time_filter(GOOD),
+            ],
+            None,
+            90,
+            False,
+            None,
+            id="open-then-bounded",
+        ),
     ],
-    ids=["no-filter", "empty", "none"],
 )
-def test_dashboard_report_stored_no_filter_fails(
-    sql_runs: list[str], mocker: MockerFixture, value: Any, message: str, reason: str
+def test_dashboard_report_stored_value(
+    sql_runs: list[str],
+    mocker: MockerFixture,
+    native_filters: list[dict[str, Any]] | None,
+    extra: dict[str, Any] | None,
+    days: int | None,
+    tabs_flag: bool,
+    expected: tuple[str, str] | None,
 ) -> None:
-    set_global(mocker, policy(90))
-    board = dashboard(chart(11, time_range=GOOD), native_filters=[time_filter(GOOD)])
-    use_dashboards(mocker, board)
+    """Chart 11 named once whatever stored value or default breaks its limits."""
+    board = time_board(*(native_filters or []))
 
-    with flags():
-        result = run(mocker, report(board, extra=stored_time_filter(value)))
+    result = run_board(mocker, board, extra, days=days, ALERT_REPORT_TABS=tabs_flag)
 
-    assert_failed(result, f"Calls by day: {message}", reason=reason)
-    assert sql_runs == []
+    if expected is None:
+        assert_rendered(result, ["screenshot"])
+    else:
+        message, reason = expected
+        assert_failed(result, message, reason=reason)
+        assert [error.extra["chart_id"] for error in result.error.errors] == [11]
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize("tabs_flag", [True, False], ids=["tabs-on", "tabs-off"])
 def test_dashboard_report_stored_value_on_a_hidden_tab_sends(
     sql_runs: list[str], mocker: MockerFixture, tabs_flag: bool
 ) -> None:
-    set_global(mocker, policy(90))
     board = dashboard(
         chart(11, time_range=GOOD),
         chart(12, time_range=GOOD),
         native_filters=[time_filter(GOOD, root_path=("TAB-B",))],
         position=two_tab_layout(),
     )
-    use_dashboards(mocker, board)
 
-    with flags(ALERT_REPORT_TABS=tabs_flag):
-        result = run(mocker, report(board, extra=stored_time_filter(BAD)))
+    result = run_board(
+        mocker, board, stored_time_filter(BAD), ALERT_REPORT_TABS=tabs_flag
+    )
 
     assert_rendered(result, ["screenshot"])
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
-def test_dashboard_report_stored_value_out_of_scope_sends(
-    sql_runs: list[str], mocker: MockerFixture
+@pytest.mark.parametrize(
+    "scope,expected",
+    [({"excluded": [12]}, None), ({}, [12])],
+    ids=["out-of-scope-sends", "names-only-the-charts-it-breaks"],
+)
+def test_dashboard_report_stored_value_on_a_stricter_dataset(
+    sql_runs: list[str],
+    mocker: MockerFixture,
+    scope: dict[str, Any],
+    expected: list[int] | None,
 ) -> None:
-    set_global(mocker, policy(90))
     agents = chart(12, time_range=GOOD)
     on_limited_dataset(mocker, agents, 30)
     board = dashboard(
-        chart(11, time_range=GOOD),
-        agents,
-        native_filters=[time_filter(GOOD, excluded=[12])],
+        chart(11, time_range=GOOD), agents, native_filters=[time_filter(GOOD, **scope)]
     )
-    use_dashboards(mocker, board)
 
-    with flags():
-        result = run(mocker, report(board, extra=stored_time_filter(SIXTY_DAYS)))
+    result = run_board(mocker, board, stored_time_filter(SIXTY_DAYS))
 
-    assert_rendered(result, ["screenshot"])
-    assert sql_runs == []
+    if expected is None:
+        assert_rendered(result, ["screenshot"])
+    else:
+        assert_failed(
+            result,
+            "Calls by agent: Range can't be longer than 30 days. This one is 60 days.",
+        )
+        assert [error.extra["chart_id"] for error in result.error.errors] == expected
 
 
-@freeze_time(NOW)
 def test_dashboard_report_stored_no_filter_without_a_time_column_sends(
     sql_runs: list[str],
     mocker: MockerFixture,
     dataset: Any,  # noqa: F811
 ) -> None:
-    set_global(mocker, policy(90))
     dataset.columns = [col for col in dataset.columns if col.column_name != "ds"]
     dataset.main_dttm_col = None
     board = dashboard(
         chart(11, time_range="No filter"), native_filters=[time_filter(GOOD)]
     )
-    use_dashboards(mocker, board)
 
-    with flags():
-        result = run(mocker, report(board, extra=stored_time_filter("No filter")))
+    result = run_board(mocker, board, stored_time_filter("No filter"))
 
     assert_rendered(result, ["screenshot"])
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
-def test_dashboard_report_stored_value_names_only_the_charts_it_breaks(
-    sql_runs: list[str], mocker: MockerFixture
-) -> None:
-    set_global(mocker, policy(90))
-    agents = chart(12, time_range=GOOD)
-    on_limited_dataset(mocker, agents, 30)
-    board = dashboard(
-        chart(11, time_range=GOOD), agents, native_filters=[time_filter(GOOD)]
-    )
-    use_dashboards(mocker, board)
-
-    with flags():
-        result = run(mocker, report(board, extra=stored_time_filter(SIXTY_DAYS)))
-
-    assert_failed(
-        result,
-        "Calls by agent: Range can't be longer than 30 days. This one is 60 days.",
-    )
-    assert [error.extra["chart_id"] for error in result.error.errors] == [12]
-    assert sql_runs == []
-
-
-@freeze_time(NOW)
-def test_dashboard_report_stored_no_filter_with_no_limits_sends(
-    sql_runs: list[str], mocker: MockerFixture
-) -> None:
-    set_global(mocker, None)
-    board = dashboard(chart(11, time_range=GOOD), native_filters=[time_filter(GOOD)])
-    use_dashboards(mocker, board)
-
-    with flags():
-        result = run(mocker, report(board, extra=stored_time_filter("No filter")))
-
-    assert_rendered(result, ["screenshot"])
-    assert sql_runs == []
-
-
-@freeze_time(NOW)
-def test_each_chart_is_named_once_when_both_passes_fail(
-    sql_runs: list[str], mocker: MockerFixture
-) -> None:
-    set_global(mocker, policy(90))
-    board = dashboard(chart(11, time_range=GOOD), native_filters=[time_filter(BAD)])
-    use_dashboards(mocker, board)
-
-    with flags():
-        result = run(mocker, report(board, extra=stored_time_filter(BAD)))
-
-    assert_failed(result, f"Calls by day: {GUARD}")
-    assert sql_runs == []
-
-
-@freeze_time(NOW)
 def test_dashboard_report_stored_time_grain_is_checked_with_the_stored_range(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
     from superset.commands.report import execute
 
-    set_global(mocker, policy(90))
-    board = dashboard(
-        chart(11, time_range=GOOD),
-        native_filters=[time_filter(GOOD), grain_filter()],
-    )
-    use_dashboards(mocker, board)
+    board = time_board(time_filter(GOOD), grain_filter())
     check = mocker.spy(execute, "check_chart_date_ranges")
-    stored = stored_filters(
-        ("NATIVE_FILTER-time", "filter_time", BAD),
-        ("NATIVE_FILTER-grain", "filter_timegrain", "P1W"),
-    )
+    stored = stored_filters(TIME_BAD, grain("P1W"))
 
-    with flags():
-        result = run(mocker, report(board, extra={"dashboard": stored}))
+    result = run_board(mocker, board, {"dashboard": stored})
 
     assert_failed(result, f"Calls by day: {GUARD}")
     assert set(check.call_args.kwargs["data_mask"]) == {
         "NATIVE_FILTER-time",
         "NATIVE_FILTER-grain",
     }
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
 def test_dashboard_report_stored_value_the_check_cant_read_fails_unchecked(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
-    set_global(mocker, policy(90))
-    board = dashboard(chart(11, time_range=GOOD), native_filters=[time_filter(GOOD)])
-    use_dashboards(mocker, board)
     warning = mocker.patch("superset.commands.report.execute.logger.warning")
 
-    with flags():
-        result = run(mocker, report(board, extra=stored_time_filter(UNREADABLE)))
+    result = run_board(mocker, time_board(), stored_time_filter(UNREADABLE))
 
     assert_failed(result, f"Calls by day: {UNCHECKED}", reason="POLICY_UNAVAILABLE")
     warning.assert_called_once()
-    assert sql_runs == []
-
-
-@freeze_time(NOW)
-@pytest.mark.parametrize(
-    "values,fails",
-    [((GOOD, BAD), True), ((BAD, GOOD), False)],
-    ids=["good-then-bad", "bad-then-good"],
-)
-def test_dashboard_report_duplicate_stored_ids_use_the_last_entry(
-    sql_runs: list[str],
-    mocker: MockerFixture,
-    values: tuple[str, str],
-    fails: bool,
-) -> None:
-    set_global(mocker, policy(90))
-    board = dashboard(chart(11, time_range=GOOD), native_filters=[time_filter(GOOD)])
-    use_dashboards(mocker, board)
-    stored = stored_filters(
-        *(("NATIVE_FILTER-time", "filter_time", value) for value in values)
-    )
-
-    with flags():
-        result = run(mocker, report(board, extra={"dashboard": stored}))
-
-    if fails:
-        assert_failed(result, f"Calls by day: {GUARD}")
-    else:
-        assert_rendered(result, ["screenshot"])
-    assert sql_runs == []
-
-
-@freeze_time(NOW)
-def test_dashboard_report_open_default_in_the_api_shape_fails(
-    sql_runs: list[str], mocker: MockerFixture
-) -> None:
-    set_global(mocker, policy(90))
-    board = dashboard(
-        chart(11, time_range=GOOD), native_filters=[time_filter("No filter")]
-    )
-    use_dashboards(mocker, board)
-
-    with flags():
-        result = run(mocker, report(board))
-
-    assert_failed(result, f"Calls by day: {EDITOR_MESSAGE}", reason="UNBOUNDED_RANGE")
-    assert sql_runs == []
-
-
-@freeze_time(NOW)
-@pytest.mark.parametrize("default_shape", ["plugin", "missing"])
-def test_dashboard_report_empty_default_fails(
-    sql_runs: list[str], mocker: MockerFixture, default_shape: str
-) -> None:
-    set_global(mocker, policy(90))
-    native_filter = time_filter(None)
-    if default_shape == "plugin":
-        native_filter["defaultDataMask"] = {"filterState": {}, "extraFormData": {}}
-    else:
-        native_filter.pop("defaultDataMask", None)
-    board = dashboard(chart(11, time_range=GOOD), native_filters=[native_filter])
-    use_dashboards(mocker, board)
-
-    with flags():
-        result = run(mocker, report(board))
-
-    assert_failed(result, f"Calls by day: {EDITOR_MESSAGE}", reason="UNBOUNDED_RANGE")
-    assert sql_runs == []
-
-
-@freeze_time(NOW)
-@pytest.mark.parametrize("empty_last", [False, True])
-def test_bounded_filter_contributes_a_range_alongside_open_defaults(
-    sql_runs: list[str], mocker: MockerFixture, empty_last: bool
-) -> None:
-    set_global(mocker, policy(90))
-    empty = time_filter("No filter", filter_id="NATIVE_FILTER-open")
-    bounded = time_filter(GOOD)
-    board = dashboard(
-        chart(11, time_range=GOOD),
-        native_filters=[bounded, empty] if empty_last else [empty, bounded],
-    )
-    use_dashboards(mocker, board)
-
-    with flags():
-        result = run(mocker, report(board))
-
-    assert_rendered(result, ["screenshot"])
-    assert sql_runs == []
 
 
 # Saving a report
@@ -3141,54 +2937,119 @@ def messages(exceptions: list[Any]) -> list[str]:
     return exception.messages
 
 
-def time_board(*native_filters: dict[str, Any], **kwargs: Any) -> Any:
+def two_chart_board() -> Any:
     return dashboard(
-        chart(11, time_range=GOOD),
-        native_filters=list(native_filters) or [time_filter(GOOD)],
-        **kwargs,
-    )
-
-
-@freeze_time(NOW)
-def test_create_refuses_a_stored_value_over_the_limits(
-    sql_runs: list[str], mocker: MockerFixture
-) -> None:
-    set_global(mocker, policy(90))
-
-    errors = save_errors(time_board(), stored_time_filter(BAD)["dashboard"])
-
-    assert messages(errors) == [GUARD]
-    assert sql_runs == []
-
-
-@freeze_time(NOW)
-def test_create_refuses_a_stored_no_filter(
-    sql_runs: list[str], mocker: MockerFixture
-) -> None:
-    set_global(mocker, policy(90))
-
-    errors = save_errors(time_board(), stored_time_filter("No filter")["dashboard"])
-
-    assert messages(errors) == [OPEN]
-
-
-@freeze_time(NOW)
-def test_create_names_one_reason_shared_by_every_chart_once(
-    sql_runs: list[str], mocker: MockerFixture
-) -> None:
-    set_global(mocker, policy(90))
-    board = dashboard(
         chart(11, time_range=GOOD),
         chart(12, time_range=GOOD),
         native_filters=[time_filter(GOOD)],
     )
 
-    errors = save_errors(board, stored_time_filter(BAD)["dashboard"])
 
-    assert messages(errors) == [GUARD]
+def grain_board() -> Any:
+    return time_board(time_filter(GOOD), grain_filter())
 
 
-@freeze_time(NOW)
+def split_scope_board() -> Any:
+    """Chart 11 under the time filter only, chart 12 under the grain only."""
+    return dashboard(
+        chart(11, time_range=GOOD),
+        chart(12, time_range=GOOD),
+        native_filters=[
+            time_filter(GOOD, excluded=[12]),
+            grain_filter(excluded=[11]),
+        ],
+    )
+
+
+TIME_GRAIN_P1D = stored_filters(TIME_BAD, grain("P1D"))
+
+
+@pytest.mark.parametrize(
+    "make_board,previous,stored,options,expected",
+    [
+        pytest.param(
+            time_board, None, stored_times(BAD), {}, [GUARD], id="create-over"
+        ),
+        pytest.param(
+            time_board, None, stored_times("No filter"), {}, [OPEN], id="create-open"
+        ),
+        # One reason shared by every chart is named once.
+        pytest.param(
+            two_chart_board, None, stored_times(BAD), {}, [GUARD], id="create-shared"
+        ),
+        pytest.param(time_board, None, stored_times(GOOD), {}, [], id="create-inside"),
+        pytest.param(
+            time_board, stored_times(GOOD), stored_times(BAD), {}, [GUARD], id="changed"
+        ),
+        pytest.param(
+            time_board, stored_times(BAD), stored_times(BAD), {}, [], id="unchanged"
+        ),
+        pytest.param(
+            time_board, None, stored_times(BAD), {"limits": False}, [], id="flag-off"
+        ),
+        pytest.param(
+            time_board,
+            None,
+            stored_times(BAD),
+            {"report_type": "Alert"},
+            [],
+            id="alert",
+        ),
+        # Duplicate stored ids: the last entry is the one checked.
+        pytest.param(
+            time_board, None, stored_times(GOOD, BAD), {}, [GUARD], id="good-then-bad"
+        ),
+        pytest.param(
+            time_board, None, stored_times(BAD, GOOD), {}, [], id="bad-then-good"
+        ),
+        pytest.param(
+            grain_board,
+            {"dashboard": TIME_GRAIN_P1D},
+            {"dashboard": stored_filters(grain("P1D"), TIME_BAD)},
+            {},
+            [],
+            id="only-reordered",
+        ),
+        # A changed grain judges its charts with every stored value.
+        pytest.param(
+            grain_board,
+            {"dashboard": TIME_GRAIN_P1D},
+            {"dashboard": stored_filters(TIME_BAD, grain("P1W"))},
+            {},
+            [GUARD],
+            id="changed-grain",
+        ),
+        # ... but only the charts the changed value applies to.
+        pytest.param(
+            split_scope_board,
+            {"dashboard": TIME_GRAIN_P1D},
+            {"dashboard": stored_filters(TIME_BAD, grain("P1W"))},
+            {},
+            [],
+            id="changed-grain-elsewhere",
+        ),
+    ],
+)
+def test_report_save(
+    sql_runs: list[str],
+    mocker: MockerFixture,
+    make_board: Callable[[], Any],
+    previous: dict[str, Any] | None,
+    stored: dict[str, Any],
+    options: dict[str, Any],
+    expected: list[str],
+) -> None:
+    """Creating a report with ``stored``, or updating one from ``previous``."""
+    set_global(mocker, policy(90))
+    board = make_board()
+    old = None if previous is None else report(board, extra=previous)
+
+    errors = save_errors(board, stored["dashboard"], previous=old, **options)
+
+    assert messages(errors) == expected
+    assert bool(errors) == bool(expected)
+
+
 def test_create_names_each_distinct_reason_once_with_its_charts(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -3210,7 +3071,6 @@ def test_create_names_each_distinct_reason_once_with_its_charts(
     ]
 
 
-@freeze_time(NOW)
 def test_create_with_an_invalid_tab_id_keeps_the_tab_error(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -3224,69 +3084,8 @@ def test_create_with_an_invalid_tab_id_keeps_the_tab_error(
     assert ReportScheduleInvalidError(exceptions=errors).normalized_messages() == {
         "extra": ["Invalid tab ids: {'TAB-NOPE'}"]
     }
-    assert sql_runs == []
 
 
-@freeze_time(NOW)
-def test_create_accepts_a_stored_value_inside_the_limits(
-    sql_runs: list[str], mocker: MockerFixture
-) -> None:
-    set_global(mocker, policy(90))
-
-    assert save_errors(time_board(), stored_time_filter(GOOD)["dashboard"]) == []
-
-
-@freeze_time(NOW)
-def test_update_refuses_a_changed_stored_value(
-    sql_runs: list[str], mocker: MockerFixture
-) -> None:
-    set_global(mocker, policy(90))
-    board = time_board()
-    previous = report(board, extra=stored_time_filter(GOOD))
-
-    errors = save_errors(board, stored_time_filter(BAD)["dashboard"], previous=previous)
-
-    assert messages(errors) == [GUARD]
-
-
-@freeze_time(NOW)
-def test_update_accepts_an_unchanged_stored_value(
-    sql_runs: list[str], mocker: MockerFixture
-) -> None:
-    set_global(mocker, policy(90))
-    board = time_board()
-    previous = report(board, extra=stored_time_filter(BAD))
-
-    errors = save_errors(board, stored_time_filter(BAD)["dashboard"], previous=previous)
-
-    assert errors == []
-
-
-@freeze_time(NOW)
-def test_save_with_the_flag_off_checks_nothing(
-    sql_runs: list[str], mocker: MockerFixture
-) -> None:
-    set_global(mocker, policy(90))
-
-    errors = save_errors(
-        time_board(), stored_time_filter(BAD)["dashboard"], limits=False
-    )
-
-    assert errors == []
-
-
-@freeze_time(NOW)
-def test_alert_save_checks_nothing(sql_runs: list[str], mocker: MockerFixture) -> None:
-    set_global(mocker, policy(90))
-
-    errors = save_errors(
-        time_board(), stored_time_filter(BAD)["dashboard"], report_type="Alert"
-    )
-
-    assert errors == []
-
-
-@freeze_time(NOW)
 def test_update_to_another_dashboard_checks_every_stored_value(
     sql_runs: list[str], mocker: MockerFixture
 ) -> None:
@@ -3303,7 +3102,6 @@ def test_update_to_another_dashboard_checks_every_stored_value(
     assert messages(errors) == [GUARD]
 
 
-@freeze_time(NOW)
 @pytest.mark.parametrize("update", [False, True], ids=["create", "update"])
 def test_save_under_limits_that_cant_load_raises(
     sql_runs: list[str], mocker: MockerFixture, update: bool
@@ -3318,7 +3116,6 @@ def test_save_under_limits_that_cant_load_raises(
         save_errors(board, stored_time_filter(BAD)["dashboard"], previous=previous)
 
 
-@freeze_time(NOW)
 def test_save_skips_a_stored_value_the_check_cant_read(
     sql_runs: list[str], mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -3331,90 +3128,3 @@ def test_save_skips_a_stored_value_the_check_cant_read(
     assert [record.getMessage() for record in caplog.records] == [
         "Time range limits could not be checked for chart 11 on a report save"
     ]
-
-
-@freeze_time(NOW)
-@pytest.mark.parametrize(
-    "values,fails",
-    [((GOOD, BAD), True), ((BAD, GOOD), False)],
-    ids=["good-then-bad", "bad-then-good"],
-)
-def test_create_with_duplicate_stored_ids_uses_the_last_entry(
-    sql_runs: list[str],
-    mocker: MockerFixture,
-    values: tuple[str, str],
-    fails: bool,
-) -> None:
-    set_global(mocker, policy(90))
-    stored = stored_filters(
-        *(("NATIVE_FILTER-time", "filter_time", value) for value in values)
-    )
-
-    errors = save_errors(time_board(), stored)
-
-    assert messages(errors) == ([GUARD] if fails else [])
-
-
-TIME_BAD = ("NATIVE_FILTER-time", "filter_time", BAD)
-
-
-def grain(value: str) -> tuple[str, str, str]:
-    return ("NATIVE_FILTER-grain", "filter_timegrain", value)
-
-
-@freeze_time(NOW)
-def test_update_that_only_reorders_the_stored_values_is_accepted(
-    sql_runs: list[str], mocker: MockerFixture
-) -> None:
-    set_global(mocker, policy(90))
-    board = time_board(time_filter(GOOD), grain_filter())
-    previous = report(
-        board, extra={"dashboard": stored_filters(TIME_BAD, grain("P1D"))}
-    )
-
-    errors = save_errors(
-        board, stored_filters(grain("P1D"), TIME_BAD), previous=previous
-    )
-
-    assert errors == []
-
-
-@freeze_time(NOW)
-def test_update_judges_a_chart_with_every_stored_value(
-    sql_runs: list[str], mocker: MockerFixture
-) -> None:
-    set_global(mocker, policy(90))
-    board = time_board(time_filter(GOOD), grain_filter())
-    previous = report(
-        board, extra={"dashboard": stored_filters(TIME_BAD, grain("P1D"))}
-    )
-
-    errors = save_errors(
-        board, stored_filters(TIME_BAD, grain("P1W")), previous=previous
-    )
-
-    assert messages(errors) == [GUARD]
-
-
-@freeze_time(NOW)
-def test_update_judges_only_the_charts_a_changed_value_applies_to(
-    sql_runs: list[str], mocker: MockerFixture
-) -> None:
-    set_global(mocker, policy(90))
-    board = dashboard(
-        chart(11, time_range=GOOD),
-        chart(12, time_range=GOOD),
-        native_filters=[
-            time_filter(GOOD, excluded=[12]),
-            grain_filter(excluded=[11]),
-        ],
-    )
-    previous = report(
-        board, extra={"dashboard": stored_filters(TIME_BAD, grain("P1D"))}
-    )
-
-    errors = save_errors(
-        board, stored_filters(TIME_BAD, grain("P1W")), previous=previous
-    )
-
-    assert errors == []
