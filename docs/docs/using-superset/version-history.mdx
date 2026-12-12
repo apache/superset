@@ -312,6 +312,11 @@ The count includes archived and unplaced members, reflects membership when the
 dialog checks it, and may change if another user edits the dashboard before you
 confirm. If the check fails, the dialog warns that the removal count is unknown.
 
+In Explore, setting a control to a value equivalent to its current one does not
+add an entry to **Current version** or block restoring an earlier version. Browser
+Back/Forward steps and dataset edits are always logged, and real control
+changes still appear in the log and must be saved or discarded before restoring.
+
 **Restore** rewrites the entity back to the selected version. Two things are
 worth knowing:
 
