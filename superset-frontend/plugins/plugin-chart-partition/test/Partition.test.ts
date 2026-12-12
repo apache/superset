@@ -18,10 +18,14 @@
  */
 import { hierarchy } from 'd3-hierarchy';
 import Partition, {
+  compareSortKeys,
+  formatNodeName,
   init,
+  NULL_STRING,
   PartitionDataNode,
   PartitionNode,
 } from '../src/Partition';
+import transformData from '../src/transformData';
 
 // Mirrors the uneven-branching repro from #43727: category "B" has no
 // sub_subcategory (terminates one level shallower than "A"), which used to
@@ -203,4 +207,211 @@ test('clamps the tooltip to the chart origin when it is wider than the chart', (
   const tooltip = hoverAt(CHART_WIDTH / 2, 100);
 
   expect(parseFloat(tooltip.style.left)).toBe(0);
+});
+
+test.each([
+  { value: null, expected: NULL_STRING },
+  { value: undefined, expected: NULL_STRING },
+  { value: 'alpha', expected: 'alpha' },
+  { value: 0, expected: '0' },
+  { value: false, expected: 'false' },
+  { value: '', expected: '' },
+])('formatNodeName($value) returns $expected', ({ value, expected }) => {
+  expect(formatNodeName(value)).toBe(expected);
+});
+
+// SQL NULL dimension values (#43547) must get a visible <NULL> label on the
+// chart and in the tooltip, at every grouping level.
+const nullDimensionData = transformData(
+  [
+    { category: 'alpha', sub: 'x', value: 30 },
+    { category: null, sub: 'y', value: 50 },
+    { category: 'beta', sub: null, value: 20 },
+  ],
+  { groupbyLabels: ['category', 'sub'], metricLabels: ['value'] },
+) as unknown as PartitionDataNode[];
+
+function renderNullDimensionChart(useRichTooltip: boolean): SVGGElement[] {
+  Partition(container, {
+    ...props,
+    data: nullDimensionData,
+    levels: ['category', 'sub'],
+    metrics: ['value'],
+    useRichTooltip,
+  });
+  return Array.from(container.querySelectorAll<SVGGElement>('svg g'));
+}
+
+function hoverGroup(group: SVGGElement): HTMLElement {
+  group.dispatchEvent(
+    new MouseEvent('mousemove', { bubbles: true, clientX: 50, clientY: 100 }),
+  );
+  return container.querySelector('.partition-tooltip') as HTMLElement;
+}
+
+test('labels a NULL dimension value as <NULL> on the chart', () => {
+  const labels = renderNullDimensionChart(false).map(
+    group => group.querySelector('text')?.textContent,
+  );
+
+  expect(labels).toContain(`${NULL_STRING}: 50`);
+  expect(labels).toContain(`${NULL_STRING}: 20`);
+  expect(labels.some(label => label?.startsWith('null'))).toBe(false);
+});
+
+test('shows a NULL dimension value as <NULL> in the tooltip', () => {
+  const nullGroup = renderNullDimensionChart(false).find(
+    group => group.querySelector('text')?.textContent === `${NULL_STRING}: 50`,
+  );
+  if (!nullGroup) throw new Error('expected a <NULL> node');
+
+  const tooltip = hoverGroup(nullGroup);
+
+  expect(tooltip.querySelector('tbody')?.textContent).toContain(NULL_STRING);
+});
+
+test('shows NULL ancestors as <NULL> in the rich tooltip', () => {
+  const leaf = renderNullDimensionChart(true).find(
+    group => group.querySelector('text')?.textContent === 'y: 50',
+  );
+  if (!leaf) throw new Error('expected the y leaf node');
+
+  const cells = Array.from(hoverGroup(leaf).querySelectorAll('td')).map(
+    cell => cell.textContent,
+  );
+
+  expect(cells).toEqual(expect.arrayContaining([NULL_STRING, 'y']));
+});
+
+test('renders dimension names as text in the tooltip', () => {
+  Partition(container, {
+    ...props,
+    data: [
+      {
+        name: 'sum__num',
+        val: 100,
+        children: [{ name: '<b>boy</b> & co', val: 100 }],
+      },
+    ],
+  });
+  const groups = Array.from(container.querySelectorAll<SVGGElement>('svg g'));
+  const tooltip = hoverGroup(groups[1]);
+
+  expect(tooltip.querySelector('b')).toBeNull();
+  expect(tooltip.querySelector('tbody')?.textContent).toContain(
+    '<b>boy</b> & co',
+  );
+});
+
+test('breaks equal-weight ties between numeric groups in numeric order', () => {
+  Partition(container, {
+    ...props,
+    data: [
+      {
+        name: 'sum__num',
+        val: 100,
+        // Numeric dimension values arrive as numbers in the chart data.
+        children: [
+          { name: 2, val: 50 },
+          { name: 10, val: 50 },
+        ],
+      } as unknown as PartitionDataNode,
+    ],
+  });
+  const labels = Array.from(container.querySelectorAll('svg g text')).map(
+    text => text.textContent,
+  );
+
+  // Ties sort by the raw value, descending: 10 before 2, not "2" before "10".
+  expect(labels.slice(1)).toEqual(['10: 50', '2: 50']);
+});
+
+test.each([
+  { a: 2, b: 10, sign: -1 },
+  { a: 'b', b: 'a', sign: 1 },
+  { a: 'x', b: 'x', sign: 0 },
+  { a: null, b: 0, sign: -1 },
+  { a: 'a', b: undefined, sign: 1 },
+  { a: null, b: undefined, sign: 0 },
+  // BIGINT columns arrive as native bigint, alone or next to numbers.
+  { a: 9007199254740993n, b: 10000000000000000n, sign: -1 },
+  { a: 10n, b: 2, sign: 1 },
+  { a: 2, b: 10n, sign: -1 },
+  { a: 1, b: 1n, sign: 0 },
+  // Beyond Number.MAX_SAFE_INTEGER: no rounding through Number().
+  { a: 9007199254740993n, b: 9007199254740992, sign: 1 },
+  { a: null, b: 1n, sign: -1 },
+])('compareSortKeys($a, $b) has sign $sign', ({ a, b, sign }) => {
+  expect(Math.sign(compareSortKeys(a, b))).toBe(sign);
+});
+
+test('keeps the numerically larger BIGINT group when the partition limit prunes a tie', () => {
+  Partition(container, {
+    ...props,
+    partitionLimit: 1,
+    data: [
+      {
+        name: 'sum__num',
+        val: 100,
+        // As strings these sort the other way round ("9..." > "1...").
+        children: [
+          { name: 9007199254740993n, val: 50 },
+          { name: 10000000000000000n, val: 50 },
+        ],
+      } as unknown as PartitionDataNode,
+    ],
+  });
+  const labels = Array.from(container.querySelectorAll('svg g text')).map(
+    text => text.textContent,
+  );
+
+  expect(labels.slice(1)).toEqual(['10000000000000000: 50']);
+});
+
+// A NULL timestamp on a time series must still get the <NULL> label
+// rather than timeFormat(null)'s "null".
+const NULL_DATE_TS = Date.UTC(2020, 0, 1);
+const nullDateData = transformData(
+  [
+    { __timestamp: null, gender: 'boy', value: 10 },
+    { __timestamp: NULL_DATE_TS, gender: 'girl', value: 20 },
+  ],
+  {
+    groupbyLabels: ['gender'],
+    metricLabels: ['value'],
+    timeSeriesOption: 'time_series',
+  },
+) as unknown as PartitionDataNode[];
+
+function renderNullDateChart(): SVGGElement[] {
+  Partition(container, {
+    ...props,
+    data: nullDateData,
+    levels: ['gender'],
+    metrics: ['value'],
+    timeSeriesOption: 'time_series',
+  });
+  return Array.from(container.querySelectorAll<SVGGElement>('svg g'));
+}
+
+test('labels a NULL date as <NULL> on a time series chart', () => {
+  const labels = renderNullDateChart().map(
+    group => group.querySelector('text')?.textContent,
+  );
+
+  expect(labels).toContain(`${NULL_STRING}: 10`);
+  expect(labels).toContain('2020-01-01: 20');
+  expect(labels.some(label => label?.startsWith('null'))).toBe(false);
+});
+
+test('shows a NULL date as <NULL> in the time series tooltip', () => {
+  const nullDate = renderNullDateChart().find(
+    group => group.querySelector('text')?.textContent === `${NULL_STRING}: 10`,
+  );
+  if (!nullDate) throw new Error('expected a <NULL> date node');
+
+  const body = hoverGroup(nullDate).querySelector('tbody')?.textContent;
+
+  expect(body).toContain(NULL_STRING);
+  expect(body).not.toContain('null');
 });
