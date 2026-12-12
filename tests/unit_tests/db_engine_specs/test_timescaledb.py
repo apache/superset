@@ -33,7 +33,9 @@ def test_timescaledb_epoch_subsecond_templates_match_postgres() -> None:
         "(timestamp 'epoch' + {col} * interval '1 millisecond')"
     )
     assert TimescaleDBEngineSpec.epoch_us_to_dttm() == (
-        "(timestamp 'epoch' + {col} * interval '1 microsecond')"
+        "(timestamp 'epoch' + floor(({col}) / 1000000.0) * interval '1 second'"
+        " + (({col}) - floor(({col}) / 1000000.0) * 1000000)"
+        " * interval '1 microsecond')"
     )
 
 

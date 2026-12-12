@@ -683,7 +683,9 @@ def test_get_timestamp_expr_string_column_without_grain_not_cast() -> None:
         ),
         (
             "epoch_us",
-            "DATE_TRUNC('day', (timestamp 'epoch' + event_timestamp "
+            "DATE_TRUNC('day', (timestamp 'epoch' + floor((event_timestamp) "
+            "/ 1000000.0) * interval '1 second' + ((event_timestamp) - "
+            "floor((event_timestamp) / 1000000.0) * 1000000) "
             "* interval '1 microsecond'))",
         ),
     ],
@@ -707,7 +709,9 @@ def test_epoch_subsecond_templates_scale_by_interval() -> None:
         "(timestamp 'epoch' + {col} * interval '1 millisecond')"
     )
     assert spec.epoch_us_to_dttm() == (
-        "(timestamp 'epoch' + {col} * interval '1 microsecond')"
+        "(timestamp 'epoch' + floor(({col}) / 1000000.0) * interval '1 second'"
+        " + (({col}) - floor(({col}) / 1000000.0) * 1000000)"
+        " * interval '1 microsecond')"
     )
     col = column("event_timestamp")
     expr = spec.get_timestamp_expr(col, "epoch_ms", "PT1S")

@@ -564,7 +564,14 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
 
     @classmethod
     def epoch_us_to_dttm(cls) -> str:
-        return "(timestamp 'epoch' + {col} * interval '1 microsecond')"
+        # Split into whole seconds plus a microsecond remainder so the
+        # interval multiplier stays below 2**53: ``bigint * interval``
+        # goes through float8 and would round values past year 2255.
+        return (
+            "(timestamp 'epoch' + floor(({col}) / 1000000.0) * interval '1 second'"
+            " + (({col}) - floor(({col}) / 1000000.0) * 1000000)"
+            " * interval '1 microsecond')"
+        )
 
     temporal_literal_formats = POSTGRES_TEMPORAL_LITERAL_FORMATS
     supports_to_timestamp_template = True

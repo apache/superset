@@ -224,6 +224,11 @@ def test_time_grain_expressions(dttm: str, grain: str, expected: str) -> None:  
         # 1970-01-01. The conversion must floor instead.
         ("epoch_ms", -1, TimeGrain.SECOND, "1969-12-31 23:59:59"),
         ("epoch_ms", -1500, TimeGrain.SECOND, "1969-12-31 23:59:58"),
+        # REAL values: SQLite's ``%`` truncates its operands to INTEGER,
+        # so a remainder-based floor would land these one second early.
+        ("epoch_ms", -999.9, TimeGrain.SECOND, "1969-12-31 23:59:59"),
+        ("epoch_ms", -1500.9, TimeGrain.SECOND, "1969-12-31 23:59:58"),
+        ("epoch_ms", -0.5, TimeGrain.SECOND, "1969-12-31 23:59:59"),
         ("epoch_ms", -1, TimeGrain.DAY, "1969-12-31 00:00:00"),
         ("epoch_ms", 1704067207900, TimeGrain.SECOND, "2024-01-01 00:00:07"),
         ("epoch_us", -1, TimeGrain.SECOND, "1969-12-31 23:59:59"),
