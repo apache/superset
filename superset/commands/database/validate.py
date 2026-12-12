@@ -72,7 +72,9 @@ class ValidateDatabaseParametersCommand(BaseCommand):
             if embedded_credentials_error := self._get_embedded_credentials_error():
                 errors.append(embedded_credentials_error)
             if errors:
-                event_logger.log_with_context(action="validation_error", engine=engine)
+                event_logger.log_with_context(
+                    action="validation_error", engine=engine, include_request_data=False
+                )
                 raise InvalidParametersError(errors)
             return
 
@@ -108,7 +110,9 @@ class ValidateDatabaseParametersCommand(BaseCommand):
             errors.append(embedded_credentials_error)
 
         if errors:
-            event_logger.log_with_context(action="validation_error", engine=engine)
+            event_logger.log_with_context(
+                action="validation_error", engine=engine, include_request_data=False
+            )
             raise InvalidParametersError(errors)
 
         # A stored password/encrypted_extra/SSH tunnel credential must never
