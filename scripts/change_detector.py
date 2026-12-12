@@ -95,6 +95,35 @@ PATTERNS = {
         r"^tests/unit_tests/semantic_layers/",
         r"^tests/integration_tests/semantic_layers/",
     ],
+    # Scopes the Presto/Hive legs on pull requests to changes that can affect
+    # them: the engine specs, SQL parsing, the models and connectors, and the
+    # chart-data and SQL Lab flows those legs run (`-m 'chart_data_flow or
+    # sql_json_flow or hive_engine_spec'`), plus dependencies and CI setup.
+    # Pushes still run both legs on any "python" change.
+    "db-engines": [
+        r"^\.github/workflows/superset-python-presto-hive\.yml$",
+        r"^\.github/actions/",
+        r"^scripts/change_detector\.py$",
+        r"^scripts/python_tests\.sh$",
+        r"^scripts/databases/hive/",
+        r"^requirements/.+\.txt$",
+        r"^pyproject\.toml$",
+        r"^setup\.py$",
+        r"^superset/config\.py$",
+        r"^superset/db_engine_specs/",
+        r"^superset/sql/",
+        r"^superset/models/",
+        r"^superset/connectors/",
+        r"^superset/sql_lab\.py$",
+        r"^superset/sqllab/",
+        r"^superset/common/",
+        r"^superset/charts/data/",
+        r"^superset/result_set\.py$",
+        r"^tests/integration_tests/(conftest|superset_test_config|sqllab_tests)\.py$",
+        r"^tests/integration_tests/charts/data/",
+        r"^tests/integration_tests/databases/api_tests\.py$",
+        r"^tests/integration_tests/db_engine_specs/hive_tests\.py$",
+    ],
     "docker": [
         r"^Dockerfile$",
         r"^docker.*",

@@ -31,6 +31,9 @@ outputs:
   semantic-layers:
     description: Whether semantic-layer files were changed
     value: ${{ steps.change-detector.outputs.semantic-layers }}
+  db-engines:
+    description: Whether files the Presto/Hive legs exercise were changed
+    value: ${{ steps.change-detector.outputs.db-engines }}
   languages:
     description: >-
       JSON array of CodeQL languages touched, classified by file extension
