@@ -107,7 +107,8 @@ export const httpPath = ({
       placeholder={t('e.g. sql/protocolv1/o/12345')}
       label={t('HTTP Path')}
       onChange={changeMethods.onExtraInputChange}
-      helpText={t('Copy the name of the HTTP Path of your cluster.')}
+      hasTooltip
+      tooltipText={t('Copy the HTTP path of your cluster.')}
     />
   );
 };
@@ -131,7 +132,6 @@ export const databaseField = ({
     placeholder={placeholder ?? t('e.g. world_population')}
     label={t('Database name')}
     onChange={changeMethods.onParametersChange}
-    helpText={t('Copy the name of the database you are trying to connect to.')}
   />
 );
 export const defaultCatalogField = ({
@@ -153,7 +153,6 @@ export const defaultCatalogField = ({
     placeholder={t('e.g. hive_metastore')}
     label={t('Default Catalog')}
     onChange={changeMethods.onParametersChange}
-    helpText={t('The default catalog that should be used for the connection.')}
   />
 );
 export const defaultSchemaField = ({
@@ -175,7 +174,6 @@ export const defaultSchemaField = ({
     placeholder={t('e.g. default')}
     label={t('Default Schema')}
     onChange={changeMethods.onParametersChange}
-    helpText={t('The default schema that should be used for the connection.')}
   />
 );
 export const httpPathField = ({
@@ -197,7 +195,8 @@ export const httpPathField = ({
     placeholder={t('e.g. sql/protocolv1/o/12345')}
     label={t('HTTP Path')}
     onChange={changeMethods.onParametersChange}
-    helpText={t('Copy the name of the HTTP Path of your cluster.')}
+    hasTooltip
+    tooltipText={t('Copy the HTTP path of your cluster.')}
   />
 );
 export const usernameField = ({
@@ -239,7 +238,6 @@ export const passwordField = ({
     value={db?.parameters?.password}
     validationMethods={{ onBlur: getValidation }}
     errorMessage={validationErrors?.password}
-    placeholder={t('e.g. ********')}
     label={t('Password')}
     onChange={changeMethods.onParametersChange}
   />
@@ -266,7 +264,6 @@ export const awsSecretAccessKeyField = ({
     value={db?.parameters?.aws_secret_access_key}
     validationMethods={{ onBlur: getValidation }}
     errorMessage={validationErrors?.aws_secret_access_key}
-    placeholder={t('e.g. ********')}
     label={t('AWS Secret Access Key')}
     onChange={changeMethods.onParametersChange}
   />
@@ -291,7 +288,6 @@ export const accessTokenField = ({
     value={db?.parameters?.access_token}
     validationMethods={{ onBlur: getValidation }}
     errorMessage={validationErrors?.access_token}
-    placeholder={t('Paste your access token here')}
     get_url={
       typeof default_value === 'string' && default_value.includes('https://')
         ? default_value
@@ -321,9 +317,6 @@ export const displayField = ({
       placeholder=""
       label={t('Display Name')}
       onChange={changeMethods.onChange}
-      helpText={t(
-        'Pick a nickname for how the database will display in Superset.',
-      )}
     />
   </>
 );
@@ -345,9 +338,8 @@ export const queryField = ({
     validationMethods={{ onBlur: getValidation }}
     errorMessage={validationErrors?.query}
     placeholder={t('e.g. param1=value1&param2=value2')}
-    label={t('Additional Parameters')}
+    label={t('Additional parameters')}
     onChange={changeMethods.onQueryChange}
-    helpText={t('Add additional custom parameters')}
   />
 );
 
@@ -402,10 +394,9 @@ export const projectIdfield = ({
       value={db?.parameters?.project_id}
       validationMethods={{ onBlur: getValidation }}
       errorMessage={validationErrors?.project_id}
-      placeholder={t('your-project-1234-a1')}
+      placeholder={t('e.g. your-project-1234-a1')}
       label={t('Project Id')}
       onChange={changeMethods.onParametersChange}
-      helpText={t('Enter the unique project id for your database.')}
     />
   </>
 );

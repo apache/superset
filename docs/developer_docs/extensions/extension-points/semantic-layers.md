@@ -142,6 +142,63 @@ class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
 
 Hosts that support these arguments log a warning and ignore any registration argument they do not recognize, instead of failing to load the provider. Registration arguments are therefore limited to display metadata that is safe to ignore; anything that changes a provider's behavior is declared on the provider class, where the host can check for it.
 
+## Configuration form layout hints
+
+The connection form renders fields one per line, in `x-propertyOrder` order (or the schema's property order). A provider can shape the form with optional `x-` keywords on a field's JSON Schema. Each one is a presentation hint only: it changes neither validation nor the configuration Superset stores, and a host that does not know a hint ignores it. `x-row`, `x-advanced` and `x-hidden` arrange the form itself, so they apply to top-level properties only; on a nested property they are ignored.
+
+Two defaults apply with or without hints: `integer` and `number` fields render as a numeric input (showing the schema default until the user changes it) rather than a slider, and an input without `examples` has no placeholder.
+
+| Keyword | Value | Effect |
+|---|---|---|
+| `examples` | list | The first entry is the input's placeholder, shown as "e.g. …". Without it the input has no placeholder. |
+| `description` | string | Shown as an info tooltip next to the label. |
+| `x-tooltip` | `false` | No tooltip, for a description that only repeats the label. |
+| `x-help-visible` | `true` | Shows the description below the field instead of in a tooltip. Use it when the field can't be filled in without reading it. PEM fields (`x-input-type: "pem"`) always show it. |
+| `x-row` | string | Fields with the same value sit side by side, at the position of the first of them. Keep a row to two or three short fields. |
+| `x-advanced` | `true` | Moves the field into a collapsed "Advanced settings" section after the other fields. The section opens by itself when one of its fields has a validation error. Use it for fields most users leave at their defaults. |
+| `x-hidden` | `true` | The top-level field is not rendered. A value already in the configuration (for example from an older form, or set by an API client) is kept and saved unchanged. Hidden fields are still validated, so a hidden field must accept every value it may already hold, and it must not be required (with Pydantic, giving it a default does that). Don't hide `x-dynamic` or `readOnly` fields: the form clears a dynamic field when its inputs change, and a read-only default is only written while its field is rendered (an `x-advanced` field counts, even while its section is collapsed). A hidden `const` field works as usual. |
+| `x-unit` | string | For `integer` and `number` fields: shown after the input, for example `seconds`. `seconds`, `minutes`, `hours`, `days`, `rows` and `pages` are translated; any other value is shown as is. A nullable number (`int \| None`, an `anyOf` in JSON Schema) is not covered: give it a default instead. |
+| `x-pending` | object | For `x-dynamic` string fields: a placeholder for each entry in `x-dependsOn`. While an input is missing and the provider has returned no options, the field shows as a disabled list with the placeholder for the first missing input, for example "Enter an access token first"; a stored value stays visible. Once the inputs are filled the field works as before, including manual entry while options load. |
+
+With Pydantic, set the hints through `json_schema_extra`:
+
+```python
+from pydantic import BaseModel, Field
+
+
+class MyConfig(BaseModel):
+    access_token: str = Field(
+        title="Access token",
+        json_schema_extra={"x-help-visible": True},
+        description="Create one under Settings > API tokens.",
+    )
+    warehouse: str = Field(
+        title="Warehouse",
+        examples=["ANALYTICS_WH"],
+        json_schema_extra={"x-row": "compute"},
+    )
+    role: str = Field(
+        default="",
+        title="Role",
+        json_schema_extra={"x-row": "compute"},
+    )
+    project: str = Field(
+        title="Project",
+        json_schema_extra={
+            "x-dynamic": True,
+            "x-dependsOn": ["access_token"],
+            "x-pending": {"access_token": "Enter an access token first"},
+        },
+    )
+    timeout_seconds: int = Field(
+        default=30,
+        ge=1,
+        le=300,
+        title="Request timeout",
+        json_schema_extra={"x-advanced": True, "x-unit": "seconds"},
+    )
+```
+
 ## API permissions and runtime availability
 
 The semantic APIs check endpoint permissions before evaluating `SEMANTIC_LAYERS` through the feature flag manager. See [runtime semantic-layer availability](/admin-docs/configuration/feature-flags#runtime-semantic-layer-availability) for permission, Public-role, `OPTIONS`, and `IS_FEATURE_ENABLED_FUNC` behavior.
