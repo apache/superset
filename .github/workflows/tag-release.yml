@@ -51,6 +51,7 @@ jobs:
     if: needs.config.outputs.has-secrets
     name: docker-release
     runs-on: ubuntu-26.04
+    timeout-minutes: 180
     permissions:
       contents: write
     strategy:
@@ -166,6 +167,7 @@ jobs:
     # flagging by `actionlint`.
     if: github.event_name == 'NEVER_HAPPENED'
     runs-on: ubuntu-26.04
+    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: write

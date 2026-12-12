@@ -121,3 +121,67 @@ def test_pre_handler_timer_skips_requests_never_started(
         assert handler() == "ok"
 
     stats_logger.timing.assert_not_called()
+
+
+def _detail_app(enabled: bool) -> Flask:
+    app = Flask(__name__)
+    app.config["STATS_LOGGER_CACHE_DETAIL"] = enabled
+    return app
+
+
+def test_chart_tags_off_by_default(stats_logger: MagicMock) -> None:
+    from superset.utils.timing_metrics import chart_tags
+
+    stats_logger.supports_tags = True
+    with _detail_app(False).app_context():
+        assert chart_tags(3) is None
+
+
+def test_chart_tags_require_logger_support(stats_logger: MagicMock) -> None:
+    from superset.utils.timing_metrics import chart_tags
+
+    stats_logger.supports_tags = False
+    with _detail_app(True).app_context():
+        assert chart_tags(3) is None
+
+
+def test_chart_tags_when_enabled_and_supported(stats_logger: MagicMock) -> None:
+    from superset.utils.timing_metrics import chart_tags
+
+    stats_logger.supports_tags = True
+    with _detail_app(True).app_context():
+        assert chart_tags(3) == {"chart_id": "3"}
+        assert chart_tags(None) is None
+
+
+def test_emit_passes_tags_only_when_given(stats_logger: MagicMock) -> None:
+    emit_incr("chart_data.cache.hit")
+    stats_logger.incr.assert_called_once_with("chart_data.cache.hit")
+    emit_incr("chart_data.cache.hit", {"chart_id": "3"})
+    stats_logger.incr.assert_called_with("chart_data.cache.hit", tags={"chart_id": "3"})
+    emit_timing("chart_data.cache.get", 1.0)
+    stats_logger.timing.assert_called_once_with("chart_data.cache.get", 1.0)
+    emit_timing("chart_data.cache.get", 1.0, {"chart_id": "3"})
+    stats_logger.timing.assert_called_with(
+        "chart_data.cache.get", 1.0, tags={"chart_id": "3"}
+    )
+
+
+def test_emit_retries_without_tags_when_logger_rejects_them(
+    stats_logger: MagicMock,
+) -> None:
+    stats_logger.incr.side_effect = [TypeError("tags"), None]
+    stats_logger.timing.side_effect = [TypeError("tags"), None]
+    emit_incr("chart_data.cache.hit", {"chart_id": "3"})
+    emit_timing("chart_data.cache.get", 1.0, {"chart_id": "3"})
+    assert stats_logger.incr.call_args_list[-1].args == ("chart_data.cache.hit",)
+    assert stats_logger.incr.call_args_list[-1].kwargs == {}
+    assert stats_logger.timing.call_args_list[-1].args == ("chart_data.cache.get", 1.0)
+    assert stats_logger.incr.call_count == 2
+    assert stats_logger.timing.call_count == 2
+
+
+def test_emit_does_not_retry_on_other_errors(stats_logger: MagicMock) -> None:
+    stats_logger.incr.side_effect = RuntimeError("down")
+    emit_incr("chart_data.cache.hit", {"chart_id": "3"})
+    assert stats_logger.incr.call_count == 1
