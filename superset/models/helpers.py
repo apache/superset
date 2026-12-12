@@ -420,6 +420,22 @@ def _is_parenthesized(sqla_col: ColumnElement) -> bool:
     )
 
 
+def grouped_literal_column(expression: str, type_: Any = None) -> Grouping:
+    """
+    Embed a calculated-column SQL expression wrapped in parentheses.
+
+    The parentheses keep a low-precedence operator inside the expression (a
+    bare ``OR``, or ``+`` next to a ``*`` in a time-grain or epoch template)
+    from leaking into the surrounding SQL. A trailing single-line comment
+    (``--``/``#``) would otherwise swallow the closing parenthesis
+    (``(... -- x)`` -> unclosed paren), so the expression is ended with a
+    newline when it may contain one.
+    """
+    if "--" in expression or "#" in expression:
+        expression = f"{expression}\n"
+    return Grouping(literal_column(expression, type_=type_))
+
+
 def _normalize_mssql_virtual_dataset_sql(
     sql: str, parsed_script: SQLScript, engine: str
 ) -> str:
@@ -7444,7 +7460,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if template_processor:
             expression = template_processor.process_template(column["column_name"])
             expression = self._validate_stored_expression(expression)
-            col = sa.literal_column(expression, type_=type_)
+            col = grouped_literal_column(expression, type_=type_)
 
         time_expr = self.db_engine_spec.get_timestamp_expr(col, None, time_grain)
         return self.make_sqla_column_compatible(time_expr, label)
@@ -7496,16 +7512,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         expression, self.database, self.catalog, self.schema
                     )
             expression = self._validate_stored_expression(expression)
-            if "--" in expression or "#" in expression:
-                # A trailing single-line comment (``--``/``#``) would otherwise
-                # let Grouping's closing paren be swallowed by the comment
-                # (``(... -- x)`` -> unclosed paren); emit it on a new line.
-                expression = f"{expression}\n"
             # Parenthesize calculated-column expressions so a bare boolean
             # operator (e.g. OR) inside the expression cannot leak into the
             # surrounding operator precedence when the column is used in a
             # SELECT/GROUP BY/ORDER BY, series-limit prequery, or JOIN ON.
-            col = Grouping(literal_column(expression, type_=type_))
+            col = grouped_literal_column(expression, type_=type_)
         else:
             col = sa.column(
                 db_engine_spec.prepare_identifier(
