@@ -314,8 +314,24 @@ def extra_validator(value: str) -> str:  # noqa: C901
                 [_("Extra field must be a mapping from string keys to values.")]
             )
 
+        # ``metadata_params`` is unpacked into ``MetaData(**metadata_params)``,
+        # so when present it must be a mapping. Without this check a scalar
+        # (``null``, a number, a boolean) raises a ``TypeError`` in the loop
+        # below, and a string or list is iterated item by item and reported as
+        # an invalid key.
+        metadata_params = extra_.get("metadata_params", {})
+        if not isinstance(metadata_params, dict):
+            raise ValidationError(
+                [
+                    _(
+                        "The metadata_params in Extra field must be a mapping "
+                        "from string keys to values."
+                    )
+                ]
+            )
+
         metadata_signature = inspect.signature(MetaData)
-        for key in extra_.get("metadata_params", {}):
+        for key in metadata_params:
             if key not in metadata_signature.parameters:
                 raise ValidationError(
                     [
