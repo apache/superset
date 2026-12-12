@@ -21,6 +21,7 @@ import rison from 'rison';
 import { getMockStore } from 'spec/fixtures/mockStore';
 import { dashboardLayout as mockLayout } from 'spec/fixtures/mockDashboardLayout';
 import { subscribeCascadeReinit } from 'src/dashboard/components/nativeFilters/utils';
+import { subscribeViewerFilterChange } from 'src/dashboard/util/sharedFilterStateHold';
 import MarkdownConnected from './Markdown';
 
 // spec/helpers/shim.tsx stubs the markdown pipeline with a raw-text echo;
@@ -314,6 +315,10 @@ test.each([
     { extraFormData: { filters: [{ col: 'f', op: 'IN', val: ['x'] }] } },
   ],
   ['a malformed filterState', { filterState: null, extraFormData: {} }],
+  [
+    'an empty extraFormData',
+    { filterState: { value: ['other'] }, extraFormData: {} },
+  ],
 ])('leaves a link carrying %s to page load', async (_name, mask) => {
   const { dispatchSpy, link } = await setupLink(
     linkTo({ 'NATIVE_FILTER-A': maskA, 'NATIVE_FILTER-F': mask }),
@@ -334,6 +339,42 @@ test.each([
   expect(dispatchSpy).not.toHaveBeenCalledWith(
     expect.objectContaining({ type: 'UPDATE_DATA_MASK' }),
   );
+});
+
+test.each([
+  ['another search param', `${sameDashboardHref}&standalone=1`],
+  [
+    'only skipped entries',
+    linkTo({
+      'NATIVE_FILTER-GONE': maskA,
+      'NATIVE_FILTER-B': null,
+    }),
+  ],
+])('leaves a link with %s to page load', async (_name, href) => {
+  const { dispatchSpy, link } = await setupLink(href);
+  let prevented: boolean | undefined;
+  window.addEventListener(
+    'click',
+    event => {
+      prevented = event.defaultPrevented;
+      event.preventDefault();
+    },
+    { once: true },
+  );
+  fireEvent.click(link);
+  expect(prevented).toBe(false);
+  expect(dispatchSpy).not.toHaveBeenCalledWith(
+    expect.objectContaining({ type: 'UPDATE_DATA_MASK' }),
+  );
+});
+
+test('releases the shared filter key when it applies a link', async () => {
+  const listener = jest.fn();
+  const unsubscribe = subscribeViewerFilterChange(listener);
+  const { link } = await setupLink(sameDashboardHref);
+  fireEvent.click(link);
+  unsubscribe();
+  expect(listener).toHaveBeenCalledTimes(1);
 });
 
 test.each([

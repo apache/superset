@@ -26,7 +26,7 @@ import {
   useStore,
 } from 'react-redux';
 import cx from 'classnames';
-import { isEqual, isPlainObject } from 'lodash-es';
+import { isEmpty, isEqual, isPlainObject } from 'lodash-es';
 import type { DataMaskWithId, Filter, JsonObject } from '@superset-ui/core';
 import type { ResizeStartCallback, ResizeCallback } from 're-resizable';
 import { ErrorBoundary } from 'src/components';
@@ -39,6 +39,7 @@ import { URL_PARAMS } from 'src/constants';
 import { updateDataMask } from 'src/dataMask/actions';
 import { getInitialDataMask } from 'src/dataMask/reducer';
 import { getUrlParam } from 'src/utils/urlUtils';
+import { releaseFilterKeyPublish } from 'src/dashboard/util/sharedFilterStateHold';
 import { Logger, LOG_ACTIONS_RENDER_CHART } from 'src/logger/LogUtils';
 
 import DeleteComponentButton from 'src/dashboard/components/DeleteComponentButton';
@@ -481,6 +482,11 @@ function Markdown({
         url.origin !== window.location.origin ||
         // Tab anchors and in-page links need the browser's own navigation.
         url.hash !== '' ||
+        // So do other params (standalone and the like), which only page load
+        // applies.
+        [...url.searchParams.keys()].some(
+          key => key !== URL_PARAMS.nativeFilters.name,
+        ) ||
         !idOrSlug ||
         ![String(dashboardId), dashboardSlug].includes(
           decodeURIComponent(idOrSlug),
@@ -515,18 +521,22 @@ function Markdown({
         }
         return [[filterId, fields] as const];
       });
-      // A mask missing filterState or extraFormData needs page load to fill
-      // it in: in place, the filter bar and the charts could disagree, since
-      // the plugins do not re-derive one from the other. Full masks replace
-      // the applied one, so nothing stale from the old mask is left behind.
+      // A mask missing filterState or extraFormData, or with an empty
+      // extraFormData (a cleared filter included), goes through page load:
+      // in place, the filter bar and the charts could disagree, since the
+      // plugins do not re-derive one from the other. So does a link with no
+      // usable entries. Full masks replace the applied one, so nothing stale
+      // from the old mask is left behind.
       if (
+        !linked.length ||
         linked.some(
-          ([, fields]) => !fields.filterState || !fields.extraFormData,
+          ([, fields]) => !fields.filterState || isEmpty(fields.extraFormData),
         )
       ) {
         return;
       }
       event.preventDefault();
+      releaseFilterKeyPublish();
       const linkedMasks = linked.map(
         ([filterId, fields]) =>
           [
