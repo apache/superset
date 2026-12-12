@@ -267,6 +267,7 @@ Semantic Layer:
 Chart Management:
 - list_charts: List charts with advanced filters (1-based pagination; deleted_state='only'/'include' surfaces trashed charts the caller may restore)
 - get_chart_info: Get detailed chart information by ID, or the chart state behind an Explore permalink (permalink_key)
+- get_chart_performance: Cache timeout and its source, cache backend, and recent cache-miss engine time for a chart
 - get_chart_preview: Get a visual preview of a chart as formatted content or URL
 - get_chart_data: Get underlying chart data in text-friendly format
 - get_chart_sql: Get the rendered SQL query for a chart (without executing it)
@@ -987,6 +988,7 @@ from superset.mcp_service.chart.tool import (  # noqa: F401, E402
     generate_chart,
     get_chart_data,
     get_chart_info,
+    get_chart_performance,
     get_chart_preview,
     get_chart_sql,
     get_chart_type_schema,
