@@ -8217,9 +8217,6 @@ msgstr ""
 msgid "Grace period"
 msgstr ""
 
-msgid "Grain"
-msgstr ""
-
 msgid "Graph Chart"
 msgstr ""
 
@@ -16002,13 +15999,6 @@ msgstr ""
 
 #, python-format
 msgid "The following entries in `series_columns` are missing in `columns`: %(columns)s. "
-msgstr ""
-
-#, python-format
-msgid ""
-"The following filters have the 'Select first filter value by default'\n"
-"                    option checked and could not be loaded, which is preventing the dashboard\n"
-"                    from rendering: %s"
 msgstr ""
 
 #, python-format
