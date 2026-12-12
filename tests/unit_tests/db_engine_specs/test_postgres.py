@@ -670,7 +670,7 @@ def test_get_timestamp_expr_string_column_without_grain_not_cast() -> None:
     [
         (
             "epoch_s",
-            "DATE_TRUNC('day', (timestamp 'epoch' + event_timestamp "
+            "DATE_TRUNC('day', (timestamp 'epoch' + (event_timestamp) "
             "* interval '1 second'))",
         ),
         # Millisecond/microsecond epochs scale by interval instead of
@@ -678,7 +678,7 @@ def test_get_timestamp_expr_string_column_without_grain_not_cast() -> None:
         # zero, rounding pre-1970 timestamps up into the wrong bucket.
         (
             "epoch_ms",
-            "DATE_TRUNC('day', (timestamp 'epoch' + event_timestamp "
+            "DATE_TRUNC('day', (timestamp 'epoch' + (event_timestamp) "
             "* interval '1 millisecond'))",
         ),
         (
@@ -706,7 +706,7 @@ def test_epoch_subsecond_templates_scale_by_interval() -> None:
     ``{col}/1000`` integer division, which truncates toward zero.
     """
     assert spec.epoch_ms_to_dttm() == (
-        "(timestamp 'epoch' + {col} * interval '1 millisecond')"
+        "(timestamp 'epoch' + ({col}) * interval '1 millisecond')"
     )
     assert spec.epoch_us_to_dttm() == (
         "(timestamp 'epoch' + floor(({col}) / 1000000.0) * interval '1 second'"
@@ -716,7 +716,7 @@ def test_epoch_subsecond_templates_scale_by_interval() -> None:
     col = column("event_timestamp")
     expr = spec.get_timestamp_expr(col, "epoch_ms", "PT1S")
     assert _compile(expr) == (
-        "DATE_TRUNC('second', (timestamp 'epoch' + event_timestamp "
+        "DATE_TRUNC('second', (timestamp 'epoch' + (event_timestamp) "
         "* interval '1 millisecond'))"
     )
 
@@ -1447,3 +1447,22 @@ def test_get_search_path_failure_raises(mocker: MockerFixture) -> None:
     with pytest.raises(Exception, match="permission denied"):
         spec.get_search_path(database, None, ["sales"])
     database.get_inspector.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "pdf,unit",
+    [("epoch_s", "second"), ("epoch_ms", "millisecond")],
+)
+def test_epoch_templates_keep_calculated_column_precedence(pdf: str, unit: str) -> None:
+    """DB Eng Specs (postgres): a calculated epoch column stays one operand.
+
+    Without parentheses around ``{col}``, ``start_ms + offset_ms`` would render
+    as ``timestamp 'epoch' + start_ms + offset_ms * interval ...``, scaling only
+    the last term.
+    """
+    from sqlalchemy import literal_column
+
+    expr = spec.get_timestamp_expr(literal_column("start_ms + offset_ms"), pdf, None)
+    assert _compile(expr) == (
+        f"(timestamp 'epoch' + (start_ms + offset_ms) * interval '1 {unit}')"
+    )

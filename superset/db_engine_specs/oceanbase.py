@@ -93,6 +93,13 @@ class OceanBaseEngineSpec(MySQLEngineSpec):
     # OceanBase instance.
     _extended_aggregations: dict[str, Callable[[ColumnElement], ColumnElement]] = {}
 
+    @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # ``MySQLEngineSpec``'s millisecond template is verified against
+        # MySQL only, so keep the generic one until it is confirmed on
+        # OceanBase.
+        return cls.epoch_to_dttm().replace("{col}", "({col}/1000)")
+
     metadata = {
         "description": "OceanBase is a distributed relational database.",
         "logo": "oceanbase.svg",

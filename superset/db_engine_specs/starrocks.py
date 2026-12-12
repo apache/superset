@@ -264,6 +264,13 @@ class StarRocksEngineSpec(MySQLEngineSpec):
     }
 
     @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # ``MySQLEngineSpec``'s millisecond template is verified against
+        # MySQL only, so keep the generic one until it is confirmed on
+        # StarRocks.
+        return cls.epoch_to_dttm().replace("{col}", "({col}/1000)")
+
+    @classmethod
     def adjust_engine_params(
         cls,
         uri: URL,

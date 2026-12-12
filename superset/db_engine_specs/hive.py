@@ -205,6 +205,17 @@ class HiveEngineSpec(PrestoEngineSpec):
     )
 
     @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # Hive's ``from_unixtime`` takes whole seconds (BIGINT), so the
+        # DOUBLE-based ``PrestoBaseEngineSpec`` templates don't apply; keep
+        # the generic ones.
+        return cls.epoch_to_dttm().replace("{col}", "({col}/1000)")
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        return cls.epoch_ms_to_dttm().replace("{col}", "({col}/1000)")
+
+    @classmethod
     def patch(cls) -> None:
         # pylint: disable=import-outside-toplevel
         from pyhive import hive

@@ -419,6 +419,13 @@ class DorisEngineSpec(MySQLEngineSpec):
     }
 
     @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # ``MySQLEngineSpec``'s millisecond template is verified against
+        # MySQL only, so keep the generic one until it is confirmed on
+        # Doris.
+        return cls.epoch_to_dttm().replace("{col}", "({col}/1000)")
+
+    @classmethod
     def build_sqlalchemy_uri(
         cls,
         parameters: BasicParametersType,

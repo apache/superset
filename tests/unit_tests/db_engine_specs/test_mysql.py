@@ -1251,3 +1251,71 @@ def test_ssl_request_unsupported_driver_fails_closed(driver: str) -> None:
         MySQLEngineSpec.adjust_engine_params(
             make_url(f"{driver}://localhost/db?ssl=1"), {}
         )
+
+
+def test_epoch_ms_to_dttm_handles_values_before_the_epoch() -> None:
+    """
+    ``FROM_UNIXTIME`` returns NULL for negative values (and MariaDB for 0), so
+    millisecond epochs up to the epoch are added to it as a microsecond
+    interval, while positive values keep ``FROM_UNIXTIME``.
+    """
+    from superset.db_engine_specs.mysql import MySQLEngineSpec
+
+    assert MySQLEngineSpec.epoch_ms_to_dttm() == (
+        "CASE WHEN ({col}) <= 0 "
+        "THEN TIMESTAMPADD(MICROSECOND, ({col}) * 1000, "
+        "TIMESTAMP '1970-01-01 00:00:00') "
+        "ELSE FROM_UNIXTIME(({col}) / 1000) END"
+    )
+
+
+@pytest.mark.parametrize(
+    "pdf,expected",
+    [
+        ("epoch_s", "DATE(from_unixtime(ts))"),
+        (
+            "epoch_ms",
+            "DATE(CASE WHEN (ts) <= 0 "
+            "THEN TIMESTAMPADD(MICROSECOND, (ts) * 1000, "
+            "TIMESTAMP '1970-01-01 00:00:00') "
+            "ELSE FROM_UNIXTIME((ts) / 1000) END)",
+        ),
+        # The default microsecond template routes through epoch_ms_to_dttm.
+        (
+            "epoch_us",
+            "DATE(CASE WHEN ((ts/1000)) <= 0 "
+            "THEN TIMESTAMPADD(MICROSECOND, ((ts/1000)) * 1000, "
+            "TIMESTAMP '1970-01-01 00:00:00') "
+            "ELSE FROM_UNIXTIME(((ts/1000)) / 1000) END)",
+        ),
+    ],
+)
+def test_get_timestamp_expr_epoch(pdf: str, expected: str) -> None:
+    """Epoch columns go through the epoch template before the time grain."""
+    from superset.db_engine_specs.mysql import MySQLEngineSpec
+
+    expr = MySQLEngineSpec.get_timestamp_expr(column("ts"), pdf, TimeGrain.DAY)
+    assert str(expr.compile()) == expected
+
+
+@pytest.mark.parametrize(
+    "spec_path",
+    [
+        "superset.db_engine_specs.doris.DorisEngineSpec",
+        "superset.db_engine_specs.starrocks.StarRocksEngineSpec",
+        "superset.db_engine_specs.oceanbase.OceanBaseEngineSpec",
+    ],
+)
+def test_mysql_compatible_engines_keep_the_generic_epoch_ms_template(
+    spec_path: str,
+) -> None:
+    """
+    The MySQL millisecond template is checked against MySQL and MariaDB only;
+    other MySQL-compatible engines keep the generic one.
+    """
+    from importlib import import_module
+
+    module_name, class_name = spec_path.rsplit(".", 1)
+    spec = getattr(import_module(module_name), class_name)
+    assert spec.epoch_ms_to_dttm() == "from_unixtime(({col}/1000))"
+    assert spec.epoch_us_to_dttm() == "from_unixtime((({col}/1000)/1000))"

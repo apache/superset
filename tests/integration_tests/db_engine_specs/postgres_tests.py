@@ -86,7 +86,7 @@ class TestPostgresDbEngineSpec(SupersetTestCase):
         result = str(expr.compile(None, dialect=postgresql.dialect()))
         assert (
             result == "DATE_TRUNC('year', "
-            "(timestamp 'epoch' + lower_case * interval '1 second'))"
+            "(timestamp 'epoch' + (lower_case) * interval '1 second'))"
         )
 
     def test_time_exp_mixed_case_col_1y(self):
