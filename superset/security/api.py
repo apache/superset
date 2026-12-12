@@ -816,6 +816,9 @@ class SecondFactorRestApi(BaseSupersetApi):
         user = self._pending_user(pending) if pending else None
         if pending is None or user is None:
             return self._start_over()
+        # A cookie replayed after verify, or a locked user, gets no new code.
+        if second_factor.is_done(pending) or second_factor.is_locked(user.id):
+            return self._start_over()
         factor = pending["factors"][0]
         with second_factor.provider_call(factor, user) as provider:
             can_resend = provider.prompt(user.id).can_resend

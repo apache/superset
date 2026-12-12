@@ -826,3 +826,44 @@ def test_sign_in_without_a_factor_is_logged_in_once(
     _form_login(client)
 
     assert [action for action, _ in audit] == ["UserLoggedIn"]
+
+
+def test_daily_failure_ceiling_outlasts_the_short_window(
+    client: Any, user: User, factor: FakeFactor, clock: Clock
+) -> None:
+    """Slow guessing that stays under the 15-minute limit still stops at the
+    daily one."""
+    clock.now = (clock.now // 86400 + 1) * 86400 + 1
+    windows = second_factor.MAX_USER_DAILY_FAILURES // second_factor.MAX_USER_FAILURES
+    for _ in range(windows):
+        for _ in range(2):
+            _form_login(client)
+            for _ in range(5):
+                client.post(VERIFY_URL, json={"factor": "fake", "code": "000000"})
+        clock.advance(900)
+
+    assert _form_login(client).headers["Location"].endswith("/login/")
+
+    clock.advance(86400)
+    assert _form_login(client).headers["Location"].endswith("/login/second-factor/")
+
+
+def test_resend_refused_after_verify_or_lock(
+    client: Any, user: User, factor: FakeFactor, clock: Clock
+) -> None:
+    """A cookie replayed after verify, or a locked user, gets no new code."""
+    _form_login(client)
+    pending = _session(client)[second_factor.PENDING_KEY]
+    assert (
+        client.post(VERIFY_URL, json={"factor": "fake", "code": CODE}).status_code
+        == 200
+    )
+    sent = len(factor.begun)
+    clock.advance(60)
+    with client.session_transaction() as sess:
+        sess.clear()
+        sess[second_factor.PENDING_KEY] = pending
+    g.pop("_login_user", None)
+    response = client.post(RESEND_URL)
+    assert response.status_code == 401
+    assert len(factor.begun) == sent

@@ -763,7 +763,7 @@ The contract:
 - Superset creates one instance per class and calls every method as the pending user (`g.user`), inside the extension's context, so user-scoped storage works. The user is not signed in during these calls.
 - `requirement` returns `NONE`, `VERIFY` or `ENROLL` (or their string values). `ENROLL` alone does not hold the sign-in, and any other value refuses it.
 - `begin` runs when the sign-in becomes pending, and again on "send a new code" if the prompt sets `can_resend`. Superset allows three resends per pending sign-in, 30 seconds apart, and sends at most ten codes per user in 15 minutes, counting the first code of each sign-in.
-- `verify` returns whether the code is valid. Superset allows five attempts per pending sign-in, expires it after five minutes, and voids its unused attempts once a code passes. Ten invalid codes in 15 minutes, across sign-ins, lock the user's sign-in until the current 15-minute window ends; the lock is written to the audit log as `UserSecondFactorLocked`. Replay protection of the code itself is the provider's job.
+- `verify` returns whether the code is valid. Superset allows five attempts per pending sign-in, expires it after five minutes, and voids its unused attempts once a code passes. Ten invalid codes in 15 minutes, across sign-ins, lock the user's sign-in until the current 15-minute window ends, and thirty in a day lock it until the day ends; the lock is written to the audit log as `UserSecondFactorLocked`. Replay protection of the code itself is the provider's job.
 - If any method raises, the sign-in is refused.
 
 Which sign-in paths are covered:

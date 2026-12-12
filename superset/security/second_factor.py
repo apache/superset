@@ -101,6 +101,10 @@ RESEND_COOLDOWN_SECONDS = 30
 # use a sliding window if that matters.
 USER_WINDOW_SECONDS = 15 * 60
 MAX_USER_FAILURES = 10
+# A longer window caps slow guessing that stays under the short one
+# (NIST SP 800-63B allows at most 100 consecutive failures).
+USER_DAY_SECONDS = 24 * 60 * 60
+MAX_USER_DAILY_FAILURES = 30
 MAX_USER_SENDS = 10
 # Session keys that SAML and OAuth sign-in keep for the identity provider's
 # logout; the verify step carries them over to the new session.
@@ -296,46 +300,63 @@ def claim_attempt(pending: PendingLogin) -> Optional[int]:
     return _claim(_ATTEMPTS, keys, _expiry(pending))
 
 
-def _user_slots(kind: str, user_id: int, count: int) -> tuple[list[UUID], datetime]:
-    """A user's ``count`` slots of one kind in the current window, and the
-    window's end."""
-    window = int(time.time() // USER_WINDOW_SECONDS)
+def _user_slots(
+    kind: str, user_id: int, count: int, seconds: int = USER_WINDOW_SECONDS
+) -> tuple[list[UUID], datetime]:
+    """A user's ``count`` slots of one kind in the current window of
+    ``seconds``, and the window's end."""
+    window = int(time.time() // seconds)
     keys = [
-        uuid5(_USER_NAMESPACE, f"{kind}:{user_id}:{window}:{slot}")
+        uuid5(_USER_NAMESPACE, f"{kind}:{seconds}:{user_id}:{window}:{slot}")
         for slot in range(count)
     ]
-    return keys, datetime.fromtimestamp((window + 1) * USER_WINDOW_SECONDS)
+    return keys, datetime.fromtimestamp((window + 1) * seconds)
+
+
+def _failure_limits(user_id: int) -> list[tuple[list[UUID], datetime]]:
+    return [
+        _user_slots("failure", user_id, MAX_USER_FAILURES),
+        _user_slots("failure", user_id, MAX_USER_DAILY_FAILURES, USER_DAY_SECONDS),
+    ]
 
 
 def is_locked(user_id: int) -> bool:
-    """Whether the user ran out of failed codes in the current window."""
-    keys, _ = _user_slots("failure", user_id, MAX_USER_FAILURES)
-    taken = (
-        db.session.query(KeyValueEntry)
-        .filter(
-            KeyValueEntry.resource == _THROTTLE.value,
-            KeyValueEntry.uuid.in_(keys),
+    """Whether the user ran out of failed codes in any window."""
+    for keys, _ in _failure_limits(user_id):
+        taken = (
+            db.session.query(KeyValueEntry)
+            .filter(
+                KeyValueEntry.resource == _THROTTLE.value,
+                KeyValueEntry.uuid.in_(keys),
+            )
+            .count()
         )
-        .count()
-    )
-    return taken >= MAX_USER_FAILURES
+        if taken >= len(keys):
+            return True
+    return False
 
 
-def claim_failure(user_id: int) -> Optional[UUID]:
+def claim_failure(user_id: int) -> Optional[list[UUID]]:
     """Count a code check as failed until ``release`` says otherwise.
 
     Claimed before the provider checks the code, so parallel checks cannot
-    overshoot the limit. Returns the claimed key, or ``None`` when the user is
-    locked.
+    overshoot the limits. Returns the claimed keys, or ``None`` when the user
+    is locked.
     """
-    keys, expires_on = _user_slots("failure", user_id, MAX_USER_FAILURES)
-    index = _claim(_THROTTLE, keys, expires_on)
-    return None if index is None else keys[index]
+    claimed: list[UUID] = []
+    for keys, expires_on in _failure_limits(user_id):
+        index = _claim(_THROTTLE, keys, expires_on)
+        if index is None:
+            release(claimed)
+            return None
+        claimed.append(keys[index])
+    return claimed
 
 
-def release(key: UUID) -> None:
-    """Give back a ``claim_failure`` slot once the code was valid."""
-    KeyValueDAO.delete_entry(_THROTTLE, key)
+def release(keys: list[UUID]) -> None:
+    """Give back ``claim_failure`` slots once the code was valid."""
+    for key in keys:
+        KeyValueDAO.delete_entry(_THROTTLE, key)
     db.session.commit()  # pylint: disable=consider-using-transaction
 
 
