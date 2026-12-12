@@ -191,7 +191,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
         datasource.schema ??
         null,
       description: datasource.description,
-      main_dttm_col: datasource.main_dttm_col,
+      main_dttm_col: datasource.main_dttm_col ?? null,
       currency_code_column: datasource.currency_code_column ?? null,
       normalize_columns: datasource.normalize_columns,
       always_filter_main_dttm: datasource.always_filter_main_dttm,

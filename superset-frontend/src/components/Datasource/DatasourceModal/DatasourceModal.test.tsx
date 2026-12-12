@@ -151,6 +151,36 @@ test('calls the onDatasourceSave function when the save button is clicked', asyn
   expect(JSON.parse(putCall?.options?.body as string).editors).toEqual([1]);
 });
 
+test('sends a cleared default datetime column as null so the save clears it', async () => {
+  cleanup();
+  const onDatasourceSave = jest.fn();
+
+  // Clearing the Select in the editor leaves `main_dttm_col` undefined.
+  const { main_dttm_col: _cleared, ...clearedDatasource } =
+    mockedProps.datasource;
+  renderAndWait({
+    ...mockedProps,
+    datasource: clearedDatasource as typeof mockedProps.datasource,
+    onDatasourceSave:
+      onDatasourceSave as unknown as typeof mockedProps.onDatasourceSave,
+  });
+  await waitForSaveEnabled();
+  fireEvent.click(screen.getByTestId('datasource-modal-save'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+  await waitFor(() => {
+    expect(onDatasourceSave).toHaveBeenCalled();
+  });
+  const putCall = fetchMock.callHistory
+    .calls()
+    .find(
+      call =>
+        call.url.includes('/api/v1/dataset/7') &&
+        call.options?.method === 'put',
+    );
+  const body = JSON.parse(putCall?.options?.body as string);
+  expect(body).toHaveProperty('main_dttm_col', null);
+});
+
 test('saves dataset certification from Settings without dropping Extra metadata', async () => {
   cleanup();
   renderAndWait({
