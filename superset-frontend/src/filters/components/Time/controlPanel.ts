@@ -62,6 +62,21 @@ const config: ControlPanelConfig = {
         ],
         [
           {
+            name: 'applyInstantly',
+            config: {
+              type: 'CheckboxControl',
+              label: () => t('Apply changes instantly'),
+              default: false,
+              renderTrigger: true,
+              description: () =>
+                t(
+                  'Apply the selected time range right away, without clicking Apply in the filter bar',
+                ),
+            },
+          },
+        ],
+        [
+          {
             name: 'displayFormat',
             config: {
               type: 'SelectControl',

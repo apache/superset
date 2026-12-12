@@ -84,6 +84,7 @@ import {
   getAppliedFilterLogPayload,
   getFiltersToApply,
   isRequiredFirst,
+  shouldApplyInstantly,
 } from './utils';
 import { extractLabel } from '../selectors';
 import {
@@ -463,9 +464,10 @@ const FilterBar: FC<FiltersBarProps> = ({
 
         // Force instant updating for requiredFirst filters or auto-apply when needed
         const shouldDispatch =
-          dataMask.filterState?.value !== undefined &&
-          ((isFirstTimeInitialization && isRequiredFirst(filter)) ||
-            needsAutoApply);
+          shouldApplyInstantly(filter, appliedDataMask, dataMask) ||
+          (dataMask.filterState?.value !== undefined &&
+            ((isFirstTimeInitialization && isRequiredFirst(filter)) ||
+              needsAutoApply));
 
         if (shouldDispatch) {
           // Strip validateStatus before dispatching to Redux
