@@ -4018,10 +4018,8 @@ def test_paged_window_totals_sorted_by_another_metric_pass_the_guard(
     assert result.df.to_dict("records") == [{"total_sales": 7.0}]
 
 
-def test_validate_query_object_accepts_sort_by_name_shared_with_dimension(
-    mocker: MockerFixture,
-) -> None:
-    """A name that is both a dimension and a metric orders by the dimension."""
+def _shared_name_datasource(mocker: MockerFixture) -> Any:
+    """A view whose ``status`` names both a dimension and a metric."""
     datasource = mocker.Mock()
     category_dim = Dimension("category", "category", pa.utf8(), "category", "Category")
     shared_dim = Dimension("status", "status", pa.utf8(), "status", "Status")
@@ -4034,14 +4032,41 @@ def test_validate_query_object_accepts_sort_by_name_shared_with_dimension(
         metrics={sales_metric, shared_metric},
         features=frozenset(),
     )
+    return datasource
+
+
+def test_validate_query_object_refuses_sort_by_name_shared_with_dimension(
+    mocker: MockerFixture,
+) -> None:
+    """A name that is both a dimension and a metric orders by the metric, so an
+    unselected one is refused like any other off-chart metric."""
     query_object = ValidatedQueryObject(
-        datasource=datasource,
+        datasource=_shared_name_datasource(mocker),
         metrics=["total_sales"],
         columns=["category"],
         orderby=[("status", True)],
     )
 
+    with pytest.raises(QueryObjectValidationError) as excinfo:
+        validate_query_object(query_object)
+    assert str(excinfo.value) == _off_chart_sort_message("status")
+
+
+def test_sort_by_selected_name_shared_with_dimension_orders_by_the_metric(
+    mocker: MockerFixture,
+) -> None:
+    """The guard and the mapper agree: a shared name sorts by the metric."""
+    query_object = ValidatedQueryObject(
+        datasource=_shared_name_datasource(mocker),
+        metrics=["total_sales", "status"],
+        columns=["category"],
+        orderby=[("status", True)],
+    )
+
     assert validate_query_object(query_object)
+    (query,) = map_query_object(query_object)
+    assert [type(element) for element, _ in query.order] == [Metric]
+    assert query.order[0][0].name == "status"
 
 
 def test_validate_query_object_series_limit_metric_may_be_off_chart(
