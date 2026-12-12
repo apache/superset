@@ -76,6 +76,25 @@ test('fill methods reindex the series onto the bin labels', () => {
   ]);
 });
 
+test('std and var use the sample estimator and leave sparse bins null', () => {
+  const spread = [
+    utc('2020-01-10T00:00'),
+    utc('2020-01-20T00:00'),
+    utc('2020-03-15T00:00'),
+  ];
+  const spreadValues = [1, 3, 5];
+  expect(buildResampler(spread, '1M', 'var').apply(spreadValues)).toEqual([
+    2,
+    null,
+    null,
+  ]);
+  expect(buildResampler(spread, '1M', 'std').apply(spreadValues)).toEqual([
+    Math.sqrt(2),
+    null,
+    null,
+  ]);
+});
+
 test('multiples of calendar rules step from the first period', () => {
   const resampler = buildResampler(times, '2M', 'sum');
   expect(resampler.labels.map(iso)).toEqual([

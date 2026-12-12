@@ -12597,6 +12597,9 @@ msgstr ""
 msgid "Resample operation requires DatetimeIndex"
 msgstr ""
 
+msgid "Resample rule: a number and a unit, such as 1H, 1D, 7D, 1W (weeks end on Sunday), 1M, 1MS, 1Q or 1AS"
+msgstr ""
+
 #, python-format
 msgid "Resample rule would project %(rows)s rows, exceeding the limit of %(max)s rows"
 msgstr ""

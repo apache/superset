@@ -322,7 +322,9 @@ const config: ControlPanelConfig = {
                 ['1M', t('1M')],
                 ['1AS', t('1AS')],
               ],
-              description: t('Pandas resample rule'),
+              description: t(
+                'Resample rule: a number and a unit, such as 1H, 1D, 7D, 1W (weeks end on Sunday), 1M, 1MS, 1Q or 1AS',
+              ),
             },
           },
           {

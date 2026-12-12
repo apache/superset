@@ -406,24 +406,30 @@ export default function transformData(
   if (timeSeriesOption === 'agg_mean') {
     return nestAggregates(records, groupbyLabels, metricLabels, 'mean');
   }
+  // pandas drops NaT from the pivot and resample index, so rows without a
+  // timestamp never reach the time axis or the hierarchy
+  const timedRecords = records.filter(row => row[DTTM_ALIAS] != null);
+  if (timedRecords.length === 0) {
+    return [];
+  }
   if (
     timeSeriesOption === 'point_diff' ||
     timeSeriesOption === 'point_factor' ||
     timeSeriesOption === 'point_percent'
   ) {
     return nestPointComparison(
-      records,
+      timedRecords,
       groupbyLabels,
       metricLabels,
       timeSeriesOption,
     );
   }
   if (timeSeriesOption === 'adv_anal') {
-    return nestProcs(records, groupbyLabels, options);
+    return nestProcs(timedRecords, groupbyLabels, options);
   }
   // 'time_series': aggregate with the timestamp as the first level
   return nestAggregates(
-    records,
+    timedRecords,
     [DTTM_ALIAS, ...groupbyLabels],
     metricLabels,
     'sum',

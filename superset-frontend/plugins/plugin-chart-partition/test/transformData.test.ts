@@ -252,6 +252,58 @@ test('only resamples in period analysis', () => {
   );
 });
 
+test('drops rows without a timestamp before resampling', () => {
+  const data = transformData(
+    [
+      { __timestamp: day('2020-01-15'), gender: 'boy', sum__num: 1 },
+      { __timestamp: null, gender: 'girl', sum__num: 16 },
+      { __timestamp: day('2020-01-16'), gender: 'girl', sum__num: 2 },
+    ],
+    {
+      ...base,
+      groupbyLabels: ['gender'],
+      timeSeriesOption: 'adv_anal',
+      resampleRule: '1D',
+      resampleMethod: 'sum',
+    },
+  );
+  expect(data[0].children.map(child => [child.name, child.val])).toEqual([
+    [day('2020-01-15'), 1],
+    [day('2020-01-16'), 2],
+  ]);
+});
+
+test('drops rows without a timestamp from point comparisons', () => {
+  const data = transformData(
+    [
+      { __timestamp: null, gender: 'boy', sum__num: 100 },
+      { __timestamp: day('2020-01-15'), gender: 'boy', sum__num: 1 },
+      { __timestamp: day('2020-01-16'), gender: 'boy', sum__num: 3 },
+    ],
+    { ...base, groupbyLabels: ['gender'], timeSeriesOption: 'point_diff' },
+  );
+  expect(data.map(node => [node.name, node.val])).toEqual([['sum__num', 2]]);
+});
+
+test('returns an empty hierarchy when no row has a timestamp', () => {
+  const nullRecords = [
+    { __timestamp: null, gender: 'boy', sum__num: 1 },
+    { __timestamp: null, gender: 'girl', sum__num: 2 },
+  ];
+  const options = { ...base, groupbyLabels: ['gender'] };
+  expect(
+    transformData(nullRecords, {
+      ...options,
+      timeSeriesOption: 'adv_anal',
+      resampleRule: '1D',
+      resampleMethod: 'sum',
+    }),
+  ).toEqual([]);
+  expect(
+    transformData(nullRecords, { ...options, timeSeriesOption: 'point_diff' }),
+  ).toEqual([]);
+});
+
 // Raman's example: 1D + asfreq leaves 01-16 and 01-17 empty
 const sparseRecords = [
   { __timestamp: day('2020-01-15'), gender: 'boy', sum__num: 1 },
