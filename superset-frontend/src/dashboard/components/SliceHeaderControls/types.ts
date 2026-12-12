@@ -52,11 +52,11 @@ export interface SliceHeaderControlsProps {
   logExploreChart?: (sliceId: number) => void;
   logEvent?: (eventName: string, eventData?: object) => void;
   toggleExpandSlice?: (sliceId: number) => void;
-  exportCSV?: (sliceId: number) => void;
-  exportPivotCSV?: (sliceId: number) => void;
-  exportFullCSV?: (sliceId: number) => void;
-  exportXLSX?: (sliceId: number) => void;
-  exportFullXLSX?: (sliceId: number) => void;
+  exportCSV?: (sliceId: number, filename?: string) => void;
+  exportPivotCSV?: (sliceId: number, filename?: string) => void;
+  exportFullCSV?: (sliceId: number, filename?: string) => void;
+  exportXLSX?: (sliceId: number, filename?: string) => void;
+  exportFullXLSX?: (sliceId: number, filename?: string) => void;
   handleToggleFullSize: () => void;
 
   addDangerToast: (message: string) => void;
