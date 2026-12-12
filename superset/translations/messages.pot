@@ -17406,6 +17406,9 @@ msgstr ""
 msgid "This session has encountered an interruption, and some controls may not work as intended. If you are the developer of this app, please check that the guest token is being generated correctly."
 msgstr ""
 
+msgid "This Snowflake account is suspended due to a lack of payment method. Please contact your Snowflake account administrator."
+msgstr ""
+
 msgid "This table already has a dataset"
 msgstr ""
 

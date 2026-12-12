@@ -24,6 +24,7 @@ import io
 import logging
 import re
 import time
+import traceback
 from abc import abstractmethod
 from contextvars import copy_context
 from decimal import Decimal
@@ -39,6 +40,7 @@ from werkzeug.local import LocalProxy
 
 from superset import db
 from superset.commands.base import BaseCommand
+from superset.errors import SupersetError, SupersetErrorType
 from superset.utils.csv import escape_value, format_decimal
 
 logger = logging.getLogger(__name__)
@@ -111,6 +113,42 @@ def _reload_detached_acting_user() -> None:
     if getattr(g, "_login_user", None) is user:
         # Keep Flask-Login's ``current_user`` on the same, reloaded user.
         g._login_user = reloaded
+
+
+def _classify_stream_error(e: Exception, database: Any) -> str:
+    """
+    Classify an exception raised mid-stream and return the message to send
+    to the client.
+
+    A classified, customer-caused error (e.g. a suspended Snowflake account
+    for lack of payment) is expected and noisy in Sentry; it's logged at
+    warning level with its specific message. Only a truly unclassified
+    failure is logged at error level with a traceback.
+    """
+    try:
+        superset_errors = database.db_engine_spec.extract_errors(
+            e, database_name=database.database_name
+        )
+        if not isinstance(superset_errors, list):
+            superset_errors = []
+    except Exception:  # noqa: BLE001
+        superset_errors = []
+
+    known_customer_errors = [
+        error
+        for error in superset_errors
+        if isinstance(error, SupersetError)
+        and error.error_type != SupersetErrorType.GENERIC_DB_ENGINE_ERROR
+    ]
+    if known_customer_errors:
+        message = known_customer_errors[0].message
+        logger.warning("Error in streaming CSV generator: %s", message)
+        return message
+
+    log = logger.warning if _is_customer_caused_db_error(e) else logger.error
+    log("Error in streaming CSV generator: %s", e)
+    log("Traceback: %s", traceback.format_exc())
+    return "Export failed. Please try again in some time."
 
 
 def encode_csv_stream(
@@ -432,19 +470,7 @@ class BaseStreamingCSVExportCommand(BaseCommand):
                     sql, database, limit, catalog, schema
                 )
             except Exception as e:
-                log = (
-                    logger.warning if _is_customer_caused_db_error(e) else logger.error
-                )
-                log("Error in streaming CSV generator: %s", e)
-                import traceback
-
-                log("Traceback: %s", traceback.format_exc())
-
-                # Send error marker for frontend to detect
-                error_marker = (
-                    "__STREAM_ERROR__:Export failed. Please try again in some time.\n"
-                )
-                yield error_marker
+                yield f"__STREAM_ERROR__:{_classify_stream_error(e, database)}\n"
 
         def stream() -> Iterator[str]:
             """
