@@ -415,7 +415,7 @@ export function listColumnUsage(usage: ColumnUsage): ColumnUsageEntry[] {
         dashboard.filters.join(', '),
         names(dashboard.columns),
       ),
-      href: `/superset/dashboard/${dashboard.id}/`,
+      href: `/dashboard/${dashboard.id}/`,
       exact: isExact(dashboard.columns),
     })),
     ...usage.metrics.map(metric => ({

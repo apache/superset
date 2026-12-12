@@ -319,7 +319,7 @@ test('listColumnUsage labels each object and links charts and dashboards', () =>
     {
       key: 'dashboard-5',
       label: 'Dashboard "Overview", filters Region, Country (region)',
-      href: '/superset/dashboard/5/',
+      href: '/dashboard/5/',
       exact: true,
     },
     { key: 'metric-revenue', label: 'Metric "revenue" (amount)', exact: false },
