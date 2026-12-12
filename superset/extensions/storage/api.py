@@ -23,6 +23,10 @@ ephemeral storage without direct backend code.
 
 All operations are user-scoped by default. Use `?shared=true` query param
 to access shared state visible to all users.
+
+Persistent entries that backend code wrote with `server_only=True` live in
+their own scope, which this API never reads, writes or deletes. A key here
+and a server-only key of the same name are two separate entries.
 """
 
 from __future__ import annotations

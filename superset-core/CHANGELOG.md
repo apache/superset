@@ -69,9 +69,22 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   bundle. The matching host returns them as `short_name` and `logo_url` from
   `GET /api/v1/semantic_layer/types`. See
   [display name and logo](../docs/developer_docs/extensions/extension-points/semantic-layers.md#display-name-and-logo).
+- Extension persistent storage: `server_only` on `PersistentSetOptions` and
+  `PersistentListOptions`, and `get(key, *, server_only=False)` and
+  `remove(key, *, server_only=False)`. A server-only entry is a separate scope that
+  the storage REST API never reads, writes or deletes; it is not the same entry as a
+  regular one under the same key. `list` with `server_only=True` returns only
+  server-only entries, and `ExtensionStorageEntry` gains a `server_only` field that
+  the host sets.
 
 ### Compatibility
 
+- Extension persistent storage `server_only` needs a host that supports it. A host
+  on an older SDK has no such field or argument, so
+  `PersistentSetOptions(server_only=True)`, `PersistentListOptions(..., server_only=True)`,
+  `get(..., server_only=True)` and `remove(..., server_only=True)` raise
+  `TypeError`; the option is not silently ignored and no regular entry is
+  written in its place.
 - Breaking semantic-layer contract: `Dimension.grain` is removed. Each catalog
   `Dimension` is one member per `name` that declares its supported `grains`,
   whether native operands are allowed (`allows_default_grain`) and the

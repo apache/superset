@@ -330,6 +330,31 @@ ExtensionStorageDAO.delete(orphaned)
 
 `ExtensionStorageDAO` is automatically scoped to the calling extension's own rows — `extension_id` is never a parameter you pass, so there is no way to reach another extension's storage through this API. It supports the standard DAO operations `find_all`, `find_one_or_none`, `filter_by`, `query`, `update`, and `delete`. `create()` is not supported — it's a raw insert with no upsert dedup, quota check, or locking against the key `.set()` writes to, so use `ctx.storage.persistent.set()` to write a value instead.
 
+### Server-Only Values
+
+The REST API behind the frontend SDK lets a signed-in user list, read, change and delete their own user-scoped entries, which is what a frontend extension needs. A backend extension sometimes keeps a per-user value that the user must not read or change that way, such as a second-factor secret. Write it with `server_only=True`:
+
+```python
+from superset_core.extensions.context import get_context
+from superset_core.extensions.storage.persistent import PersistentSetOptions
+
+ctx = get_context()
+
+ctx.storage.persistent.set(
+    'totp_secret', secret, PersistentSetOptions(encrypt=True, server_only=True)
+)
+secret = ctx.storage.persistent.get('totp_secret', server_only=True)
+ctx.storage.persistent.remove('totp_secret', server_only=True)
+```
+
+`server_only` is part of the entry's scope, like the user: a server-only entry and a regular entry under the same key are two separate entries. The REST API only ever works with regular entries, so it never lists, reads, changes or deletes a server-only one, and it can't tell whether a given server-only entry exists. Server-only entries still count toward the extension-wide quota that a REST write can run into. A `set()` through the REST API on the same key just writes the regular entry.
+
+Backend code reaches the server-only entry by passing `server_only=True` to `get()` and `remove()`, in `PersistentSetOptions` for `set()` and in `PersistentListOptions` for `list()`. Without it, these calls work with the regular entry, which the user can change through the REST API. With it, a value the user wrote that way is never returned in place of the server-only one. `ExtensionStorageDAO` sees both kinds, with the `server_only` column telling them apart.
+
+Server-only entries count toward the extension's `QUOTA_PER_EXTENSION` like any other entry (see [Quotas](#quotas)).
+
+Rolling the database back past the migration that adds the `server_only` column deletes the server-only entries, so they don't become reachable through the REST API again. Back them up first if you need to keep them.
+
 ### When to Use Tier 3
 
 - Extension configuration that must survive restarts

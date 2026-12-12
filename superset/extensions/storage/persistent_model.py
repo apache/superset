@@ -40,11 +40,14 @@ class ExtensionStorage(CoreExtensionStorageEntry, AuditMixinNullable, Model):
     """Generic persistent key-value storage for extensions (Tier 3).
 
     Each row is identified by (extension_id, user_fk, resource_type,
-    resource_uuid, key):
+    resource_uuid, key, server_only):
 
     * Global scope      — user_fk IS NULL, resource_type IS NULL
     * User scope        — user_fk set, resource_type IS NULL
     * Resource scope    — resource_type + resource_uuid set (user_fk optional)
+
+    Rows with server_only set form a separate scope that the REST API
+    never sees.
 
     The payload is stored as raw bytes (value) alongside the identifier of
     the codec used to encode it (codec), so the same bytes can be decoded
@@ -103,6 +106,11 @@ class ExtensionStorage(CoreExtensionStorageEntry, AuditMixinNullable, Model):
     value_size = Column(Integer, nullable=False)
     codec = Column(String(255), nullable=False, default="json")
     is_encrypted = Column(Boolean, nullable=False, default=False)
+    # Part of the scope, like user_fk: set by backend code through
+    # PersistentSetOptions(server_only=True), so a server-only row and a
+    # regular row can share a key. The storage REST API only ever sees rows
+    # where this is false.
+    server_only = Column(Boolean, nullable=False, default=False)
 
     __table_args__ = (
         # user_fk, resource_type, and resource_uuid are nullable, and
@@ -115,6 +123,7 @@ class ExtensionStorage(CoreExtensionStorageEntry, AuditMixinNullable, Model):
             "resource_type",
             "resource_uuid",
             "key",
+            "server_only",
             name="uq_extension_storage_scoped_key",
         ),
         # Composite index covering all lookup dimensions
