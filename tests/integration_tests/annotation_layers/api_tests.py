@@ -752,3 +752,197 @@ class TestAnnotationLayerApi(SupersetTestCase):
         uri = f"api/v1/annotation_layer/{layer.id}/annotation/?q={rison.dumps(annotations_ids)}"  # noqa: E501
         rv = self.client.delete(uri)
         assert rv.status_code == 404
+
+    @pytest.mark.usefixtures("create_annotation_layers")
+    def test_delete_annotation_wrong_layer(self):
+        """
+        Annotation Api: Test delete annotation via a different layer
+        """
+        other_layer = (
+            db.session.query(AnnotationLayer)
+            .filter(AnnotationLayer.name == "name0")
+            .one_or_none()
+        )
+        annotation = (
+            db.session.query(Annotation)
+            .filter(Annotation.short_descr == "short_descr1")
+            .one_or_none()
+        )
+        annotation_id = annotation.id
+        self.login(ADMIN_USERNAME)
+        uri = f"api/v1/annotation_layer/{other_layer.id}/annotation/{annotation_id}"
+        rv = self.client.delete(uri)
+        assert rv.status_code == 404
+        assert db.session.query(Annotation).get(annotation_id) is not None
+
+    @pytest.mark.usefixtures("create_annotation_layers")
+    def test_bulk_delete_annotation_wrong_layer(self):
+        """
+        Annotation Api: Test bulk delete annotations via a different layer
+        """
+        layer = self.get_layer_with_annotation()
+        other_layer = (
+            db.session.query(AnnotationLayer)
+            .filter(AnnotationLayer.name == "name0")
+            .one_or_none()
+        )
+        annotations_ids = [
+            annotation.id
+            for annotation in db.session.query(Annotation)
+            .filter(Annotation.layer == layer)
+            .all()
+        ]
+        self.login(ADMIN_USERNAME)
+        uri = (
+            f"api/v1/annotation_layer/{other_layer.id}/annotation/"
+            f"?q={rison.dumps(annotations_ids)}"
+        )
+        rv = self.client.delete(uri)
+        assert rv.status_code == 404
+        remaining = (
+            db.session.query(Annotation).filter(Annotation.layer == layer).count()
+        )
+        assert remaining == len(annotations_ids)
+
+    @pytest.mark.usefixtures("create_annotation_layers")
+    def test_update_annotation_wrong_layer(self):
+        """
+        Annotation Api: Test update annotation via a different layer
+        """
+        layer = self.get_layer_with_annotation()
+        other_layer = (
+            db.session.query(AnnotationLayer)
+            .filter(AnnotationLayer.name == "name0")
+            .one_or_none()
+        )
+        annotation = (
+            db.session.query(Annotation)
+            .filter(Annotation.short_descr == "short_descr2")
+            .one_or_none()
+        )
+        annotation_id = annotation.id
+        self.login(ADMIN_USERNAME)
+        uri = f"api/v1/annotation_layer/{other_layer.id}/annotation/{annotation_id}"
+        rv = self.client.put(uri, json={"short_descr": "changed_name"})
+        assert rv.status_code == 404
+        updated_model = db.session.query(Annotation).get(annotation_id)
+        assert updated_model is not None
+        assert updated_model.layer_id == layer.id
+        assert updated_model.short_descr == "short_descr2"
+
+    @pytest.mark.usefixtures("create_annotation_layers")
+    def test_update_annotation_partial_start_after_stored_end(self):
+        """
+        Annotation Api: Test partial update with start after the stored end
+        """
+        layer = self.get_layer_with_annotation()
+        annotation = (
+            db.session.query(Annotation)
+            .filter(Annotation.short_descr == "short_descr2")
+            .one_or_none()
+        )
+        annotation_id = annotation.id
+        stored_start = annotation.start_dttm
+        stored_end = annotation.end_dttm
+        self.login(ADMIN_USERNAME)
+        uri = f"api/v1/annotation_layer/{layer.id}/annotation/{annotation_id}"
+        rv = self.client.put(uri, json={"start_dttm": "1993-01-01T00:00:00"})
+        assert rv.status_code == 422
+        updated_model = db.session.query(Annotation).get(annotation_id)
+        assert updated_model.start_dttm == stored_start
+        assert updated_model.end_dttm == stored_end
+
+    @pytest.mark.usefixtures("create_annotation_layers")
+    def test_update_annotation_partial_end_before_stored_start(self):
+        """
+        Annotation Api: Test partial update with end before the stored start
+        """
+        layer = self.get_layer_with_annotation()
+        annotation = (
+            db.session.query(Annotation)
+            .filter(Annotation.short_descr == "short_descr2")
+            .one_or_none()
+        )
+        annotation_id = annotation.id
+        stored_start = annotation.start_dttm
+        stored_end = annotation.end_dttm
+        self.login(ADMIN_USERNAME)
+        uri = f"api/v1/annotation_layer/{layer.id}/annotation/{annotation_id}"
+        rv = self.client.put(uri, json={"end_dttm": "1991-01-01T00:00:00"})
+        assert rv.status_code == 422
+        updated_model = db.session.query(Annotation).get(annotation_id)
+        assert updated_model.start_dttm == stored_start
+        assert updated_model.end_dttm == stored_end
+
+    @pytest.mark.usefixtures("create_annotation_layers")
+    def test_update_annotation_partial_aware_start_after_stored_end(self):
+        """
+        Annotation Api: Test partial update with a timezone-aware start
+        after the stored (naive) end returns 422, not a 500
+        """
+        layer = self.get_layer_with_annotation()
+        annotation = (
+            db.session.query(Annotation)
+            .filter(Annotation.short_descr == "short_descr2")
+            .one_or_none()
+        )
+        annotation_id = annotation.id
+        stored_start = annotation.start_dttm
+        stored_end = annotation.end_dttm
+        self.login(ADMIN_USERNAME)
+        uri = f"api/v1/annotation_layer/{layer.id}/annotation/{annotation_id}"
+        rv = self.client.put(uri, json={"start_dttm": "1993-01-01T00:00:00Z"})
+        assert rv.status_code == 422
+        updated_model = db.session.query(Annotation).get(annotation_id)
+        assert updated_model.start_dttm == stored_start
+        assert updated_model.end_dttm == stored_end
+
+    @pytest.mark.usefixtures("create_annotation_layers")
+    def test_update_annotation_partial_aware_start_within_range(self):
+        """
+        Annotation Api: Test partial update with a timezone-aware start
+        inside the stored range succeeds and stores naive UTC
+        """
+        from datetime import timedelta, timezone
+
+        layer = self.get_layer_with_annotation()
+        annotation = (
+            db.session.query(Annotation)
+            .filter(Annotation.short_descr == "short_descr2")
+            .one_or_none()
+        )
+        annotation_id = annotation.id
+        stored_start = annotation.start_dttm
+        stored_end = annotation.end_dttm
+        # One day after the stored start, expressed at UTC+05:30.
+        new_start_utc = stored_start + timedelta(days=1)
+        aware_start = (new_start_utc + timedelta(hours=5, minutes=30)).replace(
+            tzinfo=timezone(timedelta(hours=5, minutes=30))
+        )
+        self.login(ADMIN_USERNAME)
+        uri = f"api/v1/annotation_layer/{layer.id}/annotation/{annotation_id}"
+        rv = self.client.put(uri, json={"start_dttm": aware_start.isoformat()})
+        assert rv.status_code == 200
+        updated_model = db.session.query(Annotation).get(annotation_id)
+        assert updated_model.start_dttm == new_start_utc
+        assert updated_model.end_dttm == stored_end
+
+    @pytest.mark.usefixtures("create_annotation_layers")
+    def test_create_annotation_mixed_aware_naive_inverted_range(self):
+        """
+        Annotation Api: Test create with an aware start after a naive end
+        returns 422, not a 500
+        """
+        layer = self.get_layer_with_annotation()
+        self.login(ADMIN_USERNAME)
+        uri = f"api/v1/annotation_layer/{layer.id}/annotation/"
+        rv = self.client.post(
+            uri,
+            json={
+                "short_descr": "aware_naive_inverted",
+                "long_descr": "description",
+                "start_dttm": "2020-01-02T03:04:05Z",
+                "end_dttm": "2019-01-02T03:04:05",
+            },
+        )
+        assert rv.status_code == 422

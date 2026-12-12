@@ -107,3 +107,16 @@ def naive_utcnow() -> datetime:
     ordering.
     """
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def to_naive_utc(value: datetime | None) -> datetime | None:
+    """Convert a datetime to the naive-UTC form stored in DateTime columns.
+
+    Tz-aware values are converted to UTC and made naive; naive values and
+    ``None`` pass through unchanged. Use this before comparing a payload
+    datetime against a stored naive value (aware/naive comparison raises
+    ``TypeError``) and before writing one to a naive ``DateTime`` column.
+    """
+    if value is not None and value.tzinfo is not None:
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value

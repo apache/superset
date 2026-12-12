@@ -31,8 +31,9 @@ logger = logging.getLogger(__name__)
 
 
 class DeleteAnnotationCommand(BaseCommand):
-    def __init__(self, model_ids: list[int]):
+    def __init__(self, model_ids: list[int], layer_id: Optional[int] = None):
         self._model_ids = model_ids
+        self._layer_id = layer_id
         self._models: Optional[list[Annotation]] = None
 
     @transaction(on_error=partial(on_error, reraise=AnnotationDeleteFailedError))
@@ -45,4 +46,8 @@ class DeleteAnnotationCommand(BaseCommand):
         # Validate/populate model exists
         self._models = AnnotationDAO.find_by_ids(self._model_ids)
         if not self._models or len(self._models) != len(self._model_ids):
+            raise AnnotationNotFoundError()
+        if self._layer_id is not None and any(
+            model.layer_id != self._layer_id for model in self._models
+        ):
             raise AnnotationNotFoundError()
