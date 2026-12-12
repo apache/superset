@@ -22,6 +22,7 @@ could not recover from.
 
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 from unittest.mock import patch
 
@@ -34,6 +35,7 @@ from superset.daos.user import UserDAO, UserDeletionBlockedError
 from superset.reports.models import ReportSchedule, ReportScheduleType
 from superset.subjects.sync import sync_user_subject
 from superset.tasks.types import ExecutorType, FixedExecutor
+from superset.utils.core import override_user
 from tests.unit_tests.fixtures.common import after_each  # noqa: F401
 
 
@@ -228,6 +230,63 @@ def test_alert_whose_query_ran_as_the_deleted_user_is_deactivated(
     with _dynamic_executor(), _executors(ExecutorType.EDITOR):
         _delete(leaver)
     assert _active(schedule.id) is False
+
+
+def test_report_shared_by_two_users_deleted_together_is_deactivated(
+    after_each: None,  # noqa: F811
+) -> None:
+    creator = _make_user("creator")
+    modifier = _make_user("modifier")
+    schedule = _schedule(
+        "shared", creator=creator, modifier=modifier, editors=[creator, modifier]
+    )
+    with _executors(ExecutorType.CREATOR, ExecutorType.MODIFIER):
+        UserDAO.delete([creator, modifier])
+        db.session.flush()
+    assert _active(schedule.id) is False
+
+
+def test_deactivating_many_reports_stays_within_the_bind_parameter_limit(
+    after_each: None,  # noqa: F811
+) -> None:
+    leaver = _make_user("leaver")
+    schedules = [
+        _schedule(f"report {i}", creator=leaver, modifier=leaver, editors=[leaver])
+        for i in range(12)
+    ]
+    sqlite_connection = db.session.connection().connection.driver_connection
+    default_limit = sqlite_connection.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+    sqlite_connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 10)
+    try:
+        with (
+            patch("superset.daos.user._IN_CLAUSE_BATCH_SIZE", 5),
+            _executors(ExecutorType.EDITOR),
+        ):
+            _delete(leaver)
+    finally:
+        sqlite_connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, default_limit)
+    assert not any(_active(schedule.id) for schedule in schedules)
+
+
+def test_deactivating_a_report_keeps_its_last_modifier(
+    after_each: None,  # noqa: F811
+) -> None:
+    deleting_admin = _make_user("admin", _admin_role())
+    leaver = _make_user("leaver")
+    colleague = _make_user("colleague")
+    schedule = _schedule(
+        "created by the leaver",
+        creator=leaver,
+        modifier=colleague,
+        editors=[leaver],
+    )
+    changed_on = schedule.changed_on
+    with override_user(deleting_admin), _executors(ExecutorType.CREATOR):
+        _delete(leaver)
+    assert _active(schedule.id) is False
+    schedule = db.session.get(ReportSchedule, schedule.id)
+    assert schedule.changed_by_fk == colleague.id
+    assert schedule.changed_on == changed_on
 
 
 # --------------------------------------------------------------------------
