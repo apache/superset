@@ -333,15 +333,11 @@ test('renders popover on new clicking rule button', async () => {
   expect(modalAfterClick).toBeInTheDocument();
 });
 
-describe('contributed views', () => {
-  afterEach(() => {
-    cleanupExtensions();
-  });
-
-  // Each location renders once per row, so the assertions check the id the
-  // row handed the view rather than just that something rendered -- a slot
-  // wired to the wrong row is the failure that matters here.
-  test('renders a contributed view in the name cell of every row', async () => {
+// Each location renders once per row, so the assertions check the id the
+// row handed the view rather than just that something rendered -- a slot
+// wired to the wrong row is the failure that matters here.
+test('contributed views renders a contributed view in the name cell of every row', async () => {
+  try {
     registerTestView(
       ViewLocations.listView.rls.nameCell,
       'test.rls.nameCell',
@@ -351,9 +347,13 @@ describe('contributed views', () => {
     await renderAndWait();
 
     expect(screen.getAllByText('name-cell')).toHaveLength(2);
-  });
+  } finally {
+    cleanupExtensions();
+  }
+});
 
-  test('hands the name cell the id of its own row', async () => {
+test('contributed views hands the name cell the id of its own row', async () => {
+  try {
     registerTestView(
       ViewLocations.listView.rls.nameCell,
       'test.rls.nameCellProps',
@@ -364,9 +364,13 @@ describe('contributed views', () => {
 
     expect(screen.getByText('rule-1')).toBeInTheDocument();
     expect(screen.getByText('rule-2')).toBeInTheDocument();
-  });
+  } finally {
+    cleanupExtensions();
+  }
+});
 
-  test('renders a contributed view in the actions cell', async () => {
+test('contributed views renders a contributed view in the actions cell', async () => {
+  try {
     registerTestView(
       ViewLocations.listView.rls.actions,
       'test.rls.actions',
@@ -377,9 +381,13 @@ describe('contributed views', () => {
 
     expect(screen.getByText('action-1')).toBeInTheDocument();
     expect(screen.getByText('action-2')).toBeInTheDocument();
-  });
+  } finally {
+    cleanupExtensions();
+  }
+});
 
-  test('renders a contributed view in the delete confirmation', async () => {
+test('contributed views renders a contributed view in the delete confirmation', async () => {
+  try {
     registerTestView(
       ViewLocations.listView.rls.deleteConfirmation,
       'test.rls.deleteConfirmation',
@@ -395,9 +403,13 @@ describe('contributed views', () => {
 
     expect(await screen.findByText('blocked-1')).toBeInTheDocument();
     expect(screen.queryByText('blocked-2')).not.toBeInTheDocument();
-  });
+  } finally {
+    cleanupExtensions();
+  }
+});
 
-  test('keeps the contributed view out of the truncated name text', async () => {
+test('contributed views keeps the contributed view out of the truncated name text', async () => {
+  try {
     registerTestView(
       ViewLocations.listView.rls.nameCell,
       'test.rls.nameCellBox',
@@ -413,12 +425,18 @@ describe('contributed views', () => {
     const nameText = screen.getByText('rule 1');
     const [tag] = screen.getAllByText('name-tag');
     expect(nameText).not.toContainElement(tag);
-  });
+  } finally {
+    cleanupExtensions();
+  }
+});
 
-  test('renders the rule name unchanged when nothing is registered', async () => {
+test('contributed views renders the rule name unchanged when nothing is registered', async () => {
+  try {
     await renderAndWait();
 
     expect(screen.getByText('rule 1')).toBeInTheDocument();
     expect(screen.getByText('rule 2')).toBeInTheDocument();
-  });
+  } finally {
+    cleanupExtensions();
+  }
 });

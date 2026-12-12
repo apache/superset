@@ -312,6 +312,29 @@
       "rules": {
         "jsx-a11y/no-noninteractive-element-to-interactive-role": "off"
       }
+    },
+    {
+      // Jest tests stay flat: top-level test() calls with the subject folded
+      // into the test name, no describe() grouping. See CLAUDE.md and
+      // https://kentcdodds.com/blog/avoid-nesting-when-youre-testing.
+      // Covers describe.each/.skip/.only too, since they reference the same
+      // global. Playwright specs (*.spec.ts) use test.describe and are not
+      // matched here.
+      "files": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.test.js",
+        "**/*.test.jsx"
+      ],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "describe",
+            "message": "Use top-level test() calls instead of describe() blocks, folding the group name into the test name (see CLAUDE.md: avoid nesting when testing)."
+          }
+        ]
+      }
     }
   ],
   "ignorePatterns": [

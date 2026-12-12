@@ -25,54 +25,52 @@ const baseAgGridState = {
   filterModel: {},
 };
 
-describe('convertAgGridStateToOwnState', () => {
-  test('suppresses client-mode state for the live query (serverPagination: false)', () => {
-    const result = convertAgGridStateToOwnState({
-      ...baseAgGridState,
-      serverPagination: false,
-    });
-
-    expect(result).toEqual({});
+test('convertAgGridStateToOwnState suppresses client-mode state for the live query (serverPagination: false)', () => {
+  const result = convertAgGridStateToOwnState({
+    ...baseAgGridState,
+    serverPagination: false,
   });
 
-  test('converts client-mode state anyway when forExport is set, so a download reproduces the displayed sort/filter', () => {
-    const result = convertAgGridStateToOwnState(
-      { ...baseAgGridState, serverPagination: false },
-      { forExport: true },
-    );
+  expect(result).toEqual({});
+});
 
-    expect(result.sortBy).toEqual([{ id: 'name', key: 'name', desc: false }]);
+test('convertAgGridStateToOwnState converts client-mode state anyway when forExport is set, so a download reproduces the displayed sort/filter', () => {
+  const result = convertAgGridStateToOwnState(
+    { ...baseAgGridState, serverPagination: false },
+    { forExport: true },
+  );
+
+  expect(result.sortBy).toEqual([{ id: 'name', key: 'name', desc: false }]);
+});
+
+test('convertAgGridStateToOwnState converts state when serverPagination is undefined, preserving legacy persisted table_state/permalinks saved before this field existed', () => {
+  const result = convertAgGridStateToOwnState(baseAgGridState);
+
+  expect(result.sortBy).toEqual([{ id: 'name', key: 'name', desc: false }]);
+});
+
+test('convertAgGridStateToOwnState converts state for the live query when serverPagination is true', () => {
+  const result = convertAgGridStateToOwnState({
+    ...baseAgGridState,
+    serverPagination: true,
   });
 
-  test('converts state when serverPagination is undefined, preserving legacy persisted table_state/permalinks saved before this field existed', () => {
-    const result = convertAgGridStateToOwnState(baseAgGridState);
+  expect(result.sortBy).toEqual([{ id: 'name', key: 'name', desc: false }]);
+});
 
-    expect(result.sortBy).toEqual([{ id: 'name', key: 'name', desc: false }]);
-  });
+test('convertAgGridStateToOwnState forwards a non-empty filter model as agGridFilterModel so the download path can build structured filters', () => {
+  const filterModel = {
+    'Destination Address Street': {
+      filterType: 'text',
+      type: 'contains',
+      filter: 'Main',
+    },
+  };
 
-  test('converts state for the live query when serverPagination is true', () => {
-    const result = convertAgGridStateToOwnState({
-      ...baseAgGridState,
-      serverPagination: true,
-    });
+  const result = convertAgGridStateToOwnState({
+    ...baseAgGridState,
+    filterModel,
+  } as unknown as AgGridChartState);
 
-    expect(result.sortBy).toEqual([{ id: 'name', key: 'name', desc: false }]);
-  });
-
-  test('forwards a non-empty filter model as agGridFilterModel so the download path can build structured filters', () => {
-    const filterModel = {
-      'Destination Address Street': {
-        filterType: 'text',
-        type: 'contains',
-        filter: 'Main',
-      },
-    };
-
-    const result = convertAgGridStateToOwnState({
-      ...baseAgGridState,
-      filterModel,
-    } as unknown as AgGridChartState);
-
-    expect(result.agGridFilterModel).toEqual(filterModel);
-  });
+  expect(result.agGridFilterModel).toEqual(filterModel);
 });

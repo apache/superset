@@ -57,274 +57,250 @@ jest.spyOn(actual, 'default').mockImplementation(() => ({
 
 const ChartClientMock = ChartClient as jest.Mock<ChartClient>;
 
-describe('ChartDataProvider', () => {
-  beforeEach(() => {
-    ChartClientMock.mockClear();
-    mockLoadFormData = defaultMockLoadFormData;
-    mockLoadFormData.mockClear();
-    mockLoadDatasource.mockClear();
-    mockLoadQueryData.mockClear();
+beforeEach(() => {
+  ChartClientMock.mockClear();
+  mockLoadFormData = defaultMockLoadFormData;
+  mockLoadFormData.mockClear();
+  mockLoadDatasource.mockClear();
+  mockLoadQueryData.mockClear();
+});
+
+const props: ChartDataProviderProps = {
+  formData: { ...bigNumberFormData },
+  children: ({ loading, payload, error }) => (
+    <div>
+      {/* eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- mirrors the real Loading component's role="status" pattern */}
+      {loading && <span role="status">Loading...</span>}
+      {payload && <footer>{JSON.stringify(payload)}</footer>}
+      {error && <div role="alert">{error.message}</div>}
+    </div>
+  ),
+};
+
+function setup(overrideProps?: Partial<ChartDataProviderProps>) {
+  return render(<ChartDataProvider {...props} {...overrideProps} />);
+}
+
+test('ChartDataProvider instantiates a new ChartClient()', () => {
+  setup();
+  expect(ChartClientMock).toHaveBeenCalledTimes(1);
+});
+
+test('ChartDataProvider ChartClient.loadFormData calls method on mount', () => {
+  setup();
+  expect(mockLoadFormData).toHaveBeenCalledTimes(1);
+  expect(mockLoadFormData.mock.calls[0][0]).toEqual({
+    sliceId: props.sliceId,
+    formData: props.formData,
+  });
+});
+
+test('ChartDataProvider ChartClient.loadFormData should pass formDataRequestOptions to ChartClient.loadFormData', () => {
+  const options = { host: 'override' };
+  setup({ formDataRequestOptions: options });
+  expect(mockLoadFormData).toHaveBeenCalledTimes(1);
+  expect(mockLoadFormData.mock.calls[0][1]).toEqual(options);
+});
+
+test('ChartDataProvider ChartClient.loadFormData calls ChartClient.loadFormData when formData or sliceId change', async () => {
+  const { rerender } = setup();
+  const newProps = { sliceId: 123, formData: undefined };
+  expect(mockLoadFormData).toHaveBeenCalledTimes(1);
+
+  rerender(<ChartDataProvider {...props} {...newProps} />);
+  expect(mockLoadFormData).toHaveBeenCalledTimes(2);
+  expect(mockLoadFormData.mock.calls[1][0]).toEqual(newProps);
+});
+
+test('ChartDataProvider ChartClient.loadDatasource does not call method if loadDatasource is false', async () => {
+  setup({ loadDatasource: false });
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  expect(mockLoadDatasource).not.toHaveBeenCalled();
+});
+
+test('ChartDataProvider ChartClient.loadDatasource calls method on mount if loadDatasource is true', async () => {
+  setup({ loadDatasource: true });
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  expect(mockLoadDatasource).toHaveBeenCalledTimes(1);
+  expect(mockLoadDatasource.mock.calls[0]).toEqual([
+    props.formData.datasource,
+    undefined,
+  ]);
+});
+
+test('ChartDataProvider ChartClient.loadDatasource should pass datasourceRequestOptions to ChartClient.loadDatasource', async () => {
+  const options = { host: 'override' };
+  setup({ loadDatasource: true, datasourceRequestOptions: options });
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  expect(mockLoadDatasource).toHaveBeenCalledTimes(1);
+  expect(mockLoadDatasource.mock.calls[0][1]).toEqual(options);
+});
+
+test('ChartDataProvider ChartClient.loadDatasource calls ChartClient.loadDatasource if loadDatasource is true and formData or sliceId change', async () => {
+  const { rerender } = setup({ loadDatasource: true });
+  const newDatasource = 'test';
+
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
   });
 
-  const props: ChartDataProviderProps = {
-    formData: { ...bigNumberFormData },
-    children: ({ loading, payload, error }) => (
-      <div>
-        {/* eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- mirrors the real Loading component's role="status" pattern */}
-        {loading && <span role="status">Loading...</span>}
-        {payload && <footer>{JSON.stringify(payload)}</footer>}
-        {error && <div role="alert">{error.message}</div>}
-      </div>
-    ),
-  };
-
-  function setup(overrideProps?: Partial<ChartDataProviderProps>) {
-    return render(<ChartDataProvider {...props} {...overrideProps} />);
-  }
-
-  test('instantiates a new ChartClient()', () => {
-    setup();
-    expect(ChartClientMock).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    rerender(
+      <ChartDataProvider
+        {...props}
+        formData={{ ...props.formData, datasource: newDatasource }}
+        loadDatasource
+      />,
+    );
+    await new Promise(resolve => setTimeout(resolve, 0));
   });
 
-  describe('ChartClient.loadFormData', () => {
-    test('calls method on mount', () => {
-      setup();
-      expect(mockLoadFormData).toHaveBeenCalledTimes(1);
-      expect(mockLoadFormData.mock.calls[0][0]).toEqual({
-        sliceId: props.sliceId,
-        formData: props.formData,
-      });
-    });
+  expect(mockLoadDatasource).toHaveBeenCalledTimes(2);
+  expect(mockLoadDatasource.mock.calls[0]).toEqual([
+    props.formData.datasource,
+    undefined,
+  ]);
+  expect(mockLoadDatasource.mock.calls[1]).toEqual([newDatasource, undefined]);
+});
 
-    test('should pass formDataRequestOptions to ChartClient.loadFormData', () => {
-      const options = { host: 'override' };
-      setup({ formDataRequestOptions: options });
-      expect(mockLoadFormData).toHaveBeenCalledTimes(1);
-      expect(mockLoadFormData.mock.calls[0][1]).toEqual(options);
-    });
+test('ChartDataProvider ChartClient.loadQueryData calls method on mount', async () => {
+  setup();
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  expect(mockLoadQueryData).toHaveBeenCalledTimes(1);
+  expect(mockLoadQueryData.mock.calls[0]).toEqual([props.formData, undefined]);
+});
 
-    test('calls ChartClient.loadFormData when formData or sliceId change', async () => {
-      const { rerender } = setup();
-      const newProps = { sliceId: 123, formData: undefined };
-      expect(mockLoadFormData).toHaveBeenCalledTimes(1);
+test('ChartDataProvider ChartClient.loadQueryData should pass queryDataRequestOptions to ChartClient.loadQueryData', async () => {
+  const options = { host: 'override' };
+  setup({ queryRequestOptions: options });
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  expect(mockLoadQueryData).toHaveBeenCalledTimes(1);
+  expect(mockLoadQueryData).toHaveBeenCalledWith(expect.anything(), options);
+});
 
-      rerender(<ChartDataProvider {...props} {...newProps} />);
-      expect(mockLoadFormData).toHaveBeenCalledTimes(2);
-      expect(mockLoadFormData.mock.calls[1][0]).toEqual(newProps);
-    });
+test('ChartDataProvider ChartClient.loadQueryData calls ChartClient.loadQueryData when formData or sliceId change', async () => {
+  const { rerender } = setup();
+  const newFormData = { key: 'test' };
+
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
   });
 
-  describe('ChartClient.loadDatasource', () => {
-    test('does not call method if loadDatasource is false', async () => {
-      setup({ loadDatasource: false });
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 0));
-      });
-      expect(mockLoadDatasource).not.toHaveBeenCalled();
-    });
-
-    test('calls method on mount if loadDatasource is true', async () => {
-      setup({ loadDatasource: true });
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 0));
-      });
-      expect(mockLoadDatasource).toHaveBeenCalledTimes(1);
-      expect(mockLoadDatasource.mock.calls[0]).toEqual([
-        props.formData.datasource,
-        undefined,
-      ]);
-    });
-
-    test('should pass datasourceRequestOptions to ChartClient.loadDatasource', async () => {
-      const options = { host: 'override' };
-      setup({ loadDatasource: true, datasourceRequestOptions: options });
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 0));
-      });
-      expect(mockLoadDatasource).toHaveBeenCalledTimes(1);
-      expect(mockLoadDatasource.mock.calls[0][1]).toEqual(options);
-    });
-
-    test('calls ChartClient.loadDatasource if loadDatasource is true and formData or sliceId change', async () => {
-      const { rerender } = setup({ loadDatasource: true });
-      const newDatasource = 'test';
-
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 0));
-      });
-
-      await act(async () => {
-        rerender(
-          <ChartDataProvider
-            {...props}
-            formData={{ ...props.formData, datasource: newDatasource }}
-            loadDatasource
-          />,
-        );
-        await new Promise(resolve => setTimeout(resolve, 0));
-      });
-
-      expect(mockLoadDatasource).toHaveBeenCalledTimes(2);
-      expect(mockLoadDatasource.mock.calls[0]).toEqual([
-        props.formData.datasource,
-        undefined,
-      ]);
-      expect(mockLoadDatasource.mock.calls[1]).toEqual([
-        newDatasource,
-        undefined,
-      ]);
-    });
+  await act(async () => {
+    rerender(<ChartDataProvider {...props} formData={newFormData} />);
+    await new Promise(resolve => setTimeout(resolve, 0));
   });
 
-  describe('ChartClient.loadQueryData', () => {
-    test('calls method on mount', async () => {
-      setup();
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 0));
-      });
-      expect(mockLoadQueryData).toHaveBeenCalledTimes(1);
-      expect(mockLoadQueryData.mock.calls[0]).toEqual([
-        props.formData,
-        undefined,
-      ]);
-    });
+  expect(mockLoadQueryData).toHaveBeenCalledTimes(2);
+  expect(mockLoadQueryData.mock.calls[0]).toEqual([props.formData, undefined]);
+  expect(mockLoadQueryData.mock.calls[1]).toEqual([newFormData, undefined]);
+});
 
-    test('should pass queryDataRequestOptions to ChartClient.loadQueryData', async () => {
-      const options = { host: 'override' };
-      setup({ queryRequestOptions: options });
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 0));
-      });
-      expect(mockLoadQueryData).toHaveBeenCalledTimes(1);
-      expect(mockLoadQueryData).toHaveBeenCalledWith(
-        expect.anything(),
-        options,
-      );
-    });
+test('ChartDataProvider children shows loading state initially', async () => {
+  mockLoadFormData.mockImplementation(() => new Promise(() => {}));
+  mockLoadQueryData.mockImplementation(() => new Promise(() => {}));
+  mockLoadDatasource.mockImplementation(() => new Promise(() => {}));
 
-    test('calls ChartClient.loadQueryData when formData or sliceId change', async () => {
-      const { rerender } = setup();
-      const newFormData = { key: 'test' };
+  setup();
+  expect(await screen.findByRole('status')).toBeInTheDocument();
+});
 
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 0));
-      });
+test('ChartDataProvider children shows payload when loaded', async () => {
+  mockLoadFormData.mockResolvedValue(props.formData);
+  mockLoadQueryData.mockResolvedValue([props.formData]);
+  mockLoadDatasource.mockResolvedValue(props.formData.datasource);
 
-      await act(async () => {
-        rerender(<ChartDataProvider {...props} formData={newFormData} />);
-        await new Promise(resolve => setTimeout(resolve, 0));
-      });
+  setup({ loadDatasource: true });
 
-      expect(mockLoadQueryData).toHaveBeenCalledTimes(2);
-      expect(mockLoadQueryData.mock.calls[0]).toEqual([
-        props.formData,
-        undefined,
-      ]);
-      expect(mockLoadQueryData.mock.calls[1]).toEqual([newFormData, undefined]);
-    });
+  const payloadElement = await screen.findByRole('contentinfo');
+  const actualPayload = JSON.parse(payloadElement.textContent || '');
+
+  expect(actualPayload).toEqual({
+    formData: props.formData,
+    datasource: props.formData.datasource,
+    queriesData: [props.formData],
+  });
+});
+
+test('ChartDataProvider children shows error message upon request error', async () => {
+  const errorMessage = 'error';
+  mockLoadFormData.mockRejectedValue(new Error(errorMessage));
+
+  setup();
+
+  const errorElement = await screen.findByRole('alert');
+  expect(errorElement).toHaveAttribute('role', 'alert');
+  expect(errorElement).toHaveTextContent(errorMessage);
+});
+
+test('ChartDataProvider children shows error message upon JS error', async () => {
+  mockLoadFormData.mockImplementation(() => {
+    throw new Error('non-async error');
   });
 
-  describe('children', () => {
-    test('shows loading state initially', async () => {
-      mockLoadFormData.mockImplementation(() => new Promise(() => {}));
-      mockLoadQueryData.mockImplementation(() => new Promise(() => {}));
-      mockLoadDatasource.mockImplementation(() => new Promise(() => {}));
+  setup();
 
-      setup();
-      expect(await screen.findByRole('status')).toBeInTheDocument();
-    });
+  const errorElement = await screen.findByRole('alert');
+  expect(errorElement).toHaveAttribute('role', 'alert');
+  expect(errorElement).toHaveTextContent('non-async error');
+});
 
-    test('shows payload when loaded', async () => {
-      mockLoadFormData.mockResolvedValue(props.formData);
-      mockLoadQueryData.mockResolvedValue([props.formData]);
-      mockLoadDatasource.mockResolvedValue(props.formData.datasource);
+test('ChartDataProvider callbacks calls onLoaded when loaded', async () => {
+  const onLoaded = jest.fn();
+  mockLoadFormData.mockResolvedValue(props.formData);
+  mockLoadQueryData.mockResolvedValue([props.formData]);
+  mockLoadDatasource.mockResolvedValue(props.formData.datasource);
 
-      setup({ loadDatasource: true });
+  setup({ onLoaded, loadDatasource: true });
 
-      const payloadElement = await screen.findByRole('contentinfo');
-      const actualPayload = JSON.parse(payloadElement.textContent || '');
-
-      expect(actualPayload).toEqual({
-        formData: props.formData,
-        datasource: props.formData.datasource,
-        queriesData: [props.formData],
-      });
-    });
-
-    test('shows error message upon request error', async () => {
-      const errorMessage = 'error';
-      mockLoadFormData.mockRejectedValue(new Error(errorMessage));
-
-      setup();
-
-      const errorElement = await screen.findByRole('alert');
-      expect(errorElement).toHaveAttribute('role', 'alert');
-      expect(errorElement).toHaveTextContent(errorMessage);
-    });
-
-    test('shows error message upon JS error', async () => {
-      mockLoadFormData.mockImplementation(() => {
-        throw new Error('non-async error');
-      });
-
-      setup();
-
-      const errorElement = await screen.findByRole('alert');
-      expect(errorElement).toHaveAttribute('role', 'alert');
-      expect(errorElement).toHaveTextContent('non-async error');
-    });
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
   });
 
-  describe('callbacks', () => {
-    test('calls onLoaded when loaded', async () => {
-      const onLoaded = jest.fn();
-      mockLoadFormData.mockResolvedValue(props.formData);
-      mockLoadQueryData.mockResolvedValue([props.formData]);
-      mockLoadDatasource.mockResolvedValue(props.formData.datasource);
-
-      setup({ onLoaded, loadDatasource: true });
-
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 0));
-      });
-
-      expect(onLoaded).toHaveBeenCalledTimes(1);
-      expect(onLoaded).toHaveBeenCalledWith({
-        formData: props.formData,
-        datasource: props.formData.datasource,
-        queriesData: [props.formData],
-      });
-    });
-
-    test('calls onError upon request error', async () => {
-      const onError = jest.fn();
-      mockLoadFormData.mockRejectedValue(new Error('error'));
-
-      setup({ onError });
-
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 0));
-      });
-
-      expect(onError).toHaveBeenCalledTimes(1);
-      expect(onError).toHaveBeenCalledWith(new Error('error'));
-    });
-
-    test('calls onError upon JS error', async () => {
-      const onError = jest.fn();
-      mockLoadFormData.mockImplementation(() => {
-        throw new Error('non-async error');
-      });
-
-      setup({ onError });
-
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 0));
-      });
-
-      expect(onError).toHaveBeenCalledTimes(1);
-      expect(onError).toHaveBeenCalledWith(new Error('non-async error'));
-    });
+  expect(onLoaded).toHaveBeenCalledTimes(1);
+  expect(onLoaded).toHaveBeenCalledWith({
+    formData: props.formData,
+    datasource: props.formData.datasource,
+    queriesData: [props.formData],
   });
+});
+
+test('ChartDataProvider callbacks calls onError upon request error', async () => {
+  const onError = jest.fn();
+  mockLoadFormData.mockRejectedValue(new Error('error'));
+
+  setup({ onError });
+
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+
+  expect(onError).toHaveBeenCalledTimes(1);
+  expect(onError).toHaveBeenCalledWith(new Error('error'));
+});
+
+test('ChartDataProvider callbacks calls onError upon JS error', async () => {
+  const onError = jest.fn();
+  mockLoadFormData.mockImplementation(() => {
+    throw new Error('non-async error');
+  });
+
+  setup({ onError });
+
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+
+  expect(onError).toHaveBeenCalledTimes(1);
+  expect(onError).toHaveBeenCalledWith(new Error('non-async error'));
 });

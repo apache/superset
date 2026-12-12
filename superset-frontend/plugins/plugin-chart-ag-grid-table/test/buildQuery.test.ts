@@ -163,2178 +163,2130 @@ test('marks semantic temporal dimensions as column references', () => {
   ]);
 });
 
-describe('plugin-chart-ag-grid-table', () => {
-  describe('buildQuery - sort mapping for server pagination', () => {
-    test('should map string column colId to backend identifier', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          server_pagination: true,
-        },
-        {
-          ownState: {
-            sortBy: [{ key: 'state', desc: false }],
-          },
-        },
-      ).queries;
-
-      expect(query.orderby).toEqual([['state', true]]);
-    });
-
-    test('should map AdhocColumn colId by sqlExpression', () => {
-      const adhocColumn = createAdhocColumn('degree_type', 'Highest Degree');
-
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          server_pagination: true,
-          groupby: [adhocColumn],
-        },
-        {
-          ownState: {
-            sortBy: [{ key: 'degree_type', desc: false }],
-          },
-        },
-      ).queries;
-
-      expect(query.orderby).toEqual([['degree_type', true]]);
-    });
-
-    test('should map AdhocColumn colId by label', () => {
-      const adhocColumn = createAdhocColumn('degree_type', 'Highest Degree');
-
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          server_pagination: true,
-          groupby: [adhocColumn],
-        },
-        {
-          ownState: {
-            sortBy: [{ key: 'Highest Degree', desc: false }],
-          },
-        },
-      ).queries;
-
-      expect(query.orderby).toEqual([['Highest Degree', true]]);
-    });
-
-    test('should map string metric colId to backend identifier', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          server_pagination: true,
-          metrics: ['SUM(revenue)'],
-        },
-        {
-          ownState: {
-            sortBy: [{ key: 'SUM(revenue)', desc: true }],
-          },
-        },
-      ).queries;
-
-      expect(query.orderby).toEqual([['SUM(revenue)', false]]);
-    });
-
-    test('should map percent metric with % prefix', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          server_pagination: true,
-          metrics: ['revenue'],
-          percent_metrics: ['revenue'],
-        },
-        {
-          ownState: {
-            sortBy: [{ key: '%revenue', desc: false }],
-          },
-        },
-      ).queries;
-
-      expect(query.orderby).toEqual([['revenue', true]]);
-    });
-
-    test('should handle desc sort direction correctly', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          server_pagination: true,
-        },
-        {
-          ownState: {
-            sortBy: [{ key: 'state', desc: true }],
-          },
-        },
-      ).queries;
-
-      expect(query.orderby).toEqual([['state', false]]);
-    });
-  });
-
-  describe('buildQuery - CSV export with sortModel', () => {
-    test('should use sortModel for download queries', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          result_format: 'csv',
-        },
-        {
-          ownState: {
-            sortModel: [{ colId: 'state', sort: 'asc' }],
-            sortBy: [{ key: 'other', desc: false }],
-          },
-        },
-      ).queries;
-
-      expect(query.orderby).toEqual([
-        ['state', true],
-        ['count', false],
-      ]);
-    });
-
-    test('should map sortModel with desc direction', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          result_format: 'csv',
-        },
-        {
-          ownState: {
-            sortModel: [{ colId: 'state', sort: 'desc' }],
-          },
-        },
-      ).queries;
-
-      expect(query.orderby?.[0]).toEqual(['state', false]);
-    });
-
-    test('should handle multi-column sort from sortModel', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          groupby: ['state', 'city'],
-          result_format: 'csv',
-        },
-        {
-          ownState: {
-            sortModel: [
-              { colId: 'state', sort: 'asc', sortIndex: 0 },
-              { colId: 'city', sort: 'desc', sortIndex: 1 },
-            ],
-          },
-        },
-      ).queries;
-
-      expect(query.orderby).toEqual([
-        ['state', true],
-        ['city', false],
-      ]);
-    });
-  });
-
-  describe('buildQuery - stable sort tie-breaker', () => {
-    test('should add default orderby as tie-breaker for single-column CSV export', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          result_format: 'csv',
-          metrics: ['count'],
-        },
-        {
-          ownState: {
-            sortModel: [{ colId: 'state', sort: 'asc' }],
-          },
-        },
-      ).queries;
-
-      expect(query.orderby).toEqual([
-        ['state', true],
-        ['count', false],
-      ]);
-    });
-
-    test('should not add tie-breaker if primary sort matches default orderby', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          result_format: 'csv',
-          metrics: ['count'],
-        },
-        {
-          ownState: {
-            sortModel: [{ colId: 'count', sort: 'desc' }],
-          },
-        },
-      ).queries;
-
-      expect(query.orderby).toEqual([['count', false]]);
-    });
-
-    test('should not add tie-breaker for multi-column sorts', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          groupby: ['state', 'city'],
-          result_format: 'csv',
-        },
-        {
-          ownState: {
-            sortModel: [
-              { colId: 'state', sort: 'asc' },
-              { colId: 'city', sort: 'desc' },
-            ],
-          },
-        },
-      ).queries;
-
-      expect(query.orderby).toEqual([
-        ['state', true],
-        ['city', false],
-      ]);
-    });
-
-    test('should use label (not sqlExpression) for adhoc column in CSV export sortModel', () => {
-      const adhocColumn = createAdhocColumn('sales / 100', 'Margin');
-
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          groupby: [adhocColumn],
-          result_format: 'csv',
-        },
-        {
-          ownState: {
-            sortModel: [{ colId: 'Margin', sort: 'desc' }],
-          },
-        },
-      ).queries;
-
-      expect(query.orderby?.[0]).toEqual(['Margin', false]);
-    });
-
-    test('should not add tie-breaker for non-download queries with server pagination', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          server_pagination: true,
-        },
-        {
-          ownState: {
-            sortBy: [{ key: 'state', desc: false }],
-          },
-        },
-      ).queries;
-
-      expect(query.orderby).toEqual([['state', true]]);
-    });
-  });
-
-  describe('buildQuery - filter handling for CSV export', () => {
-    test('should apply AG Grid filters for download queries', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          result_format: 'csv',
-        },
-        {
-          ownState: {
-            filters: [
-              {
-                col: 'state',
-                op: 'IN',
-                val: ['CA', 'NY'],
-              },
-            ],
-          },
-        },
-      ).queries;
-
-      expect(query.filters).toContainEqual({
-        col: 'state',
-        op: 'IN',
-        val: ['CA', 'NY'],
-      });
-    });
-
-    test('should append AG Grid filters to existing filters', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          result_format: 'csv',
-          adhoc_filters: [
-            {
-              expressionType: 'SIMPLE',
-              subject: 'country',
-              operator: '==',
-              comparator: 'USA',
-              clause: 'WHERE',
-            },
-          ],
-        },
-        {
-          ownState: {
-            filters: [
-              {
-                col: 'state',
-                op: 'IN',
-                val: ['CA', 'NY'],
-              },
-            ],
-          },
-        },
-      ).queries;
-
-      expect(query.filters?.length).toBeGreaterThan(1);
-      expect(query.filters).toContainEqual({
-        col: 'state',
-        op: 'IN',
-        val: ['CA', 'NY'],
-      });
-    });
-
-    test('should not apply filters for non-download queries', () => {
-      const [query] = buildQuery(basicFormData, {
-        ownState: {
-          filters: [
-            {
-              col: 'state',
-              op: 'IN',
-              val: ['CA', 'NY'],
-            },
-          ],
-        },
-      }).queries;
-
-      expect(query.filters).not.toContainEqual({
-        col: 'state',
-        op: 'IN',
-        val: ['CA', 'NY'],
-      });
-    });
-
-    test('should handle empty filters array', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          result_format: 'csv',
-        },
-        {
-          ownState: {
-            filters: [],
-          },
-        },
-      ).queries;
-
-      expect(query.filters).toBeDefined();
-    });
-  });
-
-  describe('buildQuery - column reordering for CSV export', () => {
-    test('should reorder columns based on columnOrder', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          groupby: ['state', 'city', 'country'],
-          result_format: 'csv',
-        },
-        {
-          ownState: {
-            columnOrder: ['city', 'country', 'state', 'count'],
-          },
-        },
-      ).queries;
-
-      expect(query.columns).toEqual(['city', 'country', 'state']);
-    });
-
-    test('should reorder metrics based on columnOrder', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          metrics: ['count', 'revenue', 'profit'],
-          result_format: 'csv',
-        },
-        {
-          ownState: {
-            columnOrder: ['state', 'profit', 'count', 'revenue'],
-          },
-        },
-      ).queries;
-
-      expect(query.metrics).toEqual(['profit', 'count', 'revenue']);
-    });
-
-    test('should preserve unmatched columns at the end', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          groupby: ['state', 'city', 'country'],
-          result_format: 'csv',
-        },
-        {
-          ownState: {
-            columnOrder: ['city'],
-          },
-        },
-      ).queries;
-
-      expect(query.columns?.[0]).toEqual('city');
-      expect(query.columns).toContain('state');
-      expect(query.columns).toContain('country');
-    });
-
-    test('should match AdhocColumn by sqlExpression in columnOrder', () => {
-      const adhocColumn = createAdhocColumn('degree_type', 'Highest Degree');
-
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          groupby: ['state', adhocColumn],
-          result_format: 'csv',
-        },
-        {
-          ownState: {
-            columnOrder: ['degree_type', 'state'],
-          },
-        },
-      ).queries;
-
-      expect(query.columns?.[0]).toMatchObject({
-        sqlExpression: 'degree_type',
-      });
-    });
-
-    test('should not reorder for non-download queries', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          groupby: ['state', 'city'],
-        },
-        {
-          ownState: {
-            columnOrder: ['city', 'state'],
-          },
-        },
-      ).queries;
-
-      expect(query.columns).toEqual(['state', 'city']);
-    });
-  });
-
-  describe('buildQuery - AG Grid server-side filters', () => {
-    describe('Simple filters', () => {
-      test('should apply agGridSimpleFilters to query.filters', () => {
-        const [query] = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-          },
-          {
-            ownState: {
-              agGridSimpleFilters: [
-                { col: 'state', op: '==', val: 'CA' },
-                { col: 'city', op: 'ILIKE', val: '%San%' },
-              ],
-            },
-          },
-        ).queries;
-
-        expect(query.filters).toContainEqual({
-          col: 'state',
-          op: '==',
-          val: 'CA',
-        });
-        expect(query.filters).toContainEqual({
-          col: 'city',
-          op: 'ILIKE',
-          val: '%San%',
-        });
-      });
-
-      test('should append simple filters to existing filters', () => {
-        const [query] = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-            adhoc_filters: [
-              {
-                expressionType: 'SIMPLE',
-                subject: 'country',
-                operator: '==',
-                comparator: 'USA',
-                clause: 'WHERE',
-              },
-            ],
-          },
-          {
-            ownState: {
-              agGridSimpleFilters: [{ col: 'state', op: '==', val: 'CA' }],
-            },
-          },
-        ).queries;
-
-        expect(query.filters?.length).toBeGreaterThan(1);
-        expect(query.filters).toContainEqual({
-          col: 'state',
-          op: '==',
-          val: 'CA',
-        });
-      });
-
-      test('should handle empty agGridSimpleFilters array', () => {
-        const [query] = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-          },
-          {
-            ownState: {
-              agGridSimpleFilters: [],
-            },
-          },
-        ).queries;
-
-        expect(query.filters).toBeDefined();
-      });
-
-      test('should not apply simple filters when server pagination is disabled', () => {
-        const [query] = buildQuery(basicFormData, {
-          ownState: {
-            agGridSimpleFilters: [{ col: 'state', op: '==', val: 'CA' }],
-          },
-        }).queries;
-
-        expect(query.filters).not.toContainEqual({
-          col: 'state',
-          op: '==',
-          val: 'CA',
-        });
-      });
-    });
-
-    describe('Complex WHERE clause', () => {
-      test('should apply agGridComplexWhere to query.extras.where', () => {
-        const [query] = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-          },
-          {
-            ownState: {
-              agGridComplexWhere: '(age > 18 AND age < 65)',
-            },
-          },
-        ).queries;
-
-        expect(query.extras?.where).toBe('(age > 18 AND age < 65)');
-      });
-
-      test('should combine with existing WHERE clause using AND', () => {
-        const [query] = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-            adhoc_filters: [
-              {
-                expressionType: 'SQL',
-                clause: 'WHERE',
-                sqlExpression: 'country = "USA"',
-              },
-            ],
-          },
-          {
-            ownState: {
-              agGridComplexWhere: '(age > 18 AND age < 65)',
-            },
-          },
-        ).queries;
-
-        expect(query.extras?.where).toContain('country = "USA"');
-        expect(query.extras?.where).toContain('(age > 18 AND age < 65)');
-        expect(query.extras?.where).toContain(' AND ');
-      });
-
-      test('should handle empty agGridComplexWhere', () => {
-        const [query] = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-          },
-          {
-            ownState: {
-              agGridComplexWhere: '',
-            },
-          },
-        ).queries;
-
-        // Empty string should not set extras.where (undefined or empty string both acceptable)
-        expect(query.extras?.where || undefined).toBeUndefined();
-      });
-
-      test('should not apply WHERE clause when server pagination is disabled', () => {
-        const [query] = buildQuery(basicFormData, {
-          ownState: {
-            agGridComplexWhere: '(age > 18)',
-          },
-        }).queries;
-
-        // When server_pagination is disabled, AG Grid filters should not be applied
-        expect(query.extras?.where || undefined).toBeUndefined();
-      });
-    });
-
-    describe('HAVING clause', () => {
-      test('should apply agGridHavingClause to query.extras.having', () => {
-        const [query] = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-            metrics: ['SUM(revenue)'],
-          },
-          {
-            ownState: {
-              agGridHavingClause: 'SUM(revenue) > 1000',
-            },
-          },
-        ).queries;
-
-        expect(query.extras?.having).toBe('SUM(revenue) > 1000');
-      });
-
-      test('should combine with existing HAVING clause using AND', () => {
-        const [query] = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-            metrics: ['SUM(revenue)', 'COUNT(*)'],
-            adhoc_filters: [
-              {
-                expressionType: 'SQL',
-                clause: 'HAVING',
-                sqlExpression: 'COUNT(*) > 10',
-              },
-            ],
-          },
-          {
-            ownState: {
-              agGridHavingClause: 'SUM(revenue) > 1000',
-            },
-          },
-        ).queries;
-
-        expect(query.extras?.having).toContain('COUNT(*) > 10');
-        expect(query.extras?.having).toContain('SUM(revenue) > 1000');
-        expect(query.extras?.having).toContain(' AND ');
-      });
-
-      test('should handle metric filters correctly', () => {
-        const [query] = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-            metrics: ['AVG(score)', 'MAX(points)'],
-          },
-          {
-            ownState: {
-              agGridHavingClause: '(AVG(score) >= 90 AND MAX(points) < 100)',
-            },
-          },
-        ).queries;
-
-        expect(query.extras?.having).toBe(
-          '(AVG(score) >= 90 AND MAX(points) < 100)',
-        );
-      });
-
-      test('should not apply HAVING clause when server pagination is disabled', () => {
-        const [query] = buildQuery(basicFormData, {
-          ownState: {
-            agGridHavingClause: 'SUM(revenue) > 1000',
-          },
-        }).queries;
-
-        // When server_pagination is disabled, AG Grid filters should not be applied
-        expect(query.extras?.having || undefined).toBeUndefined();
-      });
-    });
-
-    describe('Totals query handling', () => {
-      test('should exclude AG Grid WHERE filters from totals query', () => {
-        const { queries } = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-            show_totals: true,
-            query_mode: QueryMode.Aggregate,
-          },
-          {
-            ownState: {
-              agGridComplexWhere: 'age > 18',
-            },
-          },
-        );
-
-        const [mainQuery] = queries;
-        const [, , totalsQuery] = queries; // queries[1] is rowcount, queries[2] is totals
-
-        expect(mainQuery.extras?.where).toBe('age > 18');
-        expect(totalsQuery.extras?.where).toBeUndefined();
-      });
-
-      test('should preserve non-AG Grid WHERE clauses in totals', () => {
-        const { queries } = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-            show_totals: true,
-            query_mode: QueryMode.Aggregate,
-            adhoc_filters: [
-              {
-                expressionType: 'SQL',
-                clause: 'WHERE',
-                sqlExpression: 'country = "USA"',
-              },
-            ],
-          },
-          {
-            ownState: {
-              agGridComplexWhere: 'age > 18',
-            },
-          },
-        );
-
-        const [mainQuery] = queries;
-        const [, , totalsQuery] = queries; // queries[1] is rowcount, queries[2] is totals
-
-        expect(mainQuery.extras?.where).toContain('country = "USA"');
-        expect(mainQuery.extras?.where).toContain('age > 18');
-        expect(totalsQuery.extras?.where).toContain('country = "USA"');
-        expect(totalsQuery.extras?.where).not.toContain('age > 18');
-      });
-
-      test('should handle totals when AG Grid WHERE is only clause', () => {
-        const { queries } = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-            show_totals: true,
-            query_mode: QueryMode.Aggregate,
-          },
-          {
-            ownState: {
-              agGridComplexWhere: 'status = "active"',
-            },
-          },
-        );
-
-        const [, , totalsQuery] = queries; // queries[1] is rowcount, queries[2] is totals
-
-        expect(totalsQuery.extras?.where).toBeUndefined();
-      });
-
-      test('should handle totals with empty WHERE clause after removal', () => {
-        const { queries } = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-            show_totals: true,
-            query_mode: QueryMode.Aggregate,
-            adhoc_filters: [
-              {
-                expressionType: 'SQL',
-                clause: 'WHERE',
-                sqlExpression: 'country = "USA"',
-              },
-            ],
-          },
-          {
-            ownState: {
-              agGridComplexWhere: 'country = "USA"',
-            },
-          },
-        );
-
-        const [, , totalsQuery] = queries; // queries[1] is rowcount, queries[2] is totals
-
-        // After removing AG Grid WHERE, totals should still have the adhoc filter
-        expect(totalsQuery.extras).toBeDefined();
-      });
-
-      test('should exclude AG Grid HAVING filters from totals query', () => {
-        const { queries } = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-            show_totals: true,
-            query_mode: QueryMode.Aggregate,
-          },
-          {
-            ownState: {
-              agGridHavingClause: 'count > 10',
-            },
-          },
-        );
-
-        const [mainQuery] = queries;
-        const [, , totalsQuery] = queries; // queries[1] is rowcount, queries[2] is totals
-
-        expect(mainQuery.extras?.having).toBe('count > 10');
-        expect(totalsQuery.extras?.having).toBeUndefined();
-      });
-
-      test('should exclude download HAVING filters from totals query', () => {
-        const { queries } = buildQuery(
-          {
-            ...basicFormData,
-            show_totals: true,
-            query_mode: QueryMode.Aggregate,
-            result_format: 'json',
-            result_type: 'results',
-            server_pagination: true,
-          },
-          {
-            ownState: {
-              agGridFilterModel: {
-                count: {
-                  filterType: 'number',
-                  type: 'greaterThan',
-                  filter: 10,
-                },
-              },
-            },
-          },
-        );
-
-        const [mainQuery] = queries;
-        const [, totalsQuery] = queries;
-
-        expect(mainQuery.extras?.having).toBe('count > 10');
-        expect(totalsQuery.extras?.having).toBeUndefined();
-      });
-
-      test('sends filtered download column filters as structured, dialect-safe filters', () => {
-        // Regression test for the ClickHouse "Invalid SQL clause" export bug:
-        // header filters on column names containing spaces must NOT be
-        // interpolated unquoted into extras.where (which fails backend clause
-        // validation on ClickHouse and any dialect that needs identifier
-        // quoting). Structured { col, op, val } filters let the backend quote
-        // each identifier for the target dialect, so the same fix works for
-        // ClickHouse, Postgres, MySQL and BigQuery.
-        const { queries } = buildQuery(
-          {
-            ...basicFormData,
-            query_mode: QueryMode.Raw,
-            all_columns: [
-              'Destination Address Street',
-              'Destination Address State',
-            ],
-            result_format: 'csv',
-          },
-          {
-            ownState: {
-              agGridFilterModel: {
-                'Destination Address Street': {
-                  filterType: 'text',
-                  type: 'contains',
-                  filter: 'Main',
-                },
-                'Destination Address State': {
-                  filterType: 'set',
-                  values: ['CA', 'NY'],
-                },
-              },
-            },
-          },
-        );
-
-        const [query] = queries;
-        expect(query.filters).toEqual(
-          expect.arrayContaining([
-            { col: 'Destination Address Street', op: 'ILIKE', val: '%Main%' },
-            { col: 'Destination Address State', op: 'IN', val: ['CA', 'NY'] },
-          ]),
-        );
-        // The regressed path put these on extras.where as raw, unquoted SQL;
-        // the structured path leaves the WHERE clause empty.
-        expect(query.extras?.where || undefined).toBeUndefined();
-      });
-
-      test('sends an equals download filter with the == FilterOperator (not raw =)', () => {
-        const { queries } = buildQuery(
-          {
-            ...basicFormData,
-            query_mode: QueryMode.Raw,
-            all_columns: ['Destination Address State'],
-            result_format: 'csv',
-          },
-          {
-            ownState: {
-              agGridFilterModel: {
-                'Destination Address State': {
-                  filterType: 'text',
-                  type: 'equals',
-                  filter: 'CA',
-                },
-              },
-            },
-          },
-        );
-
-        const [query] = queries;
-        expect(query.filters).toContainEqual({
-          col: 'Destination Address State',
-          op: '==',
-          val: 'CA',
-        });
-        expect(query.extras?.where || undefined).toBeUndefined();
-      });
-
-      test('splits a numeric inRange download filter into two bounded filters', () => {
-        const { queries } = buildQuery(
-          {
-            ...basicFormData,
-            query_mode: QueryMode.Raw,
-            all_columns: ['Age'],
-            result_format: 'csv',
-          },
-          {
-            ownState: {
-              agGridFilterModel: {
-                Age: {
-                  filterType: 'number',
-                  type: 'inRange',
-                  filter: 18,
-                  filterTo: 65,
-                },
-              },
-            },
-          },
-        );
-
-        const [query] = queries;
-        expect(query.filters).toEqual(
-          expect.arrayContaining([
-            { col: 'Age', op: '>=', val: 18 },
-            { col: 'Age', op: '<=', val: 65 },
-          ]),
-        );
-        expect(query.extras?.where || undefined).toBeUndefined();
-      });
-
-      test('should exclude a non-metric download WHERE filter from the totals query', () => {
-        const { queries } = buildQuery(
-          {
-            ...basicFormData,
-            show_totals: true,
-            query_mode: QueryMode.Aggregate,
-            result_format: 'json',
-            result_type: 'results',
-            server_pagination: true,
-          },
-          {
-            ownState: {
-              agGridFilterModel: {
-                state: { filterType: 'text', type: 'equals', filter: 'CA' },
-              },
-            },
-          },
-        );
-
-        const [mainQuery] = queries;
-        const [, totalsQuery] = queries;
-        const stateFilter = { col: 'state', op: '==', val: 'CA' };
-
-        expect(mainQuery.filters).toContainEqual(stateFilter);
-        expect(totalsQuery.filters ?? []).not.toContainEqual(stateFilter);
-      });
-
-      test('routes a percent-metric download filter (keyed %label) to HAVING, not WHERE', () => {
-        const { queries } = buildQuery(
-          {
-            ...basicFormData,
-            metrics: ['count'],
-            percent_metrics: ['count'],
-            query_mode: QueryMode.Aggregate,
-            result_format: 'csv',
-          },
-          {
-            ownState: {
-              agGridFilterModel: {
-                '%count': {
-                  filterType: 'number',
-                  type: 'greaterThan',
-                  filter: 0.5,
-                },
-              },
-            },
-          },
-        );
-
-        const [query] = queries;
-        expect(query.extras?.having).toContain('%count');
-        expect(query.filters ?? []).not.toContainEqual(
-          expect.objectContaining({ col: '%count' }),
-        );
-      });
-
-      test('routes a "% <metric>" time comparison download filter to HAVING, not a structured WHERE filter', () => {
-        const { queries } = buildQuery(
-          {
-            ...basicFormData,
-            query_mode: QueryMode.Aggregate,
-            result_format: 'csv',
-          },
-          {
-            ownState: {
-              agGridFilterModel: {
-                '% count': {
-                  filterType: 'number',
-                  type: 'greaterThan',
-                  filter: 5,
-                },
-              },
-            },
-          },
-        );
-
-        const [query] = queries;
-        // Time-comparison columns are keyed "% <label>" (a space after %). They
-        // must not become a structured WHERE filter -- the backend can't resolve
-        // that column and would silently drop the filter, returning unfiltered
-        // rows. Keep them on the raw HAVING path so an unresolvable filter fails
-        // loudly instead.
-        expect(query.filters ?? []).not.toContainEqual(
-          expect.objectContaining({ col: '% count' }),
-        );
-        expect(query.extras?.having).toContain('% count');
-      });
-
-      test('should not modify totals query when no AG Grid filters applied', () => {
-        const { queries } = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-            show_totals: true,
-            query_mode: QueryMode.Aggregate,
-          },
-          {
-            ownState: {},
-          },
-        );
-
-        const [, , totalsQuery] = queries; // queries[1] is rowcount, queries[2] is totals
-
-        expect(totalsQuery.columns).toEqual([]);
-        expect(totalsQuery.row_limit).toBe(0);
-      });
-
-      test('all_records percent-metric denominator reflects AG Grid filters but totals do not', () => {
-        // Regression test: the all_records denominator query is built from
-        // the post-filter queryObject (so it matches the main query's result
-        // set), while the totals query intentionally strips AG Grid
-        // WHERE/HAVING so it summarizes the unfiltered chart-level data.
-        const { queries } = buildQuery(
-          {
-            ...basicFormData,
-            metrics: ['count'],
-            percent_metrics: ['count'],
-            percent_metric_calculation: 'all_records',
-            show_totals: true,
-            server_pagination: true,
-            query_mode: QueryMode.Aggregate,
-          },
-          {
-            ownState: {
-              agGridComplexWhere: 'age > 18',
-            },
-          },
-        );
-
-        // [main, rowcount, all_records denominator, totals]
-        const [, , allRecordsQuery] = queries;
-        const [, , , totalsQuery] = queries;
-
-        expect(allRecordsQuery.extras?.where).toBe('age > 18');
-        expect(allRecordsQuery.columns).toEqual([]);
-        expect(allRecordsQuery.metrics).toEqual(['count']);
-        expect(allRecordsQuery.row_limit).toBe(0);
-        expect(allRecordsQuery.row_offset).toBe(0);
-        expect(allRecordsQuery.orderby).toEqual([]);
-        expect(allRecordsQuery.is_timeseries).toBe(false);
-
-        expect(totalsQuery.extras?.where).toBeUndefined();
-      });
-
-      test('should reapply percent-metric contribution op to totals query', () => {
-        // Regression test for #37627: when a percent metric is configured and
-        // Show Summary (show_totals) is enabled, the totals query must rename
-        // percent-metric columns (`metric` -> `%metric`) so the footer can
-        // look them up. Otherwise the totals row renders 0.000%.
-        const { queries } = buildQuery({
-          ...basicFormData,
-          metrics: ['count'],
-          percent_metrics: ['count'],
-          show_totals: true,
-          query_mode: QueryMode.Aggregate,
-        });
-
-        // No server pagination -> queries[1] is the totals query.
-        const [, totalsQuery] = queries;
-        const contributionRule = {
-          operation: 'contribution',
-          options: {
-            columns: ['count'],
-            rename_columns: ['%count'],
-          },
-        };
-
-        expect(queries[0].post_processing).toContainEqual(contributionRule);
-        expect(totalsQuery.post_processing).toEqual([contributionRule]);
-      });
-
-      test('should omit time-comparison op from totals post_processing', () => {
-        // The totals query must reuse ONLY the contribution rule; the
-        // time-comparison operator from the main query must not run against
-        // the single-row totals query.
-        const { queries } = buildQuery({
-          ...basicFormData,
-          metrics: ['count'],
-          percent_metrics: ['count'],
-          show_totals: true,
-          query_mode: QueryMode.Aggregate,
-          time_compare: ['1 year ago'],
-          comparison_type: 'values',
-        });
-
-        const [, totalsQuery] = queries;
-
-        // Exactly one op (contribution) — the time-comparison operator from the
-        // main query must not be carried over to the single-row totals query.
-        expect(totalsQuery.post_processing).toHaveLength(1);
-        expect(totalsQuery.post_processing?.[0]).toMatchObject({
-          operation: 'contribution',
-        });
-        // The reused rule matches the main query's contribution rule verbatim.
-        expect(totalsQuery.post_processing?.[0]).toEqual(
-          queries[0].post_processing?.find(
-            op => op?.operation === 'contribution',
-          ),
-        );
-      });
-
-      test('should leave totals post_processing empty without percent metrics', () => {
-        const { queries } = buildQuery({
-          ...basicFormData,
-          metrics: ['count'],
-          show_totals: true,
-          query_mode: QueryMode.Aggregate,
-        });
-
-        const [, totalsQuery] = queries;
-        expect(totalsQuery.post_processing).toEqual([]);
-      });
-    });
-
-    describe('Integration - all filter types together', () => {
-      test('should apply simple, WHERE, and HAVING filters simultaneously', () => {
-        const [query] = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-            metrics: ['SUM(revenue)', 'COUNT(*)'],
-          },
-          {
-            ownState: {
-              agGridSimpleFilters: [{ col: 'state', op: '==', val: 'CA' }],
-              agGridComplexWhere: '(age > 18 AND age < 65)',
-              agGridHavingClause: 'SUM(revenue) > 1000',
-            },
-          },
-        ).queries;
-
-        expect(query.filters).toContainEqual({
-          col: 'state',
-          op: '==',
-          val: 'CA',
-        });
-        expect(query.extras?.where).toBe('(age > 18 AND age < 65)');
-        expect(query.extras?.having).toBe('SUM(revenue) > 1000');
-      });
-
-      test('should combine AG Grid filters with adhoc filters', () => {
-        const [query] = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-            adhoc_filters: [
-              {
-                expressionType: 'SIMPLE',
-                subject: 'country',
-                operator: '==',
-                comparator: 'USA',
-                clause: 'WHERE',
-              },
-              {
-                expressionType: 'SQL',
-                clause: 'WHERE',
-                sqlExpression: 'region = "West"',
-              },
-            ],
-          },
-          {
-            ownState: {
-              agGridSimpleFilters: [
-                { col: 'state', op: 'IN', val: ['CA', 'OR', 'WA'] },
-              ],
-              agGridComplexWhere: "status = 'active'",
-            },
-          },
-        ).queries;
-
-        expect(query.filters).toContainEqual({
-          col: 'state',
-          op: 'IN',
-          val: ['CA', 'OR', 'WA'],
-        });
-        expect(query.extras?.where).toContain('region = "West"');
-        expect(query.extras?.where).toContain("status = 'active'");
-      });
-
-      test('should reset currentPage to 0 when filtering', () => {
-        const [query] = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-          },
-          {
-            ownState: {
-              currentPage: 5,
-              agGridSimpleFilters: [{ col: 'state', op: '==', val: 'CA' }],
-            },
-          },
-        ).queries;
-
-        // The query itself doesn't have page info, but ownState should be updated
-        expect(query.filters).toContainEqual({
-          col: 'state',
-          op: '==',
-          val: 'CA',
-        });
-      });
-
-      test('should include filter metadata in ownState', () => {
-        const [query] = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-          },
-          {
-            ownState: {
-              agGridFilterModel: {
-                state: { filterType: 'text', type: 'equals', filter: 'CA' },
-              },
-              lastFilteredColumn: 'state',
-              lastFilteredInputPosition: 'first',
-            },
-          },
-        ).queries;
-
-        // Query should be generated with the filter model metadata
-        expect(query).toBeDefined();
-      });
-
-      test('should handle complex real-world scenario', () => {
-        const { queries } = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-            show_totals: true,
-            query_mode: QueryMode.Aggregate,
-            groupby: ['state', 'city'],
-            metrics: ['SUM(revenue)', 'AVG(score)', 'COUNT(*)'],
-            adhoc_filters: [
-              {
-                expressionType: 'SIMPLE',
-                subject: 'country',
-                operator: '==',
-                comparator: 'USA',
-                clause: 'WHERE',
-              },
-            ],
-          },
-          {
-            ownState: {
-              agGridSimpleFilters: [
-                { col: 'state', op: 'IN', val: ['CA', 'NY', 'TX'] },
-              ],
-              agGridComplexWhere:
-                '(population > 100000 AND growth_rate > 0.05)',
-              agGridHavingClause:
-                '(SUM(revenue) > 1000000 AND AVG(score) >= 4.5)',
-              currentPage: 0,
-              pageSize: 50,
-            },
-          },
-        );
-
-        const [mainQuery] = queries;
-        const [, , totalsQuery] = queries; // queries[1] is rowcount, queries[2] is totals
-
-        // Main query should have all filters
-        expect(mainQuery.filters).toContainEqual({
-          col: 'state',
-          op: 'IN',
-          val: ['CA', 'NY', 'TX'],
-        });
-        expect(mainQuery.extras?.where).toContain('population > 100000');
-        expect(mainQuery.extras?.having).toContain('SUM(revenue) > 1000000');
-
-        // Totals query should exclude AG Grid WHERE (since it's the only WHERE clause, it should be undefined)
-        expect(totalsQuery.extras?.where).toBeUndefined();
-      });
-    });
-
-    describe('Edge cases', () => {
-      test('should handle null ownState gracefully', () => {
-        const [query] = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-          },
-          {},
-        ).queries;
-
-        expect(query).toBeDefined();
-      });
-
-      test('should handle ownState without filter properties', () => {
-        const [query] = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-          },
-          {
-            ownState: {
-              currentPage: 0,
-              pageSize: 20,
-            },
-          },
-        ).queries;
-
-        expect(query).toBeDefined();
-      });
-
-      test('should handle filters with special SQL characters', () => {
-        const [query] = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-          },
-          {
-            ownState: {
-              agGridSimpleFilters: [{ col: 'name', op: '==', val: "O'Brien" }],
-            },
-          },
-        ).queries;
-
-        expect(query.filters).toContainEqual({
-          col: 'name',
-          op: '==',
-          val: "O'Brien",
-        });
-      });
-
-      test('should handle very long filter clauses', () => {
-        const longWhereClause = Array(50)
-          .fill(0)
-          .map((_, i) => `field${i} > ${i}`)
-          .join(' AND ');
-
-        const [query] = buildQuery(
-          {
-            ...basicFormData,
-            server_pagination: true,
-          },
-          {
-            ownState: {
-              agGridComplexWhere: longWhereClause,
-            },
-          },
-        ).queries;
-
-        expect(query.extras?.where).toBe(longWhereClause);
-      });
-    });
-  });
-
-  describe('buildQuery - metrics handling in different query modes', () => {
-    test('should not include metrics in raw records mode', () => {
-      const [query] = buildQuery({
-        viz_type: VizType.Table,
-        datasource: '11__table',
-        query_mode: QueryMode.Raw,
-        all_columns: ['state', 'city'],
-      }).queries;
-
-      expect(query.metrics).toBeUndefined();
-    });
-
-    test('should set metrics to empty array in aggregate mode when no metrics specified', () => {
-      const [query] = buildQuery({
-        viz_type: VizType.Table,
-        datasource: '11__table',
-        query_mode: QueryMode.Aggregate,
-        groupby: ['state'],
-      }).queries;
-
-      expect(query.metrics).toEqual([]);
-    });
-  });
-
-  describe('buildQuery - label-to-SQL resolution in WHERE/HAVING', () => {
-    test('should resolve inline SQL metric labels in WHERE clause', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          server_pagination: true,
-          metrics: [
-            {
-              expressionType: 'SQL',
-              sqlExpression: 'SUM(revenue)',
-              label: 'Total Revenue',
-            },
-          ],
-        },
-        {
-          ownState: {
-            agGridComplexWhere: 'Total Revenue > 1000',
-          },
-        },
-      ).queries;
-
-      expect(query.extras?.where).toBe('(SUM(revenue)) > 1000');
-    });
-
-    test('should resolve SIMPLE metric labels in HAVING clause', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          server_pagination: true,
-          metrics: [
-            {
-              expressionType: 'SIMPLE',
-              aggregate: 'SUM',
-              column: { column_name: 'revenue' },
-              label: 'Total Revenue',
-            },
-          ],
-        },
-        {
-          ownState: {
-            agGridHavingClause: 'Total Revenue > 1000',
-          },
-        },
-      ).queries;
-
-      expect(query.extras?.having).toBe('(SUM(revenue)) > 1000');
-    });
-
-    test('should resolve adhoc column SQL expressions in WHERE clause', () => {
-      const adhocColumn = createAdhocColumn('UPPER(city)', 'City Upper');
-
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          server_pagination: true,
-          groupby: [adhocColumn],
-        },
-        {
-          ownState: {
-            agGridComplexWhere: "City Upper = 'NEW YORK'",
-          },
-        },
-      ).queries;
-
-      expect(query.extras?.where).toContain('UPPER(city)');
-    });
-
-    test('should wrap CASE expressions in parentheses', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          server_pagination: true,
-        },
-        {
-          ownState: {
-            agGridComplexWhere: "degree_level = 'High'",
-            metricSqlExpressions: {
-              degree_level:
-                "CASE WHEN degree = 'PhD' THEN 'High' ELSE 'Low' END",
-            },
-          },
-        },
-      ).queries;
-
-      expect(query.extras?.where).toBe(
-        "(CASE WHEN degree = 'PhD' THEN 'High' ELSE 'Low' END) = 'High'",
-      );
-    });
-
-    test('should wrap aggregate expressions in parentheses', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          server_pagination: true,
-        },
-        {
-          ownState: {
-            agGridHavingClause: 'total_count > 100',
-            metricSqlExpressions: {
-              total_count: 'COUNT(*)',
-            },
-          },
-        },
-      ).queries;
-
-      expect(query.extras?.having).toBe('(COUNT(*)) > 100');
-    });
-
-    test('should quote simple column names without parentheses', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          server_pagination: true,
-        },
-        {
-          ownState: {
-            agGridComplexWhere: "status = 'active'",
-            metricSqlExpressions: {
-              status: 'user_status',
-            },
-          },
-        },
-      ).queries;
-
-      expect(query.extras?.where).toBe("user_status = 'active'");
-    });
-
-    test('should resolve longer labels before shorter ones', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          server_pagination: true,
-          metrics: [
-            {
-              expressionType: 'SQL',
-              sqlExpression: 'COUNT(*)',
-              label: 'count',
-            },
-            {
-              expressionType: 'SQL',
-              sqlExpression: 'COUNT(DISTINCT id)',
-              label: 'count_distinct',
-            },
-          ],
-        },
-        {
-          ownState: {
-            agGridHavingClause: 'count_distinct > 5 AND count > 10',
-          },
-        },
-      ).queries;
-
-      expect(query.extras?.having).toContain('(COUNT(DISTINCT id)) > 5');
-      expect(query.extras?.having).toContain('(COUNT(*)) > 10');
-    });
-
-    test('should prefer query-level expressions over datasource-level', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          server_pagination: true,
-          metrics: [
-            {
-              expressionType: 'SQL',
-              sqlExpression: 'SUM(amount)',
-              label: 'total',
-            },
-          ],
-        },
-        {
-          ownState: {
-            agGridHavingClause: 'total > 500',
-            metricSqlExpressions: {
-              total: 'SUM(old_amount)',
-            },
-          },
-        },
-      ).queries;
-
-      // Query-level SUM(amount) should win over datasource-level SUM(old_amount)
-      expect(query.extras?.having).toBe('(SUM(amount)) > 500');
-    });
-
-    test('should not modify clause when no labels match', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          server_pagination: true,
-        },
-        {
-          ownState: {
-            agGridComplexWhere: 'physical_column > 10',
-          },
-        },
-      ).queries;
-
-      expect(query.extras?.where).toBe('physical_column > 10');
-    });
-
-    test('should resolve labels in both WHERE and HAVING simultaneously', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          server_pagination: true,
-          metrics: [
-            {
-              expressionType: 'SQL',
-              sqlExpression: 'SUM(sales)',
-              label: 'Total Sales',
-            },
-          ],
-        },
-        {
-          ownState: {
-            agGridComplexWhere: "region = 'West'",
-            agGridHavingClause: 'Total Sales > 1000',
-            metricSqlExpressions: {
-              region: "CASE WHEN area = 'W' THEN 'West' ELSE 'East' END",
-            },
-          },
-        },
-      ).queries;
-
-      expect(query.extras?.where).toContain('CASE WHEN');
-      expect(query.extras?.having).toBe('(SUM(sales)) > 1000');
-    });
-
-    test('should not resolve labels when server pagination is disabled', () => {
-      const [query] = buildQuery(
-        {
-          ...basicFormData,
-          server_pagination: false,
-          metrics: [
-            {
-              expressionType: 'SQL',
-              sqlExpression: 'SUM(revenue)',
-              label: 'Total Revenue',
-            },
-          ],
-        },
-        {
-          ownState: {
-            agGridComplexWhere: 'Total Revenue > 1000',
-            metricSqlExpressions: {
-              some_col: 'COUNT(*)',
-            },
-          },
-        },
-      ).queries;
-
-      expect(query.extras?.where || undefined).toBeUndefined();
-    });
-  });
-
-  describe('buildQuery - raw records summary totals', () => {
-    const rawFormData: TableChartFormData = {
-      viz_type: VizType.Table,
-      datasource: '11__table',
-      query_mode: QueryMode.Raw,
-      all_columns: ['name', 'num'],
-      show_totals: true,
-    };
-
-    test('drops summary columns missing from the raw selection', () => {
-      // Own state can outlive a datasource or column-selection change; a
-      // persisted name absent from all_columns must never reach a SUM metric.
-      const { queries } = buildQuery(rawFormData, {
-        ownState: { rawSummaryColumns: ['num', 'ghost_col'] },
-      });
-
-      expect(queries).toHaveLength(2);
-      expect(queries[1].metrics).toEqual([
-        {
-          expressionType: 'SIMPLE',
-          aggregate: 'SUM',
-          column: { column_name: 'num' },
-          label: 'num',
-        },
-      ]);
-    });
-
-    test('keeps calculated dataset columns in the totals metrics', () => {
-      // Calculated columns are dataset-backed and resolve server-side from
-      // the column name alone (standard SIMPLE adhoc-metric resolution); the
-      // selection intersection must not assume physical columns only.
-      const { queries } = buildQuery(
-        { ...rawFormData, all_columns: ['name', 'num', 'boys_ratio_calc'] },
-        { ownState: { rawSummaryColumns: ['num', 'boys_ratio_calc'] } },
-      );
-
-      expect(queries).toHaveLength(2);
-      expect(queries[1].metrics).toEqual([
-        {
-          expressionType: 'SIMPLE',
-          aggregate: 'SUM',
-          column: { column_name: 'num' },
-          label: 'num',
-        },
-        {
-          expressionType: 'SIMPLE',
-          aggregate: 'SUM',
-          column: { column_name: 'boys_ratio_calc' },
-          label: 'boys_ratio_calc',
-        },
-      ]);
-    });
-
-    test('adds no totals query when every primed column left the selection', () => {
-      const { queries } = buildQuery(rawFormData, {
-        ownState: { rawSummaryColumns: ['ghost_col'] },
-      });
-
-      expect(queries).toHaveLength(1);
-    });
-
-    test('adds a SUM totals query when summary columns are primed', () => {
-      const { queries } = buildQuery(rawFormData, {
-        ownState: { rawSummaryColumns: ['num'] },
-      });
-
-      expect(queries).toHaveLength(2);
-      expect(queries[1]).toEqual(
-        expect.objectContaining({
-          columns: [],
-          row_limit: 0,
-          row_offset: 0,
-          metrics: [
-            {
-              expressionType: 'SIMPLE',
-              aggregate: 'SUM',
-              column: { column_name: 'num' },
-              label: 'num',
-            },
-          ],
-        }),
-      );
-      expect(queries[1].orderby).toBeUndefined();
-    });
-
-    test('adds no totals query without primed summary columns', () => {
-      const { queries } = buildQuery(rawFormData, { ownState: {} });
-      expect(queries).toHaveLength(1);
-    });
-
-    test('adds no totals query when show_totals is off', () => {
-      const { queries } = buildQuery(
-        { ...rawFormData, show_totals: false },
-        { ownState: { rawSummaryColumns: ['num'] } },
-      );
-      expect(queries).toHaveLength(1);
-    });
-
-    test('keeps the totals query last with server pagination', () => {
-      const { queries } = buildQuery(
-        { ...rawFormData, server_pagination: true },
-        { ownState: { rawSummaryColumns: ['num'] } },
-      );
-
-      expect(queries).toHaveLength(3);
-      expect(queries[1].is_rowcount).toBe(true);
-      expect(queries[2].columns).toEqual([]);
-      expect(queries[2].row_limit).toBe(0);
-    });
-
-    test('keeps aggregate-mode totals metrics untouched', () => {
-      const { queries } = buildQuery(
-        {
-          viz_type: VizType.Table,
-          datasource: '11__table',
-          query_mode: QueryMode.Aggregate,
-          groupby: ['state'],
-          metrics: ['count'],
-          show_totals: true,
-        },
-        { ownState: {} },
-      );
-
-      expect(queries).toHaveLength(2);
-      expect(queries[1].columns).toEqual([]);
-      expect(queries[1].metrics).toEqual(['count']);
-    });
-
-    test("defaults aggregate-mode totals to the metric's own aggregate", () => {
-      const simpleMetric = {
-        expressionType: 'SIMPLE' as const,
-        column: { column_name: 'sales' },
-        aggregate: 'SUM' as const,
-        label: 'sum_sales',
-      };
-      const { queries } = buildQuery(
-        {
-          viz_type: VizType.Table,
-          datasource: '11__table',
-          query_mode: QueryMode.Aggregate,
-          groupby: ['state'],
-          metrics: [simpleMetric],
-          show_totals: true,
-        },
-        { ownState: {} },
-      );
-
-      expect(queries[1].metrics).toEqual([simpleMetric]);
-    });
-
-    test('keeps COUNT_DISTINCT in aggregate-mode totals by default', () => {
-      const countDistinctMetric = {
-        expressionType: 'SIMPLE' as const,
-        column: { column_name: 'contract_id' },
-        aggregate: 'COUNT_DISTINCT' as const,
-        label: 'contracts',
-      };
-      const { queries } = buildQuery(
-        {
-          viz_type: VizType.Table,
-          datasource: '11__table',
-          query_mode: QueryMode.Aggregate,
-          groupby: ['state'],
-          metrics: [countDistinctMetric],
-          show_totals: true,
-        },
-        { ownState: {} },
-      );
-
-      expect(queries[1].metrics).toEqual([countDistinctMetric]);
-    });
-
-    test('overrides aggregate-mode totals to AVG for a simple metric when totals_aggregate is set', () => {
-      const simpleMetric = {
-        expressionType: 'SIMPLE' as const,
-        column: { column_name: 'sales' },
-        aggregate: 'SUM' as const,
-        label: 'sum_sales',
-      };
-      const { queries } = buildQuery(
-        {
-          viz_type: VizType.Table,
-          datasource: '11__table',
-          query_mode: QueryMode.Aggregate,
-          groupby: ['state'],
-          metrics: [simpleMetric],
-          show_totals: true,
-          totals_aggregate: 'AVG',
-        },
-        { ownState: {} },
-      );
-
-      // Main query keeps the metric's own aggregation.
-      expect(queries[0].metrics).toEqual([simpleMetric]);
-      // Summary query uses the chosen totals aggregate instead.
-      expect(queries[1].metrics).toEqual([
-        { ...simpleMetric, aggregate: 'AVG' },
-      ]);
-    });
-
-    test('applies totals_aggregate to raw-mode summary columns', () => {
-      const { queries } = buildQuery(
-        { ...rawFormData, totals_aggregate: 'AVG' },
-        { ownState: { rawSummaryColumns: ['num'] } },
-      );
-
-      expect(queries[1].metrics).toEqual([
-        {
-          expressionType: 'SIMPLE',
-          aggregate: 'AVG',
-          column: { column_name: 'num' },
-          label: 'num',
-        },
-      ]);
-    });
-  });
-
-  describe('buildQuery - server pagination row limit', () => {
-    const serverPaginationFormData: TableChartFormData = {
+test('plugin-chart-ag-grid-table buildQuery - sort mapping for server pagination should map string column colId to backend identifier', () => {
+  const [query] = buildQuery(
+    {
       ...basicFormData,
       server_pagination: true,
-    };
+    },
+    {
+      ownState: {
+        sortBy: [{ key: 'state', desc: false }],
+      },
+    },
+  ).queries;
 
-    test('uses user row limit when it is lower than server page size', () => {
-      const { queries } = buildQuery(
+  expect(query.orderby).toEqual([['state', true]]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - sort mapping for server pagination should map AdhocColumn colId by sqlExpression', () => {
+  const adhocColumn = createAdhocColumn('degree_type', 'Highest Degree');
+
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      groupby: [adhocColumn],
+    },
+    {
+      ownState: {
+        sortBy: [{ key: 'degree_type', desc: false }],
+      },
+    },
+  ).queries;
+
+  expect(query.orderby).toEqual([['degree_type', true]]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - sort mapping for server pagination should map AdhocColumn colId by label', () => {
+  const adhocColumn = createAdhocColumn('degree_type', 'Highest Degree');
+
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      groupby: [adhocColumn],
+    },
+    {
+      ownState: {
+        sortBy: [{ key: 'Highest Degree', desc: false }],
+      },
+    },
+  ).queries;
+
+  expect(query.orderby).toEqual([['Highest Degree', true]]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - sort mapping for server pagination should map string metric colId to backend identifier', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      metrics: ['SUM(revenue)'],
+    },
+    {
+      ownState: {
+        sortBy: [{ key: 'SUM(revenue)', desc: true }],
+      },
+    },
+  ).queries;
+
+  expect(query.orderby).toEqual([['SUM(revenue)', false]]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - sort mapping for server pagination should map percent metric with % prefix', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      metrics: ['revenue'],
+      percent_metrics: ['revenue'],
+    },
+    {
+      ownState: {
+        sortBy: [{ key: '%revenue', desc: false }],
+      },
+    },
+  ).queries;
+
+  expect(query.orderby).toEqual([['revenue', true]]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - sort mapping for server pagination should handle desc sort direction correctly', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+    },
+    {
+      ownState: {
+        sortBy: [{ key: 'state', desc: true }],
+      },
+    },
+  ).queries;
+
+  expect(query.orderby).toEqual([['state', false]]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - CSV export with sortModel should use sortModel for download queries', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      result_format: 'csv',
+    },
+    {
+      ownState: {
+        sortModel: [{ colId: 'state', sort: 'asc' }],
+        sortBy: [{ key: 'other', desc: false }],
+      },
+    },
+  ).queries;
+
+  expect(query.orderby).toEqual([
+    ['state', true],
+    ['count', false],
+  ]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - CSV export with sortModel should map sortModel with desc direction', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      result_format: 'csv',
+    },
+    {
+      ownState: {
+        sortModel: [{ colId: 'state', sort: 'desc' }],
+      },
+    },
+  ).queries;
+
+  expect(query.orderby?.[0]).toEqual(['state', false]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - CSV export with sortModel should handle multi-column sort from sortModel', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      groupby: ['state', 'city'],
+      result_format: 'csv',
+    },
+    {
+      ownState: {
+        sortModel: [
+          { colId: 'state', sort: 'asc', sortIndex: 0 },
+          { colId: 'city', sort: 'desc', sortIndex: 1 },
+        ],
+      },
+    },
+  ).queries;
+
+  expect(query.orderby).toEqual([
+    ['state', true],
+    ['city', false],
+  ]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - stable sort tie-breaker should add default orderby as tie-breaker for single-column CSV export', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      result_format: 'csv',
+      metrics: ['count'],
+    },
+    {
+      ownState: {
+        sortModel: [{ colId: 'state', sort: 'asc' }],
+      },
+    },
+  ).queries;
+
+  expect(query.orderby).toEqual([
+    ['state', true],
+    ['count', false],
+  ]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - stable sort tie-breaker should not add tie-breaker if primary sort matches default orderby', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      result_format: 'csv',
+      metrics: ['count'],
+    },
+    {
+      ownState: {
+        sortModel: [{ colId: 'count', sort: 'desc' }],
+      },
+    },
+  ).queries;
+
+  expect(query.orderby).toEqual([['count', false]]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - stable sort tie-breaker should not add tie-breaker for multi-column sorts', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      groupby: ['state', 'city'],
+      result_format: 'csv',
+    },
+    {
+      ownState: {
+        sortModel: [
+          { colId: 'state', sort: 'asc' },
+          { colId: 'city', sort: 'desc' },
+        ],
+      },
+    },
+  ).queries;
+
+  expect(query.orderby).toEqual([
+    ['state', true],
+    ['city', false],
+  ]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - stable sort tie-breaker should use label (not sqlExpression) for adhoc column in CSV export sortModel', () => {
+  const adhocColumn = createAdhocColumn('sales / 100', 'Margin');
+
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      groupby: [adhocColumn],
+      result_format: 'csv',
+    },
+    {
+      ownState: {
+        sortModel: [{ colId: 'Margin', sort: 'desc' }],
+      },
+    },
+  ).queries;
+
+  expect(query.orderby?.[0]).toEqual(['Margin', false]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - stable sort tie-breaker should not add tie-breaker for non-download queries with server pagination', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+    },
+    {
+      ownState: {
+        sortBy: [{ key: 'state', desc: false }],
+      },
+    },
+  ).queries;
+
+  expect(query.orderby).toEqual([['state', true]]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - filter handling for CSV export should apply AG Grid filters for download queries', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      result_format: 'csv',
+    },
+    {
+      ownState: {
+        filters: [
+          {
+            col: 'state',
+            op: 'IN',
+            val: ['CA', 'NY'],
+          },
+        ],
+      },
+    },
+  ).queries;
+
+  expect(query.filters).toContainEqual({
+    col: 'state',
+    op: 'IN',
+    val: ['CA', 'NY'],
+  });
+});
+
+test('plugin-chart-ag-grid-table buildQuery - filter handling for CSV export should append AG Grid filters to existing filters', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      result_format: 'csv',
+      adhoc_filters: [
         {
-          ...serverPaginationFormData,
-          row_limit: 10,
-          server_page_length: 20,
-          slice_id: 101,
+          expressionType: 'SIMPLE',
+          subject: 'country',
+          operator: '==',
+          comparator: 'USA',
+          clause: 'WHERE',
         },
+      ],
+    },
+    {
+      ownState: {
+        filters: [
+          {
+            col: 'state',
+            op: 'IN',
+            val: ['CA', 'NY'],
+          },
+        ],
+      },
+    },
+  ).queries;
+
+  expect(query.filters?.length).toBeGreaterThan(1);
+  expect(query.filters).toContainEqual({
+    col: 'state',
+    op: 'IN',
+    val: ['CA', 'NY'],
+  });
+});
+
+test('plugin-chart-ag-grid-table buildQuery - filter handling for CSV export should not apply filters for non-download queries', () => {
+  const [query] = buildQuery(basicFormData, {
+    ownState: {
+      filters: [
         {
-          ownState: {
-            currentPage: 0,
-            pageSize: 20,
+          col: 'state',
+          op: 'IN',
+          val: ['CA', 'NY'],
+        },
+      ],
+    },
+  }).queries;
+
+  expect(query.filters).not.toContainEqual({
+    col: 'state',
+    op: 'IN',
+    val: ['CA', 'NY'],
+  });
+});
+
+test('plugin-chart-ag-grid-table buildQuery - filter handling for CSV export should handle empty filters array', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      result_format: 'csv',
+    },
+    {
+      ownState: {
+        filters: [],
+      },
+    },
+  ).queries;
+
+  expect(query.filters).toBeDefined();
+});
+
+test('plugin-chart-ag-grid-table buildQuery - column reordering for CSV export should reorder columns based on columnOrder', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      groupby: ['state', 'city', 'country'],
+      result_format: 'csv',
+    },
+    {
+      ownState: {
+        columnOrder: ['city', 'country', 'state', 'count'],
+      },
+    },
+  ).queries;
+
+  expect(query.columns).toEqual(['city', 'country', 'state']);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - column reordering for CSV export should reorder metrics based on columnOrder', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      metrics: ['count', 'revenue', 'profit'],
+      result_format: 'csv',
+    },
+    {
+      ownState: {
+        columnOrder: ['state', 'profit', 'count', 'revenue'],
+      },
+    },
+  ).queries;
+
+  expect(query.metrics).toEqual(['profit', 'count', 'revenue']);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - column reordering for CSV export should preserve unmatched columns at the end', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      groupby: ['state', 'city', 'country'],
+      result_format: 'csv',
+    },
+    {
+      ownState: {
+        columnOrder: ['city'],
+      },
+    },
+  ).queries;
+
+  expect(query.columns?.[0]).toEqual('city');
+  expect(query.columns).toContain('state');
+  expect(query.columns).toContain('country');
+});
+
+test('plugin-chart-ag-grid-table buildQuery - column reordering for CSV export should match AdhocColumn by sqlExpression in columnOrder', () => {
+  const adhocColumn = createAdhocColumn('degree_type', 'Highest Degree');
+
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      groupby: ['state', adhocColumn],
+      result_format: 'csv',
+    },
+    {
+      ownState: {
+        columnOrder: ['degree_type', 'state'],
+      },
+    },
+  ).queries;
+
+  expect(query.columns?.[0]).toMatchObject({
+    sqlExpression: 'degree_type',
+  });
+});
+
+test('plugin-chart-ag-grid-table buildQuery - column reordering for CSV export should not reorder for non-download queries', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      groupby: ['state', 'city'],
+    },
+    {
+      ownState: {
+        columnOrder: ['city', 'state'],
+      },
+    },
+  ).queries;
+
+  expect(query.columns).toEqual(['state', 'city']);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Simple filters should apply agGridSimpleFilters to query.filters', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+    },
+    {
+      ownState: {
+        agGridSimpleFilters: [
+          { col: 'state', op: '==', val: 'CA' },
+          { col: 'city', op: 'ILIKE', val: '%San%' },
+        ],
+      },
+    },
+  ).queries;
+
+  expect(query.filters).toContainEqual({
+    col: 'state',
+    op: '==',
+    val: 'CA',
+  });
+  expect(query.filters).toContainEqual({
+    col: 'city',
+    op: 'ILIKE',
+    val: '%San%',
+  });
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Simple filters should append simple filters to existing filters', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      adhoc_filters: [
+        {
+          expressionType: 'SIMPLE',
+          subject: 'country',
+          operator: '==',
+          comparator: 'USA',
+          clause: 'WHERE',
+        },
+      ],
+    },
+    {
+      ownState: {
+        agGridSimpleFilters: [{ col: 'state', op: '==', val: 'CA' }],
+      },
+    },
+  ).queries;
+
+  expect(query.filters?.length).toBeGreaterThan(1);
+  expect(query.filters).toContainEqual({
+    col: 'state',
+    op: '==',
+    val: 'CA',
+  });
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Simple filters should handle empty agGridSimpleFilters array', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+    },
+    {
+      ownState: {
+        agGridSimpleFilters: [],
+      },
+    },
+  ).queries;
+
+  expect(query.filters).toBeDefined();
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Simple filters should not apply simple filters when server pagination is disabled', () => {
+  const [query] = buildQuery(basicFormData, {
+    ownState: {
+      agGridSimpleFilters: [{ col: 'state', op: '==', val: 'CA' }],
+    },
+  }).queries;
+
+  expect(query.filters).not.toContainEqual({
+    col: 'state',
+    op: '==',
+    val: 'CA',
+  });
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Complex WHERE clause should apply agGridComplexWhere to query.extras.where', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+    },
+    {
+      ownState: {
+        agGridComplexWhere: '(age > 18 AND age < 65)',
+      },
+    },
+  ).queries;
+
+  expect(query.extras?.where).toBe('(age > 18 AND age < 65)');
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Complex WHERE clause should combine with existing WHERE clause using AND', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      adhoc_filters: [
+        {
+          expressionType: 'SQL',
+          clause: 'WHERE',
+          sqlExpression: 'country = "USA"',
+        },
+      ],
+    },
+    {
+      ownState: {
+        agGridComplexWhere: '(age > 18 AND age < 65)',
+      },
+    },
+  ).queries;
+
+  expect(query.extras?.where).toContain('country = "USA"');
+  expect(query.extras?.where).toContain('(age > 18 AND age < 65)');
+  expect(query.extras?.where).toContain(' AND ');
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Complex WHERE clause should handle empty agGridComplexWhere', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+    },
+    {
+      ownState: {
+        agGridComplexWhere: '',
+      },
+    },
+  ).queries;
+
+  // Empty string should not set extras.where (undefined or empty string both acceptable)
+  expect(query.extras?.where || undefined).toBeUndefined();
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Complex WHERE clause should not apply WHERE clause when server pagination is disabled', () => {
+  const [query] = buildQuery(basicFormData, {
+    ownState: {
+      agGridComplexWhere: '(age > 18)',
+    },
+  }).queries;
+
+  // When server_pagination is disabled, AG Grid filters should not be applied
+  expect(query.extras?.where || undefined).toBeUndefined();
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters HAVING clause should apply agGridHavingClause to query.extras.having', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      metrics: ['SUM(revenue)'],
+    },
+    {
+      ownState: {
+        agGridHavingClause: 'SUM(revenue) > 1000',
+      },
+    },
+  ).queries;
+
+  expect(query.extras?.having).toBe('SUM(revenue) > 1000');
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters HAVING clause should combine with existing HAVING clause using AND', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      metrics: ['SUM(revenue)', 'COUNT(*)'],
+      adhoc_filters: [
+        {
+          expressionType: 'SQL',
+          clause: 'HAVING',
+          sqlExpression: 'COUNT(*) > 10',
+        },
+      ],
+    },
+    {
+      ownState: {
+        agGridHavingClause: 'SUM(revenue) > 1000',
+      },
+    },
+  ).queries;
+
+  expect(query.extras?.having).toContain('COUNT(*) > 10');
+  expect(query.extras?.having).toContain('SUM(revenue) > 1000');
+  expect(query.extras?.having).toContain(' AND ');
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters HAVING clause should handle metric filters correctly', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      metrics: ['AVG(score)', 'MAX(points)'],
+    },
+    {
+      ownState: {
+        agGridHavingClause: '(AVG(score) >= 90 AND MAX(points) < 100)',
+      },
+    },
+  ).queries;
+
+  expect(query.extras?.having).toBe('(AVG(score) >= 90 AND MAX(points) < 100)');
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters HAVING clause should not apply HAVING clause when server pagination is disabled', () => {
+  const [query] = buildQuery(basicFormData, {
+    ownState: {
+      agGridHavingClause: 'SUM(revenue) > 1000',
+    },
+  }).queries;
+
+  // When server_pagination is disabled, AG Grid filters should not be applied
+  expect(query.extras?.having || undefined).toBeUndefined();
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Totals query handling should exclude AG Grid WHERE filters from totals query', () => {
+  const { queries } = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      show_totals: true,
+      query_mode: QueryMode.Aggregate,
+    },
+    {
+      ownState: {
+        agGridComplexWhere: 'age > 18',
+      },
+    },
+  );
+
+  const [mainQuery] = queries;
+  const [, , totalsQuery] = queries; // queries[1] is rowcount, queries[2] is totals
+
+  expect(mainQuery.extras?.where).toBe('age > 18');
+  expect(totalsQuery.extras?.where).toBeUndefined();
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Totals query handling should preserve non-AG Grid WHERE clauses in totals', () => {
+  const { queries } = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      show_totals: true,
+      query_mode: QueryMode.Aggregate,
+      adhoc_filters: [
+        {
+          expressionType: 'SQL',
+          clause: 'WHERE',
+          sqlExpression: 'country = "USA"',
+        },
+      ],
+    },
+    {
+      ownState: {
+        agGridComplexWhere: 'age > 18',
+      },
+    },
+  );
+
+  const [mainQuery] = queries;
+  const [, , totalsQuery] = queries; // queries[1] is rowcount, queries[2] is totals
+
+  expect(mainQuery.extras?.where).toContain('country = "USA"');
+  expect(mainQuery.extras?.where).toContain('age > 18');
+  expect(totalsQuery.extras?.where).toContain('country = "USA"');
+  expect(totalsQuery.extras?.where).not.toContain('age > 18');
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Totals query handling should handle totals when AG Grid WHERE is only clause', () => {
+  const { queries } = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      show_totals: true,
+      query_mode: QueryMode.Aggregate,
+    },
+    {
+      ownState: {
+        agGridComplexWhere: 'status = "active"',
+      },
+    },
+  );
+
+  const [, , totalsQuery] = queries; // queries[1] is rowcount, queries[2] is totals
+
+  expect(totalsQuery.extras?.where).toBeUndefined();
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Totals query handling should handle totals with empty WHERE clause after removal', () => {
+  const { queries } = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      show_totals: true,
+      query_mode: QueryMode.Aggregate,
+      adhoc_filters: [
+        {
+          expressionType: 'SQL',
+          clause: 'WHERE',
+          sqlExpression: 'country = "USA"',
+        },
+      ],
+    },
+    {
+      ownState: {
+        agGridComplexWhere: 'country = "USA"',
+      },
+    },
+  );
+
+  const [, , totalsQuery] = queries; // queries[1] is rowcount, queries[2] is totals
+
+  // After removing AG Grid WHERE, totals should still have the adhoc filter
+  expect(totalsQuery.extras).toBeDefined();
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Totals query handling should exclude AG Grid HAVING filters from totals query', () => {
+  const { queries } = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      show_totals: true,
+      query_mode: QueryMode.Aggregate,
+    },
+    {
+      ownState: {
+        agGridHavingClause: 'count > 10',
+      },
+    },
+  );
+
+  const [mainQuery] = queries;
+  const [, , totalsQuery] = queries; // queries[1] is rowcount, queries[2] is totals
+
+  expect(mainQuery.extras?.having).toBe('count > 10');
+  expect(totalsQuery.extras?.having).toBeUndefined();
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Totals query handling should exclude download HAVING filters from totals query', () => {
+  const { queries } = buildQuery(
+    {
+      ...basicFormData,
+      show_totals: true,
+      query_mode: QueryMode.Aggregate,
+      result_format: 'json',
+      result_type: 'results',
+      server_pagination: true,
+    },
+    {
+      ownState: {
+        agGridFilterModel: {
+          count: {
+            filterType: 'number',
+            type: 'greaterThan',
+            filter: 10,
           },
         },
-      );
+      },
+    },
+  );
 
-      expect(queries[0]).toMatchObject({
-        row_limit: 10,
-        row_offset: 0,
-      });
-    });
+  const [mainQuery] = queries;
+  const [, totalsQuery] = queries;
 
-    test('limits server page size by remaining rows inside user row limit', () => {
-      const { queries } = buildQuery(
-        {
-          ...serverPaginationFormData,
-          row_limit: 120,
-          server_page_length: 50,
-          slice_id: 102,
-        },
-        {
-          ownState: {
-            currentPage: 2,
-            pageSize: 50,
+  expect(mainQuery.extras?.having).toBe('count > 10');
+  expect(totalsQuery.extras?.having).toBeUndefined();
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Totals query handling sends filtered download column filters as structured, dialect-safe filters', () => {
+  // Regression test for the ClickHouse "Invalid SQL clause" export bug:
+  // header filters on column names containing spaces must NOT be
+  // interpolated unquoted into extras.where (which fails backend clause
+  // validation on ClickHouse and any dialect that needs identifier
+  // quoting). Structured { col, op, val } filters let the backend quote
+  // each identifier for the target dialect, so the same fix works for
+  // ClickHouse, Postgres, MySQL and BigQuery.
+  const { queries } = buildQuery(
+    {
+      ...basicFormData,
+      query_mode: QueryMode.Raw,
+      all_columns: ['Destination Address Street', 'Destination Address State'],
+      result_format: 'csv',
+    },
+    {
+      ownState: {
+        agGridFilterModel: {
+          'Destination Address Street': {
+            filterType: 'text',
+            type: 'contains',
+            filter: 'Main',
+          },
+          'Destination Address State': {
+            filterType: 'set',
+            values: ['CA', 'NY'],
           },
         },
-      );
+      },
+    },
+  );
 
-      expect(queries[0]).toMatchObject({
-        row_limit: 20,
-        row_offset: 100,
-      });
-    });
+  const [query] = queries;
+  expect(query.filters).toEqual(
+    expect.arrayContaining([
+      { col: 'Destination Address Street', op: 'ILIKE', val: '%Main%' },
+      { col: 'Destination Address State', op: 'IN', val: ['CA', 'NY'] },
+    ]),
+  );
+  // The regressed path put these on extras.where as raw, unquoted SQL;
+  // the structured path leaves the WHERE clause empty.
+  expect(query.extras?.where || undefined).toBeUndefined();
+});
 
-    test('clamps pages beyond the row limit instead of emitting row_limit: 0', () => {
-      const { queries } = buildQuery(
-        {
-          ...serverPaginationFormData,
-          row_limit: 120,
-          server_page_length: 50,
-          slice_id: 103,
-        },
-        {
-          ownState: {
-            // Page 5 is well past the cap; offset would be 250 > 120, which
-            // previously made row_limit collapse to 0 ("no limit").
-            currentPage: 5,
-            pageSize: 50,
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Totals query handling sends an equals download filter with the == FilterOperator (not raw =)', () => {
+  const { queries } = buildQuery(
+    {
+      ...basicFormData,
+      query_mode: QueryMode.Raw,
+      all_columns: ['Destination Address State'],
+      result_format: 'csv',
+    },
+    {
+      ownState: {
+        agGridFilterModel: {
+          'Destination Address State': {
+            filterType: 'text',
+            type: 'equals',
+            filter: 'CA',
           },
         },
-      );
+      },
+    },
+  );
 
-      expect(queries[0].row_limit).not.toBe(0);
-      expect(queries[0]).toMatchObject({
-        row_limit: 20,
-        row_offset: 100,
-      });
-    });
+  const [query] = queries;
+  expect(query.filters).toContainEqual({
+    col: 'Destination Address State',
+    op: '==',
+    val: 'CA',
+  });
+  expect(query.extras?.where || undefined).toBeUndefined();
+});
 
-    test('restores the full first-page row limit after a filter change reset', () => {
-      // Uncached export lets us seed cachedChanges directly; the default
-      // export overrides extras with its own closure.
-      const { queries } = buildQueryUncached(
-        {
-          ...serverPaginationFormData,
-          row_limit: 120,
-          server_page_length: 50,
-          slice_id: 104,
-        },
-        {
-          // User was on the capped last page (row_limit would be 20)...
-          ownState: {
-            currentPage: 2,
-            pageSize: 50,
-          },
-          // ...then an external filter changed, so the cached filters differ
-          // from the current ones and pagination resets to page 0.
-          extras: {
-            cachedChanges: {
-              104: [{ col: 'state', op: '==', val: 'previous' }],
-            },
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Totals query handling splits a numeric inRange download filter into two bounded filters', () => {
+  const { queries } = buildQuery(
+    {
+      ...basicFormData,
+      query_mode: QueryMode.Raw,
+      all_columns: ['Age'],
+      result_format: 'csv',
+    },
+    {
+      ownState: {
+        agGridFilterModel: {
+          Age: {
+            filterType: 'number',
+            type: 'inRange',
+            filter: 18,
+            filterTo: 65,
           },
         },
-      );
+      },
+    },
+  );
 
-      expect(queries[0].row_limit).not.toBe(0);
-      expect(queries[0]).toMatchObject({
-        row_limit: 50,
-        row_offset: 0,
-      });
-    });
+  const [query] = queries;
+  expect(query.filters).toEqual(
+    expect.arrayContaining([
+      { col: 'Age', op: '>=', val: 18 },
+      { col: 'Age', op: '<=', val: 65 },
+    ]),
+  );
+  expect(query.extras?.where || undefined).toBeUndefined();
+});
 
-    test('compares BigInt filter values without throwing', () => {
-      // Integers outside the safe range arrive as native BigInt values
-      // (json-bigint), e.g. from a cross filter on a large ID column.
-      const { queries } = buildQueryUncached(
-        {
-          ...serverPaginationFormData,
-          slice_id: 108,
-          extra_form_data: {
-            filters: [
-              { col: 'id', op: 'IN', val: [BigInt('9007199254740993')] },
-            ],
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Totals query handling should exclude a non-metric download WHERE filter from the totals query', () => {
+  const { queries } = buildQuery(
+    {
+      ...basicFormData,
+      show_totals: true,
+      query_mode: QueryMode.Aggregate,
+      result_format: 'json',
+      result_type: 'results',
+      server_pagination: true,
+    },
+    {
+      ownState: {
+        agGridFilterModel: {
+          state: { filterType: 'text', type: 'equals', filter: 'CA' },
+        },
+      },
+    },
+  );
+
+  const [mainQuery] = queries;
+  const [, totalsQuery] = queries;
+  const stateFilter = { col: 'state', op: '==', val: 'CA' };
+
+  expect(mainQuery.filters).toContainEqual(stateFilter);
+  expect(totalsQuery.filters ?? []).not.toContainEqual(stateFilter);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Totals query handling routes a percent-metric download filter (keyed %label) to HAVING, not WHERE', () => {
+  const { queries } = buildQuery(
+    {
+      ...basicFormData,
+      metrics: ['count'],
+      percent_metrics: ['count'],
+      query_mode: QueryMode.Aggregate,
+      result_format: 'csv',
+    },
+    {
+      ownState: {
+        agGridFilterModel: {
+          '%count': {
+            filterType: 'number',
+            type: 'greaterThan',
+            filter: 0.5,
           },
         },
-        {
-          ownState: { currentPage: 2, pageSize: 50 },
-          extras: {
-            cachedChanges: {
-              108: [{ col: 'id', op: 'IN', val: [BigInt('9007199254740995')] }],
-            },
-          },
-          hooks: { setDataMask: jest.fn(), setCachedChanges: jest.fn() },
-        },
-      );
+      },
+    },
+  );
 
-      expect(queries[0]).toMatchObject({ row_offset: 0 });
-    });
+  const [query] = queries;
+  expect(query.extras?.having).toContain('%count');
+  expect(query.filters ?? []).not.toContainEqual(
+    expect.objectContaining({ col: '%count' }),
+  );
+});
 
-    test('keeps the full export row limit on a download after a filter change', () => {
-      // A CSV/JSON export uses the same buildQuery, so a filter-reset caused
-      // by stale cachedChanges must not shrink the export to the page size.
-      const { queries } = buildQueryUncached(
-        {
-          ...serverPaginationFormData,
-          row_limit: 120,
-          server_page_length: 50,
-          result_format: 'csv',
-          slice_id: 107,
-        },
-        {
-          ownState: {
-            currentPage: 2,
-            pageSize: 50,
-          },
-          extras: {
-            cachedChanges: {
-              107: [{ col: 'state', op: '==', val: 'previous' }],
-            },
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Totals query handling routes a "% <metric>" time comparison download filter to HAVING, not a structured WHERE filter', () => {
+  const { queries } = buildQuery(
+    {
+      ...basicFormData,
+      query_mode: QueryMode.Aggregate,
+      result_format: 'csv',
+    },
+    {
+      ownState: {
+        agGridFilterModel: {
+          '% count': {
+            filterType: 'number',
+            type: 'greaterThan',
+            filter: 5,
           },
         },
-      );
+      },
+    },
+  );
 
-      expect(queries[0]).toMatchObject({
-        row_limit: 120,
-        row_offset: 0,
-      });
-    });
+  const [query] = queries;
+  // Time-comparison columns are keyed "% <label>" (a space after %). They
+  // must not become a structured WHERE filter -- the backend can't resolve
+  // that column and would silently drop the filter, returning unfiltered
+  // rows. Keep them on the raw HAVING path so an unresolvable filter fails
+  // loudly instead.
+  expect(query.filters ?? []).not.toContainEqual(
+    expect.objectContaining({ col: '% count' }),
+  );
+  expect(query.extras?.having).toContain('% count');
+});
 
-    test('persists the user page size, not the capped limit, on filter reset', () => {
-      const setDataMask = jest.fn();
-      buildQueryUncached(
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Totals query handling should not modify totals query when no AG Grid filters applied', () => {
+  const { queries } = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      show_totals: true,
+      query_mode: QueryMode.Aggregate,
+    },
+    {
+      ownState: {},
+    },
+  );
+
+  const [, , totalsQuery] = queries; // queries[1] is rowcount, queries[2] is totals
+
+  expect(totalsQuery.columns).toEqual([]);
+  expect(totalsQuery.row_limit).toBe(0);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Totals query handling all_records percent-metric denominator reflects AG Grid filters but totals do not', () => {
+  // Regression test: the all_records denominator query is built from
+  // the post-filter queryObject (so it matches the main query's result
+  // set), while the totals query intentionally strips AG Grid
+  // WHERE/HAVING so it summarizes the unfiltered chart-level data.
+  const { queries } = buildQuery(
+    {
+      ...basicFormData,
+      metrics: ['count'],
+      percent_metrics: ['count'],
+      percent_metric_calculation: 'all_records',
+      show_totals: true,
+      server_pagination: true,
+      query_mode: QueryMode.Aggregate,
+    },
+    {
+      ownState: {
+        agGridComplexWhere: 'age > 18',
+      },
+    },
+  );
+
+  // [main, rowcount, all_records denominator, totals]
+  const [, , allRecordsQuery] = queries;
+  const [, , , totalsQuery] = queries;
+
+  expect(allRecordsQuery.extras?.where).toBe('age > 18');
+  expect(allRecordsQuery.columns).toEqual([]);
+  expect(allRecordsQuery.metrics).toEqual(['count']);
+  expect(allRecordsQuery.row_limit).toBe(0);
+  expect(allRecordsQuery.row_offset).toBe(0);
+  expect(allRecordsQuery.orderby).toEqual([]);
+  expect(allRecordsQuery.is_timeseries).toBe(false);
+
+  expect(totalsQuery.extras?.where).toBeUndefined();
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Totals query handling should reapply percent-metric contribution op to totals query', () => {
+  // Regression test for #37627: when a percent metric is configured and
+  // Show Summary (show_totals) is enabled, the totals query must rename
+  // percent-metric columns (`metric` -> `%metric`) so the footer can
+  // look them up. Otherwise the totals row renders 0.000%.
+  const { queries } = buildQuery({
+    ...basicFormData,
+    metrics: ['count'],
+    percent_metrics: ['count'],
+    show_totals: true,
+    query_mode: QueryMode.Aggregate,
+  });
+
+  // No server pagination -> queries[1] is the totals query.
+  const [, totalsQuery] = queries;
+  const contributionRule = {
+    operation: 'contribution',
+    options: {
+      columns: ['count'],
+      rename_columns: ['%count'],
+    },
+  };
+
+  expect(queries[0].post_processing).toContainEqual(contributionRule);
+  expect(totalsQuery.post_processing).toEqual([contributionRule]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Totals query handling should omit time-comparison op from totals post_processing', () => {
+  // The totals query must reuse ONLY the contribution rule; the
+  // time-comparison operator from the main query must not run against
+  // the single-row totals query.
+  const { queries } = buildQuery({
+    ...basicFormData,
+    metrics: ['count'],
+    percent_metrics: ['count'],
+    show_totals: true,
+    query_mode: QueryMode.Aggregate,
+    time_compare: ['1 year ago'],
+    comparison_type: 'values',
+  });
+
+  const [, totalsQuery] = queries;
+
+  // Exactly one op (contribution) — the time-comparison operator from the
+  // main query must not be carried over to the single-row totals query.
+  expect(totalsQuery.post_processing).toHaveLength(1);
+  expect(totalsQuery.post_processing?.[0]).toMatchObject({
+    operation: 'contribution',
+  });
+  // The reused rule matches the main query's contribution rule verbatim.
+  expect(totalsQuery.post_processing?.[0]).toEqual(
+    queries[0].post_processing?.find(op => op?.operation === 'contribution'),
+  );
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Totals query handling should leave totals post_processing empty without percent metrics', () => {
+  const { queries } = buildQuery({
+    ...basicFormData,
+    metrics: ['count'],
+    show_totals: true,
+    query_mode: QueryMode.Aggregate,
+  });
+
+  const [, totalsQuery] = queries;
+  expect(totalsQuery.post_processing).toEqual([]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Integration - all filter types together should apply simple, WHERE, and HAVING filters simultaneously', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      metrics: ['SUM(revenue)', 'COUNT(*)'],
+    },
+    {
+      ownState: {
+        agGridSimpleFilters: [{ col: 'state', op: '==', val: 'CA' }],
+        agGridComplexWhere: '(age > 18 AND age < 65)',
+        agGridHavingClause: 'SUM(revenue) > 1000',
+      },
+    },
+  ).queries;
+
+  expect(query.filters).toContainEqual({
+    col: 'state',
+    op: '==',
+    val: 'CA',
+  });
+  expect(query.extras?.where).toBe('(age > 18 AND age < 65)');
+  expect(query.extras?.having).toBe('SUM(revenue) > 1000');
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Integration - all filter types together should combine AG Grid filters with adhoc filters', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      adhoc_filters: [
         {
-          ...serverPaginationFormData,
-          row_limit: 120,
-          server_page_length: 50,
-          slice_id: 106,
+          expressionType: 'SIMPLE',
+          subject: 'country',
+          operator: '==',
+          comparator: 'USA',
+          clause: 'WHERE',
         },
         {
-          // On the capped last page, the per-request row_limit is 20.
-          ownState: {
-            currentPage: 2,
-            pageSize: 50,
-          },
-          extras: {
-            cachedChanges: {
-              106: [{ col: 'state', op: '==', val: 'previous' }],
-            },
-          },
-          hooks: { setDataMask, setCachedChanges: jest.fn() },
+          expressionType: 'SQL',
+          clause: 'WHERE',
+          sqlExpression: 'region = "West"',
         },
-      );
+      ],
+    },
+    {
+      ownState: {
+        agGridSimpleFilters: [
+          { col: 'state', op: 'IN', val: ['CA', 'OR', 'WA'] },
+        ],
+        agGridComplexWhere: "status = 'active'",
+      },
+    },
+  ).queries;
 
-      // The persisted page size must stay 50, not collapse to the capped 20.
-      expect(setDataMask).toHaveBeenCalledWith(
-        expect.objectContaining({
-          ownState: expect.objectContaining({
-            currentPage: 0,
-            pageSize: 50,
-          }),
-        }),
-      );
-    });
+  expect(query.filters).toContainEqual({
+    col: 'state',
+    op: 'IN',
+    val: ['CA', 'OR', 'WA'],
+  });
+  expect(query.extras?.where).toContain('region = "West"');
+  expect(query.extras?.where).toContain("status = 'active'");
+});
 
-    test('applies the configured row limit when pagination is disabled via page size 0', () => {
-      // server_page_length: 0 means "no pagination"; the request must still
-      // honor the configured row limit instead of emitting row_limit: 0,
-      // which the backend treats as "no limit".
-      const { queries } = buildQuery(
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Integration - all filter types together should reset currentPage to 0 when filtering', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+    },
+    {
+      ownState: {
+        currentPage: 5,
+        agGridSimpleFilters: [{ col: 'state', op: '==', val: 'CA' }],
+      },
+    },
+  ).queries;
+
+  // The query itself doesn't have page info, but ownState should be updated
+  expect(query.filters).toContainEqual({
+    col: 'state',
+    op: '==',
+    val: 'CA',
+  });
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Integration - all filter types together should include filter metadata in ownState', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+    },
+    {
+      ownState: {
+        agGridFilterModel: {
+          state: { filterType: 'text', type: 'equals', filter: 'CA' },
+        },
+        lastFilteredColumn: 'state',
+        lastFilteredInputPosition: 'first',
+      },
+    },
+  ).queries;
+
+  // Query should be generated with the filter model metadata
+  expect(query).toBeDefined();
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Integration - all filter types together should handle complex real-world scenario', () => {
+  const { queries } = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      show_totals: true,
+      query_mode: QueryMode.Aggregate,
+      groupby: ['state', 'city'],
+      metrics: ['SUM(revenue)', 'AVG(score)', 'COUNT(*)'],
+      adhoc_filters: [
         {
-          ...serverPaginationFormData,
-          row_limit: 1000,
-          server_page_length: 0,
-          slice_id: 108,
+          expressionType: 'SIMPLE',
+          subject: 'country',
+          operator: '==',
+          comparator: 'USA',
+          clause: 'WHERE',
+        },
+      ],
+    },
+    {
+      ownState: {
+        agGridSimpleFilters: [
+          { col: 'state', op: 'IN', val: ['CA', 'NY', 'TX'] },
+        ],
+        agGridComplexWhere: '(population > 100000 AND growth_rate > 0.05)',
+        agGridHavingClause: '(SUM(revenue) > 1000000 AND AVG(score) >= 4.5)',
+        currentPage: 0,
+        pageSize: 50,
+      },
+    },
+  );
+
+  const [mainQuery] = queries;
+  const [, , totalsQuery] = queries; // queries[1] is rowcount, queries[2] is totals
+
+  // Main query should have all filters
+  expect(mainQuery.filters).toContainEqual({
+    col: 'state',
+    op: 'IN',
+    val: ['CA', 'NY', 'TX'],
+  });
+  expect(mainQuery.extras?.where).toContain('population > 100000');
+  expect(mainQuery.extras?.having).toContain('SUM(revenue) > 1000000');
+
+  // Totals query should exclude AG Grid WHERE (since it's the only WHERE clause, it should be undefined)
+  expect(totalsQuery.extras?.where).toBeUndefined();
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Edge cases should handle null ownState gracefully', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+    },
+    {},
+  ).queries;
+
+  expect(query).toBeDefined();
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Edge cases should handle ownState without filter properties', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+    },
+    {
+      ownState: {
+        currentPage: 0,
+        pageSize: 20,
+      },
+    },
+  ).queries;
+
+  expect(query).toBeDefined();
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Edge cases should handle filters with special SQL characters', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+    },
+    {
+      ownState: {
+        agGridSimpleFilters: [{ col: 'name', op: '==', val: "O'Brien" }],
+      },
+    },
+  ).queries;
+
+  expect(query.filters).toContainEqual({
+    col: 'name',
+    op: '==',
+    val: "O'Brien",
+  });
+});
+
+test('plugin-chart-ag-grid-table buildQuery - AG Grid server-side filters Edge cases should handle very long filter clauses', () => {
+  const longWhereClause = Array(50)
+    .fill(0)
+    .map((_, i) => `field${i} > ${i}`)
+    .join(' AND ');
+
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+    },
+    {
+      ownState: {
+        agGridComplexWhere: longWhereClause,
+      },
+    },
+  ).queries;
+
+  expect(query.extras?.where).toBe(longWhereClause);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - metrics handling in different query modes should not include metrics in raw records mode', () => {
+  const [query] = buildQuery({
+    viz_type: VizType.Table,
+    datasource: '11__table',
+    query_mode: QueryMode.Raw,
+    all_columns: ['state', 'city'],
+  }).queries;
+
+  expect(query.metrics).toBeUndefined();
+});
+
+test('plugin-chart-ag-grid-table buildQuery - metrics handling in different query modes should set metrics to empty array in aggregate mode when no metrics specified', () => {
+  const [query] = buildQuery({
+    viz_type: VizType.Table,
+    datasource: '11__table',
+    query_mode: QueryMode.Aggregate,
+    groupby: ['state'],
+  }).queries;
+
+  expect(query.metrics).toEqual([]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - label-to-SQL resolution in WHERE/HAVING should resolve inline SQL metric labels in WHERE clause', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      metrics: [
+        {
+          expressionType: 'SQL',
+          sqlExpression: 'SUM(revenue)',
+          label: 'Total Revenue',
+        },
+      ],
+    },
+    {
+      ownState: {
+        agGridComplexWhere: 'Total Revenue > 1000',
+      },
+    },
+  ).queries;
+
+  expect(query.extras?.where).toBe('(SUM(revenue)) > 1000');
+});
+
+test('plugin-chart-ag-grid-table buildQuery - label-to-SQL resolution in WHERE/HAVING should resolve SIMPLE metric labels in HAVING clause', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      metrics: [
+        {
+          expressionType: 'SIMPLE',
+          aggregate: 'SUM',
+          column: { column_name: 'revenue' },
+          label: 'Total Revenue',
+        },
+      ],
+    },
+    {
+      ownState: {
+        agGridHavingClause: 'Total Revenue > 1000',
+      },
+    },
+  ).queries;
+
+  expect(query.extras?.having).toBe('(SUM(revenue)) > 1000');
+});
+
+test('plugin-chart-ag-grid-table buildQuery - label-to-SQL resolution in WHERE/HAVING should resolve adhoc column SQL expressions in WHERE clause', () => {
+  const adhocColumn = createAdhocColumn('UPPER(city)', 'City Upper');
+
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      groupby: [adhocColumn],
+    },
+    {
+      ownState: {
+        agGridComplexWhere: "City Upper = 'NEW YORK'",
+      },
+    },
+  ).queries;
+
+  expect(query.extras?.where).toContain('UPPER(city)');
+});
+
+test('plugin-chart-ag-grid-table buildQuery - label-to-SQL resolution in WHERE/HAVING should wrap CASE expressions in parentheses', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+    },
+    {
+      ownState: {
+        agGridComplexWhere: "degree_level = 'High'",
+        metricSqlExpressions: {
+          degree_level: "CASE WHEN degree = 'PhD' THEN 'High' ELSE 'Low' END",
+        },
+      },
+    },
+  ).queries;
+
+  expect(query.extras?.where).toBe(
+    "(CASE WHEN degree = 'PhD' THEN 'High' ELSE 'Low' END) = 'High'",
+  );
+});
+
+test('plugin-chart-ag-grid-table buildQuery - label-to-SQL resolution in WHERE/HAVING should wrap aggregate expressions in parentheses', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+    },
+    {
+      ownState: {
+        agGridHavingClause: 'total_count > 100',
+        metricSqlExpressions: {
+          total_count: 'COUNT(*)',
+        },
+      },
+    },
+  ).queries;
+
+  expect(query.extras?.having).toBe('(COUNT(*)) > 100');
+});
+
+test('plugin-chart-ag-grid-table buildQuery - label-to-SQL resolution in WHERE/HAVING should quote simple column names without parentheses', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+    },
+    {
+      ownState: {
+        agGridComplexWhere: "status = 'active'",
+        metricSqlExpressions: {
+          status: 'user_status',
+        },
+      },
+    },
+  ).queries;
+
+  expect(query.extras?.where).toBe("user_status = 'active'");
+});
+
+test('plugin-chart-ag-grid-table buildQuery - label-to-SQL resolution in WHERE/HAVING should resolve longer labels before shorter ones', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      metrics: [
+        {
+          expressionType: 'SQL',
+          sqlExpression: 'COUNT(*)',
+          label: 'count',
         },
         {
-          ownState: {
-            currentPage: 0,
-            pageSize: 0,
-          },
+          expressionType: 'SQL',
+          sqlExpression: 'COUNT(DISTINCT id)',
+          label: 'count_distinct',
         },
-      );
+      ],
+    },
+    {
+      ownState: {
+        agGridHavingClause: 'count_distinct > 5 AND count > 10',
+      },
+    },
+  ).queries;
 
-      expect(queries[0]).toMatchObject({
-        row_limit: 1000,
-        row_offset: 0,
-      });
-    });
+  expect(query.extras?.having).toContain('(COUNT(DISTINCT id)) > 5');
+  expect(query.extras?.having).toContain('(COUNT(*)) > 10');
+});
 
-    test('restores the configured row limit on filter reset when pagination is disabled', () => {
-      const { queries } = buildQueryUncached(
+test('plugin-chart-ag-grid-table buildQuery - label-to-SQL resolution in WHERE/HAVING should prefer query-level expressions over datasource-level', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      metrics: [
         {
-          ...serverPaginationFormData,
-          row_limit: 1000,
-          server_page_length: 0,
-          slice_id: 109,
+          expressionType: 'SQL',
+          sqlExpression: 'SUM(amount)',
+          label: 'total',
         },
-        {
-          ownState: {
-            currentPage: 0,
-            pageSize: 0,
-          },
-          extras: {
-            cachedChanges: {
-              109: [{ col: 'state', op: '==', val: 'previous' }],
-            },
-          },
+      ],
+    },
+    {
+      ownState: {
+        agGridHavingClause: 'total > 500',
+        metricSqlExpressions: {
+          total: 'SUM(old_amount)',
         },
-      );
+      },
+    },
+  ).queries;
 
-      expect(queries[0]).toMatchObject({
-        row_limit: 1000,
-        row_offset: 0,
-      });
-    });
+  // Query-level SUM(amount) should win over datasource-level SUM(old_amount)
+  expect(query.extras?.having).toBe('(SUM(amount)) > 500');
+});
 
-    test('falls back to the page size when no row limit is configured', () => {
-      const { queries } = buildQuery(
-        {
-          ...serverPaginationFormData,
-          row_limit: undefined,
-          server_page_length: 50,
-          slice_id: 105,
-        },
-        {
-          ownState: {
-            currentPage: 3,
-            pageSize: 50,
-          },
-        },
-      );
+test('plugin-chart-ag-grid-table buildQuery - label-to-SQL resolution in WHERE/HAVING should not modify clause when no labels match', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+    },
+    {
+      ownState: {
+        agGridComplexWhere: 'physical_column > 10',
+      },
+    },
+  ).queries;
 
-      expect(queries[0]).toMatchObject({
-        row_limit: 50,
-        row_offset: 150,
-      });
-    });
+  expect(query.extras?.where).toBe('physical_column > 10');
+});
+
+test('plugin-chart-ag-grid-table buildQuery - label-to-SQL resolution in WHERE/HAVING should resolve labels in both WHERE and HAVING simultaneously', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: true,
+      metrics: [
+        {
+          expressionType: 'SQL',
+          sqlExpression: 'SUM(sales)',
+          label: 'Total Sales',
+        },
+      ],
+    },
+    {
+      ownState: {
+        agGridComplexWhere: "region = 'West'",
+        agGridHavingClause: 'Total Sales > 1000',
+        metricSqlExpressions: {
+          region: "CASE WHEN area = 'W' THEN 'West' ELSE 'East' END",
+        },
+      },
+    },
+  ).queries;
+
+  expect(query.extras?.where).toContain('CASE WHEN');
+  expect(query.extras?.having).toBe('(SUM(sales)) > 1000');
+});
+
+test('plugin-chart-ag-grid-table buildQuery - label-to-SQL resolution in WHERE/HAVING should not resolve labels when server pagination is disabled', () => {
+  const [query] = buildQuery(
+    {
+      ...basicFormData,
+      server_pagination: false,
+      metrics: [
+        {
+          expressionType: 'SQL',
+          sqlExpression: 'SUM(revenue)',
+          label: 'Total Revenue',
+        },
+      ],
+    },
+    {
+      ownState: {
+        agGridComplexWhere: 'Total Revenue > 1000',
+        metricSqlExpressions: {
+          some_col: 'COUNT(*)',
+        },
+      },
+    },
+  ).queries;
+
+  expect(query.extras?.where || undefined).toBeUndefined();
+});
+
+const rawFormData: TableChartFormData = {
+  viz_type: VizType.Table,
+  datasource: '11__table',
+  query_mode: QueryMode.Raw,
+  all_columns: ['name', 'num'],
+  show_totals: true,
+};
+
+test('plugin-chart-ag-grid-table buildQuery - raw records summary totals drops summary columns missing from the raw selection', () => {
+  // Own state can outlive a datasource or column-selection change; a
+  // persisted name absent from all_columns must never reach a SUM metric.
+  const { queries } = buildQuery(rawFormData, {
+    ownState: { rawSummaryColumns: ['num', 'ghost_col'] },
+  });
+
+  expect(queries).toHaveLength(2);
+  expect(queries[1].metrics).toEqual([
+    {
+      expressionType: 'SIMPLE',
+      aggregate: 'SUM',
+      column: { column_name: 'num' },
+      label: 'num',
+    },
+  ]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - raw records summary totals keeps calculated dataset columns in the totals metrics', () => {
+  // Calculated columns are dataset-backed and resolve server-side from
+  // the column name alone (standard SIMPLE adhoc-metric resolution); the
+  // selection intersection must not assume physical columns only.
+  const { queries } = buildQuery(
+    { ...rawFormData, all_columns: ['name', 'num', 'boys_ratio_calc'] },
+    { ownState: { rawSummaryColumns: ['num', 'boys_ratio_calc'] } },
+  );
+
+  expect(queries).toHaveLength(2);
+  expect(queries[1].metrics).toEqual([
+    {
+      expressionType: 'SIMPLE',
+      aggregate: 'SUM',
+      column: { column_name: 'num' },
+      label: 'num',
+    },
+    {
+      expressionType: 'SIMPLE',
+      aggregate: 'SUM',
+      column: { column_name: 'boys_ratio_calc' },
+      label: 'boys_ratio_calc',
+    },
+  ]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - raw records summary totals adds no totals query when every primed column left the selection', () => {
+  const { queries } = buildQuery(rawFormData, {
+    ownState: { rawSummaryColumns: ['ghost_col'] },
+  });
+
+  expect(queries).toHaveLength(1);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - raw records summary totals adds a SUM totals query when summary columns are primed', () => {
+  const { queries } = buildQuery(rawFormData, {
+    ownState: { rawSummaryColumns: ['num'] },
+  });
+
+  expect(queries).toHaveLength(2);
+  expect(queries[1]).toEqual(
+    expect.objectContaining({
+      columns: [],
+      row_limit: 0,
+      row_offset: 0,
+      metrics: [
+        {
+          expressionType: 'SIMPLE',
+          aggregate: 'SUM',
+          column: { column_name: 'num' },
+          label: 'num',
+        },
+      ],
+    }),
+  );
+  expect(queries[1].orderby).toBeUndefined();
+});
+
+test('plugin-chart-ag-grid-table buildQuery - raw records summary totals adds no totals query without primed summary columns', () => {
+  const { queries } = buildQuery(rawFormData, { ownState: {} });
+  expect(queries).toHaveLength(1);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - raw records summary totals adds no totals query when show_totals is off', () => {
+  const { queries } = buildQuery(
+    { ...rawFormData, show_totals: false },
+    { ownState: { rawSummaryColumns: ['num'] } },
+  );
+  expect(queries).toHaveLength(1);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - raw records summary totals keeps the totals query last with server pagination', () => {
+  const { queries } = buildQuery(
+    { ...rawFormData, server_pagination: true },
+    { ownState: { rawSummaryColumns: ['num'] } },
+  );
+
+  expect(queries).toHaveLength(3);
+  expect(queries[1].is_rowcount).toBe(true);
+  expect(queries[2].columns).toEqual([]);
+  expect(queries[2].row_limit).toBe(0);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - raw records summary totals keeps aggregate-mode totals metrics untouched', () => {
+  const { queries } = buildQuery(
+    {
+      viz_type: VizType.Table,
+      datasource: '11__table',
+      query_mode: QueryMode.Aggregate,
+      groupby: ['state'],
+      metrics: ['count'],
+      show_totals: true,
+    },
+    { ownState: {} },
+  );
+
+  expect(queries).toHaveLength(2);
+  expect(queries[1].columns).toEqual([]);
+  expect(queries[1].metrics).toEqual(['count']);
+});
+
+test("plugin-chart-ag-grid-table buildQuery - raw records summary totals defaults aggregate-mode totals to the metric's own aggregate", () => {
+  const simpleMetric = {
+    expressionType: 'SIMPLE' as const,
+    column: { column_name: 'sales' },
+    aggregate: 'SUM' as const,
+    label: 'sum_sales',
+  };
+  const { queries } = buildQuery(
+    {
+      viz_type: VizType.Table,
+      datasource: '11__table',
+      query_mode: QueryMode.Aggregate,
+      groupby: ['state'],
+      metrics: [simpleMetric],
+      show_totals: true,
+    },
+    { ownState: {} },
+  );
+
+  expect(queries[1].metrics).toEqual([simpleMetric]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - raw records summary totals keeps COUNT_DISTINCT in aggregate-mode totals by default', () => {
+  const countDistinctMetric = {
+    expressionType: 'SIMPLE' as const,
+    column: { column_name: 'contract_id' },
+    aggregate: 'COUNT_DISTINCT' as const,
+    label: 'contracts',
+  };
+  const { queries } = buildQuery(
+    {
+      viz_type: VizType.Table,
+      datasource: '11__table',
+      query_mode: QueryMode.Aggregate,
+      groupby: ['state'],
+      metrics: [countDistinctMetric],
+      show_totals: true,
+    },
+    { ownState: {} },
+  );
+
+  expect(queries[1].metrics).toEqual([countDistinctMetric]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - raw records summary totals overrides aggregate-mode totals to AVG for a simple metric when totals_aggregate is set', () => {
+  const simpleMetric = {
+    expressionType: 'SIMPLE' as const,
+    column: { column_name: 'sales' },
+    aggregate: 'SUM' as const,
+    label: 'sum_sales',
+  };
+  const { queries } = buildQuery(
+    {
+      viz_type: VizType.Table,
+      datasource: '11__table',
+      query_mode: QueryMode.Aggregate,
+      groupby: ['state'],
+      metrics: [simpleMetric],
+      show_totals: true,
+      totals_aggregate: 'AVG',
+    },
+    { ownState: {} },
+  );
+
+  // Main query keeps the metric's own aggregation.
+  expect(queries[0].metrics).toEqual([simpleMetric]);
+  // Summary query uses the chosen totals aggregate instead.
+  expect(queries[1].metrics).toEqual([{ ...simpleMetric, aggregate: 'AVG' }]);
+});
+
+test('plugin-chart-ag-grid-table buildQuery - raw records summary totals applies totals_aggregate to raw-mode summary columns', () => {
+  const { queries } = buildQuery(
+    { ...rawFormData, totals_aggregate: 'AVG' },
+    { ownState: { rawSummaryColumns: ['num'] } },
+  );
+
+  expect(queries[1].metrics).toEqual([
+    {
+      expressionType: 'SIMPLE',
+      aggregate: 'AVG',
+      column: { column_name: 'num' },
+      label: 'num',
+    },
+  ]);
+});
+
+const serverPaginationFormData: TableChartFormData = {
+  ...basicFormData,
+  server_pagination: true,
+};
+
+test('plugin-chart-ag-grid-table buildQuery - server pagination row limit uses user row limit when it is lower than server page size', () => {
+  const { queries } = buildQuery(
+    {
+      ...serverPaginationFormData,
+      row_limit: 10,
+      server_page_length: 20,
+      slice_id: 101,
+    },
+    {
+      ownState: {
+        currentPage: 0,
+        pageSize: 20,
+      },
+    },
+  );
+
+  expect(queries[0]).toMatchObject({
+    row_limit: 10,
+    row_offset: 0,
+  });
+});
+
+test('plugin-chart-ag-grid-table buildQuery - server pagination row limit limits server page size by remaining rows inside user row limit', () => {
+  const { queries } = buildQuery(
+    {
+      ...serverPaginationFormData,
+      row_limit: 120,
+      server_page_length: 50,
+      slice_id: 102,
+    },
+    {
+      ownState: {
+        currentPage: 2,
+        pageSize: 50,
+      },
+    },
+  );
+
+  expect(queries[0]).toMatchObject({
+    row_limit: 20,
+    row_offset: 100,
+  });
+});
+
+test('plugin-chart-ag-grid-table buildQuery - server pagination row limit clamps pages beyond the row limit instead of emitting row_limit: 0', () => {
+  const { queries } = buildQuery(
+    {
+      ...serverPaginationFormData,
+      row_limit: 120,
+      server_page_length: 50,
+      slice_id: 103,
+    },
+    {
+      ownState: {
+        // Page 5 is well past the cap; offset would be 250 > 120, which
+        // previously made row_limit collapse to 0 ("no limit").
+        currentPage: 5,
+        pageSize: 50,
+      },
+    },
+  );
+
+  expect(queries[0].row_limit).not.toBe(0);
+  expect(queries[0]).toMatchObject({
+    row_limit: 20,
+    row_offset: 100,
+  });
+});
+
+test('plugin-chart-ag-grid-table buildQuery - server pagination row limit restores the full first-page row limit after a filter change reset', () => {
+  // Uncached export lets us seed cachedChanges directly; the default
+  // export overrides extras with its own closure.
+  const { queries } = buildQueryUncached(
+    {
+      ...serverPaginationFormData,
+      row_limit: 120,
+      server_page_length: 50,
+      slice_id: 104,
+    },
+    {
+      // User was on the capped last page (row_limit would be 20)...
+      ownState: {
+        currentPage: 2,
+        pageSize: 50,
+      },
+      // ...then an external filter changed, so the cached filters differ
+      // from the current ones and pagination resets to page 0.
+      extras: {
+        cachedChanges: {
+          104: [{ col: 'state', op: '==', val: 'previous' }],
+        },
+      },
+    },
+  );
+
+  expect(queries[0].row_limit).not.toBe(0);
+  expect(queries[0]).toMatchObject({
+    row_limit: 50,
+    row_offset: 0,
+  });
+});
+
+test('plugin-chart-ag-grid-table buildQuery - server pagination row limit compares BigInt filter values without throwing', () => {
+  // Integers outside the safe range arrive as native BigInt values
+  // (json-bigint), e.g. from a cross filter on a large ID column.
+  const { queries } = buildQueryUncached(
+    {
+      ...serverPaginationFormData,
+      slice_id: 108,
+      extra_form_data: {
+        filters: [{ col: 'id', op: 'IN', val: [BigInt('9007199254740993')] }],
+      },
+    },
+    {
+      ownState: { currentPage: 2, pageSize: 50 },
+      extras: {
+        cachedChanges: {
+          108: [{ col: 'id', op: 'IN', val: [BigInt('9007199254740995')] }],
+        },
+      },
+      hooks: { setDataMask: jest.fn(), setCachedChanges: jest.fn() },
+    },
+  );
+
+  expect(queries[0]).toMatchObject({ row_offset: 0 });
+});
+
+test('plugin-chart-ag-grid-table buildQuery - server pagination row limit keeps the full export row limit on a download after a filter change', () => {
+  // A CSV/JSON export uses the same buildQuery, so a filter-reset caused
+  // by stale cachedChanges must not shrink the export to the page size.
+  const { queries } = buildQueryUncached(
+    {
+      ...serverPaginationFormData,
+      row_limit: 120,
+      server_page_length: 50,
+      result_format: 'csv',
+      slice_id: 107,
+    },
+    {
+      ownState: {
+        currentPage: 2,
+        pageSize: 50,
+      },
+      extras: {
+        cachedChanges: {
+          107: [{ col: 'state', op: '==', val: 'previous' }],
+        },
+      },
+    },
+  );
+
+  expect(queries[0]).toMatchObject({
+    row_limit: 120,
+    row_offset: 0,
+  });
+});
+
+test('plugin-chart-ag-grid-table buildQuery - server pagination row limit persists the user page size, not the capped limit, on filter reset', () => {
+  const setDataMask = jest.fn();
+  buildQueryUncached(
+    {
+      ...serverPaginationFormData,
+      row_limit: 120,
+      server_page_length: 50,
+      slice_id: 106,
+    },
+    {
+      // On the capped last page, the per-request row_limit is 20.
+      ownState: {
+        currentPage: 2,
+        pageSize: 50,
+      },
+      extras: {
+        cachedChanges: {
+          106: [{ col: 'state', op: '==', val: 'previous' }],
+        },
+      },
+      hooks: { setDataMask, setCachedChanges: jest.fn() },
+    },
+  );
+
+  // The persisted page size must stay 50, not collapse to the capped 20.
+  expect(setDataMask).toHaveBeenCalledWith(
+    expect.objectContaining({
+      ownState: expect.objectContaining({
+        currentPage: 0,
+        pageSize: 50,
+      }),
+    }),
+  );
+});
+
+test('plugin-chart-ag-grid-table buildQuery - server pagination row limit applies the configured row limit when pagination is disabled via page size 0', () => {
+  // server_page_length: 0 means "no pagination"; the request must still
+  // honor the configured row limit instead of emitting row_limit: 0,
+  // which the backend treats as "no limit".
+  const { queries } = buildQuery(
+    {
+      ...serverPaginationFormData,
+      row_limit: 1000,
+      server_page_length: 0,
+      slice_id: 108,
+    },
+    {
+      ownState: {
+        currentPage: 0,
+        pageSize: 0,
+      },
+    },
+  );
+
+  expect(queries[0]).toMatchObject({
+    row_limit: 1000,
+    row_offset: 0,
+  });
+});
+
+test('plugin-chart-ag-grid-table buildQuery - server pagination row limit restores the configured row limit on filter reset when pagination is disabled', () => {
+  const { queries } = buildQueryUncached(
+    {
+      ...serverPaginationFormData,
+      row_limit: 1000,
+      server_page_length: 0,
+      slice_id: 109,
+    },
+    {
+      ownState: {
+        currentPage: 0,
+        pageSize: 0,
+      },
+      extras: {
+        cachedChanges: {
+          109: [{ col: 'state', op: '==', val: 'previous' }],
+        },
+      },
+    },
+  );
+
+  expect(queries[0]).toMatchObject({
+    row_limit: 1000,
+    row_offset: 0,
+  });
+});
+
+test('plugin-chart-ag-grid-table buildQuery - server pagination row limit falls back to the page size when no row limit is configured', () => {
+  const { queries } = buildQuery(
+    {
+      ...serverPaginationFormData,
+      row_limit: undefined,
+      server_page_length: 50,
+      slice_id: 105,
+    },
+    {
+      ownState: {
+        currentPage: 3,
+        pageSize: 50,
+      },
+    },
+  );
+
+  expect(queries[0]).toMatchObject({
+    row_limit: 50,
+    row_offset: 150,
   });
 });
 
