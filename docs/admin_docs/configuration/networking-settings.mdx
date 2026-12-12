@@ -135,6 +135,48 @@ running a custom auth postback endpoint), you can add the endpoints to `WTF_CSRF
 3. Verify data is flowing
    - Once SSH tunneling has been enabled, go to SQL Lab and write a query to verify data is properly flowing.
 
+### Verifying the SSH server's host key
+
+By default Superset opens a tunnel without checking the host key the SSH server presents.
+To verify it, store the server's expected public host key on the tunnel as
+`server_host_key`, in authorized-key form (`<key type> <base64>`, an optional trailing comment
+is ignored), for example `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA...`. One way to read it is
+`ssh-keyscan -t ed25519 <ssh host>`, run from a trusted network, dropping the leading host name.
+
+Before each tunnel is opened, Superset connects to the SSH server, reads the host key it
+presents and compares it with `server_host_key`. If they differ, or the stored value can't be
+parsed, the connection fails with "The SSH server host key could not be verified against the
+expected key." If the server has host keys of several types, store the type it presents to
+Superset.
+
+The connection form has no field for `server_host_key`. Set it through the database API, in
+the `ssh_tunnel` object of `POST /api/v1/database/` or `PUT /api/v1/database/<pk>`. The
+`ssh_tunnel` object needs the tunnel's `password` or `private_key` as well:
+
+```json
+{
+  "ssh_tunnel": {
+    "server_address": "bastion.example.com",
+    "server_port": 22,
+    "username": "superset",
+    "private_key": "<the private key, PEM-encoded>",
+    "server_host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA..."
+  }
+}
+```
+
+The host key is a public key, so it is returned in API responses and included in database
+exports.
+
+To require verification for every tunnel, set this in `superset_config.py`:
+
+```python
+SSH_TUNNEL_STRICT_HOST_KEY_CHECKING = True  # default: False
+```
+
+With it enabled, a tunnel that has no `server_host_key` is refused instead of opened. Tunnels
+that do have a `server_host_key` are verified whether or not the setting is enabled.
+
 ## Domain Sharding
 
 :::note
