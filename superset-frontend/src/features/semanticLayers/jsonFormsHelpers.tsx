@@ -16,23 +16,40 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { isEqual } from 'lodash-es';
+import type { ErrorObject } from 'ajv';
 import { t } from '@apache-superset/core/translation';
-import { FormItem, Select } from '@superset-ui/core/components';
+import { css, type SupersetTheme } from '@apache-superset/core/theme';
+import { Collapse, FormItem, Select } from '@superset-ui/core/components';
+import { InputNumber } from '@superset-ui/core/components/Input';
+import { Icons } from '@superset-ui/core/components/Icons';
 import { Spin } from '@superset-ui/core/components/Spin';
-import { useJsonForms, withJsonFormsControlProps } from '@jsonforms/react';
+import {
+  JsonFormsDispatch,
+  useJsonForms,
+  withJsonFormsControlProps,
+  withJsonFormsLayoutProps,
+} from '@jsonforms/react';
 import type {
   JsonSchema,
   UISchemaElement,
   ControlProps,
+  ControlElement,
+  Layout,
+  LayoutProps,
+  OwnPropsOfJsonFormsRenderer,
 } from '@jsonforms/core';
 import {
   Actions,
   rankWith,
   and,
+  isIntegerControl,
+  isNumberControl,
   isStringControl,
+  or,
   schemaMatches,
+  uiTypeIs,
 } from '@jsonforms/core';
 import {
   rendererRegistryEntries,
@@ -52,6 +69,67 @@ export function hasPemBoundaries(value: unknown): value is string {
       value,
     )
   );
+}
+
+/**
+ * Layout hints a provider may put on a configuration field's JSON Schema.
+ * All are optional; a schema without them renders as a plain vertical form.
+ * See the semantic layer extension docs for what each one does.
+ */
+type FieldSchema = JsonSchema & {
+  examples?: unknown[];
+  'x-advanced'?: boolean;
+  'x-dependsOn'?: string[];
+  'x-help-visible'?: boolean;
+  'x-hidden'?: boolean;
+  'x-input-type'?: string;
+  'x-row'?: string;
+  'x-unit'?: string;
+  /** False when the description only repeats the label. */
+  'x-tooltip'?: boolean;
+  /** Placeholder per missing dependency, e.g. `{token: 'Enter a token first'}`. */
+  'x-pending'?: Record<string, string>;
+};
+
+/** Descriptions go into the label tooltip unless the field can't be filled without them. */
+function showsHelp(schema: JsonSchema): boolean {
+  const field = schema as FieldSchema;
+  return field['x-help-visible'] === true || field['x-input-type'] === 'pem';
+}
+
+/** The first `examples` entry, shown as "e.g. …" (a PEM example is shown as is). */
+function exampleOf(schema: JsonSchema): string {
+  const field = schema as FieldSchema;
+  const { examples } = field;
+  if (!Array.isArray(examples) || examples.length === 0) return '';
+  const example = String(examples[0]);
+  return field['x-input-type'] === 'pem'
+    ? example
+    : t('e.g. %(example)s', { example });
+}
+
+function tooltipOf(schema: JsonSchema): string | undefined {
+  return (schema as FieldSchema)['x-tooltip'] === false
+    ? undefined
+    : schema.description;
+}
+
+/** Label tooltip with the info icon the database form uses. */
+function labelTooltip(title: unknown) {
+  return typeof title === 'string' && title
+    ? {
+        title,
+        // Focusable so keyboard users can open the tooltip too.
+        trigger: ['hover', 'focus'] as ('hover' | 'focus')[],
+        icon: <Icons.InfoCircleOutlined iconSize="s" tabIndex={0} />,
+      }
+    : undefined;
+}
+
+function helpProps(schema: JsonSchema) {
+  return showsHelp(schema)
+    ? { extra: schema.description }
+    : { tooltip: labelTooltip(tooltipOf(schema)) };
 }
 
 /** Only collapse a nullable password, not a genuine choice of auth methods. */
@@ -85,12 +163,12 @@ function SchemaTextControl(props: ControlProps) {
   const uischema = {
     ...props.uischema,
     formItemProps: {
-      extra: schema.description,
       ...(
         props.uischema as UISchemaElement & {
           formItemProps?: Record<string, unknown>;
         }
       ).formItemProps,
+      ...helpProps(schema),
       ...(missingBoundaries
         ? {
             help: t('Include matching BEGIN and END private key lines.'),
@@ -99,9 +177,10 @@ function SchemaTextControl(props: ControlProps) {
         : {}),
     },
     options: {
-      placeholderText: schema.examples?.[0],
+      // An empty placeholder stops the renderer from echoing the label.
+      placeholderText: exampleOf(schema),
       ...props.uischema.options,
-      // The description is visible below the field, not repeated in a tooltip.
+      // The tooltip goes through formItemProps so it can carry the info icon.
       tooltip: undefined,
       type: pem
         ? 'multiline'
@@ -254,6 +333,35 @@ export function areDependenciesSatisfied(
   });
 }
 
+function firstMissingDependency(
+  dependencies: string[],
+  data: Record<string, unknown>,
+  schema?: JsonSchema,
+): string | undefined {
+  return dependencies.find(
+    dep => !areDependenciesSatisfied([dep], data, schema),
+  );
+}
+
+/** A dynamic list that can't be discovered yet; any stored value stays visible. */
+function PendingSelect(props: ControlProps & { placeholder: string }) {
+  return (
+    <FormItem
+      label={props.label}
+      required={props.required}
+      {...helpProps(props.schema)}
+    >
+      <Select
+        ariaLabel={props.label || undefined}
+        value={(props.data as string | number | undefined) ?? undefined}
+        options={[]}
+        disabled
+        placeholder={props.placeholder}
+      />
+    </FormItem>
+  );
+}
+
 /**
  * Renderer for fields marked `x-dynamic` in the JSON Schema.
  * Shows a loading spinner inside the input while the schema is being
@@ -311,14 +419,36 @@ export function DynamicFieldControl(props: ControlProps) {
     [enumValues, enumNames],
   );
 
+  // ``x-pending``: until its inputs are filled, a discovered list shows as
+  // a disabled select that says which input it is waiting for. Once the
+  // inputs are filled the field behaves as before, so manual entry still
+  // works while discovery runs.
+  const pending = (props.schema as FieldSchema)['x-pending'];
+  const missingDep =
+    pending && Array.isArray(deps) && !enumValues?.length
+      ? firstMissingDependency(
+          (deps as string[]).filter(dep => dep !== fieldName),
+          (cfgData as Record<string, unknown>) ?? {},
+          props.rootSchema,
+        )
+      : undefined;
+  if (pending && missingDep) {
+    return (
+      <PendingSelect
+        {...props}
+        placeholder={pending[missingDep] ?? t('Not available yet')}
+      />
+    );
+  }
+
   if (enumValues && enumValues.length > 0) {
     const placeholder = (props.uischema?.options as Record<string, unknown>)
       ?.placeholderText as string | undefined;
     return (
       <FormItem
         label={props.label}
-        extra={props.schema.description}
         required={props.required}
+        {...helpProps(props.schema)}
       >
         <Select
           ariaLabel={props.label || undefined}
@@ -399,11 +529,8 @@ function EnumNamesControl(props: ControlProps) {
     [enumValues, enumNames],
   );
 
-  const tooltip = (props.uischema?.options as Record<string, unknown>)
-    ?.tooltip as string | undefined;
-
   return (
-    <FormItem label={props.label} tooltip={tooltip}>
+    <FormItem label={props.label} {...helpProps(props.schema)}>
       <Select
         ariaLabel={props.label || undefined}
         value={props.data ?? undefined}
@@ -484,11 +611,8 @@ export function MultiEnumControl(props: ControlProps) {
 
   const value = Array.isArray(props.data) ? (props.data as unknown[]) : [];
 
-  const tooltip = (props.uischema?.options as Record<string, unknown>)
-    ?.tooltip as string | undefined;
-
   return (
-    <FormItem label={props.label} tooltip={tooltip}>
+    <FormItem label={props.label} {...helpProps(props.schema)}>
       <Select
         ariaLabel={props.label || undefined}
         mode="multiple"
@@ -531,8 +655,202 @@ export const multiEnumEntry = {
   renderer: MultiEnumRenderer,
 };
 
+const unitLabel = (unit: string) =>
+  ({
+    seconds: t('seconds'),
+    minutes: t('minutes'),
+    hours: t('hours'),
+    days: t('days'),
+    rows: t('rows'),
+    pages: t('pages'),
+  })[unit] ?? unit;
+
+/** A cleared nullable number stores null; any other cleared number is removed. */
+function clearedNumber(schema: JsonSchema): null | undefined {
+  return Array.isArray(schema.type) && schema.type.includes('null')
+    ? null
+    : undefined;
+}
+
+/** Numbers render as a full-width input with an optional unit, never as a slider. */
+export function NumberControl(props: ControlProps) {
+  const schema = props.schema as FieldSchema;
+  const unit = schema['x-unit'];
+  // Show the default only until the user edits the field: once cleared, a
+  // controlled default would refill the input mid-edit (30 -> "3" -> "30").
+  const [edited, setEdited] = useState(false);
+  if (!props.visible) return null;
+  return (
+    <FormItem
+      label={props.label}
+      required={props.required}
+      validateStatus={props.errors ? 'error' : undefined}
+      help={props.errors || undefined}
+      {...helpProps(schema)}
+    >
+      <InputNumber
+        aria-label={props.label || undefined}
+        css={{ width: '100%' }}
+        // JSON Forms doesn't write defaults into the data; show them anyway.
+        value={
+          typeof props.data === 'number'
+            ? props.data
+            : !edited &&
+                props.data === undefined &&
+                typeof schema.default === 'number'
+              ? schema.default
+              : null
+        }
+        min={schema.minimum}
+        max={schema.maximum}
+        precision={
+          ([] as unknown[]).concat(schema.type).includes('integer')
+            ? 0
+            : undefined
+        }
+        placeholder={exampleOf(schema) || undefined}
+        suffix={unit ? unitLabel(unit) : undefined}
+        disabled={!props.enabled}
+        onChange={value => {
+          setEdited(true);
+          props.handleChange(
+            props.path,
+            typeof value === 'number' ? value : clearedNumber(schema),
+          );
+        }}
+      />
+    </FormItem>
+  );
+}
+const NumberRenderer = withJsonFormsControlProps(NumberControl);
+const numberEntry = {
+  // Rank 4 beats the vendor slider (3) for bounded numbers.
+  tester: rankWith(
+    4,
+    and(
+      or(isNumberControl, isIntegerControl),
+      schemaMatches(s => !Array.isArray(s?.enum)),
+    ),
+  ),
+  renderer: NumberRenderer,
+};
+
+function scopeField(element: UISchemaElement): string | undefined {
+  const { scope } = element as ControlElement;
+  return typeof scope === 'string' ? scope.split('/').pop() : undefined;
+}
+
+/** The top-level property an AJV error belongs to. */
+function topLevelFieldOf(error: ErrorObject): string {
+  return (
+    error.instancePath.split('/')[1] ||
+    ((error.params as { missingProperty?: string })?.missingProperty ?? '')
+  );
+}
+
+function fieldsOf(elements: UISchemaElement[]): string[] {
+  return elements.flatMap(element =>
+    'elements' in element
+      ? fieldsOf((element as Layout).elements)
+      : (scopeField(element) ?? []),
+  );
+}
+
+// Lines the section up with the fields above it. The doubled class outranks
+// antd's own collapse padding and that of modals that pad every collapse;
+// child combinators keep it off any collapse nested inside the section.
+const advancedStyles = (theme: SupersetTheme) => css`
+  && > .ant-collapse-item > .ant-collapse-header {
+    padding-inline: 0;
+    color: ${theme.colorTextSecondary};
+  }
+  && > .ant-collapse-item > .ant-collapse-panel > .ant-collapse-body {
+    padding-inline: 0;
+  }
+`;
+
+/** ``x-advanced`` fields: closed by default, opened when one shows an error. */
+export function AdvancedLayout({
+  uischema,
+  schema,
+  path,
+  enabled,
+  renderers: layoutRenderers,
+  cells,
+}: LayoutProps) {
+  const { core } = useJsonForms();
+  const { elements } = uischema as Layout;
+  const fields = useMemo(() => fieldsOf(elements), [elements]);
+  // Any validation mode: the host may disable saving while errors exist,
+  // so waiting for errors to be shown would leave the cause hidden.
+  const hasError = (core?.errors ?? []).some(error =>
+    fields.includes(topLevelFieldOf(error)),
+  );
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (hasError) setOpen(true);
+  }, [hasError]);
+  return (
+    <Collapse
+      ghost
+      className="advanced-settings"
+      css={advancedStyles}
+      activeKey={open ? ['advanced'] : []}
+      onChange={keys => setOpen(([] as string[]).concat(keys).length > 0)}
+      items={[
+        {
+          key: 'advanced',
+          // Mounted while closed so hidden fields still backfill defaults.
+          forceRender: true,
+          label: t('Advanced settings'),
+          children: elements.map((element, index) => (
+            <JsonFormsDispatch
+              key={index}
+              uischema={element}
+              schema={schema}
+              path={path}
+              enabled={enabled}
+              renderers={layoutRenderers}
+              cells={cells}
+            />
+          )),
+        },
+      ]}
+    />
+  );
+}
+const advancedEntry = {
+  // Rank 10 beats the vendor Group layout (2).
+  tester: rankWith(
+    10,
+    and(uiTypeIs('Group'), (ui: UISchemaElement) => !!ui.options?.advanced),
+  ),
+  renderer: withJsonFormsLayoutProps(AdvancedLayout),
+};
+
 export const renderers = [
-  ...rendererRegistryEntries,
+  ...rendererRegistryEntries.map(({ renderer: Renderer, ...entry }) => ({
+    ...entry,
+    renderer: function VendorHelpRenderer(props: OwnPropsOfJsonFormsRenderer) {
+      const uischema = props.uischema as UISchemaElement & {
+        formItemProps?: Record<string, unknown>;
+      };
+      const formItemProps = uischema?.formItemProps;
+      // Keep the generated UI schema plain data; add the focusable icon only
+      // at the vendor rendering boundary, including plain enums and choices.
+      const withHelp =
+        typeof formItemProps?.tooltip === 'string'
+          ? {
+              ...uischema,
+              formItemProps: {
+                ...formItemProps,
+                tooltip: labelTooltip(formItemProps.tooltip),
+              },
+            }
+          : uischema;
+      return <Renderer {...props} uischema={withHelp} />;
+    },
+  })),
   textEntry,
   nullablePasswordEntry,
   constEntry,
@@ -540,6 +858,8 @@ export const renderers = [
   enumNamesEntry,
   multiEnumEntry,
   dynamicFieldEntry,
+  numberEntry,
+  advancedEntry,
 ];
 
 /**
@@ -594,45 +914,94 @@ export function sanitizeSchema(schema: JsonSchema): JsonSchema {
   return { ...schema, properties } as JsonSchema;
 }
 
+function controlFor(key: string, prop: FieldSchema): UISchemaElement {
+  const options: Record<string, unknown> = {};
+  const placeholder = exampleOf(prop);
+  if (placeholder) options.placeholderText = placeholder;
+  // Our renderers add help themselves; this plain-data copy is for the
+  // vendor ones (booleans, plain enums, auth choices).
+  const tooltip = tooltipOf(prop);
+  const formItemProps = showsHelp(prop)
+    ? { extra: prop.description }
+    : tooltip
+      ? { tooltip }
+      : undefined;
+  return {
+    type: 'Control',
+    scope: `#/properties/${key}`,
+    ...(Object.keys(options).length > 0 ? { options } : {}),
+    ...(formItemProps ? { formItemProps } : {}),
+  } as UISchemaElement;
+}
+
+/** Fields sharing an `x-row` value sit side by side at the first one's position. */
+function withRows(
+  keys: string[],
+  properties: Record<string, FieldSchema>,
+): UISchemaElement[] {
+  const rows = new Map<string, UISchemaElement[]>();
+  const elements: UISchemaElement[] = [];
+  for (const key of keys) {
+    const control = controlFor(key, properties[key]);
+    const row = properties[key]['x-row'];
+    if (!row) elements.push(control);
+    else if (rows.has(row)) rows.get(row)!.push(control);
+    else {
+      const rowElements = [control];
+      rows.set(row, rowElements);
+      elements.push({
+        type: 'HorizontalLayout',
+        elements: rowElements,
+      } as UISchemaElement);
+    }
+  }
+  for (const row of rows.values()) {
+    if (row.length < 2) continue;
+    // Share the row evenly; the vendor layout defaults to half width each.
+    const columns = Math.floor(24 / row.length);
+    row.forEach(control =>
+      Object.assign(control, { layoutProps: { columns } }),
+    );
+  }
+  return elements.map(element =>
+    'elements' in element && (element as Layout).elements.length === 1
+      ? (element as Layout).elements[0]
+      : element,
+  );
+}
+
 /**
- * Builds a JSON Forms UI schema from a JSON Schema, using the first
- * `examples` entry as placeholder text for each string property.
+ * Builds a JSON Forms UI schema from a provider's JSON Schema, in
+ * `x-propertyOrder` (or property) order. Provider layout hints:
+ * `x-row` places fields side by side, `x-advanced` moves fields into a
+ * collapsed "Advanced settings" section at the end, and `x-hidden` fields are
+ * not rendered (their stored values stay in the form data). The first
+ * `examples` entry becomes the placeholder.
  */
 export function buildUiSchema(schema: JsonSchema): UISchemaElement | undefined {
   if (!schema.properties) return undefined;
-
-  // Use explicit property order from backend if available,
-  // otherwise fall back to the JSON object key order
+  const properties = schema.properties as Record<string, FieldSchema>;
   const propertyOrder: string[] =
     ((schema as Record<string, unknown>)['x-propertyOrder'] as string[]) ??
-    Object.keys(schema.properties);
+    Object.keys(properties);
+  const keys = propertyOrder.filter(
+    key =>
+      typeof properties[key] === 'object' &&
+      properties[key] !== null &&
+      // A hidden const still has to mount to write its value.
+      (!properties[key]['x-hidden'] || 'const' in properties[key]),
+  );
+  const main = keys.filter(key => !properties[key]['x-advanced']);
+  const advanced = keys.filter(key => properties[key]['x-advanced']);
 
-  const elements = propertyOrder
-    .filter(key => key in (schema.properties ?? {}))
-    .map(key => {
-      const prop = schema.properties![key];
-      const control: Record<string, unknown> = {
-        type: 'Control',
-        scope: `#/properties/${key}`,
-      };
-      if (typeof prop === 'object' && prop !== null) {
-        const options: Record<string, unknown> = {};
-        if (
-          'examples' in prop &&
-          Array.isArray(prop.examples) &&
-          prop.examples.length > 0
-        ) {
-          options.placeholderText = String(prop.examples[0]);
-        }
-        if ('description' in prop && typeof prop.description === 'string') {
-          options.tooltip = prop.description;
-        }
-        if (Object.keys(options).length > 0) {
-          control.options = options;
-        }
-      }
-      return control;
-    });
+  const elements = withRows(main, properties);
+  if (advanced.length > 0) {
+    elements.push({
+      type: 'Group',
+      options: { advanced: true },
+      elements: withRows(advanced, properties),
+    } as UISchemaElement);
+  }
   return { type: 'VerticalLayout', elements } as UISchemaElement;
 }
 
