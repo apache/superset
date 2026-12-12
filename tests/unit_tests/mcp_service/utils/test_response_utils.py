@@ -58,6 +58,39 @@ def test_explicit_temporal_column_preserves_other_metadata() -> None:
     ] == original
 
 
+def test_format_data_columns_uses_display_label() -> None:
+    data: list[dict[str, Any]] = [{"sum__net": 1, "region": "west"}]
+    columns = format_data_columns(
+        data,
+        ["sum__net", "region"],
+        display_labels={"sum__net": "Net Revenue (USD)"},
+    )
+    assert [c.name for c in columns] == ["sum__net", "region"]
+    assert [c.display_name for c in columns] == ["Net Revenue (USD)", "Region"]
+
+
+def test_format_data_columns_falls_back_to_title_case() -> None:
+    data: list[dict[str, Any]] = [{"sum__net": 1}]
+    assert format_data_columns(data, ["sum__net"])[0].display_name == "Sum  Net"
+    assert (
+        format_data_columns(data, ["sum__net"], display_labels={})[0].display_name
+        == "Sum  Net"
+    )
+
+
+def test_format_data_columns_ignores_label_for_missing_column() -> None:
+    data: list[dict[str, Any]] = [{"region": "west"}]
+    columns = format_data_columns(data, ["region"], display_labels={"other": "Other"})
+    assert [c.display_name for c in columns] == ["Region"]
+
+
+@pytest.mark.parametrize("label", ["Ingresos (€)", "売上"])
+def test_format_data_columns_keeps_unicode_labels(label: str) -> None:
+    data: list[dict[str, Any]] = [{"rev": 1}]
+    columns = format_data_columns(data, ["rev"], display_labels={"rev": label})
+    assert columns[0].display_name == label
+
+
 class TestFormatDataColumns:
     """Test format_data_columns function."""
 

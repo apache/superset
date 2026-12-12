@@ -1174,3 +1174,58 @@ async def test_chart_query_failure_shows_engine_error_to_signed_in_users_only(
     else:
         assert chart_error.startswith(f"Chart data failed: {engine_error}")
         assert all(engine_error in text for text in chart_notifications)
+
+
+def _labelled_summary(labels: dict[str, str], rows: list[dict[str, Any]]) -> Any:
+    from superset.mcp_service.dashboard.schemas import GetDashboardDataRequest
+    from superset.mcp_service.dashboard.tool.get_dashboard_data import (
+        _summarize_chart_data,
+    )
+
+    result = _chart_data(1, "Revenue", rows=rows)
+    result._display_labels = labels
+    request = GetDashboardDataRequest(identifier=1, fetch_row_limit=100, sample_rows=5)
+    return _summarize_chart_data(result, None, request)
+
+
+def test_dashboard_data_returns_column_labels() -> None:
+    summary = _labelled_summary(
+        {"country": "Ingresos (€)"}, [{"country": "US", "cnt": 10}]
+    )
+    assert summary.column_labels == {"country": "Ingresos (€)"}
+
+
+def test_dashboard_data_column_labels_only_for_returned_columns() -> None:
+    summary = _labelled_summary(
+        {"country": "Country (verbose)", "not_returned": "Hidden"},
+        [{"country": "US"}],
+    )
+    assert summary.column_labels == {"country": "Country (verbose)"}
+
+
+def test_dashboard_data_no_labels_by_default() -> None:
+    assert _labelled_summary({}, [{"country": "US"}]).column_labels == {}
+
+
+def test_dashboard_data_column_labels_cover_every_query_layer() -> None:
+    from superset.mcp_service.chart.schemas import ChartQueryResult
+    from superset.mcp_service.dashboard.schemas import GetDashboardDataRequest
+    from superset.mcp_service.dashboard.tool.get_dashboard_data import (
+        _summarize_chart_data,
+    )
+
+    layers = [
+        ChartQueryResult(
+            query_index=index,
+            columns=[column],
+            data=[{column: 1}],
+            row_count=1,
+            total_rows=1,
+        )
+        for index, column in enumerate(["sum__net", "cnt"])
+    ]
+    result = _chart_data(1, "Mixed", viz="mixed_timeseries", query_results=layers)
+    result._display_labels = {"sum__net": "Net Revenue", "cnt": "Orders", "x": "Hidden"}
+    request = GetDashboardDataRequest(identifier=1, fetch_row_limit=100, sample_rows=5)
+    summary = _summarize_chart_data(result, None, request)
+    assert summary.column_labels == {"sum__net": "Net Revenue", "cnt": "Orders"}

@@ -4061,6 +4061,13 @@ class DashboardChartData(BaseModel):
     chart_name: str = Field(..., description="Chart name")
     chart_type: str = Field(..., description="Chart viz type")
     columns: list[str] = Field(default_factory=list, description="Result column names")
+    column_labels: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "Display label for each returned column that has one; "
+            "use these names when talking to the user"
+        ),
+    )
     sample_data: JsonSafeRows = Field(
         default_factory=list, description="A few example data rows"
     )
