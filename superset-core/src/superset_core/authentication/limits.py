@@ -41,13 +41,15 @@ def check_failure_limit(user_id: int, check: Callable[[], bool]) -> bool | None:
     factor, then shares the per-user limit and lock that sign-in uses. The
     failure is counted before ``check`` runs, so parallel checks cannot
     overshoot the limit, and given back only when ``check`` returns ``True``.
-    If ``check`` raises, the failure stays counted and the exception
-    propagates.
+    Any other result, or an exception, stays counted and is audited; the
+    exception propagates. Treat any return value other than ``True`` as a
+    refusal.
 
     Import it from this module, not from ``superset_core.authentication``:
     the host replaces it here during initialization.
 
-    The counting commits the current database transaction.
+    The counting commits the current database transaction, so call it before
+    staging other writes. What a failed ``check`` staged is rolled back.
 
     Host implementations will replace this function during initialization
     with a concrete implementation providing actual functionality.

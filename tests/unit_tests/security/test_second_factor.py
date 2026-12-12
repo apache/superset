@@ -446,7 +446,7 @@ def test_enforced_role_needing_enrollment_refuses_sign_in(
     assert "_user_id" not in stored
     messages = [message for _, message in stored["_flashes"]]
     assert any("not enrolled" in message for message in messages)
-    assert not any("enroll at" in message for message in messages)
+    assert not any(" at /" in message for message in messages)
 
 
 def test_enforced_role_needing_enrollment_names_the_enroll_page(
@@ -466,7 +466,7 @@ def test_enforced_role_needing_enrollment_names_the_enroll_page(
     assert "_user_id" not in stored
     assert second_factor.PENDING_KEY not in stored
     assert any(
-        "enroll at /extensions/pages/fake.settings" in message
+        "enroll you at /extensions/pages/fake.settings" in message
         for _, message in stored["_flashes"]
     )
 
@@ -934,21 +934,35 @@ def test_check_failure_limit_shares_the_sign_in_lock(
         assert check_failure_limit(user.id, lambda: True) is True
     assert not second_factor.is_locked(user.id)
 
-    # A check that raises stays counted.
+    assert audit == []
+
+    # A check that raises stays counted, and so does a truthy non-True result.
     def broken() -> bool:
         raise RuntimeError("provider error")
 
+    def truthy() -> Any:
+        return 1
+
     with pytest.raises(RuntimeError):
         check_failure_limit(user.id, broken)
+    assert check_failure_limit(user.id, truthy) is False
 
-    for _ in range(second_factor.MAX_USER_FAILURES - 2):
+    # What a failed check staged is rolled back.
+    def stages_a_write() -> bool:
+        user.first_name = "Changed"
+        return False
+
+    assert check_failure_limit(user.id, stages_a_write) is False
+    assert user.first_name == "Second"
+
+    for _ in range(second_factor.MAX_USER_FAILURES - 4):
         assert check_failure_limit(user.id, lambda: False) is False
-    assert audit == []
+    failed = ("UserSecondFactorFailed", {"username": user.username, "user_id": user.id})
+    assert audit == [failed] * (second_factor.MAX_USER_FAILURES - 1)
+    assert not second_factor.is_locked(user.id)
     assert check_failure_limit(user.id, lambda: False) is False
     assert second_factor.is_locked(user.id)
-    assert audit == [
-        ("UserSecondFactorLocked", {"username": user.username, "user_id": user.id})
-    ]
+    assert audit[-2:] == [failed, ("UserSecondFactorLocked", failed[1])]
 
     # Locked: the check is not called, and sign-in is refused too.
     called: list[bool] = []

@@ -779,9 +779,9 @@ elif not passed:
     ...  # invalid code, counted
 ```
 
-The failure is counted before the check runs and given back when it returns `True`; if the check raises, it stays counted. The call commits the current database transaction. Import it from `superset_core.authentication.limits`, where Superset installs it at startup.
+The failure is counted before the check runs and given back only when the check returns `True`; anything else, or an exception, stays counted and is written to the audit log as `UserSecondFactorFailed`. Treat any result other than `True` as a refusal. Counting commits the current database transaction, so call it before staging other writes; what a failed check staged is rolled back. Import it from `superset_core.authentication.limits`, where Superset installs it at startup.
 
-Storage: the generic extension storage REST API lets a signed-in user read and change their own user-scoped keys. Keep factor secrets in server-only values once they exist; see the server-only storage values PR.
+Storage: the generic extension storage REST API lets a signed-in user read and change their own user-scoped keys. Keep factor secrets in server-only values (`PersistentSetOptions(server_only=True)` on set, `get(key, server_only=True)` on read) once they are available; see the server-only storage values PR, [#47420](https://github.com/apache/superset/pull/47420).
 
 Which sign-in paths are covered:
 
@@ -800,6 +800,6 @@ Operator notes:
 - If a factor's extension fails to load, its users sign in without it; Superset logs a warning at startup when any extension fails. Listing their roles in `AUTH_SECOND_FACTOR_REQUIRED_ROLES` makes those sign-ins fail instead.
 - The factor is asked at sign-in only. Browser sessions and JWT refresh tokens issued before a factor was installed or enrolled stay valid until they expire, and `POST /api/v1/security/refresh` keeps issuing access tokens without the factor. Shorten Flask's `PERMANENT_SESSION_LIFETIME` and Flask-JWT-Extended's `JWT_REFRESH_TOKEN_EXPIRES` if every user has to pass the factor sooner.
 - The audit log records a held sign-in as `UserPrimaryAuthSucceeded`, and `UserLoggedIn` once the factor passes. The user's login count and last login time are updated by Flask-AppBuilder at the primary sign-in, before the factor, and are left that way.
-- List the roles that must use a second factor in `AUTH_SECOND_FACTOR_REQUIRED_ROLES`. A member of a listed role is refused sign-in when no installed factor can verify them, so a missing or broken extension cannot silently drop the factor. A member who has not enrolled yet is refused too, with a message naming the factor's `enroll_page`: extension pages load only for a signed-in user, so there is no enrollment-only sign-in. List a role once its members have enrolled; for a later member, an administrator enrolls them, if the factor allows it, or lets them sign in once without the listed role to enroll.
+- List the roles that must use a second factor in `AUTH_SECOND_FACTOR_REQUIRED_ROLES`. A member of a listed role is refused sign-in when no installed factor can verify them, so a missing or broken extension cannot silently drop the factor. A member who has not enrolled yet is refused too, with a message naming the factor's `enroll_page`: extension pages load only for a signed-in user, so there is no enrollment-only sign-in. List a role once its members have enrolled. For a later member, an administrator enrolls them; if the factor needs the user signed in to enroll, verify who they are before letting them sign in without the listed role.
 - Give service accounts API keys, or a role that is not listed.
 - Factors that keep secrets in encrypted extension storage rely on the encrypted-field engine. Prefer `SQLALCHEMY_ENCRYPTED_FIELD_ENGINE = "aes-gcm"`, which authenticates the ciphertext.

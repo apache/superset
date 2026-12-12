@@ -46,8 +46,8 @@ sign-in and per user.
 A user whose role is enforced but who is not enrolled yet (``ENROLL``) is
 refused, and the message names the provider's ``enroll_page``. The host has no
 enrollment-only session: extension pages load only for a signed-in user. An
-administrator enrolls the user, or lets them sign in without the enforced
-role to enroll; or the role is enforced only once its members have enrolled.
+administrator enrolls the user, or the role is enforced only once its members
+have enrolled.
 
 With no provider registered and no enforced role every hook returns before
 touching the session, so sign-in behaves exactly as without this module.
@@ -237,8 +237,7 @@ def _verdict(user: Any) -> tuple[Optional[str], list[str]]:
     if needs_enrollment and enroll_page:
         return __(
             "Your role requires a second sign-in factor and you are not "
-            "enrolled. Ask an administrator to enroll you, or to let you sign "
-            "in to enroll at %(page)s.",
+            "enrolled. Ask an administrator to enroll you at %(page)s.",
             page=enroll_page,
         ), []
     if needs_enrollment:
@@ -385,15 +384,21 @@ def check_failure_limit(user_id: int, check: Callable[[], bool]) -> Optional[boo
     claimed = claim_failure(user_id)
     if claimed is None:
         return None
-    # If ``check`` raises, the failure stays counted.
-    if passed := bool(check()):
-        release(claimed)
-    elif is_locked(user_id):
-        user = security_manager.get_user_by_id(user_id)
-        _log_audit_event(
-            "UserSecondFactorLocked",
-            {"username": getattr(user, "username", None), "user_id": user_id},
-        )
+    passed = False
+    try:
+        # Only ``True`` passes; a check that raises stays counted.
+        passed = check() is True
+    finally:
+        if passed:
+            release(claimed)
+        else:
+            # Drop what a failed check staged; the claim is already committed.
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            user = security_manager.get_user_by_id(user_id)
+            audit = {"username": getattr(user, "username", None), "user_id": user_id}
+            _log_audit_event("UserSecondFactorFailed", audit)
+            if is_locked(user_id):
+                _log_audit_event("UserSecondFactorLocked", audit)
     return passed
 
 
