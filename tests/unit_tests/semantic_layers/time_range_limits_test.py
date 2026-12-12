@@ -48,6 +48,8 @@ from superset.semantic_layers.transport import build_provider_transport
 from superset.time_range_limits.policy import FEATURE_FLAG
 from superset.utils import json
 from tests.fixtures.time_range_semantic_views import (
+    CATEGORY,
+    ORDER_DATE,
     query,
     TimedOrdersView,
     X_AXIS,
@@ -305,25 +307,37 @@ def test_only_the_axis_filter_the_bounds_replace_is_dropped(
 
 
 class GrainedOrdersView(TimedOrdersView):
-    """``TimedOrdersView`` with a month variant of ``ship_date``."""
+    """``TimedOrdersView`` whose ``ship_date`` also offers a month grain."""
 
     def get_dimensions(self) -> set[Dimension]:
         return {
-            *super().get_dimensions(),
+            ORDER_DATE,
+            CATEGORY,
             Dimension(
-                "ship_date_month", "ship_date", pa.timestamp("us"), grain=Grains.MONTH
+                "ship_date",
+                "ship_date",
+                pa.timestamp("us"),
+                grains=frozenset({Grains.MONTH}),
             ),
         }
 
 
 @freeze_time(NOW)
 @pytest.mark.usefixtures("full_api_access", "flag_on")
-@pytest.mark.parametrize("grain,status", [(None, 200), ("P1M", 400)])
-def test_a_filter_grain_widens_the_range_it_bounds(
+@pytest.mark.parametrize(
+    "grain,value,status",
+    [
+        (None, "2026-10-02 : 2026-10-03", 200),
+        ("P1M", "2026-10-02 : 2026-10-03", 200),
+        ("P1M", "2026-10-02 : 2026-10-12", 400),
+    ],
+)
+def test_a_filter_grain_does_not_widen_the_range_it_bounds(
     client: FlaskClient,
     stub_layer: type[SemanticLayer[Any, Any]],
     mocker: MockerFixture,
     grain: str | None,
+    value: str,
     status: int,
 ) -> None:
     view = GrainedOrdersView()
@@ -335,10 +349,7 @@ def test_a_filter_grain_widens_the_range_it_bounds(
             columns=[X_AXIS],
             filters=[
                 tr("order_date", "2026-10-30 : 2026-11-01"),
-                {
-                    **tr("ship_date", "2026-10-02 : 2026-10-03"),
-                    **({"grain": grain} if grain else {}),
-                },
+                {**tr("ship_date", value), **({"grain": grain} if grain else {})},
             ],
         ),
     )
@@ -346,6 +357,13 @@ def test_a_filter_grain_widens_the_range_it_bounds(
     if status == 400:
         assert reason(response) == "MAX_SPAN_EXCEEDED"
         assert view.queries == []
+    else:
+        assert view.provider_filters() == [
+            "order_date < 2026-11-01 00:00:00",
+            "order_date >= 2026-10-30 00:00:00",
+            "ship_date < 2026-10-03 00:00:00",
+            "ship_date >= 2026-10-02 00:00:00",
+        ]
 
 
 class GrainRequiredView(TimedOrdersView):

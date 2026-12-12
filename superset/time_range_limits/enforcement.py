@@ -681,12 +681,11 @@ def _semantic_query_ranges(  # pylint: disable=too-many-arguments
             or value == NO_TIME_RANGE
         ):
             continue
-        since, until = _with_grain(
-            flt.get("grain"),
-            *get_since_until_from_time_range(
-                time_range=value,
-                time_shift=offset if not is_time_series else None,
-            ),
+        # A semantic range filter compares the member's raw value whatever
+        # grain the filter carries, so the grain doesn't widen it.
+        since, until = get_since_until_from_time_range(
+            time_range=value,
+            time_shift=offset if not is_time_series else None,
         )
         if since is not None or until is not None:
             ranges.append((column, since, until, offset, ((kind, index), *comparison)))
