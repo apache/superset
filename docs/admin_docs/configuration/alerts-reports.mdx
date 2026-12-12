@@ -24,6 +24,8 @@ When scheduling an alert or report, you can choose the format used to deliver th
 - **XLSX (Excel)** – chart data attached as a `.xlsx` file. Available for charts only. Data from more than one query is sent as a ZIP archive in the same way; webhook deliveries always use `.xlsx`.
 - **Text** – chart data embedded directly in the email or Slack message body. Available only for charts using a text-based visualization type (e.g. Table, Pivot Table, Paired t-test).
 
+For Table and Pivot Table charts, **Text** applies the chart's number and currency formatting, so the values match what users see in Explore. **CSV** and **XLSX** attachments keep the raw numeric values and column types, with no chart number or currency formatting applied, which suits downstream analysis.
+
 Dashboard reports and alerts are limited to the PDF and PNG formats; the CSV, XLSX, and Text options are only available when scheduling a report or alert for an individual chart.
 
 For alerts (not scheduled reports), PNG/PDF screenshots, chart CSV/XLSX data, and embedded Text tables are only generated when **Enable attachments for alerts** is on in the [Alerts & Reports configuration](#alerts--reports-configuration) (it defaults to the `ALERTS_ATTACH_REPORTS` [feature flag](/admin-docs/configuration/configuring-superset#feature-flags), which is enabled by default). With it off, an alert notification is still sent, but without rendered chart or dashboard content. Individual alerts also have an **Include attachment** toggle at the top of their Content section.
@@ -250,6 +252,20 @@ ALERT_REPORTS_WEBHOOK_HTTPS_ONLY = True
 ```
 
 When enabled, Superset rejects webhook configurations that use `http://` URLs.
+
+#### Internal Targets
+
+By default, Superset refuses to send webhooks to hosts that resolve to a private or internal address: loopback, link-local, private (RFC 1918), carrier-grade NAT, multicast and other non-globally-routable ranges. The check runs before each delivery and again on the address the connection actually reaches. A host that does not resolve is refused too. A refused delivery fails with `Webhook URL target host is not allowed.`
+
+Deployments whose webhook targets live on an internal network (a chat bridge, an on-premises Mattermost or Rocket.Chat, an internal automation server) can turn the check off:
+
+```python
+ALERT_REPORTS_WEBHOOK_ALLOW_INTERNAL_HOSTS = True
+```
+
+Leave it `False` (the default) in any internet-facing deployment. This mirrors the `DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS` setting for dataset imports.
+
+While the check is on, webhook requests ignore the `HTTP(S)_PROXY` / `NO_PROXY` environment variables, `REQUESTS_CA_BUNDLE` / `CURL_CA_BUNDLE`, and `.netrc`. Deployments that must reach their webhook target through a proxy or a custom CA bundle need `ALERT_REPORTS_WEBHOOK_ALLOW_INTERNAL_HOSTS = True`, which restores the standard `requests` behavior and skips the address check.
 
 #### Request Timeout
 
