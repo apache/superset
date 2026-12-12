@@ -81,7 +81,10 @@ ASGIMessage = Mapping[str, Any]
 @pytest.fixture(autouse=True)
 def mock_auth() -> Iterator[Mock]:
     """Make authentication deterministic for list and call requests."""
-    with patch("superset.mcp_service.auth.get_user_from_request") as mock_get_user:
+    with (
+        patch("superset.mcp_service.auth.get_user_from_request") as mock_get_user,
+        patch("superset.mcp_service.middleware.get_user_from_request", mock_get_user),
+    ):
         mock_user = Mock()
         mock_user.id = 1
         mock_user.username = "admin"
