@@ -21,6 +21,7 @@ from typing import Any, Optional
 from flask import current_app as app
 from flask_appbuilder.models.sqla import Model
 from marshmallow import ValidationError
+from sqlalchemy.exc import DBAPIError
 
 from superset.commands.base import BaseCommand
 from superset.commands.database.exceptions import (
@@ -105,6 +106,23 @@ class CreateDatabaseCommand(BaseCommand):
                 # up. Failing here reported a 422 while starting the OAuth2 flow
                 # had already committed the row (sc-126623).
                 pass
+            except DBAPIError as ex:
+                # Listing catalogs/schemas to sync permissions can fail for
+                # reasons that are really connection/config issues rather than
+                # bugs (eg, a Snowflake connection string that doesn't specify
+                # a default database, so `get_all_catalog_names` can't run
+                # `SELECT ... FROM information_schema.databases` without a
+                # current database selected). Treat this the same as a failed
+                # connection test: a 422 for the user, logged as a warning
+                # instead of an unhandled-looking error (customer-config
+                # issue, not a code bug).
+                logger.warning(
+                    "Could not list catalogs/schemas while syncing permissions "
+                    "for database %s: %s",
+                    engine,
+                    ex,
+                )
+                raise DatabaseConnectionFailedError() from ex
         except (
             SSHTunnelInvalidError,
             SSHTunnelCreateFailedError,
@@ -116,6 +134,11 @@ class CreateDatabaseCommand(BaseCommand):
                 engine=engine,
             )
             # So we can show the original message
+            raise
+        except DatabaseConnectionFailedError:
+            # Already logged (as a warning) and reported with its own message
+            # above; don't let the generic handler below re-wrap it as an
+            # opaque, error-logged DatabaseCreateFailedError.
             raise
         except (
             DatabaseInvalidError,
