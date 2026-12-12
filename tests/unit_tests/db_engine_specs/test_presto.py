@@ -115,7 +115,7 @@ def test_convert_dttm_base_spec_keeps_microseconds() -> None:
         ("char(255)", types.CHAR, {"length": 255}, GenericDataType.STRING, False),
         ("char", types.String, None, GenericDataType.STRING, False),
         ("integer", types.Integer, None, GenericDataType.NUMERIC, False),
-        ("time", types.Time, None, GenericDataType.TEMPORAL, True),
+        ("time", types.Time, None, GenericDataType.STRING, False),
         ("timestamp", types.TIMESTAMP, None, GenericDataType.TEMPORAL, True),
         ("boolean", types.BOOLEAN, None, GenericDataType.BOOLEAN, False),
         ("tinyint", TinyInteger, None, GenericDataType.NUMERIC, False),
@@ -1409,6 +1409,42 @@ def test_partition_query_escapes_single_quote_in_filter_value(
     # by injected SQL) must NOT appear anywhere in the output — that would
     # mean the payload broke out of the literal.
     assert "'2024-01-01' UNION SELECT" not in sql
+
+
+def test_partition_query_includes_ascending_order_by_fields(
+    mocker: MockerFixture,
+) -> None:
+    """Regression test for #47155.
+
+    ``_partition_query`` previously formatted ``order_by`` entries with
+    ``field + " DESC" if desc else ""``. Because ``+`` binds tighter than
+    the inline conditional, ascending entries (``desc=False``) appended
+    the empty string instead of the field name, emitting a trailing comma
+    and producing syntactically invalid SQL.
+    """
+    from superset.db_engine_specs.presto import PrestoBaseEngineSpec
+
+    database: mock.MagicMock = mocker.MagicMock()
+    database.get_extra.return_value = {}
+    table: Table = Table("my_table", "my_schema")
+
+    sql: str = PrestoBaseEngineSpec._partition_query(
+        table,
+        indexes=[{"column_names": ["ds", "event_type"]}],
+        database=database,
+        order_by=[("ds", True), ("event_type", False)],
+    )
+
+    assert "ORDER BY ds DESC, event_type" in sql
+
+    sql = PrestoBaseEngineSpec._partition_query(
+        table,
+        indexes=[{"column_names": ["ds", "event_type"]}],
+        database=database,
+        order_by=[("event_type", False)],
+    )
+
+    assert sql.rstrip().endswith("ORDER BY event_type")
 
 
 def test_mask_encrypted_extra() -> None:

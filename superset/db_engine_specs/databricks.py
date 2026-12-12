@@ -742,8 +742,7 @@ class DatabricksDynamicBaseEngineSpec(BasicParametersMixin, DatabricksBaseEngine
 # connector spec must therefore be defined *before* the other, more niche
 # Databricks specs so the ambiguous-driver fallback lands here rather than on the
 # legacy Hive spec — whose `HiveEngineSpec.execute()` passes an `async` kwarg that
-# the real `databricks.sql.client.Cursor` rejects (SUPERSET-PYTHON-179V,
-# apache/superset#24786).
+# the real `databricks.sql.client.Cursor` rejects (apache/superset#24786).
 class DatabricksPythonConnectorEngineSpec(DatabricksDynamicBaseEngineSpec):
     engine = "databricks"
     engine_name = "Databricks"

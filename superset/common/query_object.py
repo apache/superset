@@ -20,9 +20,10 @@ from __future__ import annotations
 import inspect
 import logging
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pprint import pformat
 from typing import Any, cast, NamedTuple, TYPE_CHECKING
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import current_app
 from flask_babel import gettext as _
@@ -44,11 +45,15 @@ from superset.superset_typing import Column, Metric, OrderBy, QueryObjectDict
 from superset.utils import json, pandas_postprocessing
 from superset.utils.cache_keys import add_impersonation_cache_key_if_needed
 from superset.utils.core import (
+    ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE,
     DTTM_ALIAS,
+    FilterOperator,
     find_duplicates,
     format_list,
+    get_base_axis_columns,
     get_column_names,
     get_metric_names,
+    get_x_axis_label,
     is_adhoc_metric,
     QueryObjectFilterClause,
 )
@@ -57,7 +62,6 @@ from superset.utils.json import json_int_dttm_ser
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import BaseDatasource
-    from superset.models.core import Database
     from superset.semantic_layers.models import SemanticView
 
 logger = logging.getLogger(__name__)
@@ -605,33 +609,6 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             # YYYY-MM-DD:YYYY-MM-DD
             return False
 
-    def _get_datasource_database_retrying(self, datasource: BaseDatasource) -> Database:
-        """
-        Resolve ``datasource.database``, retrying once on a transient
-        SQLAlchemy race.
-
-        This attribute access triggers a lazy-load through SQLAlchemy's ORM,
-        which dispatches through class-level event listener collections
-        backed by a plain ``deque``. A concurrent ``event.listen``/``remove``
-        call on another thread (e.g. a different request registering a
-        mapper event) can mutate that deque while this thread iterates it,
-        raising ``RuntimeError: deque mutated during iteration``. The race is
-        inherent to SQLAlchemy's event dispatch under a threaded app server
-        and clears on its own, so retrying once avoids surfacing a transient
-        500 to chart-data requests.
-        """
-        try:
-            return datasource.database
-        except RuntimeError as ex:
-            if "deque mutated during iteration" not in str(ex):
-                raise
-            logger.warning(
-                "Retrying datasource.database lookup after a transient "
-                "event-dispatch race: %s",
-                ex,
-            )
-            return datasource.database
-
     def _sanitize_filters(self) -> None:
         from superset.jinja_context import get_template_processor
 
@@ -641,7 +618,7 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             clause = self.extras.get(param)
             if clause and self.datasource:
                 try:
-                    database = self._get_datasource_database_retrying(self.datasource)
+                    database = self.datasource.database
                     processor = get_template_processor(
                         database=database, table=self.datasource
                     )
@@ -739,6 +716,9 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         cache_dict: dict[str, Any] = dict(self.to_dict())
         cache_dict.update(extra)
 
+        def sort_key(value: Any) -> tuple[str, str]:
+            return type(value).__name__, str(value)
+
         if "extra_cache_keys" in cache_dict:
             # Order carries no meaning here (an unordered set of opaque
             # Jinja url_param()-derived values), but hash_from_dict only
@@ -751,9 +731,43 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             # differ in type (e.g. 1 and "1") still sort deterministically
             # instead of falling back to input order.
             cache_dict["extra_cache_keys"] = sorted(
-                cache_dict["extra_cache_keys"],
-                key=lambda value: (type(value).__name__, str(value)),
+                cache_dict["extra_cache_keys"], key=sort_key
             )
+
+        # IN / NOT IN are set membership, so ``IN [a, b]`` and ``IN [b, a]``
+        # return the same rows; key them alike so a value picked in another
+        # order still hits the cache. Copies only: the executed filter keeps
+        # its order. A template can read that order (``filter_values('x')[0]``),
+        # so skip this when the datasource cannot rule that out. Reordering is
+        # detected on the sort keys, not ``==``, since ``1 == 1.0 == True``.
+        # Lists that mix value types keep their order: SQLAlchemy types an IN
+        # bind from its first value, so ``[1, 1.5]`` renders ``IN (1, 1)`` while
+        # ``[1.5, 1]`` renders ``IN (1.5, 1)``. Strings count as two types,
+        # ASCII and not: the first value picks ``String`` or ``Unicode``, and on
+        # SQL Server only ``Unicode`` gets the ``N'...'`` prefix. A configured
+        # SQL_QUERY_MUTATOR also sees the original order; one that reads it is
+        # not supported here.
+        def literal_kind(value: Any) -> tuple[type, bool | None]:
+            return type(value), (value.isascii() if isinstance(value, str) else None)
+
+        set_ops = {FilterOperator.IN, FilterOperator.NOT_IN}
+        normalized_filter: list[Any] = []
+        reordered = False
+        for flt in self.filter:
+            val = flt.get("val")
+            if (
+                str(flt.get("op")).upper() in set_ops
+                and isinstance(val, list)
+                and len({literal_kind(value) for value in val}) == 1
+            ):
+                keys = [sort_key(value) for value in val]
+                if keys != sorted(keys):
+                    reordered = True
+                    normalized_filter.append({**flt, "val": sorted(val, key=sort_key)})
+                    continue
+            normalized_filter.append(flt)
+        if reordered and not self._filter_value_order_may_matter():
+            cache_dict["filter"] = normalized_filter
 
         # Force refresh and timeout control cache reads and retention, not the
         # logical result identity.
@@ -837,6 +851,34 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             )
         return cache_key
 
+    def _filter_value_order_may_matter(self) -> bool:
+        """
+        Whether a template could read the order of the filter values. True
+        unless the datasource can rule it out, and always True with a
+        chart-backed annotation layer: its source chart runs inside this
+        request, where ``filter_values()`` reads this request's form data, and
+        its records are cached on this entry. Also True with time offsets: the
+        comparison queries can render expressions this query does not, and
+        their rows are cached on this entry too.
+        """
+        if self.time_offsets or any(
+            layer.get("sourceType") in ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE
+            for layer in self.annotation_layers
+        ):
+            return True
+        may_matter = getattr(self.datasource, "filter_value_order_may_matter", None)
+        if may_matter is None:
+            return True
+        try:
+            return bool(may_matter(self.to_dict()))
+        except Exception:  # pylint: disable=broad-except
+            logger.debug(
+                "Could not check whether filter value order matters; "
+                "keeping it in the cache key",
+                exc_info=True,
+            )
+            return True
+
     def exec_post_processing(self, df: DataFrame) -> DataFrame:
         """
         Perform post processing operations on DataFrame.
@@ -875,7 +917,7 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
                     func = extra_ops[operation]
                 options = post_process.get("options", {})
                 if operation == "resample":
-                    options = self._resolve_resample_options(options)
+                    options = self._resolve_resample_options(options, df)
                 df = self._exec_operation(func, operation, is_builtin, df, options)
             return df
 
@@ -951,7 +993,52 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
                 )
             ) from ex
 
-    def _resolve_resample_options(self, options: dict[str, Any]) -> dict[str, Any]:
+    def _is_resample_calendar_column(self) -> bool:
+        """Resolve physical temporal metadata for legacy and base-axis charts."""
+        if self.datasource is None:
+            return False
+        names = [self.granularity or get_x_axis_label(self.columns)]
+        if not self.granularity:
+            names.extend(
+                col.get("sqlExpression")
+                for col in get_base_axis_columns(self.columns)[:1]
+                if isinstance(col, dict)
+            )
+        time_col = next(
+            (col for col in self.datasource.columns if col.column_name in names), None
+        )
+        is_calendar = getattr(self.datasource, "is_calendar_date_column", None)
+        return bool(callable(is_calendar) and is_calendar(time_col))
+
+    def _resample_display_bound(
+        self, bound: datetime | None, df: DataFrame
+    ) -> datetime | None:
+        """Align explicit instants with a datasource's normalized display frame."""
+        if bound is None or bound.utcoffset() is None or self.datasource is None:
+            return bound
+        if self._is_resample_calendar_column():
+            return bound.replace(tzinfo=None)
+        get_timezone = getattr(self.datasource, "get_dataset_timezone", None)
+        dataset_timezone = get_timezone() if callable(get_timezone) else None
+        if isinstance(dataset_timezone, str) and dataset_timezone:
+            try:
+                return bound.astimezone(ZoneInfo(dataset_timezone)).replace(tzinfo=None)
+            except ZoneInfoNotFoundError:
+                pass
+        # normalize_dttm_col applies the legacy display offset after reading
+        # UTC timestamps. Padding must use that same frame, exactly once.
+        offset = getattr(self.datasource, "offset", 0) or 0
+        if index_timezone := getattr(df.index, "tz", None):
+            return (
+                bound.astimezone(timezone.utc) + timedelta(hours=offset)
+            ).astimezone(index_timezone)
+        return bound.astimezone(timezone.utc).replace(tzinfo=None) + timedelta(
+            hours=offset
+        )
+
+    def _resolve_resample_options(
+        self, options: dict[str, Any], df: DataFrame
+    ) -> dict[str, Any]:
         """
         Translate the `fill_time_range` flag into explicit resample boundaries.
 
@@ -971,6 +1058,6 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             for key, value in options.items()
             if key not in ("fill_time_range", "time_range_start", "time_range_end")
         }
-        resolved["time_range_start"] = self.from_dttm
-        resolved["time_range_end"] = self.to_dttm
+        resolved["time_range_start"] = self._resample_display_bound(self.from_dttm, df)
+        resolved["time_range_end"] = self._resample_display_bound(self.to_dttm, df)
         return resolved

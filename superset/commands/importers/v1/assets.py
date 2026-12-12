@@ -39,6 +39,7 @@ from superset.commands.exceptions import (
     ForbiddenError,
     ImportFailedError,
 )
+from superset.commands.importers.exceptions import IncorrectVersionError
 from superset.commands.importers.v1.utils import (
     get_resource_mappings_batched,
     import_tag,
@@ -76,9 +77,23 @@ def _on_import_error(ex: Exception) -> None:
     the transaction rolls back.
 
     An ``ImportFailedError`` names what the bundle must change, e.g. a secret it
-    must provide; re-raising it bare would leave only "unknown reason".
+    must provide; re-raising it bare would leave only "unknown reason". The same
+    holds for the errors ``validate`` raises for a bundle the client can fix:
+    the ``CommandInvalidError`` carrying the per-file validation messages, and
+    ``IncorrectVersionError`` for a missing or unsupported metadata file. Both
+    are 422 client errors, so they must reach the caller unchanged instead of
+    being reported as a server-side failure.
     """
-    if isinstance(ex, (SemanticReferenceError, ImportFailedError, ForbiddenError)):
+    if isinstance(
+        ex,
+        (
+            SemanticReferenceError,
+            ImportFailedError,
+            ForbiddenError,
+            CommandInvalidError,
+            IncorrectVersionError,
+        ),
+    ):
         raise ex
     on_error(ex, catches=(Exception,), reraise=ImportFailedError)
 
@@ -138,6 +153,8 @@ class ImportAssetsCommand(BaseCommand):
         )
         self._configs: dict[str, Any] = {}
         self.sparse = kwargs.get("sparse", False)
+        self.ignore_unknown_fields: bool = kwargs.get("ignore_unknown_fields", False)
+        self.warnings: list[str] = []
         # Defaults to ``True`` for backwards compatibility: historically this
         # command always overwrote existing assets.
         self.overwrite: bool = kwargs.get("overwrite", True)
@@ -378,8 +395,90 @@ class ImportAssetsCommand(BaseCommand):
                         )
                     )
 
+    # Cross-references between bundle assets, as ``(referencing prefix,
+    # reference field, referenced prefix, referenced model, referenced
+    # asset name)``. ``_import`` resolves each reference against the
+    # referenced assets included in the bundle -- plus, for sparse
+    # imports, the ones already in the database -- so a reference that
+    # resolves nowhere raises an unhandled ``KeyError`` partway through
+    # the import.
+    _REFERENCES: list[tuple[str, str, str, Any, str]] = [
+        ("charts/", "dataset_uuid", "datasets/", SqlaTable, "Dataset"),
+        ("datasets/", "database_uuid", "databases/", Database, "Database"),
+        ("queries/", "database_uuid", "databases/", Database, "Database"),
+    ]
+
+    def _validate_bundle_references(self, exceptions: list[ValidationError]) -> None:
+        """
+        Collect a validation error for every bundle cross-reference that
+        ``_import`` cannot resolve (see ``_REFERENCES``), naming the file
+        that carries the reference and the asset it points to.
+
+        Only the referenced UUIDs that are missing from the bundle are
+        looked up in the database, so the cost scales with the number of
+        unresolved references rather than with the total number of stored
+        assets.
+        """
+        bundle_uuids = {
+            prefix: {uuid for _, uuid in entries}
+            for prefix, entries in self._bundle_entries_by_prefix().items()
+        }
+        for prefix, field, target_prefix, model, target_name in self._REFERENCES:
+            unresolved: dict[str, list[str]] = {}
+            for file_name, config in self._configs.items():
+                if not file_name.startswith(prefix):
+                    continue
+                target = config.get(field)
+                if not target:
+                    continue
+                target = str(target)
+                if target not in bundle_uuids[target_prefix]:
+                    unresolved.setdefault(target, []).append(file_name)
+            if unresolved:
+                self._flag_unresolved_references(
+                    unresolved, model, target_name, exceptions
+                )
+
+    def _flag_unresolved_references(
+        self,
+        unresolved: dict[str, list[str]],
+        model: Any,
+        target_name: str,
+        exceptions: list[ValidationError],
+    ) -> None:
+        """
+        Append a validation error for each reference in ``unresolved``
+        (referenced UUID -> files carrying the reference) that the
+        database cannot resolve either. Sparse imports resolve references
+        against the database, so only non-sparse imports flag a reference
+        to an asset that exists there but is not in the bundle.
+        """
+        existing = {
+            str(uuid)
+            for (uuid,) in db.session.query(model.uuid)
+            .filter(model.uuid.in_(list(unresolved)))
+            .all()
+        }
+        for target, file_names in unresolved.items():
+            if target in existing and self.sparse:
+                continue
+            if target in existing:
+                message = (
+                    f"{target_name} {target} exists in the database but "
+                    "is not included in the bundle; include it in the "
+                    "bundle or import with sparse=true"
+                )
+            else:
+                message = (
+                    f"{target_name} {target} is not included in the "
+                    "bundle and does not exist in the database"
+                )
+            for file_name in file_names:
+                exceptions.append(ValidationError({file_name: message}))
+
     def validate(self) -> None:
         exceptions: list[ValidationError] = []
+        self.warnings.clear()
 
         # verify that the metadata file is present and valid
         try:
@@ -398,8 +497,11 @@ class ImportAssetsCommand(BaseCommand):
             self.ssh_tunnel_private_keys,
             self.ssh_tunnel_priv_key_passwords,
             self.encrypted_extra_secrets,
+            ignore_unknown_fields=self.ignore_unknown_fields,
+            warnings=self.warnings,
         )
         self._prevent_overwrite_existing_assets(exceptions)
+        self._validate_bundle_references(exceptions)
 
         if exceptions:
             raise CommandInvalidError(

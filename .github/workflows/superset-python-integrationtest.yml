@@ -14,9 +14,15 @@ on:
   pull_request:
     types: [synchronize, opened, reopened, ready_for_review]
 
+# A newer push to a PR cancels that PR's run. Pushes to master and release
+# branches share one group per branch without cancelling: the running suite
+# always finishes, and GitHub keeps only the newest pending run, so commits
+# that merged while the queue was backed up collapse into one run instead of
+# each taking a full set of runners. The surviving run's change detector diffs
+# from the last run that wasn't cancelled, so replaced pushes stay covered.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -24,6 +30,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
       pull-requests: read
     outputs:
       python: ${{ steps.check.outputs.python }}
@@ -38,6 +45,8 @@ jobs:
         uses: $/.github/actions/change-detector/
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          # Covers pushes whose queued runs were replaced (see concurrency).
+          since-last-run: true
 
   test-semantic-cache-coordination:
     needs: changes
@@ -74,6 +83,7 @@ jobs:
             redis:7.4.10-alpine3.21 sh -c \
             'printf "port 26379\nsentinel resolve-hostnames yes\nsentinel monitor mymaster host.docker.internal 16379 1\nsentinel down-after-milliseconds mymaster 5000\nsentinel failover-timeout mymaster 10000\n" > /tmp/sentinel.conf && exec redis-server /tmp/sentinel.conf --sentinel'
           for attempt in $(seq 1 30); do
+            echo "Attempt $attempt to check Redis Sentinel readiness"
             if docker exec semantic-cache-sentinel redis-cli -p 26379 ping; then
               exit 0
             fi
@@ -136,7 +146,7 @@ jobs:
         # checkout, so it can't see into a submodule's gitlink. Keep this one
         # on the workspace-relative ./ form, consistent with every other
         # workflow in the repo that references this action.
-        uses: ./.github/actions/cached-dependencies # zizmor: ignore[self-repository] - $/ cannot resolve an action that lives in a submodule; ./ is required here
+        uses: ./.github/actions/cached-dependencies # zizmor: ignore[self-repository] - $/ cannot resolve an action that lives in a submodule; ./ is required here # actionlint:ignore action
         with:
           run: setup-mysql
       - name: Start Celery worker
@@ -146,7 +156,7 @@ jobs:
         # checkout, so it can't see into a submodule's gitlink. Keep this one
         # on the workspace-relative ./ form, consistent with every other
         # workflow in the repo that references this action.
-        uses: ./.github/actions/cached-dependencies # zizmor: ignore[self-repository] - $/ cannot resolve an action that lives in a submodule; ./ is required here
+        uses: ./.github/actions/cached-dependencies # zizmor: ignore[self-repository] - $/ cannot resolve an action that lives in a submodule; ./ is required here # actionlint:ignore action
         with:
           run: celery-worker
       - name: Python integration tests (MySQL)
@@ -199,9 +209,9 @@ jobs:
       id-token: write
     strategy:
       matrix:
-        # Full version spread on push (master/release) + nightly; current only
-        # on PRs to cut runner cost (cross-version breaks are caught at merge).
-        python-version: ${{ github.event_name == 'pull_request' && fromJSON('["current"]') || fromJSON('["current", "next"]') }}
+        # "current" only. The "next" Python runs nightly in
+        # python-nightly-canary.yml rather than on every push.
+        python-version: ["current"]
     env:
       PYTHONPATH: ${{ github.workspace }}
       SUPERSET_CONFIG: tests.integration_tests.superset_test_config
@@ -335,7 +345,10 @@ jobs:
   # succeeded or was skipped, and fails only on a real failure.
   test-postgres-required:
     needs: [changes, test-postgres]
-    if: always()
+    # Required status checks only gate pull requests, so a push run has no
+    # use for this anchor; skipping it on push saves a runner slot and a
+    # queue wait. A job skipped by its `if:` takes no runner.
+    if: always() && github.event_name != 'push'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -348,18 +361,3 @@ jobs:
             exit 1
           fi
           echo "test-postgres result: $RESULT"
-
-  actions-timeline:
-    # The timeline lists every job in the run through the GitHub API, which
-    # spends the GITHUB_TOKEN rate limit all workflow runs share. Master pushes
-    # and manual runs keep it; pull requests skip it, and its runner slot.
-    needs: [test-mysql, test-postgres, test-sqlite, test-postgres-required]
-    if: always() && github.event_name != 'pull_request'
-    runs-on: ubuntu-slim
-    # It waits out an exhausted rate limit rather than failing, which once
-    # held a runner for 50 minutes; cap it.
-    timeout-minutes: 5
-    permissions:
-      actions: read
-    steps:
-      - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0

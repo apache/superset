@@ -32,9 +32,11 @@ from superset.common.chart_data import ChartDataResultFormat, ChartDataResultTyp
 from superset.common.chart_data_timing import QueryDataResult, QueryTiming
 from superset.common.db_query_status import QueryStatus
 from superset.common.query_context_processor import (
+    _apply_annotation_overrides,
     normalize_contribution_totals,
     QueryContextProcessor,
 )
+from superset.common.query_object import QueryObject
 from superset.common.utils.time_range_utils import get_since_until_from_time_range
 from superset.connectors.sqla.models import SqlaTable
 from superset.constants import CACHE_DISABLED_TIMEOUT
@@ -44,8 +46,13 @@ from superset.exceptions import (
     QueryObjectValidationMessage,
     SupersetSecurityException,
 )
+from superset.superset_typing import AdhocColumn
 from superset.utils import json as superset_json
-from superset.utils.core import DatasourceType, GenericDataType
+from superset.utils.core import (
+    DatasourceType,
+    GenericDataType,
+    QueryObjectFilterClause,
+)
 from superset.utils.date_parser import get_past_or_future
 
 
@@ -128,6 +135,9 @@ def processor(mock_query_context):
     )
     processor._qc_datasource.get_offset_custom_or_inherit = (
         ExploreMixin.get_offset_custom_or_inherit.__get__(processor._qc_datasource)
+    )
+    processor._qc_datasource._inherit_time_bounds = (
+        ExploreMixin._inherit_time_bounds.__get__(processor._qc_datasource)
     )
     processor._qc_datasource._get_temporal_column_for_filter = (
         ExploreMixin._get_temporal_column_for_filter.__get__(processor._qc_datasource)
@@ -268,6 +278,41 @@ def test_query_cache_key_tracks_fetch_memory_budget(
 
     assert len(set(keys)) == expected_key_count
     assert keys[-2] == keys[-1]  # None and zero both disable the cap.
+
+
+@pytest.mark.parametrize("isolation", ["rls", "extra_cache_keys"])
+def test_query_cache_key_in_filter_order_keeps_isolation(
+    processor: QueryContextProcessor, mocker: MockerFixture, isolation: str
+) -> None:
+    """Reordered IN values share a key only within the same RLS and extra keys."""
+    from superset.common.query_object import QueryObject
+
+    mocker.patch("superset.common.query_object.add_impersonation_cache_key_if_needed")
+    datasource = cast(MagicMock, processor._qc_datasource)
+    datasource.database.db_engine_spec.has_fetch_memory_cap.return_value = False
+    datasource.uid = "table__1"
+    datasource.changed_on = None
+    datasource.filter_value_order_may_matter.return_value = False
+
+    def key(values: Any, scope: str) -> str | None:
+        datasource.get_extra_cache_keys.return_value = (
+            [scope] if isolation == "extra_cache_keys" else []
+        )
+        query_obj = QueryObject(
+            datasource=datasource,
+            filters=[{"col": "country", "op": "IN", "val": values}],
+        )
+        with patch(
+            "superset.common.query_context_processor.security_manager",
+            new_callable=MagicMock,
+        ) as security:
+            security.get_rls_cache_key.return_value = (
+                [scope] if isolation == "rls" else []
+            )
+            return processor.query_cache_key(query_obj)
+
+    assert key(["US", "KR"], "a") == key(["KR", "US"], "a")
+    assert key(["US", "KR"], "a") != key(["KR", "US"], "b")
 
 
 @pytest.mark.parametrize(
@@ -715,14 +760,62 @@ def test_annotation_overrides_apply_saved_time_shift() -> None:
     query_context = MagicMock()
     query_context.queries = [query_object]
     time_range = "2025-01-01 : 2025-02-01"
-    QueryContextProcessor._apply_annotation_overrides(
-        query_context, {"overrides": {"time_range": time_range}}
+    _apply_annotation_overrides(
+        query_context, {"overrides": {"time_range": time_range}}, None
     )
     unshifted = get_since_until_from_time_range(time_range)
     assert (query_object.from_dttm, query_object.to_dttm) == (
         get_since_until_from_time_range(time_range, "1 year ago")
     )
     assert query_object.from_dttm != unshifted[0]
+
+
+def test_annotation_source_scope_keys_on_inherited_host_time_range(
+    processor: QueryContextProcessor, mock_annotation_chart: MagicMock
+) -> None:
+    """A layer whose overrides inherit the host chart's time range and grain
+    runs a different source query for each host, so two hosts with different
+    ranges must get different ``data_key`` values; sharing one would serve
+    one host's annotations to the other."""
+
+    def fresh_query_context() -> MagicMock:
+        query_context = MagicMock()
+        query_context.result_type = ChartDataResultType.FULL
+        query_context.queries = [_source_query()]
+        query_context.datasource.column_names = ["order_date", "status"]
+        query_context.query_cache_key.side_effect = lambda query_object: (
+            f"{query_object.time_range}|{query_object.extras['time_grain_sqla']}"
+        )
+        return query_context
+
+    mock_annotation_chart.get_query_context.side_effect = lambda: fresh_query_context()
+    layer = {
+        "value": 1,
+        "timeColumn": "order_date",
+        "overrides": {"time_range": None, "time_grain_sqla": None},
+    }
+    host_2004 = _host_query()
+    host_2005 = _host_query(
+        filters=[
+            {
+                "col": "order_date",
+                "op": "TEMPORAL_RANGE",
+                "val": "2005-01-01 : 2006-01-01",
+            }
+        ]
+    )
+
+    scope_2004 = processor._annotation_source_scope(layer, host_2004)
+    scope_2005 = processor._annotation_source_scope(layer, host_2005)
+
+    assert scope_2004 is not None
+    assert scope_2005 is not None
+    assert scope_2004["data_key"] == [f"{HOST_RANGE}|P1M"]
+    assert scope_2005["data_key"] == ["2005-01-01 : 2006-01-01|P1M"]
+    # Without a host query nothing is inherited: the source keeps its own grain.
+    scope_no_host = processor._annotation_source_scope(layer)
+    assert scope_no_host is not None
+    assert scope_no_host["data_key"] == ["None|P1D"]
 
 
 def test_annotation_source_scope_skips_data_key_when_access_denied(
@@ -943,7 +1036,10 @@ def test_get_data_xlsx(
     result = processor.get_data(df, coltypes)
     assert result == b"binary data"
     mock_apply_column_types.assert_called_once_with(df, coltypes)
-    mock_df_to_excel.assert_called_once_with(df, index=False)
+    mock_df_to_excel.assert_called_once()
+    assert mock_df_to_excel.call_args.args[0] is df
+    assert mock_df_to_excel.call_args.kwargs["index"] is False
+    assert "number_format" not in mock_df_to_excel.call_args.kwargs
 
 
 def test_get_data_json(processor, mock_query_context):
@@ -1068,7 +1164,75 @@ def test_get_data_empty_dataframe_xlsx(
     result = processor.get_data(df, coltypes)
     assert result == b"binary data empty"
     mock_apply_column_types.assert_called_once_with(df, coltypes)
-    mock_df_to_excel.assert_called_once_with(df, index=False)
+    mock_df_to_excel.assert_called_once()
+    assert mock_df_to_excel.call_args.args[0] is df
+    assert mock_df_to_excel.call_args.kwargs["index"] is False
+    assert "number_format" not in mock_df_to_excel.call_args.kwargs
+
+
+@patch("superset.utils.excel_conditional.write_explore_xlsx", return_value=b"decorated")
+def test_get_data_xlsx_pivot_percent_does_not_format_raw_aggregates(
+    mock_write_explore_xlsx, processor, mock_query_context
+):
+    """Dashboard Excel export is raw aggregates, so a percent format would lie."""
+    df = pd.DataFrame({"SUM(sales)": [1234]})
+    mock_query_context.result_format = ChartDataResultFormat.XLSX
+    mock_query_context.result_type = ChartDataResultType.FULL
+    mock_query_context.form_data = {
+        "viz_type": "pivot_table_v2",
+        "showValuesAs": "percent_row",
+    }
+    mock_query_context.datasource.data = {"verbose_map": {}}
+
+    result = processor.get_data(df, [GenericDataType.NUMERIC])
+
+    assert result == b"decorated"
+    assert mock_write_explore_xlsx.call_args.kwargs["number_format"] is None
+
+
+@patch(
+    "superset.common.query_context_processor.excel.df_to_excel",
+    return_value=b"plain",
+)
+@patch("superset.utils.excel_conditional.write_explore_xlsx")
+def test_get_data_xlsx_skips_decorations_when_client_processing_rewrites(
+    mock_write_explore_xlsx, mock_df_to_excel, processor, mock_query_context
+):
+    """Pivot reports rewrite the workbook, so the first copy stays undecorated."""
+    df = pd.DataFrame({"SUM(sales)": [1234]})
+    mock_query_context.result_format = ChartDataResultFormat.XLSX
+    mock_query_context.result_type = ChartDataResultType.POST_PROCESSED
+    mock_query_context.form_data = {
+        "viz_type": "pivot_table_v2",
+        "showValuesAs": "percent_row",
+        "conditional_formatting": [
+            {"column": "SUM(sales)", "operator": ">", "targetValue": 0}
+        ],
+    }
+    mock_query_context.datasource.data = {"verbose_map": {}}
+
+    result = processor.get_data(df, [GenericDataType.NUMERIC])
+
+    assert result == b"plain"
+    mock_write_explore_xlsx.assert_not_called()
+    mock_df_to_excel.assert_called_once()
+
+
+@patch("superset.utils.excel_conditional.write_explore_xlsx", return_value=b"decorated")
+def test_get_data_xlsx_keeps_decorations_for_explore_results(
+    mock_write_explore_xlsx, processor, mock_query_context
+):
+    """Explore Table download is the file the user receives."""
+    df = pd.DataFrame({"sales": [10]})
+    mock_query_context.result_format = ChartDataResultFormat.XLSX
+    mock_query_context.result_type = ChartDataResultType.RESULTS
+    mock_query_context.form_data = {"viz_type": "table", "show_cell_bars": True}
+    mock_query_context.datasource.data = {"verbose_map": {}}
+
+    result = processor.get_data(df, [GenericDataType.NUMERIC])
+
+    assert result == b"decorated"
+    mock_write_explore_xlsx.assert_called_once()
 
 
 def test_get_data_nan_values_json(processor, mock_query_context):
@@ -3143,6 +3307,7 @@ def test_get_df_payload_result_decouples_annotation_cache_from_dataframe_cache()
             self.is_cached = True
             self.sql_rowcount = 0
             self.cache_value = None
+            self.cache_timeout = None
             self.applied_template_filters = []
             self.rejected_filter_columns = []
             self.annotation_data = {"stale": "should not be used"}
@@ -3308,6 +3473,7 @@ def test_get_df_payload_result_annotation_refresh_independent_of_df_marker() -> 
             self.is_cached: bool = True
             self.sql_rowcount: int = 0
             self.cache_value: Any | None = None
+            self.cache_timeout: int | None = None
             self.applied_template_filters: list[Any] = []
             self.rejected_filter_columns: list[Any] = []
             self.annotation_data: dict[str, Any] = {}
@@ -3500,6 +3666,63 @@ def test_grouping_sets_fallback_handles_adhoc_and_physical_columns() -> None:
     # Grand total level has no groupby columns.
     assert captured_columns[2] == []
     assert captured_limits == [None, None, None]
+
+
+def test_grouping_sets_fallback_limits_every_level_by_series_columns() -> None:
+    """
+    The native GROUPING SETS path puts the series-limit join under every level,
+    so totals cover only the top series. The fallback must flag every level
+    (including the grand total, which does not select the series column) so the
+    datasource applies the same limit.
+    """
+    from datetime import timedelta
+
+    from superset.common.query_object import QueryObject
+    from superset.models.helpers import QueryResult
+
+    mock_datasource = MagicMock()
+    query_obj = QueryObject(
+        datasource=mock_datasource,
+        columns=["region", "product"],
+        series_columns=["region"],
+        series_limit=2,
+        metrics=["avg_metric"],
+        grouping_sets=[["region", "product"], ["product"], ["region"], []],
+    )
+    processor = QueryContextProcessor(MagicMock())
+    processor._qc_datasource = mock_datasource
+
+    seen: list[tuple[list[Any], Any, Any, Any]] = []
+
+    def fake_get_query_result(sub_query: QueryObject) -> QueryResult:
+        seen.append(
+            (
+                list(sub_query.columns),
+                sub_query.series_limit,
+                sub_query.series_columns,
+                sub_query.extras.get("series_limit_all_levels"),
+            )
+        )
+        return QueryResult(
+            df=pd.DataFrame({"metric": [1]}),
+            query="SELECT 1",
+            duration=timedelta(seconds=0),
+        )
+
+    mock_datasource.get_query_result.side_effect = fake_get_query_result
+
+    processor._grouping_sets_fallback(query_obj)
+
+    assert [columns for columns, *_ in seen] == [
+        ["region", "product"],
+        ["product"],
+        ["region"],
+        [],
+    ]
+    assert all(limit == 2 for _, limit, _, _ in seen)
+    assert all(series == ["region"] for _, _, series, _ in seen)
+    assert all(flag is True for *_, flag in seen)
+    assert "series_limit_all_levels" not in query_obj.extras
 
 
 def test_grouping_sets_fallback_applies_row_offset_once_globally() -> None:
@@ -4451,6 +4674,352 @@ def test_get_viz_annotation_data_ignores_source_chart_annotations(
 
     assert result == {"records": [{"x": 1}]}
     assert query_object.annotation_layers == []
+
+
+HOST_RANGE = "2004-01-01 : 2005-01-01"
+
+
+def _axis_column(time_grain: str) -> AdhocColumn:
+    return {
+        "columnType": "BASE_AXIS",
+        "sqlExpression": "order_date",
+        "label": "order_date",
+        "timeGrain": time_grain,
+    }
+
+
+def _source_query(
+    filters: list[QueryObjectFilterClause] | None = None,
+) -> QueryObject:
+    """A chart-sourced annotation query, as a Table chart with a Day grain saves it."""
+    return QueryObject(
+        columns=[_axis_column("P1D"), "status"],
+        metrics=[],
+        filters=(
+            [{"col": "order_date", "op": "TEMPORAL_RANGE", "val": "No filter"}]
+            if filters is None
+            else filters
+        ),
+        extras={"time_grain_sqla": "P1D"},
+    )
+
+
+def _host_query(
+    filters: list[QueryObjectFilterClause] | None = None,
+    time_range: str | None = None,
+) -> QueryObject:
+    """The host chart query: a Month grain line chart restricted to 2004."""
+    return QueryObject(
+        columns=[_axis_column("P1M")],
+        metrics=[],
+        filters=(
+            [{"col": "order_date", "op": "TEMPORAL_RANGE", "val": HOST_RANGE}]
+            if filters is None
+            else filters
+        ),
+        extras={"time_grain_sqla": "P1M"},
+        time_range=time_range,
+    )
+
+
+def _run_layer(
+    layer: dict[str, Any],
+    source_queries: list[QueryObject],
+    host_query: QueryObject | None,
+    column_names: list[str] | None = None,
+) -> None:
+    """Fetch annotation data for ``layer`` with the source chart mocked out."""
+    query_context: MagicMock = MagicMock(queries=source_queries)
+    query_context.datasource.column_names = column_names or ["order_date", "status"]
+    chart: MagicMock = MagicMock(id=42)
+    chart.get_query_context.return_value = query_context
+    command: MagicMock = MagicMock()
+    command.run.return_value = {"queries": [{"data": []}]}
+    with (
+        patch(
+            "superset.common.query_context_processor.ChartDAO.find_by_id",
+            return_value=chart,
+        ),
+        patch(
+            "superset.commands.chart.data.get_data_command.ChartDataCommand",
+            return_value=command,
+        ),
+    ):
+        QueryContextProcessor.get_viz_annotation_data(
+            {"value": 42, "name": "Source", "timeColumn": "order_date", **layer},
+            force=False,
+            host_query=host_query,
+        )
+
+
+def test_get_viz_annotation_data_inherits_host_time_range(app_context: Any) -> None:
+    """A ``None`` time range override runs the source over the host's range."""
+    source: QueryObject = _source_query()
+    _run_layer({"overrides": {"time_range": None}}, [source], _host_query())
+    assert source.time_range == HOST_RANGE
+    assert source.filter[0]["val"] == HOST_RANGE
+    assert source.from_dttm == datetime(2004, 1, 1)
+    assert source.to_dttm == datetime(2005, 1, 1)
+
+
+def test_get_viz_annotation_data_applies_explicit_time_range(app_context: Any) -> None:
+    """An explicit time range override rewrites the source's TEMPORAL_RANGE filter."""
+    source: QueryObject = _source_query()
+    _run_layer(
+        {"overrides": {"time_range": "2005-01-01 : 2006-01-01"}},
+        [source],
+        _host_query(),
+    )
+    assert source.time_range == "2005-01-01 : 2006-01-01"
+    assert source.filter[0]["val"] == "2005-01-01 : 2006-01-01"
+    assert source.from_dttm == datetime(2005, 1, 1)
+    assert source.to_dttm == datetime(2006, 1, 1)
+
+
+def test_get_viz_annotation_data_shifts_legacy_bounds(app_context: Any) -> None:
+    """The source's ``time_shift`` moves the legacy ``from_dttm``/``to_dttm``."""
+    source: QueryObject = _source_query()
+    source.time_shift = "1 year ago"
+    _run_layer({"overrides": {"time_range": None}}, [source], _host_query())
+    assert source.filter[0]["val"] == HOST_RANGE
+    assert source.from_dttm == datetime(2003, 1, 1)
+    assert source.to_dttm == datetime(2004, 1, 1)
+
+
+def test_get_viz_annotation_data_without_overrides_keeps_source(
+    app_context: Any,
+) -> None:
+    """Without override keys the source chart runs with its own settings."""
+    source: QueryObject = _source_query()
+    _run_layer({"overrides": {}}, [source], _host_query())
+    assert source.time_range is None
+    assert source.filter[0]["val"] == "No filter"
+    assert source.from_dttm is None
+    assert source.to_dttm is None
+    assert source.columns[0] == _axis_column("P1D")
+    assert source.extras["time_grain_sqla"] == "P1D"
+
+
+def test_get_viz_annotation_data_without_host_keeps_source(app_context: Any) -> None:
+    """Inheriting with no host query (the old call signature) changes nothing."""
+    source: QueryObject = _source_query()
+    _run_layer(
+        {"overrides": {"time_range": None, "time_grain_sqla": None}}, [source], None
+    )
+    assert source.time_range is None
+    assert source.filter[0]["val"] == "No filter"
+    assert source.columns[0] == _axis_column("P1D")
+
+
+def test_get_viz_annotation_data_host_without_time_range_keeps_source(
+    app_context: Any,
+) -> None:
+    """Inheriting from a host that has no time range leaves the source's range."""
+    source: QueryObject = _source_query()
+    _run_layer({"overrides": {"time_range": None}}, [source], _host_query(filters=[]))
+    assert source.time_range is None
+    assert source.filter[0]["val"] == "No filter"
+
+
+def test_get_viz_annotation_data_inherits_legacy_host_time_grain(
+    app_context: Any,
+) -> None:
+    """A host without a BASE_AXIS column passes on the grain from its extras."""
+    source: QueryObject = _source_query()
+    host: QueryObject = QueryObject(
+        columns=["status"], metrics=[], extras={"time_grain_sqla": "P1W"}
+    )
+    _run_layer({"overrides": {"time_grain_sqla": None}}, [source], host)
+    assert source.columns[0] == _axis_column("P1W")
+    assert source.extras["time_grain_sqla"] == "P1W"
+
+
+def test_get_viz_annotation_data_inherits_dashboard_time_range(
+    app_context: Any,
+) -> None:
+    """A dashboard range left in the host's ``time_range`` is inherited."""
+    source: QueryObject = _source_query()
+    _run_layer(
+        {"overrides": {"time_range": None}},
+        [source],
+        _host_query(filters=[], time_range="Last year"),
+    )
+    assert source.time_range == "Last year"
+    assert source.filter[0]["val"] == "Last year"
+
+
+def test_get_viz_annotation_data_adds_time_filter_on_layer_column(
+    app_context: Any,
+) -> None:
+    """A source without a time filter gets one on the layer's time column."""
+    source: QueryObject = _source_query(filters=[])
+    _run_layer({"overrides": {"time_range": None}}, [source], _host_query())
+    assert source.filter == [
+        {"col": "order_date", "op": "TEMPORAL_RANGE", "val": HOST_RANGE}
+    ]
+    assert source.time_range == HOST_RANGE
+
+
+def test_get_viz_annotation_data_skips_time_filter_on_unknown_column(
+    app_context: Any,
+) -> None:
+    """No time filter is added when the layer's time column is not in the source."""
+    source: QueryObject = _source_query(filters=[])
+    _run_layer(
+        {"overrides": {"time_range": None}, "timeColumn": "ts"},
+        [source],
+        _host_query(),
+        column_names=["order_date"],
+    )
+    assert source.filter == []
+
+
+def test_get_viz_annotation_data_filters_interval_layer_on_overlap(
+    app_context: Any,
+) -> None:
+    """An Interval layer keeps intervals that start before the range and end in it."""
+    source: QueryObject = _source_query()
+    source.from_dttm = datetime(2000, 1, 1)
+    # The shift is applied when each filter is rendered, so the bounds the
+    # filters carry stay unshifted.
+    source.time_shift = "1 year ago"
+    _run_layer(
+        {
+            "annotationType": "INTERVAL",
+            "intervalEndColumn": "end_date",
+            "overrides": {"time_range": None},
+        },
+        [source],
+        _host_query(),
+        column_names=["order_date", "end_date", "status"],
+    )
+    assert source.time_range == HOST_RANGE
+    assert source.filter == [
+        {"col": "order_date", "op": "TEMPORAL_RANGE", "val": " : 2005-01-01 00:00:00"},
+        {"col": "end_date", "op": "TEMPORAL_RANGE", "val": "2004-01-01 00:00:00 : "},
+    ]
+    assert get_since_until_from_time_range(" : 2005-01-01 00:00:00") == (
+        None,
+        datetime(2005, 1, 1),
+    )
+    assert get_since_until_from_time_range("2004-01-01 00:00:00 : ") == (
+        datetime(2004, 1, 1),
+        None,
+    )
+    assert source.from_dttm is None
+    assert source.to_dttm is None
+
+
+def test_get_viz_annotation_data_interval_keeps_other_temporal_filters(
+    app_context: Any,
+) -> None:
+    """An Interval layer only replaces temporal filters on its own two columns."""
+    imported: QueryObjectFilterClause = {
+        "col": "imported_at",
+        "op": "TEMPORAL_RANGE",
+        "val": "Last month",
+    }
+    source: QueryObject = _source_query(
+        filters=[
+            {"col": "order_date", "op": "TEMPORAL_RANGE", "val": "No filter"},
+            imported,
+            {"col": "end_date", "op": "TEMPORAL_RANGE", "val": "Last year"},
+        ]
+    )
+    _run_layer(
+        {
+            "annotationType": "INTERVAL",
+            "intervalEndColumn": "end_date",
+            "overrides": {"time_range": None},
+        },
+        [source],
+        _host_query(),
+        column_names=["order_date", "end_date", "imported_at", "status"],
+    )
+    assert source.filter == [
+        imported,
+        {"col": "order_date", "op": "TEMPORAL_RANGE", "val": " : 2005-01-01 00:00:00"},
+        {"col": "end_date", "op": "TEMPORAL_RANGE", "val": "2004-01-01 00:00:00 : "},
+    ]
+
+
+def test_get_viz_annotation_data_interval_without_end_column_uses_range(
+    app_context: Any,
+) -> None:
+    """An Interval layer whose end column is not in the source filters on start."""
+    source: QueryObject = _source_query()
+    _run_layer(
+        {
+            "annotationType": "INTERVAL",
+            "intervalEndColumn": "end_date",
+            "overrides": {"time_range": None},
+        },
+        [source],
+        _host_query(),
+    )
+    assert source.filter == [
+        {"col": "order_date", "op": "TEMPORAL_RANGE", "val": HOST_RANGE}
+    ]
+    assert source.from_dttm == datetime(2004, 1, 1)
+
+
+def test_get_viz_annotation_data_inherits_host_time_grain(app_context: Any) -> None:
+    """A ``None`` grain override applies the host's BASE_AXIS grain to the source."""
+    source: QueryObject = _source_query()
+    _run_layer(
+        {"overrides": {"time_grain_sqla": None, "granularity": None}},
+        [source],
+        _host_query(),
+    )
+    assert source.columns[0] == _axis_column("P1M")
+    assert source.extras["time_grain_sqla"] == "P1M"
+    assert source.granularity is None
+
+
+def test_get_viz_annotation_data_applies_explicit_time_grain(app_context: Any) -> None:
+    """An explicit grain override is applied to the source's BASE_AXIS column."""
+    source: QueryObject = _source_query()
+    _run_layer({"overrides": {"time_grain_sqla": "P1W"}}, [source], _host_query())
+    assert source.columns[0] == _axis_column("P1W")
+    assert source.extras["time_grain_sqla"] == "P1W"
+
+
+def test_get_viz_annotation_data_overrides_every_source_query(
+    app_context: Any,
+) -> None:
+    """Overrides reach every query of a multi-query source chart."""
+    first: QueryObject = _source_query()
+    second: QueryObject = _source_query()
+    _run_layer(
+        {"overrides": {"time_range": None, "time_grain_sqla": None}},
+        [first, second],
+        _host_query(),
+    )
+    for source in (first, second):
+        assert source.filter[0]["val"] == HOST_RANGE
+        assert source.columns[0] == _axis_column("P1M")
+
+
+def test_get_annotation_data_passes_host_query(app_context: Any) -> None:
+    """The host query is handed to the source chart lookup."""
+    processor: QueryContextProcessor = QueryContextProcessor(MagicMock(force=True))
+    layer: dict[str, Any] = {
+        "annotationType": "EVENT",
+        "sourceType": "table",
+        "name": "Source",
+        "value": 42,
+    }
+    query: QueryObject = QueryObject(columns=[], metrics=[], annotation_layers=[layer])
+    with (
+        patch.object(
+            QueryContextProcessor, "get_native_annotation_data", return_value={}
+        ),
+        patch.object(
+            QueryContextProcessor, "get_viz_annotation_data", return_value={"x": 1}
+        ) as get_viz,
+    ):
+        assert processor.get_annotation_data(query) == {"Source": {"x": 1}}
+    get_viz.assert_called_once_with(layer, True, host_query=query)
 
 
 def test_semantic_annotation_null_protocol_versions_parent_cache(

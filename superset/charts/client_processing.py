@@ -26,7 +26,7 @@ In order to do that, we reproduce the post-processing in Python for these chart 
 
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from csv import QUOTE_NONE
 from decimal import Decimal
 from functools import partial
@@ -517,6 +517,17 @@ def _apply_show_values_as(  # pylint: disable=too-many-arguments
     return numeric / denominator.replace(0, np.nan)
 
 
+def _holds_text_or_objects(dtype: Any) -> bool:
+    """
+    Whether a metric column can hold non-numeric literals.
+
+    pandas 3 stores a column of plain strings with the dedicated ``str`` dtype
+    instead of ``object``, so an object-only check misses an all-text metric
+    column and its values get concatenated instead of summed.
+    """
+    return pd.api.types.is_object_dtype(dtype) or isinstance(dtype, pd.StringDtype)
+
+
 def _numeric_guarded(
     reducer: Callable[[pd.Series], Any],
 ) -> Callable[[pd.Series], Any]:
@@ -528,14 +539,13 @@ def _numeric_guarded(
     value. A multi-value group that mixes types cannot be reduced
     arithmetically -- pandas' object-dtype sum/min/max/etc. combines values
     pairwise with +/</>, and raises as soon as a ``str`` meets a number
-    (SUPERSET-PYTHON-1D8M: ``TypeError: can only concatenate str ... to
-    str``). Coerce those groups to numeric first, turning anything that
-    doesn't parse into NaN, so the aggregation behaves the way it would for
-    an all-numeric column.
+    (``TypeError: can only concatenate str ... to str``). Coerce those groups
+    to numeric first, turning anything that doesn't parse into NaN, so the
+    aggregation behaves the way it would for an all-numeric column.
     """
 
     def reduce(series: pd.Series) -> Any:
-        if len(series) > 1 and series.dtype == object:
+        if len(series) > 1 and _holds_text_or_objects(series.dtype):
             series = pd.to_numeric(series, errors="coerce")
         return reducer(series)
 
@@ -615,7 +625,7 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
             pivot_aggfunc = {
                 metric: (
                     _numeric_guarded(pivot_aggfunc)
-                    if df[metric].dtype == object
+                    if _holds_text_or_objects(df[metric].dtype)
                     else pivot_aggfunc
                 )
                 for metric in metrics
@@ -2072,6 +2082,33 @@ post_processors = {
 }
 
 
+def _write_excel_explore_export(
+    df: pd.DataFrame,
+    form_data: dict[str, Any],
+    viz_type: Optional[str],
+    include_index: bool,
+    number_format: Optional[str],
+    export_kwargs: Mapping[str, Any],
+    verbose_map: Optional[Mapping[str, Any]] = None,
+    datasource_data: Optional[Mapping[str, Any]] = None,
+) -> bytes:
+    """Write an Explore XLSX with formats, bars, and small-frame custom rules."""
+    from superset.utils.excel_conditional import write_explore_xlsx
+    from superset.utils.excel_display import attach_datasource_formats
+
+    merged = attach_datasource_formats(form_data, datasource_data)
+    if viz_type:
+        merged["viz_type"] = viz_type
+    return write_explore_xlsx(
+        df,
+        merged,
+        include_index=include_index,
+        number_format=number_format,
+        export_kwargs=export_kwargs,
+        verbose_map=verbose_map,
+    )
+
+
 def _is_default_index_column(series: pd.Series) -> bool:
     return series.tolist() == list(range(len(series)))
 
@@ -2355,8 +2392,15 @@ def apply_client_processing(  # noqa: C901
             )
         elif query["result_format"] == ChartDataResultFormat.XLSX:
             excel.apply_column_types(processed_df, query["coltypes"])
-            query["data"] = excel.df_to_excel(
+            include_index = show_default_index
+            ds_data = datasource.data if datasource is not None else None
+            if not isinstance(ds_data, dict):
+                ds_data = None
+            query["data"] = _write_excel_explore_export(
                 processed_df,
+                form_data,
+                viz_type,
+                include_index,
                 # A percent mode leaves every cell a fraction. Excel can render
                 # those as percentages without turning them into text, so the
                 # workbook reads like the chart and still calculates.
@@ -2366,10 +2410,12 @@ def apply_client_processing(  # noqa: C901
                     and effective_show_values_as(form_data) is not None
                     else None
                 ),
-                **{
+                export_kwargs={
                     **current_app.config["EXCEL_EXPORT"],
-                    "index": show_default_index,
+                    "index": include_index,
                 },
+                verbose_map=ds_data.get("verbose_map") if ds_data else None,
+                datasource_data=ds_data,
             )
 
     return result
