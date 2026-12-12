@@ -6812,8 +6812,10 @@ msgid "Enable server side pagination of results (experimental feature)"
 msgstr ""
 
 #, python-format
-msgid "Enabled. %s recovery codes left."
-msgstr ""
+msgid "Enabled. %s recovery code left."
+msgid_plural "Enabled. %s recovery codes left."
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "Enables rendering of icons for GeoJSON points"
 msgstr ""

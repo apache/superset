@@ -488,7 +488,9 @@ AUTH_SECOND_FACTOR_REQUIRED_ROLES: list[str] = []
 # 6-digit code, or one of 10 single-use recovery codes, after their primary
 # sign-in. Secrets are stored encrypted with SECRET_KEY (prefer
 # SQLALCHEMY_ENCRYPTED_FIELD_ENGINE = "aes-gcm"). Admins can reset a user's
-# enrollment. Off by default.
+# enrollment. Enrolling needs a signed-in session, so list a role in
+# AUTH_SECOND_FACTOR_REQUIRED_ROLES only once its members have enrolled. Run
+# `superset init` after turning it on to create its permissions. Off by default.
 AUTH_SECOND_FACTOR_TOTP = False
 
 # Password complexity policy, enforced (via Flask-AppBuilder) across

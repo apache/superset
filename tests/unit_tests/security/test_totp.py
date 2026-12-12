@@ -264,6 +264,7 @@ def test_burn_is_a_compare_and_set(
     accept the same code again."""
     secret, codes = _enroll(user.id, clock)
     stale = SimpleNamespace(
+        id=db.session.query(UserTotp.id).filter_by(user_id=user.id).scalar(),
         secret=secret,
         recovery_codes=db.session.query(UserTotp.recovery_codes)
         .filter_by(user_id=user.id)
@@ -386,6 +387,22 @@ def test_disable_is_refused_when_locked(
 def test_api_refuses_anonymous_users(client: Any) -> None:
     assert client.get(f"{API}/status").status_code == 401
     assert client.post(f"{API}/start").status_code == 401
+
+
+@TOTP_ON
+def test_api_refuses_bearer_tokens(client: Any, user: User) -> None:
+    """A JWT or API key cannot enroll a device or spend the failure limit."""
+    response = client.post(
+        "/api/v1/security/login",
+        json={"username": "totp_user", "password": PASSWORD, "provider": "db"},
+    )
+    token = response.json["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    assert client.post(f"{API}/start", headers=headers).status_code == 401
+    assert (
+        client.post(f"{API}/disable", json={"code": "000000"}, headers=headers)
+    ).status_code == 401
+    assert not db.session.query(UserTotp).filter_by(user_id=user.id).count()
 
 
 @TOTP_ON

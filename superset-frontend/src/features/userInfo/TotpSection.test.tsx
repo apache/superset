@@ -91,3 +91,27 @@ test('shows the server message when disabling fails', async () => {
     screen.getByText('Enabled. 9 recovery codes left.'),
   ).toBeInTheDocument();
 });
+
+test('cancels a pending setup', async () => {
+  fetchMock.get(STATUS, { result: { enrolled: false } });
+  fetchMock.post(START, {
+    result: { secret: 'JBSWY3DPEHPK3PXP', otpauth_uri: 'otpauth://totp/x' },
+  });
+
+  render(<TotpSection />, { useRedux: true });
+
+  await userEvent.click(await screen.findByRole('button', { name: 'Set up' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByText('JBSWY3DPEHPK3PXP')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Set up' })).toBeInTheDocument();
+});
+
+test('counts one recovery code in the singular', async () => {
+  fetchMock.get(STATUS, { result: { enrolled: true, recovery_codes_left: 1 } });
+
+  render(<TotpSection />, { useRedux: true });
+
+  expect(
+    await screen.findByText('Enabled. 1 recovery code left.'),
+  ).toBeInTheDocument();
+});

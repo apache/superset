@@ -18,7 +18,7 @@
  */
 import { useEffect, useState } from 'react';
 import { getClientErrorObject, SupersetClient } from '@superset-ui/core';
-import { t } from '@apache-superset/core/translation';
+import { t, tn } from '@apache-superset/core/translation';
 import { css, useTheme } from '@apache-superset/core/theme';
 import { Alert } from '@apache-superset/core/components';
 import { Button, Input, QRCode, Space } from '@superset-ui/core/components';
@@ -114,8 +114,10 @@ export function TotpSection() {
       {status?.enrolled && (
         <>
           <div>
-            {t(
+            {tn(
+              'Enabled. %s recovery code left.',
               'Enabled. %s recovery codes left.',
+              status.recovery_codes_left ?? 0,
               status.recovery_codes_left ?? 0,
             )}
           </div>
@@ -158,6 +160,12 @@ export function TotpSection() {
             {codeInput}
             <Button buttonStyle="primary" onClick={confirm}>
               {t('Confirm')}
+            </Button>
+            <Button
+              buttonStyle="secondary"
+              onClick={() => setPending(undefined)}
+            >
+              {t('Cancel')}
             </Button>
           </Space>
         </>

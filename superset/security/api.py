@@ -954,11 +954,17 @@ class TotpRestApi(BaseSupersetApi):
 
     @staticmethod
     def _user_id() -> int | None:
-        """The signed-in user, but not an anonymous or embedded guest user,
-        whose role may hold the permission too."""
+        """The user signed in with a browser session.
+
+        Not an anonymous or embedded guest user, whose role may hold the
+        permission too, and not a JWT or API key: a bearer token must not
+        enroll a device for the user, or spend their sign-in failure limit.
+        """
         user = g.user
-        if not getattr(user, "is_authenticated", False) or (
-            security_manager.is_guest_user(user)
+        if (
+            not getattr(user, "is_authenticated", False)
+            or security_manager.is_guest_user(user)
+            or "Authorization" in request.headers
         ):
             return None
         return user.id
