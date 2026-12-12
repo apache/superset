@@ -31,7 +31,6 @@ from marshmallow import (
     post_load,
     pre_load,
     Schema,
-    validates,
     validates_schema,
 )
 from marshmallow.validate import Length, OneOf, Range, Regexp, ValidationError
@@ -45,7 +44,7 @@ from superset.commands.database.ssh_tunnel.exceptions import (
     SSHTunnelInvalidCredentials,
     SSHTunnelMissingCredentials,
 )
-from superset.commands.database.uploaders.base import UploadFileType
+from superset.commands.database.uploaders.registry import get_upload_format
 from superset.commands.database.utils import import_connection_identity_changed
 from superset.constants import EMBEDDED_CREDENTIALS_KEY, PASSWORD_MASK
 from superset.databases.types import (  # pylint:disable=unused-import
@@ -1796,25 +1795,65 @@ class DelimitedListField(fields.List):
             ) from exc
 
 
+class UploadFormatSchema(Schema):
+    """Public metadata for a registered file upload format."""
+
+    id = fields.String(metadata={"description": "Format ID used in upload requests"})
+    name = fields.String(metadata={"description": "Display name of the format"})
+    extensions = fields.List(
+        fields.String(),
+        metadata={
+            "description": "Allowed lowercase suffixes without dots; empty if disabled"
+        },
+    )
+
+
+class UploadFormatsResponseSchema(Schema):
+    """Response containing registered file upload formats."""
+
+    result = fields.List(fields.Nested(UploadFormatSchema))
+
+
 class BaseUploadFilePostSchemaMixin(Schema):
-    @validates("file")
-    def validate_file_extension(self, file: FileStorage, **kwargs: Any) -> None:
-        allowed_extensions = current_app.config["ALLOWED_EXTENSIONS"]
-        file_suffix = Path(file.filename).suffix
-        if not file_suffix:
-            raise ValidationError([_("File extension is not allowed.")])
-        # Make case-insensitive comparison
-        if file_suffix[1:].lower() not in [ext.lower() for ext in allowed_extensions]:
-            raise ValidationError([_("File extension is not allowed.")])
+    """Validate multipart fields shared by metadata and upload requests."""
+
+    type = fields.String(
+        required=True,
+        metadata={"description": "Format ID from the upload formats catalog"},
+    )
+
+    @validates_schema
+    def validate_file_extension(self, data: dict[str, Any], **kwargs: Any) -> None:
+        """Apply the global suffix policy and the selected format's suffixes."""
+        if "type" not in data or "file" not in data:
+            return
+        file: FileStorage = data["file"]
+        format_ = get_upload_format(data["type"])
+        suffix = Path(file.filename or "").suffix[1:].lower()
+        if not suffix or suffix not in format_.allowed_extensions():
+            raise ValidationError({"file": [_("File extension is not allowed.")]})
 
 
 class UploadPostSchema(BaseUploadFilePostSchemaMixin):
-    type = fields.Enum(
-        UploadFileType,
-        required=True,
-        by_value=True,
-        metadata={"description": "File type to upload"},
+    source_id = fields.String(
+        validate=Length(min=1),
+        metadata={"description": "Selected source ID for an extension file upload"},
     )
+
+    @post_load
+    def validate_source_selection(
+        self, data: dict[str, Any], **kwargs: Any
+    ) -> dict[str, Any]:
+        """Require a source ID for extension uploads only."""
+        if (
+            not kwargs.get("partial")
+            and "type" in data
+            and get_upload_format(data["type"]).is_extension
+            and "source_id" not in data
+        ):
+            raise ValidationError({"source_id": [_("Select a source from the file.")]})
+        return data
+
     already_exists = fields.String(
         load_default="fail",
         validate=OneOf(choices=("fail", "replace", "append")),
@@ -1972,12 +2011,6 @@ class UploadFileMetadataPostSchema(BaseUploadFilePostSchemaMixin):
     Schema for Upload file metadata.
     """
 
-    type = fields.Enum(
-        UploadFileType,
-        required=True,
-        by_value=True,
-        metadata={"description": "File type to upload"},
-    )
     file = fields.Raw(
         required=True,
         metadata={
@@ -2008,12 +2041,26 @@ class UploadFileMetadataItemSchema(Schema):
     )
 
 
+class UploadSourceSchema(Schema):
+    """One source reported by an extension importer."""
+
+    id = fields.String()
+    name = fields.String()
+
+
 class UploadFileMetadata(Schema):
     """
     Schema for upload file metadata response.
     """
 
     items = fields.List(fields.Nested(UploadFileMetadataItemSchema))
+    sources = fields.List(fields.Nested(UploadSourceSchema))
+
+    def get_attribute(self, obj: Any, attr: str, default: Any) -> Any:
+        """Read mapping keys without falling back to methods such as dict.items."""
+        if isinstance(obj, dict):
+            return obj.get(attr, default)
+        return super().get_attribute(obj, attr, default)
 
 
 class OAuth2ProviderResponseSchema(Schema):

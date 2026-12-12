@@ -32,11 +32,7 @@ import { useSelector } from 'react-redux';
 import { useQueryParams, BooleanParam } from 'use-query-params';
 import { LocalStorageKeys, setItem } from 'src/utils/localStorageHelpers';
 import { useListViewResource } from 'src/views/CRUD/hooks';
-import {
-  createErrorHandler,
-  createFetchRelated,
-  uploadUserPerms,
-} from 'src/views/CRUD/utils';
+import { createErrorHandler, createFetchRelated } from 'src/views/CRUD/utils';
 import withToasts from 'src/components/MessageToasts/withToasts';
 import SubMenu, { SubMenuProps } from 'src/features/home/SubMenu';
 import {
@@ -64,12 +60,15 @@ import { Icons } from '@superset-ui/core/components/Icons';
 import { findPermission } from 'src/utils/findPermission';
 import { isUserAdmin } from 'src/dashboard/util/permissionUtils';
 import handleResourceExport from 'src/utils/export';
-import { ExtensionConfigs } from 'src/features/home/types';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
-import type { MenuObjectProps } from 'src/types/bootstrapTypes';
 import DatabaseModal from 'src/features/databases/DatabaseModal';
 import OAuth2TokensModal from 'src/features/databases/OAuth2TokensModal';
 import UploadDataModal from 'src/features/databases/UploadDataModel';
+import {
+  type UploadFormat,
+  uploadMenuLabel,
+  useUploadFormats,
+} from 'src/features/databases/UploadDataModel/uploadFormats';
 import SemanticLayerModal from 'src/features/semanticLayers/SemanticLayerModal';
 import { DatabaseObject } from 'src/features/databases/types';
 import { QueryObjectColumns } from 'src/views/CRUD/types';
@@ -436,12 +435,7 @@ function DatabaseList({
   const [currentDatabase, setCurrentDatabase] = useState<DatabaseObject | null>(
     null,
   );
-  const [csvUploadDataModalOpen, setCsvUploadDataModalOpen] =
-    useState<boolean>(false);
-  const [excelUploadDataModalOpen, setExcelUploadDataModalOpen] =
-    useState<boolean>(false);
-  const [columnarUploadDataModalOpen, setColumnarUploadDataModalOpen] =
-    useState<boolean>(false);
+  const [uploadFormat, setUploadFormat] = useState<UploadFormat>();
   const [semanticLayerModalOpen, setSemanticLayerModalOpen] =
     useState<boolean>(false);
   const [slCurrentlyEditing, setSlCurrentlyEditing] = useState<string | null>(
@@ -461,12 +455,8 @@ function DatabaseList({
 
   const [preparingExport, setPreparingExport] = useState<boolean>(false);
   const { roles } = fullUser;
-  const {
-    CSV_EXTENSIONS,
-    COLUMNAR_EXTENSIONS,
-    EXCEL_EXTENSIONS,
-    ALLOWED_EXTENSIONS,
-  } = useSelector<any, ExtensionConfigs>(state => state.common.conf);
+  const canUpload = findPermission('can_upload', 'Database', roles);
+  const uploadFormats = useUploadFormats(canUpload);
 
   useEffect(() => {
     if (query?.databaseAdded) {
@@ -608,54 +598,6 @@ function DatabaseList({
   const canDelete = hasPerm('can_write');
   const canExport = hasPerm('can_export');
 
-  const { canUploadCSV, canUploadColumnar, canUploadExcel } = uploadUserPerms(
-    roles,
-    CSV_EXTENSIONS,
-    COLUMNAR_EXTENSIONS,
-    EXCEL_EXTENSIONS,
-    ALLOWED_EXTENSIONS,
-  );
-
-  const isDisabled = isAdmin && !allowUploads;
-
-  const uploadDropdownMenu = [
-    {
-      label: t('Upload file to database'),
-      childs: [
-        {
-          label: t('Upload CSV'),
-          name: 'Upload CSV file',
-          url: '#',
-          onClick: () => {
-            setCsvUploadDataModalOpen(true);
-          },
-          perm: canUploadCSV && showUploads,
-          disable: isDisabled,
-        },
-        {
-          label: t('Upload Excel'),
-          name: 'Upload Excel file',
-          url: '#',
-          onClick: () => {
-            setExcelUploadDataModalOpen(true);
-          },
-          perm: canUploadExcel && showUploads,
-          disable: isDisabled,
-        },
-        {
-          label: t('Upload Columnar'),
-          name: 'Upload columnar file',
-          url: '#',
-          onClick: () => {
-            setColumnarUploadDataModalOpen(true);
-          },
-          perm: canUploadColumnar && showUploads,
-          disable: isDisabled,
-        },
-      ],
-    },
-  ];
-
   useEffect(() => {
     if (!canReadDatabase) {
       setAllowUploads(false);
@@ -691,17 +633,24 @@ function DatabaseList({
     };
   }, [databaseModalOpen, canReadDatabase]);
 
-  const filteredDropDown = uploadDropdownMenu.reduce((prev, cur) => {
-    // eslint-disable-next-line no-param-reassign
-    cur.childs = cur.childs.filter(item => item.perm);
-    if (!cur.childs.length) return prev;
-    prev.push(cur);
-    return prev;
-  }, [] as MenuObjectProps[]);
-
   const menuData: SubMenuProps = {
     activeChild: 'Databases',
-    dropDownLinks: filteredDropDown,
+    dropDownLinks:
+      showUploads && uploadFormats.length
+        ? [
+            {
+              label: t('Upload file to database'),
+              childs: uploadFormats.map(format => ({
+                label: uploadMenuLabel(format),
+                name: `upload:${format.id}`,
+                url: '#',
+                onClick: () => setUploadFormat(format),
+                perm: true,
+                disable: isAdmin && !allowUploads,
+              })),
+            },
+          ]
+        : [],
     name: databasesLabel(),
   };
 
@@ -1224,36 +1173,18 @@ function DatabaseList({
           refreshData();
         }}
       />
-      <UploadDataModal
-        addDangerToast={addDangerToast}
-        addSuccessToast={addSuccessToast}
-        onHide={() => {
-          setCsvUploadDataModalOpen(false);
-        }}
-        show={csvUploadDataModalOpen}
-        allowedExtensions={CSV_EXTENSIONS}
-        type="csv"
-      />
-      <UploadDataModal
-        addDangerToast={addDangerToast}
-        addSuccessToast={addSuccessToast}
-        onHide={() => {
-          setExcelUploadDataModalOpen(false);
-        }}
-        show={excelUploadDataModalOpen}
-        allowedExtensions={EXCEL_EXTENSIONS}
-        type="excel"
-      />
-      <UploadDataModal
-        addDangerToast={addDangerToast}
-        addSuccessToast={addSuccessToast}
-        onHide={() => {
-          setColumnarUploadDataModalOpen(false);
-        }}
-        show={columnarUploadDataModalOpen}
-        allowedExtensions={COLUMNAR_EXTENSIONS}
-        type="columnar"
-      />
+      {uploadFormat && canUpload && (
+        <UploadDataModal
+          key={uploadFormat.id}
+          addDangerToast={addDangerToast}
+          addSuccessToast={addSuccessToast}
+          onHide={() => setUploadFormat(undefined)}
+          show
+          allowedExtensions={uploadFormat.extensions}
+          type={uploadFormat.id}
+          formatName={uploadFormat.name}
+        />
+      )}
       <SemanticLayerModal
         show={semanticLayerModalOpen}
         onCreated={refreshData}

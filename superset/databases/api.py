@@ -74,14 +74,11 @@ from superset.commands.database.sync_permissions import SyncPermissionsCommand
 from superset.commands.database.tables import TablesDatabaseCommand
 from superset.commands.database.test_connection import TestConnectionDatabaseCommand
 from superset.commands.database.update import UpdateDatabaseCommand
-from superset.commands.database.uploaders.base import (
-    BaseDataReader,
-    UploadCommand,
-    UploadFileType,
+from superset.commands.database.uploaders.base import UploadCommand
+from superset.commands.database.uploaders.registry import (
+    create_upload_reader,
+    get_upload_formats,
 )
-from superset.commands.database.uploaders.columnar_reader import ColumnarReader
-from superset.commands.database.uploaders.csv_reader import CSVReader
-from superset.commands.database.uploaders.excel_reader import ExcelReader
 from superset.commands.database.validate import ValidateDatabaseParametersCommand
 from superset.commands.database.validate_sql import ValidateSQLCommand
 from superset.commands.importers.exceptions import (
@@ -128,6 +125,7 @@ from superset.databases.schemas import (
     TableMetadataResponseSchema,
     UploadFileMetadata,
     UploadFileMetadataPostSchema,
+    UploadFormatsResponseSchema,
     UploadPostSchema,
     ValidateSQLRequest,
     ValidateSQLResponse,
@@ -202,6 +200,7 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
         "schemas_access_for_file_upload",
         "get_connection",
         "encrypted_extra_hints",
+        "upload_formats",
         "upload_metadata",
         "upload",
         "oauth2",
@@ -339,6 +338,7 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
         SelectStarResponseSchema,
         SchemasResponseSchema,
         UploadFileMetadataPostSchema,
+        UploadFormatsResponseSchema,
         UploadFileMetadata,
         UploadPostSchema,
         ValidateSQLRequest,
@@ -1925,6 +1925,38 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
         command.run()
         return self.response(200, message="OK", warnings=command.warnings)
 
+    @expose("/upload_formats/", methods=("GET",))
+    @protect()
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self,
+        *args,
+        **kwargs: f"{self.__class__.__name__}.upload_formats",
+        log_to_statsd=False,
+    )
+    def upload_formats(self) -> Response:
+        """List file upload formats and their allowed filename extensions.
+        ---
+        get:
+          summary: List available file upload formats
+          responses:
+            200:
+              description: Registered formats and their configured filename extensions
+              content:
+                application/json:
+                  schema:
+                    $ref: '#/components/schemas/UploadFormatsResponseSchema'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        payload = UploadFormatsResponseSchema().dump({"result": get_upload_formats()})
+        return self.response(200, **payload)
+
     @expose("/upload_metadata/", methods=("POST",))
     @protect()
     @statsd_metrics
@@ -1971,6 +2003,8 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                     properties:
                       message:
                         type: string
+            422:
+              $ref: '#/components/responses/422'
             500:
               $ref: '#/components/responses/500'
         """
@@ -1981,14 +2015,8 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
         except ValidationError as error:
             return self.response_400(message=error.messages)
         UploadCommand.validate_file_size(parameters["file"])
-        if parameters["type"] == UploadFileType.CSV.value:
-            metadata = CSVReader(parameters).file_metadata(parameters["file"])
-        elif parameters["type"] == UploadFileType.EXCEL.value:
-            metadata = ExcelReader(parameters).file_metadata(parameters["file"])
-        elif parameters["type"] == UploadFileType.COLUMNAR.value:
-            metadata = ColumnarReader(parameters).file_metadata(parameters["file"])
-        else:
-            self.response_400(message="Unexpected Invalid file type")
+        reader = create_upload_reader(parameters["type"], parameters)
+        metadata = reader.file_metadata(parameters["file"])
         return self.response(200, result=UploadFileMetadata().dump(metadata))
 
     @expose("/<int:pk>/upload/", methods=("POST",))
@@ -2017,7 +2045,7 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                   $ref: '#/components/schemas/UploadPostSchema'
           responses:
             201:
-              description: CSV upload response
+              description: File upload response
               content:
                 application/json:
                   schema:
@@ -2049,15 +2077,7 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             request_form = request.form.to_dict()
             request_form["file"] = request.files.get("file")
             parameters = UploadPostSchema().load(request_form)
-            reader: BaseDataReader
-            if parameters["type"] == UploadFileType.CSV.value:
-                reader = CSVReader(parameters)
-            elif parameters["type"] == UploadFileType.EXCEL.value:
-                reader = ExcelReader(parameters)
-            elif parameters["type"] == UploadFileType.COLUMNAR.value:
-                reader = ColumnarReader(parameters)
-            else:
-                return self.response_400(message="Unexpected Invalid file type")
+            reader = create_upload_reader(parameters["type"], parameters)
             UploadCommand(
                 pk,
                 parameters["table_name"],

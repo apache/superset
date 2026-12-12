@@ -15148,6 +15148,12 @@
               "$ref": "#/components/schemas/UploadFileMetadataItem"
             },
             "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/UploadSource"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -15184,18 +15190,45 @@
             "type": "integer"
           },
           "type": {
-            "description": "File type to upload",
-            "enum": [
-              "csv",
-              "excel",
-              "columnar"
-            ]
+            "description": "Format ID from the upload formats catalog",
+            "type": "string"
           }
         },
         "required": [
           "file",
           "type"
         ],
+        "type": "object"
+      },
+      "UploadFormat": {
+        "properties": {
+          "extensions": {
+            "description": "Allowed lowercase suffixes without dots; empty if disabled",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "Format ID used in upload requests",
+            "type": "string"
+          },
+          "name": {
+            "description": "Display name of the format",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "UploadFormatsResponseSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "$ref": "#/components/schemas/UploadFormat"
+            },
+            "type": "array"
+          }
+        },
         "type": "object"
       },
       "UploadPostSchema": {
@@ -15294,6 +15327,11 @@
             "description": "[CSV and Excel only] Number of rows to skip at start of file.",
             "type": "integer"
           },
+          "source_id": {
+            "description": "Selected source ID for an extension file upload",
+            "minLength": 1,
+            "type": "string"
+          },
           "table_name": {
             "description": "The name of the table to be created/appended",
             "maxLength": 10000,
@@ -15301,12 +15339,8 @@
             "type": "string"
           },
           "type": {
-            "description": "File type to upload",
-            "enum": [
-              "csv",
-              "excel",
-              "columnar"
-            ]
+            "description": "Format ID from the upload formats catalog",
+            "type": "string"
           }
         },
         "required": [
@@ -15314,6 +15348,17 @@
           "table_name",
           "type"
         ],
+        "type": "object"
+      },
+      "UploadSource": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "User": {
@@ -25760,6 +25805,43 @@
         ]
       }
     },
+    "/api/v1/database/upload_formats/": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadFormatsResponseSchema"
+                }
+              }
+            },
+            "description": "Registered formats and their configured filename extensions"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "List available file upload formats",
+        "tags": [
+          "Database"
+        ]
+      }
+    },
     "/api/v1/database/upload_metadata/": {
       "post": {
         "requestBody": {
@@ -25811,6 +25893,9 @@
               }
             },
             "description": "Payload too large, file exceeds the maximum allowed size"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
           },
           "500": {
             "$ref": "#/components/responses/500"
@@ -27226,7 +27311,7 @@
                 }
               }
             },
-            "description": "CSV upload response"
+            "description": "File upload response"
           },
           "400": {
             "$ref": "#/components/responses/400"

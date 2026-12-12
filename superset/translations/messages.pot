@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-11 16:33-0500\n"
+"POT-Creation-Date: 2026-12-11 20:59-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -205,6 +205,10 @@ msgstr ""
 #. parameter name except the last one, which is %(lastSuggestion)s.
 #, python-format
 msgid "%(firstSuggestions)s or %(lastSuggestion)s instead of \"%(undefinedParameter)s\"?"
+msgstr ""
+
+#, python-format
+msgid "%(format)s upload"
 msgstr ""
 
 #, python-format
@@ -10762,6 +10766,9 @@ msgstr ""
 msgid "No sort (original order)"
 msgstr ""
 
+msgid "No sources were found in this file."
+msgstr ""
+
 msgid "No stored results found, you need to re-run your query"
 msgstr ""
 
@@ -13748,6 +13755,15 @@ msgstr ""
 msgid "Select a sheet name from the uploaded file"
 msgstr ""
 
+msgid "Select a source"
+msgstr ""
+
+msgid "Select a source from the file."
+msgstr ""
+
+msgid "Select a source to upload"
+msgstr ""
+
 msgid "Select a tab"
 msgstr ""
 
@@ -14015,6 +14031,9 @@ msgid "Selected automatically (only option)"
 msgstr ""
 
 msgid "Selecting a database is required"
+msgstr ""
+
+msgid "Selecting a source is required"
 msgstr ""
 
 msgid "Selection method"
@@ -18063,6 +18082,9 @@ msgstr ""
 msgid "Unable to identify temporal column for date range time comparison.Please ensure your dataset has a properly configured time column."
 msgstr ""
 
+msgid "Unable to inspect the file."
+msgstr ""
+
 #, python-format
 msgid "Unable to interpret the time offset: %(offset)s. Use a relative time such as \"1 month ago\"."
 msgstr ""
@@ -18308,6 +18330,14 @@ msgid "Updating chart was stopped"
 msgstr ""
 
 msgid "Upload"
+msgstr ""
+
+#, python-format
+msgid "Upload %(format)s"
+msgstr ""
+
+#, python-format
+msgid "Upload %(format)s to database"
 msgstr ""
 
 msgid "Upload CSV"

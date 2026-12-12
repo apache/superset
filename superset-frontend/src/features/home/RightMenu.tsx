@@ -72,17 +72,17 @@ import {
 import { RootState } from 'src/dashboard/types';
 import DatabaseModal from 'src/features/databases/DatabaseModal';
 import UploadDataModal from 'src/features/databases/UploadDataModel';
-import { uploadUserPerms } from 'src/views/CRUD/utils';
+import {
+  type UploadFormat,
+  uploadMenuLabel,
+  useUploadFormats,
+} from 'src/features/databases/UploadDataModel/uploadFormats';
 import { useThemeContext } from 'src/theme/ThemeProvider';
 import { useThemeMenuItems } from 'src/hooks/useThemeMenuItems';
 import ViewListExtension from 'src/components/ViewListExtension';
 import { ViewLocations } from 'src/core/viewLocations';
 import { useLanguageMenuItems } from './LanguagePicker';
-import {
-  ExtensionConfigs,
-  GlobalMenuDataOptions,
-  RightMenuProps,
-} from './types';
+import { GlobalMenuDataOptions, RightMenuProps } from './types';
 import { asIcon, NAVBAR_MENU_POPUP_OFFSET } from './commonMenuData';
 import { clearSavedDashboardFilters } from 'src/dashboard/util/dashboardFilterPersistence';
 
@@ -151,20 +151,10 @@ const RightMenu = ({
   );
   const userValues = user || {};
   const { roles } = userValues;
-  const {
-    CSV_EXTENSIONS,
-    COLUMNAR_EXTENSIONS,
-    EXCEL_EXTENSIONS,
-    ALLOWED_EXTENSIONS,
-    HAS_GSHEETS_INSTALLED,
-    SCARF_ANALYTICS,
-  } = useSelector<any, ExtensionConfigs>(state => state.common.conf);
-  const [showDatabaseModal, setShowDatabaseModal] = useState<boolean>(false);
-  const [showCSVUploadModal, setShowCSVUploadModal] = useState<boolean>(false);
-  const [showExcelUploadModal, setShowExcelUploadModal] =
-    useState<boolean>(false);
-  const [showColumnarUploadModal, setShowColumnarUploadModal] =
-    useState<boolean>(false);
+  const { HAS_GSHEETS_INSTALLED, SCARF_ANALYTICS } =
+    useSelector((state: RootState) => state.common?.conf) ?? {};
+  const [showDatabaseModal, setShowDatabaseModal] = useState(false);
+  const [uploadFormat, setUploadFormat] = useState<UploadFormat>();
   const [engine, setEngine] = useState<string>('');
   const canSql = findPermission('can_sqllab', 'Superset', roles);
   const canDashboard = findPermission('can_write', 'Dashboard', roles);
@@ -172,14 +162,9 @@ const RightMenu = ({
   const canDatabase = findPermission('can_write', 'Database', roles);
   const canDataset = findPermission('can_write', 'Dataset', roles);
 
-  const { canUploadData, canUploadCSV, canUploadColumnar, canUploadExcel } =
-    uploadUserPerms(
-      roles,
-      CSV_EXTENSIONS,
-      COLUMNAR_EXTENSIONS,
-      EXCEL_EXTENSIONS,
-      ALLOWED_EXTENSIONS,
-    );
+  const canUploadData = findPermission('can_upload', 'Database', roles);
+  const uploadFormats = useUploadFormats(canUploadData);
+  const uploadMenuKey = (format: UploadFormat) => `upload:${format.id}`;
 
   const showActionDropdown = canSql || canChart || canDashboard;
   const [allowUploads, setAllowUploads] = useState<boolean>(false);
@@ -214,26 +199,14 @@ const RightMenu = ({
         {
           label: t('Connect Google Sheet'),
           name: GlobalMenuDataOptions.GoogleSheets,
-          perm: canDatabase && HAS_GSHEETS_INSTALLED,
+          perm: canDatabase && HAS_GSHEETS_INSTALLED === true,
         },
-        {
-          label: t('Upload CSV to database'),
-          name: GlobalMenuDataOptions.CSVUpload,
-          perm: canUploadCSV && showUploads,
+        ...uploadFormats.map(format => ({
+          label: uploadMenuLabel(format, true),
+          name: uploadMenuKey(format),
+          perm: showUploads,
           disable: isAdmin && !allowUploads,
-        },
-        {
-          label: t('Upload Excel to database'),
-          name: GlobalMenuDataOptions.ExcelUpload,
-          perm: canUploadExcel && showUploads,
-          disable: isAdmin && !allowUploads,
-        },
-        {
-          label: t('Upload Columnar file to database'),
-          name: GlobalMenuDataOptions.ColumnarUpload,
-          perm: canUploadColumnar && showUploads,
-          disable: isAdmin && !allowUploads,
-        },
+        })),
       ],
     },
     {
@@ -308,18 +281,15 @@ const RightMenu = ({
     }
   }, [canDatabase, canDataset]);
 
-  const handleMenuSelection = (itemChose: any) => {
-    if (itemChose.key === GlobalMenuDataOptions.DbConnection) {
+  const handleMenuSelection = ({ key }: { key: string }) => {
+    if (key === GlobalMenuDataOptions.DbConnection) {
       setShowDatabaseModal(true);
-    } else if (itemChose.key === GlobalMenuDataOptions.GoogleSheets) {
+    } else if (key === GlobalMenuDataOptions.GoogleSheets) {
       setShowDatabaseModal(true);
       setEngine('Google Sheets');
-    } else if (itemChose.key === GlobalMenuDataOptions.CSVUpload) {
-      setShowCSVUploadModal(true);
-    } else if (itemChose.key === GlobalMenuDataOptions.ExcelUpload) {
-      setShowExcelUploadModal(true);
-    } else if (itemChose.key === GlobalMenuDataOptions.ColumnarUpload) {
-      setShowColumnarUploadModal(true);
+    } else {
+      const format = uploadFormats.find(item => uploadMenuKey(item) === key);
+      if (format) setUploadFormat(format);
     }
   };
 
@@ -425,7 +395,7 @@ const RightMenu = ({
             const childItems: MenuItem[] = [];
             menu.childs.forEach((item, idx) => {
               if (typeof item !== 'string' && item.name && item.perm) {
-                if (idx === 3) {
+                if (idx === 3 && childItems.length) {
                   childItems.push({ type: 'divider', key: `divider-${idx}` });
                 }
                 childItems.push(buildMenuItem(item));
@@ -763,28 +733,14 @@ const RightMenu = ({
           onDatabaseAdd={handleDatabaseAdd}
         />
       )}
-      {canUploadCSV && (
+      {uploadFormat && canUploadData && (
         <UploadDataModal
-          onHide={() => setShowCSVUploadModal(false)}
-          show={showCSVUploadModal}
-          allowedExtensions={CSV_EXTENSIONS}
-          type="csv"
-        />
-      )}
-      {canUploadExcel && (
-        <UploadDataModal
-          onHide={() => setShowExcelUploadModal(false)}
-          show={showExcelUploadModal}
-          allowedExtensions={EXCEL_EXTENSIONS}
-          type="excel"
-        />
-      )}
-      {canUploadColumnar && (
-        <UploadDataModal
-          onHide={() => setShowColumnarUploadModal(false)}
-          show={showColumnarUploadModal}
-          allowedExtensions={COLUMNAR_EXTENSIONS}
-          type="columnar"
+          key={uploadFormat.id}
+          onHide={() => setUploadFormat(undefined)}
+          show
+          allowedExtensions={uploadFormat.extensions}
+          type={uploadFormat.id}
+          formatName={uploadFormat.name}
         />
       )}
       {environmentTag?.text &&

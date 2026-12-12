@@ -24,6 +24,13 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The file upload and upload metadata APIs now require a filename suffix to
+  appear in both `ALLOWED_EXTENSIONS` and the selected built-in format's list
+  (`CSV_EXTENSIONS`, `EXCEL_EXTENSIONS`, or `COLUMNAR_EXTENSIONS`). Requests
+  with a suffix allowed globally but absent from the selected format's list
+  return HTTP 400. API clients should send the matching format as `type` or
+  consult `GET /api/v1/database/upload_formats/` for the allowed suffixes.
+
 - Chart-data responses (`/api/v1/chart/data`, `/datasource/samples`,
   `POST /api/v1/datasource/<type>/<id>/query` and the legacy `/api/v1/query/`)
   include the generated SQL under `query` only when the requesting role has
