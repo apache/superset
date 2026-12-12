@@ -32,6 +32,7 @@ import {
   BaseTransformedProps,
   ContextMenuTransformedProps,
   CrossFilterTransformedProps,
+  HighlightFormData,
   LabelPositionEnum,
   LegendFormData,
   LegendOrientation,
@@ -80,6 +81,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   maxMarkerSize?: number;
   minMarkerSize?: number;
   metrics: QueryFormMetric[];
+  tooltipMetrics?: QueryFormMetric[];
   minorSplitLine: boolean;
   minorTicks: boolean;
   gridlines: boolean;
@@ -131,6 +133,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   colorByPrimaryAxis?: boolean;
   orientation?: OrientationType;
 } & LegendFormData &
+  HighlightFormData &
   TitleFormData;
 
 export interface EchartsTimeseriesChartProps extends BaseChartProps<EchartsTimeseriesFormData> {
