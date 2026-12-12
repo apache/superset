@@ -55,6 +55,7 @@ jobs:
     # it manually); skipping here skips the testcontainers jobs with it.
     if: github.event_name != 'schedule' || github.repository == 'apache/superset'
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     outputs:
       include: ${{ steps.filter.outputs.include }}
     steps:
