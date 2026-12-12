@@ -41,6 +41,7 @@ from sqlglot.dialects.dialect import (
 )
 from sqlglot.dialects.mysql import MySQL
 from sqlglot.dialects.singlestore import SingleStore
+from sqlglot.dialects.tsql import TSQL
 from sqlglot.errors import OptimizeError, ParseError, SqlglotError
 from sqlglot.generator import Generator
 from sqlglot.optimizer.pushdown_predicates import (
@@ -780,6 +781,12 @@ def _match_denylist_entries(
         elif needle in present_bare:
             found.add(entry)
     return found
+
+
+class _TSQLStatementTokenizer(TSQL.Tokenizer):
+    """Tokenize the text after a command head instead of folding it into one token."""
+
+    COMMANDS: set[TokenType] = set()
 
 
 class BaseSQLStatement(Generic[InternalRepresentation]):
@@ -2635,7 +2642,214 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             if inner is not None:
                 return inner
 
-        return False
+        return self._has_tsql_unmodeled_write()
+
+    # Engines that speak Transact-SQL: SQL Server, and SAP ASE / SQL Anywhere,
+    # whose engine spec extends the SQL Server one.
+    _TSQL_ENGINES: frozenset[str] = frozenset({"mssql", "sybase"})
+
+    # Transact-SQL reserved words that only start statements which write data,
+    # change schema, permissions or session identity, or administer the server.
+    # Being reserved, none of them can be an unquoted name on the server, so one
+    # found outside a literal or quoted name in the text sent to the server
+    # means that text runs such a statement. A few of these are not reserved on
+    # SAP ASE; there an unquoted column with one of those names is classified
+    # as a write, which errs toward blocking.
+    _TSQL_MUTATING_KEYWORDS: frozenset[str] = frozenset(
+        {
+            "ADD",
+            "ALTER",
+            "BACKUP",
+            "CHECKPOINT",
+            "COMMIT",
+            "CREATE",
+            "DBCC",
+            "DELETE",
+            "DENY",
+            "DISK",
+            "DROP",
+            "DUMP",
+            "EXEC",
+            "EXECUTE",
+            "GRANT",
+            "INSERT",
+            "KILL",
+            "LOAD",
+            "MERGE",
+            "RECONFIGURE",
+            "RESTORE",
+            "REVOKE",
+            "SETUSER",
+            "SHUTDOWN",
+            "TRUNCATE",
+            "UPDATE",
+            "UPDATETEXT",
+            "WRITETEXT",
+        }
+    )
+
+    # ``SET`` options that switch the session to another login, user or role,
+    # matching the ``SET ROLE`` / ``SET SESSION AUTHORIZATION`` forms that are
+    # already treated as mutating on PostgreSQL. The SQL Server generator drops
+    # ``SESSION`` from the latter, so ``AUTHORIZATION`` is matched as well.
+    _TSQL_IDENTITY_SET_OPTIONS: frozenset[str] = frozenset(
+        {"AUTHORIZATION", "PROXY", "ROLE", "SESSION"}
+    )
+
+    # Cursor management statements, which sqlglot reads as ``<keyword> AS <name>``.
+    _TSQL_CURSOR_KEYWORDS: frozenset[str] = frozenset({"OPEN", "CLOSE", "DEALLOCATE"})
+
+    # Writes and server administration whose leading word is not reserved, so
+    # it can also be an unquoted name. These are matched only in text that
+    # sqlglot keeps opaque, where a column or alias spelled the same way is
+    # classified as a write, which errs toward blocking.
+    _TSQL_UNRESERVED_WRITE_PHRASES: tuple[tuple[str, ...], ...] = (
+        ("DISABLE", "TRIGGER"),
+        ("ENABLE", "TRIGGER"),
+        # Service Broker: sending, receiving (which removes messages from the
+        # queue), and opening, moving or ending a conversation all write.
+        ("SEND",),
+        ("RECEIVE",),
+        ("BEGIN", "DIALOG"),
+        ("BEGIN", "CONVERSATION"),
+        ("END", "CONVERSATION"),
+        ("MOVE", "CONVERSATION"),
+        # Azure Synapse and Fabric rename.
+        ("RENAME",),
+        # SAP ASE table and database administration.
+        ("REORG",),
+        ("ONLINE", "DATABASE"),
+        ("MOUNT", "DATABASE"),
+        ("UNMOUNT", "DATABASE"),
+        ("QUIESCE", "DATABASE"),
+    )
+
+    # Tokens whose text is a literal or a quoted name rather than a keyword.
+    _TSQL_LITERAL_TOKEN_TYPES: frozenset[TokenType] = frozenset(
+        {
+            TokenType.STRING,
+            TokenType.NATIONAL_STRING,
+            TokenType.RAW_STRING,
+            TokenType.HEREDOC_STRING,
+            TokenType.UNICODE_STRING,
+            TokenType.BIT_STRING,
+            TokenType.HEX_STRING,
+            TokenType.BYTE_STRING,
+            TokenType.IDENTIFIER,
+        }
+    )
+
+    def _is_tsql_cursor_statement(self) -> bool:
+        """Recognize ``OPEN``/``CLOSE``/``DEALLOCATE <cursor>`` read as an alias."""
+        head = self._parsed.this
+        return (
+            isinstance(self._parsed, exp.Alias)
+            and isinstance(head, exp.Column)
+            and len(head.parts) == 1
+            and not head.this.quoted
+            and head.name.upper() in self._TSQL_CURSOR_KEYWORDS
+        )
+
+    def _has_tsql_unmodeled_write(self) -> bool:
+        """
+        Check a Transact-SQL statement for writes the AST does not show.
+
+        Transact-SQL needs no terminator between the statements of a batch, so
+        the text of one parsed statement can carry several. sqlglot keeps the
+        extra ones as the opaque text of a command (``SET NOCOUNT ON`` or
+        ``DECLARE @x INT`` followed by an ``UPDATE``) or reads their keyword as
+        an implicit alias, so node-type matching never sees them. The text that
+        is sent to the server is scanned instead, since each of those forms
+        keeps the reserved keyword that starts the write.
+
+        A statement that is only a name, optionally with an alias-shaped
+        argument (``CHECKPOINT``, ``SHUTDOWN``, ``p``), runs that command or
+        stored procedure when it starts a batch. sqlglot reads it as a column
+        reference, so it is treated like ``EXEC``.
+
+        :return: True if the statement runs a write the AST does not model
+        """
+        if self.engine not in self._TSQL_ENGINES:
+            return False
+
+        if (
+            isinstance(self._parsed, (exp.Condition, exp.Alias))
+            and not self._is_tsql_cursor_statement()
+        ):
+            return True
+
+        # Command bodies and control-flow blocks are text sqlglot did not
+        # model, so writes with an unreserved leading word are looked for too.
+        opaque = bool(
+            self._parsed.find(exp.Command, exp.IfBlock, exp.WhileBlock, exp.Block)
+        )
+        tokens = _TSQLStatementTokenizer().tokenize(self.format(comments=False))
+        # Multi-word keywords such as `UPDATE STATISTICS` are one token, so only
+        # the first word counts. Literals and quoted names get no word.
+        words = [
+            token.text.split(maxsplit=1)[0].upper()
+            if token.text and token.token_type not in self._TSQL_LITERAL_TOKEN_TYPES
+            else ""
+            for token in tokens
+        ]
+        return any(
+            self._tsql_write_starts_at(tokens, words, index, opaque)
+            for index in range(len(words))
+        )
+
+    def _tsql_write_starts_at(
+        self,
+        tokens: list[Token],
+        words: list[str],
+        index: int,
+        opaque: bool,
+    ) -> bool:
+        """
+        Check whether a write starts at one token of Transact-SQL text.
+
+        :param tokens: The tokens of the text sent to the server
+        :param words: The upper-cased first word of each token, empty for
+            literals and quoted names
+        :param index: The position of the candidate token
+        :param opaque: Whether the text holds parts sqlglot did not model
+        :return: True if a write starts at the token
+        """
+        word = words[index]
+        if not word:
+            return False
+        previous = tokens[index - 1] if index else None
+        following = tokens[index + 1] if index + 1 < len(tokens) else None
+        # `t.update`, `@update` and `#update` are names, not keywords.
+        if previous and previous.token_type in {
+            TokenType.DOT,
+            TokenType.PARAMETER,
+            TokenType.HASH,
+        }:
+            return False
+        # `SELECT ... INTO t` creates a table; `FETCH ... INTO @v` assigns.
+        if word == "INTO":
+            return not (following and following.token_type == TokenType.PARAMETER)
+        if word == "SET":
+            return (
+                index + 1 < len(words)
+                and words[index + 1] in self._TSQL_IDENTITY_SET_OPTIONS
+            )
+        if opaque and any(
+            words[index : index + len(phrase)] == list(phrase)
+            for phrase in self._TSQL_UNRESERVED_WRITE_PHRASES
+        ):
+            return True
+        if word not in self._TSQL_MUTATING_KEYWORDS:
+            return False
+        # `FOR UPDATE` declares an updatable cursor, and `MERGE JOIN` /
+        # `MERGE UNION` are join and union hints.
+        if word == "UPDATE" and previous and previous.text.upper() == "FOR":
+            return False
+        return not (
+            word == "MERGE"
+            and following is not None
+            and following.text.upper() in {"JOIN", "UNION"}
+        )
 
     def get_client_file_transfer_command(self) -> str | None:
         """

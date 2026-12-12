@@ -2456,6 +2456,204 @@ def test_is_mutating_fails_closed_on_gate_blind_spots(sql: str, engine: str) -> 
     assert SQLStatement(sql, engine).is_mutating()
 
 
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        pytest.param(
+            "mssql", "SET NOCOUNT ON UPDATE scratch_t SET a = 1", id="tsql_batch_case_1"
+        ),
+        pytest.param(
+            "sybase",
+            "SET NOCOUNT ON UPDATE scratch_t SET a = 1",
+            id="tsql_batch_case_2",
+        ),
+        pytest.param(
+            "mssql", "SET NOCOUNT ON\nDELETE scratch_t", id="tsql_batch_case_3"
+        ),
+        pytest.param(
+            "sybase",
+            "SET ROWCOUNT 0 INSERT scratch_t VALUES (1)",
+            id="tsql_batch_case_4",
+        ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON SELECT a INTO scratch_u FROM scratch_t",
+            id="tsql_batch_case_5",
+        ),
+        pytest.param(
+            "sybase",
+            "SET NOCOUNT ON SELECT a INTO scratch_u FROM scratch_t",
+            id="tsql_batch_case_6",
+        ),
+        pytest.param(
+            "mssql", "DECLARE @x INT UPDATE scratch_t SET a = 1", id="tsql_batch_case_7"
+        ),
+        pytest.param(
+            "mssql", "PRINT 'x' UPDATE scratch_t SET a = 1", id="tsql_batch_case_8"
+        ),
+        pytest.param(
+            "mssql", "BEGIN UPDATE scratch_t SET a = 1 END", id="tsql_batch_case_9"
+        ),
+        pytest.param(
+            "mssql",
+            "BEGIN TRY DELETE FROM scratch_t END TRY BEGIN CATCH END CATCH",
+            id="tsql_batch_case_10",
+        ),
+        pytest.param(
+            "sybase", "IF 1 = 1 UPDATE scratch_t SET a = 1", id="tsql_batch_case_11"
+        ),
+        pytest.param(
+            "sybase",
+            "IF 1 = 1 SELECT 1 ELSE DELETE FROM scratch_t",
+            id="tsql_batch_case_12",
+        ),
+        pytest.param(
+            "mssql",
+            "IF EXISTS (SELECT 1) DELETE FROM scratch_t",
+            id="tsql_batch_case_13",
+        ),
+        pytest.param(
+            "sybase",
+            "IF EXISTS (SELECT 1) DELETE FROM scratch_t",
+            id="tsql_batch_case_14",
+        ),
+        pytest.param(
+            "mssql", "WHILE 1 = 0 DELETE FROM scratch_t", id="tsql_batch_case_15"
+        ),
+        pytest.param(
+            "sybase",
+            "SELECT a INTO scratch_u FROM scratch_t",
+            id="tsql_batch_case_16",
+        ),
+        pytest.param("mssql", "CHECKPOINT", id="tsql_batch_case_17"),
+        pytest.param("sybase", "CHECKPOINT", id="tsql_batch_case_18"),
+        pytest.param("mssql", "RECONFIGURE", id="tsql_batch_case_19"),
+        pytest.param("mssql", "SHUTDOWN", id="tsql_batch_case_20"),
+        pytest.param("sybase", "SHUTDOWN", id="tsql_batch_case_21"),
+        pytest.param("mssql", "DBCC CHECKDB", id="tsql_batch_case_22"),
+        pytest.param("mssql", "UPDATE STATISTICS scratch_t", id="tsql_batch_case_23"),
+        pytest.param("mssql", "scratch_proc", id="tsql_batch_case_24"),
+        pytest.param("sybase", "dbo.scratch_proc", id="tsql_batch_case_25"),
+        pytest.param(
+            "mssql", "SELECT 1 DELETE FROM scratch_t", id="tsql_batch_case_26"
+        ),
+        pytest.param(
+            "sybase", "SELECT N'x' DELETE FROM scratch_t", id="tsql_batch_case_27"
+        ),
+        pytest.param("mssql", "SELECT 1 COMMIT", id="tsql_batch_case_28"),
+        pytest.param("sybase", "SET PROXY scratch_user", id="tsql_batch_case_29"),
+        pytest.param(
+            "sybase",
+            "SET SESSION AUTHORIZATION 'scratch_user'",
+            id="tsql_batch_case_30",
+        ),
+        pytest.param(
+            "mssql",
+            "SET SESSION AUTHORIZATION 'scratch_user'",
+            id="tsql_batch_case_31",
+        ),
+        pytest.param("sybase", "SET ROLE scratch_role ON", id="tsql_batch_case_32"),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON DISABLE TRIGGER ALL ON scratch_t",
+            id="tsql_batch_case_33",
+        ),
+        pytest.param(
+            "sybase",
+            "SET NOCOUNT ON REORG REBUILD scratch_t",
+            id="tsql_batch_case_34",
+        ),
+        pytest.param(
+            "sybase",
+            "SET CHAINED OFF ONLINE DATABASE scratch_db",
+            id="tsql_batch_case_35",
+        ),
+        pytest.param(
+            "mssql",
+            "DECLARE @h UNIQUEIDENTIFIER SEND ON CONVERSATION @h",
+            id="tsql_batch_case_36",
+        ),
+        pytest.param(
+            "mssql",
+            "SET NOCOUNT ON RECEIVE TOP (1) * FROM scratch_q",
+            id="tsql_batch_case_37",
+        ),
+    ],
+)
+def test_has_mutation_tsql_batch(engine: str, sql: str) -> None:
+    """
+    Transact-SQL runs every statement of a batch without a terminator between
+    them, so a write that follows another statement, or a bare command or
+    procedure name, is classified as mutating.
+    """
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param("SELECT a FROM scratch_t", id="tsql_batch_read_1"),
+        pytest.param("SET NOCOUNT ON", id="tsql_batch_read_2"),
+        pytest.param(
+            "SET ANSI_NULLS ON SELECT a FROM scratch_t", id="tsql_batch_read_3"
+        ),
+        pytest.param("OPEN c", id="tsql_batch_read_4"),
+        pytest.param("CLOSE c", id="tsql_batch_read_5"),
+        pytest.param("DEALLOCATE c", id="tsql_batch_read_6"),
+        pytest.param("FETCH NEXT FROM c INTO @v", id="tsql_batch_read_7"),
+        pytest.param(
+            "SELECT 'UPDATE scratch_t SET a = 1' AS s", id="tsql_batch_read_8"
+        ),
+        pytest.param("SELECT @x = a FROM scratch_t", id="tsql_batch_read_9"),
+        pytest.param("SELECT 1 AS sp_configure", id="tsql_batch_read_10"),
+        pytest.param(
+            "WITH c AS (SELECT 1 AS a) SELECT a FROM c", id="tsql_batch_read_11"
+        ),
+        pytest.param("SELECT a FROM scratch_t WITH (NOLOCK)", id="tsql_batch_read_12"),
+        pytest.param("SELECT s.update FROM scratch_t AS s", id="tsql_batch_read_13"),
+        pytest.param(
+            "SELECT inserted_at, deleted FROM scratch_t", id="tsql_batch_read_14"
+        ),
+        pytest.param(
+            "SELECT DATEADD(day, 1, a) FROM scratch_t", id="tsql_batch_read_15"
+        ),
+        pytest.param(
+            "SELECT send, receive, reorg FROM scratch_t", id="tsql_batch_read_16"
+        ),
+        pytest.param("SET ROWCOUNT 1", id="tsql_batch_read_17"),
+    ],
+)
+def test_has_mutation_tsql_batch_reads(engine: str, sql: str) -> None:
+    """Reads, cursor statements and keywords used as names stay non-mutating."""
+    assert not SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param("DECLARE @x INT", id="tsql_batch_read_mssql_1"),
+        pytest.param("PRINT 'x'", id="tsql_batch_read_mssql_2"),
+        pytest.param("BEGIN SELECT 1 END", id="tsql_batch_read_mssql_3"),
+        pytest.param(
+            "DECLARE c CURSOR FOR SELECT a FROM scratch_t FOR UPDATE",
+            id="tsql_batch_read_mssql_4",
+        ),
+        pytest.param(
+            "SELECT a FROM scratch_t OPTION (MERGE JOIN)",
+            id="tsql_batch_read_mssql_5",
+        ),
+        pytest.param(
+            "SELECT 1 AS [update], s.[delete] FROM scratch_t AS s",
+            id="tsql_batch_read_mssql_6",
+        ),
+    ],
+)
+def test_has_mutation_tsql_batch_reads_mssql(sql: str) -> None:
+    """SQL Server-only read forms stay non-mutating."""
+    assert not SQLScript(sql, "mssql").has_mutation()
+
+
 @pytest.mark.parametrize("engine", ["mysql", "sqlite"])
 def test_is_mutating_replace_function_is_read(engine: str) -> None:
     """The REPLACE() string function inside a SELECT is a read; only the
