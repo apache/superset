@@ -691,7 +691,7 @@ def test_sdk_changes_trigger_python_unit_workflow(path: str) -> None:
 
 RUNS_URL = (
     "https://api.github.com/repos/apache/superset/actions/workflows/"
-    "superset-e2e.yml/runs?branch=master&event=push&per_page=30"
+    "superset-e2e.yml/runs?branch=master&event=push&per_page=100"
 )
 
 
@@ -753,8 +753,33 @@ def test_last_evaluated_sha_counts_an_in_progress_run(
     [
         HTTPError("http://api", 403, "Forbidden", {}, None),  # type: ignore
         {"message": "Not Found"},
+    ],
+)
+def test_last_evaluated_sha_checks_everything_when_runs_api_fails(
+    monkeypatch: pytest.MonkeyPatch, result: object
+) -> None:
+    """Without the run list, a replaced push could be skipped for good, so the
+    run checks everything rather than diffing from `before`."""
+    _run_env(monkeypatch)
+    api_mock = mock.MagicMock()
+    if isinstance(result, Exception):
+        api_mock.side_effect = result
+    else:
+        api_mock.return_value = result
+    monkeypatch.setattr(change_detector, "fetch_files_github_api", api_mock)
+
+    assert (
+        change_detector.last_evaluated_sha("apache/superset", "this", "prev")
+        == change_detector.EVALUATE_ALL
+    )
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
         {"workflow_runs": []},
-        {"workflow_runs": [{"id": 499, "head_sha": "x", "conclusion": "cancelled"}]},
+        # Only this run and newer ones: there is nothing earlier to cover.
+        {"workflow_runs": [{"id": 501, "head_sha": "x", "conclusion": None}]},
     ],
 )
 def test_last_evaluated_sha_falls_back_to_before(
@@ -771,6 +796,30 @@ def test_last_evaluated_sha_falls_back_to_before(
     assert change_detector.last_evaluated_sha("apache/superset", "this", "prev") == (
         "prev"
     )
+
+
+def test_last_evaluated_sha_checks_everything_when_every_earlier_run_was_cancelled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run that ran is out of reach, so diffing from `before` would skip the
+    replaced pushes."""
+    _run_env(monkeypatch)
+    runs = {
+        "workflow_runs": [
+            {"id": 500, "head_sha": "this", "conclusion": None},
+            *(
+                {"id": 499 - i, "head_sha": f"replaced-{i}", "conclusion": "cancelled"}
+                for i in range(99)
+            ),
+        ]
+    }
+    with mock.patch.object(
+        change_detector, "fetch_files_github_api", return_value=runs
+    ):
+        assert (
+            change_detector.last_evaluated_sha("apache/superset", "this", "prev")
+            == change_detector.EVALUATE_ALL
+        )
 
 
 def test_last_evaluated_sha_needs_the_run_context(
@@ -845,3 +894,26 @@ def test_main_push_without_since_last_run_keeps_the_push_range(
     )
     assert "python=true" not in output
     assert "frontend=true" in output
+
+
+def test_main_push_since_last_run_assumes_all_changed_without_a_covering_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every earlier run was cancelled, so every group runs, even though this
+    push only touches the frontend."""
+    _run_env(monkeypatch)
+    monkeypatch.setenv("CHANGE_DETECTOR_SINCE_LAST_RUN", "true")
+    output = _push_main(
+        tmp_path,
+        monkeypatch,
+        {
+            RUNS_URL: {
+                "workflow_runs": [
+                    {"id": 499, "head_sha": "prev", "conclusion": "cancelled"},
+                    {"id": 498, "head_sha": "older", "conclusion": "cancelled"},
+                ]
+            },
+        },
+    )
+    for group in change_detector.PATTERNS:
+        assert f"{group}=true" in output
