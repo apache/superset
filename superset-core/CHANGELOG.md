@@ -79,12 +79,11 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 
 ### Compatibility
 
-- Extension persistent storage `server_only` needs a host that supports it. A host
-  on an older SDK has no such field or argument, so
-  `PersistentSetOptions(server_only=True)`, `PersistentListOptions(..., server_only=True)`,
-  `get(..., server_only=True)` and `remove(..., server_only=True)` raise
-  `TypeError`; the option is not silently ignored and no regular entry is
-  written in its place.
+- Extension persistent storage `server_only` needs a host that supports it.
+  With an older `apache-superset-core`, passing `server_only` raises
+  `TypeError`. With a newer `apache-superset-core` on an older host, `set()`
+  ignores the option and writes a regular entry and `list()` returns regular
+  entries, while `get()` and `remove()` raise `TypeError`.
 - Breaking semantic-layer contract: `Dimension.grain` is removed. Each catalog
   `Dimension` is one member per `name` that declares its supported `grains`,
   whether native operands are allowed (`allows_default_grain`) and the
