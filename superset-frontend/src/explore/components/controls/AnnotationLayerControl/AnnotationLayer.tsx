@@ -78,6 +78,7 @@ interface SliceData {
 }
 
 interface AnnotationOverrides {
+  filters?: null;
   time_range?: string | null;
   time_grain_sqla?: string | null;
   granularity?: string | null;
@@ -973,6 +974,22 @@ function AnnotationLayer({
                   } else {
                     setOverrides({ ...newOverrides });
                   }
+                }}
+              />
+              <CheckboxControl
+                hovered
+                name="annotation-override-filters"
+                label={t('Apply dashboard filters')}
+                description={t(`This controls whether the dashboard filters and cross-filters
+                  applied to the current view should also be applied to the chart containing
+                  the annotation data. Filters on columns that chart does not have are skipped.`)}
+                value={'filters' in overrides}
+                onChange={v => {
+                  const newOverrides = { ...overrides };
+                  delete newOverrides.filters;
+                  setOverrides(
+                    v ? { ...newOverrides, filters: null } : newOverrides,
+                  );
                 }}
               />
               <TextControl
