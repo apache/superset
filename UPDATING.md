@@ -31,6 +31,13 @@ assists people when migrating to a new version.
   compatible metric/dimension discovery; each endpoint still requires access
   to the specific datasource, so no dataset becomes visible that was not
   already granted. Custom roles are unchanged.
+- Time comparison with the "Percentage change" calculation type divides by the
+  absolute value of the earlier period, as Big Number with Time Comparison and
+  the Table charts already do. Timeseries charts whose earlier period is negative
+  show the opposite sign from before (previous -100, current -50 is +50%, not
+  -50%). Positive earlier values give the same results as before, and a zero
+  earlier value still gives an infinite or empty result.
+
 - Chart-data responses (`/api/v1/chart/data`, `/datasource/samples`,
   `POST /api/v1/datasource/<type>/<id>/query` and the legacy `/api/v1/query/`)
   include the generated SQL under `query` only when the requesting role has
@@ -40,9 +47,9 @@ assists people when migrating to a new version.
   Public role copied from Gamma through `PUBLIC_ROLE_LIKE = "Gamma"`, so they
   see no change. Custom roles, and a Public role assembled by hand with
   `PUBLIC_ROLE_LIKE` unset, that lack the permission receive chart data
-  without the SQL, and "View query" in Explore comes back empty for them
-  ("Run in SQL Lab" reports that no SQL query was found). To keep the
-  previous behavior for such a role, grant it `can view query on Dashboard`.
+  without the SQL, and the "View query" and "Run in SQL Lab" menu items are
+  hidden for them. To keep the previous behavior for such a role, grant it
+  `can view query on Dashboard`.
 - The built-in Public role (`PUBLIC_ROLE_LIKE = "Public"`) does not carry
   `can view query on Dashboard`, so anonymous viewers no longer receive the
   generated SQL. Granting the permission to that role by hand does not last:

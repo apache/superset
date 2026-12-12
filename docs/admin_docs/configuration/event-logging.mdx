@@ -239,3 +239,17 @@ data fetched in the same timed window, which can include other charts' queries.
 
 The event is written before the task's SUCCESS transition, so a slow metastore or
 custom `EVENT_LOGGER` adds to async latency (one insert per logged query).
+
+### Per-chart tags on cache and query metrics
+
+No new metric names are added. Set `STATS_LOGGER_CACHE_DETAIL = True` in
+`superset_config.py` (default `False`) and, when your `STATS_LOGGER` sets
+`supports_tags = True` and accepts an optional `tags` keyword on `incr` and
+`timing`, these existing metrics are emitted with `tags={"chart_id": "<id>"}`:
+`chart_data.cache.get`, `chart_data.cache.hit`, `chart_data.cache.miss`,
+`chart_data.cache.bypass`, `chart_data.query.planning`,
+`chart_data.query.data_acquisition`, `chart_data.query.payload_assembly` and
+`chart_data.query.total`. Other metrics are not tagged. The built-in StatsD
+logger has no tag support, so it is unchanged, and the chart id is never put
+into a metric name. If a logger raises `TypeError` for the `tags` keyword, the
+metric is emitted again without tags.
