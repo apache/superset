@@ -1391,7 +1391,10 @@ class SemanticLayerRestApi(BaseSupersetApi):
             return self.response(403, message=ex.message, errors=[ex.to_dict()])
         except Exception as ex:  # pylint: disable=broad-except
             log_provider_failure(
-                "Error fetching semantic views", ex, layer_uuid=layer.uuid
+                "Error fetching semantic views",
+                ex,
+                layer_uuid=layer.uuid,
+                level=logging.WARNING,
             )
             return self.response_400(
                 message=t(
