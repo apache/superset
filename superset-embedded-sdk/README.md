@@ -87,6 +87,22 @@ You can also load the Embedded SDK from a CDN. The SDK will be available as `sup
 </script>
 ```
 
+### Controlling the embedded dashboard
+
+`embedDashboard()` resolves to a handle with these methods: `getScrollSize`, `unmount`,
+`getDashboardPermalink`, `getActiveTabs`, `getDataMask`, `observeDataMask`, `setDataMask`,
+`getChartStates`, `getChartDataPayloads`, `setThemeConfig` and `setThemeMode`.
+`setDataMask` is not in the 0.4.0 release; it needs a later SDK release and a
+Superset version that includes it.
+
+```js
+const dashboard = await embedDashboard({ /* ... */ });
+const { height } = await dashboard.getScrollSize();
+```
+
+See [Dashboard handle methods](https://superset.apache.org/user-docs/using-superset/embedding#dashboard-handle-methods)
+in the Superset docs for what each one does.
+
 ## Authentication/Authorization with Guest Tokens
 
 Embedded resources use a special auth token called a Guest Token to grant Superset access to your users,

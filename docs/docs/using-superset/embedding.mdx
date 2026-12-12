@@ -59,6 +59,62 @@ embedDashboard({
 
 `fetchGuestToken` must return a **guest token** obtained from your server by calling Superset's `/api/v1/security/guest_token/` endpoint with a service account. Do not call this endpoint from client-side code.
 
+## Dashboard handle methods
+
+`embedDashboard()` returns a promise that resolves to a handle for the embedded dashboard. Use it to read the dashboard's state, react to filter changes, and control the iframe from the host application:
+
+```javascript
+const dashboard = await embedDashboard({
+  /* options as in the Quick Start */
+});
+
+const { height } = await dashboard.getScrollSize();
+document.getElementById('superset-container').style.height = `${height}px`;
+```
+
+Methods that return a promise wait for a reply from the embedded dashboard.
+
+| Method | Returns | What it does |
+| ------ | ------- | ------------ |
+| `getScrollSize()` | `Promise<{ width: number; height: number }>` | Size of the dashboard content, for sizing the iframe to fit. Until the dashboard grid has rendered, the height is the frame's own height. |
+| `unmount()` | `void` | Removes the iframe, stops refreshing the guest token, and closes the message channel. Calls still waiting for a reply reject with `PortClosedError`. |
+| `getDashboardPermalink(anchor: string)` | `Promise<string>` | Creates a permalink to the dashboard in its current state: filters, active tabs, and the state of charts that keep one (such as AG Grid tables). `anchor` names the element to scroll to when the link is opened. `resolvePermalinkUrl` (below) controls the URL returned. |
+| `getActiveTabs()` | `Promise<string[]>` | IDs of the dashboard's active tabs. |
+| `getDataMask()` | `Promise<Record<string, any>>` | The dashboard's data mask: the state of each native filter and cross-filter, keyed by filter or chart ID. |
+| `observeDataMask(callback)` | `void` | Calls `callback` with the data mask each time it changes. The object also carries `crossFiltersChanged` and `nativeFiltersChanged` booleans saying which kind of filter changed. Requires `dashboardUiConfig: { emitDataMasks: true }`. |
+| `setDataMask(dataMask: Record<string, any>)` | `Promise<void>` | Applies filter state to the dashboard. See [Applying filter state](#applying-filter-state). |
+| `getChartStates()` | `Promise<Record<string, any>>` | Interactive state, such as sorting, filtering and column order, of charts that keep one (such as AG Grid tables), keyed by chart ID. |
+| `getChartDataPayloads(params?: { chartId?: number })` | `Promise<Record<string, any>>` | The chart data request payloads for those stateful charts, with the current filters and chart state applied, keyed by chart ID. Pass `chartId` to get one chart's payload. |
+| `setThemeConfig(themeConfig: Record<string, any>)` | `void` | Applies a theme configuration to the dashboard. |
+| `setThemeMode(mode: 'default' \| 'dark' \| 'system')` | `void` | Sets the dashboard's theme mode. |
+
+The theme set with `setThemeConfig` or `setThemeMode` is applied again when the dashboard navigates to another page inside the iframe. A call still waiting for a reply when that happens rejects with `PortClosedError`, which the SDK exports.
+
+### Applying filter state
+
+`setDataMask` applies a data mask in the shape that `getDataMask` and `observeDataMask` return, so a host can save the filter state a user picked and restore it later:
+
+```javascript
+// Save the current filter state...
+const saved = await dashboard.getDataMask();
+localStorage.setItem('dashboard-filters', JSON.stringify(saved));
+
+// ...and restore it, for example the next time the dashboard is embedded.
+try {
+  await dashboard.setDataMask(
+    JSON.parse(localStorage.getItem('dashboard-filters')),
+  );
+} catch (error) {
+  // The embedded Superset version doesn't support setDataMask.
+}
+```
+
+- Entries whose key isn't a filter or chart on this dashboard are ignored, with a warning in the browser console. Entries that aren't objects, such as the `crossFiltersChanged` and `nativeFiltersChanged` flags from `observeDataMask`, are dropped, so a mask received from the observer can be passed back as it is.
+- A mask set before the dashboard has finished loading is applied once it loads. The promise resolves as soon as the mask is queued, not when it's applied, so `getDataMask` called right after can still return the earlier state until loading finishes.
+- The promise rejects when the embedded Superset doesn't support `setDataMask`, instead of doing nothing.
+
+`setDataMask` is newer than the other methods. It needs a Superset version that includes it and an `@superset-ui/embedded-sdk` release later than 0.4.0.
+
 ## Guest data access
 
 Embedded guest tokens grant access to data sources reachable through their
