@@ -636,8 +636,8 @@ These tools are for administrators: the default roles give access to them only t
 
 | Tool                  | Description                                                                         |
 | --------------------- | ----------------------------------------------------------------------------------- |
-| `list_users`          | List users with filtering and search; emails and roles are included only for callers with data model metadata access |
-| `get_user_info`       | Get a user's details by ID                                                          |
+| `list_users`          | List users with filtering and search; emails are included only for callers with data model metadata access, and roles are never returned |
+| `get_user_info`       | Get a user's details by ID; email and roles are included only for callers with data model metadata access |
 | `list_roles`          | List roles with filtering and search                                                |
 | `get_role_info`       | Get a role's details by ID                                                          |
 | `list_rls_filters`    | List row level security filters with filtering and search                           |
