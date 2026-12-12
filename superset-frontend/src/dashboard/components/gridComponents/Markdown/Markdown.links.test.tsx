@@ -71,6 +71,11 @@ const maskA = {
   filterState: { value: ['new'] },
   extraFormData: { filters: [{ col: 'a', op: 'IN', val: ['new'] }] },
 };
+const maskC = {
+  id: 'NATIVE_FILTER-C',
+  filterState: { value: ['linked'] },
+  extraFormData: { filters: [{ col: 'c', op: 'IN', val: ['linked'] }] },
+};
 const sameDashboardHref = linkTo({ 'NATIVE_FILTER-A': maskA });
 
 const setupLink = async (
@@ -193,10 +198,7 @@ test('asks the filter bar to re-initialize the cleared dependents the link does 
   const { link } = await setupLink(
     linkTo({
       'NATIVE_FILTER-A': maskA,
-      'NATIVE_FILTER-C': {
-        id: 'NATIVE_FILTER-C',
-        filterState: { value: ['linked'] },
-      },
+      'NATIVE_FILTER-C': maskC,
     }),
   );
   fireEvent.click(link);
@@ -209,17 +211,13 @@ test('applies a dependent filter value that the link sets', async () => {
   const { store, link } = await setupLink(
     linkTo({
       'NATIVE_FILTER-A': maskA,
-      'NATIVE_FILTER-C': {
-        id: 'NATIVE_FILTER-C',
-        filterState: { value: ['linked'] },
-      },
+      'NATIVE_FILTER-C': maskC,
     }),
   );
   fireEvent.click(link);
   const child = store.getState().dataMask['NATIVE_FILTER-C'];
-  expect(child.filterState).toEqual({ value: ['linked'] });
-  // The stale clause is dropped so the filter bar re-applies the new value.
-  expect(child.extraFormData).toEqual({});
+  expect(child.filterState).toEqual(maskC.filterState);
+  expect(child.extraFormData).toEqual(maskC.extraFormData);
 });
 
 test('keeps dependents when the parent value is unchanged', async () => {
@@ -258,7 +256,6 @@ test('skips malformed entries and still applies the valid ones', async () => {
       'NATIVE_FILTER-B': null,
       'NATIVE_FILTER-C': 'not a mask',
       'NATIVE_FILTER-T': ['not', 'a', 'mask'],
-      'NATIVE_FILTER-F': { filterState: null, extraFormData: 'x' },
       'NATIVE_FILTER-A': maskA,
     }),
   );
@@ -269,9 +266,6 @@ test('skips malformed entries and still applies the valid ones', async () => {
   expect(dataMask['NATIVE_FILTER-T'].filterState).toEqual({
     value: 'Last week',
   });
-  // Malformed fields fall back to empty ones.
-  expect(dataMask['NATIVE_FILTER-F'].filterState).toEqual({});
-  expect(dataMask['NATIVE_FILTER-F'].extraFormData).toEqual({});
 });
 
 test('reads a legacy currentState link as filterState', async () => {
@@ -280,6 +274,7 @@ test('reads a legacy currentState link as filterState', async () => {
       'NATIVE_FILTER-B': {
         id: 'NATIVE_FILTER-B',
         currentState: { value: ['legacy'] },
+        extraFormData: { filters: [{ col: 'b', op: 'IN', val: ['legacy'] }] },
       },
     }),
   );
@@ -289,25 +284,56 @@ test('reads a legacy currentState link as filterState', async () => {
   expect(mask).not.toHaveProperty('currentState');
 });
 
-test('replaces the applied mask with a link carrying only filterState', async () => {
+test('replaces the applied mask with a full linked mask', async () => {
   const { store, link } = await setupLink(
-    linkTo({ 'NATIVE_FILTER-F': { filterState: { value: ['other'] } } }),
+    linkTo({
+      'NATIVE_FILTER-F': {
+        filterState: { value: ['other'] },
+        extraFormData: { filters: [{ col: 'f', op: 'IN', val: ['other'] }] },
+      },
+    }),
   );
-  fireEvent.click(link);
-  const mask = store.getState().dataMask['NATIVE_FILTER-F'];
-  expect(mask.filterState).toEqual({ value: ['other'] });
-  expect(mask.extraFormData).toEqual({});
+  store.dispatch({
+    type: 'UPDATE_DATA_MASK',
+    filterId: 'NATIVE_FILTER-F',
+    dataMask: { ownState: { stale: true } },
+  });
+  expect(fireEvent.click(link)).toBe(false);
+  expect(store.getState().dataMask['NATIVE_FILTER-F']).toEqual({
+    id: 'NATIVE_FILTER-F',
+    filterState: { value: ['other'] },
+    extraFormData: { filters: [{ col: 'f', op: 'IN', val: ['other'] }] },
+    ownState: {},
+  });
 });
 
-test('replaces the applied mask with a link carrying only extraFormData', async () => {
-  const extraFormData = { filters: [{ col: 'f', op: 'IN', val: ['other'] }] };
-  const { store, link } = await setupLink(
-    linkTo({ 'NATIVE_FILTER-F': { extraFormData } }),
+test.each([
+  ['only filterState', { filterState: { value: ['other'] } }],
+  [
+    'only extraFormData',
+    { extraFormData: { filters: [{ col: 'f', op: 'IN', val: ['x'] }] } },
+  ],
+  ['a malformed filterState', { filterState: null, extraFormData: {} }],
+])('leaves a link carrying %s to page load', async (_name, mask) => {
+  const { dispatchSpy, link } = await setupLink(
+    linkTo({ 'NATIVE_FILTER-A': maskA, 'NATIVE_FILTER-F': mask }),
+  );
+  // Record whether the handler prevented the click, then stop jsdom from
+  // attempting the navigation, which it does not implement.
+  let prevented: boolean | undefined;
+  window.addEventListener(
+    'click',
+    event => {
+      prevented = event.defaultPrevented;
+      event.preventDefault();
+    },
+    { once: true },
   );
   fireEvent.click(link);
-  const mask = store.getState().dataMask['NATIVE_FILTER-F'];
-  expect(mask.extraFormData).toEqual(extraFormData);
-  expect(mask.filterState).toEqual({});
+  expect(prevented).toBe(false);
+  expect(dispatchSpy).not.toHaveBeenCalledWith(
+    expect.objectContaining({ type: 'UPDATE_DATA_MASK' }),
+  );
 });
 
 test.each([

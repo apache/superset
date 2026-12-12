@@ -490,12 +490,10 @@ function Markdown({
       ) {
         return;
       }
-      event.preventDefault();
       const { nativeFilters, dataMask: appliedDataMask } = store.getState();
       // Like page-load hydration, ignore ids this dashboard does not
       // configure, such as an old link to a deleted filter, and entries that
-      // are not masks. The link's mask replaces the applied one rather than
-      // merging into it, so nothing stale from the old mask is left behind.
+      // are not masks.
       const linked = Object.entries(filters).flatMap(([filterId, mask]) => {
         if (
           !Object.prototype.hasOwnProperty.call(
@@ -515,7 +513,22 @@ function Markdown({
         if (!fields.filterState && isPlainObject(mask.currentState)) {
           fields.filterState = mask.currentState;
         }
-        return [
+        return [[filterId, fields] as const];
+      });
+      // A mask missing filterState or extraFormData needs page load to fill
+      // it in: in place, the filter bar and the charts could disagree, since
+      // the plugins do not re-derive one from the other. Full masks replace
+      // the applied one, so nothing stale from the old mask is left behind.
+      if (
+        linked.some(
+          ([, fields]) => !fields.filterState || !fields.extraFormData,
+        )
+      ) {
+        return;
+      }
+      event.preventDefault();
+      const linkedMasks = linked.map(
+        ([filterId, fields]) =>
           [
             filterId,
             {
@@ -524,14 +537,13 @@ function Markdown({
               id: filterId,
             } as DataMaskWithId,
           ] as const,
-        ];
-      });
+      );
       // Like FilterBar, a parent whose extraFormData changes re-initializes
       // its dependent filters, except time filters. The linked masks are
       // applied after, so a dependent the link sets still ends up with the
       // link's value.
       const clearedIds = new Set<string>();
-      linked.forEach(([filterId, dataMask]) => {
+      linkedMasks.forEach(([filterId, dataMask]) => {
         const applied = appliedDataMask[filterId]?.extraFormData;
         if (isEqual(applied ?? {}, dataMask.extraFormData)) return;
         resolveTransitiveChildIds(filterId, nativeFilters.filters).forEach(
@@ -563,11 +575,11 @@ function Markdown({
           }),
         );
       });
-      linked.forEach(([filterId, dataMask]) =>
+      linkedMasks.forEach(([filterId, dataMask]) =>
         dispatch(updateDataMask(filterId, dataMask)),
       );
       // FilterBar re-initializes the cleared dependents the link does not set.
-      const linkedIds = new Set(linked.map(([filterId]) => filterId));
+      const linkedIds = new Set(linkedMasks.map(([filterId]) => filterId));
       requestCascadeReinit(
         [...clearedIds].filter(childId => !linkedIds.has(childId)),
       );
