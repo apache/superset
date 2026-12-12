@@ -64,6 +64,32 @@ class TestQueryCacheManagerGet:
         assert result.cache_value == miss_result.cache_value
         assert result.status == miss_result.status
 
+    def test_set_query_result_cache_backend_error_fails_open(self):
+        """
+        If the cache backend raises on write (e.g. a Redis connection or
+        timeout error), set_query_result() should not flip an otherwise
+        successful query result to FAILED. The already-fetched data should
+        still be served to the caller; only the cache write is skipped.
+        """
+        mock_cache = MagicMock()
+        mock_cache.set.side_effect = TimeoutError("Timeout writing to socket")
+
+        query_cache = QueryCacheManager()
+        with patch(
+            "superset.common.utils.query_cache_manager._cache",
+            {CacheRegion.DEFAULT: mock_cache},
+        ):
+            query_cache.set_query_result(
+                key="some-key",
+                query_result=QueryResult(
+                    df=pd.DataFrame(), query="", duration=timedelta(0)
+                ),
+            )
+
+        assert query_cache.status != "failed"
+        assert query_cache.is_loaded is True
+        assert query_cache.result_persisted is False
+
     def test_result_cache_hit_does_not_replay_semantic_cache_provenance(self) -> None:
         mock_cache: MagicMock = MagicMock()
         mock_cache.get.return_value = {
