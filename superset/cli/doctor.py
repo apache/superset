@@ -17,7 +17,15 @@
 import click
 from flask.cli import with_appcontext
 
-from superset.doctor.checks import CHECKS, FAIL, INFO, run_checks, WARN
+from superset.doctor.checks import (
+    CHECKS,
+    FAIL,
+    get_checks,
+    INFO,
+    redact,
+    run_checks,
+    WARN,
+)
 
 COLORS = {"ok": "green", INFO: "blue", WARN: "yellow", FAIL: "red"}
 
@@ -28,18 +36,45 @@ COLORS = {"ok": "green", INFO: "blue", WARN: "yellow", FAIL: "red"}
     "--check",
     "check_ids",
     multiple=True,
-    type=click.Choice([check.id for check in CHECKS]),
-    help="Run only this check. Can be repeated.",
+    help=f"Run only this check: one of {', '.join(CHECKS)}, or a check from "
+    "DOCTOR_EXTRA_CHECKS. Can be repeated.",
+)
+@click.option(
+    "--write",
+    is_flag=True,
+    help="Also run checks that write, such as a test key on each cache.",
+)
+@click.option(
+    "--verbose", "-v", is_flag=True, help="List the objects behind a finding."
 )
 @click.option("--strict", is_flag=True, help="Exit with 1 when a check warns.")
-def doctor(check_ids: tuple[str, ...], strict: bool) -> None:
+def doctor(
+    check_ids: tuple[str, ...], write: bool, verbose: bool, strict: bool
+) -> None:
     """Check the deployment's cache configuration.
 
-    Only reads config. Exits with 1 when a check fails, or warns with --strict.
+    Without --write nothing is written; some checks read the metadata database
+    or Redis INFO. Exits with 1 when a check fails, or
+    warns with --strict.
     """
-    results = run_checks(check_ids)
+    # Validated here, not with click.Choice, so DOCTOR_EXTRA_CHECKS ids work.
+    try:
+        checks = get_checks()
+    except Exception as ex:  # pylint: disable=broad-except
+        # A bad DOCTOR_EXTRA_CHECKS entry, such as a module that cannot be
+        # imported, is a setup error, not a failed check.
+        reason = (str(ex).splitlines() or [type(ex).__name__])[0]
+        raise click.UsageError(redact(reason)) from ex
+    known = [check.id for check in checks]
+    if unknown := [check_id for check_id in check_ids if check_id not in known]:
+        raise click.BadParameter(
+            f"Unknown check {', '.join(unknown)}. Choose from {', '.join(known)}.",
+            param_hint="'--check'",
+        )
+    results = run_checks(check_ids, write=write, verbose=verbose, checks=checks)
 
     width = max((len(r.check) for r in results), default=0)
+    indent = " " * (width + 10)
     area = None
     for result in results:
         if result.area != area:
@@ -48,7 +83,9 @@ def doctor(check_ids: tuple[str, ...], strict: bool) -> None:
         status = click.style(f"{result.status:<6}", fg=COLORS[result.status])
         click.echo(f"  {status}{result.check:<{width}}  {result.message}")
         if result.fix:
-            click.echo(f"{' ' * (width + 10)}fix: {result.fix}")
+            click.echo(f"{indent}fix: {result.fix}")
+        for detail in result.details:
+            click.echo(f"{indent}- {detail}")
     counts = {s: sum(r.status == s for r in results) for s in (FAIL, WARN, INFO)}
     warnings = f"{counts[WARN]} warning{'' if counts[WARN] == 1 else 's'}"
     click.echo(f"\n{counts[FAIL]} failed, {warnings}, {counts[INFO]} info.")
