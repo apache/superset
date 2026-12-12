@@ -163,7 +163,7 @@ export default function transformProps(chartProps: EchartsGanttChartProps) {
 
   const { setControlValue, onLegendStateChanged, onLegendScroll } = hooks;
 
-  const { data = [], colnames = [], coltypes = [] } = queriesData[0];
+  const [{ data = [], colnames = [], coltypes = [] }] = queriesData;
   const refs: Refs = {};
 
   const startTimeLabel = getColumnLabel(startTime);
@@ -285,7 +285,7 @@ export default function transformProps(chartProps: EchartsGanttChartProps) {
       .second(time.second());
   }
   if (xAxisTimeBounds?.[1]) {
-    const maxDate = Math.min(
+    const maxDate = Math.max(
       ...data.map(datum => Number(datum[endTimeLabel] ?? 0)),
     );
     const time = dayjs(xAxisTimeBounds[1], 'HH:mm:ss');

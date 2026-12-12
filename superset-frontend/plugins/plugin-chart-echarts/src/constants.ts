@@ -21,6 +21,7 @@ import { t } from '@apache-superset/core/translation';
 import { JsonValue, TimeGranularity } from '@superset-ui/core';
 import { ReactNode } from 'react';
 import {
+  HighlightFormData,
   LegendFormData,
   LegendOrientation,
   LegendType,
@@ -29,6 +30,12 @@ import {
 
 // eslint-disable-next-line import/prefer-default-export
 export const NULL_STRING = '<NULL>';
+
+/**
+ * Display text for an empty string. Matches `optionLabel` in
+ * `src/utils/common.ts`; this plugin cannot import that module.
+ */
+export const EMPTY_STRING = '<empty string>';
 
 // Marks a cross-filter emitted from the x-axis value, so series-level
 // selection styling is not applied to it when the chart has dimensions.
@@ -135,6 +142,12 @@ export const DEFAULT_LEGEND_FORM_DATA: LegendFormData = {
   showLegend: true,
   legendSort: null,
   showSelectorLegend: true,
+};
+
+export const DEFAULT_HIGHLIGHT_FORM_DATA: HighlightFormData = {
+  showHighlightLegend: false,
+  highlightOpacity: 0.3,
+  highlightDeselectedSeries: [],
 };
 
 export const DEFAULT_TITLE_FORM_DATA: TitleFormData = {

@@ -3143,6 +3143,22 @@ def test_function_names_returns_empty_list_when_engine_spec_raises(
     assert logger.error.called
 
 
+def test_function_names_warns_when_database_unreachable(
+    mocker: MockerFixture,
+) -> None:
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
+    spec = mocker.MagicMock()
+    spec.get_function_names.side_effect = sqlalchemy.exc.OperationalError(
+        "SELECT 1", {}, Exception("HTTP status 503")
+    )
+    database.get_db_engine_spec = mocker.MagicMock(return_value=spec)
+    logger = mocker.patch("superset.models.core.logger")
+
+    assert database.function_names == []
+    assert logger.warning.called
+    assert not logger.error.called
+
+
 def _login_rejecting_database(mocker: MockerFixture, engine: Any) -> Database:
     """A database with a user token that its engine rejects at login."""
     database = Database(database_name="login_db", sqlalchemy_uri="snowflake://")
@@ -5000,6 +5016,59 @@ def test_compile_sqla_query_offset_before_limit_for_trino(
     assert upper.rfind("OFFSET") < upper.rfind("LIMIT"), (
         f"OFFSET must precede LIMIT for Trino, got: {sql!r}"
     )
+
+
+class _DriverError(Exception):
+    """Stand-in for a DB-API driver's base ``Error``."""
+
+
+class OperationalError(_DriverError):
+    """Stand-in for a driver ``OperationalError``, such as pymssql's."""
+
+
+def _database_whose_connection_close_fails(mocker: MockerFixture) -> Database:
+    mock_engine = mocker.MagicMock()
+    mock_engine.dialect.dbapi.Error = _DriverError
+    mock_engine.raw_connection.return_value.close.side_effect = OperationalError(
+        "(10928, b'Resource ID : 1. The request limit for the database is 400 "
+        "and has been reached.')"
+    )
+    mocker.patch.object(Database, "_get_sqla_engine", return_value=mock_engine)
+    mocker.patch.object(Database, "db_engine_spec")
+    mocker.patch("superset.models.core.sqla.event.listen")
+    mocker.patch("superset.models.core.sqla.event.remove")
+    return Database(database_name="my_db", sqlalchemy_uri="mssql+pymssql://")
+
+
+def test_get_raw_connection_wraps_driver_error_on_release(
+    app_context: None,
+    mocker: MockerFixture,
+) -> None:
+    """
+    A driver error raised while releasing the connection (the pool's rollback on
+    a database that has hit its request limit) is a ``SQLAlchemyError``, so
+    callers that handle database errors see it.
+    """
+    database = _database_whose_connection_close_fails(mocker)
+
+    with pytest.raises(sqlalchemy.exc.OperationalError, match="10928"):
+        with database.get_raw_connection():
+            pass
+
+
+def test_get_raw_connection_keeps_caller_error_when_release_fails(
+    app_context: None,
+    mocker: MockerFixture,
+) -> None:
+    """
+    A failure to release the connection must not replace the error that made the
+    caller's block fail.
+    """
+    database = _database_whose_connection_close_fails(mocker)
+
+    with pytest.raises(ValueError, match="query failed"):
+        with database.get_raw_connection():
+            raise ValueError("query failed")
 
 
 @pytest.mark.parametrize("entry_point", ["schema", "access"])
