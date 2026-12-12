@@ -5993,7 +5993,7 @@ test('keeps the raw name of a series whose verbose display name is already taken
   // every series keeps a distinct name
   expect(new Set(names).size).toBe(3);
   expect([...(legendData ?? [])].sort()).toEqual([...names].sort());
-  // the first claimant of `Sales, PS4` gets it, the other keeps its raw name
+  // one claimant of `Sales, PS4` gets it, the other keeps its raw name
   expect(names.filter(name => name === 'Sales, PS4')).toHaveLength(1);
   const [renamedKey] = labelMap['Sales, PS4'];
   const otherKey = renamedKey === 'sum__sales' ? 'sum__revenue' : 'sum__sales';
@@ -6006,6 +6006,95 @@ test('keeps the raw name of a series whose verbose display name is already taken
     const value = series.find(s => s.name === name)?.data[0][1];
     expect(value).toBe({ sum__sales: 50, sum__revenue: 70, count: 6 }[metric]);
   });
+});
+
+test('picks the same series to keep a shared verbose name whatever the metric order', () => {
+  const metricValues: Record<string, number> = {
+    sum__sales: 50,
+    sum__revenue: 70,
+  };
+  const getNames = (metrics: string[]) => {
+    const keys = metrics.map(metric => `${metric}, PS4`);
+    const { echartOptions, labelMap } = transformProps(
+      createTestChartProps({
+        formData: { metrics, groupby: ['platform'] },
+        queriesData: [
+          createTestQueryData(
+            [
+              {
+                __timestamp: BASE_TIMESTAMP,
+                ...Object.fromEntries(
+                  metrics.map((metric, i) => [keys[i], metricValues[metric]]),
+                ),
+              },
+            ],
+            {
+              label_map: Object.fromEntries(
+                metrics.map((metric, i) => [keys[i], [metric, 'PS4']]),
+              ),
+            },
+          ),
+        ],
+        datasource: {
+          verboseMap: { sum__sales: 'Sales', sum__revenue: 'Sales' },
+        },
+      }),
+    );
+    const names = (echartOptions.series as VerboseNameTestSeries[])
+      .map(s => s.name)
+      .sort();
+    return { names, sharedNameOwner: labelMap['Sales, PS4'] };
+  };
+
+  const forward = getNames(['sum__sales', 'sum__revenue']);
+  const reversed = getNames(['sum__revenue', 'sum__sales']);
+
+  expect(forward.names).toEqual(['Sales, PS4', 'sum__sales, PS4']);
+  expect(forward.sharedNameOwner).toEqual(['sum__revenue', 'PS4']);
+  expect(reversed).toEqual(forward);
+});
+
+test('a label map key renamed away in the data does not claim a shared verbose name', () => {
+  // the datasource gives `sum__revenue, PS4` a verbose name of its own, so its
+  // data column is renamed and only `sum__sales, PS4` renders as `Sales, PS4`
+  const { echartOptions, labelMap } = transformProps(
+    createTestChartProps({
+      formData: {
+        metrics: ['sum__sales', 'sum__revenue'],
+        groupby: ['platform'],
+      },
+      queriesData: [
+        createTestQueryData(
+          [
+            {
+              __timestamp: BASE_TIMESTAMP,
+              'sum__sales, PS4': 50,
+              'sum__revenue, PS4': 70,
+            },
+          ],
+          {
+            label_map: {
+              'sum__sales, PS4': ['sum__sales', 'PS4'],
+              'sum__revenue, PS4': ['sum__revenue', 'PS4'],
+            },
+          },
+        ),
+      ],
+      datasource: {
+        verboseMap: {
+          sum__sales: 'Sales',
+          sum__revenue: 'Sales',
+          'sum__revenue, PS4': 'Console revenue',
+        },
+      },
+    }),
+  );
+  const names = (echartOptions.series as VerboseNameTestSeries[])
+    .map(s => s.name)
+    .sort();
+
+  expect(names).toEqual(['Console revenue', 'Sales, PS4']);
+  expect(labelMap['Sales, PS4']).toEqual(['sum__sales', 'PS4']);
 });
 
 test('counts a visible series renamed by a metric verbose name in the stacked total', () => {

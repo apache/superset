@@ -746,7 +746,7 @@ export default function transformProps(
   // display-name aliases (`dataKeyByDisplayName`, the `labelMap` handed to
   // cross-filters and drill-by) hold one data key per name, so two series
   // sharing a name would resolve to the same tuple. A series whose display
-  // name is taken by a raw key or an earlier rename keeps its raw name. The
+  // name is taken by a raw key or another rename keeps its raw name. The
   // decision is made per forecast base name, so a series and its forecast
   // columns are renamed together.
   const takenSeriesNames = new Set<string>(
@@ -771,6 +771,15 @@ export default function transformProps(
       ? name
       : `${displayBaseName}${name.slice(baseName.length)}`;
   };
+  // Claim display names up front in sorted order, so when two series share a
+  // candidate name, which one keeps it does not depend on the order the
+  // series are first looked up in (query column order, value sort, legend
+  // state). Only data columns take part: a label map key whose column
+  // rebaseForecastDatum renamed never renders, so it must not take a name a
+  // rendered series could use.
+  Object.keys(rebasedData[0] ?? {})
+    .sort()
+    .forEach(name => getSeriesDisplayName(name));
   // `legendState` is keyed by the rendered series names, while the totals and
   // value-label helpers look series up by their data keys. Mirror the state of
   // each series renamed by getSeriesDisplayName onto its data key. A renamed
