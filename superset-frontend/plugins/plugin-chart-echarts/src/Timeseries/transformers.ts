@@ -978,6 +978,7 @@ export function transformEventAnnotation(
     animation: false,
     z: 10,
     markLine: {
+      z: 3,
       silent: false,
       symbol: 'none',
       lineStyle,
@@ -1035,7 +1036,7 @@ export function transformTimeseriesAnnotation(
       type: 'line',
       id: name,
       name,
-      z: 10,
+      z: 2,
       data,
       symbolSize: showMarkers ? markerSize : 0,
       itemStyle: computedStyle,

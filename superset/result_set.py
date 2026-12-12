@@ -340,6 +340,9 @@ class SupersetResultSet:
             return "FLOAT"
         if pa.types.is_string(pa_dtype):
             return "STRING"
+        if pa.types.is_time(pa_dtype):
+            # time of day only, no date part: not a datetime
+            return "TIME"
         if pa.types.is_temporal(pa_dtype):
             return "DATETIME"
         return None

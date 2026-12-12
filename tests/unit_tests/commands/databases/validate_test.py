@@ -796,10 +796,15 @@ def test_validate_engine_params_change_requires_new_credentials(
         ),
     }
     command = ValidateDatabaseParametersCommand(properties)
-    with pytest.raises(InvalidParametersError):
+    with pytest.raises(InvalidParametersError) as excinfo:
         command.run()
 
     DatabaseDAO.build_db_for_connection_test.assert_not_called()
+    # No connection was attempted, so the client can ask for the password
+    # instead of reporting a failed connection.
+    (error,) = excinfo.value.errors
+    assert error.extra is not None
+    assert error.extra["credential_required"] == "password"
 
 
 def test_validate_ssh_tunnel_host_change_requires_new_credentials(
@@ -1356,7 +1361,9 @@ def test_validate_databricks_destination_change_requires_fresh_token(
         "superset.commands.database.validate.DatabaseDAO.build_db_for_connection_test"
     )
     parameters = {**existing.parameters, field: value}
-    with pytest.raises(InvalidParametersError, match="Re-enter the access token"):
+    with pytest.raises(
+        InvalidParametersError, match="Re-enter the access token"
+    ) as excinfo:
         ValidateDatabaseParametersCommand(
             {
                 "id": 1,
@@ -1367,6 +1374,10 @@ def test_validate_databricks_destination_change_requires_fresh_token(
             }
         ).run()
     build.assert_not_called()
+    # Refused before any attempt, so the client asks for the token again.
+    (error,) = excinfo.value.errors
+    assert error.extra is not None
+    assert error.extra["credential_required"] == "access_token"
 
 
 def test_validate_legacy_databricks_form_keeps_masked_token(

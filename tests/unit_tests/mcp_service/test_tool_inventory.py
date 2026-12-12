@@ -99,13 +99,16 @@ TOOL_BUDGETS = {
     "get_chart_sql": 2_100,
     "get_chart_type_schema": 900,
     "get_compatible_dimensions": 1_500,
-    "get_compatible_metrics": 1_500,
+    # Includes dimension_grains: 1,591 bytes, rounded up plus the standard
+    # 100-byte headroom.
+    "get_compatible_metrics": 1_700,
     "get_dashboard_data": 2_400,
     "get_dashboard_datasets": 1_100,
     # Includes bounded dropdown discovery/proposal schemas: 4,926 bytes,
     # with an explicit 5,000-byte budget for the full snapshot guidance.
     "get_dashboard_info": 5_000,
-    "get_dashboard_layout": 1_600,
+    # Includes component page bounds and offsets.
+    "get_dashboard_layout": 2_000,
     "get_database_info": 1_400,
     # Progressive discovery adds bounded summary/member request fields (2,935 bytes).
     "get_dataset_info": 3_100,
@@ -117,9 +120,10 @@ TOOL_BUDGETS = {
     "get_role_info": 900,
     "get_saved_query_info": 1_200,
     "get_schema": 1_100,
-    # Includes semantic_selection_version and its explicit-reselection guidance:
-    # 3,957 bytes, rounded up plus the standard 100-byte headroom.
-    "get_table": 4_100,
+    # Includes semantic_selection_version, explicit-reselection guidance,
+    # dimension_grains and filter grain: 4,198 bytes, rounded up plus the
+    # standard 100-byte headroom.
+    "get_table": 4_300,
     "get_tag_info": 1_000,
     "get_task_info": 1_100,
     "get_theme_info": 1_000,
@@ -151,7 +155,9 @@ TOOL_BUDGETS = {
     "list_users": 2_900,
     "list_widgets": 3_000,
     "manage_dashboard_certification": 1_900,
-    "manage_dashboard_markdown": 7_000,
+    # Including shared placement: 7,201 bytes total, plus standard headroom.
+    "manage_dashboard_markdown": 7_400,
+    "move_dashboard_component": 3_000,
     "manage_dashboard_owners": 2_200,
     "manage_dashboard_roles": 1_900,
     # Includes filter-bar dividers, select-filter default values, time-column

@@ -17,7 +17,6 @@
 import logging
 from datetime import datetime
 from typing import Any, cast, Optional
-from urllib import parse
 
 from flask import current_app as app, request, Response
 from flask_appbuilder import permission_name
@@ -350,9 +349,8 @@ class SqlLabRestApi(BaseSupersetApi):
 
         query, data, row_count = result["query"], result["data"], result["count"]
 
-        quoted_csv_name = parse.quote(query.name)
         response = CsvResponse(
-            data, headers=generate_download_headers("csv", quoted_csv_name)
+            data, headers=generate_download_headers("csv", query.name)
         )
         event_info = {
             "event_type": "data_export",
