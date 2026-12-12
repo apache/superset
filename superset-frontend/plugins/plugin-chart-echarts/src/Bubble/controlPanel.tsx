@@ -29,6 +29,7 @@ import {
 import { DEFAULT_FORM_DATA } from './constants';
 import {
   legendSection,
+  highlightSection,
   truncateXAxis,
   xAxisBounds,
   xAxisLabelRotation,
@@ -122,6 +123,7 @@ const config: ControlPanelConfig = {
             },
           },
         ],
+        ...highlightSection,
       ],
     },
     {

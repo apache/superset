@@ -34,11 +34,14 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 
 from superset import db
 from superset.commands.chart.update import UpdateChartCommand
 from superset.commands.dashboard.update import UpdateDashboardCommand
+from superset.connectors.sqla.models import SqlaTable, SqlMetric
+from superset.models.core import Database
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.subjects.utils import get_user_subject
@@ -367,6 +370,69 @@ class TestConcurrentSaveVersions(SupersetTestCase):
     ) -> None:
         """Two first saves of a chart with no history leave one open version."""
         self._waiting_save_merges_both_changes(unversioned=True)
+
+    def test_waiting_metric_save_preserves_concurrent_dataset_description(self) -> None:
+        """A child save waits for the parent writer without replaying stale fields."""
+        database: Database = Database(
+            database_name="concurrent_dataset", sqlalchemy_uri="sqlite://"
+        )
+        dataset: SqlaTable = SqlaTable(
+            table_name="concurrent_dataset",
+            database=database,
+            metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+        )
+        with override_user(self.admin):
+            db.session.add(dataset)
+            db.session.commit()
+        dataset_id: int = dataset.id
+        try:
+            with override_user(self.admin):
+                dataset.description = "Net regional sales"
+                db.session.flush()
+
+                def edit_metric(session: Session) -> None:
+                    """Load the stale parent while the other save holds its lock."""
+                    other: SqlaTable | None = session.get(SqlaTable, dataset_id)
+                    assert other is not None
+                    assert other.description is None
+                    other.metrics[0].expression = "COUNT(amount)"
+
+                worker: _Worker = _Worker("admin", edit_metric)
+                try:
+                    worker.wait_until_blocked_on_a_lock()
+                    db.session.commit()
+                finally:
+                    db.session.rollback()
+                    worker.thread.join(timeout=30)
+                worker.join()
+
+            db.session.expire_all()
+            assert dataset.description == "Net regional sales"
+            assert dataset.metrics[0].expression == "COUNT(amount)"
+            versions: list[dict[str, Any]] = _versions(SqlaTable, dataset_id)
+            assert len(versions) == 3
+            assert _open_versions(SqlaTable, dataset_id) == [versions[-1]]
+            assert versions[-1]["description"] == "Net regional sales"
+            assert versions[-2]["transaction_id"] < versions[-1]["transaction_id"]
+            connection: Connection
+            with db.engine.connect() as connection:
+                paths: list[Any] = list(
+                    connection.execute(
+                        sa.select(version_changes_table.c.path).where(
+                            version_changes_table.c.transaction_id
+                            == versions[-1]["transaction_id"],
+                            version_changes_table.c.entity_id == dataset_id,
+                            version_changes_table.c.entity_kind == "dataset",
+                            version_changes_table.c.kind != "__meta__",
+                        )
+                    ).scalars()
+                )
+            assert paths == [["metrics", "count"]]
+        finally:
+            db.session.rollback()
+            db.session.delete(dataset)
+            db.session.delete(database)
+            db.session.commit()
 
     def test_edit_after_a_concurrent_creation_is_refused(self) -> None:
         """A chart created by another save after this transaction's id cannot
