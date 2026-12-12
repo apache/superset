@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 from datetime import datetime, timedelta, timezone
+from typing import Any
 from unittest import mock
 
 import pytest
@@ -118,8 +119,8 @@ def test_get_time_range_normalizer_survives_concurrent_column_mutation() -> None
     that bubble up as a 500.
     """
 
-    class _MutatingColumns(list):
-        def __iter__(self):
+    class _MutatingColumns(list[object]):
+        def __iter__(self) -> Any:
             raise RuntimeError("deque mutated during iteration")
 
     datasource = mock.Mock()
