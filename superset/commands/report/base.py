@@ -504,7 +504,9 @@ class BaseReportScheduleCommand(BaseCommand):
                     )
                     break
                 valid_filter_ids = {
-                    f["id"] for f in filter_config if isinstance(f, dict) and "id" in f
+                    f["id"]
+                    for f in filter_config
+                    if isinstance(f, dict) and isinstance(f.get("id"), str)
                 }
             if filter_id not in valid_filter_ids:
                 exceptions.append(

@@ -274,6 +274,51 @@ def test_validate_report_extra_non_object_json_metadata(json_metadata: str) -> N
     assert "dashboard metadata" in str(exceptions[0].messages)
 
 
+def test_validate_report_extra_skips_non_string_filter_ids() -> None:
+    # A native_filter_configuration entry with an unhashable id (list/dict)
+    # must be skipped rather than raising TypeError while building the set.
+    command = CreateReportScheduleCommand({})
+    dashboard = MagicMock()
+    dashboard.position_json = json.dumps({"TAB-1": {}})
+    dashboard.json_metadata = json.dumps(
+        {
+            "native_filter_configuration": [
+                {"id": ["NATIVE_FILTER-1"]},
+                {"id": {"nested": "x"}},
+                {"id": "NATIVE_FILTER-2"},
+            ]
+        }
+    )
+    command._properties = {
+        "extra": {
+            "dashboard": {
+                "nativeFilters": [
+                    {
+                        "nativeFilterId": "NATIVE_FILTER-1",
+                        "filterType": "filter_select",
+                        "columnName": "col",
+                        "filterValues": [],
+                    },
+                    {
+                        "nativeFilterId": "NATIVE_FILTER-2",
+                        "filterType": "filter_select",
+                        "columnName": "col",
+                        "filterValues": [],
+                    },
+                ]
+            }
+        },
+        "dashboard": dashboard,
+    }
+
+    exceptions: list[ValidationError] = []
+    command._validate_report_extra(exceptions)
+
+    assert len(exceptions) == 1
+    assert "NATIVE_FILTER-1" in str(exceptions[0].messages)
+    assert "does not exist" in str(exceptions[0].messages)
+
+
 def test_validate_report_extra_malformed_json_metadata() -> None:
     # A dashboard whose json_metadata is not valid JSON must surface a
     # ValidationError while validating native filters rather than letting a
