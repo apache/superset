@@ -1697,6 +1697,7 @@ def test_declared_grain_check_skips_totals_for_selective_filters(
         (pa.float64(), [0.1, 0.2, 0.3], [0.6], [0.7]),
         (pa.float32(), [0.1, 0.2, 0.3], [0.6], [0.7]),
         (pa.float64(), [0.1, 0.2, -0.3], [0.0], [0.1]),
+        (pa.float64(), [1e308, -1e308], [0.0], [1e308]),
     ],
 )
 def test_declared_grain_check_tolerates_float_summation_order(

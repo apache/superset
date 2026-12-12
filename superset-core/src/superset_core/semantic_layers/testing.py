@@ -1126,8 +1126,13 @@ def _assert_additive_totals(
         ):
             tolerance: float = _FLOAT_TOLERANCE.get(column.type.bit_width, 1e-9)
             magnitude: float = float(pc.sum(pc.abs(column)).as_py() or 0.0)
-            same = math.isclose(
-                total, want, rel_tol=tolerance, abs_tol=tolerance * magnitude
+            # An overflowing magnitude would accept any total; compare exactly.
+            same = (
+                math.isclose(
+                    total, want, rel_tol=tolerance, abs_tol=tolerance * magnitude
+                )
+                if math.isfinite(magnitude)
+                else total == want
             )
         assert same, (
             f"{label}: {metric.name} total {total} differs from the grain "
