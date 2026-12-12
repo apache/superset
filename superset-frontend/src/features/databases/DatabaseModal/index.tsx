@@ -700,6 +700,12 @@ export function dbReducer(
 
 const DEFAULT_TAB_KEY = TABS_KEYS.BASIC;
 
+// ``error_type`` and ``description`` describe a failure of the connection as a
+// whole (shown in the form's alert); retrying it needs no field change.
+const CONNECTION_ERROR_KEYS = ['error_type', 'description'];
+const hasBlockingValidationErrors = (errors: JsonObject | null) =>
+  Object.keys(errors || {}).some(key => !CONNECTION_ERROR_KEYS.includes(key));
+
 const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   addDangerToast,
   addSuccessToast,
@@ -935,7 +941,11 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       connection,
       (errorMsg: string) => {
         setTestInProgress(false);
-        addDangerToast(errorMsg);
+        // Shown in the form, like a failed Connect, rather than as a toast.
+        setValidationErrors({
+          error_type: 'GENERIC_DB_ENGINE_ERROR',
+          description: errorMsg,
+        });
         setHasValidated(false);
       },
       (errorMsg: string) => {
@@ -1120,11 +1130,14 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
         const extraError = isEmpty(errors)
           ? undefined
           : (errors as JsonObject).extra;
-        addDangerToast(
-          typeof extraError === 'string'
-            ? extraError
-            : t('Connection failed, please check your connection settings.'),
-        );
+        // A connection-wide failure already shows its reason in the form.
+        if (!(errors as JsonObject | null)?.error_type) {
+          addDangerToast(
+            typeof extraError === 'string'
+              ? extraError
+              : t('Connection failed, please check your connection settings.'),
+          );
+        }
         setLoading(false);
         return;
       }
@@ -1546,7 +1559,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
                 !!(
                   !hasValidated ||
                   isValidating ||
-                  (validationErrors && Object.keys(validationErrors).length > 0)
+                  hasBlockingValidationErrors(validationErrors)
                 )
               }
             >
@@ -2026,10 +2039,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
           : typeof dbErrors === 'string'
             ? [dbErrors]
             : [];
-    } else if (
-      !isEmpty(validationErrors) &&
-      validationErrors?.error_type === 'GENERIC_DB_ENGINE_ERROR'
-    ) {
+    } else if (validationErrors?.error_type) {
       alertErrors = [
         validationErrors?.description || validationErrors?.message,
       ];
@@ -2354,7 +2364,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
                       }: {
                         target: HTMLInputElement;
                       }) => {
-                        setHasValidated(false);
+                        // also drops a failed Test connection's reason
+                        handleClearValidationErrors();
                         onChange(ActionType.InputChange, {
                           type: target.type,
                           name: target.name,

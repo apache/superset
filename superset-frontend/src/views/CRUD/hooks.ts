@@ -987,7 +987,7 @@ export const testDatabaseConnection = (
       addSuccessToast(t('Connection looks good!'));
     },
     createErrorHandler((errMsg: Record<string, string[] | string> | string) => {
-      handleErrorMsg(t('ERROR: %s', parsedErrorMessage(errMsg)));
+      handleErrorMsg(parsedErrorMessage(errMsg));
     }),
   );
 };
@@ -1116,6 +1116,14 @@ export function useDatabaseValidation() {
 
                 if (extra?.issue_codes?.length) {
                   acc.description = message || extra.issue_codes[0]?.message;
+                }
+
+                // An error that names no field (e.g. a driver's
+                // ``GENERIC_DB_ENGINE_ERROR``) is about the connection as a
+                // whole. Keep its type and reason so the modal can show them.
+                if (!extra?.invalid && !extra?.missing && !acc.error_type) {
+                  acc.error_type = err2.error_type;
+                  acc.description = message || extra?.issue_codes?.[0]?.message;
                 }
 
                 return acc;

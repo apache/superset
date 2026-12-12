@@ -71,7 +71,7 @@ const FIELD_TEXT_MAP: Record<string, FieldText> = {
     className: 'form-group-w-50',
   },
   work_group: {
-    label: t('Work group'),
+    label: t('Work Group'),
     placeholder: t('e.g. primary'),
     className: 'form-group-w-50',
   },

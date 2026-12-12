@@ -128,17 +128,31 @@ test('accepts YAML lists for default and matching regional addresses', () => {
   ]);
 });
 
-test('uses the first matching region and reserves default for fallback', () => {
+test('keeps the last matching pattern, as earlier releases did', () => {
   mockAlert.mockReturnValue({
     DEFAULT: {},
     REGIONAL_IPS: {
       default: '192.0.2.10',
-      'eu-west': '198.51.100.20',
-      'example.com': '203.0.113.30',
+      local: '10.0.0.0/8',
+      localhost: '127.0.0.1',
     },
   });
-  expect(regionalIpAddresses('analytics.eu-west.example.com')).toEqual([
-    '198.51.100.20',
+  // ``local`` and ``localhost`` both match; the later entry wins.
+  expect(regionalIpAddresses('localhost')).toEqual(['127.0.0.1']);
+  expect(regionalIpAddresses('local.example.com')).toEqual(['10.0.0.0/8']);
+  expect(regionalIpAddresses('analytics.example.com')).toEqual(['192.0.2.10']);
+});
+
+test('treats default as a pattern too, as earlier releases did', () => {
+  mockAlert.mockReturnValue({
+    DEFAULT: {},
+    REGIONAL_IPS: {
+      'example.com': '203.0.113.30',
+      default: '192.0.2.10',
+    },
+  });
+  expect(regionalIpAddresses('analytics.example.com')).toEqual([
+    '203.0.113.30',
   ]);
-  expect(regionalIpAddresses('default.example.com')).toEqual(['203.0.113.30']);
+  expect(regionalIpAddresses('default.example.com')).toEqual(['192.0.2.10']);
 });

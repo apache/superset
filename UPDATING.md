@@ -79,15 +79,14 @@ assists people when migrating to a new version.
   `popover_description` set that copy; `message` and `description` still work as the popover's
   title and text, and as the line itself when no addresses are configured. `REGIONAL_IPS` values
   are split into separate addresses on ` / `, commas or new lines (CIDR ranges stay whole).
-  Values may also be YAML lists; the first matching regional pattern wins, with `default` as the fallback.
-  Previously the last match won; order overlapping patterns from most specific to most general.
+  Values may also be YAML lists. Pattern matching is unchanged: the last matching pattern wins, with `default` as the fallback.
   `REGIONAL_IPS` is displayed only when `DEFAULT` is configured.
   Without addresses, the notice displays only the first available value from `lead`, `description`, or `message`, in that order.
   When `ADD_DATABASE` is configured, the built-in "Any databases that allow connections via SQL Alchemy URIs can be added." sentence is omitted.
   `ADD_DATABASE.message` is no longer an alert title: it is shown inline before the contact link.
-  The built-in "Additional fields may be required" and Google Sheets notices were removed, and
-  several labels changed to sentence case, which leaves those strings untranslated until the
-  catalogs catch up.
+  The built-in "Additional fields may be required" and Google Sheets notices were removed.
+  Reworded help and notice text stays untranslated until the catalogs catch up; field labels and
+  the step indicator keep their existing translated text.
 
 - [47004](https://github.com/apache/superset/pull/47004): SQL Lab, the query cost
   estimate and MCP `execute_sql` always pass the `rendered_sql` keyword to

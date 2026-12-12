@@ -5580,7 +5580,13 @@ msgstr ""
 msgid "Default"
 msgstr ""
 
+msgid "Default Catalog"
+msgstr ""
+
 msgid "Default Column Settings"
+msgstr ""
+
+msgid "Default Schema"
 msgstr ""
 
 msgid "Default URL"
@@ -5590,9 +5596,6 @@ msgid "Default URL to redirect to when accessing from the dataset list page. Acc
 msgstr ""
 
 msgid "Default Value"
-msgstr ""
-
-msgid "Default catalog"
 msgstr ""
 
 msgid "Default color"
@@ -5620,9 +5623,6 @@ msgid "Default minimal column width in pixels, actual width may still be larger 
 msgstr ""
 
 msgid "Default row expansion depth"
-msgstr ""
-
-msgid "Default schema"
 msgstr ""
 
 msgid "Default schema (database) to connect to"
@@ -6118,6 +6118,9 @@ msgstr ""
 msgid "Discard transform"
 msgstr ""
 
+msgid "Display Name"
+msgstr ""
+
 msgid "Display all"
 msgstr ""
 
@@ -6181,9 +6184,6 @@ msgid "Display labels for each row on the left side of the matrix"
 msgstr ""
 
 msgid "Display metrics side by side within each column, as opposed to each column being displayed side by side for each metric."
-msgstr ""
-
-msgid "Display name"
 msgstr ""
 
 msgid "Display percents in the label and tooltip as the percent of the total value, from the first step of the funnel, or from the previous step in the funnel."
@@ -6477,10 +6477,6 @@ msgid "EMAIL_REPORTS_CTA"
 msgstr ""
 
 msgid "ERROR"
-msgstr ""
-
-#, python-format
-msgid "ERROR: %s"
 msgstr ""
 
 msgid "Each level needs an id_column"
@@ -8257,7 +8253,7 @@ msgstr ""
 msgid "H3 Column"
 msgstr ""
 
-msgid "HTTP path"
+msgid "HTTP Path"
 msgstr ""
 
 msgid "HTTPS will be used to connect to the Druid SQL endpoint."
@@ -12029,7 +12025,7 @@ msgstr ""
 msgid "Progressive"
 msgstr ""
 
-msgid "Project ID"
+msgid "Project Id"
 msgstr ""
 
 msgid "Properties updated"
@@ -13179,6 +13175,10 @@ msgid "SSL"
 msgstr ""
 
 msgid "SSL Mode \"require\" will be used."
+msgstr ""
+
+#, python-format
+msgid "STEP %(stepCurr)s OF %(stepLast)s"
 msgstr ""
 
 msgid "STRING"
@@ -14913,10 +14913,6 @@ msgid "Status: Draft"
 msgstr ""
 
 msgid "Status: Published"
-msgstr ""
-
-#, python-format
-msgid "Step %(stepCurr)s of %(stepLast)s"
 msgstr ""
 
 msgid "Step - end"
@@ -19107,7 +19103,7 @@ msgstr ""
 msgid "Word Rotation"
 msgstr ""
 
-msgid "Work group"
+msgid "Work Group"
 msgstr ""
 
 msgid "Working"
