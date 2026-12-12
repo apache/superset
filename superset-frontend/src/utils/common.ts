@@ -49,6 +49,8 @@ export interface OptionItem {
 
 export interface ColumnDefinition {
   name: string;
+  // Header written in place of `name` when copying, e.g. a verbose name
+  label?: string;
 }
 
 export type TabularDataRow = Record<string, unknown>;
@@ -106,12 +108,19 @@ function getColumnName(column: string | ColumnDefinition): string {
   return column.name;
 }
 
+function getColumnLabel(column: string | ColumnDefinition): string {
+  if (typeof column === 'string') {
+    return column;
+  }
+  return column.label || column.name;
+}
+
 export function prepareCopyToClipboardTabularData(
   data: TabularDataRow[],
   columns: (string | ColumnDefinition)[],
 ): string {
   let result = columns.length
-    ? `${columns.map(getColumnName).join('\t')}\n`
+    ? `${columns.map(getColumnLabel).join('\t')}\n`
     : '';
   for (let i = 0; i < data.length; i += 1) {
     const row: Record<number, unknown> = {};

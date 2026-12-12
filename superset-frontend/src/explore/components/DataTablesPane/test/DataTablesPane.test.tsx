@@ -393,3 +393,42 @@ test('Results pane keeps dataset labels on a cache hit', async () => {
 
   fetchMock.clearHistory().removeRoutes();
 });
+
+test('Results pane copies the dataset labels as headers', async () => {
+  // @ts-expect-error
+  global.featureFlags = { [FeatureFlag.GranularExportControls]: true };
+  const copyToClipboardSpy = jest.spyOn(copyUtils, 'default');
+  const props = createDataTablesPaneProps(114);
+  render(
+    <DataTablesPane
+      {...props}
+      datasource={{ ...props.datasource, ...verboseMapDatasource }}
+      queriesResponse={[
+        {
+          colnames: ['state', 'sum__num', 'year'],
+          coltypes: [1, 0, 0],
+          data: [{ state: 'CA', sum__num: 100, year: 2020 }],
+          rowcount: 1,
+        },
+      ]}
+    />,
+    {
+      useRedux: true,
+      initialState: {
+        user: { roles: { gamma: [['can_copy_clipboard', 'Superset']] } },
+      },
+    },
+  );
+  await userEvent.click(screen.getByText('Results'));
+  expect(await screen.findByText('Total Births')).toBeVisible();
+
+  await userEvent.click(screen.getByLabelText('Copy'));
+  expect(copyToClipboardSpy).toHaveBeenCalledTimes(1);
+  const value = await copyToClipboardSpy.mock.calls[0][0]();
+  // Columns without a label keep their raw name.
+  expect(value).toBe('State Name\tTotal Births\tyear\nCA\t100\t2020\n');
+
+  copyToClipboardSpy.mockRestore();
+  // @ts-expect-error
+  global.featureFlags = {};
+});

@@ -31,6 +31,10 @@ const ResultContainer = styled.div`
   `}
 `;
 
+// Only v1 chart-data results carry a `label_map`.
+const getLabelMap = (result: QueryData) =>
+  'label_map' in result ? result.label_map : undefined;
+
 export const useResultsTableView = (
   chartDataResult: QueryData[] | undefined,
   datasourceId: string,
@@ -59,6 +63,7 @@ export const useResultsTableView = (
           onDownloadXLSX={onDownloadXLSX}
           onReload={onReload}
           columnDisplayNames={columnDisplayNames}
+          labelMap={getLabelMap(chartDataResult[0])}
         />
       </ResultContainer>
     );
@@ -83,6 +88,7 @@ export const useResultsTableView = (
               onDownloadXLSX={onDownloadXLSX}
               onReload={onReload}
               columnDisplayNames={columnDisplayNames}
+              labelMap={getLabelMap(res)}
             />
           </ResultContainer>
         ),

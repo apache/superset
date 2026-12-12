@@ -22,6 +22,7 @@ import fetchMock from 'fetch-mock';
 import { omit, omitBy } from 'lodash-es';
 import {
   buildQueryObject,
+  FeatureFlag,
   QueryData,
   QueryFormData,
   QueryObject,
@@ -36,6 +37,7 @@ import {
 } from 'spec/helpers/testing-library';
 import chartQueries, { sliceId } from 'spec/fixtures/mockChartQueries';
 import mockState from 'spec/fixtures/mockState';
+import * as copyUtils from 'src/utils/copy';
 import { setupAGGridModules } from '@superset-ui/core/components/ThemedAgGridReact';
 import { DashboardPageIdContext } from 'src/dashboard/containers/DashboardPage';
 import * as chartActions from '../chartAction';
@@ -869,6 +871,91 @@ test('table view shows the dataset labels for columns and metrics', async () => 
   expect(await within(table).findByText('Total Births')).toBeInTheDocument();
   expect(within(table).getByText('State Name')).toBeInTheDocument();
   expect(within(table).queryByText('sum__num')).not.toBeInTheDocument();
+});
+
+test('table view labels the leading metric of pivoted multi-metric columns', async () => {
+  fetchMock.removeRoute(CHART_DATA_ENDPOINT);
+  fetchMock.post(
+    CHART_DATA_ENDPOINT,
+    {
+      result: [
+        {
+          data: [{ ds: 1230768000000, 'sum__num, boy': 100, 'count, boy': 3 }],
+          colnames: ['ds', 'sum__num, boy', 'count, boy'],
+          coltypes: [2, 0, 0],
+          label_map: {
+            ds: ['ds'],
+            'sum__num, boy': ['sum__num', 'boy'],
+            'count, boy': ['count', 'boy'],
+          },
+        },
+      ],
+    },
+    { name: CHART_DATA_ENDPOINT },
+  );
+  await renderModal({
+    column: { column_name: 'gender', verbose_name: null },
+    dataset: {
+      ...dataset,
+      verbose_map: { sum__num: 'Total Births', count: 'Row Count' },
+    },
+    drillByConfig: {
+      filters: [{ col: 'state', op: '==', val: 'CA' }],
+      groupbyFieldName: 'groupby',
+    },
+  });
+
+  const tableRadio = await screen.findByRole('radio', { name: /table/i });
+  await userEvent.click(tableRadio.closest('label') ?? tableRadio);
+
+  const table = await screen.findByTestId('drill-by-results-table');
+  expect(
+    await within(table).findByText('Total Births, boy'),
+  ).toBeInTheDocument();
+  expect(within(table).getByText('Row Count, boy')).toBeInTheDocument();
+  expect(within(table).queryByText('sum__num, boy')).not.toBeInTheDocument();
+  expect(within(table).queryByText('count, boy')).not.toBeInTheDocument();
+});
+
+test('table view copies the dataset labels as headers', async () => {
+  mockLargeChartDataset();
+  // @ts-expect-error
+  global.featureFlags = { [FeatureFlag.GranularExportControls]: true };
+  const copyToClipboardSpy = jest.spyOn(copyUtils, 'default');
+  await renderModal(
+    {
+      column: { column_name: 'state', verbose_name: 'State Name' },
+      dataset: {
+        ...dataset,
+        verbose_map: { state: 'State Name', sum__num: 'Total Births' },
+      },
+      drillByConfig: {
+        filters: [{ col: 'gender', op: '==', val: 'boy' }],
+        groupbyFieldName: 'groupby',
+      },
+    },
+    {
+      user: {
+        ...mockState.user,
+        roles: { gamma: [['can_copy_clipboard', 'Superset']] },
+      },
+    },
+  );
+
+  const tableRadio = await screen.findByRole('radio', { name: /table/i });
+  await userEvent.click(tableRadio.closest('label') ?? tableRadio);
+  const table = await screen.findByTestId('drill-by-results-table');
+  await within(table).findByText('Total Births');
+
+  await userEvent.click(within(table).getByLabelText('Copy'));
+  expect(copyToClipboardSpy).toHaveBeenCalledTimes(1);
+  const value = await copyToClipboardSpy.mock.calls[0][0]();
+  expect(value.split('\n')[0]).toBe('State Name\tTotal Births');
+  expect(value.split('\n')[1]).toBe('State0\t1000');
+
+  copyToClipboardSpy.mockRestore();
+  // @ts-expect-error
+  global.featureFlags = {};
 });
 
 test('should maintain table state when switching between Chart and Table views', async () => {

@@ -31,11 +31,65 @@ import type { IRowNode } from 'ag-grid-community';
 const timeFormatter = getTimeFormatter(TimeFormats.DATABASE_DATETIME);
 const CONTRIBUTION_SUFFIX = '__contribution';
 
+const hasOwn = (obj: object, key: string) =>
+  Object.prototype.hasOwnProperty.call(obj, key);
+
+/**
+ * Display name for a result column. A column with its own label keeps it.
+ * A pivoted column such as `sum__num, boy` has no label of its own, so the
+ * leading metric (the first part of its `label_map` entry) is swapped for
+ * the metric's label, giving `Total Births, boy`. JSON-encoded adhoc metrics
+ * and the `__contribution` suffix are cleaned up as well.
+ */
+export function getColumnHeader(
+  key: string,
+  columnDisplayNames?: Record<string, string>,
+  labelMap?: Record<string, string[]>,
+): string {
+  let rawHeader = key;
+  if (columnDisplayNames && hasOwn(columnDisplayNames, key)) {
+    rawHeader = columnDisplayNames[key] ?? key;
+  } else if (columnDisplayNames && labelMap && hasOwn(labelMap, key)) {
+    const parts = labelMap[key];
+    const leadingPart =
+      Array.isArray(parts) && parts.length > 1 ? parts[0] : '';
+    const leadingLabel =
+      leadingPart &&
+      key.startsWith(`${leadingPart}, `) &&
+      hasOwn(columnDisplayNames, leadingPart)
+        ? columnDisplayNames[leadingPart]
+        : '';
+    if (leadingLabel) {
+      rawHeader = `${leadingLabel}${key.slice(leadingPart.length)}`;
+    }
+  }
+
+  let cleaned = rawHeader;
+  let suffix = '';
+
+  if (rawHeader.endsWith(CONTRIBUTION_SUFFIX)) {
+    cleaned = rawHeader.slice(0, rawHeader.length - CONTRIBUTION_SUFFIX.length);
+    suffix = ` (${t('contribution')})`;
+  }
+
+  try {
+    const parsed = JSON.parse(cleaned);
+    if (parsed && typeof parsed === 'object') {
+      cleaned = getMetricLabel(parsed as QueryFormMetric);
+    }
+  } catch {
+    /* not a JSON-encoded metric – keep original display name */
+  }
+
+  return `${cleaned}${suffix}`;
+}
+
 export function useGridColumns(
   colnames: string[] | undefined,
   coltypes: GenericDataType[] | undefined,
   data: Record<string, any>[] | undefined,
   columnDisplayNames?: Record<string, string>,
+  labelMap?: Record<string, string[]>,
 ) {
   return useMemo(
     () =>
@@ -45,28 +99,11 @@ export function useGridColumns(
             .map((key, index) => {
               const colType = coltypes?.[index];
 
-              const rawHeader = columnDisplayNames?.[key] ?? key;
-              let cleaned = rawHeader;
-              let suffix = '';
-
-              if (rawHeader.endsWith(CONTRIBUTION_SUFFIX)) {
-                cleaned = rawHeader.slice(
-                  0,
-                  rawHeader.length - CONTRIBUTION_SUFFIX.length,
-                );
-                suffix = ` (${t('contribution')})`;
-              }
-
-              try {
-                const parsed = JSON.parse(cleaned);
-                if (parsed && typeof parsed === 'object') {
-                  cleaned = getMetricLabel(parsed as QueryFormMetric);
-                }
-              } catch {
-                /* not a JSON-encoded metric – keep original display name */
-              }
-
-              const cleanHeader = `${cleaned}${suffix}`;
+              const cleanHeader = getColumnHeader(
+                key,
+                columnDisplayNames,
+                labelMap,
+              );
 
               return {
                 label: key,
@@ -102,7 +139,7 @@ export function useGridColumns(
               };
             })
         : [],
-    [colnames, data, coltypes, columnDisplayNames],
+    [colnames, data, coltypes, columnDisplayNames, labelMap],
   );
 }
 
