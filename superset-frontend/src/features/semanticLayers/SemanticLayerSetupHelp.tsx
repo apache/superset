@@ -19,7 +19,8 @@
 import { t } from '@apache-superset/core/translation';
 import getBootstrapData from 'src/utils/getBootstrapData';
 
-export default function SemanticLayerSetupHelp() {
+/** The configured setup guide URL, or null unless it is a plain http(s) URL. */
+export function getSemanticLayerDocsUrl(): string | null {
   const configuredUrl: unknown =
     getBootstrapData().common.conf.SEMANTIC_LAYER_DOCUMENTATION_URL;
   if (
@@ -42,9 +43,15 @@ export default function SemanticLayerSetupHelp() {
   ) {
     return null;
   }
+  return url.href;
+}
+
+export default function SemanticLayerSetupHelp() {
+  const href = getSemanticLayerDocsUrl();
+  if (!href) return null;
   return (
     <p>
-      <a href={url.href} target="_blank" rel="noopener noreferrer">
+      <a href={href} target="_blank" rel="noopener noreferrer">
         {/* COPY-TBD-10: pending product copy. */}
         {t('Semantic layer setup guide')}
       </a>

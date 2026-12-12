@@ -27,7 +27,7 @@ import {
   waitFor,
 } from 'spec/helpers/testing-library';
 
-import SemanticLayerModal from './SemanticLayerModal';
+import SemanticLayerSetup from './testHarness';
 
 let mockJsonFormsChangeTriggered = false;
 let mockFormSchema: JsonSchema | undefined;
@@ -163,7 +163,7 @@ afterEach(() => {
 });
 
 test('posts configuration schema refresh after debounce', async () => {
-  render(<SemanticLayerModal {...props} />);
+  render(<SemanticLayerSetup {...props} />);
 
   await waitFor(() => {
     expect(mockedPost).toHaveBeenNthCalledWith(1, {
@@ -189,7 +189,7 @@ test('posts configuration schema refresh after debounce', async () => {
 });
 
 test('cancels pending schema refresh when dependencies become unsatisfied', async () => {
-  render(<SemanticLayerModal {...props} />);
+  render(<SemanticLayerSetup {...props} />);
 
   // Wait for the initial fetchExistingLayer POST.
   await waitFor(() => expect(mockedPost).toHaveBeenCalledTimes(1));
@@ -222,7 +222,7 @@ test.each([
   async (phase, fails) => {
     mockJsonFormsChangeTriggered = true;
     props.addDangerToast.mockClear();
-    render(<SemanticLayerModal {...props} />);
+    render(<SemanticLayerSetup {...props} />);
     await waitFor(() => expect(capturedOnChange).not.toBeNull());
     const initialSchema = mockFormSchema;
     let finishOld: () => void = () => {};
@@ -294,12 +294,8 @@ test.each([
 
 test('Back clears pending refresh state before configuring a provider again', async () => {
   mockJsonFormsChangeTriggered = true;
-  render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
-  fireEvent.mouseDown(
-    await screen.findByRole('combobox', { name: 'Semantic layer type' }),
-  );
-  fireEvent.click(await screen.findByText('Example'));
-  fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+  render(<SemanticLayerSetup {...props} semanticLayerUuid={undefined} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Example' }));
   await waitFor(() => expect(capturedOnChange).not.toBeNull());
   let finish: () => void = () => {};
   mockedPost.mockReturnValueOnce(
@@ -315,7 +311,7 @@ test('Back clears pending refresh state before configuring a provider again', as
   expect(mockRefreshingSchema).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: /Back/ }));
   capturedOnChange = null;
-  fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Example' }));
   await waitFor(() => expect(capturedOnChange).not.toBeNull());
   await act(async () => finish());
   expect(mockRefreshingSchema).toBe(false);
@@ -357,7 +353,7 @@ async function setupExampleProvider(
       json: { result: { name: 'Example', type: 'example', configuration } },
     });
   mockedPost.mockResolvedValue({ json: { result: exampleSchema } });
-  render(<SemanticLayerModal {...props} />);
+  render(<SemanticLayerSetup {...props} />);
   await waitFor(() => expect(mockedPost).toHaveBeenCalledTimes(1));
 }
 
@@ -497,7 +493,7 @@ test.each(['warning', 'rejection'])(
 test('replaces edit-fetch failure with a safe message', async () => {
   props.addDangerToast.mockClear();
   mockedPost.mockRejectedValueOnce(new Error('SECRET <root>: value_error'));
-  render(<SemanticLayerModal {...props} />);
+  render(<SemanticLayerSetup {...props} />);
   await waitFor(() =>
     expect(props.addDangerToast).toHaveBeenCalledWith(
       'An error occurred while fetching the semantic layer',
@@ -525,12 +521,8 @@ test.each([
     await setupExampleProvider(completeCredentials);
   } else {
     mockJsonFormsChangeTriggered = true;
-    render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
-    fireEvent.mouseDown(
-      await screen.findByRole('combobox', { name: 'Semantic layer type' }),
-    );
-    fireEvent.click(await screen.findByText('Example'));
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    render(<SemanticLayerSetup {...props} semanticLayerUuid={undefined} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Example' }));
     await waitFor(() => expect(capturedOnChange).not.toBeNull());
     act(() => capturedOnChange!({ data: {}, errors: [] }));
   }
@@ -548,17 +540,18 @@ test.each([
       new Response(JSON.stringify({ message }), { status: 422 }),
     );
   const button = screen.getByRole('button', {
-    name: mode === 'update' ? 'Save' : 'Create',
+    name: mode === 'update' ? 'Save' : 'Connect',
   });
   fireEvent.click(button);
-  await waitFor(() =>
-    expect(props.addDangerToast).toHaveBeenCalledWith(
-      message ||
-        (mode === 'update'
-          ? 'An error occurred while updating the semantic layer'
-          : 'An error occurred while creating the semantic layer'),
-    ),
+  // The reason is shown in the form, next to the values that caused it.
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    message
+      ? `Couldn't connect to Example: ${message}`
+      : mode === 'update'
+        ? 'An error occurred while updating the semantic layer'
+        : 'An error occurred while creating the semantic layer',
   );
+  expect(props.addDangerToast).not.toHaveBeenCalled();
   expect(props.onHide).not.toHaveBeenCalled();
   expect(button).toBeEnabled();
 });
@@ -569,30 +562,38 @@ test('Save falls back when the normalized error has no message', async () => {
     new Error('SECRET <root>: value_error'),
   );
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-  await waitFor(() =>
-    expect(props.addDangerToast).toHaveBeenCalledWith(
-      'An error occurred while updating the semantic layer',
-    ),
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'An error occurred while updating the semantic layer',
   );
+  expect(screen.queryByText(/SECRET/)).not.toBeInTheDocument();
 });
 
 test('save failure without credential fields uses neutral operation wording', async () => {
   props.addDangerToast.mockClear();
-  render(<SemanticLayerModal {...props} />);
+  render(<SemanticLayerSetup {...props} />);
   await waitFor(() => expect(mockedPost).toHaveBeenCalledTimes(1));
   (SupersetClient.put as jest.Mock).mockRejectedValueOnce(new Error('SECRET'));
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-  await waitFor(() =>
-    expect(props.addDangerToast).toHaveBeenCalledWith(
-      'An error occurred while updating the semantic layer',
-    ),
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'An error occurred while updating the semantic layer',
   );
+});
+
+test('editing the values clears the save error', async () => {
+  await setupExampleProvider(completeCredentials);
+  (SupersetClient.put as jest.Mock).mockRejectedValueOnce(new Error('SECRET'));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(await screen.findByRole('alert')).toBeInTheDocument();
+  fireEvent.change(screen.getByRole('textbox', { name: 'Display Name' }), {
+    target: { value: 'Renamed' },
+  });
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
 test('Reload metadata confirms and closes without navigating away from the toast', async () => {
   mockJsonFormsChangeTriggered = true;
   props.onHide.mockClear();
-  render(<SemanticLayerModal {...props} />);
+  render(<SemanticLayerSetup {...props} />);
   const button = await screen.findByRole('button', { name: 'Reload metadata' });
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.click(button);
@@ -621,7 +622,7 @@ test('Reload metadata stays enabled after schema values are backfilled but disab
     },
   });
 
-  render(<SemanticLayerModal {...props} />);
+  render(<SemanticLayerSetup {...props} />);
   const button = await screen.findByRole('button', { name: 'Reload metadata' });
   await waitFor(() => expect(capturedOnChange).not.toBeNull());
 
@@ -643,12 +644,12 @@ test('Reload metadata stays enabled after schema values are backfilled but disab
 });
 
 test('Reload metadata is disabled for unsaved configuration and name edits', async () => {
-  render(<SemanticLayerModal {...props} />);
+  render(<SemanticLayerSetup {...props} />);
   const button = await screen.findByRole('button', { name: 'Reload metadata' });
   expect(button).toBeDisabled();
   act(() => capturedOnChange?.({ data: { warehouse: 'wh0' }, errors: [] }));
   await waitFor(() => expect(button).toBeEnabled());
-  fireEvent.change(screen.getByPlaceholderText('Name of the semantic layer'), {
+  fireEvent.change(screen.getByRole('textbox', { name: 'Display Name' }), {
     target: { value: 'Unsaved name' },
   });
   expect(button).toBeDisabled();
@@ -658,7 +659,7 @@ test('Reload metadata reports failure without reloading or closing the editor', 
   mockJsonFormsChangeTriggered = true;
   props.addDangerToast.mockClear();
   props.onHide.mockClear();
-  render(<SemanticLayerModal {...props} />);
+  render(<SemanticLayerSetup {...props} />);
   const button = await screen.findByRole('button', { name: 'Reload metadata' });
   await waitFor(() => expect(button).toBeEnabled());
   mockedPost.mockRejectedValueOnce(new Error('clear failed'));
@@ -675,7 +676,7 @@ test('Reload metadata reports failure without reloading or closing the editor', 
 test('A pending clear prevents edits and a closed editor ignores its late response', async () => {
   mockJsonFormsChangeTriggered = true;
   props.addSuccessToast.mockClear();
-  const { rerender } = render(<SemanticLayerModal {...props} />);
+  const { rerender } = render(<SemanticLayerSetup {...props} />);
   const button = await screen.findByRole('button', { name: 'Reload metadata' });
   await waitFor(() => expect(button).toBeEnabled());
   let finish: (value: { json: object }) => void = () => {};
@@ -692,11 +693,9 @@ test('A pending clear prevents edits and a closed editor ignores its late respon
     'readonly',
   );
   expect(button).toBeDisabled();
-  expect(
-    screen.getByPlaceholderText('Name of the semantic layer'),
-  ).toBeDisabled();
+  expect(screen.getByRole('textbox', { name: 'Display Name' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
-  rerender(<SemanticLayerModal {...props} show={false} />);
+  rerender(<SemanticLayerSetup {...props} show={false} />);
   await act(async () => finish({ json: {} }));
   expect(props.addSuccessToast).not.toHaveBeenCalled();
 });
@@ -713,7 +712,7 @@ test('a successful edit after Cancel refreshes the parent without stale modal UI
     }),
   );
   const { rerender } = render(
-    <SemanticLayerModal {...props} onUpdated={refreshFilterA} />,
+    <SemanticLayerSetup {...props} onUpdated={refreshFilterA} />,
   );
   const save = await screen.findByRole('button', { name: 'Save' });
   await waitFor(() => expect(save).toBeEnabled());
@@ -723,7 +722,7 @@ test('a successful edit after Cancel refreshes the parent without stale modal UI
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(props.onHide).toHaveBeenCalledTimes(1);
   rerender(
-    <SemanticLayerModal {...props} onUpdated={refreshFilterB} show={false} />,
+    <SemanticLayerSetup {...props} onUpdated={refreshFilterB} show={false} />,
   );
   await act(async () => finishUpdate({ json: {} }));
 
@@ -748,26 +747,21 @@ test('a successful create after Cancel refreshes with the latest list filter', a
       }),
     );
   const { rerender } = render(
-    <SemanticLayerModal
+    <SemanticLayerSetup
       {...props}
       semanticLayerUuid={undefined}
       onCreated={refreshFilterA}
     />,
   );
-  const typePicker = await screen.findByRole('combobox', {
-    name: 'Semantic layer type',
-  });
-  fireEvent.mouseDown(typePicker);
-  fireEvent.click(await screen.findByText('Example'));
-  fireEvent.click(screen.getByRole('button', { name: 'Add' }));
-  const create = await screen.findByRole('button', { name: 'Create' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Example' }));
+  const create = await screen.findByRole('button', { name: 'Connect' });
   await waitFor(() => expect(create).toBeEnabled());
   fireEvent.click(create);
   await waitFor(() => expect(mockedPost).toHaveBeenCalledTimes(2));
 
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   rerender(
-    <SemanticLayerModal
+    <SemanticLayerSetup
       {...props}
       semanticLayerUuid={undefined}
       onCreated={refreshFilterB}
@@ -794,22 +788,17 @@ test('a failed create after Cancel does not show a stale danger toast', async ()
       }),
     );
   const { rerender } = render(
-    <SemanticLayerModal {...props} semanticLayerUuid={undefined} />,
+    <SemanticLayerSetup {...props} semanticLayerUuid={undefined} />,
   );
-  const typePicker = await screen.findByRole('combobox', {
-    name: 'Semantic layer type',
-  });
-  fireEvent.mouseDown(typePicker);
-  fireEvent.click(await screen.findByText('Example'));
-  fireEvent.click(screen.getByRole('button', { name: 'Add' }));
-  const create = await screen.findByRole('button', { name: 'Create' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Example' }));
+  const create = await screen.findByRole('button', { name: 'Connect' });
   await waitFor(() => expect(create).toBeEnabled());
   fireEvent.click(create);
   await waitFor(() => expect(mockedPost).toHaveBeenCalledTimes(2));
 
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   rerender(
-    <SemanticLayerModal
+    <SemanticLayerSetup
       {...props}
       semanticLayerUuid={undefined}
       show={false}
@@ -829,14 +818,14 @@ test('a failed edit after Cancel does not show a stale danger toast', async () =
       failUpdate = reject;
     }),
   );
-  const { rerender } = render(<SemanticLayerModal {...props} />);
+  const { rerender } = render(<SemanticLayerSetup {...props} />);
   const save = await screen.findByRole('button', { name: 'Save' });
   await waitFor(() => expect(save).toBeEnabled());
   fireEvent.click(save);
   await waitFor(() => expect(mockedPut).toHaveBeenCalledTimes(1));
 
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-  rerender(<SemanticLayerModal {...props} show={false} />);
+  rerender(<SemanticLayerSetup {...props} show={false} />);
   await act(async () => failUpdate(new Error('late update failure')));
 
   expect(props.addDangerToast).not.toHaveBeenCalled();
@@ -852,14 +841,14 @@ test('cancel during error parsing suppresses a stale save danger toast', async (
   );
   const mockedPut = SupersetClient.put as jest.Mock;
   mockedPut.mockReset().mockRejectedValueOnce(new Error('save failed'));
-  const { rerender } = render(<SemanticLayerModal {...props} />);
+  const { rerender } = render(<SemanticLayerSetup {...props} />);
   const save = await screen.findByRole('button', { name: 'Save' });
   await waitFor(() => expect(save).toBeEnabled());
   fireEvent.click(save);
   await waitFor(() => expect(getClientErrorObject).toHaveBeenCalledTimes(1));
 
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-  rerender(<SemanticLayerModal {...props} show={false} />);
+  rerender(<SemanticLayerSetup {...props} show={false} />);
   await act(async () => finishError({ error: 'save failed' }));
 
   expect(props.addDangerToast).not.toHaveBeenCalled();
@@ -872,7 +861,7 @@ test('schema loading keeps an in-flow spinner in a reserved modal body', async (
       finishSchema = resolve;
     }),
   );
-  render(<SemanticLayerModal {...props} />);
+  render(<SemanticLayerSetup {...props} />);
   await waitFor(() => expect(mockedPost).toHaveBeenCalledTimes(1));
 
   const spinner = screen.getByRole('status', { name: 'Loading' });
@@ -890,7 +879,7 @@ test('setup guidance distinguishes loading and empty provider types', async () =
       resolveTypes = resolve;
     }),
   );
-  render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
+  render(<SemanticLayerSetup {...props} semanticLayerUuid={undefined} />);
   expect(screen.getByRole('status')).toHaveTextContent(
     'Loading semantic layer types',
   );
@@ -899,7 +888,8 @@ test('setup guidance distinguishes loading and empty provider types', async () =
   expect(
     await screen.findByText(/No semantic layer types are available/),
   ).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
+  // Only the host's own close button; there is no provider to pick.
+  expect(screen.getAllByRole('button')).toHaveLength(1);
 });
 
 test.each([
@@ -909,7 +899,7 @@ test.each([
   { result: [{ name: 'missing id' }] },
 ])('setup guidance rejects malformed provider lists: %j', async json => {
   mockedGet.mockReset().mockResolvedValue({ json });
-  render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
+  render(<SemanticLayerSetup {...props} semanticLayerUuid={undefined} />);
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'Unable to load semantic layer types',
   );
@@ -923,7 +913,7 @@ test.each([403, 404, 500])(
       .mockReset()
       .mockRejectedValueOnce({ status })
       .mockResolvedValueOnce({ json: { result: [] } });
-    render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
+    render(<SemanticLayerSetup {...props} semanticLayerUuid={undefined} />);
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Unable to load semantic layer types',
     );
@@ -935,7 +925,10 @@ test.each([403, 404, 500])(
   },
 );
 
-test('setup guidance displays provider-owned text before and during configuration', async () => {
+test('setup guidance displays provider-owned text during configuration', async () => {
+  mockedPost.mockResolvedValue({
+    json: { result: { type: 'object', properties: {} } },
+  });
   mockedGet.mockReset().mockResolvedValue({
     json: {
       result: [
@@ -952,28 +945,23 @@ test('setup guidance displays provider-owned text before and during configuratio
       ],
     },
   });
-  render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
-  fireEvent.mouseDown(
-    await screen.findByRole('combobox', { name: 'Semantic layer type' }),
+  render(<SemanticLayerSetup {...props} semanticLayerUuid={undefined} />);
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'First provider' }),
   );
-  fireEvent.click(await screen.findByText('First provider'));
   expect(
-    screen.getByText('Prepare credentials for the first provider.'),
+    await screen.findByText('Prepare credentials for the first provider.'),
   ).toBeInTheDocument();
-  fireEvent.mouseDown(
-    screen.getByRole('combobox', { name: 'Semantic layer type' }),
+  fireEvent.click(screen.getByRole('button', { name: /Back/ }));
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Second provider' }),
   );
-  fireEvent.click(await screen.findByText('Second provider'));
+  expect(
+    await screen.findByText('Enter your Second provider connection details'),
+  ).toBeInTheDocument();
   expect(
     screen.queryByText('Prepare credentials for the first provider.'),
   ).not.toBeInTheDocument();
-  expect(
-    screen.getByText('<script>second provider</script>'),
-  ).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Add' }));
-  expect(
-    await screen.findByText('Configure Second provider'),
-  ).toBeInTheDocument();
   expect(
     screen.getByText('<script>second provider</script>'),
   ).toBeInTheDocument();
@@ -987,12 +975,16 @@ test.each([null, undefined, '', 42])(
         result: [{ id: 'plain', name: 'Plain provider', description }],
       },
     });
-    render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
-    fireEvent.mouseDown(
-      await screen.findByRole('combobox', { name: 'Semantic layer type' }),
+    render(<SemanticLayerSetup {...props} semanticLayerUuid={undefined} />);
+    mockedPost.mockResolvedValue({
+      json: { result: { type: 'object', properties: {} } },
+    });
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Plain provider' }),
     );
-    fireEvent.click(await screen.findByText('Plain provider'));
-    expect(screen.getByRole('button', { name: 'Add' })).toBeEnabled();
+    expect(
+      await screen.findByRole('button', { name: 'Connect' }),
+    ).toBeInTheDocument();
     expect(
       screen.queryByTestId('semantic-provider-description'),
     ).not.toBeInTheDocument();
@@ -1017,7 +1009,7 @@ test.each([
 ])('hides an unset or unsafe URL: %p', async url => {
   mockSemanticDocsUrl = url;
   mockedGet.mockReset().mockResolvedValue({ json: { result: [] } });
-  render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
+  render(<SemanticLayerSetup {...props} semanticLayerUuid={undefined} />);
   await screen.findByText(/No semantic layer/);
   expect(
     screen.queryByRole('link', { name: 'Semantic layer setup guide' }),
@@ -1034,7 +1026,7 @@ test.each(['https://docs.example.org/setup', 'http://docs.example.org/setup'])(
         reject = rejectRequest;
       }),
     );
-    render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
+    render(<SemanticLayerSetup {...props} semanticLayerUuid={undefined} />);
     const link = screen.getByRole('link', {
       name: 'Semantic layer setup guide',
     });
@@ -1075,26 +1067,24 @@ test.each(['resolve', 'reject'])(
         },
       });
     const { rerender } = render(
-      <SemanticLayerModal {...props} semanticLayerUuid={undefined} />,
+      <SemanticLayerSetup {...props} semanticLayerUuid={undefined} />,
     );
     rerender(
-      <SemanticLayerModal
+      <SemanticLayerSetup
         {...props}
         semanticLayerUuid={undefined}
         show={false}
       />,
     );
-    rerender(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
+    rerender(<SemanticLayerSetup {...props} semanticLayerUuid={undefined} />);
     await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(2));
     await act(async () => {
       if (settlement === 'resolve') resolveOld({ json: { result: [] } });
       else rejectOld(new Error('stale request'));
     });
-    fireEvent.mouseDown(
-      screen.getByRole('combobox', { name: 'Semantic layer type' }),
-    );
-    fireEvent.click(await screen.findByText('Current provider'));
-    expect(screen.getByText('Current prerequisites')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: 'Current provider' }),
+    ).toBeInTheDocument();
     expect(
       screen.queryByText(/No semantic layer types are available/),
     ).not.toBeInTheDocument();
@@ -1110,12 +1100,12 @@ test('closing a mounted layer dialog suppresses a pending type-fetch failure', a
     }),
   );
   const { rerender } = render(
-    <SemanticLayerModal {...props} semanticLayerUuid={undefined} />,
+    <SemanticLayerSetup {...props} semanticLayerUuid={undefined} />,
   );
   await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(1));
 
   rerender(
-    <SemanticLayerModal
+    <SemanticLayerSetup
       {...props}
       semanticLayerUuid={undefined}
       show={false}
@@ -1133,16 +1123,16 @@ test('closing a mounted layer dialog suppresses a pending schema-fetch failure',
       rejectSchema = reject;
     }),
   );
-  const { rerender } = render(<SemanticLayerModal {...props} />);
+  const { rerender } = render(<SemanticLayerSetup {...props} />);
   await waitFor(() => expect(mockedPost).toHaveBeenCalledTimes(1));
 
-  rerender(<SemanticLayerModal {...props} show={false} />);
+  rerender(<SemanticLayerSetup {...props} show={false} />);
   await act(async () => rejectSchema(new Error('late schema failure')));
 
   expect(props.addDangerToast).not.toHaveBeenCalled();
 });
 
-test('setup documentation stays available during schema loading and configuration', async () => {
+test('setup documentation is linked from the picker and the connection details step', async () => {
   mockSemanticDocsUrl = 'https://docs.example.org/setup';
   mockedGet.mockReset().mockResolvedValue({
     json: { result: [{ id: 'current', name: 'Current provider' }] },
@@ -1153,26 +1143,17 @@ test('setup documentation stays available during schema loading and configuratio
       resolveSchema = resolve;
     }),
   );
-  render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
-  await waitFor(() =>
-    expect(
-      screen.getByRole('combobox', { name: 'Semantic layer type' }),
-    ).toBeEnabled(),
-  );
-  fireEvent.mouseDown(
-    screen.getByRole('combobox', { name: 'Semantic layer type' }),
-  );
-  fireEvent.click(await screen.findByText('Current provider'));
-  fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+  render(<SemanticLayerSetup {...props} semanticLayerUuid={undefined} />);
+  const tile = await screen.findByRole('button', { name: 'Current provider' });
   expect(
     screen.getByRole('link', { name: 'Semantic layer setup guide' }),
   ).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
+  fireEvent.click(tile);
   await act(async () =>
     resolveSchema({ json: { result: { type: 'object', properties: {} } } }),
   );
   expect(
-    await screen.findByRole('button', { name: 'Create' }),
+    await screen.findByRole('button', { name: 'Connect' }),
   ).toBeInTheDocument();
   expect(
     screen.getByRole('link', { name: 'Semantic layer setup guide' }),
@@ -1190,36 +1171,29 @@ test('canceling schema loading does not leave a reopened type picker spinning', 
     }),
   );
   const { rerender } = render(
-    <SemanticLayerModal {...props} semanticLayerUuid={undefined} />,
+    <SemanticLayerSetup {...props} semanticLayerUuid={undefined} />,
   );
-  await waitFor(() =>
-    expect(
-      screen.getByRole('combobox', { name: 'Semantic layer type' }),
-    ).toBeEnabled(),
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Current provider' }),
   );
-  fireEvent.mouseDown(
-    screen.getByRole('combobox', { name: 'Semantic layer type' }),
-  );
-  fireEvent.click(await screen.findByText('Current provider'));
-  fireEvent.click(screen.getByRole('button', { name: 'Add' }));
   rerender(
-    <SemanticLayerModal
+    <SemanticLayerSetup
       {...props}
       semanticLayerUuid={undefined}
       show={false}
     />,
   );
-  rerender(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
+  rerender(<SemanticLayerSetup {...props} semanticLayerUuid={undefined} />);
   expect(
-    await screen.findByRole('combobox', { name: 'Semantic layer type' }),
-  ).toBeEnabled();
+    await screen.findByRole('button', { name: 'Current provider' }),
+  ).toBeInTheDocument();
   await act(async () =>
     resolveSchema({ json: { result: { type: 'object', properties: {} } } }),
   );
   expect(
-    screen.getByRole('combobox', { name: 'Semantic layer type' }),
-  ).toBeEnabled();
+    screen.getByRole('button', { name: 'Current provider' }),
+  ).toBeInTheDocument();
   expect(
-    screen.queryByRole('button', { name: 'Create' }),
+    screen.queryByRole('button', { name: 'Connect' }),
   ).not.toBeInTheDocument();
 });

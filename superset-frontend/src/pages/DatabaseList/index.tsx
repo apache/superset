@@ -70,7 +70,6 @@ import type { MenuObjectProps } from 'src/types/bootstrapTypes';
 import DatabaseModal from 'src/features/databases/DatabaseModal';
 import OAuth2TokensModal from 'src/features/databases/OAuth2TokensModal';
 import UploadDataModal from 'src/features/databases/UploadDataModel';
-import SemanticLayerModal from 'src/features/semanticLayers/SemanticLayerModal';
 import { DatabaseObject } from 'src/features/databases/types';
 import { QueryObjectColumns } from 'src/views/CRUD/types';
 import { WIDER_DROPDOWN_WIDTH } from 'src/components/ListView/utils';
@@ -1254,25 +1253,23 @@ function DatabaseList({
         allowedExtensions={COLUMNAR_EXTENSIONS}
         type="columnar"
       />
-      <SemanticLayerModal
+      <DatabaseModal
+        kind="semantic_layer"
         show={semanticLayerModalOpen}
-        onCreated={refreshData}
+        onSemanticLayerChange={refreshData}
         onHide={() => {
           setSemanticLayerModalOpen(false);
           refreshData();
         }}
-        addDangerToast={addDangerToast}
-        addSuccessToast={addSuccessToast}
       />
-      <SemanticLayerModal
+      <DatabaseModal
+        kind="semantic_layer"
         show={!!slCurrentlyEditing}
-        onUpdated={refreshData}
+        onSemanticLayerChange={refreshData}
         onHide={() => {
           setSlCurrentlyEditing(null);
           refreshData();
         }}
-        addDangerToast={addDangerToast}
-        addSuccessToast={addSuccessToast}
         semanticLayerUuid={slCurrentlyEditing ?? undefined}
       />
       {slDeletePreview && slDeletePreview.status !== 'loading' && (
