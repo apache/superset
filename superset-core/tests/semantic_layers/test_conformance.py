@@ -17,14 +17,19 @@
 
 from collections.abc import Callable, Iterator
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime, timezone
 from functools import partial
 from pathlib import Path
 from typing import NoReturn, TYPE_CHECKING
 
 import pyarrow as pa
 import pytest
-from superset_core.semantic_layers.errors import SemanticResultCompletenessReason
+from superset_core.semantic_layers.errors import (
+    SemanticQueryErrorCode,
+    SemanticQueryRejectedError,
+    SemanticResultCompletenessError,
+    SemanticResultCompletenessReason,
+)
 from superset_core.semantic_layers.testing import SemanticProviderConformance
 from superset_core.semantic_layers.types import (
     Dimension,
@@ -339,6 +344,61 @@ def semantic_change_catalog(backend: "Backend") -> Callable[[], None]:
 def semantic_provider_class() -> tuple[str, str]:
     """Import and schema checks run in a clean interpreter."""
     return "example_provider", "ExampleLayer"
+
+
+@pytest.fixture
+def semantic_capped_values(
+    semantic_layer_registration: None,
+) -> tuple[SemanticView, DimensionSelection, frozenset[object], int]:
+    """Four distinct categories, NULL included, behind a ceiling of three."""
+    from conformance_provider import Backend, QueryView
+
+    source: Backend = Backend()
+    source.cap = 3
+    view: QueryView = QueryView(source)
+    category: DimensionSelection = DimensionSelection(
+        next(d for d in view.get_dimensions() if d.name == "category")
+    )
+    return view, category, frozenset({None, "A", "B", "C"}), 3
+
+
+@pytest.fixture
+def semantic_capped_table(
+    semantic_layer_registration: None,
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+) -> tuple[SemanticView, SemanticQuery, pa.Table, int]:
+    """The four-row identity result behind a ceiling of three rows."""
+    from conformance_provider import Backend, QueryView
+
+    source: Backend = Backend()
+    source.cap = 3
+    query: SemanticQuery
+    expected: pa.Table
+    query, expected = semantic_query_cases["identity"]
+    return QueryView(source), query, expected, 3
+
+
+@pytest.fixture
+def semantic_requirement_cases(
+    semantic_layer_registration: None,
+) -> dict[str, tuple[SemanticView, SemanticQuery, SemanticQueryErrorCode]]:
+    """A running total without a time range, over a backend that must not run."""
+    from conformance_provider import Backend, CumulativeView
+
+    source: Backend = Backend()
+    source.fault = True
+    view: CumulativeView = CumulativeView(source)
+    running: Metric = next(m for m in view.get_metrics() if m.name == "running_total")
+    month: DimensionSelection = DimensionSelection(
+        next(d for d in view.get_dimensions() if d.name == "occurred"), Grains.MONTH
+    )
+    return {
+        "running_total": (
+            view,
+            SemanticQuery([running], [month]),
+            SemanticQueryErrorCode.TIME_RANGE_REQUIRED,
+        )
+    }
 
 
 class TestExampleConformance(SemanticProviderConformance):
@@ -1258,3 +1318,442 @@ def test_late_bound_uses_the_first_bucket_end_when_buckets_are_sparse() -> None:
             month,
             [date(2026, 1, 1), date(2026, 3, 1)],
         )
+
+
+def _lookup_error(name: str) -> pytest.FixtureLookupError:
+    """Build pytest's missing-fixture error without a live fixture request."""
+    error: pytest.FixtureLookupError = pytest.FixtureLookupError.__new__(
+        pytest.FixtureLookupError
+    )
+    error.argname = name
+    return error
+
+
+class _Fixtures:
+    """Stand-in for ``pytest.FixtureRequest`` serving only the given fixtures."""
+
+    def __init__(self, **values: object) -> None:
+        self.values: dict[str, object] = values
+
+    def getfixturevalue(self, name: str) -> object:
+        if name not in self.values:
+            raise _lookup_error(name)
+        return self.values[name]
+
+
+@pytest.mark.parametrize(
+    "check",
+    [
+        "test_value_lists_are_not_truncated",
+        "test_unbounded_table_is_not_truncated",
+        "test_member_requirements_refuse",
+    ],
+)
+def test_opt_in_checks_skip_without_their_fixture(check: str) -> None:
+    """Providers that supply no fixture for a new check are not newly failed."""
+    suite: SemanticProviderConformance = SemanticProviderConformance()
+    arguments: list[object] = (
+        ["get_table"] if check == "test_member_requirements_refuse" else []
+    )
+    with pytest.raises(pytest.skip.Exception, match="not supplied"):
+        getattr(suite, check)(*arguments, _Fixtures())
+
+
+def test_opt_in_lookup_keeps_broken_fixture_errors() -> None:
+    """A supplied fixture whose own dependency is missing still errors."""
+
+    class Broken:
+        def getfixturevalue(self, name: str) -> object:
+            raise _lookup_error("backend")
+
+    with pytest.raises(pytest.FixtureLookupError):
+        SemanticProviderConformance().test_value_lists_are_not_truncated(Broken())
+
+
+def _capped_view(backend: "Backend", silently: bool, method: str) -> "QueryView":
+    """A view whose ceiling of three either raises or silently cuts results."""
+    from conformance_provider import QueryView
+
+    class Cutting(QueryView):
+        def get_table(self, query: SemanticQuery) -> SemanticResult:
+            if query.limit is None:
+                query = replace(query, limit=3)
+            return super().get_table(query)
+
+    backend.cap = 3
+    return Cutting(backend) if silently else QueryView(backend)
+
+
+@pytest.mark.parametrize("silently", [False, True])
+def test_value_list_check_rejects_silent_truncation(
+    backend: "Backend", silently: bool
+) -> None:
+    """Three of four values with no completeness error fails; raising passes."""
+    view: QueryView = _capped_view(backend, silently, "get_values")
+    category: DimensionSelection = DimensionSelection(
+        next(d for d in view.get_dimensions() if d.name == "category")
+    )
+    request: _Fixtures = _Fixtures(
+        semantic_capped_values=(view, category, frozenset({None, "A", "B", "C"}), 3)
+    )
+    suite: SemanticProviderConformance = SemanticProviderConformance()
+    if silently:
+        with pytest.raises(AssertionError, match="truncated"):
+            suite.test_value_lists_are_not_truncated(request)
+    else:
+        suite.test_value_lists_are_not_truncated(request)
+
+
+def test_value_list_check_accepts_the_whole_domain(backend: "Backend") -> None:
+    """A provider that pages to completion passes without raising."""
+    from conformance_provider import QueryView
+
+    view: QueryView = QueryView(backend)
+    category: DimensionSelection = DimensionSelection(
+        next(d for d in view.get_dimensions() if d.name == "category")
+    )
+    SemanticProviderConformance().test_value_lists_are_not_truncated(
+        _Fixtures(
+            semantic_capped_values=(
+                view,
+                category,
+                frozenset({None, "A", "B", "C"}),
+                3,
+            )
+        )
+    )
+
+
+@pytest.mark.parametrize("mutation", ["not_above_cap", "no_null", "duplicate"])
+def test_value_list_check_rejects_weak_fixtures_and_duplicates(
+    backend: "Backend", mutation: str
+) -> None:
+    """The fixture must exceed the ceiling with NULL; values must be distinct."""
+    from conformance_provider import QueryView
+
+    view: QueryView = QueryView(backend)
+    category: DimensionSelection = DimensionSelection(
+        next(d for d in view.get_dimensions() if d.name == "category")
+    )
+    expected: frozenset[object] = frozenset({None, "A", "B", "C"})
+    cap: int = 3
+    if mutation == "not_above_cap":
+        cap = 4
+    elif mutation == "no_null":
+        expected = frozenset({"A", "B", "C", "D"})
+    else:
+
+        class Doubling(QueryView):
+            def get_values(
+                self, dimension: DimensionSelection, filters: set[Filter] | None = None
+            ) -> SemanticResult:
+                result: SemanticResult = super().get_values(dimension, filters)
+                return replace(
+                    result, results=pa.concat_tables([result.results, result.results])
+                )
+
+        view = Doubling(backend)
+    with pytest.raises(AssertionError):
+        SemanticProviderConformance().test_value_lists_are_not_truncated(
+            _Fixtures(semantic_capped_values=(view, category, expected, cap))
+        )
+
+
+@pytest.mark.parametrize("silently", [False, True])
+def test_unbounded_table_check_rejects_silent_truncation(
+    backend: "Backend",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    silently: bool,
+) -> None:
+    """Three of four rows for a query without a limit fails; raising passes."""
+    query: SemanticQuery
+    expected: pa.Table
+    query, expected = semantic_query_cases["identity"]
+    view: QueryView = _capped_view(backend, silently, "get_table")
+    request: _Fixtures = _Fixtures(semantic_capped_table=(view, query, expected, 3))
+    suite: SemanticProviderConformance = SemanticProviderConformance()
+    if silently:
+        with pytest.raises(AssertionError):
+            suite.test_unbounded_table_is_not_truncated(request)
+    else:
+        suite.test_unbounded_table_is_not_truncated(request)
+
+
+@pytest.mark.parametrize("mutation", ["limited", "not_above_cap"])
+def test_unbounded_table_check_rejects_weak_fixtures(
+    backend: "Backend",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    mutation: str,
+) -> None:
+    """The fixture query must be unlimited and its answer above the ceiling."""
+    from conformance_provider import QueryView
+
+    query: SemanticQuery
+    expected: pa.Table
+    query, expected = semantic_query_cases["identity"]
+    cap: int = 3
+    if mutation == "limited":
+        query = replace(query, limit=10)
+    else:
+        cap = 4
+    with pytest.raises(AssertionError):
+        SemanticProviderConformance().test_unbounded_table_is_not_truncated(
+            _Fixtures(semantic_capped_table=(QueryView(backend), query, expected, cap))
+        )
+
+
+@pytest.mark.parametrize("variant", ["column_name", "wrong_value", "two_rows"])
+@pytest.mark.parametrize("case", ["identity", "order_limit"])
+def test_row_count_check_rejects_bad_counts(
+    backend: "Backend",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    variant: str,
+    case: str,
+) -> None:
+    """A COUNT column, an unwindowed total or extra rows fail the count check."""
+    from conformance_provider import QueryView
+
+    class Miscounting(QueryView):
+        def get_row_count(self, query: SemanticQuery) -> SemanticResult:
+            rows: int = super().get_row_count(query).results.column(0)[0].as_py()
+            if variant == "column_name":
+                return SemanticResult([], pa.table({"COUNT": [rows]}))
+            if variant == "wrong_value":
+                total: int = (
+                    super()
+                    .get_row_count(replace(query, limit=None, offset=None))
+                    .results.column(0)[0]
+                    .as_py()
+                )
+                return SemanticResult([], pa.table({"rowcount": [total + 1]}))
+            return SemanticResult([], pa.table({"rowcount": [rows, rows]}))
+
+    with pytest.raises(AssertionError, match="rowcount|row count"):
+        SemanticProviderConformance().test_row_count_counts_the_result(
+            case, Miscounting(backend), semantic_query_cases
+        )
+
+
+def test_row_count_check_skips_providers_that_refuse_counts(
+    backend: "Backend",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+) -> None:
+    """A provider that does not count says so with UNSUPPORTED_QUERY."""
+    from conformance_provider import QueryView
+
+    class NoCounts(QueryView):
+        def get_row_count(self, query: SemanticQuery) -> SemanticResult:
+            raise SemanticQueryRejectedError(SemanticQueryErrorCode.UNSUPPORTED_QUERY)
+
+    with pytest.raises(pytest.skip.Exception, match="UNSUPPORTED_QUERY"):
+        SemanticProviderConformance().test_row_count_counts_the_result(
+            "identity", NoCounts(backend), semantic_query_cases
+        )
+
+
+@pytest.mark.parametrize(
+    "variant", ["wrong_column", "duplicate_buckets", "extra_column", "refused"]
+)
+def test_declared_grain_check_rejects_bad_decoding(
+    backend: "Backend",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    variant: str,
+) -> None:
+    """Every declared grain must decode one aligned, distinct bucket column."""
+    from conformance_provider import QueryView
+
+    class Misdecoding(QueryView):
+        def get_table(self, query: SemanticQuery) -> SemanticResult:
+            quarter: bool = any(d.grain == Grains.QUARTER for d in query.dimensions)
+            if not quarter:
+                return super().get_table(query)
+            if variant == "refused":
+                raise SemanticQueryRejectedError(
+                    SemanticQueryErrorCode.UNSUPPORTED_QUERY
+                )
+            month: list[DimensionSelection] = [
+                replace(d, grain=Grains.MONTH) if d.grain else d
+                for d in query.dimensions
+            ]
+            result: pa.Table = (
+                super().get_table(replace(query, dimensions=month, order=None)).results
+            )
+            if variant == "wrong_column":
+                # Month buckets read back under the quarter selection.
+                table: pa.Table = result.set_column(
+                    0,
+                    "occurred",
+                    pa.array([date(2026, 2, 1), date(2026, 3, 1)], pa.date32()),
+                )
+                return SemanticResult([], table)
+            if variant == "duplicate_buckets":
+                table = result.set_column(
+                    0,
+                    "occurred",
+                    pa.array([date(2026, 1, 1)] * result.num_rows, pa.date32()),
+                )
+                return SemanticResult([], table)
+            return SemanticResult(
+                [],
+                result.append_column("occurred__month", result.column("occurred")),
+            )
+
+    with pytest.raises(AssertionError, match="Quarter"):
+        SemanticProviderConformance().test_declared_grains_decode(
+            Misdecoding(backend), semantic_query_cases
+        )
+
+
+def test_declared_grain_check_compares_additive_totals(
+    backend: "Backend",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+) -> None:
+    """Re-bucketing an additive metric must not change its grand total."""
+    from conformance_provider import QueryView
+
+    class Dropping(QueryView):
+        def get_table(self, query: SemanticQuery) -> SemanticResult:
+            if any(d.grain == Grains.QUARTER for d in query.dimensions):
+                query = replace(
+                    query,
+                    filters={
+                        Filter(
+                            PredicateType.WHERE,
+                            DimensionSelection(
+                                next(
+                                    d
+                                    for d in self.get_dimensions()
+                                    if d.name == "occurred"
+                                )
+                            ),
+                            Operator.GREATER_THAN_OR_EQUAL,
+                            date(2026, 2, 1),
+                        )
+                    },
+                )
+            return super().get_table(query)
+
+    with pytest.raises(AssertionError, match="total"):
+        SemanticProviderConformance().test_declared_grains_decode(
+            Dropping(backend), semantic_query_cases
+        )
+
+
+@pytest.mark.parametrize("variant", ["permissive", "unstable"])
+def test_selection_identity_check_rejects_unenforced_versions(
+    backend: "Backend", variant: str
+) -> None:
+    """A declared version must refuse other versions and survive reloads."""
+    from conformance_provider import QueryView
+
+    class Permissive(QueryView):
+        def validate_selection_version(self, version: object) -> None:
+            return None
+
+    class Renamed(QueryView):
+        selection_identity_version: str | None = "example-v2"
+
+    view: QueryView = (
+        Permissive(backend) if variant == "permissive" else QueryView(backend)
+    )
+    reloaded: QueryView = Renamed(backend) if variant == "unstable" else view
+    with pytest.raises(AssertionError, match="selection_identity_version"):
+        SemanticProviderConformance().test_selection_identity_version(view, reloaded)
+
+
+def test_selection_identity_check_skips_undeclared_versions(
+    backend: "Backend",
+) -> None:
+    """Views without a declared version are not checked."""
+    from conformance_provider import QueryView
+
+    class Unversioned(QueryView):
+        selection_identity_version: str | None = None
+
+    view: QueryView = Unversioned(backend)
+    with pytest.raises(pytest.skip.Exception, match="selection_identity_version"):
+        SemanticProviderConformance().test_selection_identity_version(view, view)
+
+
+@pytest.mark.parametrize("method", ["get_table", "get_row_count"])
+@pytest.mark.parametrize("variant", ["runs", "wrong_code", "not_a_requirement"])
+def test_requirement_check_rejects_unbounded_execution(
+    semantic_requirement_cases: dict[
+        str, tuple[SemanticView, SemanticQuery, SemanticQueryErrorCode]
+    ],
+    method: str,
+    variant: str,
+) -> None:
+    """Running the query, or refusing with another code, fails the check."""
+    from conformance_provider import Backend, CumulativeView, QueryView
+
+    view: SemanticView
+    query: SemanticQuery
+    code: SemanticQueryErrorCode
+    view, query, code = semantic_requirement_cases["running_total"]
+    if variant == "runs":
+
+        class Unbounded(CumulativeView):
+            def get_table(self, query: SemanticQuery) -> SemanticResult:
+                return QueryView.get_table(
+                    self,
+                    replace(
+                        query,
+                        metrics=[m for m in self.get_metrics() if m.name == "total"],
+                    ),
+                )
+
+        view = Unbounded(Backend())
+    elif variant == "wrong_code":
+
+        class Miscoded(CumulativeView):
+            def get_table(self, query: SemanticQuery) -> SemanticResult:
+                raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
+
+        view = Miscoded(Backend())
+    else:
+        code = SemanticQueryErrorCode.INVALID_FILTER
+    with pytest.raises(AssertionError):
+        SemanticProviderConformance().test_member_requirements_refuse(
+            method,
+            _Fixtures(
+                semantic_requirement_cases={"running_total": (view, query, code)}
+            ),
+        )
+
+
+def test_value_list_completeness_error_is_accepted(backend: "Backend") -> None:
+    """Raising incomplete is a valid answer for a cut value list."""
+    from conformance_provider import QueryView
+
+    view: QueryView = _capped_view(backend, False, "get_values")
+    category: DimensionSelection = DimensionSelection(
+        next(d for d in view.get_dimensions() if d.name == "category")
+    )
+    with pytest.raises(SemanticResultCompletenessError):
+        view.get_values(category)
+
+
+@pytest.mark.parametrize(
+    "value, grain, aligned",
+    [
+        (date(2026, 4, 1), Grains.QUARTER, True),
+        (date(2026, 5, 1), Grains.QUARTER, False),
+        (date(2026, 1, 1), Grains.YEAR, True),
+        (date(2026, 2, 1), Grains.YEAR, False),
+        (date(2026, 2, 3), Grains.WEEK, True),
+        (datetime(2026, 2, 3, 0, 0), Grains.DAY, True),
+        (datetime(2026, 2, 3, 5, 0), Grains.DAY, False),
+        (datetime(2026, 2, 3, 5, 0), Grains.HOUR, True),
+        (datetime(2026, 2, 3, 5, 30), Grains.HOUR, False),
+        (datetime(2026, 2, 3, 5, 30), Grains.MINUTE, True),
+        (datetime(2026, 2, 3, 5, 30, 1), Grains.MINUTE, False),
+        (datetime(2026, 2, 3, 5, 0, tzinfo=timezone.utc), Grains.DAY, True),
+        (datetime(2026, 2, 3, 5, 7), Grain("Fifteen minutes", "PT15M"), True),
+    ],
+)
+def test_bucket_alignment(value: date, grain: Grain, aligned: bool) -> None:
+    """Standard naive buckets start on their boundary; the rest are declared."""
+    from superset_core.semantic_layers import testing
+
+    assert testing._aligned(value, grain) is aligned
