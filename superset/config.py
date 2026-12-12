@@ -791,6 +791,11 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # instances (SIPs: apache/superset#44989 and apache/superset#44875)
     # @lifecycle: development
     "CANVAS": False,
+    # Enables the admin-only Doctor page and /api/v1/doctor/, which run the
+    # `superset doctor` checks (never those that write), export them for review,
+    # and suggest, apply and undo per-object cache settings
+    # @lifecycle: development
+    "DOCTOR_UI": False,
     # Enables experimental chart plugins
     # @lifecycle: development
     "CHART_PLUGINS_EXPERIMENTAL": False,
@@ -1727,6 +1732,24 @@ EXTENSIONS_PERSISTENT_STORAGE: dict[str, Any] = {
 
 # store cache keys by datasource UID (via CacheKey) for custom processing/invalidation
 STORE_CACHE_KEYS_IN_METADATA_DB = False
+
+# Extra checks for `superset doctor`, added after the built-in ones: a list of
+# superset.doctor.checks.Check objects or their import paths, such as
+# "my_company.doctor.vpn_check". A check's `needs` lists what it touches
+# ("config", "metadata_db", "network" and/or "write"); checks that need "write"
+# only run when asked for.
+DOCTOR_EXTRA_CHECKS: list[Any] = []
+
+# Limits that `superset doctor` checks compare against. Set only the keys you
+# change; a key left out keeps the default below.
+DOCTOR_THRESHOLDS: dict[str, Any] = {
+    # In force mode each auto refresh bypasses the cache for every open viewer,
+    # so dashboards that refresh more often than this (seconds) are reported.
+    "force_refresh_min_seconds": 60,
+    # Newest `logs` row ids read when chart data requests are analyzed. The
+    # table has no index on action, so the scan is bounded by id, not by time.
+    "scan_cap": 200_000,
+}
 
 # Cache timeout (in seconds) specifically for native dashboard filter option queries.
 # Native filter queries use `DATA_CACHE_CONFIG` as their backend, but their TTL can be

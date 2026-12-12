@@ -214,6 +214,9 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         from superset.datasets.columns.api import DatasetColumnsRestApi
         from superset.datasets.metrics.api import DatasetMetricRestApi
         from superset.datasource.api import DatasourceRestApi
+        from superset.doctor.actions_api import DoctorActionsRestApi
+        from superset.doctor.api import DoctorRestApi
+        from superset.doctor.views import DoctorView
         from superset.embedded.api import EmbeddedDashboardRestApi
         from superset.embedded.view import EmbeddedView
         from superset.explore.api import ExploreRestApi
@@ -312,6 +315,8 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         appbuilder.add_api(DatasetColumnsRestApi)
         appbuilder.add_api(DatasetMetricRestApi)
         appbuilder.add_api(DatasourceRestApi)
+        appbuilder.add_api(DoctorRestApi)
+        appbuilder.add_api(DoctorActionsRestApi)
         appbuilder.add_api(EmbeddedDashboardRestApi)
         appbuilder.add_api(ExploreRestApi)
         appbuilder.add_api(ExploreFormDataRestApi)
@@ -647,6 +652,16 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
             category="Security",
             category_label=_("Security"),
             icon="fa-lock",
+        )
+
+        appbuilder.add_view(
+            DoctorView,
+            "Doctor",
+            label=_("Doctor"),
+            category="Manage",
+            category_label=_("Manage"),
+            icon="fa-stethoscope",
+            menu_cond=lambda: feature_flag_manager.is_feature_enabled("DOCTOR_UI"),
         )
 
     def init_core_dependencies(self) -> None:

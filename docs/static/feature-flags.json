@@ -52,6 +52,12 @@
         "description": "Enable support for date range timeshifts (e.g., \"2015-01-03 : 2015-01-04\") in addition to relative timeshifts (e.g., \"1 day ago\")"
       },
       {
+        "name": "DOCTOR_UI",
+        "default": false,
+        "lifecycle": "development",
+        "description": "Enables the admin-only Doctor page and /api/v1/doctor/, which run the `superset doctor` checks (never those that write), export them for review, and suggest, apply and undo per-object cache settings"
+      },
+      {
         "name": "ENABLE_ADVANCED_DATA_TYPES",
         "default": false,
         "lifecycle": "development",

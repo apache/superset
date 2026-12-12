@@ -857,6 +857,108 @@
         },
         "type": "object"
       },
+      "AppliedChangeSchema": {
+        "properties": {
+          "applied_at": {
+            "type": "string"
+          },
+          "applied_version_uuid": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "concurrent_edit": {
+            "default": false,
+            "type": "boolean"
+          },
+          "effective": {
+            "default": null,
+            "nullable": true,
+            "type": "integer"
+          },
+          "log_id": {
+            "default": 0,
+            "type": "integer"
+          },
+          "object_uuid": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "restore_version_uuid": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "stale": {
+            "default": false,
+            "type": "boolean"
+          },
+          "suggestion": {
+            "$ref": "#/components/schemas/SuggestionSchema"
+          },
+          "warning": {
+            "default": "",
+            "type": "string"
+          }
+        },
+        "required": [
+          "applied_at",
+          "applied_version_uuid",
+          "object_uuid",
+          "restore_version_uuid",
+          "suggestion"
+        ],
+        "type": "object"
+      },
+      "ApplySchema": {
+        "properties": {
+          "current": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "effective": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "expected": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "field": {
+            "enum": [
+              "cache_timeout"
+            ],
+            "type": "string"
+          },
+          "finding_id": {
+            "default": "",
+            "type": "string"
+          },
+          "object_id": {
+            "type": "integer"
+          },
+          "object_type": {
+            "enum": [
+              "chart"
+            ],
+            "type": "string"
+          },
+          "proposed": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "reason": {
+            "default": "",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current",
+          "field",
+          "object_id",
+          "object_type",
+          "proposed"
+        ],
+        "type": "object"
+      },
       "AvailableDomainsSchema": {
         "properties": {
           "domains": {
@@ -13430,6 +13532,49 @@
             "type": "integer"
           }
         },
+        "type": "object"
+      },
+      "SuggestionSchema": {
+        "properties": {
+          "current": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "field": {
+            "enum": [
+              "cache_timeout"
+            ],
+            "type": "string"
+          },
+          "finding_id": {
+            "default": "",
+            "type": "string"
+          },
+          "object_id": {
+            "type": "integer"
+          },
+          "object_type": {
+            "enum": [
+              "chart"
+            ],
+            "type": "string"
+          },
+          "proposed": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "reason": {
+            "default": "",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current",
+          "field",
+          "object_id",
+          "object_type",
+          "proposed"
+        ],
         "type": "object"
       },
       "SupersetGroupApi.get": {
@@ -30038,6 +30183,228 @@
         "summary": "Validate a SQL expression against a datasource",
         "tags": [
           "Datasources"
+        ]
+      }
+    },
+    "/api/v1/doctor/": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "generated_at": {
+                      "type": "string"
+                    },
+                    "results": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Check results, with credentials redacted"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Run the doctor checks",
+        "tags": [
+          "Doctor"
+        ]
+      }
+    },
+    "/api/v1/doctor/actions/apply": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplySchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppliedChangeSchema"
+                }
+              }
+            },
+            "description": "The applied change, to pass to undo. `warning` is set when the change was saved but needs a look, for example when no version was recorded to undo it from"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "description": "The stored value is not `expected` (it changed since the check ran) or not `current` (it changed since the confirmation)"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Apply a doctor suggestion",
+        "tags": [
+          "Doctor"
+        ]
+      }
+    },
+    "/api/v1/doctor/actions/recent": {
+      "get": {
+        "description": "Rebuilt from the event log rows of apply and undo of the last 30 days and checked against each object's version history. A change whose object was edited since is listed with `stale` true and cannot be undone. Reads at most the 100 newest of those rows inside the newest `scan_cap` log ids, as the event scan does; a custom EVENT_LOGGER that does not write to the logs table leaves it empty.",
+        "responses": {
+          "200": {
+            "description": "`changes`, a list of AppliedChangeSchema records, newest first, `notes` on what was not read, and `capped`, true when log ids older than the newest `scan_cap` were not read"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "List recent doctor changes",
+        "tags": [
+          "Doctor"
+        ]
+      }
+    },
+    "/api/v1/doctor/actions/undo": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppliedChangeSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "`value`, the restored value, and an empty `warning`"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "description": "The object changed after the change was applied"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Undo an applied doctor suggestion",
+        "tags": [
+          "Doctor"
+        ]
+      }
+    },
+    "/api/v1/doctor/export/": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "format",
+            "schema": {
+              "default": "markdown",
+              "enum": [
+                "markdown",
+                "json"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The report as a Markdown file or a JSON object"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Export the results, an environment summary and a review prompt",
+        "tags": [
+          "Doctor"
         ]
       }
     },
