@@ -52,6 +52,13 @@ const PAGES = {
     prefixes: ['hold:audit-'],
     allows: 'labels starting with `hold:audit-`',
   },
+  paths: {
+    page: 'Path-Labels',
+    entries: 'globs',
+    anyLabel: true,
+    allows:
+      'any label of 1 to 50 characters that does not contain "hold", is not a showtime label, is not an actions/labeler option name, and is not assigned by another page',
+  },
 };
 
 const REVIEWER_LIST_NAMES = ['reviewers', 'reviewer', 'auditors', 'auditor'];
@@ -62,28 +69,46 @@ const BOT_SUFFIX = '[bot]';
 // edit to page the whole project.
 const MAX_REVIEW_REQUESTS = 15;
 
+// GitHub's limit on the length of a label name.
+const MAX_LABEL_LENGTH = 50;
+
+// Top-level keys actions/labeler reads as options rather than labels. It
+// throws when one of them holds a list of rules, which would fail the
+// labeler job on every PR.
+const LABELER_OPTION_KEYS = ['max-files-changed', 'changed-files-labels-limit'];
+
 /**
  * Labels a page can never assign unless it is listed for that page above:
  * - anything containing "hold", because the check-hold-label status that
  *   wiki-labeler.yml sets blocks a merge
  *   on any label containing that word;
  * - the showtime labels, which start preview environments;
+ * - the names actions/labeler reads as options (`LABELER_OPTION_KEYS`);
  * - a label another page owns.
  * The path labeler also removes its labels from PRs that do not match, so
  * this keeps a wiki edit from stripping those labels as well.
  */
 function isReserved(kind, label) {
   const ownedElsewhere = Object.entries(PAGES).some(
-    ([other, { labels = [] }]) => other !== kind && labels.includes(label),
+    ([other, { labels = [] }]) =>
+      other !== kind && labels.some(owned => owned.toLowerCase() === label.toLowerCase()),
   );
-  return label.toLowerCase().includes('hold') || label.startsWith('🎪') || ownedElsewhere;
+  const lower = label.toLowerCase();
+  return (
+    lower.includes('hold') ||
+    label.startsWith('🎪') ||
+    LABELER_OPTION_KEYS.includes(lower) ||
+    ownedElsewhere
+  );
 }
 
 function mayAssign(kind, label) {
   const { labels = [], prefixes = [], anyLabel = false } = PAGES[kind];
   if (labels.includes(label)) return true;
   if (prefixes.some(prefix => label.startsWith(prefix) && label.length > prefix.length)) return true;
-  return anyLabel && !isReserved(kind, label);
+  // GitHub rejects empty label names and names over 50 characters.
+  const validName = label.length > 0 && label.length <= MAX_LABEL_LENGTH;
+  return anyLabel && validName && !isReserved(kind, label);
 }
 
 /** "`text`" -> "text"; anything else comes back trimmed. */
