@@ -24,6 +24,7 @@ import string
 
 import pytest
 import rison
+from sqlalchemy import event
 from sqlalchemy.sql import func
 
 import tests.integration_tests.test_app  # noqa: F401
@@ -360,6 +361,42 @@ class TestQueryApi(SupersetTestCase):
         assert rv.status_code == 200
         data = json.loads(rv.data.decode("utf-8"))
         assert data["count"] == QUERIES_FIXTURE_COUNT
+
+    @pytest.mark.usefixtures("create_queries")
+    def test_get_list_query_statement_count_is_per_page(self):
+        """
+        Query API: Test get list does not run a statement per row
+        """
+        self.login(ADMIN_USERNAME)
+        database_id = get_example_database().id
+        page_sizes = (1, QUERIES_FIXTURE_COUNT - 1)
+        statements = []
+
+        def count_statement(*args):
+            statements.append(args[2])
+
+        def get_list(page_size: int):
+            query = {
+                "page_size": page_size,
+                "filters": [
+                    {"col": "database", "opr": "rel_o_m", "value": database_id}
+                ],
+            }
+            return self.client.get(f"api/v1/query/?q={rison.dumps(query)}")
+
+        get_list(page_sizes[0])
+        counts = {}
+        for page_size in page_sizes:
+            statements.clear()
+            event.listen(db.engine, "before_cursor_execute", count_statement)
+            try:
+                rv = get_list(page_size)
+            finally:
+                event.remove(db.engine, "before_cursor_execute", count_statement)
+            assert rv.status_code == 200
+            assert len(json.loads(rv.data.decode("utf-8"))["result"]) == page_size
+            counts[page_size] = len(statements)
+        assert counts[page_sizes[0]] == counts[page_sizes[1]]
 
     @pytest.mark.usefixtures("create_queries")
     def test_get_list_query_order(self):

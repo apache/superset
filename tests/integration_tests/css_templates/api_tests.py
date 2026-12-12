@@ -20,6 +20,7 @@
 import pytest
 import rison
 from datetime import datetime
+from sqlalchemy import event
 from freezegun import freeze_time
 from sqlalchemy.sql import func
 
@@ -98,6 +99,35 @@ class TestCssTemplateApi(SupersetTestCase):
         changed_by_columns = list(data["result"][0]["changed_by"].keys())
         changed_by_columns.sort()
         assert ["first_name", "id", "last_name"] == changed_by_columns
+
+    @pytest.mark.usefixtures("create_css_templates")
+    def test_get_list_css_template_statement_count_is_per_page(self):
+        """
+        CSS Template API: Test get list does not run a statement per row
+        """
+        self.login(ADMIN_USERNAME)
+        statements = []
+
+        def count_statement(*args):
+            statements.append(args[2])
+
+        def get_list(page_size: int):
+            query = {"page_size": page_size}
+            return self.client.get(f"api/v1/css_template/?q={rison.dumps(query)}")
+
+        get_list(1)
+        counts = {}
+        for page_size in (1, CSS_TEMPLATES_FIXTURE_COUNT):
+            statements.clear()
+            event.listen(db.engine, "before_cursor_execute", count_statement)
+            try:
+                rv = get_list(page_size)
+            finally:
+                event.remove(db.engine, "before_cursor_execute", count_statement)
+            assert rv.status_code == 200
+            assert len(json.loads(rv.data.decode("utf-8"))["result"]) == page_size
+            counts[page_size] = len(statements)
+        assert counts[1] == counts[CSS_TEMPLATES_FIXTURE_COUNT]
 
     @pytest.mark.usefixtures("create_css_templates")
     def test_get_list_sort_css_template(self):

@@ -142,7 +142,11 @@ class SavedQueryRestApi(BaseSupersetModelRestApi):
         "tags.name",
         "tags.type",
     ]
-    list_select_columns = list_columns + ["changed_by_fk", "changed_on"]
+    list_select_columns = list_columns + [
+        "changed_by_fk",
+        "changed_on",
+        "extra_json",
+    ]
     add_columns = [
         "db_id",
         "description",

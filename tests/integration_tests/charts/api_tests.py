@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import re
 import uuid
 from datetime import datetime, timedelta
 from io import BytesIO
@@ -27,7 +28,7 @@ import rison
 from cachelib import SimpleCache
 from flask_babel import lazy_gettext as _
 from parameterized import parameterized
-from sqlalchemy import and_
+from sqlalchemy import and_, event
 from sqlalchemy.sql import func
 
 from superset.charts.schemas import chart_get_list_schema
@@ -2088,6 +2089,56 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         finally:
             db.session.delete(chart_older)
             db.session.delete(chart_newer)
+            db.session.commit()
+
+    def test_get_charts_does_not_load_columns_row_by_row(self):
+        """
+        Chart API: Test get charts does not lazy-load columns one row at a time
+        """
+        admin = self.get_user("admin")
+        database = Database(
+            database_name="row_by_row_database", sqlalchemy_uri="sqlite://"
+        )
+        db.session.add(database)
+        db.session.flush()
+        tables = [
+            SqlaTable(table_name=f"row_by_row_table{cx}", database=database)
+            for cx in range(CHARTS_FIXTURE_COUNT)
+        ]
+        db.session.add_all(tables)
+        db.session.commit()
+        charts = [
+            self.insert_chart(f"row_by_row{cx}", [admin.id], table.id)
+            for cx, table in enumerate(tables)
+        ]
+        try:
+            self.login(ADMIN_USERNAME)
+            row_loads = []
+
+            def record_row_load(conn, cursor, statement, *args):
+                # Match any paramstyle (?, %s, %(pk_1)s) and optional quoting.
+                if re.search(
+                    r"FROM [`\"]?(tables|slices)[`\"]?\s+"
+                    r"WHERE [`\"]?(tables|slices)[`\"]?\.[`\"]?id[`\"]? = ",
+                    statement,
+                ):
+                    row_loads.append(statement)
+
+            event.listen(db.engine, "before_cursor_execute", record_row_load)
+            try:
+                query = {"page_size": CHARTS_FIXTURE_COUNT}
+                rv = self.client.get(f"api/v1/chart/?q={rison.dumps(query)}")
+            finally:
+                event.remove(db.engine, "before_cursor_execute", record_row_load)
+            assert rv.status_code == 200
+            assert len(json.loads(rv.data.decode("utf-8"))["result"]) == len(charts)
+            assert row_loads == []
+        finally:
+            for chart in charts:
+                db.session.delete(chart)
+            for table in tables:
+                db.session.delete(table)
+            db.session.delete(database)
             db.session.commit()
 
     def test_get_charts_changed_on(self):
