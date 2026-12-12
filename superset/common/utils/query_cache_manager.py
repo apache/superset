@@ -22,6 +22,7 @@ from typing import Any
 
 from flask import current_app, g, has_request_context
 from flask_caching import Cache
+from flask_caching.backends import NullCache
 from pandas import DataFrame
 
 from superset.common.db_query_status import QueryStatus
@@ -88,6 +89,9 @@ class QueryCacheManager:
         self.sql_rowcount = sql_rowcount
         self.queried_dttm = queried_dttm
         self.semantic_cache_status: str | None = semantic_cache_status
+        # TTL the stored value was written with, so a cache hit can report when
+        # it expires even if the timeout resolved for this request differs.
+        self.cache_timeout: int | None = None
         self.bq_memory_limited: bool = False
         self.bq_memory_limited_row_count: int = 0
         # Whether set_query_result actually persisted the value to the backend
@@ -124,6 +128,7 @@ class QueryCacheManager:
             self.queried_dttm = (
                 datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
             )
+            self.cache_timeout = timeout
 
             if self.status != QueryStatus.FAILED:
                 current_app.config["STATS_LOGGER"].incr("loaded_from_source")
@@ -153,6 +158,7 @@ class QueryCacheManager:
                 "semantic_cache_status": self.semantic_cache_status,
                 "queried_dttm": self.queried_dttm,
                 "dttm": self.queried_dttm,  # Backwards compatibility
+                "cache_timeout": timeout,
                 "bq_memory_limited": self.bq_memory_limited,
                 "bq_memory_limited_row_count": self.bq_memory_limited_row_count,
             }
@@ -163,6 +169,7 @@ class QueryCacheManager:
                     timeout=timeout,
                     datasource_uid=datasource_uid,
                     region=region,
+                    timer_key="chart_data.cache.set",
                 )
         except Exception as ex:  # pylint: disable=broad-except
             logger.exception(ex)
@@ -170,6 +177,18 @@ class QueryCacheManager:
                 self.error_message = str(ex)
             self.status = QueryStatus.FAILED
             self.stacktrace = get_stacktrace()
+
+    @staticmethod
+    def reads_backend(region: CacheRegion = CacheRegion.DEFAULT) -> bool:
+        """
+        Whether a lookup in the region can be served by a real cache backend.
+
+        A region backed by ``NullCache`` (the default ``DATA_CACHE_CONFIG``)
+        never stores anything, so lookups against it are cache bypasses rather
+        than misses. Used for metrics classification only; :meth:`get` keeps
+        its own early-return check so ``force_cached`` semantics are unchanged.
+        """
+        return bool(_cache[region]) and not isinstance(_cache[region].cache, NullCache)
 
     @classmethod
     def get(
@@ -227,6 +246,8 @@ class QueryCacheManager:
                     "queried_dttm", cache_value.get("dttm")
                 )
                 query_cache.cache_value = cache_value
+                # Absent for values written before the TTL was stored.
+                query_cache.cache_timeout = cache_value.get("cache_timeout")
                 query_cache.bq_memory_limited = cache_value.get(
                     "bq_memory_limited", False
                 )
@@ -257,15 +278,22 @@ class QueryCacheManager:
         timeout: int | None = None,
         datasource_uid: str | None = None,
         region: CacheRegion = CacheRegion.DEFAULT,
+        timer_key: str | None = None,
     ) -> bool:
         """
         set value to specify cache region, proxy for `set_and_log_cache`
 
+        :param timer_key: optional StatsD timer key for the backend write
         :returns: whether the value was actually persisted to the backend
         """
         if key:
             return set_and_log_cache(
-                _cache[region], key, value, timeout, datasource_uid
+                _cache[region],
+                key,
+                value,
+                timeout,
+                datasource_uid,
+                timer_key=timer_key,
             )
         return False
 

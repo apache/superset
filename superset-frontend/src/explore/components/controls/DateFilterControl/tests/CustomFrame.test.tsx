@@ -17,7 +17,7 @@
  * under the License.
  */
 import thunk from 'redux-thunk';
-import configureStore from 'redux-mock-store';
+import createMockStore from 'redux-mock-store';
 import {
   render,
   screen,
@@ -39,7 +39,7 @@ const specificValue = '2021-03-16T00:00:00 : 2021-03-17T00:00:00';
 const relativeNowValue = `DATEADD(DATETIME("now"), -7, day) : DATEADD(DATETIME("now"), 7, day)`;
 const relativeTodayValue = `DATEADD(DATETIME("today"), -7, day) : DATEADD(DATETIME("today"), 7, day)`;
 
-const mockStore = configureStore([thunk]);
+const mockStore = createMockStore([thunk]);
 const store = mockStore({
   common: { locale: 'en' },
 });
@@ -188,14 +188,12 @@ test('triggers onChange when the mode changes', async () => {
     store,
   });
   await waitForElementToBeRemoved(() => screen.queryByLabelText('Loading'));
-  await userEvent.click(screen.getByTitle('Midnight'));
-  expect(await screen.findByTitle('Relative Date/Time')).toBeInTheDocument();
-  await userEvent.click(screen.getByTitle('Relative Date/Time'));
-  await userEvent.click(screen.getAllByTitle('Now')[1]);
-  expect(
-    await screen.findByText('Configure custom time range'),
-  ).toBeInTheDocument();
-  await userEvent.click(screen.getAllByTitle('Specific Date/Time')[1]);
+  await userEvent.click(screen.getByLabelText('Start (inclusive)'));
+  await userEvent.click(await screen.findByTitle('Relative Date/Time'));
+  await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+  await userEvent.click(screen.getByLabelText('End (exclusive)'));
+  const specificOptions = await screen.findAllByTitle('Specific Date/Time');
+  await userEvent.click(specificOptions[specificOptions.length - 1]);
   await waitFor(() => expect(onChange).toHaveBeenCalledTimes(2));
 });
 

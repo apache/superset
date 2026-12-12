@@ -19,7 +19,7 @@ from typing import Any, Optional
 from marshmallow import Schema
 from marshmallow.exceptions import ValidationError
 
-from superset import db
+from superset import db, security_manager
 from superset.annotation_layers.schemas import ImportV1AnnotationLayerSchema
 from superset.charts.schemas import ImportV1ChartSchema
 from superset.commands.annotation_layer.importers.v1.utils import (
@@ -34,7 +34,12 @@ from superset.commands.dashboard.importers.v1.utils import (
 )
 from superset.commands.database.importers.v1.utils import import_database
 from superset.commands.dataset.importers.v1.utils import import_dataset
-from superset.commands.exceptions import CommandInvalidError, ImportFailedError
+from superset.commands.exceptions import (
+    CommandInvalidError,
+    ForbiddenError,
+    ImportFailedError,
+)
+from superset.commands.importers.exceptions import IncorrectVersionError
 from superset.commands.importers.v1.utils import (
     get_resource_mappings_batched,
     import_tag,
@@ -62,14 +67,55 @@ from superset.semantic_layers.import_export import (
     SemanticReferenceError,
 )
 from superset.subjects.utils import get_default_viewers_for_current_user
+from superset.utils.core import get_user
 from superset.utils.decorators import on_error, transaction
 
 
 def _on_import_error(ex: Exception) -> None:
-    """Keep dependency validation actionable after the transaction rolls back."""
-    if isinstance(ex, SemanticReferenceError):
+    """
+    Keep dependency validation and deliberate import refusals actionable after
+    the transaction rolls back.
+
+    An ``ImportFailedError`` names what the bundle must change, e.g. a secret it
+    must provide; re-raising it bare would leave only "unknown reason". The same
+    holds for the errors ``validate`` raises for a bundle the client can fix:
+    the ``CommandInvalidError`` carrying the per-file validation messages, and
+    ``IncorrectVersionError`` for a missing or unsupported metadata file. Both
+    are 422 client errors, so they must reach the caller unchanged instead of
+    being reported as a server-side failure.
+    """
+    if isinstance(
+        ex,
+        (
+            SemanticReferenceError,
+            ImportFailedError,
+            ForbiddenError,
+            CommandInvalidError,
+            IncorrectVersionError,
+        ),
+    ):
         raise ex
     on_error(ex, catches=(Exception,), reraise=ImportFailedError)
+
+
+def _can_write_dashboard(dashboard: Dashboard) -> bool:
+    """Return whether the current caller may modify ``dashboard``.
+
+    Mirrors the per-object write check that ``import_dashboard`` applies before
+    updating a dashboard: the caller needs the ``can_write`` grant on Dashboard
+    and, for an already-persisted dashboard, must be able to access it and be an
+    editor (or admin). Background / example-loader paths with no request user
+    established trust at the command level and are allowed, matching
+    ``import_dashboard``'s own ``user is None`` short-circuit, and newly created
+    dashboards pass because the caller is registered as their editor.
+    """
+    if not security_manager.can_access("can_write", "Dashboard"):
+        return False
+    if get_user() is None:
+        return True
+    return security_manager.can_access_dashboard(dashboard) and (
+        security_manager.is_editor(dashboard) or security_manager.is_admin()
+    )
 
 
 class ImportAssetsCommand(BaseCommand):
@@ -107,6 +153,8 @@ class ImportAssetsCommand(BaseCommand):
         )
         self._configs: dict[str, Any] = {}
         self.sparse = kwargs.get("sparse", False)
+        self.ignore_unknown_fields: bool = kwargs.get("ignore_unknown_fields", False)
+        self.warnings: list[str] = []
         # Defaults to ``True`` for backwards compatibility: historically this
         # command always overwrote existing assets.
         self.overwrite: bool = kwargs.get("overwrite", True)
@@ -211,38 +259,51 @@ class ImportAssetsCommand(BaseCommand):
                 )
 
                 # set ref in the dashboard_slices table
-                # Use ORM-level reassignment instead of Core
-                # delete()/insert() so SQLAlchemy-Continuum's M2M tracker
-                # sees per-row changes through the ORM. Bulk DML via Core
-                # would emit a malformed INSERT into
-                # ``dashboard_slices_version`` (missing the composite-PK
-                # columns) — see the parallel rewrite in
-                # ``DatasetDAO.update_columns`` and the test-factory's
-                # ``delete_dashboard_slices_associations`` for the same
-                # reason.
-                slice_ids: list[int] = []
-                for uuid in find_chart_uuids(config["position"]):
-                    # Skip charts that weren't part of this import; ``continue``
-                    # (not ``break``) so a single missing/unresolved chart uuid
-                    # doesn't truncate the rest. ``find_chart_uuids`` returns a
-                    # set, so a ``break`` here would drop a non-deterministic
-                    # subset of the dashboard's charts.
-                    if uuid not in chart_ids:
-                        continue
-                    slice_ids.append(chart_ids[uuid])
+                #
+                # Only reassign the chart associations when the caller is
+                # permitted to write this dashboard. ``import_dashboard`` applies
+                # a per-object write check and returns an *existing* dashboard
+                # unchanged when the caller lacks that permission (no
+                # ``can_write`` grant, or not an editor/admin of the dashboard);
+                # rewriting ``dashboard.slices`` here regardless would modify an
+                # existing dashboard's charts from the bundle position without
+                # going through the same check. Newly created dashboards (the
+                # caller is their editor) and dashboards the caller may edit are
+                # unaffected.
+                if _can_write_dashboard(dashboard):
+                    # Use ORM-level reassignment instead of Core
+                    # delete()/insert() so SQLAlchemy-Continuum's M2M tracker
+                    # sees per-row changes through the ORM. Bulk DML via Core
+                    # would emit a malformed INSERT into
+                    # ``dashboard_slices_version`` (missing the composite-PK
+                    # columns) — see the parallel rewrite in
+                    # ``DatasetDAO.update_columns`` and the test-factory's
+                    # ``delete_dashboard_slices_associations`` for the same
+                    # reason.
+                    slice_ids: list[int] = []
+                    for uuid in find_chart_uuids(config["position"]):
+                        # Skip charts that weren't part of this import;
+                        # ``continue`` (not ``break``) so a single
+                        # missing/unresolved chart uuid doesn't truncate the
+                        # rest. ``find_chart_uuids`` returns a set, so a
+                        # ``break`` here would drop a non-deterministic subset of
+                        # the dashboard's charts.
+                        if uuid not in chart_ids:
+                            continue
+                        slice_ids.append(chart_ids[uuid])
 
-                dashboard.slices = (
-                    db.session.query(Slice).filter(Slice.id.in_(slice_ids)).all()
-                    if slice_ids
-                    else []
-                )
-                # Flush eagerly so the M2M rows land in
-                # ``dashboard_slices`` before any subsequent autoflush
-                # fires an inner-flush event handler that would reset
-                # the relationship change (cf. the SAWarning at
-                # ``superset/models/helpers.py`` re. "attribute history
-                # events accumulated ... have been reset").
-                db.session.flush()
+                    dashboard.slices = (
+                        db.session.query(Slice).filter(Slice.id.in_(slice_ids)).all()
+                        if slice_ids
+                        else []
+                    )
+                    # Flush eagerly so the M2M rows land in
+                    # ``dashboard_slices`` before any subsequent autoflush
+                    # fires an inner-flush event handler that would reset
+                    # the relationship change (cf. the SAWarning at
+                    # ``superset/models/helpers.py`` re. "attribute history
+                    # events accumulated ... have been reset").
+                    db.session.flush()
 
                 # Handle tags using import_tag function
                 if feature_flag_manager.is_feature_enabled("TAGGING_SYSTEM"):
@@ -334,8 +395,90 @@ class ImportAssetsCommand(BaseCommand):
                         )
                     )
 
+    # Cross-references between bundle assets, as ``(referencing prefix,
+    # reference field, referenced prefix, referenced model, referenced
+    # asset name)``. ``_import`` resolves each reference against the
+    # referenced assets included in the bundle -- plus, for sparse
+    # imports, the ones already in the database -- so a reference that
+    # resolves nowhere raises an unhandled ``KeyError`` partway through
+    # the import.
+    _REFERENCES: list[tuple[str, str, str, Any, str]] = [
+        ("charts/", "dataset_uuid", "datasets/", SqlaTable, "Dataset"),
+        ("datasets/", "database_uuid", "databases/", Database, "Database"),
+        ("queries/", "database_uuid", "databases/", Database, "Database"),
+    ]
+
+    def _validate_bundle_references(self, exceptions: list[ValidationError]) -> None:
+        """
+        Collect a validation error for every bundle cross-reference that
+        ``_import`` cannot resolve (see ``_REFERENCES``), naming the file
+        that carries the reference and the asset it points to.
+
+        Only the referenced UUIDs that are missing from the bundle are
+        looked up in the database, so the cost scales with the number of
+        unresolved references rather than with the total number of stored
+        assets.
+        """
+        bundle_uuids = {
+            prefix: {uuid for _, uuid in entries}
+            for prefix, entries in self._bundle_entries_by_prefix().items()
+        }
+        for prefix, field, target_prefix, model, target_name in self._REFERENCES:
+            unresolved: dict[str, list[str]] = {}
+            for file_name, config in self._configs.items():
+                if not file_name.startswith(prefix):
+                    continue
+                target = config.get(field)
+                if not target:
+                    continue
+                target = str(target)
+                if target not in bundle_uuids[target_prefix]:
+                    unresolved.setdefault(target, []).append(file_name)
+            if unresolved:
+                self._flag_unresolved_references(
+                    unresolved, model, target_name, exceptions
+                )
+
+    def _flag_unresolved_references(
+        self,
+        unresolved: dict[str, list[str]],
+        model: Any,
+        target_name: str,
+        exceptions: list[ValidationError],
+    ) -> None:
+        """
+        Append a validation error for each reference in ``unresolved``
+        (referenced UUID -> files carrying the reference) that the
+        database cannot resolve either. Sparse imports resolve references
+        against the database, so only non-sparse imports flag a reference
+        to an asset that exists there but is not in the bundle.
+        """
+        existing = {
+            str(uuid)
+            for (uuid,) in db.session.query(model.uuid)
+            .filter(model.uuid.in_(list(unresolved)))
+            .all()
+        }
+        for target, file_names in unresolved.items():
+            if target in existing and self.sparse:
+                continue
+            if target in existing:
+                message = (
+                    f"{target_name} {target} exists in the database but "
+                    "is not included in the bundle; include it in the "
+                    "bundle or import with sparse=true"
+                )
+            else:
+                message = (
+                    f"{target_name} {target} is not included in the "
+                    "bundle and does not exist in the database"
+                )
+            for file_name in file_names:
+                exceptions.append(ValidationError({file_name: message}))
+
     def validate(self) -> None:
         exceptions: list[ValidationError] = []
+        self.warnings.clear()
 
         # verify that the metadata file is present and valid
         try:
@@ -354,8 +497,11 @@ class ImportAssetsCommand(BaseCommand):
             self.ssh_tunnel_private_keys,
             self.ssh_tunnel_priv_key_passwords,
             self.encrypted_extra_secrets,
+            ignore_unknown_fields=self.ignore_unknown_fields,
+            warnings=self.warnings,
         )
         self._prevent_overwrite_existing_assets(exceptions)
+        self._validate_bundle_references(exceptions)
 
         if exceptions:
             raise CommandInvalidError(

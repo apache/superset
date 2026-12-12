@@ -26,6 +26,7 @@ import React, {
   SetStateAction,
 } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import {
   isFeatureEnabled,
   FeatureFlag,
@@ -33,11 +34,14 @@ import {
   JsonObject,
   LatestQueryFormData,
   QueryFormData,
+  DatasourceType,
   Behavior,
   getChartMetadataRegistry,
+  stringifyWithBigInt,
 } from '@superset-ui/core';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
+import { isTreeQueryMode } from '@superset-ui/plugin-chart-ag-grid-table';
 import {
   Icons,
   ModalTrigger,
@@ -55,6 +59,10 @@ import copyTextToClipboard from 'src/utils/copy';
 import { useHeaderReportMenuItems } from 'src/features/reports/ReportModal/HeaderReportDropdown';
 import { MenuItemTooltip } from 'src/components/Chart/DisabledMenuItemTooltip';
 import { logEvent } from 'src/logger/actions';
+import {
+  isDownloadReasonRequired,
+  requestDownloadReason,
+} from 'src/utils/downloadReason';
 import { openVersionHistoryPanel } from 'src/features/versionHistory/reducer';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
 import { canOverwriteSlice } from 'src/explore/exploreUtils/canOverwriteSlice';
@@ -383,7 +391,7 @@ export const useExploreAdditionalActionsMenu = (
 ): UseExploreAdditionalActionsMenuReturn => {
   const theme = useTheme();
   const { addDangerToast, addSuccessToast, addWarningToast } = useToasts();
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const [isDropdownVisible, setIsDropdownVisible] = useState(false);
   const [dashboardSearchTerm, setDashboardSearchTerm] = useState('');
   const deferredDashboardSearchTerm = useDeferredValue(dashboardSearchTerm);
@@ -493,9 +501,9 @@ export const useExploreAdditionalActionsMenu = (
   const meta = vizType ? getChartMetadataRegistry().get(vizType) : undefined;
 
   // Detect if the chart plugin exposes the export-current-view behavior
-  const hasExportCurrentView = !!meta?.behaviors?.includes(
-    'EXPORT_CURRENT_VIEW' as Behavior,
-  );
+  const hasExportCurrentView =
+    !isTreeQueryMode(latestQueryFormData) &&
+    !!meta?.behaviors?.includes('EXPORT_CURRENT_VIEW' as Behavior);
 
   const permalinkChartState = (exploreChartState as { state?: JsonObject })
     ?.state;
@@ -617,7 +625,8 @@ export const useExploreAdditionalActionsMenu = (
     };
 
     const payload = { meta, data };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    // Rows can hold BigInt values (json-bigint) for large integer columns.
+    const blob = new Blob([stringifyWithBigInt(payload, 2)], {
       type: 'application/json;charset=utf-8;',
     });
     const link = document.createElement('a');
@@ -688,6 +697,16 @@ export const useExploreAdditionalActionsMenu = (
         t('Falling back to CSV; Excel export library not available.'),
       );
     }
+  };
+
+  /**
+   * Reason for client-side exports: '' when the flag is off, undefined when
+   * the user cancels (the caller aborts), otherwise the reason to log.
+   */
+  const requestClientDownloadReason = async (): Promise<string | undefined> => {
+    if (!isDownloadReasonRequired()) return '';
+    const reason = await requestDownloadReason();
+    return reason === null ? undefined : reason;
   };
 
   const menu = useMemo(() => {
@@ -910,11 +929,16 @@ export const useExploreAdditionalActionsMenu = (
         onClick: async () => {
           // Use 'results' to export the *current view* (as opposed to 'full').
           // Pass ownState so client/UI state (e.g., filters) can be respected when supported.
+          let downloadReason: string | undefined;
           if (
             !latestQueryFormData?.server_pagination &&
             ownState?.clientView &&
             ownState.clientView.columns?.length
           ) {
+            // Client-side export never reaches the backend, so collect the
+            // reason here and record it through the frontend event log.
+            downloadReason = await requestClientDownloadReason();
+            if (downloadReason === undefined) return;
             const { rows = [], columns = [] } = ownState.clientView;
             downloadClientCSV(
               rows,
@@ -938,6 +962,7 @@ export const useExploreAdditionalActionsMenu = (
             logEvent(LOG_ACTIONS_CHART_DOWNLOAD_AS_CSV, {
               chartId: slice?.slice_id,
               chartName: slice?.slice_name,
+              ...(downloadReason && { download_reason: downloadReason }),
             }),
           );
         },
@@ -1013,12 +1038,16 @@ export const useExploreAdditionalActionsMenu = (
         icon: <Icons.FileOutlined />,
         disabled: !canDownloadCSV,
         onClick: async () => {
+          let downloadReason: string | undefined;
           if (
             !latestQueryFormData?.server_pagination &&
             ownState?.clientView &&
             ownState.clientView.columns?.length
           ) {
-            // Client-side filtered view → XLSX
+            // Client-side filtered view → XLSX. It never reaches the backend,
+            // so collect the reason here and record it via the frontend event log.
+            downloadReason = await requestClientDownloadReason();
+            if (downloadReason === undefined) return;
             const { rows = [], columns = [] } = ownState.clientView;
             await downloadClientXLSX(
               rows,
@@ -1034,6 +1063,7 @@ export const useExploreAdditionalActionsMenu = (
             logEvent(LOG_ACTIONS_CHART_DOWNLOAD_AS_XLS, {
               chartId: slice?.slice_id,
               chartName: slice?.slice_name,
+              ...(downloadReason && { download_reason: downloadReason }),
             }),
           );
         },
@@ -1144,7 +1174,9 @@ export const useExploreAdditionalActionsMenu = (
         key: MENU_KEYS.VERSION_HISTORY,
         label: t('View version history'),
         onClick: () => {
-          dispatch(openVersionHistoryPanel('chart'));
+          dispatch(
+            openVersionHistoryPanel('chart', { focusCloseOnOpen: true }),
+          );
           setIsDropdownVisible(false);
         },
       });
@@ -1175,7 +1207,10 @@ export const useExploreAdditionalActionsMenu = (
     });
 
     // Run in SQL Lab
-    if (datasource) {
+    if (
+      datasource &&
+      !datasource.endsWith(`__${DatasourceType.SemanticView}`)
+    ) {
       menuItems.push({
         key: MENU_KEYS.RUN_IN_SQL_LAB,
         label: t('Run in SQL Lab'),

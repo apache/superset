@@ -36,12 +36,33 @@ import pytest
 import pytz
 from dateutil import tz as dateutil_tz
 from fastmcp import Client, FastMCP
+from fastmcp.client.client import CallToolResult
 from flask import current_app
+from sqlalchemy.exc import SQLAlchemyError
+from superset_core.semantic_layers.errors import (
+    SemanticBackendError,
+    SemanticQueryErrorCode,
+    SemanticResultCompletenessError as ProviderResultCompletenessError,
+)
+from superset_core.semantic_layers.transport import (
+    ProviderRequestError,
+    ProviderRequestFailure,
+)
 from superset_core.semantic_layers.types import Dimension, Grains
 
+from superset.commands.chart.exceptions import (
+    ChartDataQueryFailedError,
+    ChartDataQueryValidationError,
+)
 from superset.commands.exceptions import CommandException
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
-from superset.exceptions import SupersetSecurityException
+from superset.exceptions import (
+    OAuth2Error,
+    QueryObjectValidationError,
+    SemanticResultCompletenessError,
+    SupersetErrorException,
+    SupersetSecurityException,
+)
 from superset.extensions import security_manager
 from superset.mcp_service.app import mcp
 from superset.mcp_service.semantic_layer.schemas import (
@@ -50,6 +71,12 @@ from superset.mcp_service.semantic_layer.schemas import (
     SemanticLayerError,
 )
 from superset.security.guest_token import GuestToken, GuestTokenRlsRule, GuestUser
+from superset.semantic_layers.exceptions import (
+    execute_semantic_query,
+    provider_code,
+    rejection_message,
+    SemanticLayerQueryRejectedError,
+)
 from superset.semantic_layers.models import SemanticView
 from superset.utils import json
 from superset.utils.core import GenericDataType
@@ -171,6 +198,555 @@ async def test_get_table_mcp_entry_bounds_dynamic_command_error(
     returned = SemanticLayerError.model_validate(json.loads(result.content[0].text))
     assert returned.error_type == "QueryError"
     assert len(returned.model_dump_json().encode()) < 4_096
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [
+        ChartDataQueryFailedError(
+            'Error: relation "secret_schema.payroll" does not exist; password=hunter2'
+        ),
+        SQLAlchemyError("SELECT ssn FROM users WHERE password=hunter2"),
+    ],
+)
+@pytest.mark.parametrize("guest", [True, False])
+async def test_get_table_dataset_error_uses_http_guest_rule_without_context_leak(
+    app_context: None,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
+    guest: bool,
+) -> None:
+    """Dataset errors follow HTTP's principal rule; context stays diagnostic-only."""
+    ctx: MagicMock = MagicMock()
+    ctx.info = AsyncMock()
+    ctx.error = AsyncMock()
+    monkeypatch.setattr(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        lambda: guest,
+    )
+    monkeypatch.setattr(
+        get_table_module, "_run_get_table_query", AsyncMock(side_effect=failure)
+    )
+
+    response: SemanticLayerError = await get_table_module._get_table(
+        GetTableRequest(dataset_id=42, metrics=["revenue"]), ctx
+    )
+    wire: str = response.model_dump_json()
+    context: str = str(ctx.info.await_args_list) + str(ctx.error.await_args_list)
+
+    assert response.error_code == "GENERIC_DB_ENGINE_ERROR"
+    if guest:
+        assert "secret_schema" not in wire
+        assert "hunter2" not in wire
+        assert "SELECT ssn" not in wire
+    else:
+        assert "hunter2" in wire
+    assert "secret_schema" not in context
+    assert "hunter2" not in context
+    assert "SELECT ssn" not in context
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure,expected_code,expected_type,expected_message",
+    [
+        (
+            ChartDataQueryFailedError("snowflake://user:token@acct"),
+            "GENERIC_BACKEND_ERROR",
+            "QueryError",
+            "An error occurred while fetching the data.",
+        ),
+        (
+            SemanticLayerQueryRejectedError(SemanticQueryErrorCode.INVALID_FILTER),
+            "INVALID_FILTER",
+            "QueryValidationError",
+            rejection_message(SemanticQueryErrorCode.INVALID_FILTER),
+        ),
+        (
+            # A provider's UNRELATED_FIELDS rejection, as execute_semantic_query
+            # converts it, reaches MCP with the host's guidance.
+            SemanticLayerQueryRejectedError(SemanticQueryErrorCode.UNRELATED_FIELDS),
+            "UNRELATED_FIELDS",
+            "QueryValidationError",
+            "The selected metrics, dimensions and filters can't be combined in one "
+            "query because the semantic view doesn't relate them. Remove a field "
+            "or filter, or chart the metrics separately, then try again.",
+        ),
+        (
+            # A range off the metric's period boundaries: the caller learns to
+            # pick whole periods instead of dropping the range.
+            SemanticLayerQueryRejectedError(
+                SemanticQueryErrorCode.UNALIGNED_TIME_RANGE
+            ),
+            "UNALIGNED_TIME_RANGE",
+            "QueryValidationError",
+            "This metric can only be filtered on whole time periods, such as whole "
+            "days or months. Choose a time range that starts and ends on those "
+            "period boundaries, for example a calendar range such as "
+            '"previous calendar month" or "previous calendar year", or remove the '
+            "time range. A filter with <= or > on a date or time must use >= and "
+            "< on period starts instead, for example < 2024-02-01 rather than "
+            "<= 2024-01-31.",
+        ),
+        (
+            QueryObjectValidationError("The selected column is invalid."),
+            "INVALID_QUERY",
+            "ValidationError",
+            "The selected column is invalid.",
+        ),
+    ],
+)
+async def test_get_table_semantic_error_classifies_without_provider_text(
+    app_context: None,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
+    expected_code: str,
+    expected_type: str,
+    expected_message: str,
+) -> None:
+    """Semantic rejections and faults have distinct, host-owned envelopes."""
+    ctx: MagicMock = MagicMock()
+    ctx.info = AsyncMock()
+    ctx.error = AsyncMock()
+    monkeypatch.setattr(get_table_module, "is_semantic_layers_enabled", lambda: True)
+    monkeypatch.setattr(
+        get_table_module, "_run_get_table_query", AsyncMock(side_effect=failure)
+    )
+
+    response: SemanticLayerError = await get_table_module._get_table(
+        GetTableRequest(view_id=5, metrics=["bookings"]), ctx
+    )
+    context: str = str(ctx.info.await_args_list) + str(ctx.error.await_args_list)
+
+    assert response.error_code == expected_code
+    assert response.error_type == expected_type
+    assert response.error == expected_message
+    assert "token=abc" not in context
+    assert "snowflake://" not in context
+    assert "token=abc" not in response.model_dump_json()
+    assert "snowflake://" not in response.model_dump_json()
+
+
+@pytest.mark.asyncio
+async def test_get_table_rewraps_host_signal_raised_inside_provider(
+    app_context: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A chart command wrapper cannot relay a provider host-signal cause."""
+    caplog.set_level("DEBUG")
+    with pytest.raises(QueryObjectValidationError) as captured:
+        execute_semantic_query(
+            MagicMock(side_effect=QueryObjectValidationError("token=abc"))
+        )
+    provider_error: QueryObjectValidationError = captured.value
+    failure: ChartDataQueryValidationError = ChartDataQueryValidationError(
+        "Error: token=abc"
+    )
+    failure.__cause__ = provider_error
+    ctx: MagicMock = MagicMock()
+    ctx.info = AsyncMock()
+    ctx.error = AsyncMock()
+    monkeypatch.setattr(get_table_module, "is_semantic_layers_enabled", lambda: True)
+    monkeypatch.setattr(
+        get_table_module, "_run_get_table_query", AsyncMock(side_effect=failure)
+    )
+
+    response: SemanticLayerError = await get_table_module._get_table(
+        GetTableRequest(view_id=5, metrics=["bookings"]), ctx
+    )
+
+    assert response.error_code == "GENERIC_BACKEND_ERROR"
+    assert response.error_type == "QueryError"
+    assert "token=abc" not in response.model_dump_json()
+    assert "token=abc" not in str(ctx.info.await_args_list)
+    assert "token=abc" not in str(ctx.error.await_args_list)
+    assert "token=abc" not in caplog.text
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+async def test_get_table_preserves_host_completeness_guidance(
+    app_context: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The translated completeness error keeps its fixed recovery guidance."""
+    provider_error: ProviderResultCompletenessError = ProviderResultCompletenessError(
+        "incomplete"
+    )
+    provider_error.__cause__ = RuntimeError("password=hunter2")
+    with pytest.raises(SemanticResultCompletenessError) as captured:
+        execute_semantic_query(MagicMock(side_effect=provider_error))
+    monkeypatch.setattr(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        lambda: True,
+    )
+    monkeypatch.setattr(
+        get_table_module,
+        "_run_get_table_query",
+        AsyncMock(side_effect=captured.value),
+    )
+    ctx: MagicMock = MagicMock()
+    ctx.info = AsyncMock()
+    ctx.error = AsyncMock()
+
+    response: SemanticLayerError = await get_table_module._get_table(
+        GetTableRequest(view_id=5, metrics=["bookings"]), ctx
+    )
+
+    assert response.error_code == "INVALID_QUERY"
+    assert response.error_type == "ValidationError"
+    assert "Narrow the time range" in response.error
+    assert "hunter2" not in response.model_dump_json()
+    assert "hunter2" not in str(ctx.error.await_args_list)
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", ["direct_host", "subclass"])
+async def test_get_table_does_not_trust_provider_host_completeness_shapes(
+    app_context: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    shape: str,
+) -> None:
+    """Only the exact host-translated error may keep completeness guidance."""
+    caplog.set_level("DEBUG")
+    core_error: ProviderResultCompletenessError = ProviderResultCompletenessError(
+        "incomplete"
+    )
+    if shape == "direct_host":
+        host_error: SemanticResultCompletenessError = SemanticResultCompletenessError(
+            "incomplete"
+        )
+        host_error.args = ("password=hunter2",)
+        with pytest.raises(SemanticResultCompletenessError) as captured:
+            with provider_code():
+                raise host_error from core_error
+        failure: SemanticResultCompletenessError = captured.value
+    else:
+
+        class ProviderCompletenessSubclassError(SemanticResultCompletenessError):
+            """A provider-controlled host-class subtype."""
+
+        failure = ProviderCompletenessSubclassError("incomplete")
+        failure.args = ("password=hunter2",)
+        with pytest.raises(ProviderResultCompletenessError) as captured_core:
+            with provider_code():
+                raise core_error
+        failure.__cause__ = captured_core.value
+
+    monkeypatch.setattr(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        lambda: True,
+    )
+    monkeypatch.setattr(
+        get_table_module,
+        "_run_get_table_query",
+        AsyncMock(side_effect=failure),
+    )
+    ctx: MagicMock = MagicMock()
+    ctx.info = AsyncMock()
+    ctx.error = AsyncMock()
+
+    response: SemanticLayerError = await get_table_module._get_table(
+        GetTableRequest(view_id=5, metrics=["bookings"]), ctx
+    )
+
+    assert response.error_code == "GENERIC_BACKEND_ERROR"
+    assert "hunter2" not in response.model_dump_json()
+    assert "hunter2" not in str(ctx.error.await_args_list)
+    assert "hunter2" not in caplog.text
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+async def test_get_table_rewraps_provider_compatibility_host_signal(
+    app_context: None,
+    temporal_view: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Compatibility discovery cannot pass a provider's host-class text through."""
+    temporal_view._compat_selection.return_value = (set(), set())
+    temporal_view.implementation.get_compatible_dimensions.side_effect = (
+        QueryObjectValidationError("password=hunter2")
+    )
+    temporal_view.get_compatible_dimensions.side_effect = (
+        lambda metrics, dimensions, grains=None: sorted(
+            dimension.name
+            for dimension in SemanticView.get_compatible_dimension_metadata(
+                temporal_view, metrics, dimensions, grains
+            )
+        )
+    )
+    ctx: MagicMock = MagicMock()
+    ctx.info = AsyncMock()
+    ctx.error = AsyncMock()
+    ctx.report_progress = AsyncMock()
+    monkeypatch.setattr(get_table_module, "execute_tabular_query", MagicMock())
+
+    response: SemanticLayerError = await get_table_module._get_table(
+        GetTableRequest(
+            view_id=5,
+            metrics=["bookings"],
+            dimensions=["country_name"],
+        ),
+        ctx,
+    )
+
+    assert response.error_code == "GENERIC_BACKEND_ERROR"
+    assert "hunter2" not in response.model_dump_json()
+    assert "hunter2" not in str(ctx.error.await_args_list)
+    temporal_view.implementation.get_compatible_dimensions.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guest", [True, False])
+async def test_get_table_dataset_validation_uses_http_guest_rule(
+    app_context: None,
+    monkeypatch: pytest.MonkeyPatch,
+    guest: bool,
+) -> None:
+    """Dataset validation details follow the same principal rule as HTTP."""
+    failure: ChartDataQueryValidationError = ChartDataQueryValidationError(
+        "Error: secret_schema.payroll"
+    )
+    failure.__cause__ = QueryObjectValidationError("secret_schema.payroll")
+    monkeypatch.setattr(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        lambda: guest,
+    )
+    monkeypatch.setattr(
+        get_table_module, "_run_get_table_query", AsyncMock(side_effect=failure)
+    )
+    ctx: MagicMock = MagicMock()
+    ctx.info = AsyncMock()
+    ctx.error = AsyncMock()
+
+    response: SemanticLayerError = await get_table_module._get_table(
+        GetTableRequest(dataset_id=42, metrics=["revenue"]), ctx
+    )
+
+    assert response.error_code == "INVALID_QUERY"
+    assert ("secret_schema.payroll" in response.error) is not guest
+    assert "secret_schema.payroll" not in str(ctx.error.await_args_list)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guest", [True, False])
+async def test_get_table_dataset_error_exception_uses_http_guest_rule(
+    app_context: None,
+    monkeypatch: pytest.MonkeyPatch,
+    guest: bool,
+) -> None:
+    """Unsafe Superset error types retain diagnostics for signed-in users."""
+    failure: SupersetErrorException = SupersetErrorException(
+        SupersetError(
+            message="secret_schema.payroll",
+            error_type=SupersetErrorType.CONNECTION_INVALID_PASSWORD_ERROR,
+            level=ErrorLevel.ERROR,
+        )
+    )
+    monkeypatch.setattr(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        lambda: guest,
+    )
+    monkeypatch.setattr(
+        get_table_module, "_run_get_table_query", AsyncMock(side_effect=failure)
+    )
+    ctx: MagicMock = MagicMock()
+    ctx.info = AsyncMock()
+    ctx.error = AsyncMock()
+
+    response: SemanticLayerError = await get_table_module._get_table(
+        GetTableRequest(dataset_id=42, metrics=["revenue"]), ctx
+    )
+
+    assert response.error_code == (
+        "GENERIC_BACKEND_ERROR" if guest else "CONNECTION_INVALID_PASSWORD_ERROR"
+    )
+    assert ("secret_schema.payroll" in response.error) is not guest
+    assert "secret_schema.payroll" not in str(ctx.error.await_args_list)
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure_point", ["selection_version", "dimensions"])
+async def test_get_table_rewraps_provider_resolution_host_signals(
+    temporal_view: MagicMock,
+    failure_point: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Provider calls during view resolution cannot emit host-class secrets."""
+    caplog.set_level("DEBUG")
+    provider_error: QueryObjectValidationError = QueryObjectValidationError(
+        "password=hunter2"
+    )
+    if failure_point == "selection_version":
+        temporal_view.implementation.validate_selection_version.side_effect = (
+            provider_error
+        )
+    else:
+        temporal_view.implementation.get_dimensions.side_effect = provider_error
+    ctx: MagicMock = MagicMock()
+    ctx.info = AsyncMock()
+    ctx.error = AsyncMock()
+    ctx.report_progress = AsyncMock()
+
+    response: SemanticLayerError = await get_table_module._get_table(
+        GetTableRequest(view_id=5, metrics=["bookings"]), ctx
+    )
+
+    assert response.error_code == "GENERIC_BACKEND_ERROR"
+    assert "hunter2" not in response.model_dump_json()
+    assert "hunter2" not in str(ctx.error.await_args_list)
+    assert "hunter2" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guest", [True, False])
+async def test_get_table_protocol_dataset_error_respects_guest_rule(
+    mcp_server: FastMCP,
+    monkeypatch: pytest.MonkeyPatch,
+    guest: bool,
+) -> None:
+    """The serialized MCP response keeps the same guest diagnostic boundary."""
+    monkeypatch.setattr(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        lambda: guest,
+    )
+    monkeypatch.setattr(
+        get_table_module,
+        "_run_get_table_query",
+        AsyncMock(side_effect=SQLAlchemyError("password=hunter2")),
+    )
+
+    async with Client(mcp_server) as client:
+        result: CallToolResult = await client.call_tool(
+            "get_table", {"request": {"dataset_id": 42, "metrics": ["revenue"]}}
+        )
+    response: SemanticLayerError = SemanticLayerError.model_validate(
+        json.loads(result.content[0].text)
+    )
+
+    assert response.error_code == "GENERIC_DB_ENGINE_ERROR"
+    assert response.error_type == "QueryError"
+    assert ("hunter2" in response.error) is not guest
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+async def test_get_table_semantic_error_envelope_is_generic(
+    temporal_view: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A semantic failed-payload string cannot take the dataset text rule."""
+    caplog.set_level("DEBUG")
+    monkeypatch.setattr(
+        get_table_module,
+        "execute_tabular_query",
+        lambda *_args, **_kwargs: {"queries": [{"error": "token=abc"}]},
+    )
+    ctx: MagicMock = MagicMock()
+    ctx.info = AsyncMock()
+    ctx.error = AsyncMock()
+    ctx.report_progress = AsyncMock()
+    ctx.debug = AsyncMock()
+
+    response: SemanticLayerError = await get_table_module._get_table(
+        GetTableRequest(view_id=5, metrics=["bookings"]), ctx
+    )
+
+    assert response.error_code == "GENERIC_BACKEND_ERROR"
+    assert response.error_type == "QueryError"
+    assert "token=abc" not in response.model_dump_json()
+    assert "token=abc" not in caplog.text
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+async def test_get_table_provider_oauth_error_uses_semantic_fault_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A provider-raised OAuth host class keeps a generic semantic fault code."""
+    with pytest.raises(OAuth2Error) as captured:
+        with provider_code():
+            raise OAuth2Error("token=abc")
+    monkeypatch.setattr(
+        get_table_module,
+        "_run_get_table_query",
+        AsyncMock(side_effect=captured.value),
+    )
+    ctx: MagicMock = MagicMock()
+    ctx.info = AsyncMock()
+    ctx.error = AsyncMock()
+
+    response: SemanticLayerError = await get_table_module._get_table(
+        GetTableRequest(view_id=5, metrics=["bookings"]), ctx
+    )
+
+    assert response.error_code == "GENERIC_BACKEND_ERROR"
+    assert "token=abc" not in response.model_dump_json()
+
+
+def test_get_table_selection_validation_does_not_echo_provider_override() -> None:
+    """Selection-version refusal is a host message even for overridden methods."""
+    view: MagicMock = _make_view()
+    view.implementation.validate_selection_version.side_effect = ValueError(
+        "password=hunter2"
+    )
+    with patch(
+        "superset.daos.semantic_layer.SemanticViewDAO.find_by_id", return_value=view
+    ):
+        response: SemanticLayerError = get_table_module._resolve_external_view(
+            GetTableRequest(view_id=5, metrics=["bookings"])
+        )
+
+    assert response.error_code == "INVALID_QUERY"
+    assert response.error_type == "ValidationError"
+    assert "hunter2" not in response.model_dump_json()
+
+
+@pytest.mark.asyncio
+async def test_get_table_failure_envelope_uses_public_error_contract(
+    app_context: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed payload cannot bypass the same guest-facing error contract."""
+    ctx: MagicMock = MagicMock()
+    ctx.info = AsyncMock()
+    ctx.error = AsyncMock()
+    ctx.report_progress = AsyncMock()
+    ctx.debug = AsyncMock()
+    monkeypatch.setattr(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        lambda: True,
+    )
+    monkeypatch.setattr(
+        get_table_module,
+        "_resolve_builtin_dataset",
+        lambda _request: get_table_module._ResolvedDatasource(
+            display_name="orders",
+            time_col=None,
+            valid_columns=set(),
+            valid_metrics={"revenue"},
+        ),
+    )
+    monkeypatch.setattr(
+        get_table_module,
+        "execute_tabular_query",
+        lambda *_args, **_kwargs: {"queries": [{"error": "password=hunter2"}]},
+    )
+
+    response: SemanticLayerError = await get_table_module._get_table(
+        GetTableRequest(dataset_id=42, metrics=["revenue"]), ctx
+    )
+
+    assert response.error_code == "GENERIC_DB_ENGINE_ERROR"
+    assert "hunter2" not in response.model_dump_json()
+    assert "hunter2" not in str(ctx.info.await_args_list)
+    assert "hunter2" not in str(ctx.error.await_args_list)
 
 
 @pytest.mark.asyncio
@@ -414,7 +990,18 @@ def _make_dataset(dataset_id: int = 42) -> MagicMock:
 
 
 def _make_view(view_id: int = 5) -> MagicMock:
-    view = MagicMock()
+    view: MagicMock = MagicMock()
+
+    def compatible_dimension_metadata(
+        metrics: list[str],
+        dimensions: list[str],
+        grains: dict[str, str | None] | None = None,
+    ) -> Any:
+        # The model attributes this provider call with provider_code.
+        with provider_code():
+            return view.implementation.get_dimensions()
+
+    view.get_compatible_dimension_metadata.side_effect = compatible_dimension_metadata
     view.id = view_id
     view.name = f"view_{view_id}"
     view.raise_for_access = MagicMock(return_value=None)
@@ -434,16 +1021,11 @@ def temporal_view() -> Generator[MagicMock, None, None]:
     ]
     view.implementation.get_dimensions.return_value = [
         Dimension(
-            id=f"metric_time__{grain.name}",
+            id="metric_time",
             name="metric_time",
             type=pa.timestamp("us"),
-            grain=grain,
-        )
-        for grain in (Grains.DAY, Grains.WEEK, Grains.MONTH)
-    ] + [
-        # Production get_dimensions() also returns the unaggregated variant
-        # and every non-temporal dimension, both with grain=None.
-        Dimension(id="metric_time", name="metric_time", type=pa.timestamp("us")),
+            grains=frozenset({Grains.DAY, Grains.WEEK, Grains.MONTH}),
+        ),
         Dimension(id="country_name", name="country_name", type=pa.string()),
     ]
     with patch(
@@ -591,13 +1173,16 @@ async def test_get_table_temporal_result_requires_known_variant(
     ]
     temporal_view.implementation.get_dimensions.return_value = [
         Dimension(
-            id="date_month", name="date", type=pa.timestamp("us"), grain=Grains.MONTH
+            id="date_month",
+            name="date",
+            type=pa.timestamp("us"),
+            grains=frozenset({Grains.MONTH}),
         ),
         Dimension(
             id="other_year",
             name="other_date",
             type=pa.timestamp("us"),
-            grain=Grains.YEAR,
+            grains=frozenset({Grains.YEAR}),
         ),
     ]
     with patch.object(
@@ -696,7 +1281,7 @@ async def test_get_table_grain_alias_hint_for_other_temporal_column(
             id="signup_date__Year",
             name="signup_date",
             type=pa.timestamp("us"),
-            grain=Grains.YEAR,
+            grains=frozenset({Grains.YEAR}),
         )
     )
     with patch.object(get_table_module, "execute_tabular_query") as execute:
@@ -730,13 +1315,16 @@ def test_get_table_grain_hints_match_each_columns_validation(
     temporal_view.columns.append(_make_column("signup_date", True))
     temporal_view.implementation.get_dimensions.return_value = [
         Dimension(
-            "metric_time_day", "metric_time", pa.timestamp("us"), grain=Grains.DAY
+            "metric_time",
+            "metric_time",
+            pa.timestamp("us"),
+            grains=frozenset({Grains.DAY, Grains.MONTH}),
         ),
         Dimension(
-            "metric_time_month", "metric_time", pa.timestamp("us"), grain=Grains.MONTH
-        ),
-        Dimension(
-            "signup_date_day", "signup_date", pa.timestamp("us"), grain=Grains.DAY
+            "signup_date_day",
+            "signup_date",
+            pa.timestamp("us"),
+            grains=frozenset({Grains.DAY}),
         ),
     ]
     request: GetTableRequest = GetTableRequest(
@@ -821,7 +1409,7 @@ def test_get_table_grain_explicit_time_column(temporal_view: MagicMock) -> None:
             id="other_time__month",
             name="other_time",
             type=pa.timestamp("us"),
-            grain=Grains.MONTH,
+            grains=frozenset({Grains.MONTH}),
         )
     )
     result: Any = get_table_module._resolve_external_view(
@@ -2407,16 +2995,10 @@ def test_grain_is_validated_for_selected_column(
     temporal_view.implementation.get_dimensions.return_value.extend(
         [
             Dimension(
-                id="signup_date__day",
+                id="signup_date",
                 name="signup_date",
                 type=pa.timestamp("us"),
-                grain=Grains.DAY,
-            ),
-            Dimension(
-                id="signup_date__year",
-                name="signup_date",
-                type=pa.timestamp("us"),
-                grain=Grains.YEAR,
+                grains=frozenset({Grains.DAY, Grains.YEAR}),
             ),
         ]
     )
@@ -2444,7 +3026,7 @@ def test_time_range_uses_the_selected_grain_axis(temporal_view: MagicMock) -> No
             id="signup_date__month",
             name="signup_date",
             type=pa.timestamp("us"),
-            grain=Grains.MONTH,
+            grains=frozenset({Grains.MONTH}),
         )
     )
     request: GetTableRequest = GetTableRequest(
@@ -2603,3 +3185,440 @@ async def test_get_table_normalizes_nested_builtin_cells(
     assert data["source"] == "builtin"
     assert data["dataset_id"] == 42
     assert data["dataset_name"] == mock_ds.table_name
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("transport", [False, True])
+async def test_sdk_fault_retains_mcp_query_error_without_cause(
+    mcp_server: FastMCP,
+    monkeypatch: pytest.MonkeyPatch,
+    app_context: None,
+    transport: bool,
+) -> None:
+    """The MCP entry point preserves safe host errors in its QueryError envelope."""
+    error: Exception = (
+        ProviderRequestError(
+            ProviderRequestFailure.HTTP_STATUS, status=403, provider="MetricFlow"
+        )
+        if transport
+        else SemanticBackendError()
+    )
+    error.__cause__ = ValueError("private-provider-cause")
+    dispatcher: Mock = Mock(side_effect=error)
+
+    async def fail_query(*args: Any, **kwargs: Any) -> None:
+        execute_semantic_query(dispatcher)
+
+    monkeypatch.setattr(get_table_module, "_run_get_table_query", fail_query)
+    client: Client
+    async with Client(mcp_server) as client:
+        result: CallToolResult = await client.call_tool(
+            "get_table", {"request": {"dataset_id": 42, "metrics": ["revenue"]}}
+        )
+    returned: SemanticLayerError = SemanticLayerError.model_validate(
+        json.loads(result.content[0].text)
+    )
+    assert returned.error_type == "QueryError"
+    assert "private-provider" not in returned.message
+    if transport:
+        assert str(error) in returned.message
+    dispatcher.assert_called_once()
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["factory", "dimensions", "metrics"])
+async def test_transport_failure_during_mcp_preparation_is_query_error(
+    mcp_server: FastMCP,
+    caplog: pytest.LogCaptureFixture,
+    stage: str,
+) -> None:
+    """Transport failures before query dispatch use the safe QueryError envelope."""
+    caplog.set_level("DEBUG")
+    error: ProviderRequestError = ProviderRequestError(
+        ProviderRequestFailure.HTTP_STATUS, status=403, provider="MetricFlow"
+    )
+    error.__cause__ = ValueError("private-preparation-cause")
+    provider: MagicMock = MagicMock()
+    provider.get_dimensions.return_value = []
+    provider.get_metrics.return_value = []
+    factory: MagicMock = MagicMock(return_value=provider)
+    if stage == "factory":
+        factory.side_effect = error
+    else:
+        getattr(provider, f"get_{stage}").side_effect = error
+    view: SemanticView = SemanticView(id=7, name="Orders", configuration="{}")
+    execute: MagicMock = MagicMock()
+    with (
+        patch(
+            "superset.daos.semantic_layer.SemanticViewDAO.find_by_id", return_value=view
+        ),
+        patch.object(SemanticView, "raise_for_access"),
+        patch.object(SemanticView, "implementation", property(lambda self: factory())),
+        patch.object(get_table_module, "execute_tabular_query", execute),
+    ):
+        client: Client
+        async with Client(mcp_server) as client:
+            result: CallToolResult = await client.call_tool(
+                "get_table", {"request": {"view_id": 7, "metrics": ["revenue"]}}
+            )
+    returned: SemanticLayerError = SemanticLayerError.model_validate(
+        json.loads(result.content[0].text)
+    )
+    assert returned.error_type == "QueryError"
+    assert returned.error_code == "GENERIC_BACKEND_ERROR"
+    assert str(error) in returned.message
+    assert "private-preparation" not in returned.message
+    assert "private-preparation" not in caplog.text
+    execute.assert_not_called()
+    provider.get_table.assert_not_called()
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+async def test_transport_failure_during_mcp_compatibility_is_query_error(
+    mcp_server: FastMCP,
+    temporal_view: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A later discovery request gets the same envelope after resolution succeeds."""
+    caplog.set_level("DEBUG")
+    error: ProviderRequestError = ProviderRequestError(ProviderRequestFailure.TIMEOUT)
+    error.__cause__ = ValueError("private-compatibility-cause")
+    temporal_view.get_compatible_dimensions.side_effect = error
+    client: Client
+    async with Client(mcp_server) as client:
+        result: CallToolResult = await client.call_tool(
+            "get_table",
+            {
+                "request": {
+                    "view_id": 5,
+                    "metrics": ["bookings"],
+                    "dimensions": ["country_name"],
+                }
+            },
+        )
+    returned: SemanticLayerError = SemanticLayerError.model_validate(
+        json.loads(result.content[0].text)
+    )
+    assert returned.error_type == "QueryError"
+    assert returned.error_code == "GENERIC_BACKEND_ERROR"
+    assert str(error) in returned.message
+    assert "private-compatibility" not in returned.message
+    assert "private-compatibility" not in caplog.text
+    temporal_view.get_compatible_dimensions.assert_called_once()
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+async def test_selected_metric_grain_intersection_rejects_before_execution(
+    temporal_view: MagicMock,
+    mcp_server: FastMCP,
+) -> None:
+    """Catalog DAY support must not leak into a MONTH-only metric context."""
+    temporal_view.get_compatible_dimension_metadata.side_effect = None
+    temporal_view.get_compatible_dimension_metadata.return_value = {
+        Dimension(
+            "metric_time",
+            "metric_time",
+            pa.timestamp("us"),
+            grains=frozenset({Grains.MONTH}),
+        )
+    }
+    execute: MagicMock
+    client: Client
+    with patch.object(get_table_module, "execute_tabular_query") as execute:
+        async with Client(mcp_server) as client:
+            response: Any = await client.call_tool(
+                "get_table",
+                {
+                    "request": {
+                        "view_id": 5,
+                        "metrics": ["bookings"],
+                        "dimensions": ["metric_time"],
+                        "time_grain": "P1D",
+                    }
+                },
+            )
+        result: dict[str, Any] = json.loads(response.content[0].text)
+    assert result["success"] is False
+    assert result["error_type"] == "ValidationError"
+    assert "P1M" in result["error"]
+    execute.assert_not_called()
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+async def test_old_configuration_mcp_request_returns_recovery_without_execution(
+    temporal_view: MagicMock, mcp_server: FastMCP
+) -> None:
+    from superset.semantic_layers.exceptions import SemanticLayerConfigurationError
+
+    temporal_view.get_compatible_dimension_metadata.side_effect = (
+        SemanticLayerConfigurationError()
+    )
+    execute: MagicMock
+    client: Client
+    with patch.object(get_table_module, "execute_tabular_query") as execute:
+        async with Client(mcp_server) as client:
+            response: Any = await client.call_tool(
+                "get_table",
+                {
+                    "request": {
+                        "view_id": 5,
+                        "metrics": ["bookings"],
+                        "dimensions": ["metric_time"],
+                    }
+                },
+            )
+        result: dict[str, Any] = json.loads(response.content[0].text)
+    assert result["success"] is False
+    assert result["error_type"] == "SemanticViewConfigurationError"
+    assert result["error_code"] == "INVALID_QUERY"
+    assert "Re-select fields" in result["error"]
+    execute.assert_not_called()
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "grains",
+    [{}, {"metric_time": None}, {"metric_time": "P1M"}, {"metric_time": "P1Y"}],
+)
+async def test_assembled_table_preserves_omitted_native_and_bucket_intent(
+    temporal_view: MagicMock,
+    mcp_server: FastMCP,
+    grains: dict[str, str | None],
+) -> None:
+    query_result: dict[str, Any] = chart_data_command_result(
+        [{"metric_time": "2026-01-01", "bookings": 3}],
+        coltypes=[GenericDataType.TEMPORAL, GenericDataType.NUMERIC],
+    )
+    execute: MagicMock
+    client: Client
+    with patch.object(
+        get_table_module, "execute_tabular_query", return_value=query_result
+    ) as execute:
+        async with Client(mcp_server) as client:
+            response: Any = await client.call_tool(
+                "get_table",
+                {
+                    "request": {
+                        "view_id": 5,
+                        "metrics": ["bookings"],
+                        "dimensions": ["metric_time"],
+                        "dimension_grains": grains,
+                        "filters": [
+                            {
+                                "col": "metric_time",
+                                "op": ">=",
+                                "val": "2026-01-01",
+                                "grain": None,
+                            }
+                        ],
+                    }
+                },
+            )
+        result: dict[str, Any] = json.loads(response.content[0].text)
+    if grains.get("metric_time") == "P1Y":
+        assert result["error_type"] == "ValidationError"
+        execute.assert_not_called()
+    else:
+        assert result["success"] is True
+        query: dict[str, Any] = execute.call_args.args[2]
+        assert "grain" in query["filters"][0]
+        assert query["filters"][0]["grain"] is None
+        if grains:
+            assert query["extras"]["dimension_grains"] == grains
+        else:
+            assert query["columns"] == ["metric_time"]
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+async def test_assembled_table_keeps_independent_dimension_and_filter_grains(
+    temporal_view: MagicMock,
+    mcp_server: FastMCP,
+) -> None:
+    temporal_view.columns.append(_make_column("shipped_at", True))
+    temporal_view.implementation.get_dimensions.return_value.append(
+        Dimension(
+            "shipped_at",
+            "shipped_at",
+            pa.timestamp("us"),
+            grains=frozenset({Grains.DAY, Grains.MONTH}),
+        )
+    )
+    execute: MagicMock
+    client: Client
+    with patch.object(
+        get_table_module,
+        "execute_tabular_query",
+        return_value=chart_data_command_result(
+            [{"metric_time": "2026-01-01", "shipped_at": "2026-01-02", "bookings": 3}],
+            coltypes=[
+                GenericDataType.TEMPORAL,
+                GenericDataType.TEMPORAL,
+                GenericDataType.NUMERIC,
+            ],
+        ),
+    ) as execute:
+        async with Client(mcp_server) as client:
+            response: Any = await client.call_tool(
+                "get_table",
+                {
+                    "request": {
+                        "view_id": 5,
+                        "metrics": ["bookings"],
+                        "dimensions": ["metric_time", "shipped_at"],
+                        "dimension_grains": {"metric_time": "P1M", "shipped_at": "P1D"},
+                        "filters": [
+                            {
+                                "col": "metric_time",
+                                "op": "==",
+                                "val": "2026-01-01",
+                                "grain": "P1D",
+                            }
+                        ],
+                    }
+                },
+            )
+        result: dict[str, Any] = json.loads(response.content[0].text)
+    assert result["success"] is True, result
+    query: dict[str, Any] = execute.call_args.args[2]
+    assert query["extras"]["dimension_grains"] == {
+        "metric_time": "P1M",
+        "shipped_at": "P1D",
+    }
+    assert query["filters"][0]["grain"] == "P1D"
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {
+            "filters": [
+                {"col": "metric_time", "op": "==", "val": "2026-01-01", "grain": "P1Y"}
+            ]
+        },
+        {"time_grain": "P1D", "dimension_grains": {"metric_time": "P1M"}},
+        {"dimension_grains": {"country_name": "P1M"}},
+    ],
+)
+async def test_assembled_table_rejects_conflicting_or_unsupported_grains(
+    temporal_view: MagicMock,
+    mcp_server: FastMCP,
+    extra: dict[str, Any],
+) -> None:
+    execute: MagicMock
+    client: Client
+    with patch.object(get_table_module, "execute_tabular_query") as execute:
+        async with Client(mcp_server) as client:
+            response: Any = await client.call_tool(
+                "get_table",
+                {
+                    "request": {
+                        "view_id": 5,
+                        "metrics": ["bookings"],
+                        "dimensions": ["metric_time"],
+                        **extra,
+                    }
+                },
+            )
+        result: dict[str, Any] = json.loads(response.content[0].text)
+    assert result["error_type"] == "ValidationError"
+    execute.assert_not_called()
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("op", "val"),
+    [
+        (">", "2026-03-01"),
+        (">=", "2026-03-01"),
+        ("<", "2026-03-01"),
+        ("<=", "2026-03-01"),
+        ("TEMPORAL_RANGE", "2026-03-01 : 2026-04-01"),
+    ],
+)
+async def test_assembled_table_refuses_grain_on_range_operator(
+    temporal_view: MagicMock,
+    mcp_server: FastMCP,
+    op: str,
+    val: str,
+) -> None:
+    """A grain on a range filter is ambiguous (bucket or instant) and is refused."""
+    execute: MagicMock
+    client: Client
+    with patch.object(get_table_module, "execute_tabular_query") as execute:
+        async with Client(mcp_server) as client:
+            response: Any = await client.call_tool(
+                "get_table",
+                {
+                    "request": {
+                        "view_id": 5,
+                        "metrics": ["bookings"],
+                        "dimensions": ["metric_time"],
+                        "filters": [
+                            {
+                                "col": "metric_time",
+                                "op": op,
+                                "val": val,
+                                "grain": "P1M",
+                            }
+                        ],
+                    }
+                },
+            )
+        result: dict[str, Any] = json.loads(response.content[0].text)
+    assert result["error_type"] == "QueryValidationError"
+    assert result["error_code"] == "INVALID_QUERY"
+    assert f"'{op}'" in result["error"]
+    assert "raw values" in result["error"]
+    execute.assert_not_called()
+
+
+@pytest.mark.parametrize("op", [">=", "<"])
+def test_range_filter_without_a_grain_is_not_refused(
+    temporal_view: MagicMock, op: str
+) -> None:
+    """Range filters stay valid when the grain is omitted or explicitly native."""
+    item: dict[str, Any]
+    for item in (
+        {"col": "metric_time", "op": op, "val": "2026-03-01"},
+        {"col": "metric_time", "op": op, "val": "2026-03-01", "grain": None},
+    ):
+        result: Any = get_table_module._resolve_external_view(
+            GetTableRequest(
+                view_id=5,
+                metrics=["bookings"],
+                dimensions=["metric_time"],
+                filters=[item],
+            )
+        )
+        assert isinstance(result, get_table_module._ResolvedDatasource), result
+
+
+@pytest.mark.parametrize(
+    "argument", ["time_grain", "dimension_grains", "filters.grain"]
+)
+def test_builtin_grain_error_names_the_supplied_argument(argument: str) -> None:
+    extra: dict[str, Any] = (
+        {
+            "filters": [
+                {"col": "event_time", "op": "==", "val": "2026-01-01", "grain": None}
+            ]
+        }
+        if argument == "filters.grain"
+        else {
+            argument: {"event_time": None} if argument == "dimension_grains" else "P1D"
+        }
+    )
+    result: Any = get_table_module._resolve_builtin_dataset(
+        GetTableRequest(dataset_id=42, **extra)
+    )
+    assert isinstance(result, SemanticLayerError)
+    assert argument in result.error

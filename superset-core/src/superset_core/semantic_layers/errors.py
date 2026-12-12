@@ -51,8 +51,17 @@ class SemanticQueryErrorCode(str, Enum):
 
     UNSUPPORTED_QUERY = "UNSUPPORTED_QUERY"
     UNSUPPORTED_OFFSET = "UNSUPPORTED_OFFSET"
+    UNSUPPORTED_GROUP_OTHERS_METRIC = "UNSUPPORTED_GROUP_OTHERS_METRIC"
     INVALID_FILTER = "INVALID_FILTER"
     INVALID_QUERY = "INVALID_QUERY"
+    # The selection mixes metrics, dimensions or filters the semantic model does
+    # not relate, so the provider cannot combine them in one query.
+    UNRELATED_FIELDS = "UNRELATED_FIELDS"
+    TIME_RANGE_REQUIRED = "TIME_RANGE_REQUIRED"
+    TIME_DIMENSION_REQUIRED = "TIME_DIMENSION_REQUIRED"
+    # A time range bound falls inside a period the metrics can only answer
+    # whole (for example mid-month on a month-grain metric).
+    UNALIGNED_TIME_RANGE = "UNALIGNED_TIME_RANGE"
 
 
 class SemanticQueryRejectedError(Exception):
@@ -74,3 +83,41 @@ class SemanticQueryRejectedError(Exception):
     def __str__(self) -> str:
         """Return a stable explanation without arbitrary provider text."""
         return "Semantic query rejected."
+
+
+class SemanticBackendError(Exception):
+    """Signal execution or invalid-result failure without provider diagnostics.
+
+    Use query rejection for invalid input, completeness for uncertain coverage,
+    and let ProviderRequestError retain its safe transport detail. Translate
+    backend failures with ``raise SemanticBackendError() from None``.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+
+    def __str__(self) -> str:
+        """Return fixed text independent of provider diagnostics."""
+        return "Semantic provider execution failed."
+
+
+class SemanticViewConfigurationError(ValueError):
+    """Signal a saved view format that requires explicit field re-selection.
+
+    This is a finite recovery signal, not a wrapper for provider diagnostics.
+    Hosts must supply their own fixed, localized message. Subclasses must keep
+    the no-argument constructor and must not set ``args``, so the error still
+    survives pickling and copying.
+    """
+
+    def __init__(self) -> None:
+        # No constructor arguments in ``args``, so pickling and copying rebuild it.
+        super().__init__()
+
+    def __str__(self) -> str:
+        """Return the fixed recovery text."""
+        return (
+            "This semantic view configuration version is no longer supported. "
+            "Ask the semantic view's owner to open it, click Re-select fields "
+            "and save."
+        )

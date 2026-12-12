@@ -15,15 +15,21 @@
 # specific language governing permissions and limitations
 # under the License.
 import ipaddress
+import os
 import platform
 import socket
 import subprocess
-from typing import Any
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextvars import ContextVar
+from threading import BoundedSemaphore, Lock
+from typing import Any, Protocol
 
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+from urllib3.exceptions import NewConnectionError
 
 # Networks that must never be reached via user-supplied hostnames.
 # Includes loopback, RFC-1918 private ranges, link-local (covers cloud
@@ -260,3 +266,224 @@ def is_host_up(host: str) -> bool:
         return False
 
     return output == 0
+
+
+class ConnectionDeadline(Protocol):
+    """A caller-owned deadline; socket code does not choose request policy."""
+
+    def remaining(self) -> float: ...
+    def watch(self, sock: socket.socket) -> None: ...
+
+
+PROVIDER_DEADLINE: ContextVar[ConnectionDeadline | None] = ContextVar(
+    "provider_connection_deadline", default=None
+)
+_RESOLVER: ThreadPoolExecutor | None = None
+_RESOLVER_LOCK: Lock = Lock()
+_RESOLVER_LIMIT: int = 8
+# Built on first use, like the executor, so a gevent worker that patches
+# threading after import or fork gets a semaphore built from patched locks.
+_RESOLVER_SLOTS: BoundedSemaphore | None = None
+
+
+class NonPublicAddressError(OSError):
+    """Resolution included an address refused by the shared destination rules."""
+
+
+class _SlotClaim:
+    """
+    One admission slot that exactly one side returns.
+
+    The worker claims it on starting the lookup and returns it on finishing,
+    so queued and running lookups both count. A caller that fails or is
+    interrupted around submission takes it back only if no worker has claimed
+    it yet; a work item it leaves queued then finds the claim gone and skips.
+    """
+
+    def __init__(self, slots: BoundedSemaphore) -> None:
+        self._slots: BoundedSemaphore = slots
+        self._lock: Lock = Lock()
+        self._claimed: bool = False
+
+    def _claim(self) -> bool:
+        with self._lock:
+            if self._claimed:
+                return False
+            self._claimed = True
+            return True
+
+    def reclaim(self) -> None:
+        """Caller side: return the slot unless a worker already owns it."""
+        if self._claim():
+            self._slots.release()
+
+    def lookup(self, host: str, port: int, deadline: float) -> Any:
+        """Worker side: resolve only with the slot, and always return it."""
+        if not self._claim():
+            raise TimeoutError
+        try:
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+            return socket.getaddrinfo(host, port, socket.AF_UNSPEC, socket.SOCK_STREAM)
+        finally:
+            self._slots.release()
+
+
+def _resolve_addresses(
+    host: str, port: int, timeout: float, *, public_only: bool
+) -> list[str]:
+    """Bound waiting and pin the complete answer set before any connection."""
+    global _RESOLVER, _RESOLVER_SLOTS  # pylint: disable=global-statement
+    if timeout <= 0:
+        raise TimeoutError
+    deadline: float = time.monotonic() + timeout
+    with _RESOLVER_LOCK:  # Held only to create the slots once.
+        if _RESOLVER_SLOTS is None:
+            _RESOLVER_SLOTS = BoundedSemaphore(_RESOLVER_LIMIT)
+        slots: BoundedSemaphore = _RESOLVER_SLOTS
+    claim: _SlotClaim = _SlotClaim(slots)
+    # A full pool means slow, not unreachable: wait for a slot, but only for the
+    # caller's own time. The slot count still bounds queued plus running lookups.
+    if not slots.acquire(timeout=max(deadline - time.monotonic(), 0)):
+        raise TimeoutError("Provider DNS capacity exhausted")
+    try:
+        if deadline <= time.monotonic():
+            raise TimeoutError("Provider DNS capacity exhausted")
+        with _RESOLVER_LOCK:  # Held only to create the executor once.
+            if _RESOLVER is None:
+                _RESOLVER = ThreadPoolExecutor(_RESOLVER_LIMIT, "provider-dns")
+            resolver: ThreadPoolExecutor = _RESOLVER
+        # submit() is not deadline-bounded: it takes the executor's own locks and
+        # may start a worker thread. The worker, the wait below and every later
+        # transport stage re-check the deadline.
+        # Never cancel timed-out submissions: cancellation leaves the work item
+        # queued. The worker returns the slot when it finishes.
+        lookup: Future[Any] = resolver.submit(claim.lookup, host, port, deadline)
+    except BaseException:
+        claim.reclaim()
+        raise
+    answers: Any = lookup.result(timeout=max(deadline - time.monotonic(), 0))
+    addresses: list[str] = list(dict.fromkeys(str(info[4][0]) for info in answers))
+    if not addresses:
+        raise OSError("No destination address")
+    if public_only and not all(
+        is_safe_ip(ipaddress.ip_address(address)) for address in addresses
+    ):
+        raise NonPublicAddressError
+    return addresses
+
+
+def resolve_public_addresses(host: str, port: int, *, timeout: float) -> list[str]:
+    """Resolve once within timeout; reject the entire host if any answer is unsafe."""
+    return _resolve_addresses(host, port, timeout, public_only=True)
+
+
+def _connect_address(
+    address: tuple[str, int],
+    timeout: float,
+    socket_options: list[tuple[int, int, int | bytes]] | None,
+) -> socket.socket:
+    """Connect to a numeric address without invoking a second resolver."""
+    family: socket.AddressFamily = (
+        socket.AF_INET6
+        if ipaddress.ip_address(address[0]).version == 6
+        else socket.AF_INET
+    )
+    sock: socket.socket = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(timeout)
+        option: tuple[int, int, int | bytes]
+        for option in socket_options or []:
+            sock.setsockopt(*option)
+        sock.connect(address)
+        return sock
+    except BaseException:
+        sock.close()
+        raise
+
+
+class _PinnedHTTPConnection(HTTPConnection):
+    _dns_host: str  # urllib3 keeps the configured hostname here for resolution.
+    public_only: bool = True
+
+    def _new_conn(self) -> socket.socket:
+        bound: ConnectionDeadline | None = PROVIDER_DEADLINE.get()
+        if bound is None:
+            raise RuntimeError("Pinned connections require a deadline")
+        addresses: list[str] = _resolve_addresses(
+            self._dns_host, self.port, bound.remaining(), public_only=self.public_only
+        )
+        error: OSError = OSError("No reachable address")
+        address: str
+        for address in addresses:
+            try:
+                sock: socket.socket = _connect_address(
+                    (address, self.port), bound.remaining(), self.socket_options
+                )
+                try:
+                    bound.watch(sock)  # Duplicate before TLS wrapping.
+                except BaseException:
+                    sock.close()
+                    raise
+                return sock
+            except OSError as exc:
+                error = exc
+        # Keep the explicit ``from``: failure classification follows only
+        # explicit links, so an implicit chain would hide a timeout.
+        raise NewConnectionError(self, "Destination could not be reached") from error
+
+
+class _PinnedHTTPSConnection(_PinnedHTTPConnection, HTTPSConnection):
+    """HTTPS retains the original host for SNI and certificate verification."""
+
+
+class _InternalHTTPConnection(_PinnedHTTPConnection):
+    public_only: bool = False
+
+
+class _InternalHTTPSConnection(_InternalHTTPConnection, HTTPSConnection):
+    pass
+
+
+class _PinnedHTTPPool(HTTPConnectionPool):
+    ConnectionCls: type[HTTPConnection] = _PinnedHTTPConnection
+
+
+class _PinnedHTTPSPool(HTTPSConnectionPool):
+    ConnectionCls: type[HTTPSConnection] = _PinnedHTTPSConnection
+
+
+class _InternalHTTPPool(HTTPConnectionPool):
+    ConnectionCls: type[HTTPConnection] = _InternalHTTPConnection
+
+
+class _InternalHTTPSPool(HTTPSConnectionPool):
+    ConnectionCls: type[HTTPSConnection] = _InternalHTTPSConnection
+
+
+class PinnedHTTPAdapter(HTTPAdapter):
+    """Direct connections with checked addresses and a caller-owned deadline."""
+
+    def __init__(self, *, public_only: bool) -> None:
+        self.public_only: bool = public_only
+        super().__init__(max_retries=0)
+
+    def init_poolmanager(self, *args: Any, **kwargs: Any) -> None:
+        super().init_poolmanager(*args, **kwargs)
+        # Assign a new mapping; urllib3's original dictionary is shared globally.
+        self.poolmanager.pool_classes_by_scheme = {
+            "http": _PinnedHTTPPool if self.public_only else _InternalHTTPPool,
+            "https": _PinnedHTTPSPool if self.public_only else _InternalHTTPSPool,
+        }
+
+
+def _reset_resolver_after_fork() -> None:
+    """Discard executor state and locks whose owning threads do not survive fork."""
+    global _RESOLVER, _RESOLVER_LOCK, _RESOLVER_SLOTS  # pylint: disable=global-statement
+    _RESOLVER = None
+    _RESOLVER_LOCK = Lock()
+    _RESOLVER_SLOTS = None
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_resolver_after_fork)

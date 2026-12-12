@@ -392,18 +392,6 @@ _EAGER_CONSTANT_ALLOWLIST: dict[str, dict[str, int]] = {
             "n.')"
         ): 1,
     },
-    "db_engine_specs/mssql.py": {
-        (
-            '__(\'Either the username "%(username)s", password, or'
-            ' database name "%(database)s" is incorrect.\')'
-        ): 1,
-        "__('The hostname \"%(hostname)s\" cannot be resolved.')": 1,
-        ("__('Port %(port)s on hostname \"%(hostname)s\" refused the connection.')"): 1,
-        (
-            "__('The host \"%(hostname)s\" might be down, and can\\'"
-            "t be reached on port %(port)s.')"
-        ): 1,
-    },
     "db_engine_specs/mysql.py": {
         ("__('Either the username \"%(username)s\" or the password is incorrect.')"): 1,
         "__('Unknown MySQL server host \"%(hostname)s\".')": 1,
@@ -521,7 +509,7 @@ _EAGER_CONSTANT_ALLOWLIST: dict[str, dict[str, int]] = {
         "__('Unable to connect to database \"%(database)s\".')": 1,
     },
     "reports/schemas.py": {
-        "_('Value must be greater than 0')": 5,
+        "_('Value must be greater than 0')": 4,
         "_('Custom width of the screenshot in pixels')": 2,
         "_('Enable automatic retries on report failure')": 2,
         "_('Maximum number of retry attempts (1–10)')": 2,

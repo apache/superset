@@ -132,3 +132,45 @@ test('toggles the favorite star and updates the icon on click', async () => {
     { timeout: 5000 },
   );
 });
+
+test('a long tag name ellipsizes inside its pill instead of clipping it', async () => {
+  const longName = 'quarterly_revenue_by_region_and_product_line_reviewed';
+  fetchMock.get(ENDPOINTS.TAGS, {
+    result: [{ ...mockTags[0], name: longName }],
+    count: 1,
+  });
+  setupMocks();
+  renderTagList();
+
+  const pill = (await screen.findByText(longName)).closest('.ant-tag')!;
+  const style = getComputedStyle(pill);
+  expect(style.maxWidth).toBe('100%');
+  expect(style.overflow).toBe('hidden');
+  expect(style.textOverflow).toBe('ellipsis');
+  expect(style.whiteSpace).toBe('nowrap');
+});
+
+test('delete confirmation names the tag and the actions cell stays mounted', async () => {
+  setupMocks();
+  renderTagList();
+
+  const deleteButton = await screen.findByRole('button', { name: 'Delete' });
+  fireEvent.click(deleteButton);
+
+  // The confirmation names the tag being deleted.
+  const dialog = await screen.findByRole('dialog', {}, { timeout: 5000 });
+  expect(dialog).toHaveTextContent('Are you sure you want to delete Test Tag?');
+
+  // Opening the confirmation re-renders the list; the cell keeps its node.
+  expect(screen.getByTestId('Delete')).toBe(deleteButton);
+});
+
+test('edit action opens the tag modal', async () => {
+  setupMocks();
+  renderTagList();
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+
+  const dialog = await screen.findByRole('dialog', {}, { timeout: 5000 });
+  expect(dialog).toHaveTextContent('Edit Tag');
+});

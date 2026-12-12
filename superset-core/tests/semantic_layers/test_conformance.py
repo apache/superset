@@ -20,7 +20,7 @@ from dataclasses import replace
 from datetime import date
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import NoReturn, TYPE_CHECKING
 
 import pyarrow as pa
 import pytest
@@ -28,8 +28,11 @@ from superset_core.semantic_layers.errors import SemanticResultCompletenessReaso
 from superset_core.semantic_layers.testing import SemanticProviderConformance
 from superset_core.semantic_layers.types import (
     Dimension,
+    DimensionSelection,
     Filter,
     FilterExpression,
+    Grain,
+    GrainDefault,
     Grains,
     Metric,
     Operator,
@@ -76,32 +79,37 @@ def semantic_query_cases(
     semantic_view: "QueryView",
 ) -> dict[str, tuple[SemanticQuery, pa.Table]]:
     """Expected answers are independent of the provider's query implementation."""
-    category: Dimension = next(
-        d for d in semantic_view.get_dimensions() if d.name == "category"
+    category: DimensionSelection = DimensionSelection(
+        next(d for d in semantic_view.get_dimensions() if d.name == "category")
     )
-    month: Dimension = next(
-        d for d in semantic_view.get_dimensions() if d.grain == Grains.MONTH
+    month: DimensionSelection = DimensionSelection(
+        next(d for d in semantic_view.get_dimensions() if d.name == "occurred"),
+        Grains.MONTH,
     )
-    total: Metric = next(iter(semantic_view.get_metrics()))
+    total: Metric = next(m for m in semantic_view.get_metrics() if m.name == "total")
+    count: Metric = next(
+        m for m in semantic_view.get_metrics() if m.name == "row_count"
+    )
     null: Filter = Filter(PredicateType.WHERE, category, Operator.IS_NULL, None)
     membership: Filter = Filter(
         PredicateType.WHERE, category, Operator.IN, frozenset({"A", "B"})
     )
-    occurred: Dimension = next(
-        d
-        for d in semantic_view.get_dimensions()
-        if d.name == "occurred" and d.grain is None
+    occurred: DimensionSelection = DimensionSelection(
+        next(d for d in semantic_view.get_dimensions() if d.name == "occurred")
     )
     start: Filter = Filter(
         PredicateType.WHERE, occurred, Operator.GREATER_THAN_OR_EQUAL, date(2026, 2, 1)
     )
-    return {
+    cases: dict[str, tuple[SemanticQuery, pa.Table]] = {
         "identity": (
-            SemanticQuery([total], [category], order=[(total, OrderDirection.ASC)]),
+            SemanticQuery(
+                [total, count], [category], order=[(total, OrderDirection.ASC)]
+            ),
             pa.table(
                 {
-                    "category": pa.array([None, "C", "A", "B"], type=pa.string()),
-                    "total": [4, 6, 7, 8],
+                    "category": pa.array([None, "A", "B", "C"], type=pa.string()),
+                    "total": [4, 7, 8, 10],
+                    "row_count": [2, 2, 1, 2],
                 }
             ),
         ),
@@ -112,7 +120,7 @@ def semantic_query_cases(
                     "occurred": pa.array(
                         [date(2026, 1, 1), date(2026, 2, 1)], type=pa.date32()
                     ),
-                    "total": [5, 20],
+                    "total": [9, 20],
                 }
             ),
         ),
@@ -129,7 +137,7 @@ def semantic_query_cases(
                 },
                 order=[(total, OrderDirection.ASC)],
             ),
-            pa.table({"category": ["C", "A", "B"], "total": [6, 7, 8]}),
+            pa.table({"category": ["A", "B", "C"], "total": [7, 8, 10]}),
         ),
         "or": (
             SemanticQuery(
@@ -149,9 +157,101 @@ def semantic_query_cases(
             SemanticQuery(
                 [total], [category], order=[(total, OrderDirection.DESC)], limit=1
             ),
-            pa.table({"category": ["B"], "total": [8]}),
+            pa.table({"category": ["C"], "total": [10]}),
         ),
     }
+    case: str
+    operator: Operator
+    value: str | frozenset[str]
+    categories: list[str | None]
+    totals: list[int]
+    for case, operator, value, categories, totals in (
+        ("or_not_in", Operator.NOT_IN, frozenset({"A", "B"}), [None, "C"], [1, 6]),
+        ("or_not_equals", Operator.NOT_EQUALS, "A", [None, "C", "B"], [1, 6, 8]),
+        ("or_not_like", Operator.NOT_LIKE, "B%", [None, "A", "C"], [1, 5, 6]),
+        ("or_not_ilike", Operator.NOT_ILIKE, "b%", [None, "A", "C"], [1, 5, 6]),
+    ):
+        cases[case] = (
+            SemanticQuery(
+                [total],
+                [category],
+                filters={
+                    OrFilter(
+                        frozenset(
+                            {
+                                null,
+                                Filter(PredicateType.WHERE, category, operator, value),
+                            }
+                        )
+                    ),
+                    start,
+                },
+                order=[(total, OrderDirection.ASC)],
+            ),
+            pa.table(
+                {"category": pa.array(categories, type=pa.string()), "total": totals}
+            ),
+        )
+    return cases
+
+
+@pytest.mark.parametrize(
+    "case", ["or_not_in", "or_not_equals", "or_not_like", "or_not_ilike"]
+)
+def test_exclusion_or_results(
+    semantic_view: "QueryView",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    case: str,
+) -> None:
+    """Exclusion groups retain NULLs while honoring the outer date constraint."""
+    SemanticProviderConformance().test_query_outputs(
+        case, semantic_view, semantic_query_cases
+    )
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    ["empty_membership", "wrong_operator", "missing_outer", "missing_null_result"],
+)
+def test_exclusion_witness_rejects_weak_fixtures(
+    semantic_view: "QueryView",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    monkeypatch: pytest.MonkeyPatch,
+    mutation: str,
+) -> None:
+    """A weaker fixture must fail validation before the provider is called."""
+    query: SemanticQuery
+    expected: pa.Table
+    query, expected = semantic_query_cases["or_not_in"]
+    group: OrFilter = next(
+        item for item in query.filters or set() if isinstance(item, OrFilter)
+    )
+    outer: set[FilterExpression] = set(query.filters or set()) - {group}
+    selected: Filter = next(
+        leaf for leaf in group.filters if leaf.operator == Operator.NOT_IN
+    )
+    if mutation == "empty_membership":
+        group = OrFilter(
+            (group.filters - {selected}) | {replace(selected, value=frozenset())}
+        )
+    elif mutation == "wrong_operator":
+        group = OrFilter(
+            (group.filters - {selected}) | {replace(selected, operator=Operator.IN)}
+        )
+    elif mutation == "missing_outer":
+        outer = set()
+    else:
+        expected = expected.slice(1)
+    query = replace(query, filters={group, *outer})
+
+    def must_not_execute(query: SemanticQuery) -> NoReturn:
+        raise RuntimeError("invalid fixture reached provider execution")
+
+    monkeypatch.setattr(semantic_view, "get_table", must_not_execute)
+    with pytest.raises(AssertionError):
+        SemanticProviderConformance().test_query_outputs(
+            "or_not_in", semantic_view, {"or_not_in": (query, expected)}
+        )
 
 
 @pytest.fixture
@@ -159,10 +259,10 @@ def semantic_capability_cases(
     semantic_view: "QueryView",
 ) -> dict[str, tuple[SemanticQuery, pa.Table]]:
     """ROW_OFFSET must skip the highest group after ordering."""
-    category: Dimension = next(
-        d for d in semantic_view.get_dimensions() if d.name == "category"
+    category: DimensionSelection = DimensionSelection(
+        next(d for d in semantic_view.get_dimensions() if d.name == "category")
     )
-    total: Metric = next(iter(semantic_view.get_metrics()))
+    total: Metric = next(m for m in semantic_view.get_metrics() if m.name == "total")
     return {
         "ROW_OFFSET": (
             SemanticQuery(
@@ -172,7 +272,7 @@ def semantic_capability_cases(
                 limit=1,
                 offset=1,
             ),
-            pa.table({"category": ["A"], "total": [7]}),
+            pa.table({"category": ["B"], "total": [8]}),
         )
     }
 
@@ -189,11 +289,11 @@ def _error_operation(method: str, kind: str) -> SemanticResult:
         )
         source.completeness = reason
     view: QueryView = QueryView(source)
-    dimension: Dimension = next(
-        d for d in view.get_dimensions() if d.name == "category"
+    dimension: DimensionSelection = DimensionSelection(
+        next(d for d in view.get_dimensions() if d.name == "category")
     )
     if kind == "refusal":
-        dimension = Dimension("invalid", "invalid", pa.string())
+        dimension = DimensionSelection(Dimension("invalid", "invalid", pa.string()))
     query: SemanticQuery = SemanticQuery(metrics=[], dimensions=[dimension])
     if method == "get_values":
         return view.get_values(dimension)
@@ -251,6 +351,8 @@ class TestExampleConformance(SemanticProviderConformance):
         "import flask",
         "open('/conformance-schema-must-not-read')",
         "__import__('socket').create_connection(('localhost', 1))",
+        "transport.request('Test', 'GET', 'https://example.test', "
+        "budget=RequestBudget(deadline=1.0, max_bytes=1))",
     ],
 )
 def test_isolation_rejects_caught_attempts(
@@ -259,9 +361,15 @@ def test_isolation_rejects_caught_attempts(
     """A provider swallowing the tripwire exception must still fail its lane."""
     module: Path = tmp_path / "bad_schema_provider.py"
     module.write_text(
+        "from superset_core.semantic_layers.config import SemanticCredentialReadiness\n"
+        "from superset_core.semantic_layers.transport import "
+        "ProviderTransport, RequestBudget\n"
         "class Layer:\n"
         "    @classmethod\n"
-        "    def get_configuration_schema(cls, configuration=None):\n"
+        "    def get_configuration_schema(cls, configuration: object = None, *, "
+        "transport: ProviderTransport, readiness: SemanticCredentialReadiness) "
+        "-> dict[str, object]:\n"
+        "        assert readiness is SemanticCredentialReadiness.UNRESOLVED\n"
         "        try:\n"
         f"            {violation}\n"
         "        except (ImportError, AssertionError):\n"
@@ -435,16 +543,36 @@ def test_query_comparison_preserves_typed_ordered_values(
 
 @pytest.mark.parametrize("group_first", [False, True])
 @pytest.mark.parametrize(
-    "mutation", ["drop_parentheses", "drop_comparisons", "one_in_value", "drop_group"]
+    ("case", "mutation"),
+    [
+        ("or", mutation)
+        for mutation in (
+            "drop_parentheses",
+            "drop_comparisons",
+            "one_in_value",
+            "drop_group",
+        )
+    ]
+    + [
+        (case, mutation)
+        for case in ("or_not_in", "or_not_equals", "or_not_like", "or_not_ilike")
+        for mutation in (
+            "drop_parentheses",
+            "drop_comparisons",
+            "drop_null",
+            "drop_group",
+        )
+    ],
 )
 def test_or_witness_rejects_provider_mutations(
     semantic_view: "QueryView",
     semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
     monkeypatch: pytest.MonkeyPatch,
+    case: str,
     mutation: str,
     group_first: bool,
 ) -> None:
-    """Real SQLite results must expose lost grouping, predicates and IN values."""
+    """Real SQLite results expose lost grouping, exclusions, NULLs and IN values."""
     import conformance_provider
 
     predicate: Callable[[FilterExpression, list[object]], str] = (
@@ -455,6 +583,15 @@ def test_or_witness_rejects_provider_mutations(
     def mutated_predicate(
         expression: FilterExpression, parameters: list[object]
     ) -> str:
+        if mutation == "drop_null" and isinstance(expression, OrFilter):
+            return predicate(
+                next(
+                    leaf
+                    for leaf in expression.filters
+                    if leaf.operator != Operator.IS_NULL
+                ),
+                parameters,
+            )
         if (
             mutation == "one_in_value"
             and isinstance(expression, Filter)
@@ -508,7 +645,7 @@ def test_or_witness_rejects_provider_mutations(
     monkeypatch.setattr(semantic_view, "get_table", mutated_table)
     with pytest.raises(AssertionError, match="expected"):
         SemanticProviderConformance().test_query_outputs(
-            "or", semantic_view, semantic_query_cases
+            case, semantic_view, semantic_query_cases
         )
 
 
@@ -645,4 +782,479 @@ def test_or_lane_rejects_non_host_fixture_shapes(
     with pytest.raises(AssertionError, match=diagnostic):
         SemanticProviderConformance().test_query_outputs(
             "or", semantic_view, {"or": (query, expected)}
+        )
+
+
+@pytest.mark.parametrize("preferred", [None, "occurred"])
+def test_temporal_preference_accepts_optional_name_and_grains(
+    semantic_view: "QueryView",
+    semantic_reloaded_view: "QueryView",
+    preferred: str | None,
+) -> None:
+    """An optional preference names the unique temporal catalog member."""
+    semantic_view.preferred_temporal_dimension = preferred
+    semantic_reloaded_view.preferred_temporal_dimension = preferred
+    SemanticProviderConformance().test_catalog_identity(
+        semantic_view, semantic_reloaded_view
+    )
+
+
+@pytest.mark.parametrize("preferred", ["missing", "category", "private-day", "", 42])
+@pytest.mark.parametrize("on_reload", [False, True])
+def test_temporal_preference_rejects_invalid_declarations(
+    semantic_view: "QueryView",
+    semantic_reloaded_view: "QueryView",
+    monkeypatch: pytest.MonkeyPatch,
+    preferred: object,
+    on_reload: bool,
+) -> None:
+    """Both catalog snapshots must declare an exposed temporal selection name."""
+    monkeypatch.setattr(
+        semantic_reloaded_view, "preferred_temporal_dimension", preferred
+    )
+    if not on_reload:
+        monkeypatch.setattr(semantic_view, "preferred_temporal_dimension", preferred)
+    with pytest.raises(AssertionError, match="preferred_temporal_dimension"):
+        SemanticProviderConformance().test_catalog_identity(
+            semantic_view, semantic_reloaded_view
+        )
+
+
+def test_temporal_preference_rejects_changed_default_on_equivalent_reload(
+    semantic_view: "QueryView", semantic_reloaded_view: "QueryView"
+) -> None:
+    """Reloading an unchanged catalog must not change its default selection."""
+    semantic_view.preferred_temporal_dimension = "occurred"
+    with pytest.raises(AssertionError, match="preferred_temporal_dimension"):
+        SemanticProviderConformance().test_catalog_identity(
+            semantic_view, semantic_reloaded_view
+        )
+
+
+@pytest.mark.parametrize(
+    "temporal_type",
+    [
+        pa.date32(),
+        pa.date64(),
+        pa.timestamp("us", tz="UTC"),
+        pa.time32("s"),
+        pa.time64("us"),
+    ],
+)
+def test_temporal_preference_accepts_portable_temporal_types(
+    semantic_view: "QueryView",
+    semantic_reloaded_view: "QueryView",
+    monkeypatch: pytest.MonkeyPatch,
+    temporal_type: pa.DataType,
+) -> None:
+    """Portable temporal eligibility matches the host, not a vendor's base-date rule."""
+    dimensions: set[Dimension] = {Dimension("private", "T.DATE", temporal_type)}
+    view: SemanticView
+    for view in (semantic_view, semantic_reloaded_view):
+        view.preferred_temporal_dimension = "T.DATE"
+        monkeypatch.setattr(view, "get_dimensions", lambda: dimensions)
+    SemanticProviderConformance().test_catalog_identity(
+        semantic_view, semantic_reloaded_view
+    )
+
+
+@pytest.mark.parametrize(
+    "mutation,operator",
+    [
+        ("drop_nulls", Operator.NOT_IN),
+        ("swap", Operator.IN),
+        ("swap", Operator.NOT_IN),
+        ("ignore", Operator.IN),
+        ("zero_rows", Operator.IN),
+        ("wrong_scalar", Operator.IN),
+        ("null_count", Operator.IN),
+    ],
+)
+def test_empty_membership_rejects_provider_mutations(
+    semantic_view: "QueryView",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    monkeypatch: pytest.MonkeyPatch,
+    mutation: str,
+    operator: Operator,
+) -> None:
+    """Reject lost NULLs, inverted constants, no-row answers and wrong scalars."""
+    import conformance_provider
+
+    predicate: Callable[[FilterExpression, list[object]], str] = (
+        conformance_provider._predicate
+    )
+    get_table: Callable[[SemanticQuery], SemanticResult] = semantic_view.get_table
+
+    def mutated_predicate(
+        expression: FilterExpression, parameters: list[object]
+    ) -> str:
+        if not (isinstance(expression, Filter) and expression.value == frozenset()):
+            return predicate(expression, parameters)
+        if mutation == "drop_nulls" and expression.operator == Operator.NOT_IN:
+            return "category IS NOT NULL"
+        if mutation == "swap":
+            return "(1 = 1)" if expression.operator == Operator.IN else "(1 = 0)"
+        if mutation == "ignore":
+            return "(1 = 1)"
+        return predicate(expression, parameters)
+
+    def mutated_table(query: SemanticQuery) -> SemanticResult:
+        result: SemanticResult = get_table(query)
+        if (
+            mutation in {"wrong_scalar", "null_count"}
+            and not query.dimensions
+            and any(
+                isinstance(item, Filter)
+                and item.operator == Operator.IN
+                and item.value == frozenset()
+                for item in query.filters or set()
+            )
+        ):
+            column: str = "total" if mutation == "wrong_scalar" else "row_count"
+            if column not in result.results.column_names:
+                return result
+            value: int | None = 0 if mutation == "wrong_scalar" else None
+            field: pa.Field = result.results.schema.field(column)
+            return replace(
+                result,
+                results=result.results.set_column(
+                    result.results.schema.get_field_index(column),
+                    field,
+                    pa.array([value], type=field.type),
+                ),
+            )
+        if mutation == "zero_rows" and any(
+            isinstance(item, Filter) and item.value == frozenset()
+            for item in query.filters or set()
+        ):
+            return replace(result, results=result.results.slice(0, 0))
+        return result
+
+    monkeypatch.setattr(conformance_provider, "_predicate", mutated_predicate)
+    monkeypatch.setattr(semantic_view, "get_table", mutated_table)
+    with pytest.raises(
+        AssertionError,
+        match="row_count: a count of no rows is 0"
+        if mutation == "null_count"
+        else None,
+    ):
+        SemanticProviderConformance().test_empty_membership(
+            operator, semantic_view, semantic_query_cases
+        )
+
+
+@pytest.mark.parametrize("operator", [Operator.IN, Operator.NOT_IN])
+def test_or_group_witness_rejects_dropped_empty_leaf(
+    semantic_view: "QueryView",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    monkeypatch: pytest.MonkeyPatch,
+    operator: Operator,
+) -> None:
+    """A provider that treats an empty leaf as the opposite constant must fail."""
+    import conformance_provider
+
+    predicate: Callable[[FilterExpression, list[object]], str] = (
+        conformance_provider._predicate
+    )
+
+    def inverted(expression: FilterExpression, parameters: list[object]) -> str:
+        if isinstance(expression, Filter) and expression.value == frozenset():
+            return "(1 = 1)" if expression.operator == Operator.IN else "(1 = 0)"
+        return predicate(expression, parameters)
+
+    monkeypatch.setattr(conformance_provider, "_predicate", inverted)
+    with pytest.raises(AssertionError):
+        SemanticProviderConformance().test_empty_membership_in_or_group(
+            operator, semantic_view, semantic_query_cases
+        )
+
+
+@pytest.mark.parametrize("grain", [None, Grains.DAY, Grains.MONTH])
+@pytest.mark.parametrize("selected_temporal", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_temporal_preference_checks_catalog_type(
+    semantic_view: "QueryView",
+    semantic_reloaded_view: "QueryView",
+    monkeypatch: pytest.MonkeyPatch,
+    grain: Grain | None,
+    selected_temporal: bool,
+    reverse: bool,
+) -> None:
+    """Grain support and catalog order cannot change temporal eligibility."""
+    dimensions: list[Dimension] = [
+        Dimension(
+            "selected",
+            "occurred",
+            pa.date32() if selected_temporal else pa.string(),
+            grains=frozenset({grain}) if grain else frozenset(),
+        ),
+        Dimension("other", "other", pa.date32()),
+    ]
+    if reverse:
+        dimensions.reverse()
+    view: SemanticView
+    for view in (semantic_view, semantic_reloaded_view):
+        view.preferred_temporal_dimension = "occurred"
+        monkeypatch.setattr(view, "get_dimensions", lambda: dimensions)
+    if selected_temporal:
+        SemanticProviderConformance().test_catalog_identity(
+            semantic_view, semantic_reloaded_view
+        )
+    else:
+        with pytest.raises(AssertionError, match="preferred_temporal_dimension"):
+            SemanticProviderConformance().test_catalog_identity(
+                semantic_view, semantic_reloaded_view
+            )
+
+
+@pytest.mark.parametrize("operand", ["narrowed", "unknown_id", "unsupported_grain"])
+def test_query_operands_bind_by_catalog_identity(
+    semantic_view: "QueryView",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    operand: str,
+) -> None:
+    """Fixture operands bind by name and provider ID, not full equality.
+
+    Selected-metric context can narrow a dimension's capabilities, so a
+    narrowed operand is valid; an unknown identity or a grain the catalog does
+    not support is not.
+    """
+    query: SemanticQuery
+    expected: pa.Table
+    query, expected = semantic_query_cases["grain"]
+    selection: DimensionSelection = query.dimensions[0]
+    dimension: Dimension = selection.dimension
+    grain: Grain | None = selection.grain
+    if operand == "narrowed":
+        dimension = replace(
+            dimension,
+            allows_default_grain=False,
+            omitted_grain=GrainDefault.REJECT,
+            ungrained_filter=GrainDefault.REJECT,
+        )
+    elif operand == "unknown_id":
+        dimension = replace(dimension, id="not-in-catalog")
+    else:
+        # A caller-widened envelope cannot grant a grain the catalog lacks.
+        dimension = replace(dimension, grains=dimension.grains | {Grains.YEAR})
+        grain = Grains.YEAR
+    bound: DimensionSelection = DimensionSelection(dimension, grain)
+    cases: dict[str, tuple[SemanticQuery, pa.Table]] = {
+        "grain": (
+            replace(
+                query,
+                dimensions=[bound],
+                order=[(bound, direction) for _, direction in query.order or []],
+            ),
+            expected,
+        )
+    }
+    if operand == "narrowed":
+        SemanticProviderConformance().test_query_outputs("grain", semantic_view, cases)
+    else:
+        with pytest.raises(AssertionError, match="catalog"):
+            SemanticProviderConformance().test_query_outputs(
+                "grain", semantic_view, cases
+            )
+
+
+@pytest.mark.parametrize(
+    "semantics, code, accepted",
+    [
+        ("range_raw", "UNALIGNED_TIME_RANGE", True),
+        ("range_raw", "UNSUPPORTED_QUERY", True),
+        ("range_raw", "INVALID_QUERY", False),
+        ("equals_bucket", "UNALIGNED_TIME_RANGE", False),
+        ("in_bucket", "UNALIGNED_TIME_RANGE", False),
+    ],
+)
+def test_grained_filter_refusal_codes(
+    semantic_view: "QueryView",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    monkeypatch: pytest.MonkeyPatch,
+    semantics: str,
+    code: str,
+    accepted: bool,
+) -> None:
+    """A provider that cannot answer a range off its buckets may say so.
+
+    ``UNALIGNED_TIME_RANGE`` is a valid refusal of a range leaf only; equality
+    and membership still compare bucket labels, so it does not excuse them.
+    """
+    from superset_core.semantic_layers.errors import SemanticQueryRejectedError
+
+    get_table: Callable[[SemanticQuery], SemanticResult] = semantic_view.get_table
+
+    assert not semantic_query_cases["grain"][0].filters
+
+    def refusing(query: SemanticQuery) -> SemanticResult:
+        # Refuse only the kit's grained leaf; its native probe is answered.
+        if any(
+            isinstance(item, Filter)
+            and isinstance(item.column, DimensionSelection)
+            and item.column.grain is not None
+            for item in query.filters or set()
+        ):
+            raise SemanticQueryRejectedError(code)
+        return get_table(query)
+
+    monkeypatch.setattr(semantic_view, "get_table", refusing)
+    check: Callable[[], None] = partial(
+        SemanticProviderConformance().test_grained_filter_semantics,
+        semantics,
+        semantic_view,
+        semantic_query_cases,
+    )
+    if accepted:
+        check()
+    else:
+        with pytest.raises(AssertionError, match="may only be refused"):
+            check()
+
+
+@pytest.mark.parametrize("code", ["UNALIGNED_TIME_RANGE", "UNSUPPORTED_QUERY"])
+def test_range_raw_native_probe_may_be_refused(
+    semantic_view: "QueryView",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    monkeypatch: pytest.MonkeyPatch,
+    code: str,
+) -> None:
+    """A provider that groups natively may still compare ranges only by period.
+
+    Native grouping does not mean raw-precision ranges: a month-only metric can
+    group by its native member yet refuse a mid-month native range bound too.
+    """
+    from superset_core.semantic_layers.errors import SemanticQueryRejectedError
+
+    get_table: Callable[[SemanticQuery], SemanticResult] = semantic_view.get_table
+
+    def refusing(query: SemanticQuery) -> SemanticResult:
+        if query.filters:
+            raise SemanticQueryRejectedError(code)
+        return get_table(query)
+
+    monkeypatch.setattr(semantic_view, "get_table", refusing)
+    SemanticProviderConformance().test_grained_filter_semantics(
+        "range_raw", semantic_view, semantic_query_cases
+    )
+
+
+def _without_native_selection(
+    semantic_view: "QueryView", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Make the query's metrics answer only whole months, so no native probe runs."""
+    compatible: Callable[..., set[Dimension]] = semantic_view.get_compatible_dimensions
+
+    def months_only(*args: object) -> set[Dimension]:
+        return {
+            replace(
+                dimension,
+                allows_default_grain=False,
+                omitted_grain=Grains.MONTH,
+                ungrained_filter=Grains.MONTH,
+            )
+            if dimension.name == "occurred"
+            else dimension
+            for dimension in compatible(*args)
+        }
+
+    monkeypatch.setattr(semantic_view, "get_compatible_dimensions", months_only)
+
+
+def test_range_raw_without_native_reference_still_compares_raw_values(
+    semantic_view: "QueryView",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A correct provider passes when the kit cannot probe the native member."""
+    _without_native_selection(semantic_view, monkeypatch)
+    SemanticProviderConformance().test_grained_filter_semantics(
+        "range_raw", semantic_view, semantic_query_cases
+    )
+
+
+def test_range_raw_rejects_whole_bucket_retention_without_native_reference(
+    semantic_view: "QueryView",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Comparing truncated values keeps the whole first bucket; the kit must fail it."""
+    _without_native_selection(semantic_view, monkeypatch)
+    get_table: Callable[[SemanticQuery], SemanticResult] = semantic_view.get_table
+
+    def whole_buckets(query: SemanticQuery) -> SemanticResult:
+        # Every row is in or after the first bucket, so ignoring a bound inside
+        # it is exactly what truncating both sides of ``>=`` would return.
+        return get_table(
+            replace(
+                query,
+                filters={
+                    item
+                    for item in query.filters or set()
+                    if not (
+                        isinstance(item, Filter)
+                        and isinstance(item.column, DimensionSelection)
+                        and item.column.grain is not None
+                        and item.operator == Operator.GREATER_THAN_OR_EQUAL
+                    )
+                }
+                or None,
+            )
+        )
+
+    monkeypatch.setattr(semantic_view, "get_table", whole_buckets)
+    with pytest.raises(AssertionError, match="range_raw"):
+        SemanticProviderConformance().test_grained_filter_semantics(
+            "range_raw", semantic_view, semantic_query_cases
+        )
+
+
+def test_late_bound_uses_the_first_bucket_end_when_buckets_are_sparse() -> None:
+    """January and March buckets: the bound must fall in January, not February."""
+    from superset_core.semantic_layers import testing
+
+    occurred: Dimension = Dimension(
+        "private-day", "occurred", pa.date32(), grains=frozenset({Grains.MONTH})
+    )
+    month: DimensionSelection = DimensionSelection(occurred, Grains.MONTH)
+    total: Metric = Metric("total", "total", pa.int64(), definition="SUM(amount)")
+    query: SemanticQuery = SemanticQuery([total], [month])
+    expected: pa.Table = pa.table(
+        {
+            "occurred": pa.array(
+                [date(2026, 1, 1), date(2026, 3, 1)], type=pa.date32()
+            ),
+            "total": [9, 20],
+        }
+    )
+
+    class Truncating:
+        """Compares month starts on both sides, so it keeps January whole."""
+
+        def get_table(self, query: SemanticQuery) -> SemanticResult:
+            leaf: Filter
+            (leaf,) = [
+                item for item in query.filters or set() if isinstance(item, Filter)
+            ]
+            assert isinstance(leaf.value, date)
+            bound: date = leaf.value.replace(day=1)
+            return SemanticResult(
+                requests=[],
+                results=expected.filter(
+                    pa.array(
+                        [
+                            start >= bound
+                            for start in [date(2026, 1, 1), date(2026, 3, 1)]
+                        ]
+                    )
+                ),
+            )
+
+    with pytest.raises(AssertionError, match="range_raw"):
+        testing._assert_late_bound_trims_bucket(
+            Truncating(),
+            query,
+            expected,
+            month,
+            [date(2026, 1, 1), date(2026, 3, 1)],
         )

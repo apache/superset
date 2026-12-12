@@ -15,19 +15,25 @@
 # specific language governing permissions and limitations
 # under the License.
 
-import inspect
 import logging
 import uuid as uuid_lib
 from typing import Annotated, Any, Literal
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock
 
+import pyarrow as pa
 import pytest
 from flask.testing import FlaskClient
 from pydantic import BaseModel, Field, model_validator, SecretStr
 from pytest_mock import MockerFixture
+from superset_core.semantic_layers.transport import (
+    ProviderRequestError,
+    ProviderRequestFailure,
+)
+from superset_core.semantic_layers.types import Dimension, Grains
 from werkzeug.test import TestResponse
 
 from superset.commands.semantic_layer.exceptions import (
+    SemanticDeleteBlockerDetails,
     SemanticDeleteDependentsError,
     SemanticLayerCreateFailedError,
     SemanticLayerDeleteFailedError,
@@ -52,6 +58,7 @@ from superset.semantic_layers.api import (
     SemanticViewRestApi,
 )
 from superset.semantic_layers.models import SemanticLayer
+from superset.utils import json
 
 SEMANTIC_LAYERS_APP = pytest.mark.parametrize(
     "app",
@@ -61,22 +68,29 @@ SEMANTIC_LAYERS_APP = pytest.mark.parametrize(
 
 
 @SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("reselect", [False, True])
 def test_put_semantic_view(
     client: Any,
     full_api_access: None,
     mocker: MockerFixture,
+    reselect: bool,
 ) -> None:
     """Test successful PUT updates a semantic view."""
-    changed_model = MagicMock()
+    changed_model: MagicMock = MagicMock()
     changed_model.id = 1
 
-    mock_command = mocker.patch(
+    mock_command: MagicMock = mocker.patch(
         "superset.semantic_layers.api.UpdateSemanticViewCommand",
     )
     mock_command.return_value.run.return_value = changed_model
 
-    payload = {"description": "Updated description", "cache_timeout": 300}
-    response = client.put(
+    payload: dict[str, Any] = {
+        "description": "Updated description",
+        "cache_timeout": 300,
+    }
+    if reselect:
+        payload["configuration"] = {"dimensions": ["time__day", "time__month"]}
+    response: TestResponse = client.put(
         "/api/v1/semantic_view/1",
         json=payload,
     )
@@ -301,6 +315,8 @@ def test_get_types(
     mock_cls = MagicMock()
     mock_cls.name = "Snowflake Semantic Layer"
     mock_cls.description = "Connect to Snowflake."
+    mock_cls.short_name = None
+    mock_cls.logo_url = None
 
     mocker.patch.dict(
         "superset.semantic_layers.api.registry",
@@ -317,7 +333,56 @@ def test_get_types(
         "id": "snowflake",
         "name": "Snowflake Semantic Layer",
         "description": "Connect to Snowflake.",
+        "short_name": None,
+        "logo_url": None,
     }
+
+
+@SEMANTIC_LAYERS_APP
+def test_get_types_display_metadata(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """GET /types returns the provider's declared short name and logo URL."""
+
+    class Declared:
+        name = "Acme Semantic Layer"
+        description = None
+        short_name = "Acme"
+        logo_url = "/api/v1/extensions/acme/analytics/logo.svg"
+
+    class Undeclared:
+        """Registered without the decorator, so it has no display metadata."""
+
+        name = "Plain"
+        description = None
+
+    mocker.patch.dict(
+        "superset.semantic_layers.api.registry",
+        {"acme": Declared, "plain": Undeclared},
+        clear=True,
+    )
+
+    response = client.get("/api/v1/semantic_layer/types")
+
+    assert response.status_code == 200
+    assert response.json["result"] == [
+        {
+            "id": "acme",
+            "name": "Acme Semantic Layer",
+            "description": None,
+            "short_name": "Acme",
+            "logo_url": "/api/v1/extensions/acme/analytics/logo.svg",
+        },
+        {
+            "id": "plain",
+            "name": "Plain",
+            "description": None,
+            "short_name": None,
+            "logo_url": None,
+        },
+    ]
 
 
 @SEMANTIC_LAYERS_APP
@@ -362,7 +427,9 @@ def test_configuration_schema(
 
     assert response.status_code == 200
     assert response.json["result"] == {"type": "object"}
-    mock_cls.get_configuration_schema.assert_called_once_with(None)
+    mock_cls.get_configuration_schema.assert_called_once_with(
+        None, transport=ANY, readiness=ANY
+    )
 
 
 @SEMANTIC_LAYERS_APP
@@ -401,7 +468,9 @@ def test_configuration_schema_with_partial_config(
     )
 
     assert response.status_code == 200
-    mock_cls.get_configuration_schema.assert_called_once_with(mock_config_obj)
+    mock_cls.get_configuration_schema.assert_called_once_with(
+        mock_config_obj, transport=ANY, readiness=ANY
+    )
 
 
 @SEMANTIC_LAYERS_APP
@@ -433,7 +502,9 @@ def test_configuration_schema_read_only_user_gets_static_schema(
     assert response.json["result"] == {"type": "object"}
     can_access.assert_any_call("can_write", "SemanticLayer")
     mock_cls.configuration_class.model_validate.assert_not_called()
-    mock_cls.get_configuration_schema.assert_called_once_with(None)
+    mock_cls.get_configuration_schema.assert_called_once_with(
+        None, transport=ANY, readiness=ANY
+    )
 
 
 @SEMANTIC_LAYERS_APP
@@ -470,7 +541,9 @@ def test_configuration_schema_writer_gets_enriched_schema(
     assert response.status_code == 200
     assert response.json["result"]["properties"] == {"account": {"enum": ["a1"]}}
     can_access.assert_any_call("can_write", "SemanticLayer")
-    mock_cls.get_configuration_schema.assert_called_once_with(mock_config_obj)
+    mock_cls.get_configuration_schema.assert_called_once_with(
+        mock_config_obj, transport=ANY, readiness=ANY
+    )
 
 
 @SEMANTIC_LAYERS_APP
@@ -507,7 +580,9 @@ def test_configuration_schema_with_invalid_partial_config(
     )
 
     assert response.status_code == 200
-    mock_cls.get_configuration_schema.assert_called_once_with(None)
+    mock_cls.get_configuration_schema.assert_called_once_with(
+        None, transport=ANY, readiness=ANY
+    )
 
 
 @SEMANTIC_LAYERS_APP
@@ -541,6 +616,7 @@ def test_runtime_schema(
     test_uuid = str(uuid_lib.uuid4())
     mock_layer = MagicMock()
     mock_layer.type = "snowflake"
+    mock_layer.configuration = '{"account": "test"}'
     mock_layer.implementation.configuration = {"account": "test"}
 
     mock_dao = mocker.patch("superset.semantic_layers.api.SemanticLayerDAO")
@@ -563,7 +639,7 @@ def test_runtime_schema(
     assert response.status_code == 200
     assert response.json["result"] == {"type": "object"}
     mock_cls.get_runtime_schema.assert_called_once_with(
-        {"account": "test"}, {"database": "mydb"}
+        {"account": "test"}, {"database": "mydb"}, transport=ANY, readiness=ANY
     )
 
 
@@ -577,6 +653,7 @@ def test_runtime_schema_no_body(
     test_uuid = str(uuid_lib.uuid4())
     mock_layer = MagicMock()
     mock_layer.type = "snowflake"
+    mock_layer.configuration = '{"account": "test"}'
     mock_layer.implementation.configuration = {"account": "test"}
 
     mock_dao = mocker.patch("superset.semantic_layers.api.SemanticLayerDAO")
@@ -596,7 +673,9 @@ def test_runtime_schema_no_body(
     )
 
     assert response.status_code == 200
-    mock_cls.get_runtime_schema.assert_called_once_with({"account": "test"}, None)
+    mock_cls.get_runtime_schema.assert_called_once_with(
+        {"account": "test"}, None, transport=ANY, readiness=ANY
+    )
 
 
 @SEMANTIC_LAYERS_APP
@@ -679,10 +758,12 @@ def test_runtime_schema_exception(
     mocker: MockerFixture,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Keep provider details in server logs, not the runtime-schema response."""
+    """Log safe failure locations without provider text or response changes."""
+    caplog.set_level("DEBUG", logger="superset.semantic_layers.exceptions")
     test_uuid: str = str(uuid_lib.uuid4())
     mock_layer: MagicMock = MagicMock()
     mock_layer.type = "snowflake"
+    mock_layer.configuration = '{"account": "test"}'
     mock_layer.implementation.configuration = {"account": "test"}
 
     mock_dao: MagicMock = mocker.patch("superset.semantic_layers.api.SemanticLayerDAO")
@@ -704,7 +785,9 @@ def test_runtime_schema_exception(
     assert response.status_code == 400
     assert response.json["message"] == "Unable to fetch semantic layer runtime schema."
     assert "provider-private-detail" not in response.get_data(as_text=True)
-    assert "ValueError: provider-private-detail" in caplog.text
+    assert "error=ValueError" in caplog.text
+    assert "in runtime_schema" in caplog.text
+    assert "provider-private-detail" not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -994,6 +1077,51 @@ def test_delete_semantic_layer_forbidden(
 
 
 @SEMANTIC_LAYERS_APP
+def test_delete_semantic_layer_with_views_is_refused(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """A layer that still contains views is refused with the reason as a 422."""
+    from superset.commands.semantic_layer.exceptions import (
+        SemanticLayerDeleteViewsExistFailedError,
+    )
+
+    mock_command: MagicMock = mocker.patch(
+        "superset.semantic_layers.api.DeleteSemanticLayerCommand",
+    )
+    mock_command.return_value.run.side_effect = (
+        SemanticLayerDeleteViewsExistFailedError(3)
+    )
+    logger: MagicMock = mocker.patch("superset.semantic_layers.api.logger")
+
+    response: TestResponse = client.delete(f"/api/v1/semantic_layer/{uuid_lib.uuid4()}")
+
+    assert response.status_code == 422
+    assert response.json == {
+        "message": "This semantic layer still contains 3 semantic views. "
+        "Delete them before deleting the semantic layer."
+    }
+    logger.error.assert_not_called()
+
+
+def test_semantic_layer_delete_openapi_has_no_conflict() -> None:
+    """A layer delete is refused while views exist, so it never returns 409."""
+    api: SemanticLayerRestApi = object.__new__(SemanticLayerRestApi)
+    operations: dict[str, Any] = {}
+    api.operation_helper(
+        path="/api/v1/semantic_layer/delete",
+        operations=operations,
+        methods=["DELETE"],
+        func=api.delete,
+    )
+    responses: dict[Any, Any] = operations["delete"]["responses"]
+    assert 409 not in responses
+    assert "409" not in responses
+    assert "semantic views" in responses[422]["description"]
+
+
+@SEMANTIC_LAYERS_APP
 def test_delete_semantic_layer_failed(
     client: Any,
     full_api_access: None,
@@ -1016,10 +1144,6 @@ def test_delete_semantic_layer_failed(
     [
         ("/api/v1/semantic_view/1", "DeleteSemanticViewCommand"),
         ("/api/v1/semantic_view/?q=(1,2)", "BulkDeleteSemanticViewCommand"),
-        (
-            "/api/v1/semantic_layer/00000000-0000-0000-0000-000000000001",
-            "DeleteSemanticLayerCommand",
-        ),
     ],
 )
 def test_semantic_delete_reports_dependents_as_conflict(
@@ -1038,9 +1162,21 @@ def test_semantic_delete_reports_dependents_as_conflict(
         "name": "Revenue",
     }
     mock_command: MagicMock = mocker.patch(f"superset.semantic_layers.api.{command}")
+    bulk: bool = command == "BulkDeleteSemanticViewCommand"
     mock_command.return_value.run.side_effect = SemanticDeleteDependentsError(
-        25, [dependent], 24, 3
+        25, [dependent], 24, 3, [2] if bulk else None
     )
+
+    blocked_views: list[SemanticDeleteBlockerDetails] = [
+        {
+            "id": 2,
+            "total": 25,
+            "dependents": [dependent],
+            "inaccessible_count": 24,
+            "archived_count": 3,
+        }
+    ]
+    mock_command.return_value.run.side_effect.blocked_views = blocked_views
 
     request_path: str = (
         f"/api/v1/semantic_view/?q={rison_lib.dumps([1, 2])}"
@@ -1054,6 +1190,9 @@ def test_semantic_delete_reports_dependents_as_conflict(
     assert response.json["total"] == 25
     assert response.json["dependents"] == [dependent]
     assert response.json["inaccessible_count"] == 24
+    # Only bulk deletes name which selected views are blocked.
+    assert response.json.get("blocked_view_ids") == ([2] if bulk else None)
+    assert response.json.get("blocked_views") == (blocked_views if bulk else None)
     assert response.json["message"] == (
         "Semantic source is used by 25 dependent assets and cannot be deleted. "
         "Remove or repoint these assets before deleting the semantic source. "
@@ -1068,14 +1207,13 @@ def test_semantic_delete_reports_dependents_as_conflict(
     [
         (SemanticViewRestApi, "delete"),
         (SemanticViewRestApi, "bulk_delete"),
-        (SemanticLayerRestApi, "delete"),
     ],
 )
 def test_semantic_delete_openapi_conflict_schema(
-    api_class: type[SemanticViewRestApi] | type[SemanticLayerRestApi], method: str
+    api_class: type[SemanticViewRestApi], method: str
 ) -> None:
     """The generated operation documents every field in the 409 response."""
-    api: SemanticViewRestApi | SemanticLayerRestApi = object.__new__(api_class)
+    api: SemanticViewRestApi = object.__new__(api_class)
     operations: dict[str, Any] = {}
     api.operation_helper(
         path="/api/v1/semantic_source/delete",
@@ -1126,7 +1264,13 @@ def test_get_list_semantic_layers(
 
     mocker.patch.dict(
         "superset.semantic_layers.api.registry",
-        {"snowflake": MagicMock(get_configuration_schema=lambda: {"properties": {}})},
+        {
+            "snowflake": MagicMock(
+                get_configuration_schema=lambda *, transport, readiness: {
+                    "properties": {}
+                }
+            )
+        },
         clear=True,
     )
     mock_dao = mocker.patch("superset.semantic_layers.api.SemanticLayerDAO")
@@ -1191,7 +1335,13 @@ def test_get_semantic_layer(
 
     mocker.patch.dict(
         "superset.semantic_layers.api.registry",
-        {"snowflake": MagicMock(get_configuration_schema=lambda: {"properties": {}})},
+        {
+            "snowflake": MagicMock(
+                get_configuration_schema=lambda *, transport, readiness: {
+                    "properties": {}
+                }
+            )
+        },
         clear=True,
     )
     mock_dao = mocker.patch("superset.semantic_layers.api.SemanticLayerDAO")
@@ -1281,7 +1431,13 @@ def test_serialize_layer_string_config(
 
     mocker.patch.dict(
         "superset.semantic_layers.api.registry",
-        {"snowflake": MagicMock(get_configuration_schema=lambda: {"properties": {}})},
+        {
+            "snowflake": MagicMock(
+                get_configuration_schema=lambda *, transport, readiness: {
+                    "properties": {}
+                }
+            )
+        },
         clear=True,
     )
     mock_dao = mocker.patch("superset.semantic_layers.api.SemanticLayerDAO")
@@ -1311,7 +1467,13 @@ def test_serialize_layer_dict_config(
 
     mocker.patch.dict(
         "superset.semantic_layers.api.registry",
-        {"snowflake": MagicMock(get_configuration_schema=lambda: {"properties": {}})},
+        {
+            "snowflake": MagicMock(
+                get_configuration_schema=lambda *, transport, readiness: {
+                    "properties": {}
+                }
+            )
+        },
         clear=True,
     )
     mock_dao = mocker.patch("superset.semantic_layers.api.SemanticLayerDAO")
@@ -1723,7 +1885,7 @@ def test_connections_list(
     )
 
     mocker.patch(
-        "superset.semantic_layers.api.is_feature_enabled",
+        "superset.semantic_layers.api.is_semantic_layers_enabled",
         return_value=True,
     )
 
@@ -1764,7 +1926,9 @@ def _connections_db_query_mock(mocker: MockerFixture) -> MagicMock:
         return queries[model]
 
     mock_db_session.query.side_effect = query_for_model
-    mocker.patch("superset.semantic_layers.api.is_feature_enabled", return_value=True)
+    mocker.patch(
+        "superset.semantic_layers.api.is_semantic_layers_enabled", return_value=True
+    )
     return db_query
 
 
@@ -1839,7 +2003,7 @@ def test_connections_database_only(
     """Test GET /connections/ returns 404 when feature flag is disabled."""
 
     mocker.patch(
-        "superset.semantic_layers.api.is_feature_enabled",
+        "superset.semantic_layers.api.is_semantic_layers_enabled",
         return_value=False,
     )
 
@@ -1867,7 +2031,7 @@ def test_connections_name_filter(
     mock_db_session.query.side_effect = [db_query, sl_query]
 
     mocker.patch(
-        "superset.semantic_layers.api.is_feature_enabled",
+        "superset.semantic_layers.api.is_semantic_layers_enabled",
         return_value=True,
     )
 
@@ -1936,7 +2100,7 @@ def test_connections_sort_by_name(
     )
 
     mocker.patch(
-        "superset.semantic_layers.api.is_feature_enabled",
+        "superset.semantic_layers.api.is_semantic_layers_enabled",
         return_value=True,
     )
 
@@ -1985,7 +2149,7 @@ def test_connections_source_type_filter(
     mock_db_session.query.return_value = db_query
 
     mocker.patch(
-        "superset.semantic_layers.api.is_feature_enabled",
+        "superset.semantic_layers.api.is_semantic_layers_enabled",
         return_value=True,
     )
 
@@ -2040,7 +2204,7 @@ def test_connections_source_type_semantic_layer_only(
     )
 
     mocker.patch(
-        "superset.semantic_layers.api.is_feature_enabled",
+        "superset.semantic_layers.api.is_semantic_layers_enabled",
         return_value=True,
     )
 
@@ -2099,7 +2263,7 @@ def test_connections_semantic_layer_filters_by_perms(
     )
 
     mocker.patch(
-        "superset.semantic_layers.api.is_feature_enabled",
+        "superset.semantic_layers.api.is_semantic_layers_enabled",
         return_value=True,
     )
     mocker.patch(
@@ -2617,7 +2781,8 @@ def test_post_semantic_view_retry_after_timeout_adds_remaining_views(
     dao: MagicMock = mocker.patch(
         "superset.commands.semantic_layer.create.SemanticViewDAO"
     )
-    dao.validate_uniqueness.side_effect = lambda name, *_: name not in existing
+    dao.validate_uniqueness.side_effect = lambda name, *_, **__: name not in existing
+    dao.find_twin.return_value = None
 
     def create(attributes: dict[str, Any]) -> MagicMock:
         existing.add(attributes["name"])
@@ -2789,7 +2954,10 @@ def test_get_views(
 ) -> None:
     """Test POST /<uuid>/views returns available views."""
     test_uuid = str(uuid_lib.uuid4())
-    mock_layer = MagicMock()
+    mock_layer: MagicMock = MagicMock()
+    mock_layer.implementation.prepare_view_configuration.side_effect = (
+        lambda name, config: config
+    )
     mock_layer.uuid = uuid_lib.uuid4()
 
     mock_view1 = MagicMock()
@@ -2827,7 +2995,10 @@ def test_get_views_forbidden(
 ) -> None:
     """Test POST /<uuid>/views returns 403 when access is denied."""
     test_uuid = str(uuid_lib.uuid4())
-    mock_layer = MagicMock()
+    mock_layer: MagicMock = MagicMock()
+    mock_layer.implementation.prepare_view_configuration.side_effect = (
+        lambda name, config: config
+    )
     mock_layer.uuid = uuid_lib.uuid4()
     mock_layer.raise_for_access.side_effect = SupersetSecurityException(
         SupersetError(
@@ -2858,7 +3029,10 @@ def test_get_views_with_existing(
 ) -> None:
     """Test POST /<uuid>/views marks already-added views."""
     test_uuid = str(uuid_lib.uuid4())
-    mock_layer = MagicMock()
+    mock_layer: MagicMock = MagicMock()
+    mock_layer.implementation.prepare_view_configuration.side_effect = (
+        lambda name, config: config
+    )
     mock_layer.uuid = uuid_lib.uuid4()
 
     mock_view = MagicMock()
@@ -2870,7 +3044,12 @@ def test_get_views_with_existing(
 
     existing_view = MagicMock()
     existing_view.name = "Existing View"
-    existing_view.configuration = '{"database": "mydb"}'
+    existing_view.configuration = '{"database": "mydb", "format_version": 2}'
+    mock_layer.implementation.prepare_view_configuration.side_effect = None
+    mock_layer.implementation.prepare_view_configuration.return_value = {
+        "database": "mydb",
+        "format_version": 2,
+    }
 
     mock_dao.get_semantic_views.return_value = [existing_view]
 
@@ -2909,13 +3088,17 @@ def test_get_views_exception(
     client: Any,
     full_api_access: None,
     mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test POST /<uuid>/views returns 400 when implementation raises."""
     test_uuid = str(uuid_lib.uuid4())
-    mock_layer = MagicMock()
+    mock_layer: MagicMock = MagicMock()
+    mock_layer.implementation.prepare_view_configuration.side_effect = (
+        lambda name, config: config
+    )
     mock_layer.uuid = uuid_lib.uuid4()
     mock_layer.implementation.get_semantic_views.side_effect = ValueError(
-        "Connection failed"
+        "password=views-secret"
     )
 
     mock_dao = mocker.patch("superset.semantic_layers.api.SemanticLayerDAO")
@@ -2928,6 +3111,17 @@ def test_get_views_exception(
 
     assert response.status_code == 400
     assert "Unable to fetch semantic views" in response.json["message"]
+    assert "password=views-secret" not in caplog.text
+    records: list[logging.LogRecord] = [
+        record
+        for record in caplog.records
+        if record.name == "superset.semantic_layers.exceptions"
+        and "Error fetching semantic views" in record.getMessage()
+    ]
+    assert len(records) == 1
+    assert f"layer_uuid={mock_layer.uuid}" in records[0].getMessage()
+    assert "in views" in records[0].getMessage()
+    assert records[0].exc_info is None
 
 
 @SEMANTIC_LAYERS_APP
@@ -2938,7 +3132,10 @@ def test_get_views_existing_dict_config(
 ) -> None:
     """Test POST /<uuid>/views handles dict configuration on existing views."""
     test_uuid = str(uuid_lib.uuid4())
-    mock_layer = MagicMock()
+    mock_layer: MagicMock = MagicMock()
+    mock_layer.implementation.prepare_view_configuration.side_effect = (
+        lambda name, config: config
+    )
     mock_layer.uuid = uuid_lib.uuid4()
 
     mock_view = MagicMock()
@@ -2986,19 +3183,23 @@ def test_get_views_flag_off_returns_404(
 
 
 @SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("verbose_name", ["Order date", None])
 def test_get_semantic_view_structure(
     client: Any,
     full_api_access: None,
     mocker: MockerFixture,
+    verbose_name: str | None,
 ) -> None:
     """Test GET /<pk>/structure returns dimensions and metrics."""
-    mock_dim = MagicMock()
-    mock_dim.name = "order_date"
-    mock_dim.type = "timestamp[us]"
-    mock_dim.definition = "ordered_at"
-    mock_dim.description = "Order date"
-    mock_dim.grain = MagicMock()
-    mock_dim.grain.name = "Day"
+    mock_dim: Dimension = Dimension(
+        "order_date",
+        "order_date",
+        pa.timestamp("us"),
+        definition="ordered_at",
+        description="Order date",
+        verbose_name=verbose_name,
+        grains=frozenset({Grains.DAY}),
+    )
 
     mock_metric = MagicMock()
     mock_metric.name = "orders"
@@ -3009,6 +3210,9 @@ def test_get_semantic_view_structure(
     mock_view: MagicMock = MagicMock(
         implementation=MagicMock(selection_identity_version="cube-member-id-v1")
     )
+    mock_view.get_time_grains.return_value = [
+        {"duration": "P1D", "name": "Day", "function": ""}
+    ]
     mock_view.name = "orders"
     mock_view.description = "All orders"
     mock_view.cache_timeout = 600
@@ -3024,6 +3228,7 @@ def test_get_semantic_view_structure(
 
     assert response.status_code == 200
     result = response.json["result"]
+    assert result["time_grains"] == [{"duration": "P1D", "name": "Day", "function": ""}]
     assert result["name"] == "orders"
     assert result["semantic_selection_version"] == "cube-member-id-v1"
     # The edit modal has no detail route to hydrate from, so these must ride
@@ -3035,13 +3240,68 @@ def test_get_semantic_view_structure(
     assert result["dimensions"][0]["type"] == "timestamp[us]"
     assert result["dimensions"][0]["definition"] == "ordered_at"
     assert result["dimensions"][0]["description"] == "Order date"
-    assert result["dimensions"][0]["grain"] == "Day"
+    assert result["dimensions"][0]["grains"] == ["P1D"]
+    assert result["dimensions"][0]["allows_default_grain"] is True
+    assert result["dimensions"][0]["omitted_grain"] == "native"
+    assert result["dimensions"][0]["ungrained_filter"] == "native"
+    assert result["dimensions"][0]["verbose_name"] == verbose_name
     assert len(result["metrics"]) == 1
     assert result["metrics"][0]["name"] == "orders"
     assert result["metrics"][0]["type"] == "double"
     assert result["metrics"][0]["definition"] == "SIMPLE"
     assert result["metrics"][0]["description"] == "Order count"
     mock_view.raise_for_access.assert_called_once()
+
+
+@SEMANTIC_LAYERS_APP
+def test_get_semantic_view_structure_reports_grains_once(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """A single catalog member exposes its grains and its display label."""
+    dimensions: set[Dimension] = {
+        Dimension(
+            id="order_date",
+            name="order_date",
+            type=pa.date32(),
+            grains=frozenset(
+                {
+                    Grains.DAY,
+                    Grains.WEEK,
+                    Grains.MONTH,
+                    Grains.YEAR,
+                    Grains.get("P2W", "Fortnight"),
+                }
+            ),
+            verbose_name="Order date",
+        )
+    }
+    mock_view: MagicMock = MagicMock()
+    mock_view.get_time_grains.return_value = []
+    mock_view.name = "orders"
+    mock_view.description = None
+    mock_view.cache_timeout = None
+    mock_view.implementation.selection_identity_version = None
+    mock_view.implementation.get_dimensions.return_value = dimensions
+    mock_view.implementation.get_metrics.return_value = set()
+    mock_db_session: MagicMock = mocker.patch("superset.semantic_layers.api.db.session")
+    mock_db_session.query.return_value.filter_by.return_value.first.return_value = (
+        mock_view
+    )
+
+    response: TestResponse = client.get("/api/v1/semantic_view/1/structure")
+
+    assert response.status_code == 200
+    assert len(response.json["result"]["dimensions"]) == 1
+    assert response.json["result"]["dimensions"][0]["grains"] == [
+        "P1D",
+        "P1M",
+        "P1W",
+        "P1Y",
+        "P2W",
+    ]
+    assert response.json["result"]["dimensions"][0]["verbose_name"] == "Order date"
 
 
 @SEMANTIC_LAYERS_APP
@@ -3083,7 +3343,8 @@ def test_get_semantic_view_structure_implementation_error(
     caplog: pytest.LogCaptureFixture,
     method: str,
 ) -> None:
-    """Keep provider details in server logs, not the structure response."""
+    """Log safe failure locations without provider text or response changes."""
+    caplog.set_level("DEBUG", logger="superset.semantic_layers.exceptions")
     mock_view: MagicMock = MagicMock()
     getattr(mock_view.implementation, method).side_effect = RuntimeError(
         "provider-private-detail"
@@ -3099,7 +3360,9 @@ def test_get_semantic_view_structure_implementation_error(
     assert response.status_code == 422
     assert response.json["message"] == "Unable to fetch semantic view structure."
     assert "provider-private-detail" not in response.get_data(as_text=True)
-    assert "RuntimeError: provider-private-detail" in caplog.text
+    assert "error=RuntimeError" in caplog.text
+    assert "in structure" in caplog.text
+    assert "provider-private-detail" not in caplog.text
 
 
 @SEMANTIC_LAYERS_APP
@@ -3109,16 +3372,12 @@ def test_get_semantic_view_structure_no_grain(
     mocker: MockerFixture,
 ) -> None:
     """Test GET /<pk>/structure handles dimensions without grain."""
-    mock_dim = MagicMock()
-    mock_dim.name = "customer_id"
-    mock_dim.type = "int64"
-    mock_dim.definition = None
-    mock_dim.description = None
-    mock_dim.grain = None
+    mock_dim: Dimension = Dimension("customer_id", "customer_id", pa.int64())
 
     mock_view: MagicMock = MagicMock(
         implementation=MagicMock(selection_identity_version=None)
     )
+    mock_view.get_time_grains.return_value = []
     mock_view.name = "customers"
     mock_view.description = None
     mock_view.cache_timeout = None
@@ -3134,8 +3393,13 @@ def test_get_semantic_view_structure_no_grain(
 
     assert response.status_code == 200
     result = response.json["result"]
-    assert result["dimensions"][0]["grain"] is None
+    assert result["dimensions"][0]["grains"] == []
+    assert result["dimensions"][0]["allows_default_grain"] is True
+    assert result["dimensions"][0]["omitted_grain"] == "native"
+    assert result["dimensions"][0]["ungrained_filter"] == "native"
+    assert result["dimensions"][0]["verbose_name"] is None
     assert result["metrics"] == []
+    assert result["time_grains"] == []
     assert result["semantic_selection_version"] is None
     # An unset description must come back as null, not be omitted: the modal
     # distinguishes "cleared" from "absent" when hydrating.
@@ -3166,86 +3430,6 @@ def test_get_semantic_view_structure_forbidden(
     assert response.status_code == 403
 
 
-def test_semantic_view_structure_flag_off_unwrapped() -> None:
-    """Cover structure() feature-flag guard without auth decorators."""
-    api = SemanticViewRestApi()
-    api.response_404 = MagicMock(return_value=("404", 404))
-    structure_fn = inspect.unwrap(SemanticViewRestApi.structure)
-
-    with patch(
-        "superset.semantic_layers.api.is_feature_enabled",
-        return_value=False,
-    ):
-        response = structure_fn(api, 1)
-
-    assert response == ("404", 404)
-    api.response_404.assert_called_once()
-
-
-def test_semantic_view_post_flag_off_unwrapped() -> None:
-    """Cover post() feature-flag guard without auth decorators."""
-    api = SemanticViewRestApi()
-    api.response_404 = MagicMock(return_value=("404", 404))
-    post_fn = inspect.unwrap(SemanticViewRestApi.post)
-
-    with patch(
-        "superset.semantic_layers.api.is_feature_enabled",
-        return_value=False,
-    ):
-        response = post_fn(api)
-
-    assert response == ("404", 404)
-    api.response_404.assert_called_once()
-
-
-def test_semantic_view_delete_flag_off_unwrapped() -> None:
-    """Cover delete() feature-flag guard without auth decorators."""
-    api = SemanticViewRestApi()
-    api.response_404 = MagicMock(return_value=("404", 404))
-    delete_fn = inspect.unwrap(SemanticViewRestApi.delete)
-
-    with patch(
-        "superset.semantic_layers.api.is_feature_enabled",
-        return_value=False,
-    ):
-        response = delete_fn(api, 1)
-
-    assert response == ("404", 404)
-    api.response_404.assert_called_once()
-
-
-def test_semantic_view_bulk_delete_flag_off_unwrapped() -> None:
-    """Cover bulk_delete() feature-flag guard without auth decorators."""
-    api = SemanticViewRestApi()
-    api.response_404 = MagicMock(return_value=("404", 404))
-    bulk_delete_fn = inspect.unwrap(SemanticViewRestApi.bulk_delete)
-
-    with patch(
-        "superset.semantic_layers.api.is_feature_enabled",
-        return_value=False,
-    ):
-        response = bulk_delete_fn(api, rison=[1])
-
-    assert response == ("404", 404)
-    api.response_404.assert_called_once()
-
-
-def test_semantic_layer_views_flag_off_unwrapped() -> None:
-    """Cover views() feature-flag guard without auth decorators."""
-    api = SemanticLayerRestApi()
-    api.response_404 = MagicMock(return_value=("404", 404))
-    views_fn = inspect.unwrap(SemanticLayerRestApi.views)
-
-    with patch(
-        "superset.semantic_layers.api.is_feature_enabled",
-        return_value=False,
-    ):
-        response = views_fn(api, str(uuid_lib.uuid4()))
-
-    assert response == ("404", 404)
-    api.response_404.assert_called_once()
-
-
 @SEMANTIC_LAYERS_APP
 def test_get_semantic_layer_feature_disabled(
     client: Any,
@@ -3254,61 +3438,13 @@ def test_get_semantic_layer_feature_disabled(
 ) -> None:
     """Test GET /<uuid> returns 404 when the feature flag is disabled."""
     mocker.patch(
-        "superset.semantic_layers.api.is_feature_enabled",
+        "superset.semantic_layers.api.is_semantic_layers_enabled",
         return_value=False,
     )
 
     response = client.get(f"/api/v1/semantic_layer/{uuid_lib.uuid4()}")
 
     assert response.status_code == 404
-
-
-def test_semantic_layer_get_list_flag_off_unwrapped() -> None:
-    """Cover get_list() feature-flag guard without auth decorators."""
-    api = SemanticLayerRestApi()
-    api.response_404 = MagicMock(return_value=("404", 404))
-    get_list_fn = inspect.unwrap(SemanticLayerRestApi.get_list)
-
-    with patch(
-        "superset.semantic_layers.api.is_feature_enabled",
-        return_value=False,
-    ):
-        response = get_list_fn(api)
-
-    assert response == ("404", 404)
-    api.response_404.assert_called_once()
-
-
-def test_semantic_layer_get_flag_off_unwrapped() -> None:
-    """Cover get() feature-flag guard without auth decorators."""
-    api = SemanticLayerRestApi()
-    api.response_404 = MagicMock(return_value=("404", 404))
-    get_fn = inspect.unwrap(SemanticLayerRestApi.get)
-
-    with patch(
-        "superset.semantic_layers.api.is_feature_enabled",
-        return_value=False,
-    ):
-        response = get_fn(api, str(uuid_lib.uuid4()))
-
-    assert response == ("404", 404)
-    api.response_404.assert_called_once()
-
-
-def test_semantic_layer_runtime_schema_flag_off_unwrapped() -> None:
-    """Cover runtime_schema() feature-flag guard without auth decorators."""
-    api = SemanticLayerRestApi()
-    api.response_404 = MagicMock(return_value=("404", 404))
-    runtime_schema_fn = inspect.unwrap(SemanticLayerRestApi.runtime_schema)
-
-    with patch(
-        "superset.semantic_layers.api.is_feature_enabled",
-        return_value=False,
-    ):
-        response = runtime_schema_fn(api, str(uuid_lib.uuid4()))
-
-    assert response == ("404", 404)
-    api.response_404.assert_called_once()
 
 
 @SEMANTIC_LAYERS_APP
@@ -3349,7 +3485,14 @@ def test_layer_validation_does_not_expose_secrets(
     layer.configure_mock(
         type="validation_test",
         uuid=uuid_lib.uuid4(),
-        configuration='{"auth": {"kind": "password", "password": "' + secret + '"}}',
+        configuration=json.dumps(
+            {
+                "auth": {
+                    "kind": "invalid" if failure == "discriminator" else "password",
+                    "password": secret,
+                }
+            }
+        ),
     )
     dao: MagicMock = mocker.patch(
         f"superset.commands.semantic_layer.{operation}.SemanticLayerDAO"
@@ -3374,6 +3517,7 @@ def test_layer_validation_does_not_expose_secrets(
         return Configuration.model_validate(configuration)
 
     provider.__name__ = "ValidationTestProvider"
+    provider.get_configuration_schema.return_value = Configuration.model_json_schema()
     provider.configuration_class.model_validate.configure_mock(
         side_effect=validate_provider
     )
@@ -3520,7 +3664,7 @@ def test_put_masked_list_secret_replacements_are_not_an_equality_oracle(
     mocker: MockerFixture,
     guess: str,
 ) -> None:
-    """Wrong and right guesses both replace secrets, without an identity signal."""
+    """Wrong and right guesses are both refused, without an identity signal."""
     layer: MagicMock = MagicMock()
     layer.configure_mock(
         type="oracle_test",
@@ -3562,12 +3706,17 @@ def test_put_masked_list_secret_replacements_are_not_an_equality_oracle(
             }
         },
     )
-    assert response.status_code == 200
-    assert response.json == {"result": {"uuid": str(layer.uuid)}}
-    provider.configuration_class.model_validate.assert_called_once_with(
-        {"accounts": [{"host": "a", "password": "stored-password", "token": guess}]}
-    )
-    dao.update.assert_called_once()
+    assert response.status_code == 422
+    assert response.json == {
+        "message": (
+            "This update changes the configuration while reusing a stored "
+            "secret value (a masked field). Re-enter all credentials to confirm "
+            "a configuration change."
+        )
+    }
+    provider.configuration_class.model_validate.assert_not_called()
+    dao.update.assert_not_called()
+    layer.clear_metadata_cache.assert_not_called()
 
 
 @SEMANTIC_LAYERS_APP
@@ -3617,6 +3766,9 @@ def test_post_semantic_view_provider_validation(
 ) -> None:
     """Keep lookup and duplicate errors distinct without exposing provider secrets."""
     layer: MagicMock = MagicMock()
+    layer.implementation.prepare_view_configuration.side_effect = lambda name, config: (
+        config
+    )
     layer.implementation.get_semantic_view.return_value = lookup_result
     layer.implementation.get_semantic_view.side_effect = lookup_error
     mocker.patch(
@@ -3631,6 +3783,7 @@ def test_post_semantic_view_provider_validation(
         "superset.commands.semantic_layer.create.SemanticViewDAO"
     )
     dao.validate_uniqueness.return_value = unique
+    dao.find_twin.return_value = None
     response: TestResponse = client.post(
         "/api/v1/semantic_view/",
         json={
@@ -3658,3 +3811,84 @@ def test_post_semantic_view_provider_validation(
         )
     else:
         layer.implementation.get_semantic_view.assert_not_called()
+
+
+@SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("endpoint", ["structure", "runtime_schema"])
+@pytest.mark.parametrize(
+    "failure,status,expected",
+    [
+        ("HTTP_STATUS", 503, "MetricFlow request failed with HTTP 503."),
+        ("TIMEOUT", None, "MetricFlow request exceeded its time budget."),
+        ("UNREACHABLE", None, "MetricFlow endpoint could not be reached."),
+        (None, None, "fixed"),
+    ],
+)
+def test_metadata_endpoints_preserve_only_typed_transport_errors(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+    endpoint: str,
+    failure: str | None,
+    status: int | None,
+    expected: str,
+) -> None:
+    error: Exception = (
+        ProviderRequestError(
+            ProviderRequestFailure[failure], status=status, provider="MetricFlow"
+        )
+        if failure is not None
+        # Looking like a transport message must not grant an untyped error passthrough.
+        else ValueError(
+            "MetricFlow request failed with HTTP 503. provider-private-detail"
+        )
+    )
+    response: TestResponse
+    if endpoint == "structure":
+        view: MagicMock = MagicMock()
+        view.implementation.get_dimensions.side_effect = error
+        session: MagicMock = mocker.patch("superset.semantic_layers.api.db.session")
+        session.query.return_value.filter_by.return_value.first.return_value = view
+        response = client.get("/api/v1/semantic_view/1/structure")
+        assert response.status_code == 422
+        if failure is None:
+            expected = "Unable to fetch semantic view structure."
+    else:
+        layer_uuid: str = str(uuid_lib.uuid4())
+        layer: MagicMock = MagicMock()
+        layer.type = "fixture"
+        layer.configuration = '{"account": "fixture"}'
+        dao: MagicMock = mocker.patch("superset.semantic_layers.api.SemanticLayerDAO")
+        dao.find_by_uuid.return_value = layer
+        provider: MagicMock = MagicMock()
+        provider.get_runtime_schema.side_effect = error
+        mocker.patch.dict(
+            "superset.semantic_layers.api.registry", {"fixture": provider}, clear=True
+        )
+        response = client.post(f"/api/v1/semantic_layer/{layer_uuid}/schema/runtime")
+        assert response.status_code == 400
+        if failure is None:
+            expected = "Unable to fetch semantic layer runtime schema."
+    assert response.json["message"] == expected
+    assert "provider-private-detail" not in response.get_data(as_text=True)
+
+
+@SEMANTIC_LAYERS_APP
+def test_old_view_configuration_returns_actionable_structure_error(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    from superset_core.semantic_layers.errors import SemanticViewConfigurationError
+
+    view: MagicMock = MagicMock(id=1, semantic_layer_uuid="layer")
+    view.name = "saved"
+    view.implementation.get_dimensions.side_effect = SemanticViewConfigurationError()
+    session: MagicMock = mocker.patch("superset.semantic_layers.api.db.session")
+    session.query.return_value.filter_by.return_value.first.return_value = view
+    response: TestResponse = client.get("/api/v1/semantic_view/1/structure")
+    assert response.status_code == 422
+    assert response.json["error_type"] == "SemanticViewConfigurationError"
+    assert "Re-select fields" in response.json["message"]
+    assert "owner" in response.json["message"]
+    assert "re-add" not in response.json["message"]

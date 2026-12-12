@@ -16,10 +16,12 @@
 # under the License.
 
 from collections.abc import Callable, Iterator
+from copy import deepcopy
 from dataclasses import replace
 from datetime import date, datetime, time, timezone
 from itertools import permutations
-from typing import Any
+from logging import LogRecord
+from typing import Any, cast
 from unittest.mock import MagicMock, Mock
 from zoneinfo import ZoneInfo
 
@@ -29,18 +31,25 @@ import pyarrow as pa
 import pytest
 from freezegun import freeze_time
 from pytest_mock import MockerFixture
-from superset_core.semantic_layers.errors import SemanticResultCompletenessReason
+from superset_core.semantic_layers.errors import (
+    SemanticQueryErrorCode,
+    SemanticQueryRejectedError,
+    SemanticResultCompletenessReason,
+)
 from superset_core.semantic_layers.types import (
     AdhocExpression,
     Dimension,
+    DimensionSelection,
     Filter,
     FilterExpression,
     Grain,
+    GrainDefault,
     Grains,
     GroupLimit,
     Metric,
     Operator,
     OrderDirection,
+    OrFilter,
     PredicateType,
     SemanticQuery,
     SemanticRequest,
@@ -53,11 +62,16 @@ from superset.common.chart_data import ChartDataResultFormat, ChartDataResultTyp
 from superset.common.query_context import QueryContext
 from superset.common.query_object import QueryObject
 from superset.common.query_object_factory import QueryObjectFactory
+from superset.constants import NO_TIME_RANGE
 from superset.exceptions import QueryObjectValidationError
 from superset.models.helpers import QueryResult
 from superset.semantic_layers import mapper
 from superset.semantic_layers.cache import SemanticCacheOutcome
-from superset.semantic_layers.exceptions import DiscoveryTarget
+from superset.semantic_layers.dimension_resolution import GrainSelectionError
+from superset.semantic_layers.exceptions import (
+    DiscoveryTarget,
+    SemanticLayerQueryRejectedError,
+)
 from superset.semantic_layers.mapper import (
     _coerce_scalar_filter_value,
     _convert_query_object_filter,
@@ -79,11 +93,12 @@ from superset.semantic_layers.mapper import (
     _ViewMetadata,
     get_results,
     map_query_object,
+    SemanticQueryInputError,
     validate_query_object,
     ValidatedQueryObject,
     ValidatedQueryObjectFilterClause,
 )
-from superset.superset_typing import AdhocColumn
+from superset.superset_typing import AdhocColumn, QueryObjectDict
 from superset.utils.core import FilterOperator
 
 # Alias for convenience
@@ -111,12 +126,20 @@ def test_default_resolution_exhausts_catalog_orders(
     selected_grain: str | None,
 ) -> None:
     """Every seed exercises all 24 orders, including both name-map entry paths."""
-    variants: tuple[Dimension, ...] = tuple(
-        Dimension(str(index), "event_time", pa.timestamp("us"), grain=grain)
-        for index, grain in enumerate((None, Grains.DAY, Grains.MONTH, Grains.YEAR))
+    catalog: Dimension = Dimension(
+        "event_time",
+        "event_time",
+        pa.timestamp("us"),
+        grains=frozenset({Grains.DAY, Grains.MONTH, Grains.YEAR}),
     )
-    raw: Dimension = variants[0]
-    grouped: Dimension = variants[2] if selected_grain else raw
+    variants: tuple[Dimension, ...] = (
+        catalog,
+        *(Dimension(str(index), str(index), pa.string()) for index in range(3)),
+    )
+    raw: DimensionSelection = DimensionSelection(catalog)
+    grouped: DimensionSelection = DimensionSelection(
+        catalog, Grains.MONTH if selected_grain else None
+    )
     datasource: MagicMock = mocker.MagicMock()
     datasource.implementation = AbcOnlyView(
         OrderedDimensions(tuple(variants[index] for index in ordering)), set()
@@ -147,7 +170,7 @@ def test_default_resolution_exhausts_catalog_orders(
             ),
         )
         if selected_grain:
-            assert axis_spy.call_args.args[1]["event_time"] is raw
+            assert axis_spy.call_args.args[1]["event_time"] is catalog
         else:
             axis_spy.assert_not_called()
         return
@@ -183,13 +206,22 @@ def test_default_resolution_exhausts_catalog_orders(
 
 @pytest.mark.parametrize("axis", [True, False])
 @pytest.mark.parametrize("ordering", [(0, 1), (1, 0)])
-def test_default_grouping_without_raw_uses_finest_grain(
+def test_default_grouping_uses_declared_fallback(
     mocker: MockerFixture, axis: bool, ordering: tuple[int, ...]
 ) -> None:
-    """Neither default-axis nor non-axis grouping depends on catalog ordering."""
+    """Default grouping follows the declared fallback in every catalog order."""
+    catalog: Dimension = Dimension(
+        "event_time",
+        "event_time",
+        pa.timestamp("us"),
+        grains=frozenset({Grains.HOUR, Grains.DAY}),
+        allows_default_grain=False,
+        omitted_grain=Grains.HOUR,
+        ungrained_filter=Grains.HOUR,
+    )
     variants: tuple[Dimension, ...] = (
-        Dimension("hour", "event_time", pa.timestamp("us"), grain=Grains.HOUR),
-        Dimension("day", "event_time", pa.timestamp("us"), grain=Grains.DAY),
+        catalog,
+        Dimension("unused", "unused", pa.string()),
     )
     other: Dimension = Dimension("other", "other", pa.timestamp("us"))
     datasource: MagicMock = mocker.MagicMock()
@@ -203,20 +235,32 @@ def test_default_grouping_without_raw_uses_finest_grain(
         metrics=[],
         granularity="event_time" if axis else "other",
     )
-    assert map_query_object(query)[0].dimensions == [variants[0]]
+    assert map_query_object(query)[0].dimensions == [
+        DimensionSelection(catalog, Grains.HOUR)
+    ]
 
 
 @pytest.mark.parametrize("entry", ["validation", "mapping"])
 @pytest.mark.parametrize("grain", [None, Grains.MONTH])
-def test_ambiguous_grain_ids_are_rejected(
+def test_ambiguous_catalog_names_are_rejected(
     mocker: MockerFixture, entry: str, grain: Grain | None
 ) -> None:
-    """A preferred raw variant must not hide an ambiguous non-default grain."""
+    """Duplicate catalog names remain ambiguous regardless of supported grains."""
     datasource: MagicMock = mocker.MagicMock()
     datasource.implementation = AbcOnlyView(
         {
-            Dimension("a", "event_time", pa.timestamp("us"), grain=grain),
-            Dimension("b", "event_time", pa.timestamp("us"), grain=grain),
+            Dimension(
+                "a",
+                "event_time",
+                pa.timestamp("us"),
+                grains=frozenset({grain}) if grain else frozenset(),
+            ),
+            Dimension(
+                "b",
+                "event_time",
+                pa.timestamp("us"),
+                grains=frozenset({grain}) if grain else frozenset(),
+            ),
             Dimension("raw", "event_time", pa.timestamp("us")),
         },
         set(),
@@ -265,6 +309,13 @@ class MockSemanticView:
     def get_metrics(self) -> set[Metric]:
         return self._metrics
 
+    def get_compatible_dimensions(
+        self,
+        selected_metrics: set[Metric],
+        selected_dimensions: set[DimensionSelection],
+    ) -> set[Dimension]:
+        return self._dimensions
+
 
 class AbcOnlyView(SemanticView):
     """Strictly ABC-compliant view: implements ONLY the abstract surface.
@@ -297,7 +348,7 @@ class AbcOnlyView(SemanticView):
         return self.__metrics
 
     def get_values(
-        self, dimension: Dimension, filters: set[Filter] | None = None
+        self, dimension: DimensionSelection, filters: set[Filter] | None = None
     ) -> SemanticResult:
         raise NotImplementedError
 
@@ -308,14 +359,18 @@ class AbcOnlyView(SemanticView):
         raise NotImplementedError
 
     def get_compatible_metrics(
-        self, selected_metrics: set[Metric], selected_dimensions: set[Dimension]
+        self,
+        selected_metrics: set[Metric],
+        selected_dimensions: set[DimensionSelection],
     ) -> set[Metric]:
         raise NotImplementedError
 
     def get_compatible_dimensions(
-        self, selected_metrics: set[Metric], selected_dimensions: set[Dimension]
+        self,
+        selected_metrics: set[Metric],
+        selected_dimensions: set[DimensionSelection],
     ) -> set[Dimension]:
-        raise NotImplementedError
+        return self.__dimensions
 
 
 @pytest.fixture
@@ -326,7 +381,7 @@ def mock_datasource(mocker: MockerFixture) -> MagicMock:
     datasource = mocker.Mock()
 
     # Create dimensions
-    time_dim = Dimension(
+    time_dim: Dimension = Dimension(
         id="orders.order_date",
         name="order_date",
         type=pa.utf8(),
@@ -442,6 +497,9 @@ def test_get_filters_from_extras_rejects_sql(extras: dict[str, str]) -> None:
     [
         {"where": "customer_id > 100"},
         {"having": "SUM(sales) > 1000"},
+        {"having": "SUM(sales) != 1000"},
+        {"having": "MAX(category) NOT LIKE 'a%'"},
+        {"having": "MAX(category) NOT ILIKE 'A%'"},
         {"where": "region = 'US'", "having": "COUNT(*) > 10"},
     ],
 )
@@ -544,13 +602,13 @@ def test_get_time_filter_with_granularity(mock_datasource: MagicMock) -> None:
     assert result == {
         Filter(
             type=PredicateType.WHERE,
-            column=all_dimensions["order_date"],
+            column=DimensionSelection(all_dimensions["order_date"]),
             operator=Operator.GREATER_THAN_OR_EQUAL,
             value=from_dttm,
         ),
         Filter(
             type=PredicateType.WHERE,
-            column=all_dimensions["order_date"],
+            column=DimensionSelection(all_dimensions["order_date"]),
             operator=Operator.LESS_THAN,
             value=to_dttm,
         ),
@@ -587,7 +645,7 @@ def test_convert_query_object_filter_in(mock_datasource: MagicMock) -> None:
     assert result == {
         Filter(
             type=PredicateType.WHERE,
-            column=all_dimensions["category"],
+            column=DimensionSelection(all_dimensions["category"]),
             operator=Operator.IN,
             value=frozenset({"Electronics", "Books"}),
         )
@@ -619,9 +677,23 @@ def test_convert_query_object_filter_ilike(
         assert result is not None
         assert len(result) == 1
         converted: FilterExpression = next(iter(result))
+        if expected == Operator.NOT_ILIKE:
+            assert isinstance(converted, OrFilter)
+            assert (
+                Filter(
+                    PredicateType.WHERE,
+                    DimensionSelection(all_dimensions["category"]),
+                    Operator.IS_NULL,
+                    None,
+                )
+                in converted.filters
+            )
+            converted = next(
+                leaf for leaf in converted.filters if leaf.operator == expected
+            )
         assert isinstance(converted, Filter)
         assert converted.operator == expected
-        assert converted.column == all_dimensions["category"]
+        assert converted.column == DimensionSelection(all_dimensions["category"])
         assert converted.value == "%book%"
 
 
@@ -643,11 +715,89 @@ def test_convert_query_object_filter_is_null(mock_datasource: MagicMock) -> None
     assert result == {
         Filter(
             type=PredicateType.WHERE,
-            column=all_dimensions["region"],
+            column=DimensionSelection(all_dimensions["region"]),
             operator=Operator.IS_NULL,
             value=None,
         )
     }
+
+
+@pytest.mark.parametrize(
+    "op, expected",
+    [
+        (FilterOperator.IS_NULL, Operator.IS_NULL),
+        (FilterOperator.IS_NOT_NULL, Operator.IS_NOT_NULL),
+    ],
+)
+@pytest.mark.parametrize("col", ["region", "order_date"])
+def test_map_query_object_null_filter_without_val(
+    mock_datasource: MagicMock,
+    op: FilterOperator,
+    expected: Operator,
+    col: str,
+) -> None:
+    """
+    Unary NULL filters arrive without a ``val`` key, as the frontend sends them.
+    """
+    all_dimensions: dict[str, Dimension] = {
+        dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
+    }
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=["total_sales"],
+        columns=["category"],
+        filters=[{"op": op.value, "col": col}],
+    )
+
+    query: SemanticQuery
+    (query,) = map_query_object(query_object)
+
+    assert query.filters == {
+        Filter(
+            type=PredicateType.WHERE,
+            column=DimensionSelection(all_dimensions[col]),
+            operator=expected,
+            value=None,
+        )
+    }
+
+
+@pytest.mark.parametrize(
+    "op, filter_",
+    [
+        *(
+            (op, filter_)
+            for op in (
+                FilterOperator.IN,
+                FilterOperator.NOT_IN,
+                FilterOperator.GREATER_THAN,
+                FilterOperator.LIKE,
+            )
+            for filter_ in ({}, {"val": None})
+        ),
+        # An explicit null range stays a no-op; a range never sent is rejected.
+        (FilterOperator.TEMPORAL_RANGE, {}),
+    ],
+)
+def test_convert_query_object_filter_requires_value(
+    mock_datasource: MagicMock,
+    op: FilterOperator,
+    filter_: dict[str, None],
+) -> None:
+    """
+    A missing value is rejected, not turned into IS NULL or dropped.
+    """
+    all_dimensions: dict[str, Dimension] = {
+        dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
+    }
+    clause: ValidatedQueryObjectFilterClause = {
+        "op": op.value,
+        "col": "region",
+        **filter_,  # type: ignore[typeddict-item]
+    }
+
+    with pytest.raises(QueryObjectValidationError, match="required|Must specify"):
+        _convert_query_object_filter(clause, all_dimensions)
 
 
 def test_get_filters_from_query_object_basic(mock_datasource: MagicMock) -> None:
@@ -672,13 +822,13 @@ def test_get_filters_from_query_object_basic(mock_datasource: MagicMock) -> None
     assert result == {
         Filter(
             type=PredicateType.WHERE,
-            column=all_dimensions["order_date"],
+            column=DimensionSelection(all_dimensions["order_date"]),
             operator=Operator.GREATER_THAN_OR_EQUAL,
             value=datetime(2025, 10, 15),
         ),
         Filter(
             type=PredicateType.WHERE,
-            column=all_dimensions["order_date"],
+            column=DimensionSelection(all_dimensions["order_date"]),
             operator=Operator.LESS_THAN,
             value=datetime(2025, 10, 22),
         ),
@@ -735,13 +885,13 @@ def test_get_filters_from_query_object_with_fetch_values(
     assert result == {
         Filter(
             type=PredicateType.WHERE,
-            column=all_dimensions["order_date"],
+            column=DimensionSelection(all_dimensions["order_date"]),
             operator=Operator.GREATER_THAN_OR_EQUAL,
             value=datetime(2025, 10, 15),
         ),
         Filter(
             type=PredicateType.WHERE,
-            column=all_dimensions["order_date"],
+            column=DimensionSelection(all_dimensions["order_date"]),
             operator=Operator.LESS_THAN,
             value=datetime(2025, 10, 22),
         ),
@@ -930,6 +1080,134 @@ def test_get_group_limit_from_query_object_with_group_others(
     assert result.group_others is True
 
 
+@pytest.mark.parametrize(
+    ("order_desc", "direction"),
+    [(True, OrderDirection.DESC), (False, OrderDirection.ASC)],
+)
+def test_get_group_limit_without_sort_by_ranks_by_first_metric(
+    mock_datasource: MagicMock, order_desc: bool, direction: OrderDirection
+) -> None:
+    """
+    With no series limit metric ("Sort by" empty), the series are ranked by the
+    first chart metric, as datasets do, instead of leaving the provider to rank
+    them by name.
+    """
+    all_metrics: dict[str, Metric] = {
+        metric.name: metric for metric in mock_datasource.implementation.get_metrics()
+    }
+    all_dimensions: dict[str, Dimension] = {
+        dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
+    }
+    ranking: dict[str, DimensionSelection] = {
+        name: DimensionSelection(dimension)
+        for name, dimension in all_dimensions.items()
+    }
+
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=["order_count", "total_sales"],
+        columns=["category"],
+        series_columns=["category"],
+        series_limit=5,
+        series_limit_metric=None,
+        order_desc=order_desc,
+    )
+
+    result: GroupLimit | None = _get_group_limit_from_query_object(
+        query_object,
+        all_metrics,
+        all_dimensions=all_dimensions,
+        ranking_dimensions=ranking,
+    )
+
+    assert result == GroupLimit(
+        top=5,
+        dimensions=[ranking["category"]],
+        metric=all_metrics["order_count"],
+        direction=direction,
+        group_others=False,
+        filters=None,
+    )
+
+
+def test_get_group_limit_explicit_sort_by_wins_over_first_metric(
+    mock_datasource: MagicMock,
+) -> None:
+    """
+    An explicit "Sort by" metric still ranks the series, even when it is not the
+    first chart metric.
+    """
+    all_metrics: dict[str, Metric] = {
+        metric.name: metric for metric in mock_datasource.implementation.get_metrics()
+    }
+    all_dimensions: dict[str, Dimension] = {
+        dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
+    }
+    ranking: dict[str, DimensionSelection] = {
+        name: DimensionSelection(dimension)
+        for name, dimension in all_dimensions.items()
+    }
+
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=["order_count", "total_sales"],
+        columns=["category"],
+        series_columns=["category"],
+        series_limit=5,
+        series_limit_metric="total_sales",
+        order_desc=False,
+    )
+
+    result: GroupLimit | None = _get_group_limit_from_query_object(
+        query_object,
+        all_metrics,
+        all_dimensions=all_dimensions,
+        ranking_dimensions=ranking,
+    )
+
+    assert result
+    assert result.metric == all_metrics["total_sales"]
+    assert result.direction == OrderDirection.ASC
+
+
+def test_get_group_limit_without_sort_by_or_metrics_has_no_rank_metric(
+    mock_datasource: MagicMock,
+) -> None:
+    """
+    With neither a "Sort by" metric nor chart metrics there is nothing to rank by,
+    so the group limit carries no metric, as before.
+    """
+    all_metrics: dict[str, Metric] = {
+        metric.name: metric for metric in mock_datasource.implementation.get_metrics()
+    }
+    all_dimensions: dict[str, Dimension] = {
+        dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
+    }
+    ranking: dict[str, DimensionSelection] = {
+        name: DimensionSelection(dimension)
+        for name, dimension in all_dimensions.items()
+    }
+
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=[],
+        columns=["category"],
+        series_columns=["category"],
+        series_limit=5,
+        series_limit_metric=None,
+    )
+
+    result: GroupLimit | None = _get_group_limit_from_query_object(
+        query_object,
+        all_metrics,
+        all_dimensions=all_dimensions,
+        ranking_dimensions=ranking,
+    )
+
+    assert result
+    assert result.metric is None
+
+
 def test_get_group_limit_filters_no_inner_bounds(mock_datasource: MagicMock) -> None:
     """
     Test that None is returned when no inner bounds.
@@ -1004,13 +1282,13 @@ def test_get_group_limit_filters_different_bounds(mock_datasource: MagicMock) ->
     assert result == {
         Filter(
             type=PredicateType.WHERE,
-            column=all_dimensions["order_date"],
+            column=DimensionSelection(all_dimensions["order_date"]),
             operator=Operator.GREATER_THAN_OR_EQUAL,
             value=datetime(2025, 9, 22),
         ),
         Filter(
             type=PredicateType.WHERE,
-            column=all_dimensions["order_date"],
+            column=DimensionSelection(all_dimensions["order_date"]),
             operator=Operator.LESS_THAN,
             value=datetime(2025, 10, 22),
         ),
@@ -1071,38 +1349,41 @@ def test_map_query_object_basic(mock_datasource: MagicMock) -> None:
                 ),
             ],
             dimensions=[
-                Dimension(
-                    id="products.category",
-                    name="category",
-                    type=pa.utf8(),
-                    definition="category",
-                    description="Product category",
-                    grain=None,
+                DimensionSelection(
+                    Dimension(
+                        id="products.category",
+                        name="category",
+                        type=pa.utf8(),
+                        definition="category",
+                        description="Product category",
+                    )
                 ),
             ],
             filters={
                 Filter(
                     type=PredicateType.WHERE,
-                    column=Dimension(
-                        id="orders.order_date",
-                        name="order_date",
-                        type=pa.utf8(),
-                        definition="order_date",
-                        description="Order date",
-                        grain=None,
+                    column=DimensionSelection(
+                        Dimension(
+                            id="orders.order_date",
+                            name="order_date",
+                            type=pa.utf8(),
+                            definition="order_date",
+                            description="Order date",
+                        )
                     ),
                     operator=Operator.GREATER_THAN_OR_EQUAL,
                     value=datetime(2025, 10, 15, 0, 0),
                 ),
                 Filter(
                     type=PredicateType.WHERE,
-                    column=Dimension(
-                        id="orders.order_date",
-                        name="order_date",
-                        type=pa.utf8(),
-                        definition="order_date",
-                        description="Order date",
-                        grain=None,
+                    column=DimensionSelection(
+                        Dimension(
+                            id="orders.order_date",
+                            name="order_date",
+                            type=pa.utf8(),
+                            definition="order_date",
+                            description="Order date",
+                        )
                     ),
                     operator=Operator.LESS_THAN,
                     value=datetime(2025, 10, 22, 0, 0),
@@ -1123,10 +1404,12 @@ def test_map_query_object_preserves_order_while_deduplicating_columns(
 ) -> None:
     """Requested order survives deterministic raw/explicit grain selection."""
     category: Dimension = Dimension("category", "category", pa.string())
-    raw: Dimension = Dimension("date.raw", "event_time", pa.timestamp("us"))
-    month: Dimension = replace(raw, id="date.month", grain=Grains.MONTH)
+    raw: Dimension = Dimension(
+        "date.raw", "event_time", pa.timestamp("us"), grains=frozenset({Grains.MONTH})
+    )
+    month: DimensionSelection = DimensionSelection(raw, Grains.MONTH)
     mock_datasource.implementation = AbcOnlyView(
-        OrderedDimensions((month, raw, category)), set()
+        OrderedDimensions((raw, category)), set()
     )
     query_object: ValidatedQueryObject = ValidatedQueryObject(
         datasource=mock_datasource,
@@ -1138,7 +1421,10 @@ def test_map_query_object_preserves_order_while_deduplicating_columns(
 
     result: list[SemanticQuery] = map_query_object(query_object)
 
-    assert result[0].dimensions == [category, month if selected_grain else raw]
+    assert result[0].dimensions == [
+        DimensionSelection(category),
+        month if selected_grain else DimensionSelection(raw),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1162,7 +1448,10 @@ def test_map_query_object_keeps_requested_non_temporal_column_order(
 
     result: list[SemanticQuery] = map_query_object(query)
 
-    assert result[0].dimensions == [region, category]
+    assert result[0].dimensions == [
+        DimensionSelection(region),
+        DimensionSelection(category),
+    ]
 
 
 def test_map_query_object_with_time_offsets(mock_datasource: MagicMock) -> None:
@@ -1186,26 +1475,28 @@ def test_map_query_object_with_time_offsets(mock_datasource: MagicMock) -> None:
     assert result[0].filters == {
         Filter(
             type=PredicateType.WHERE,
-            column=Dimension(
-                id="orders.order_date",
-                name="order_date",
-                type=pa.utf8(),
-                definition="order_date",
-                description="Order date",
-                grain=None,
+            column=DimensionSelection(
+                Dimension(
+                    id="orders.order_date",
+                    name="order_date",
+                    type=pa.utf8(),
+                    definition="order_date",
+                    description="Order date",
+                )
             ),
             operator=Operator.GREATER_THAN_OR_EQUAL,
             value=datetime(2025, 10, 15, 0, 0),
         ),
         Filter(
             type=PredicateType.WHERE,
-            column=Dimension(
-                id="orders.order_date",
-                name="order_date",
-                type=pa.utf8(),
-                definition="order_date",
-                description="Order date",
-                grain=None,
+            column=DimensionSelection(
+                Dimension(
+                    id="orders.order_date",
+                    name="order_date",
+                    type=pa.utf8(),
+                    definition="order_date",
+                    description="Order date",
+                )
             ),
             operator=Operator.LESS_THAN,
             value=datetime(2025, 10, 22, 0, 0),
@@ -1214,26 +1505,28 @@ def test_map_query_object_with_time_offsets(mock_datasource: MagicMock) -> None:
     assert result[1].filters == {
         Filter(
             type=PredicateType.WHERE,
-            column=Dimension(
-                id="orders.order_date",
-                name="order_date",
-                type=pa.utf8(),
-                definition="order_date",
-                description="Order date",
-                grain=None,
+            column=DimensionSelection(
+                Dimension(
+                    id="orders.order_date",
+                    name="order_date",
+                    type=pa.utf8(),
+                    definition="order_date",
+                    description="Order date",
+                )
             ),
             operator=Operator.GREATER_THAN_OR_EQUAL,
             value=datetime(2025, 10, 8, 0, 0),
         ),
         Filter(
             type=PredicateType.WHERE,
-            column=Dimension(
-                id="orders.order_date",
-                name="order_date",
-                type=pa.utf8(),
-                definition="order_date",
-                description="Order date",
-                grain=None,
+            column=DimensionSelection(
+                Dimension(
+                    id="orders.order_date",
+                    name="order_date",
+                    type=pa.utf8(),
+                    definition="order_date",
+                    description="Order date",
+                )
             ),
             operator=Operator.LESS_THAN,
             value=datetime(2025, 10, 15, 0, 0),
@@ -1242,26 +1535,28 @@ def test_map_query_object_with_time_offsets(mock_datasource: MagicMock) -> None:
     assert result[2].filters == {
         Filter(
             type=PredicateType.WHERE,
-            column=Dimension(
-                id="orders.order_date",
-                name="order_date",
-                type=pa.utf8(),
-                definition="order_date",
-                description="Order date",
-                grain=None,
+            column=DimensionSelection(
+                Dimension(
+                    id="orders.order_date",
+                    name="order_date",
+                    type=pa.utf8(),
+                    definition="order_date",
+                    description="Order date",
+                )
             ),
             operator=Operator.GREATER_THAN_OR_EQUAL,
             value=datetime(2025, 9, 15, 0, 0),
         ),
         Filter(
             type=PredicateType.WHERE,
-            column=Dimension(
-                id="orders.order_date",
-                name="order_date",
-                type=pa.utf8(),
-                definition="order_date",
-                description="Order date",
-                grain=None,
+            column=DimensionSelection(
+                Dimension(
+                    id="orders.order_date",
+                    name="order_date",
+                    type=pa.utf8(),
+                    definition="order_date",
+                    description="Order date",
+                )
             ),
             operator=Operator.LESS_THAN,
             value=datetime(2025, 9, 22, 0, 0),
@@ -1269,12 +1564,12 @@ def test_map_query_object_with_time_offsets(mock_datasource: MagicMock) -> None:
     }
 
 
-def _make_grain_variant_datasource(
+def _make_grain_catalog_datasource(
     mocker: MockerFixture,
     granularity_dim_grain: Grain | None,
     extra_dim_grain: Grain | None = None,
 ) -> MagicMock:
-    """Datasource with raw + Hour + Day variants on ``order_date``."""
+    """Datasource with native, Hour and Day support on one catalog member."""
     datasource = mocker.Mock()
     base = {
         "id": "orders.order_date",
@@ -1283,10 +1578,8 @@ def _make_grain_variant_datasource(
         "description": "Order date",
         "definition": "order_date",
     }
-    date_variants = {
-        Dimension(**base, grain=None),
-        Dimension(**base, grain=Grains.HOUR),
-        Dimension(**base, grain=Grains.DAY),
+    date_variants: set[Dimension] = {
+        Dimension(**base, grains=frozenset({Grains.HOUR, Grains.DAY}))
     }
     category = Dimension(
         id="products.category",
@@ -1312,11 +1605,11 @@ def _make_grain_variant_datasource(
     return datasource
 
 
-def test_map_query_object_picks_grain_variant_matching_user_selection(
+def test_map_query_object_selects_requested_grain(
     mocker: MockerFixture,
 ) -> None:
-    """Only the variant matching the user's grain is sent through."""
-    datasource = _make_grain_variant_datasource(
+    """Only the requested grain is sent to the provider."""
+    datasource: MagicMock = _make_grain_catalog_datasource(
         mocker, granularity_dim_grain=Grains.DAY
     )
     query_object = ValidatedQueryObject(
@@ -1373,7 +1666,7 @@ def test_sunburst_grained_level_and_cross_filter_on_semantic_view(
     reference at the saved grain, and a cross-filter on one of its levels keeps a
     plain dimension name that the filter validator accepts.
     """
-    datasource = _make_grain_variant_datasource(
+    datasource: MagicMock = _make_grain_catalog_datasource(
         mocker, granularity_dim_grain=Grains.DAY
     )
     query_object = _sunburst_semantic_query(
@@ -1410,7 +1703,7 @@ def test_sunburst_dormant_grain_on_categorical_levels_on_semantic_view(
     A Sunburst whose levels are all categorical drops its dormant grain instead
     of sending one the semantic view would reject for having no time column.
     """
-    datasource = _make_grain_variant_datasource(
+    datasource: MagicMock = _make_grain_catalog_datasource(
         mocker, granularity_dim_grain=Grains.DAY
     )
     query_object = _sunburst_semantic_query(datasource, ["category"])
@@ -1421,14 +1714,13 @@ def test_sunburst_dormant_grain_on_categorical_levels_on_semantic_view(
     assert [dim.name for dim in semantic_query.dimensions] == ["category"]
 
 
-def test_map_query_object_picks_raw_variant_when_no_grain_selected(
+def test_map_query_object_selects_native_default(
     mocker: MockerFixture,
 ) -> None:
-    """
-    No grain selected — the time-axis column must collapse to the raw (grain=None)
-    variant rather than passing all grain variants through to the semantic view.
-    """
-    datasource = _make_grain_variant_datasource(mocker, granularity_dim_grain=None)
+    """Omitted grouping resolves the declared native default."""
+    datasource: MagicMock = _make_grain_catalog_datasource(
+        mocker, granularity_dim_grain=None
+    )
     query_object = ValidatedQueryObject(
         datasource=datasource,
         metrics=["total_sales"],
@@ -1444,15 +1736,10 @@ def test_map_query_object_picks_raw_variant_when_no_grain_selected(
     assert order_date_dims[0].grain is None
 
 
-def test_map_query_object_falls_back_when_no_grain_variant_matches(
+def test_map_query_object_rejects_unsupported_grain_without_native_default(
     mocker: MockerFixture,
 ) -> None:
-    """
-    Regression: when the time-axis column exposes only grained variants (no
-    ``grain=None``) and the user picks a grain that isn't in the list, the
-    old code silently dropped the axis. It must now fall back to a variant
-    so the axis stays on the query.
-    """
+    """Explicit unsupported grouping must not silently fall back."""
     datasource = mocker.Mock()
     base = {
         "id": "orders.order_date",
@@ -1462,9 +1749,14 @@ def test_map_query_object_falls_back_when_no_grain_variant_matches(
         "definition": "order_date",
     }
     # HOUR and DAY only — no grain=None, no MONTH.
-    variants = {
-        Dimension(**base, grain=Grains.HOUR),
-        Dimension(**base, grain=Grains.DAY),
+    variants: set[Dimension] = {
+        Dimension(
+            **base,
+            grains=frozenset({Grains.HOUR, Grains.DAY}),
+            allows_default_grain=False,
+            omitted_grain=Grains.HOUR,
+            ungrained_filter=Grains.HOUR,
+        )
     }
     sales = Metric(
         id="orders.total_sales",
@@ -1489,22 +1781,14 @@ def test_map_query_object_falls_back_when_no_grain_variant_matches(
         extras={"time_grain_sqla": "P1M"},  # MONTH — not in variants
     )
 
-    result = map_query_object(query_object)
-
-    order_date_dims = [d for d in result[0].dimensions if d.name == "order_date"]
-    assert len(order_date_dims) == 1
-    # Shared default preference chooses the finest known grain.
-    assert order_date_dims[0].grain == Grains.HOUR
+    with pytest.raises(QueryObjectValidationError, match="not supported"):
+        map_query_object(query_object)
 
 
-def test_map_query_object_falls_back_to_raw_when_no_grain_variant_matches(
+def test_map_query_object_rejects_unsupported_grain_with_native_default(
     mocker: MockerFixture,
 ) -> None:
-    """
-    When no grained variant matches the requested grain but a ``grain=None``
-    variant exists, the raw variant is preferred over any other grained
-    fallback.
-    """
+    """Explicit unsupported grouping must not silently fall back."""
     datasource = mocker.Mock()
     base = {
         "id": "orders.order_date",
@@ -1513,10 +1797,7 @@ def test_map_query_object_falls_back_to_raw_when_no_grain_variant_matches(
         "description": "Order date",
         "definition": "order_date",
     }
-    variants = {
-        Dimension(**base, grain=None),
-        Dimension(**base, grain=Grains.HOUR),
-    }
+    variants: set[Dimension] = {Dimension(**base, grains=frozenset({Grains.HOUR}))}
     sales = Metric(
         id="orders.total_sales",
         name="total_sales",
@@ -1540,23 +1821,14 @@ def test_map_query_object_falls_back_to_raw_when_no_grain_variant_matches(
         extras={"time_grain_sqla": "P1D"},  # DAY — not in variants
     )
 
-    result = map_query_object(query_object)
-
-    order_date_dims = [d for d in result[0].dimensions if d.name == "order_date"]
-    assert len(order_date_dims) == 1
-    assert order_date_dims[0].grain is None
+    with pytest.raises(QueryObjectValidationError, match="not supported"):
+        map_query_object(query_object)
 
 
-def test_map_query_object_picks_raw_variant_for_non_axis_time_dim(
+def test_map_query_object_uses_native_default_for_non_axis_time_dim(
     mocker: MockerFixture,
 ) -> None:
-    """
-    Multiple grain variants of a *non-axis* time dimension collapse to the raw
-    (grain=None) variant. ``order_date`` is the granularity axis here so
-    ``shipped_at`` falls through to the non-axis branch with several variants
-    competing — exercising both arms of the ``existing is None or ...`` guard
-    in ``map_query_object``.
-    """
+    """Non-axis temporal dimensions retain their declared native default."""
     datasource = mocker.Mock()
     shipped_base = {
         "id": "shipments.shipped_at",
@@ -1565,10 +1837,8 @@ def test_map_query_object_picks_raw_variant_for_non_axis_time_dim(
         "description": "Ship time",
         "definition": "shipped_at",
     }
-    shipped_variants = {
-        Dimension(**shipped_base, grain=None),
-        Dimension(**shipped_base, grain=Grains.HOUR),
-        Dimension(**shipped_base, grain=Grains.DAY),
+    shipped_variants: set[Dimension] = {
+        Dimension(**shipped_base, grains=frozenset({Grains.HOUR, Grains.DAY}))
     }
     order_date = Dimension(
         id="orders.order_date",
@@ -1576,7 +1846,6 @@ def test_map_query_object_picks_raw_variant_for_non_axis_time_dim(
         type=pa.timestamp("us"),
         description="Order date",
         definition="order_date",
-        grain=None,
     )
     sales = Metric(
         id="orders.total_sales",
@@ -1613,7 +1882,7 @@ def test_get_grain_time_axis_column_returns_granularity_when_set(
     """Legacy path: ``granularity`` short-circuits scanning ``columns``."""
     qo = mocker.Mock()
     qo.granularity = "order_date"
-    assert _get_grain_time_axis_column(qo, {}) == "order_date"
+    assert _get_grain_time_axis_column(qo, {}, ()) == "order_date"
 
 
 def test_get_grain_time_axis_column_finds_temporal_in_columns(
@@ -1637,7 +1906,10 @@ def test_get_grain_time_axis_column_finds_temporal_in_columns(
     qo = mocker.Mock()
     qo.granularity = None
     qo.columns = ["category", "order_date"]
-    assert _get_grain_time_axis_column(qo, all_dims) == "order_date"
+    assert (
+        _get_grain_time_axis_column(qo, all_dims, tuple(all_dims.values()))
+        == "order_date"
+    )
 
 
 def test_get_grain_time_axis_column_skips_unknown_columns(
@@ -1656,7 +1928,7 @@ def test_get_grain_time_axis_column_skips_unknown_columns(
     qo.granularity = None
     qo.columns = ["does_not_exist", "category"]
     # No temporal dim in columns — returns None.
-    assert _get_grain_time_axis_column(qo, all_dims) is None
+    assert _get_grain_time_axis_column(qo, all_dims, tuple(all_dims.values())) is None
 
 
 def test_get_grain_time_axis_column_skips_unparseable_adhoc_columns(
@@ -1676,7 +1948,10 @@ def test_get_grain_time_axis_column_skips_unparseable_adhoc_columns(
     # First column is an adhoc dict without ``isColumnReference`` — raises in
     # ``_normalize_column`` and the loop should keep going.
     qo.columns = [{"label": "unsupported", "sqlExpression": "lower(x)"}, "order_date"]
-    assert _get_grain_time_axis_column(qo, all_dims) == "order_date"
+    assert (
+        _get_grain_time_axis_column(qo, all_dims, tuple(all_dims.values()))
+        == "order_date"
+    )
 
 
 def test_get_grain_time_axis_column_returns_none_on_multiple_temporal_columns(
@@ -1706,7 +1981,7 @@ def test_get_grain_time_axis_column_returns_none_on_multiple_temporal_columns(
     qo = mocker.Mock()
     qo.granularity = None
     qo.columns = ["created_at", "shipped_at"]
-    assert _get_grain_time_axis_column(qo, all_dims) is None
+    assert _get_grain_time_axis_column(qo, all_dims, tuple(all_dims.values())) is None
 
 
 def test_get_grain_time_axis_column_returns_none_when_no_temporal_columns(
@@ -1724,7 +1999,7 @@ def test_get_grain_time_axis_column_returns_none_when_no_temporal_columns(
     qo = mocker.Mock()
     qo.granularity = None
     qo.columns = ["category"]
-    assert _get_grain_time_axis_column(qo, all_dims) is None
+    assert _get_grain_time_axis_column(qo, all_dims, tuple(all_dims.values())) is None
 
 
 def test_convert_query_object_filter_unknown_operator(
@@ -1781,33 +2056,33 @@ def test_validate_query_object_undefined_dimension_error(
         validate_query_object(query_object)
 
 
-def test_validate_query_object_time_grain_without_column_error(
+def test_validate_query_object_text_groupings_ignore_time_grain(
     mock_datasource: MagicMock,
 ) -> None:
-    """
-    Test validation error when time grain provided without time column.
-    """
-    query_object = ValidatedQueryObject(
+    """A field named order_date is still categorical when its metadata says text."""
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
         datasource=mock_datasource,
         metrics=["total_sales"],
         columns=["order_date", "category"],
-        granularity=None,  # No time column
         extras={"time_grain_sqla": "P1D"},
     )
-
-    with pytest.raises(
-        QueryObjectValidationError, match="time column must be specified"
-    ):
-        validate_query_object(query_object)
+    assert validate_query_object(query_object)
+    assert all(
+        dimension.grain is None
+        for dimension in map_query_object(query_object)[0].dimensions
+    )
 
 
 def test_validate_query_object_unsupported_time_grain_error(
-    mock_datasource: MagicMock,
+    mocker: MockerFixture,
 ) -> None:
     """
     Test validation error for unsupported time grain.
     """
-    query_object = ValidatedQueryObject(
+    mock_datasource: MagicMock = _make_grain_catalog_datasource(
+        mocker, granularity_dim_grain=Grains.DAY
+    )
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
         datasource=mock_datasource,
         metrics=["total_sales"],
         columns=["order_date", "category"],
@@ -1831,7 +2106,9 @@ def test_validate_query_object_group_limit_not_supported_error(
     Test validation error when group limit not supported.
     """
     mock_datasource = mocker.Mock()
-    time_dim = Dimension("order_date", "order_date", pa.utf8(), "order_date", "Date")
+    time_dim: Dimension = Dimension(
+        "order_date", "order_date", pa.utf8(), "order_date", "Date"
+    )
     category_dim = Dimension("category", "category", pa.utf8(), "category", "Category")
     sales_metric = Metric(
         "total_sales", "total_sales", pa.float64(), "SUM(amount)", "Sales"
@@ -1989,14 +2266,32 @@ def test_convert_query_object_filter(
 
     result = _convert_query_object_filter(filter_, all_dimensions)
 
-    assert result == {
-        Filter(
-            type=PredicateType.WHERE,
-            column=all_dimensions["category"],
-            operator=expected_operator,
-            value="Electronics",
-        )
-    }
+    expected: Filter = Filter(
+        type=PredicateType.WHERE,
+        column=DimensionSelection(all_dimensions["category"]),
+        operator=expected_operator,
+        value="Electronics",
+    )
+    expected_filters: set[FilterExpression] = (
+        {
+            OrFilter(
+                frozenset(
+                    {
+                        expected,
+                        Filter(
+                            PredicateType.WHERE,
+                            DimensionSelection(all_dimensions["category"]),
+                            Operator.IS_NULL,
+                            None,
+                        ),
+                    }
+                )
+            )
+        }
+        if filter_op == "!="
+        else {expected}
+    )
+    assert result == expected_filters
 
 
 def test_convert_query_object_filter_like() -> None:
@@ -2016,7 +2311,7 @@ def test_convert_query_object_filter_like() -> None:
     assert result == {
         Filter(
             type=PredicateType.WHERE,
-            column=all_dimensions["name"],
+            column=DimensionSelection(all_dimensions["name"]),
             operator=Operator.LIKE,
             value="%test%",
         )
@@ -2046,7 +2341,7 @@ def test_convert_query_object_filter_coerces_integer_string_value() -> None:
     assert result == {
         Filter(
             type=PredicateType.WHERE,
-            column=all_dimensions["birthyear"],
+            column=DimensionSelection(all_dimensions["birthyear"]),
             operator=Operator.GREATER_THAN_OR_EQUAL,
             value=1982,
         )
@@ -2076,7 +2371,7 @@ def test_convert_query_object_filter_coerces_in_integer_values() -> None:
     assert result == {
         Filter(
             type=PredicateType.WHERE,
-            column=all_dimensions["order_id__amount"],
+            column=DimensionSelection(all_dimensions["order_id__amount"]),
             operator=Operator.IN,
             value=frozenset({58, 61}),
         )
@@ -2155,6 +2450,75 @@ def test_get_results_without_time_offsets(
 
     # Verify DataFrame matches main query result
     pd.testing.assert_frame_equal(result.df, main_df)
+
+
+def test_date_resample_fills_gaps_through_get_results(
+    mock_datasource: MagicMock, mocker: MockerFixture
+) -> None:
+    """Provider DATE results fill chart gaps without shifting the selected range."""
+    mock_datasource.implementation._dimensions = {
+        Dimension("orders.order_date", "order_date", pa.date32())
+    }
+    mock_datasource.implementation.get_table = mocker.Mock(
+        side_effect=[
+            SemanticResult(
+                requests=[],
+                results=pa.table(
+                    {
+                        "order_date": pa.array(
+                            [date(2026, 1, 5), date(2026, 1, 7)], type=pa.date32()
+                        ),
+                        "total_sales": [1, 3],
+                    }
+                ),
+            ),
+        ]
+    )
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=mock_datasource,
+        from_dttm=datetime(2026, 1, 5),
+        to_dttm=datetime(2026, 1, 8),
+        metrics=["total_sales"],
+        columns=["order_date"],
+        granularity="order_date",
+        post_processing=[
+            {
+                "operation": "pivot",
+                "options": {
+                    "index": ["order_date"],
+                    "columns": [],
+                    "aggregates": {
+                        "total_sales": {"operator": "mean"},
+                    },
+                },
+            },
+            {
+                "operation": "resample",
+                "options": {"method": "asfreq", "rule": "1D", "fill_value": 0},
+            },
+            {"operation": "flatten"},
+        ],
+    )
+    result: QueryResult = get_results(query)
+    frame: pd.DataFrame = query.exec_post_processing(result.df)
+    assert frame["total_sales"].tolist() == [1, 0, 3]
+    assert frame["order_date"].dt.date.tolist() == [
+        date(2026, 1, 5),
+        date(2026, 1, 6),
+        date(2026, 1, 7),
+    ]
+    main_query: SemanticQuery = mock_datasource.implementation.get_table.call_args_list[
+        0
+    ].args[0]
+    assert main_query.filters is not None
+    conditions: list[Filter] = [
+        item for item in main_query.filters if isinstance(item, Filter)
+    ]
+    assert len(conditions) == len(main_query.filters)
+    assert {(item.operator, item.value) for item in conditions} == {
+        (Operator.GREATER_THAN_OR_EQUAL, datetime(2026, 1, 5)),
+        (Operator.LESS_THAN, datetime(2026, 1, 8)),
+    }
 
 
 def test_get_results_with_single_time_offset(
@@ -2702,7 +3066,14 @@ def test_normalize_column_adhoc_not_in_dimensions() -> None:
         "sqlExpression": "unknown_dimension",
     }
 
-    with pytest.raises(ValueError, match="Adhoc dimensions are not supported"):
+    with pytest.raises(
+        ValueError,
+        match=(
+            "Adhoc dimensions are not supported in Semantic Views. Choose a "
+            "dimension defined in the semantic view, or use a dataset for custom "
+            "SQL columns."
+        ),
+    ):
         _normalize_column(adhoc_column, dimension_names)
 
 
@@ -2771,19 +3142,19 @@ def test_get_filters_from_query_object_with_filter_clauses(
     assert result == {
         Filter(
             PredicateType.WHERE,
-            all_dimensions["order_date"],
+            DimensionSelection(all_dimensions["order_date"]),
             Operator.GREATER_THAN_OR_EQUAL,
             datetime(2025, 10, 15),
         ),
         Filter(
             PredicateType.WHERE,
-            all_dimensions["order_date"],
+            DimensionSelection(all_dimensions["order_date"]),
             Operator.LESS_THAN,
             datetime(2025, 10, 22),
         ),
         Filter(
             PredicateType.WHERE,
-            all_dimensions["category"],
+            DimensionSelection(all_dimensions["category"]),
             Operator.EQUALS,
             "Electronics",
         ),
@@ -2908,13 +3279,13 @@ def test_convert_query_object_filter_temporal_range_with_value() -> None:
     assert result == {
         Filter(
             type=PredicateType.WHERE,
-            column=all_dimensions["order_date"],
+            column=DimensionSelection(all_dimensions["order_date"]),
             operator=Operator.GREATER_THAN_OR_EQUAL,
             value=datetime(2025, 1, 1),
         ),
         Filter(
             type=PredicateType.WHERE,
-            column=all_dimensions["order_date"],
+            column=DimensionSelection(all_dimensions["order_date"]),
             operator=Operator.LESS_THAN,
             value=datetime(2025, 12, 31),
         ),
@@ -3006,13 +3377,13 @@ def test_convert_query_object_filter_temporal_range_coerces_date_bounds() -> Non
     assert result == {
         Filter(
             type=PredicateType.WHERE,
-            column=all_dimensions["order_date"],
+            column=DimensionSelection(all_dimensions["order_date"]),
             operator=Operator.GREATER_THAN_OR_EQUAL,
             value=date(2025, 1, 1),
         ),
         Filter(
             type=PredicateType.WHERE,
-            column=all_dimensions["order_date"],
+            column=DimensionSelection(all_dimensions["order_date"]),
             operator=Operator.LESS_THAN,
             value=date(2025, 12, 31),
         ),
@@ -3037,7 +3408,7 @@ def test_convert_query_object_filter_temporal_range_open_ended() -> None:
     assert _convert_query_object_filter(only_start, all_dimensions) == {
         Filter(
             type=PredicateType.WHERE,
-            column=all_dimensions["order_date"],
+            column=DimensionSelection(all_dimensions["order_date"]),
             operator=Operator.GREATER_THAN_OR_EQUAL,
             value=date(2025, 1, 1),
         ),
@@ -3051,7 +3422,7 @@ def test_convert_query_object_filter_temporal_range_open_ended() -> None:
     assert _convert_query_object_filter(only_end, all_dimensions) == {
         Filter(
             type=PredicateType.WHERE,
-            column=all_dimensions["order_date"],
+            column=DimensionSelection(all_dimensions["order_date"]),
             operator=Operator.LESS_THAN,
             value=date(2025, 12, 31),
         ),
@@ -3262,7 +3633,13 @@ def test_validate_metrics_adhoc_error(
     query_object.datasource = mock_datasource
     query_object.metrics = [{"label": "adhoc", "sqlExpression": "SUM(x)"}]
 
-    with pytest.raises(ValueError, match="Adhoc metrics are not supported"):
+    with pytest.raises(
+        ValueError,
+        match=(
+            "Adhoc metrics are not supported in Semantic Views. Choose a metric "
+            "defined in the semantic view, or use a dataset for custom SQL metrics."
+        ),
+    ):
         _validate_metrics(
             query_object,
             _ViewMetadata(
@@ -3348,7 +3725,10 @@ def test_validate_query_object_adhoc_series_column_error(
 
     with pytest.raises(
         QueryObjectValidationError,
-        match="Adhoc dimensions are not supported in series columns",
+        match=(
+            "Adhoc dimensions are not supported in series columns. Choose a "
+            "dimension defined in the semantic view."
+        ),
     ):
         validate_query_object(query_object)
 
@@ -3382,7 +3762,9 @@ def test_validate_query_object_group_others_not_supported_error(
     Test validation error when group_others feature not supported.
     """
     mock_datasource = mocker.Mock()
-    time_dim = Dimension("order_date", "order_date", pa.utf8(), "order_date", "Date")
+    time_dim: Dimension = Dimension(
+        "order_date", "order_date", pa.utf8(), "order_date", "Date"
+    )
     category_dim = Dimension("category", "category", pa.utf8(), "category", "Category")
     sales_metric = Metric(
         "total_sales", "total_sales", pa.float64(), "SUM(amount)", "Sales"
@@ -3565,7 +3947,15 @@ def test_default_order_applies_to_table_dispatches_only(
 
     received: SemanticQuery = provider.call_args.args[0]
     assert (
-        [(element.id, direction) for element, direction in received.order]
+        [
+            (
+                element.dimension.id
+                if isinstance(element, DimensionSelection)
+                else element.id,
+                direction,
+            )
+            for element, direction in received.order
+        ]
         if received.order
         else None
     ) == expected_order
@@ -3578,7 +3968,9 @@ def test_get_filters_from_query_object_with_filter_loop(
     Test _get_filters_from_query_object processes filter array correctly.
     """
     # Create dimensions
-    time_dim = Dimension("order_date", "order_date", pa.utf8(), "order_date", "Date")
+    time_dim: Dimension = Dimension(
+        "order_date", "order_date", pa.utf8(), "order_date", "Date"
+    )
     category_dim = Dimension("category", "category", pa.utf8(), "category", "Category")
     all_dimensions = {"order_date": time_dim, "category": category_dim}
 
@@ -3650,7 +4042,9 @@ def test_get_group_limit_filters_with_filter_loop(
     Test _get_group_limit_filters processes filter array correctly.
     """
     # Create dimensions
-    time_dim = Dimension("order_date", "order_date", pa.utf8(), "order_date", "Date")
+    time_dim: Dimension = Dimension(
+        "order_date", "order_date", pa.utf8(), "order_date", "Date"
+    )
     category_dim = Dimension("category", "category", pa.utf8(), "category", "Category")
     all_dimensions = {"order_date": time_dim, "category": category_dim}
 
@@ -3713,8 +4107,13 @@ def test_validate_granularity_valid(mocker: MockerFixture) -> None:
     """
 
     mock_datasource = mocker.Mock()
-    time_dim = Dimension(
-        "order_date", "order_date", pa.utf8(), "order_date", "Date", Grains.DAY
+    time_dim: Dimension = Dimension(
+        "order_date",
+        "order_date",
+        pa.timestamp("us"),
+        "order_date",
+        "Date",
+        frozenset({Grains.DAY}),
     )
 
     mock_datasource.implementation = MockSemanticView(
@@ -3781,7 +4180,9 @@ def test_get_filters_from_query_object_filter_returns_none(
     This covers the branch where the filter conversion fails and loop continues.
     """
     # Create dimensions
-    time_dim = Dimension("order_date", "order_date", pa.utf8(), "order_date", "Date")
+    time_dim: Dimension = Dimension(
+        "order_date", "order_date", pa.utf8(), "order_date", "Date"
+    )
     category_dim = Dimension("category", "category", pa.utf8(), "category", "Category")
     all_dimensions = {"order_date": time_dim, "category": category_dim}
 
@@ -3833,7 +4234,9 @@ def test_get_group_limit_filters_filter_returns_none(
     This covers the branch where the filter conversion fails and loop continues.
     """
     # Create dimensions
-    time_dim = Dimension("order_date", "order_date", pa.utf8(), "order_date", "Date")
+    time_dim: Dimension = Dimension(
+        "order_date", "order_date", pa.utf8(), "order_date", "Date"
+    )
     category_dim = Dimension("category", "category", pa.utf8(), "category", "Category")
     all_dimensions = {"order_date": time_dim, "category": category_dim}
 
@@ -3921,7 +4324,9 @@ def test_get_group_limit_filters_granularity_missing_inner_from(
     Covers branch 704->729 where time_dimension exists but inner_from_dttm is None.
     """
     # Create dimensions
-    time_dim = Dimension("order_date", "order_date", pa.utf8(), "order_date", "Date")
+    time_dim: Dimension = Dimension(
+        "order_date", "order_date", pa.utf8(), "order_date", "Date"
+    )
     category_dim = Dimension("category", "category", pa.utf8(), "category", "Category")
     all_dimensions = {"order_date": time_dim, "category": category_dim}
 
@@ -3950,7 +4355,9 @@ def test_get_group_limit_filters_granularity_missing_inner_to(
     Covers branch 704->729 where time_dimension exists but inner_to_dttm is None.
     """
     # Create dimensions
-    time_dim = Dimension("order_date", "order_date", pa.utf8(), "order_date", "Date")
+    time_dim: Dimension = Dimension(
+        "order_date", "order_date", pa.utf8(), "order_date", "Date"
+    )
     category_dim = Dimension("category", "category", pa.utf8(), "category", "Category")
     all_dimensions = {"order_date": time_dim, "category": category_dim}
 
@@ -4564,7 +4971,7 @@ def test_get_filters_from_query_object_preserves_open_ended_temporal_range(
     assert result == {
         Filter(
             type=PredicateType.WHERE,
-            column=order_date,
+            column=DimensionSelection(order_date),
             operator=Operator.GREATER_THAN_OR_EQUAL,
             value=datetime(2020, 1, 1),
         ),
@@ -4623,13 +5030,12 @@ def test_abc_only_provider_validates_and_maps(mocker: MockerFixture) -> None:
 
 def test_ordering_on_ungrouped_dimension_keeps_default(mocker: MockerFixture) -> None:
     """Ranking non-grouped dimensions retains deterministic default resolution."""
-    raw: Dimension = Dimension("raw", "event_time", pa.timestamp("us"))
-    month: Dimension = Dimension(
-        "month", "event_time", pa.timestamp("us"), grain=Grains.MONTH
+    raw: Dimension = Dimension(
+        "raw", "event_time", pa.timestamp("us"), grains=frozenset({Grains.MONTH})
     )
     category: Dimension = Dimension("category", "category", pa.string())
     datasource: MagicMock = mocker.MagicMock()
-    datasource.implementation = AbcOnlyView({month, raw, category}, set())
+    datasource.implementation = AbcOnlyView({raw, category}, set())
     query: ValidatedQueryObject = ValidatedQueryObject(
         datasource=datasource,
         columns=["category"],
@@ -4637,8 +5043,8 @@ def test_ordering_on_ungrouped_dimension_keeps_default(mocker: MockerFixture) ->
         orderby=[("event_time", True)],
     )
     result: SemanticQuery = map_query_object(query)[0]
-    assert result.dimensions == [category]
-    assert result.order == [(raw, OrderDirection.ASC)]
+    assert result.dimensions == [DimensionSelection(category)]
+    assert result.order == [(DimensionSelection(raw), OrderDirection.ASC)]
 
 
 @pytest.mark.parametrize("secondary_column", ["event_time", "shipped_at"])
@@ -4648,14 +5054,14 @@ def test_resolution_preserves_independent_temporal_predicates(
 ) -> None:
     """Offset queries replace every range on their selected time axis."""
     temporal_type: pa.DataType = pa.date32() if date_only else pa.timestamp("us")
-    raw: Dimension = Dimension("raw", "event_time", temporal_type)
-    month: Dimension = Dimension(
-        "month", "event_time", temporal_type, grain=Grains.MONTH
+    raw: Dimension = Dimension(
+        "raw", "event_time", temporal_type, grains=frozenset({Grains.MONTH})
     )
+    month: DimensionSelection = DimensionSelection(raw, Grains.MONTH)
     shipped: Dimension = Dimension("shipped", "shipped_at", temporal_type)
     secondary: Dimension = raw if secondary_column == "event_time" else shipped
     datasource: MagicMock = mocker.MagicMock()
-    datasource.implementation = AbcOnlyView({raw, month, shipped}, set())
+    datasource.implementation = AbcOnlyView({raw, shipped}, set())
     datasource.fetch_values_predicate = None
     query: ValidatedQueryObject = ValidatedQueryObject(
         datasource=datasource,
@@ -4691,11 +5097,16 @@ def test_resolution_preserves_independent_temporal_predicates(
     independent: set[Filter] = {
         Filter(
             PredicateType.WHERE,
-            secondary,
+            DimensionSelection(secondary),
             Operator.GREATER_THAN_OR_EQUAL,
             secondary_lower,
         ),
-        Filter(PredicateType.WHERE, secondary, Operator.LESS_THAN, secondary_upper),
+        Filter(
+            PredicateType.WHERE,
+            DimensionSelection(secondary),
+            Operator.LESS_THAN,
+            secondary_upper,
+        ),
     }
     results: list[SemanticQuery] = map_query_object(query)
     index: int
@@ -4712,8 +5123,15 @@ def test_resolution_preserves_independent_temporal_predicates(
             set() if index and secondary_column == "event_time" else independent
         )
         assert result.filters == expected_independent | {
-            Filter(PredicateType.WHERE, raw, Operator.GREATER_THAN_OR_EQUAL, lower),
-            Filter(PredicateType.WHERE, raw, Operator.LESS_THAN, upper),
+            Filter(
+                PredicateType.WHERE,
+                DimensionSelection(raw),
+                Operator.GREATER_THAN_OR_EQUAL,
+                lower,
+            ),
+            Filter(
+                PredicateType.WHERE, DimensionSelection(raw), Operator.LESS_THAN, upper
+            ),
         }
         assert result.group_limit is not None
         expected_inner_independent: set[Filter] = (
@@ -4722,11 +5140,16 @@ def test_resolution_preserves_independent_temporal_predicates(
         assert result.group_limit.filters == expected_inner_independent | {
             Filter(
                 PredicateType.WHERE,
-                raw,
+                DimensionSelection(raw),
                 Operator.GREATER_THAN_OR_EQUAL,
                 datetime(2025, 12, 15),
             ),
-            Filter(PredicateType.WHERE, raw, Operator.LESS_THAN, datetime(2026, 1, 1)),
+            Filter(
+                PredicateType.WHERE,
+                DimensionSelection(raw),
+                Operator.LESS_THAN,
+                datetime(2026, 1, 1),
+            ),
         }
 
 
@@ -4765,41 +5188,53 @@ def test_aggregate_only_offset_shifts_secondary_temporal_range(
     assert base.filters == {
         Filter(
             PredicateType.WHERE,
-            event_time,
+            DimensionSelection(event_time),
             Operator.GREATER_THAN_OR_EQUAL,
             datetime(2026, 1, 15),
         ),
         Filter(
-            PredicateType.WHERE, event_time, Operator.LESS_THAN, datetime(2026, 2, 1)
+            PredicateType.WHERE,
+            DimensionSelection(event_time),
+            Operator.LESS_THAN,
+            datetime(2026, 2, 1),
         ),
         Filter(
             PredicateType.WHERE,
-            event_time,
+            DimensionSelection(event_time),
             Operator.GREATER_THAN_OR_EQUAL,
             datetime(2026, 1, 20),
         ),
         Filter(
-            PredicateType.WHERE, event_time, Operator.LESS_THAN, datetime(2026, 1, 25)
+            PredicateType.WHERE,
+            DimensionSelection(event_time),
+            Operator.LESS_THAN,
+            datetime(2026, 1, 25),
         ),
     }
     assert comparison.filters == {
         Filter(
             PredicateType.WHERE,
-            event_time,
+            DimensionSelection(event_time),
             Operator.GREATER_THAN_OR_EQUAL,
             datetime(2025, 12, 15),
         ),
         Filter(
-            PredicateType.WHERE, event_time, Operator.LESS_THAN, datetime(2026, 1, 1)
+            PredicateType.WHERE,
+            DimensionSelection(event_time),
+            Operator.LESS_THAN,
+            datetime(2026, 1, 1),
         ),
         Filter(
             PredicateType.WHERE,
-            event_time,
+            DimensionSelection(event_time),
             Operator.GREATER_THAN_OR_EQUAL,
             datetime(2025, 12, 20),
         ),
         Filter(
-            PredicateType.WHERE, event_time, Operator.LESS_THAN, datetime(2025, 12, 25)
+            PredicateType.WHERE,
+            DimensionSelection(event_time),
+            Operator.LESS_THAN,
+            datetime(2025, 12, 25),
         ),
     }
 
@@ -4836,12 +5271,15 @@ def test_invalid_temporal_range_cannot_claim_another_columns_bounds(
     assert result.filters == {
         Filter(
             PredicateType.WHERE,
-            shipped_at,
+            DimensionSelection(shipped_at),
             Operator.GREATER_THAN_OR_EQUAL,
             datetime(2026, 1, 15),
         ),
         Filter(
-            PredicateType.WHERE, shipped_at, Operator.LESS_THAN, datetime(2026, 2, 1)
+            PredicateType.WHERE,
+            DimensionSelection(shipped_at),
+            Operator.LESS_THAN,
+            datetime(2026, 2, 1),
         ),
     }
 
@@ -4879,12 +5317,15 @@ def test_time_series_offset_with_multiple_temporal_dimensions(
     assert comparison.filters == {
         Filter(
             PredicateType.WHERE,
-            event_time,
+            DimensionSelection(event_time),
             Operator.GREATER_THAN_OR_EQUAL,
             datetime(2025, 12, 15),
         ),
         Filter(
-            PredicateType.WHERE, event_time, Operator.LESS_THAN, datetime(2026, 1, 1)
+            PredicateType.WHERE,
+            DimensionSelection(event_time),
+            Operator.LESS_THAN,
+            datetime(2026, 1, 1),
         ),
     }
 
@@ -4938,11 +5379,16 @@ def test_replaced_relative_range_uses_factory_identity(
     independent: set[Filter] = {
         Filter(
             PredicateType.WHERE,
-            raw,
+            DimensionSelection(raw),
             Operator.GREATER_THAN_OR_EQUAL,
             datetime(2025, 12, 1),
         ),
-        Filter(PredicateType.WHERE, raw, Operator.LESS_THAN, datetime(2026, 2, 1)),
+        Filter(
+            PredicateType.WHERE,
+            DimensionSelection(raw),
+            Operator.LESS_THAN,
+            datetime(2026, 2, 1),
+        ),
     }
     assert lower.day == 18 - day_shift
     assert upper.day == 25 - day_shift
@@ -4957,37 +5403,50 @@ def test_replaced_relative_range_uses_factory_identity(
     ):
         expected_independent: set[Filter] = set() if index else independent
         assert result.filters == expected_independent | {
-            Filter(PredicateType.WHERE, raw, Operator.GREATER_THAN_OR_EQUAL, start),
-            Filter(PredicateType.WHERE, raw, Operator.LESS_THAN, end),
+            Filter(
+                PredicateType.WHERE,
+                DimensionSelection(raw),
+                Operator.GREATER_THAN_OR_EQUAL,
+                start,
+            ),
+            Filter(
+                PredicateType.WHERE, DimensionSelection(raw), Operator.LESS_THAN, end
+            ),
         }
         assert result.group_limit is not None
         assert result.group_limit.filters == {
             Filter(
                 PredicateType.WHERE,
-                raw,
+                DimensionSelection(raw),
                 Operator.GREATER_THAN_OR_EQUAL,
                 datetime(2025, 12, 18, 12),
             ),
             Filter(
-                PredicateType.WHERE, raw, Operator.LESS_THAN, datetime(2025, 12, 25, 12)
+                PredicateType.WHERE,
+                DimensionSelection(raw),
+                Operator.LESS_THAN,
+                datetime(2025, 12, 25, 12),
             ),
         }
 
 
 @pytest.mark.parametrize("ordering", list(permutations(range(4))))
-def test_temporal_range_named_range_bounds_use_raw_variant_at_selected_grain(
+def test_temporal_range_named_bounds_remain_raw_at_selected_grain(
     mocker: MockerFixture, ordering: tuple[int, ...]
 ) -> None:
-    """A relative named TEMPORAL_RANGE lands on the raw variant, not the
-    last-iterated grain variant, while grouping still honors the selection."""
-    variants: tuple[Dimension, ...] = (
-        Dimension("raw", "metric_time", pa.timestamp("us")),
-        Dimension("day", "metric_time", pa.timestamp("us"), grain=Grains.DAY),
-        Dimension("month", "metric_time", pa.timestamp("us"), grain=Grains.MONTH),
-        Dimension("year", "metric_time", pa.timestamp("us"), grain=Grains.YEAR),
+    """Relative named range bounds remain raw while grouping uses the selected grain."""
+    catalog: Dimension = Dimension(
+        "metric_time",
+        "metric_time",
+        pa.timestamp("us"),
+        grains=frozenset({Grains.DAY, Grains.MONTH, Grains.YEAR}),
     )
-    raw: Dimension = variants[0]
-    day: Dimension = variants[1]
+    variants: tuple[Dimension, ...] = (
+        catalog,
+        *(Dimension(str(index), str(index), pa.string()) for index in range(3)),
+    )
+    raw: DimensionSelection = DimensionSelection(catalog)
+    day: DimensionSelection = DimensionSelection(catalog, Grains.DAY)
     datasource: MagicMock = mocker.MagicMock()
     datasource.implementation = AbcOnlyView(
         OrderedDimensions(tuple(variants[index] for index in ordering)), set()
@@ -5024,19 +5483,25 @@ def test_temporal_range_named_range_bounds_use_raw_variant_at_selected_grain(
 
 
 @pytest.mark.parametrize("ordering", list(permutations(range(3))))
-def test_no_raw_variant_bounds_use_finest_grain(
+def test_bounds_use_declared_implicit_grain_without_native_permission(
     mocker: MockerFixture, ordering: tuple[int, ...]
 ) -> None:
-    """Without a raw variant, every temporal bound (authored range, offset
-    bounds, group-limit inner bounds) resolves to the finest grain, while
-    grouping still honors the selected grain."""
-    variants: tuple[Dimension, ...] = (
-        Dimension("day", "event_time", pa.timestamp("us"), grain=Grains.DAY),
-        Dimension("month", "event_time", pa.timestamp("us"), grain=Grains.MONTH),
-        Dimension("year", "event_time", pa.timestamp("us"), grain=Grains.YEAR),
+    """Authored, offset and inner bounds resolve the declared implicit filter grain."""
+    catalog: Dimension = Dimension(
+        "event_time",
+        "event_time",
+        pa.timestamp("us"),
+        grains=frozenset({Grains.DAY, Grains.MONTH, Grains.YEAR}),
+        allows_default_grain=False,
+        omitted_grain=Grains.DAY,
+        ungrained_filter=Grains.DAY,
     )
-    day: Dimension = variants[0]
-    month: Dimension = variants[1]
+    variants: tuple[Dimension, ...] = (
+        catalog,
+        *(Dimension(str(index), str(index), pa.string()) for index in range(2)),
+    )
+    day: DimensionSelection = DimensionSelection(catalog, Grains.DAY)
+    month: DimensionSelection = DimensionSelection(catalog, Grains.MONTH)
     datasource: MagicMock = mocker.MagicMock()
     datasource.implementation = AbcOnlyView(
         OrderedDimensions(tuple(variants[index] for index in ordering)), set()
@@ -5113,14 +5578,15 @@ def test_row_offset_mapping_without_advertised_capability(
     assert queries[0].limit == limit
     assert queries[0].order is not None
     assert queries[0].order[0][1] == OrderDirection.ASC
-    assert isinstance(queries[0].order[0][0], Dimension)
+    assert isinstance(queries[0].order[0][0], DimensionSelection)
     assert queries[0].order[0][0].name == "category"
 
 
+@pytest.mark.parametrize("offset", [0, 2])
 def test_unadvertised_offset_reaches_provider(
-    mock_datasource: MagicMock, mocker: MockerFixture
+    mock_datasource: MagicMock, mocker: MockerFixture, offset: int
 ) -> None:
-    """Do not add host-wide rejection for capable but unadvertised providers."""
+    """Keep first and later page offsets for capable providers."""
     mock_datasource.implementation.features = frozenset()
     result: SemanticResult = SemanticResult(
         requests=[], results=pa.table({"category": ["third"], "total_sales": [3.0]})
@@ -5131,14 +5597,14 @@ def test_unadvertised_offset_reaches_provider(
         datasource=mock_datasource,
         metrics=["total_sales"],
         columns=["category"],
-        row_offset=2,
+        row_offset=offset,
         row_limit=2,
     )
 
     get_results(query_object)
 
     execute.assert_called_once()
-    assert execute.call_args.args[0].offset == 2
+    assert execute.call_args.args[0].offset == offset
     assert execute.call_args.args[0].limit == 2
 
 
@@ -5302,8 +5768,12 @@ def test_execution_rejects_stale_selection_before_metadata_fetch(
     query: ValidatedQueryObject = ValidatedQueryObject(
         datasource=mock_datasource, metrics=["total_sales"], columns=["category"]
     )
-    with pytest.raises(ValueError, match="stale selection"):
+    refused: pytest.ExceptionInfo[QueryObjectValidationError]
+    with pytest.raises(
+        QueryObjectValidationError, match="explicitly reselect"
+    ) as refused:
         get_results(query)
+    assert str(refused.value.__cause__) == "stale selection"
     metrics.assert_not_called()
     dimensions.assert_not_called()
 
@@ -5391,15 +5861,20 @@ def test_sunburst_two_explicit_temporal_levels(
         build_query_objects_from_form_data,
     )
 
-    dimensions = {
-        Dimension("order.raw", "order_date", pa.timestamp("us")),
-        Dimension("order.day", "order_date", pa.timestamp("us"), grain=Grains.DAY),
-        Dimension("ship.raw", "ship_date", pa.timestamp("us")),
+    dimensions: set[Dimension] = {
+        Dimension(
+            "order_date",
+            "order_date",
+            pa.timestamp("us"),
+            grains=frozenset({Grains.DAY}),
+        ),
+        Dimension(
+            "ship_date",
+            "ship_date",
+            pa.timestamp("us"),
+            grains=frozenset() if missing_grain else frozenset({Grains.DAY}),
+        ),
     }
-    if not missing_grain:
-        dimensions.add(
-            Dimension("ship.day", "ship_date", pa.timestamp("us"), grain=Grains.DAY)
-        )
     datasource = mocker.MagicMock()
     datasource.implementation = AbcOnlyView(dimensions, set())
     datasource.fetch_values_predicate = None
@@ -5431,16 +5906,16 @@ def test_sunburst_two_explicit_temporal_levels(
 
 @pytest.mark.parametrize("group_limit", [False, True])
 @pytest.mark.parametrize("value", [1785542400000, "2026-08-01T00:00:00"])
-def test_sunburst_semantic_drill_uses_grained_filter_variant(
+def test_sunburst_semantic_drill_uses_explicit_filter_grain(
     mocker: MockerFixture, value: int | str, group_limit: bool
 ) -> None:
-    """A detail/drill filter compares the bucket with its grained dimension."""
-    raw = Dimension("order.raw", "order_date", pa.timestamp("us"))
-    monthly = Dimension(
-        "order.month", "order_date", pa.timestamp("us"), grain=Grains.MONTH
+    """Detail/drill filters compare their explicit bucket independently of grouping."""
+    raw: Dimension = Dimension(
+        "order.raw", "order_date", pa.timestamp("us"), grains=frozenset({Grains.MONTH})
     )
+    monthly: DimensionSelection = DimensionSelection(raw, Grains.MONTH)
     datasource = mocker.MagicMock()
-    datasource.implementation = AbcOnlyView({raw, monthly}, set())
+    datasource.implementation = AbcOnlyView({raw}, set())
     datasource.fetch_values_predicate = None
     query = ValidatedQueryObject(
         datasource=datasource,
@@ -5470,7 +5945,7 @@ def test_sunburst_semantic_drill_uses_grained_filter_variant(
         assert semantic.group_limit is not None
         assert semantic.group_limit.filters is not None
         assert expected in semantic.group_limit.filters
-    assert semantic.dimensions == [raw]
+    assert semantic.dimensions == [DimensionSelection(raw)]
 
 
 def test_semantic_drill_rejects_unsupported_filter_grain(mocker: MockerFixture) -> None:
@@ -5496,10 +5971,12 @@ def test_semantic_drill_epoch_filter_keeps_timezone_aware_grain(
 ) -> None:
     """An epoch-ms drill bucket on a tz-aware grain keeps its UTC instant."""
     dtype = pa.timestamp("us", tz="America/New_York")
-    raw = Dimension("order.raw", "order_date", dtype)
-    monthly = Dimension("order.month", "order_date", dtype, grain=Grains.MONTH)
+    raw: Dimension = Dimension(
+        "order.raw", "order_date", dtype, grains=frozenset({Grains.MONTH})
+    )
+    monthly: DimensionSelection = DimensionSelection(raw, Grains.MONTH)
     datasource = mocker.MagicMock()
-    datasource.implementation = AbcOnlyView({raw, monthly}, set())
+    datasource.implementation = AbcOnlyView({raw}, set())
     datasource.fetch_values_predicate = None
     query = ValidatedQueryObject(
         datasource=datasource,
@@ -5530,7 +6007,7 @@ def test_legacy_sunburst_dashboard_grain_reaches_semantic_mapper(
         build_query_objects_from_form_data,
     )
 
-    datasource = _make_grain_variant_datasource(
+    datasource: MagicMock = _make_grain_catalog_datasource(
         mocker, granularity_dim_grain=Grains.DAY
     )
     [query] = build_query_objects_from_form_data(
@@ -5554,3 +6031,660 @@ def test_legacy_sunburst_dashboard_grain_reaches_semantic_mapper(
         "order_date": Grains.DAY,
         "category": None,
     }
+
+
+def _dormant_grain_datasource(mocker: MockerFixture, dtype: pa.DataType) -> MagicMock:
+    datasource: MagicMock = mocker.MagicMock()
+    datasource.uid = "test_semantic_view"
+    datasource.database = None
+    datasource.fetch_values_predicate = None
+    datasource.implementation = MockSemanticView(
+        dimensions={
+            Dimension("segment.id", "segment", dtype),
+            Dimension(
+                "date.raw",
+                "event_time",
+                pa.timestamp("us"),
+                grains=frozenset({Grains.DAY, Grains.MONTH}),
+            ),
+        },
+        metrics={Metric("revenue", "revenue", pa.float64(), "SUM(revenue)")},
+        features=frozenset(),
+    )
+    return datasource
+
+
+@pytest.mark.parametrize("grain", ["P1D", "P1M"])
+@pytest.mark.parametrize("dtype", [pa.string(), pa.int64(), pa.bool_()])
+@pytest.mark.parametrize(
+    "shape", ["axis", "axis-only", "reference", "query", "legacy", "metric-only"]
+)
+def test_dormant_grain_preserves_non_temporal_grouping(
+    mocker: MockerFixture, grain: str, dtype: pa.DataType, shape: str
+) -> None:
+    """Default, saved and dashboard grains cannot change categorical grouping."""
+    datasource: MagicMock = _dormant_grain_datasource(mocker, dtype)
+    columns: list[str | AdhocColumn] = ["segment"]
+    if shape in {"axis", "axis-only", "reference"}:
+        columns = [
+            {
+                "sqlExpression": "segment",
+                "label": "segment",
+                "isColumnReference": True,
+                "timeGrain": grain,
+                "columnType": "BASE_AXIS"
+                if shape in {"axis", "axis-only"}
+                else "SERIES",
+            }
+        ]
+    elif shape == "metric-only":
+        columns = []
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=datasource,
+        columns=columns,
+        metrics=["revenue"],
+        granularity="segment" if shape == "legacy" else None,
+        extras={} if shape == "axis-only" else {"time_grain_sqla": grain},
+    )
+    saved: QueryObjectDict = deepcopy(query.to_dict())
+    cache_key: str = query.cache_key()
+    assert validate_query_object(query)
+    mapped: SemanticQuery = map_query_object(query)[0]
+    assert [
+        (dimension.dimension.id, dimension.grain) for dimension in mapped.dimensions
+    ] == ([] if shape == "metric-only" else [("segment.id", None)])
+    assert [metric.id for metric in mapped.metrics] == ["revenue"]
+    assert query.to_dict() == saved
+    assert query.cache_key() == cache_key
+
+
+@pytest.mark.parametrize("grain", ["P1D", "P1M", "PT1H"])
+@pytest.mark.parametrize("attached", [True, False])
+def test_dormant_grain_keeps_temporal_validation(
+    mocker: MockerFixture, grain: str, attached: bool
+) -> None:
+    """Only supported temporal grains reach the provider; raw bounds stay raw."""
+    datasource: MagicMock = _dormant_grain_datasource(mocker, pa.string())
+    columns: list[str | AdhocColumn] = ["event_time", "segment"]
+    if attached:
+        columns = [
+            {
+                "sqlExpression": name,
+                "label": name,
+                "columnType": "BASE_AXIS",
+                "isColumnReference": True,
+                "timeGrain": grain,
+            }
+            for name in ["event_time", "segment"]
+        ]
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=datasource,
+        columns=columns,
+        metrics=["revenue"],
+        extras={"time_grain_sqla": grain},
+        from_dttm=datetime(2026, 1, 1),
+        to_dttm=datetime(2026, 2, 1),
+    )
+    if grain == "PT1H":
+        with pytest.raises(
+            QueryObjectValidationError,
+            match=(
+                "The time grain is not supported for the time column "
+                "in the Semantic View"
+            ),
+        ):
+            validate_query_object(query)
+        return
+    assert validate_query_object(query)
+    mapped: SemanticQuery = map_query_object(query)[0]
+    assert [
+        (dimension.dimension.id, dimension.grain) for dimension in mapped.dimensions
+    ] == [
+        ("date.raw", Grains.DAY if grain == "P1D" else Grains.MONTH),
+        ("segment.id", None),
+    ]
+    assert mapped.filters is not None
+    conditions: list[Filter] = [
+        condition for condition in mapped.filters if isinstance(condition, Filter)
+    ]
+    assert len(conditions) == len(mapped.filters) == 2
+    assert all(
+        isinstance(condition.column, DimensionSelection)
+        and condition.column.grain is None
+        for condition in conditions
+    )
+    assert {
+        condition.column.dimension.id
+        if isinstance(condition.column, DimensionSelection)
+        else None
+        for condition in conditions
+    } == {"date.raw"}
+    assert {condition.value for condition in conditions} == {
+        datetime(2026, 1, 1),
+        datetime(2026, 2, 1),
+    }
+
+
+@pytest.mark.parametrize("shape", ["query", "axis", "legacy", "legacy-unselected"])
+@pytest.mark.parametrize("unknown", ["type", "reference"])
+def test_dormant_grain_still_refuses_unknown_metadata(
+    mocker: MockerFixture, shape: str, unknown: str
+) -> None:
+    """An unknown type or unresolved reference is not a known categorical field."""
+    datasource: MagicMock = _dormant_grain_datasource(mocker, pa.null())
+    name: str = "segment" if unknown == "type" else "missing"
+    columns: list[str | AdhocColumn] = [] if shape == "legacy-unselected" else [name]
+    if shape == "axis":
+        columns = [
+            {
+                "sqlExpression": name,
+                "label": name,
+                "columnType": "BASE_AXIS",
+                "isColumnReference": True,
+                "timeGrain": "P1D",
+            }
+        ]
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=datasource,
+        columns=columns,
+        metrics=["revenue"],
+        granularity=name if shape.startswith("legacy") else None,
+        extras={"time_grain_sqla": "P1D"},
+    )
+    expected: str
+    if unknown == "reference":
+        if shape == "axis":
+            expected = "Adhoc dimensions are not supported in Semantic Views"
+        elif shape == "legacy-unselected":
+            expected = "The time column must be defined in the Semantic View dimensions"
+        else:
+            expected = "All dimensions must be defined in the Semantic View"
+    elif shape == "query":
+        expected = "A time column must be specified when a time grain is provided"
+    else:
+        expected = (
+            "The time grain is not supported for the time column in the Semantic View"
+        )
+    with pytest.raises(QueryObjectValidationError, match=expected):
+        validate_query_object(query)
+
+
+@pytest.mark.parametrize("dtype", [pa.date32(), pa.time64("us"), pa.timestamp("us")])
+def test_dormant_grain_retains_each_temporal_type(
+    mocker: MockerFixture, dtype: pa.DataType
+) -> None:
+    datasource: MagicMock = _dormant_grain_datasource(mocker, pa.string())
+    datasource.implementation._dimensions = {
+        replace(dimension, type=dtype) if dimension.name == "event_time" else dimension
+        for dimension in datasource.implementation.get_dimensions()
+    }
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=datasource,
+        columns=["event_time"],
+        metrics=["revenue"],
+        extras={"time_grain_sqla": "P1M"},
+    )
+    assert validate_query_object(query)
+    assert map_query_object(query)[0].dimensions[0].grain == Grains.MONTH
+
+
+def test_dormant_grain_replays_stored_chart_context(mocker: MockerFixture) -> None:
+    datasource: MagicMock = _dormant_grain_datasource(mocker, pa.string())
+    datasource.implementation.get_table = mocker.Mock(
+        return_value=SemanticResult(
+            requests=[],
+            results=pa.table(
+                {"segment": ["Books", "Clothing"], "revenue": [500.0, 750.0]}
+            ),
+        )
+    )
+    datasource.get_query_result.side_effect = get_results
+    datasource.column_names = ["segment", "revenue"]
+    datasource.columns = []
+    datasource.type = "semantic_view"
+    datasource.cache_timeout = 0
+    datasource.get_extra_cache_keys.return_value = []
+    datasource.changed_on = None
+    datasource.database = None
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=datasource,
+        columns=[
+            {
+                "sqlExpression": "segment",
+                "label": "segment",
+                "columnType": "BASE_AXIS",
+                "isColumnReference": True,
+                "timeGrain": "P1M",
+            }
+        ],
+        metrics=["revenue"],
+        extras={"time_grain_sqla": "P1M"},
+    )
+    context: QueryContext = QueryContext(
+        datasource=datasource,
+        queries=[query],
+        slice_=None,
+        form_data=None,
+        result_type=ChartDataResultType.FULL,
+        result_format=ChartDataResultFormat.JSON,
+        force=True,
+        cache_values={"queries": [query.to_dict()]},
+    )
+    before: str | None = context.query_cache_key(query)
+    payload: dict[str, Any] = ChartDataCommand(context).run()
+    assert payload["queries"][0]["data"] == [
+        {"segment": "Books", "revenue": 500.0},
+        {"segment": "Clothing", "revenue": 750.0},
+    ]
+    assert context.query_cache_key(query) == before
+    assert query.extras["time_grain_sqla"] == "P1M"
+    assert (
+        datasource.implementation.get_table.call_args.args[0].dimensions[0].grain
+        is None
+    )
+
+
+@pytest.mark.parametrize("columns", [[], ["segment"]])
+def test_dormant_grain_ignores_filter_only_temporal_axis(
+    mocker: MockerFixture, columns: list[str | AdhocColumn]
+) -> None:
+    """A time-range axis is not a temporal grouping, including metric-only queries."""
+    datasource: MagicMock = _dormant_grain_datasource(mocker, pa.string())
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=datasource,
+        columns=columns,
+        metrics=["revenue"],
+        granularity="event_time",
+        extras={"time_grain_sqla": "PT1H"},
+        from_dttm=datetime(2026, 1, 1),
+        to_dttm=datetime(2026, 2, 1),
+    )
+    assert validate_query_object(query)
+    mapped: SemanticQuery = map_query_object(query)[0]
+    assert [dimension.name for dimension in mapped.dimensions] == columns
+    assert all(dimension.grain is None for dimension in mapped.dimensions)
+    assert mapped.filters is not None
+    conditions: list[Filter] = [
+        condition for condition in mapped.filters if isinstance(condition, Filter)
+    ]
+    assert len(conditions) == len(mapped.filters) == 2
+    assert all(
+        isinstance(condition.column, DimensionSelection)
+        and condition.column.grain is None
+        for condition in conditions
+    )
+    assert {
+        condition.column.dimension.id
+        if isinstance(condition.column, DimensionSelection)
+        else None
+        for condition in conditions
+    } == {"date.raw"}
+
+
+@pytest.mark.parametrize("dtype", [pa.string(), pa.int64()])
+@pytest.mark.parametrize("shape", ["axis", "legacy"])
+@pytest.mark.parametrize("grain", ["P1M", "PT1H"])
+def test_dormant_grain_preserves_advertised_variants(
+    mocker: MockerFixture, dtype: pa.DataType, shape: str, grain: str
+) -> None:
+    """A non-temporal default type cannot hide an advertised grain variant."""
+    datasource: MagicMock = _dormant_grain_datasource(mocker, dtype)
+    datasource.implementation._dimensions = {
+        replace(dimension, grains=frozenset({Grains.DAY, Grains.MONTH}))
+        if dimension.name == "segment"
+        else dimension
+        for dimension in datasource.implementation.get_dimensions()
+    }
+    columns: list[str | AdhocColumn] = ["segment"]
+    if shape == "axis":
+        columns = [
+            {
+                "sqlExpression": "segment",
+                "isColumnReference": True,
+                "columnType": "BASE_AXIS",
+                "timeGrain": grain,
+            }
+        ]
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=datasource,
+        columns=columns,
+        metrics=["revenue"],
+        granularity="segment" if shape == "legacy" else None,
+        extras={"time_grain_sqla": grain},
+    )
+    if grain == "PT1H":
+        with pytest.raises(
+            QueryObjectValidationError,
+            match="The time grain is not supported for the time column",
+        ):
+            validate_query_object(query)
+        return
+    assert validate_query_object(query)
+    mapped: SemanticQuery = map_query_object(query)[0]
+    assert [
+        (dimension.dimension.id, dimension.grain) for dimension in mapped.dimensions
+    ] == [
+        ("segment.id", Grains.MONTH),
+    ]
+
+
+@pytest.mark.parametrize("columns", [[], ["segment"], ["event_time", "segment"]])
+@pytest.mark.parametrize("bounds", ["none", "start", "end", "both"])
+def test_categorical_legacy_grain_refuses_time_bounds(
+    mocker: MockerFixture, columns: list[str | AdhocColumn], bounds: str
+) -> None:
+    """Refuse bounded categorical axes with a grain; grainless bounds are separate."""
+    datasource: MagicMock = _dormant_grain_datasource(mocker, pa.string())
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=datasource,
+        columns=columns,
+        metrics=["revenue"],
+        granularity="segment",
+        extras={"time_grain_sqla": "P1M"},
+        from_dttm=datetime(2026, 1, 1) if bounds in {"start", "both"} else None,
+        to_dttm=datetime(2026, 2, 1) if bounds in {"end", "both"} else None,
+    )
+    if bounds != "none":
+        with pytest.raises(
+            QueryObjectValidationError,
+            match="The time grain is not supported for the time column",
+        ):
+            validate_query_object(query)
+        return
+    assert validate_query_object(query)
+    mapped: SemanticQuery = map_query_object(query)[0]
+    assert [dimension.name for dimension in mapped.dimensions] == columns
+    assert all(dimension.grain is None for dimension in mapped.dimensions)
+    assert not mapped.filters
+
+
+def test_query_grain_on_text_variants_requires_temporal_axis(
+    mocker: MockerFixture,
+) -> None:
+    """Advertised text variants do not infer an axis for a query-level grain."""
+    datasource: MagicMock = _dormant_grain_datasource(mocker, pa.string())
+    datasource.implementation._dimensions = {
+        replace(dimension, grains=frozenset({Grains.MONTH}))
+        if dimension.name == "segment"
+        else dimension
+        for dimension in datasource.implementation.get_dimensions()
+    }
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=datasource,
+        columns=["segment"],
+        metrics=["revenue"],
+        extras={"time_grain_sqla": "P1M"},
+    )
+    with pytest.raises(
+        QueryObjectValidationError,
+        match="A time column must be specified when a time grain is provided",
+    ):
+        validate_query_object(query)
+
+
+def test_categorical_legacy_attached_grain_refuses_time_bounds(
+    mocker: MockerFixture,
+) -> None:
+    """An attached-only grain must not bypass the categorical legacy refusal."""
+    datasource: MagicMock = _dormant_grain_datasource(mocker, pa.string())
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=datasource,
+        columns=[
+            {
+                "sqlExpression": "segment",
+                "isColumnReference": True,
+                "columnType": "BASE_AXIS",
+                "timeGrain": "P1M",
+            },
+            "event_time",
+        ],
+        metrics=["revenue"],
+        granularity="segment",
+        from_dttm=datetime(2026, 1, 1),
+        to_dttm=datetime(2026, 2, 1),
+    )
+    with pytest.raises(
+        QueryObjectValidationError,
+        match="The time grain is not supported for the time column",
+    ):
+        validate_query_object(query)
+
+
+@pytest.mark.parametrize("attached", [False, True])
+def test_dormant_grain_launch_shapes_keep_dashboard_time_range(
+    mocker: MockerFixture, attached: bool
+) -> None:
+    """Real launch shapes keep date predicates without a categorical legacy axis."""
+    datasource: MagicMock = _dormant_grain_datasource(mocker, pa.string())
+    datasource.type = "semantic_view"
+    columns: list[str | AdhocColumn] = ["segment"]
+    if attached:
+        columns = [
+            {
+                "sqlExpression": "segment",
+                "isColumnReference": True,
+                "columnType": "BASE_AXIS",
+                "timeGrain": "P1M",
+            }
+        ]
+    factory: QueryObjectFactory = QueryObjectFactory(
+        {"ROW_LIMIT": 1000, "SAMPLES_ROW_LIMIT": 1000}, mocker.MagicMock()
+    )
+    query: QueryObject = factory.create(
+        parent_result_type=ChartDataResultType.FULL,
+        datasource_model_instance=datasource,
+        columns=columns,
+        metrics=["revenue"],
+        extras={"time_grain_sqla": "P1M"},
+        time_range="2026-01-01 : 2026-02-01",
+        filters=[
+            {
+                "col": "event_time",
+                "op": "TEMPORAL_RANGE",
+                "val": "2026-01-01 : 2026-02-01",
+                "isExtra": True,
+            }
+        ],
+    )
+    assert query.granularity is None
+    assert query.from_dttm == datetime(2026, 1, 1)
+    assert query.to_dttm == datetime(2026, 2, 1)
+    assert validate_query_object(query)
+    mapped: SemanticQuery = map_query_object(cast(ValidatedQueryObject, query))[0]
+    assert [
+        (dimension.dimension.id, dimension.grain) for dimension in mapped.dimensions
+    ] == [
+        ("segment.id", None),
+    ]
+    assert mapped.filters is not None
+    conditions: list[Filter] = [
+        condition for condition in mapped.filters if isinstance(condition, Filter)
+    ]
+    assert len(conditions) == len(mapped.filters) == 2
+    assert all(
+        isinstance(condition.column, DimensionSelection)
+        and condition.column.grain is None
+        for condition in conditions
+    )
+    assert {
+        condition.column.dimension.id
+        if isinstance(condition.column, DimensionSelection)
+        else None
+        for condition in conditions
+    } == {"date.raw"}
+    assert {condition.value for condition in conditions} == {
+        datetime(2026, 1, 1),
+        datetime(2026, 2, 1),
+    }
+
+
+@pytest.mark.parametrize(
+    "declarations",
+    [None, 7, "GROUP_LIMIT", ["GROUP_LIMIT"], {SemanticViewFeature.GROUP_LIMIT: True}],
+)
+def test_group_limit_requires_projected_enum_grant(
+    mock_datasource: MagicMock,
+    declarations: object,
+) -> None:
+    """Malformed declarations and strings cannot grant group limiting."""
+    mock_datasource.implementation.features = declarations
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=["total_sales"],
+        columns=["category"],
+        series_columns=["category"],
+        series_limit=10,
+    )
+    with pytest.raises(
+        QueryObjectValidationError, match="Group limit is not supported"
+    ):
+        validate_query_object(query)
+
+
+class ContextView(AbcOnlyView):
+    """A view whose metric/dimension context narrows the catalog."""
+
+    def __init__(
+        self,
+        dimensions: set[Dimension],
+        contextual: set[Dimension] | Exception,
+    ) -> None:
+        super().__init__(dimensions, set())
+        self._contextual: set[Dimension] | Exception = contextual
+
+    def get_compatible_dimensions(
+        self,
+        selected_metrics: set[Metric],
+        selected_dimensions: set[DimensionSelection],
+    ) -> set[Dimension]:
+        if isinstance(self._contextual, Exception):
+            raise self._contextual
+        return self._contextual
+
+
+def _no_filter_query(
+    mocker: MockerFixture, view: SemanticView, val: str | None
+) -> ValidatedQueryObject:
+    datasource: MagicMock = mocker.MagicMock()
+    datasource.implementation = view
+    datasource.fetch_values_predicate = None
+    return ValidatedQueryObject(
+        datasource=datasource,
+        columns=["region"],
+        metrics=[],
+        filters=[
+            {"col": "event_time", "op": FilterOperator.TEMPORAL_RANGE.value, "val": val}
+        ],
+    )
+
+
+_REGION: Dimension = Dimension("region", "region", pa.string())
+
+
+@pytest.mark.parametrize("val", [NO_TIME_RANGE, None, "2026-01-01 : 2026-02-01"])
+def test_no_filter_range_on_context_excluded_column(
+    mocker: MockerFixture, val: str | None
+) -> None:
+    """Explore's default "No filter" range is dropped; a real range is refused."""
+    event_time: Dimension = Dimension("event_time", "event_time", pa.timestamp("us"))
+    query: ValidatedQueryObject = _no_filter_query(
+        mocker, ContextView({event_time, _REGION}, {_REGION}), val
+    )
+
+    if val not in (NO_TIME_RANGE, None):
+        with pytest.raises(SemanticQueryInputError, match="not supported"):
+            map_query_object(query)
+        return
+    result: SemanticQuery
+    (result,) = map_query_object(query)
+    assert not result.filters
+
+
+@pytest.mark.parametrize("val", [NO_TIME_RANGE, None, "2026-01-01 : 2026-02-01"])
+def test_no_filter_range_needs_no_grain(mocker: MockerFixture, val: str | None) -> None:
+    """A "No filter" range constrains nothing, so a REJECT filter needs no grain."""
+    event_time: Dimension = Dimension(
+        "event_time",
+        "event_time",
+        pa.timestamp("us"),
+        grains=frozenset({Grains.DAY}),
+        allows_default_grain=False,
+        omitted_grain=GrainDefault.REJECT,
+        ungrained_filter=GrainDefault.REJECT,
+    )
+    catalog: set[Dimension] = {event_time, _REGION}
+    query: ValidatedQueryObject = _no_filter_query(
+        mocker, ContextView(catalog, catalog), val
+    )
+
+    if val not in (NO_TIME_RANGE, None):
+        with pytest.raises(GrainSelectionError, match="explicit time grain"):
+            map_query_object(query)
+        return
+    result: SemanticQuery
+    (result,) = map_query_object(query)
+    assert not result.filters
+
+
+def test_compatible_dimension_rejection_is_classified(mocker: MockerFixture) -> None:
+    """The context lookup surfaces provider rejections like every query call."""
+    query: ValidatedQueryObject = _no_filter_query(
+        mocker,
+        ContextView({_REGION}, SemanticQueryRejectedError("UNRELATED_FIELDS")),
+        NO_TIME_RANGE,
+    )
+
+    with pytest.raises(SemanticLayerQueryRejectedError) as excinfo:
+        map_query_object(query)
+    assert excinfo.value.code == SemanticQueryErrorCode.UNRELATED_FIELDS
+
+
+def test_query_rejection_logs_code_view_and_provider(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Operators can list refusals by code; the line carries no filter values."""
+    datasource: MagicMock = mocker.MagicMock()
+    datasource.name = "orders_view"
+    datasource.semantic_layer.type = "metricflow"
+    query: MagicMock = mocker.MagicMock(name="query-2024-01-31-secret")
+    dispatcher: Mock = mocker.Mock(
+        side_effect=SemanticQueryRejectedError("UNALIGNED_TIME_RANGE")
+    )
+
+    with caplog.at_level("WARNING"), pytest.raises(SemanticLayerQueryRejectedError):
+        mapper._dispatch_semantic_query(datasource, dispatcher, query, row_count=True)
+
+    record: LogRecord
+    (record,) = [r for r in caplog.records if r.name == mapper.logger.name]
+    assert record.levelname == "WARNING"
+    assert record.getMessage() == (
+        "Semantic query rejected: code=UNALIGNED_TIME_RANGE "
+        "view=orders_view provider=metricflow"
+    )
+
+
+def test_missing_range_value_reported_before_grain(mocker: MockerFixture) -> None:
+    """A range sent without a value names the missing value, not the grain."""
+    event_time: Dimension = Dimension(
+        "event_time",
+        "event_time",
+        pa.timestamp("us"),
+        grains=frozenset({Grains.DAY}),
+        allows_default_grain=False,
+        omitted_grain=GrainDefault.REJECT,
+        ungrained_filter=GrainDefault.REJECT,
+    )
+    catalog: set[Dimension] = {event_time, _REGION}
+    datasource: MagicMock = mocker.MagicMock()
+    datasource.implementation = ContextView(catalog, catalog)
+    datasource.fetch_values_predicate = None
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=datasource,
+        columns=["region"],
+        metrics=[],
+        filters=[{"col": "event_time", "op": FilterOperator.TEMPORAL_RANGE.value}],
+    )
+
+    with pytest.raises(QueryObjectValidationError, match="Must specify a value"):
+        map_query_object(query)

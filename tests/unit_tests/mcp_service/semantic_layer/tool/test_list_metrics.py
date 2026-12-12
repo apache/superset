@@ -45,6 +45,7 @@ from superset.mcp_service.middleware import (
 from superset.mcp_service.semantic_layer.schemas import ListMetricsRequest
 from superset.mcp_service.utils.response_size_utils import get_response_size_bytes
 from superset.semantic_layers.dimension_resolution import AmbiguousDimensionError
+from superset.semantic_layers.exceptions import SemanticLayerConfigurationError
 from superset.semantic_layers.models import SemanticView
 from superset.utils import json
 
@@ -117,6 +118,10 @@ def _make_view(view_id: int = 5) -> MagicMock:
     view.metrics = [_make_metric("bookings"), _make_metric("revenue", "SUM(revenue)")]
     view.columns = [_make_column("listing__country_name"), _make_column("channel")]
     view.get_compatible_dimensions = MagicMock(return_value=["listing__country_name"])
+    view.get_compatible_dimension_metadata.side_effect = lambda metrics, dimensions: {
+        Dimension(name, name, pa.string())
+        for name in view.get_compatible_dimensions(metrics, dimensions)
+    }
     return view
 
 
@@ -132,17 +137,18 @@ def large_metric_catalog() -> Generator[MagicMock, None, None]:
             name=f"dimension_{i}",
             type=pa.timestamp("us"),
             definition=f"dimension_{i}",
-            grain=grain,
+            grains=frozenset(
+                {
+                    Grains.HOUR,
+                    Grains.DAY,
+                    Grains.WEEK,
+                    Grains.MONTH,
+                    Grains.QUARTER,
+                    Grains.YEAR,
+                }
+            ),
         )
         for i in range(40)
-        for grain in (
-            Grains.HOUR,
-            Grains.DAY,
-            Grains.WEEK,
-            Grains.MONTH,
-            Grains.QUARTER,
-            Grains.YEAR,
-        )
     }
     view.implementation.get_dimensions.return_value = dimensions
     view.implementation.get_metrics.return_value = []
@@ -480,11 +486,54 @@ async def test_list_metrics_external_per_metric_compatible_dimensions(
     assert [d["name"] for d in metrics["bookings"]["compatible_dimensions"]] == [
         "listing__country_name"
     ]
+    assert metrics["bookings"]["compatible_dimensions"][0]["grains"] == []
+    assert (
+        metrics["bookings"]["compatible_dimensions"][0]["allows_default_grain"] is True
+    )
+    assert metrics["bookings"]["compatible_dimensions"][0]["omitted_grain"] == "native"
     assert metrics["revenue"]["compatible_dimensions"] == []
     assert mock_view.get_compatible_dimensions.call_args_list == [
         call(["bookings"], []),
         call(["revenue"], []),
     ]
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+async def test_list_metrics_external_compatible_dimensions_are_sorted(
+    mcp_server: FastMCP,
+) -> None:
+    """Dimension order (and so response truncation) ignores set iteration order."""
+    mock_view: MagicMock = _make_view(5)
+    # A list stands in for a set whose iteration order varies with the hash seed.
+    mock_view.get_compatible_dimension_metadata.side_effect = lambda *_: [
+        Dimension(name, name, pa.string()) for name in ("zeta", "alpha", "mid")
+    ]
+
+    with patch.object(list_metrics_module, "SemanticViewDAO") as mock_view_dao:
+        mock_view_dao.find_by_id.return_value = mock_view
+
+        async with Client(mcp_server) as client:
+            result: CallToolResult = await client.call_tool(
+                "list_metrics",
+                {
+                    "request": {
+                        "view_id": 5,
+                        "include_compatible_dimensions": True,
+                        "page_size": 4,
+                    }
+                },
+            )
+        data: dict[str, Any] = json.loads(result.content[0].text)
+
+    assert data["success"] is True
+    metric: dict[str, Any]
+    for metric in data["metrics"]:
+        assert [d["name"] for d in metric["compatible_dimensions"]] == [
+            "alpha",
+            "mid",
+            "zeta",
+        ]
 
 
 @pytest.mark.asyncio
@@ -862,6 +911,8 @@ async def test_list_metrics_partial_failure_keeps_only_safe_warning(
 
     assert data["success"] is True
     assert data["total_count"] == 2
+    assert data["incomplete"] is True
+    assert data["refused_views"] == []
     assert {metric["view_id"] for metric in data["metrics"]} == {6}
     assert {metric["name"] for metric in data["metrics"]} == {"bookings", "revenue"}
     notify.assert_not_awaited()
@@ -875,3 +926,181 @@ async def test_list_metrics_partial_failure_keeps_only_safe_warning(
         )
         assert "provider-private-detail" not in str(result)
         assert f"{error_class.__name__}: provider-private-detail" in caplog.text
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scoped", [False, True])
+@pytest.mark.parametrize("failure_site", ["metrics", "columns", "compatibility"])
+async def test_list_metrics_configuration_failure_preserves_recovery(
+    mcp_server: FastMCP, scoped: bool, failure_site: str
+) -> None:
+    """Skipped obsolete views mark discovery incomplete; explicit lookups fail."""
+    error: SemanticLayerConfigurationError = SemanticLayerConfigurationError()
+    view: MagicMock = _make_view(5)
+    if failure_site == "compatibility":
+        view.get_compatible_dimension_metadata.side_effect = [
+            {Dimension("channel", "channel", pa.string())},
+            error,
+        ]
+    else:
+        setattr(type(view), failure_site, PropertyMock(side_effect=error))
+    request: dict[str, object] = {"include_compatible_dimensions": True, "page_size": 4}
+    if scoped:
+        request["view_id"] = 5
+    daos: tuple[MagicMock, MagicMock, MagicMock]
+    warning: AsyncMock
+    client: Client
+    with (
+        _patched_dataset_search([]) as daos,
+        patch.object(Context, "warning", new_callable=AsyncMock) as warning,
+    ):
+        daos[1].find_accessible.return_value = [view, _make_view(6)]
+        daos[1].find_by_id.return_value = view
+        async with Client(mcp_server) as client:
+            result: CallToolResult = await client.call_tool(
+                "list_metrics", {"request": request}
+            )
+    data: dict[str, Any] = json.loads(result.content[0].text)
+    if scoped:
+        assert data["success"] is False
+        assert data["error_type"] == "SemanticViewConfigurationError"
+        assert "Re-select fields" in data["error"]
+        assert "owner" in data["error"]
+        assert "re-add" not in data["error"]
+        assert "metrics" not in data
+        warning.assert_not_awaited()
+        view.raise_for_access.assert_called_once()
+    else:
+        assert data["success"] is True
+        assert data["incomplete"] is True
+        assert data["refused_views"] == []
+        assert data["total_count"] == 2
+        assert {(metric["view_id"], metric["name"]) for metric in data["metrics"]} == {
+            (6, "bookings"),
+            (6, "revenue"),
+        }
+        warning.assert_awaited_once()
+        assert warning.await_args is not None
+        warning_text: str = warning.await_args.args[0]
+        assert "view 5 (view_5)" in warning_text
+        assert "Re-select fields" in warning_text
+        assert "owner" in warning_text
+        assert "re-add" not in warning_text
+        view.raise_for_access.assert_not_called()
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scoped", [False, True])
+@pytest.mark.parametrize("failure_site", ["metrics", "columns", "compatibility"])
+async def test_list_metrics_refusal_over_http(
+    mcp_server: FastMCP, scoped: bool, failure_site: str
+) -> None:
+    """Unscoped discovery marks refusals; scoped requests still fail closed."""
+    from tests.unit_tests.mcp_service.test_mcp_e2e_smoke import _asgi_client
+
+    message: str = "This data source can't be queried in the current context."
+    refusal: SupersetSecurityException = SupersetSecurityException(
+        SupersetError(
+            message=message,
+            error_type=SupersetErrorType.SEMANTIC_EXECUTION_REFUSED_ERROR,
+            level=ErrorLevel.ERROR,
+            extra={"reason": "method_not_supported"},
+        )
+    )
+    view: MagicMock = _make_view(5)
+    if failure_site == "compatibility":
+        view.get_compatible_dimensions.side_effect = [["channel"], refusal]
+    else:
+        setattr(type(view), failure_site, PropertyMock(side_effect=refusal))
+    request: dict[str, object] = {"include_compatible_dimensions": True, "page_size": 4}
+    if scoped:
+        request["view_id"] = 5
+    daos: tuple[MagicMock, MagicMock, MagicMock]
+    client: Client
+    with _patched_dataset_search([_make_dataset()]) as daos:
+        daos[1].find_accessible.return_value = [_make_view(6), view]
+        daos[1].find_by_id.return_value = view
+        async with _asgi_client(mcp_server) as client:
+            result: CallToolResult = await client.call_tool(
+                "list_metrics", {"request": request}
+            )
+    data: dict[str, Any] = json.loads(result.content[0].text)
+    if scoped:
+        assert data["success"] is False
+        assert data["error_type"] == "AccessDenied"
+        assert data["error"] == message
+        assert "metrics" not in data
+        assert "refused_views" not in data
+        view.raise_for_access.assert_called_once()
+    else:
+        assert data["success"] is True
+        assert data["incomplete"] is True
+        assert data["refused_views"] == [{"view_id": 5}]
+        assert data["total_count"] == 4
+        assert len(data["metrics"]) == 4
+        assert {metric["source"] for metric in data["metrics"]} == {
+            "builtin",
+            "external",
+        }
+        assert {
+            metric["view_id"]
+            for metric in data["metrics"]
+            if metric["source"] == "external"
+        } == {6}
+        assert "method_not_supported" not in str(result)
+        assert "view_5" not in str(result)
+        view.raise_for_access.assert_not_called()
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page", [1, 2, 3])
+@pytest.mark.parametrize("has_usable_metrics", [True, False])
+async def test_partial_catalog_paginates_only_usable_metrics(
+    mcp_server: FastMCP, page: int, has_usable_metrics: bool
+) -> None:
+    """Refusal markers survive pagination, including an entirely refused catalog."""
+    view: MagicMock = _make_view(5)
+    type(view).metrics = PropertyMock(
+        side_effect=_access_denied_exc("private-provider-detail")
+    )
+    daos: tuple[MagicMock, MagicMock, MagicMock]
+    client: Client
+    with _patched_dataset_search(
+        [_make_dataset()] if has_usable_metrics else []
+    ) as daos:
+        daos[1].find_accessible.return_value = (
+            [view, _make_view(6)] if has_usable_metrics else [view]
+        )
+        async with Client(mcp_server) as client:
+            result: CallToolResult = await client.call_tool(
+                "list_metrics", {"request": {"page": page, "page_size": 2}}
+            )
+    data: dict[str, Any] = json.loads(result.content[0].text)
+    assert data["success"] is True
+    assert data["incomplete"] is True
+    assert data["refused_views"] == [{"view_id": 5}]
+    assert data["total_count"] == (4 if has_usable_metrics else 0)
+    assert data["total_pages"] == (2 if has_usable_metrics else 1)
+    assert len(data["metrics"]) == (2 if has_usable_metrics and page < 3 else 0)
+    assert "private-provider-detail" not in str(result)
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+async def test_complete_catalog_has_no_refusals(mcp_server: FastMCP) -> None:
+    """Healthy discovery explicitly distinguishes a complete catalog."""
+    client: Client
+    daos: tuple[MagicMock, MagicMock, MagicMock]
+    with _patched_dataset_search([_make_dataset()]) as daos:
+        daos[1].find_accessible.return_value = [_make_view(6)]
+        async with Client(mcp_server) as client:
+            result: CallToolResult = await client.call_tool(
+                "list_metrics", {"request": {}}
+            )
+    data: dict[str, Any] = json.loads(result.content[0].text)
+    assert {metric["source"] for metric in data["metrics"]} == {"builtin", "external"}
+    assert data["incomplete"] is False
+    assert data["refused_views"] == []

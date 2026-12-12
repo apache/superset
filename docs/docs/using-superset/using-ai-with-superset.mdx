@@ -99,6 +99,9 @@ MCP Vega-Lite previews of grouped time-series charts retain each series from
 post-processed chart data, including charts with multiple grouping dimensions.
 Saved line, bar, area, and scatter previews honor the requested width and height
 and include the chart name in their description.
+Pie, donut, and treemap captions and automatically generated saved-chart names
+put the metric before the dimension, for example `total_revenue by region`.
+Explicit chart names and existing saved-chart names are preserved.
 Chart filters on the selected temporal column apply independently of the chart's
 time range, including Big Number trendlines and generated or updated previews.
 Dashboard-scoped dataset queries refuse a time-column override that would discard
@@ -328,6 +331,9 @@ the corresponding catalog asset type, subject to the caller's permissions.
 | `create_dataset_metric` | Add a saved metric with a unique name and SQL expression; accepts the same optional properties as `update_dataset_metric` (requires dataset editorship) |
 | `delete_dataset_metric` | Delete only the selected saved metric by ID, UUID, or name, preserving concurrently added metrics, and report accessible charts referencing it; chart definitions are not modified (requires dataset editorship) |
 | `update_dataset_metric`  | Update a saved metric's expression, name, verbose_name, or format (affects every chart using it; requires dataset ownership) |
+| `create_dataset_column` | Add a calculated column (a named, row-level SQL expression) with a unique name; other columns are preserved (requires dataset editorship) |
+| `update_dataset_column` | Update a column's label, description, type, temporal/groupby/filterable flags or date format, and a calculated column's expression or name (affects every chart using it; requires dataset ownership) |
+| `delete_dataset_column` | Delete a calculated column by ID, UUID, or name and report accessible charts referencing it; physical columns cannot be deleted and chart definitions are not modified (requires dataset editorship) |
 
 Saved-metric creation and deletion accept a dataset ID or UUID and require the
 same dataset write permission and editorship as metric updates. For example,
@@ -345,6 +351,19 @@ its name in saved metric controls, HAVING filters, or query contexts. Warn users
 that those charts may need repair; deletion does not rewrite charts. References
 embedded in SQL expressions are not inferred. If a chart has malformed query-context
 JSON, impact reporting still checks its saved form data and other accessible charts.
+
+Calculated columns work the same way. Call `create_dataset_column` with
+`{"dataset_id": 123, "column_name": "order_size", "expression": "CASE WHEN amount > 100 THEN 'large' ELSE 'small' END"}`
+to add one; optional properties are `verbose_name`, `description`, `type`,
+`is_dttm`, `groupby`, `filterable`, and `python_date_format`. Expressions go through
+the same SQL validation as the dataset editor. `update_dataset_column` changes only
+the properties you pass. It also edits physical columns' display and behavior
+settings, but it refuses to rename a physical column or give it an expression,
+because physical columns mirror the source table. `delete_dataset_column` removes
+only calculated columns and reports `affected_charts`: accessible charts that
+reference the column by name as a dimension, in a simple filter, or in a simple
+adhoc metric. Pass `column_fields` including `expression` to `get_dataset_info`
+to see which columns are calculated.
 
 ### Semantic Layer
 
@@ -370,6 +389,8 @@ JSON, impact reporting still checks its saved form data and other accessible cha
 | `generate_explore_link` | Generate an Explore URL for interactive visualization                                                                                             |
 | `delete_chart`          | Delete a chart by ID or UUID (soft-deletes to trash when `SOFT_DELETE` is enabled; fails if alerts/reports are still attached, checked before editorship; otherwise returns `permission_denied` if the caller isn't an editor of the chart — owners, Admins, and explicitly granted editors qualify)   |
 | `restore_chart`         | Restore a soft-deleted chart from trash by ID or UUID; not gated on `SOFT_DELETE`, so rows trashed while it was enabled stay recoverable, but only soft-deleted charts can be restored — permanently deleted charts are unrecoverable; returns `permission_denied` if the caller can see the chart but isn't an editor of it, or `NotFound` if the chart is outside the caller's RBAC visibility entirely |
+| `list_chart_versions`   | List a chart's saved versions, newest first, with who made each change and a short summary of what changed (paged; up to 10 changes per version). Editors only, and only when the `VERSION_HISTORY` feature flag is on; returns `Forbidden` with `permission_denied` for a viewer who cannot edit the chart, `NotFound` outside RBAC visibility, `GuestNotAllowed` for embedded guests and `VersionHistoryDisabled` when the flag is off |
+| `restore_chart_version` | Restore a chart to an earlier version, recorded as a new version so it can be undone; takes a `version_uuid` from `list_chart_versions`. Same gating as `list_chart_versions`, plus `CaptureDisabled` while change capture is off, `AlreadyCurrent` for the live version, `VersionNotFound` for an unknown version, and `RestoreRefused` when that version cannot be restored (for example its dataset was deleted) |
 
 ### Dashboards
 
@@ -382,6 +403,20 @@ JSON, impact reporting still checks its saved form data and other accessible cha
 | `add_chart_to_existing_dashboard` | Add a chart to an existing dashboard                                                                                                                                                 |
 | `delete_dashboard`                | Delete a dashboard by ID, UUID, or slug; leaves its charts intact (soft-deletes to trash when `SOFT_DELETE` is enabled; fails if alerts/reports are still attached, checked before editorship; otherwise returns `permission_denied` if the caller isn't an editor of the dashboard — owners, Admins, and explicitly granted editors qualify) |
 | `restore_dashboard`               | Restore a soft-deleted dashboard from trash by ID or UUID (slug lookup does not cover trashed dashboards); not gated on `SOFT_DELETE`, so rows trashed while it was enabled stay recoverable, but only soft-deleted dashboards can be restored — permanently deleted dashboards are unrecoverable; returns `permission_denied` if the caller can see the dashboard but isn't an editor of it, or `NotFound` if the dashboard is outside the caller's RBAC visibility entirely |
+| `list_dashboard_versions`         | List a dashboard's saved versions, newest first; same shape and gating as `list_chart_versions` |
+| `restore_dashboard_version`       | Restore a dashboard's settings and chart membership to an earlier version (chart content is not changed); reports the chart ids removed, re-attached, and skipped because they no longer exist. Same refusals as `restore_chart_version`, plus `RetryableConflict` (with `retryable`) if a chart was deleted during the restore |
+
+Chart and dashboard version lists fit within the configured MCP response-size limit.
+`returned_count` tells you how many versions arrived; `truncated` is true when the
+byte budget cut the page or a version's change details. Use the returned
+`next_offset` as `offset` in the next call, keeping the same `page_size`, until
+`next_offset` is null. This continues from the last returned version even when a
+page is shorter than requested. `offset` takes precedence over `page`; if
+`total_count` changes between calls, restart from page 1 without `offset`.
+An individually oversized version keeps its identity and restore handles, with
+omitted change details counted in `changes_omitted`. These are positional pages,
+not a snapshot: concurrent saves and retention pruning can shift positions.
+De-duplicate by `version_uuid` when combining pages.
 
 ### Dashboard text components
 
@@ -567,3 +602,47 @@ omitted, without adding a second generated binding. Explicit `temporal_column` o
 `[]`, retains its replacement semantics. Unsupported multiple temporal predicates
 remain validation errors. Empty strings in saved `x_axis_time_bounds` are treated
 as unset bounds, including a fully cleared range.
+
+
+### Temporal SIMPLE filter values
+
+For MCP chart configurations and `query_dataset`, point comparisons on native
+DATE/TIMESTAMP columns require an extended ISO date (`2000-01-01`) or datetime
+(`2000-01-01T12:30:00`, optionally with a `Z` or numeric timezone offset), or a
+finite epoch-millisecond number within the supported datetime range. Bare digit
+strings such as `"2000"` are rejected because the shared SQL path reads them as
+epoch milliseconds, not years. Non-date separators and malformed timezone offsets
+are rejected rather than forwarded unchanged to SQL. Chart configuration filters
+trim surrounding whitespace before validation; `query_dataset` preserves spaces
+and rejects date strings containing them.
+
+For temporal columns stored as text with a `python_date_format`, use the stored
+format instead: a VARCHAR column formatted as `%Y%m%d` accepts `"20000101"`
+without rewriting it to `"2000-01-01"`. Values must match the format's exact
+spelling: `%Y-%m-%d` accepts `"2000-01-01"`, not `"2000-1-1"`.
+Month and weekday names and AM/PM must also match the format's letter case:
+`%d-%b-%Y` accepts `"01-Jan-2000"`, not `"01-JAN-2000"` or `"01-jan-2000"`.
+Fractional seconds and timezone offsets retain the spellings accepted by the
+storage format: `%f` accepts millisecond precision, and `%z` accepts `Z` or
+`+00:00` without requiring reformatting. For `epoch_s` and `epoch_ms` storage,
+use numeric values in the column's declared units instead of ISO strings.
+A format attached to a native
+DATE/TIMESTAMP does not change its comparator rules. A VARCHAR column marked
+temporal but without a storage format keeps ordinary string-comparison semantics;
+the temporal flag alone does not require ISO filter values. Supported `IN` / `NOT IN`
+null members are preserved. Chart configuration filters, saved Explore filters, and `query_dataset` accept
+the shared query handler's `<NULL>` and `<empty string>` sentinels, including in
+`IN` / `NOT IN` lists; these retain their null and empty-string semantics rather
+than being parsed as dates. Chart updates validate newly supplied SIMPLE filter values, including both
+queries of Mixed Timeseries. Untouched saved values do not block unrelated
+configuration updates; saved filter column references are still checked.
+`TEMPORAL_RANGE` filters continue to use the separate time-range syntax.
+
+
+Read tools (`get_chart_data`, `get_chart_preview`, and `get_dashboard_data`)
+forward `extra_form_data` using the dashboard filter path, without the comparator
+validation described above. This preserves dashboard-generated epoch strings,
+but also means caller-written bare years such as `"2000"` are interpreted as
+epoch milliseconds on native temporal columns. When writing read-tool filters,
+use ISO dates for years (for example, `"2000-01-01"`) or numeric epoch milliseconds;
+do not pass bare year strings.

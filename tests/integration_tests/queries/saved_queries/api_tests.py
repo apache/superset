@@ -29,7 +29,7 @@ import rison
 from freezegun import freeze_time
 from sqlalchemy.sql import func, and_
 
-from superset import db
+from superset import db, security_manager
 from superset.models.core import Database
 from superset.models.core import FavStar
 from superset.models.sql_lab import SavedQuery
@@ -723,6 +723,184 @@ class TestSavedQueryApi(SupersetTestCase):
         db.session.delete(model)
         db.session.commit()
 
+    def test_create_saved_query_duplicate_label(self) -> None:
+        """
+        Saved Query API: Test create rejects a label already used by the same
+        user on the same database
+        """
+        example_db = get_example_database()
+        self.login(ADMIN_USERNAME)
+        uri = "api/v1/saved_query/"
+
+        post_data = {
+            "schema": "schema1",
+            "label": "duplicate label",
+            "description": "some description",
+            "sql": "SELECT col1, col2 from table1",
+            "db_id": example_db.id,
+        }
+        created_ids: list[int] = []
+        try:
+            rv = self.client.post(uri, json=post_data)
+            assert rv.status_code == 201
+            created_ids.append(json.loads(rv.data.decode("utf-8"))["id"])
+
+            rv = self.client.post(uri, json=post_data)
+            if rv.status_code == 201:
+                created_ids.append(json.loads(rv.data.decode("utf-8"))["id"])
+            assert rv.status_code == 422
+            assert "A saved query with this name already exists" in rv.data.decode(
+                "utf-8"
+            )
+        finally:
+            # Rollback changes
+            db.session.query(SavedQuery).filter(SavedQuery.id.in_(created_ids)).delete(
+                synchronize_session=False
+            )
+            db.session.commit()
+
+    @pytest.mark.usefixtures("create_saved_queries")
+    def test_update_saved_query_duplicate_label(self) -> None:
+        """
+        Saved Query API: Test update rejects renaming to a label already used
+        by another saved query of the same user on the same database
+        """
+        saved_query = (
+            db.session.query(SavedQuery).filter(SavedQuery.label == "label1").all()[0]
+        )
+
+        self.login(ADMIN_USERNAME)
+        uri = f"api/v1/saved_query/{saved_query.id}"
+
+        rv = self.client.put(uri, json={"label": "label2"})
+        assert rv.status_code == 422
+        assert "A saved query with this name already exists" in rv.data.decode("utf-8")
+
+        model = db.session.query(SavedQuery).get(saved_query.id)
+        assert model.label == "label1"
+
+    def _post_saved_query(self, label: str, db_id: int):
+        return self.client.post(
+            "api/v1/saved_query/",
+            json={
+                "schema": "schema1",
+                "label": label,
+                "sql": "SELECT col1, col2 from table1",
+                "db_id": db_id,
+            },
+        )
+
+    def _delete_saved_queries_by_label(self, label: str) -> None:
+        db.session.query(SavedQuery).filter(SavedQuery.label == label).delete(
+            synchronize_session=False
+        )
+        db.session.commit()
+
+    def test_create_saved_query_duplicate_label_ignores_surrounding_whitespace(
+        self,
+    ) -> None:
+        """
+        Saved Query API: Test create rejects a padded copy of an existing label
+        """
+        example_db = get_example_database()
+        self.login(ADMIN_USERNAME)
+        try:
+            assert self._post_saved_query(
+                "padded label", example_db.id
+            ).status_code == (201)
+            rv = self._post_saved_query("  padded label  ", example_db.id)
+            assert rv.status_code == 422
+        finally:
+            self._delete_saved_queries_by_label("padded label")
+
+    def test_create_saved_query_same_label_different_database(self) -> None:
+        """
+        Saved Query API: Test the same label is allowed on a different database
+        """
+        example_db = get_example_database()
+        other_db = Database(database_name="other_db", sqlalchemy_uri="sqlite://")
+        db.session.add(other_db)
+        db.session.commit()
+        self.login(ADMIN_USERNAME)
+        try:
+            assert self._post_saved_query(
+                "shared label", example_db.id
+            ).status_code == (201)
+            assert self._post_saved_query("shared label", other_db.id).status_code == (
+                201
+            )
+        finally:
+            self._delete_saved_queries_by_label("shared label")
+            db.session.delete(other_db)
+            db.session.commit()
+
+    def test_create_saved_query_same_label_different_user(self) -> None:
+        """
+        Saved Query API: Test the same label is allowed for a different user
+        """
+        example_db = get_example_database()
+        self.insert_default_saved_query(
+            label="other users label", username="gamma_sqllab"
+        )
+        self.login(ADMIN_USERNAME)
+        try:
+            rv = self._post_saved_query("other users label", example_db.id)
+            assert rv.status_code == 201
+        finally:
+            self._delete_saved_queries_by_label("other users label")
+
+    def test_update_saved_query_keeps_own_label(self) -> None:
+        """
+        Saved Query API: Test update may resubmit the saved query's own label
+        """
+        saved_query = self.insert_default_saved_query(label="own label")
+        self.login(ADMIN_USERNAME)
+        try:
+            rv = self.client.put(
+                f"api/v1/saved_query/{saved_query.id}",
+                json={"label": "own label", "description": "changed"},
+            )
+            assert rv.status_code == 200
+        finally:
+            self._delete_saved_queries_by_label("own label")
+
+    def test_update_saved_query_rejects_padded_duplicate_label(self) -> None:
+        """
+        Saved Query API: Test update rejects a padded copy of another label
+        """
+        self.insert_default_saved_query(label="taken label")
+        saved_query = self.insert_default_saved_query(label="free label")
+        self.login(ADMIN_USERNAME)
+        try:
+            rv = self.client.put(
+                f"api/v1/saved_query/{saved_query.id}", json={"label": " taken label "}
+            )
+            assert rv.status_code == 422
+        finally:
+            self._delete_saved_queries_by_label("taken label")
+            self._delete_saved_queries_by_label("free label")
+
+    def test_update_saved_query_legacy_duplicate_stays_editable(self) -> None:
+        """
+        Saved Query API: Test a pre-existing duplicate can be edited as long as
+        its label is not changed
+        """
+        first = self.insert_default_saved_query(label="legacy label")
+        self.insert_default_saved_query(label="legacy label")
+        self.login(ADMIN_USERNAME)
+        try:
+            rv = self.client.put(
+                f"api/v1/saved_query/{first.id}",
+                json={"description": "edited", "sql": "SELECT 1"},
+            )
+            assert rv.status_code == 200
+            rv = self.client.put(
+                f"api/v1/saved_query/{first.id}", json={"label": "legacy label"}
+            )
+            assert rv.status_code == 200
+        finally:
+            self._delete_saved_queries_by_label("legacy label")
+
     @pytest.mark.usefixtures("create_saved_queries")
     def test_update_saved_query_blank_label(self) -> None:
         """
@@ -1013,7 +1191,7 @@ class TestSavedQueryApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
         database = (
             db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
         )
@@ -1029,3 +1207,56 @@ class TestSavedQueryApi(SupersetTestCase):
         db.session.delete(saved_query)
         db.session.delete(database)
         db.session.commit()
+
+    def test_saved_query_kept_when_its_owner_is_deleted(self) -> None:
+        """
+        Saved Query API: a deleted user's saved query is kept, and only
+        admins can still edit or delete it
+        """
+        username = "saved_query_owner_to_delete"
+        self.create_user_with_roles(username, ["Gamma", "sql_lab"])
+        self.login(username)
+        rv = self.client.post(
+            "api/v1/saved_query/",
+            json={
+                "label": "left behind",
+                "sql": "SELECT 1",
+                "schema": "schema1",
+                "db_id": get_example_database().id,
+            },
+        )
+        assert rv.status_code == 201
+        query_id = json.loads(rv.data.decode("utf-8"))["id"]
+        uri = f"api/v1/saved_query/{query_id}"
+        self.logout()
+
+        try:
+            self.login(ADMIN_USERNAME)
+            user_id = self.get_user(username).id
+            rv = self.client.delete(f"api/v1/security/users/{user_id}")
+            assert rv.status_code == 200
+            db.session.expire_all()
+            query = db.session.query(SavedQuery).get(query_id)
+            assert query is not None
+            assert query.created_by_fk is None
+
+            assert self.client.get(uri).status_code == 200
+            assert self.client.put(uri, json={"label": "renamed"}).status_code == 200
+            self.logout()
+
+            self.login(GAMMA_SQLLAB_USERNAME)
+            assert self.client.get(uri).status_code == 404
+            assert self.client.put(uri, json={"label": "mine"}).status_code == 404
+            assert self.client.delete(uri).status_code == 404
+            self.logout()
+
+            self.login(ADMIN_USERNAME)
+            assert self.client.delete(uri).status_code == 200
+            db.session.expire_all()
+            assert db.session.query(SavedQuery).get(query_id) is None
+        finally:
+            if query := db.session.query(SavedQuery).get(query_id):
+                db.session.delete(query)
+            if user := security_manager.find_user(username):
+                db.session.delete(user)
+            db.session.commit()

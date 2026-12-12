@@ -35,8 +35,10 @@ Extensions can register custom semantic layer implementations that allow Superse
 from typing import Any
 
 from superset_core.semantic_layers.context import SemanticCredentials, SemanticExecutionContext
+from superset_core.semantic_layers.config import SemanticCredentialReadiness
 from superset_core.semantic_layers.decorators import semantic_layer
 from superset_core.semantic_layers.layer import SemanticLayer
+from superset_core.semantic_layers.transport import ProviderTransport
 
 from my_extension.config import MyConfig
 from my_extension.view import MySemanticView
@@ -52,26 +54,34 @@ class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
 
     def __init__(
         self, configuration: MyConfig, *, cache_token: str,
-        context: SemanticExecutionContext,
+        context: SemanticExecutionContext, transport: ProviderTransport,
     ) -> None:
         self.configuration: MyConfig = configuration
         self.cache_token: str = cache_token
         self.context: SemanticExecutionContext = context
+        self.transport: ProviderTransport = transport
 
     @classmethod
     def from_configuration(
         cls, configuration: dict[str, Any], *, cache_token: str,
-        context: SemanticExecutionContext, credentials: SemanticCredentials | None = None,
+        context: SemanticExecutionContext, transport: ProviderTransport,
+        credentials: SemanticCredentials | None = None,
     ) -> "MySemanticLayer":
         config: MyConfig = MyConfig.model_validate(configuration)
-        return cls(config, cache_token=cache_token, context=context)
+        return cls(config, cache_token=cache_token, context=context, transport=transport)
 
     @classmethod
-    def get_configuration_schema(cls, configuration=None) -> dict:
+    def get_configuration_schema(
+        cls, configuration: MyConfig | None = None, *, transport: ProviderTransport,
+        readiness: SemanticCredentialReadiness,
+    ) -> dict[str, Any]:
         return MyConfig.model_json_schema()
 
     @classmethod
-    def get_runtime_schema(cls, configuration=None, runtime_data=None) -> dict:
+    def get_runtime_schema(
+        cls, configuration: MyConfig, runtime_data: dict[str, Any] | None = None,
+        *, transport: ProviderTransport, readiness: SemanticCredentialReadiness,
+    ) -> dict[str, Any]:
         return {"type": "object", "properties": {}}
 
     def get_semantic_views(self, runtime_configuration: dict) -> set[MySemanticView]:
@@ -90,22 +100,200 @@ class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
 
 The decorator registers the class in the semantic layers registry, making it available in the UI for users to create connections. The `configuration_class` should be a Pydantic model that defines the fields needed to connect (credentials, project, database, etc.). Superset uses the model's JSON schema to render the configuration form dynamically.
 
+### Display name and logo
+
+A provider can declare a short display name and a logo, for compact UI such as a provider picker:
+
+```python
+@semantic_layer(
+    id="my_platform",
+    name="My Data Platform Semantic Layer",
+    short_name="My Data Platform",
+    logo="images/my-platform.svg",
+)
+class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
+    ...
+```
+
+`GET /api/v1/semantic_layer/types` returns them for each provider as `short_name` and `logo_url`; either is `null` when the provider declares none or Superset refused the value. Clients should fall back to `name` and to a generic icon in that case. Superset's own UI does not use these fields yet.
+
+- **`short_name`** is non-empty plain text. Anything else is ignored with a warning.
+- **`logo`** is a path to an image inside the extension's own bundle, relative to `frontend/dist` (here, `frontend/dist/images/my-platform.svg`). Superset returns it as `/api/v1/extensions/<publisher>/<name>/<logo>?v=<extension version>`, so the browser never loads a provider logo from another host. Like other API paths, `logo_url` is relative to the application root.
+- The path may contain only letters, digits, `_`, `-`, `.` and `/`, must not start with `storage/`, and must end in `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`. Superset ignores any other value (a URL, an absolute path, `..`, `%` escapes, and so on) with a warning and registers the provider anyway. It does not check that the file exists in the bundle, so a misspelled path gives a broken image.
+- Bundle files are served with a one-year cache. The `?v=` parameter changes with each extension release, so bump the extension version when the logo changes.
+- A provider built into Superset (registered outside any extension) gives an image under the host's static path instead, such as `/static/assets/images/my-platform.svg`. An extension that registers its provider outside its entrypoint import is treated the same way, so register providers when the entrypoint is imported.
+
+**Compatibility:** `short_name` and `logo` are new in the `apache-superset-core` release after 0.2.0. Hosts from 0.2.0 and earlier raise `TypeError` when a provider passes them, which stops the rest of the extension's entrypoint from loading. Either declare them only when your extension's minimum supported `apache-superset-core` includes them, or pass them only when the host supports them:
+
+```python
+import inspect
+
+from superset_core.semantic_layers import decorators
+
+display = {"short_name": "My Data Platform", "logo": "images/my-platform.svg"}
+supported = inspect.signature(decorators.semantic_layer).parameters
+display = {key: value for key, value in display.items() if key in supported}
+
+
+@decorators.semantic_layer(id="my_platform", name="My Data Platform Semantic Layer", **display)
+class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
+    ...
+```
+
+Hosts that support these arguments log a warning and ignore any registration argument they do not recognize, instead of failing to load the provider. Registration arguments are therefore limited to display metadata that is safe to ignore; anything that changes a provider's behavior is declared on the provider class, where the host can check for it.
+
+## API permissions and runtime availability
+
+The semantic APIs check endpoint permissions before evaluating `SEMANTIC_LAYERS` through the feature flag manager. See [runtime semantic-layer availability](/admin-docs/configuration/feature-flags#runtime-semantic-layer-availability) for permission, Public-role, `OPTIONS`, and `IS_FEATURE_ENABLED_FUNC` behavior.
+
+Semantic-view rows in the combined datasource list include `can_modify`. The
+datasets list uses it for Edit, Delete, and bulk-delete eligibility. It requires
+`can_write` on `SemanticView`, access to the view, and the write commands' shared
+modification rule: administrator, editor granted through `EXTRA_EDITORS_RESOLVER`,
+or creator. `can_modify` is a boolean and does not list editors; the row's
+existing `changed_by` still names the last editor, which is the creator until the
+view is first edited. This is a UI affordance, not a write authorization token: commands recheck access,
+and dependent assets can still prevent deletion. A missing flag does not grant
+modification permission.
+
 ## Provider obligations and isolated tests
 
 Store the parsed configuration instance on the writable `self.configuration`
 attribute, using the provider's configuration type. Assigning a raw dictionary is
 a type error by design; a read-only `@property` is not supported.
 The host reads this attribute to request the runtime schema.
-`get_configuration_schema()` and `get_configuration_schema(None)` must
-return a static schema without I/O or a constructed provider: the host calls
-this form before credentials exist and when identifying secret fields.
+Both schema hooks require `transport` and `readiness` keyword arguments.
+`get_configuration_schema` with absent configuration or readiness other than
+`SemanticCredentialReadiness.RESOLVED` must return a static schema without I/O
+or a constructed provider. The host uses this form before credentials exist and
+when identifying secret fields. See [readiness and failures](../semantic-provider-boundary.md)
+for the schema contract and safe error signals.
+
+Catalog discovery returns one `Dimension` per stable name, with a `frozenset` of
+supported `grains`. Query dimensions, filter leaves, order/group-limit operands,
+value lookups and compatibility inputs use `DimensionSelection(dimension, grain)`.
+`grain=None` selects the member's *native* value: the provider's own
+expression, with no bucketing added by Superset (not necessarily full timestamp
+precision). These docs use "native" for every `grain=None` case; the API field
+names (`allows_default_grain`, `GrainDefault.NATIVE`, `ungrained_filter`) are
+unchanged. Compatibility results remain catalog dimensions with support
+narrowed to the selected metrics and configured restrictions.
+
+Every provider must be rebuilt against this SDK, including one whose catalog
+declares no grains: its query code receives `DimensionSelection` operands,
+which are not `Dimension` instances. `isinstance(operand, Dimension)` checks and
+`operand in catalog` membership tests are silently false, so code that branches
+on them drops filters or group-bys without an error. Handle operands only
+through `DimensionSelection` and `catalog_selection`.
+
+A provider whose saved view configuration names per-grain fields recovers through
+re-selection. On read (`get_semantic_view`), raise `SemanticViewConfigurationError`
+for a stored format it no longer accepts; the host shows fixed guidance to re-open
+the view and re-select its fields. `SemanticLayer.prepare_view_configuration`
+normalizes a configuration before validation and persistence. The host calls it
+when a view is created, when its fields are re-selected, and once per view when
+it lists the views a layer offers, so it must be pure, deterministic,
+idempotent and cheap, must not raise on listing input, and must return a
+dictionary. Stored-view reads and import/export do not call it.
+
+| Field | Governs | Allowed values |
+|---|---|---|
+| `grains` | Explicit buckets a caller may select | Any set of `Grain`, possibly empty |
+| `allows_default_grain` | Every native operand: grouping, ordering and ranking by the native value, native filter leaves and native value lookups | `True` or `False` |
+| `omitted_grain` | A grouping request that names no grain | `NATIVE` (only if native grouping is allowed), an allowed `Grain`, or `REJECT` |
+| `ungrained_filter` | The operand of filters the host adds without a grain (dashboard time ranges, series-limit bounds) and of value lists | `NATIVE` (only if native grouping is allowed), an allowed `Grain`, or `REJECT`. On the catalog member, `REJECT` refuses every chart with a time range or series-limit bound on it, and value lookups and filters on it that name no grain; range filters always take the catalog's value. |
+
+Filter semantics:
+
+- Range operators (`>`, `>=`, `<`, `<=`) compare the member's raw value,
+  whatever grain the leaf carries. A dashboard time range on a curated
+  month-only field therefore keeps the mid-month rows inside the range; it
+  never compares month starts.
+- Equality and membership operators on a grained leaf compare bucket labels. A
+  bucket's value is its period start, in the dimension's type, so they match a
+  clicked bucket. On a native leaf they compare the native value.
+- A provider that cannot render a leaf with these semantics refuses it.
+- A provider that changes how it compares a leaf changes the result of an
+  unchanged query, so it must bump its `result_cache_version`.
+- Time-axis and series-limit ranges the host adds are half-open
+  `[start, end)` datetime bounds, also for DATE members; other time-range
+  filters on a DATE member carry `date` values.
+- The week anchor is provider-defined and must be documented; ISO weeks
+  starting on Monday are the recommended convention.
+- Explicit native predicates do not inherit an implicit bucket default.
+
+The grain contract does not define time-zone or DST semantics. Bucket
+boundaries, the zone used to bucket TIMESTAMP values, and how naive range
+bounds compare with zone-aware columns follow the provider's own conventions,
+which the provider declares and documents, like its week start.
+
+A grain's identity is its whole `representation` string; `name` is display
+only. Unprefixed representations are ISO 8601 durations. The form
+`<kind>:<name>` (for example `calendar:fiscal_year`) is reserved for named
+calendars and other bucket kinds and must not be emitted yet. `native` and
+`reject` are never grain representations. `Grain` parses every representation
+as an ISO duration, so the reserved form cannot be constructed until it is
+defined.
+
+Providers bind every operand with `catalog_selection(selection, dimensions)`:
+
+- grouping, ordering and ranking operands, and every non-range filter operand,
+  native or grained (equality, membership, pattern and null checks), against
+  the dimensions narrowed for the query's metrics (`get_compatible_dimensions`);
+- range filter operands (`>`, `>=`, `<`, `<=`), which compare raw values,
+  against the full catalog, so a time range stays valid on a dimension whose
+  grains the metrics narrow. A range the host adds without a grain therefore
+  takes the catalog member's `ungrained_filter`; a narrowed `ungrained_filter`
+  governs only non-range filters (value lists use the catalog member). When the query's metrics
+  answer a member only by whole periods, refuse a range bound inside a period
+  with `UNALIGNED_TIME_RANGE`, judged from the metrics, whatever grain the
+  leaf carries.
+
+The host calls `get_compatible_dimensions` while mapping every chart query that
+groups, orders or filters on a dimension, so the hook is part of the execution
+path: keep it cheap and deterministic. Its refusals and backend errors are
+translated like `get_table` errors. Each returned member must keep its catalog
+`name` and `id` (otherwise `catalog_selection` refuses every operand) and may
+only drop grains or native selection; when narrowing removes a default grain,
+re-derive `omitted_grain` and `ungrained_filter` inside the narrowed support.
+Empty `selected_metrics` means no metric constrains the answer. The host
+binds range filter operands against the catalog definition of each field the
+answer keeps. The host refuses a chart query that groups,
+orders or filters on a catalog dimension missing from that answer, so the
+chart's own predicates never silently disappear. Dashboard column filters and
+cross-filters on such a dimension are skipped for that chart and reported as
+rejected, as are dashboard filters on fields absent from the catalog, so the
+dashboard shows them as incompatible. A dashboard time range on such a time
+column refuses the chart.
+
+Caller-supplied capability metadata cannot grant support. `catalog_selection`
+refuses unknown or ambiguous members, unsupported grains and native operands
+where they are not allowed with `SemanticQueryRejectedError(INVALID_QUERY)`.
+Constructing a `DimensionSelection` outside the supplied dimension's envelope
+raises `UNSUPPORTED_QUERY`. The conformance kit checks binding with a
+caller-widened grain, a forged native operand and a grain the metrics narrow
+out. From the `grain` fixture it also checks that a grained `>=` with a bound
+inside the first bucket returns what the same bound on the native leaf returns
+(so it compares raw values, neither dropping nor keeping the whole bucket).
+When it cannot probe the native member (the metrics allow no native operand,
+or the provider refuses the native probe or native range), it instead checks
+that a bound in the first bucket's last second (last day), computed from the
+grain, drops or changes that bucket, so a provider that keeps the whole bucket
+fails. A provider may instead refuse
+either bound with `UNSUPPORTED_QUERY` or `UNALIGNED_TIME_RANGE`. The kit also
+checks that grained `=` and `IN` on bucket starts keep exactly those buckets (a
+provider may instead refuse them with `UNSUPPORTED_QUERY`), and that declared
+defaults stay inside each dimension's grains, also when narrowed by each
+metric. The grain fixture's first bucket must hold rows on both sides of some
+point inside it, rows after its first second (first day for a DATE member),
+and rows before its last second (last day), whose removal changes its metrics.
 
 `get_values(dimension, filters)` returns its Arrow value column under
 `dimension.name` for nonempty results. The private `id` and display `verbose_name`
 are not result-column names. Legacy single-column and empty-result handling are
 unchanged. Apply filters or refuse the request; never drop them
 and retry. See the SDK `SemanticView` docstrings for member identity, grain
-variants and ordering before limit, and the [query error guide](../../semantic-query-errors.md)
+selections and ordering before limit, and the [query error guide](../../semantic-query-errors.md)
 for typed refusals versus operational faults. The selection-version guard is a
 separate boundary and raises `ValueError`; it does not classify provider faults.
 
@@ -131,10 +319,20 @@ Import decorated provider modules **inside** a test or fixture that requests
 
 ```python
 def test_configuration(semantic_layer_registration: None) -> None:
+    from unittest.mock import create_autospec, MagicMock
+
+    from superset_core.semantic_layers.transport import ProviderTransport
+    from superset_core.semantic_layers.config import SemanticCredentialReadiness
+
     from my_extension.layer import MySemanticLayer
 
-    schema: dict[str, object] = MySemanticLayer.get_configuration_schema()
+    transport: MagicMock = create_autospec(ProviderTransport, instance=True)
+    schema: dict[str, object] = MySemanticLayer.get_configuration_schema(
+        transport=transport,
+        readiness=SemanticCredentialReadiness.UNRESOLVED,
+    )
     assert schema["type"] == "object"
+    transport.request.assert_not_called()
 ```
 
 The fixture substitutes only the SDK registration decorator and restores it after
@@ -149,6 +347,14 @@ explicitly refused, not claimed as a full provider implementation.
 
 See [Testing semantic providers](../../semantic-layer-provider-testing.md) for the
 reusable SDK conformance suite and its provider-owned fixtures.
+
+## HTTP transport
+
+Provider construction and both schema-discovery entry points also receive a required
+keyword-only `transport: ProviderTransport`. It is a separate host capability, not
+a field of the execution context or a component of binding identity. See the
+[provider transport guide](../semantic-provider-transport.md) for budgets, destination
+policy, errors, and a test fake.
 
 ## Execution context
 
@@ -218,8 +424,11 @@ includes an effective-role derivation marker, so context-scoped containment keys
 change even when the role list is empty. This
 prevents reuse of direct-only identities after group grants are revoked and causes
 a cold context-scoped containment cache; connection-scoped keys are unchanged.
-The SDK `identity_digest` is unchanged. The two SDK context types coexist and
-will be unified before any `superset-core` release.
+The SDK `identity_digest` is unchanged. The two SDK context types coexist:
+`from_configuration` receives `SemanticExecutionContext`, and
+`get_semantic_cache_context_identity` receives `SemanticCacheExecutionContext`.
+A future merge of the two would be a breaking change announced in the package
+changelog.
 `get_configuration_schema` and `get_runtime_schema` remain class methods outside
 this instance-binding contract.
 
@@ -243,7 +452,17 @@ The host normalizes UI `<NULL>` and `<empty string>` sentinels before coercing
 values. NULL equality becomes `IS_NULL` (inequality becomes `IS_NOT_NULL`). Mixed
 positive membership becomes `OrFilter(IN(non_null_values), IS_NULL)`; mixed
 negative membership becomes two AND leaves, `NOT_IN` and `IS_NOT_NULL`. Empty
-membership and NULL comparison/LIKE operands are rejected before provider calls.
+membership reaches providers as one `IN` or `NOT_IN` leaf with an empty
+`frozenset`: render empty `IN` as FALSE and empty `NOT IN` as TRUE (NULL rows
+included), never as an empty SQL list. NULL comparison/LIKE operands are rejected
+before provider calls.
+User exclusions with non-NULL operands become
+`OrFilter(NOT_EQUALS(value), IS_NULL)`, `OrFilter(NOT_LIKE(value), IS_NULL)` or
+`OrFilter(NOT_ILIKE(value), IS_NULL)`. Non-empty `NOT_IN` selections without NULL
+become `OrFilter(NOT_IN(values), IS_NULL)` too. These groups keep missing-value
+rows, matching ordinary datasets. Explicit NULL exclusion and empty membership
+retain the leaf shapes above. This normalization applies to host user filters,
+not SDK-authored predicates; unsupported operators must still be refused.
 Scalar comparisons use the first collection value, or NULL for an empty collection,
 matching native datasources.
 
@@ -259,7 +478,8 @@ semantic views; explicit query filters still apply, including group-limit filter
 `OrFilter` is mandatory core vocabulary, not an optional capability. Every
 provider must render groups for main queries, row counts and group-limit
 subqueries. Upgrade adapters before, or atomically with, the host/SDK upgrade;
-leaf-only adapters cannot consume mixed positive NULL selections. `get_values` retains
+leaf-only adapters cannot consume mixed positive NULL selections or NULL-preserving
+exclusions, even if they previously accepted the exclusion as a leaf. `get_values` retains
 `set[Filter] | None`; its host caller supplies only a LIKE leaf or no filter.
 
 Query and group-limit readers need `isinstance` narrowing before accessing leaf
@@ -286,11 +506,13 @@ adapter module so older SDKs can still load the legacy leaf path.
 
 ### Result caches
 
-The host includes `semantic-null-filters-v1` in semantic result-cache keys. This
-separates legacy answers during rolling deployment without flushing unrelated
-caches. Keep this protocol marker alongside any metadata-generation cache keys.
+The host includes `semantic-null-filters-v2` in semantic result-cache keys. This
+separates answers computed before NULL-preserving exclusions during rolling
+deployment. Annotation cache context also includes this marker for every
+datasource, so ordinary dataset charts with annotation layers rebuild their
+cached results too. Keep this marker alongside metadata-generation cache keys.
 
-Containment-cache identities use format `v5`, separating grouped predicates from
+Containment-cache identities use format `v6`, separating grouped predicates from
 older leaf-only entries during rolling upgrades. OR groups require identical
 canonical group sets for reuse; they are not flattened or used in subset proofs
 or leftover row filtering. Queries with grouped predicates do not use rollup reuse.
@@ -308,16 +530,17 @@ from superset_core.semantic_layers.view import SemanticView, SemanticViewFeature
 class MySemanticView(SemanticView):
     features = frozenset(
         {
-            # The backend accepts simple/custom-SQL column expressions built
-            # in Explore. Omit this member if it only accepts the view's own
-            # dimensions.
-            SemanticViewFeature.ADHOC_COLUMN_EXPRESSIONS,
             SemanticViewFeature.GROUP_LIMIT,
         }
     )
 ```
 
-The declared members are serialized to the Explore datasource payload as
+Only recognized, non-reserved SDK enum members grant capabilities. Raw strings,
+unknown values and malformed declarations are ignored rather than normalized.
+`ADHOC_COLUMN_EXPRESSIONS` remains importable but is reserved: the SDK has no
+supported adhoc column query shape, so declaring it grants nothing.
+
+The supported members are serialized to the Explore datasource payload as
 `semantic_view_features` (their stable string values). The provider's registry
 key is deliberately **not** sent: because the `@semantic_layer` decorator
 prefixes extension IDs, no stable bare key exists to publish, and behavior
@@ -332,11 +555,12 @@ components consume capabilities and must not read `semantic_view_features`, a
 registry key, or a user-editable display name. New provider-specific behavior
 belongs in a capability, not in a comparison inside a picker component.
 
-A view that does not declare `ADHOC_COLUMN_EXPRESSIONS` gets a Saved-only
-column picker: its dimensions are listed as Saved options and the Simple and
-Custom SQL modes are visible but disabled, so users cannot build an expression
-the backend would reject. Unknown feature strings and payloads with no
-`semantic_view_features` field are ignored, preserving existing behavior.
+All semantic views get Saved-only column pickers: their dimensions are listed
+as Saved options, with Simple and Custom SQL disabled. This also applies to old
+payloads missing `semantic_view_features` and stale payloads containing the
+reserved member. Existing unsupported expressions are not converted or saved
+automatically; choose a saved dimension instead. Ordinary SQL datasets retain
+their expression modes.
 
 ## Server pagination
 
@@ -458,6 +682,13 @@ and missing or invalid coordination each disable only containment, log a fixed
 warning without configuration or query content, and leave provider execution
 available.
 
+The host will not cut a rolled-up cache result to satisfy a limit: when the
+rolled-up row count exceeds the limit, it requests the provider's page.
+Reusing an exact cached match or projecting the requested columns from a cached
+superset preserves the provider's stored row order. Queries with a nonzero row
+offset bypass containment reuse and run against the provider; a local sort cannot
+preserve which leading rows the provider would skip.
+
 Roll out to a canary worker cohort after recording provider latency, error rate,
 and cache-backend health for a comparable baseline. Observe at least one normal
 traffic cycle. Alert ownership should sit with the semantic-platform operator.
@@ -466,6 +697,7 @@ Track `semantic_cache.containment.enabled`, `semantic_cache.containment.hit`,
 `semantic_cache.containment.store_skipped`, `semantic_cache.containment.store_failure`,
 `semantic_cache.containment.lookup_failure`, `semantic_cache.containment.transform_failure`,
 `semantic_cache.containment.prune_failure`, `semantic_cache.containment.fence_reject`,
+`semantic_cache.containment.rollup_refused`,
 `semantic_cache.containment.coordination_failure`,
 `semantic_cache.containment.unsupported`, and `semantic_cache.containment.invalid_configuration`.
 Alert on the `semantic_cache.containment.store_failure`,
@@ -508,16 +740,41 @@ rollback because disabled processes do not read or write it.
 
 ## Choosing a default time dimension
 
-A semantic view may set `preferred_temporal_dimension` to the name of a temporal
-dimension it exposes. Superset publishes that name as `main_dttm_col`, which
-Explore uses for the default time filter on new charts. The declaration is
-ignored if the name is absent or does not identify a temporal dimension.
+A semantic view may set `preferred_temporal_dimension: str | None = None` to an
+exact exposed temporal `Dimension.name`, including its qualification and case.
+Use the selection name, not a provider-private ID or display label. Superset
+publishes the validated name as `main_dttm_col`; `granularity_sqla` continues to
+list the available temporal choices. Explore uses the default when initializing
+a missing time filter. Unknown, non-temporal, or malformed declarations are
+ignored with an operator warning. `None` preserves fallback without a warning.
 
 ```python
 class MySemanticView(SemanticView):
-    preferred_temporal_dimension = "metric_time"
+    preferred_temporal_dimension: str | None = "metric_time"
 ```
 
+The provider owns the selection policy; the host does not infer business meaning
+from dimension names. Each name is one `Dimension`; its grains are selections of
+that dimension, not competing defaults. The conformance kit checks that a
+non-None declaration names an exposed Arrow date, timestamp, or time dimension
+and remains unchanged when the same catalog is reloaded. It uses the existing `semantic_view` and
+`semantic_reloaded_view` fixtures; providers need no new method or fixture.
+
 Providers that omit the declaration retain Explore's existing first temporal
-column fallback. This preference does not change the time dimension already
-selected on a saved chart.
+column fallback. Explicit saved time bindings remain authoritative. However,
+saved charts with an omitted binding may adopt a provider's new default and
+change results **without saving the chart**. This includes a query with an
+explicit temporal filter but omitted granularity: the filter stays explicit,
+while an independently supplied time range can add bounds on the preferred date.
+There is no chart migration or compatibility shim. A deliberately different axis
+or an existing axis/filter mismatch still requires the author's decision; the
+default does not silently repair it.
+
+Dashboard chart pagination and empty filter resets do not contribute semantic
+member selections to other charts. Cross-filters that select members still carry
+their source view and selection version, and incompatible views remain rejected.
+
+Table and Interactive Table omit a dormant duration grain from semantic aggregate
+requests when current metadata proves that all selected columns are non-temporal.
+The saved grain is retained for later temporal selections. Unknown metadata and
+explicit temporal requests continue through normal semantic validation.
