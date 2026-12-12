@@ -504,7 +504,7 @@ const SliceHeaderControls = (
         return t(
           'Cached %s, expires %s',
           cachedWhen[index],
-          expiresAt.fromNow(),
+          extendedDayjs.utc(expiresAt.valueOf()).fromNow(),
         );
       }
     }

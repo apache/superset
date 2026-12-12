@@ -611,23 +611,20 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         4,
     ): "UpdateDatasetCommand restore-or-rename text with the soft-deleted twin's uuid",
     (
-        "semantic_layer/tool/get_compatible_dimensions.py",
-        "_resolve_compatible_dimensions",
-        "AmbiguousDimensionError",
-        2,
-    ): "resolve_dimensions ambiguity text naming the caller's dimensions",
+        "semantic_layer/compatibility_errors.py",
+        "compatibility_error_response",
+        "parameter Exception",
+        0,
+    ): (
+        "only the AmbiguousDimensionError branch renders text: "
+        "resolve_dimensions ambiguity naming the caller's dimensions"
+    ),
     (
         "semantic_layer/tool/get_compatible_dimensions.py",
         "_resolve_compatible_dimensions",
         "SupersetSecurityException",
         1,
     ): "access-denied text from SemanticView.raise_for_access",
-    (
-        "semantic_layer/tool/get_compatible_metrics.py",
-        "_resolve_compatible_metrics",
-        "AmbiguousDimensionError",
-        2,
-    ): "resolve_dimensions ambiguity text naming the caller's dimensions",
     (
         "semantic_layer/tool/get_compatible_metrics.py",
         "_resolve_compatible_metrics",
@@ -638,7 +635,7 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         "semantic_layer/tool/list_metrics.py",
         "_collect_external_metrics",
         "AmbiguousDimensionError",
-        2,
+        3,
     ): "resolve_dimensions ambiguity text naming the caller's dimensions",
     (
         "semantic_layer/tool/list_metrics.py",
