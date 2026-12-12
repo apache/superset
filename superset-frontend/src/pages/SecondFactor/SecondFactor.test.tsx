@@ -68,6 +68,19 @@ test('shows the prompt and signs in with the right code', async () => {
   expect(mockRedirect).toHaveBeenCalledWith('/dashboard/list/');
 });
 
+test('keeps the path, query and hash of a same-site absolute redirect', async () => {
+  fetchMock.get(promptEndpoint, { result: prompt });
+  fetchMock.post(verifyEndpoint, {
+    redirect: `${window.location.origin}/superset/dashboard/1/?a=1#b`,
+  });
+  render(<SecondFactor />);
+
+  await enterCode('123456');
+
+  await screen.findByTestId('verify-button');
+  expect(mockRedirect).toHaveBeenCalledWith('/superset/dashboard/1/?a=1#b');
+});
+
 test.each([
   '/\\evil.example',
   '\\\\evil.example',
