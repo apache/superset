@@ -103,7 +103,11 @@ const defaultProps = {
   setCurrentReportDeleting: jest.fn(),
 };
 
-type TestComponentProps = typeof defaultProps;
+type TestComponentProps = Omit<typeof defaultProps, 'latestQueryFormData'> & {
+  latestQueryFormData: typeof defaultProps.latestQueryFormData & {
+    query_mode?: string;
+  };
+};
 type HookParams = Parameters<typeof useExploreAdditionalActionsMenu>;
 
 const TestComponent = (props: TestComponentProps) => {
@@ -121,6 +125,32 @@ const TestComponent = (props: TestComponentProps) => {
 
   return <div>{menu}</div>;
 };
+
+test.each(['aggregate', 'raw', 'tree'])(
+  'Table V2 %s Export Current View availability',
+  async queryMode => {
+    render(
+      <TestComponent
+        {...defaultProps}
+        latestQueryFormData={{
+          datasource: '1__table',
+          viz_type: 'ag-grid-table',
+          query_mode: queryMode,
+        }}
+      />,
+      { useRedux: true },
+    );
+    expect(await screen.findByText('Data Export Options')).toBeInTheDocument();
+    await userEvent.hover(screen.getByText('Data Export Options'));
+    await screen.findByText('Export All Data');
+    if (queryMode === 'tree')
+      expect(screen.queryByText('Export Current View')).not.toBeInTheDocument();
+    else
+      expect(
+        await screen.findByText('Export Current View'),
+      ).toBeInTheDocument();
+  },
+);
 
 test('View query uses the saved Explore chart when form data omits slice_id', async () => {
   const request = '-- SQL\nSELECT saved_explore_chart';
@@ -344,6 +374,46 @@ test('Export Current View CSV takes the client path for a filter that matches ze
   await waitFor(() => {
     expect(mockExportChart).not.toHaveBeenCalled();
   });
+});
+
+test('Export Current View JSON keeps BigInt row values instead of throwing', async () => {
+  const createObjectURL = jest.fn((_blob: Blob) => 'blob:current-view');
+  global.URL.createObjectURL = createObjectURL;
+  global.URL.revokeObjectURL = jest.fn();
+
+  render(
+    <TestComponent
+      {...defaultProps}
+      latestQueryFormData={{
+        datasource: '1__table',
+        viz_type: 'table',
+      }}
+      ownState={{
+        clientView: {
+          // json-bigint decodes integers above 2^53 as native BigInt values.
+          rows: [{ id: 9007199254740993n }],
+          columns: [{ key: 'id', label: 'ID' }],
+        },
+      }}
+    />,
+    { useRedux: true },
+  );
+
+  await userEvent.hover(await screen.findByText('Data Export Options'));
+  await userEvent.hover(await screen.findByText('Export Current View'));
+  await userEvent.click(await screen.findByText('Export to .JSON'));
+
+  await waitFor(() => {
+    expect(createObjectURL).toHaveBeenCalled();
+  });
+  const [[blob]] = createObjectURL.mock.calls;
+  const text = await new Promise<string>(resolve => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.readAsText(blob);
+  });
+  expect(JSON.parse(text).data).toEqual([{ id: '9007199254740993' }]);
+  expect(mockExportChart).not.toHaveBeenCalled();
 });
 
 const CHART_SELECTOR = '.panel-body .chart-container';

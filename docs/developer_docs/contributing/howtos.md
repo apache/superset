@@ -211,6 +211,29 @@ npm run playwright:debug tests/auth/login.spec.ts
 npm run playwright:report
 ```
 
+### Testing Microsoft Teams notifications
+
+For deployment setup, see the [Microsoft Teams configuration guide](/admin-docs/configuration/alerts-reports#microsoft-teams-configuration).
+
+Backend tests under `tests/unit_tests/integrations/teams/` exercise the real SDK
+with fake HTTP transports. Install the `teams` extra to run authentication and
+transport tests rather than skipping them. Notification contract tests at
+`tests/unit_tests/reports/notifications/teams_tests.py` run without the SDK.
+
+The browser regression at `playwright/tests/reports/teams-alerts.spec.ts` requires a
+running Superset instance, an admin test user, Reports and Teams enabled, at least
+one configured destination, and a selectable test database. An unconfigured
+integration skips this optional browser test. Use an isolated test deployment
+with placeholder UUIDs and a dummy secret; no Microsoft app or installation is
+needed for this test. It mocks destination availability, creates only inactive
+alerts, blocks execution requests, verifies saved recipient keys, and deletes its
+schedule afterward. It never clicks **Trigger now**. Run it from
+`superset-frontend`:
+
+```bash
+npx playwright test playwright/tests/reports/teams-alerts.spec.ts --project=chromium
+```
+
 ### Debugging Server App
 
 For debugging the Flask backend:
@@ -528,11 +551,21 @@ translations in other languages. Those strings are more likely to be ambiguous
 (short labels, UI fragments) where the correct meaning can't be inferred
 without additional context.
 
+For a plural string, the prompt states how many forms the catalog's
+`Plural-Forms` header defines, with example numbers for each form. The model
+answers with one translation per form. Some answers have the wrong shape, such
+as more or fewer forms than the header defines, forms that do not map onto the
+catalog's forms, or an array for a singular string. The script leaves such an
+entry empty, prints a warning and counts it as failed. The next run tries the
+entry again.
+
 #### Step 4 — Review and commit
 
 Open the target `.po` file and search for `fuzzy`. For each generated entry:
 
-1. Verify the translation is correct for the UI context.
+1. Verify the translation is correct for the UI context. For a plural entry,
+   check each `msgstr[N]` against the numbers the `Plural-Forms` header sends
+   to form N.
 2. Remove the `# Machine-translated via backfill_po.py` comment and the
    `#, fuzzy` flag line once you are satisfied.
 3. If the translation is wrong, correct the `msgstr` before removing the flag.
@@ -572,6 +605,11 @@ Claude also falls back to LLMAO when Claude can't be reached, and retries
 there any language Claude left with failed entries. Pass `--no-fallback` to
 turn that off.
 
+The script prints one result line per language. It exits with status 1 when
+a language's backfill exits with an error on its last pass, after every
+language has run. Failed entries alone keep the status at 0, because the next
+run retries them.
+
 #### Scheduled backfill in CI
 
 The `Backfill Translations` workflow
@@ -582,7 +620,9 @@ so review it and merge (or close) it to let the next week's run proceed. It
 translates with Claude through the `ANTHROPIC_API_KEY` secret and falls back to
 Apache LLMAO (the `LLMAO_KEY` secret) the same way `backfill_all.sh` does. It
 can also be started by hand from the Actions tab, optionally limited to
-specific languages, or with a different provider or model.
+specific languages, or with a different provider or model. When
+`backfill_all.sh` exits with an error, the workflow still opens the PR with
+the catalogs that changed, and then fails.
 
 ## Linting
 
@@ -754,7 +794,7 @@ Add to your shell profile:
 ```bash
 alias sdev='FLASK_ENV=development superset run -p 8088 --with-threads --reload'
 alias stest='pytest tests/unit_tests'
-alias slint='pre-commit run --all-files'
+alias slint='prek run --all-files'
 alias sfront='cd superset-frontend && npm run dev-server'
 ```
 

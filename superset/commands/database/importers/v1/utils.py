@@ -19,12 +19,14 @@ import logging
 from typing import Any
 
 from flask import current_app as app
+from sqlalchemy.exc import ArgumentError, DBAPIError
 
 from superset import db, is_feature_enabled, security_manager
 from superset.commands.database.exceptions import DatabaseInvalidError
 from superset.commands.database.utils import (
     add_permissions,
     import_connection_identity_changed,
+    rename_database_in_permissions,
     ssh_tunnel_rebind_unsafe,
 )
 from superset.commands.exceptions import (
@@ -260,6 +262,22 @@ def _sync_permissions_best_effort(database: Database) -> None:
         # that initial catalog discovery -- not just a connection failure --
         # must be tolerated here too, or it fails the whole import.
         logger.warning(ex.message)
+    except (DBAPIError, ArgumentError, ValueError) as ex:
+        # Not every connection/credential failure during that initial catalog
+        # discovery is mapped by the engine spec into a ``SupersetDBAPIError``
+        # -- eg a BigQuery service account key with a malformed/truncated PEM
+        # raises a bare ``ValueError`` straight out of the ``cryptography``/
+        # ``google-auth`` stack before SQLAlchemy ever gets a DBAPI exception
+        # to translate. Treat these the same as a mapped connection error:
+        # the credentials just imported are a user problem to fix later, not
+        # a reason to fail -- and alert on -- the whole import.
+        logger.warning(
+            "Error syncing catalog/schema permissions for database '%s'; "
+            "the database was imported but permissions may be incomplete "
+            "until a working connection is available: %s",
+            database.database_name,
+            ex,
+        )
 
 
 def import_database(  # noqa: C901
@@ -273,6 +291,7 @@ def import_database(  # noqa: C901
         "Database",
     )
     existing = db.session.query(Database).filter_by(uuid=config["uuid"]).first()
+    old_database_name = existing.database_name if existing else None
     if existing:
         if not overwrite or not can_write:
             if can_write:
@@ -381,6 +400,12 @@ def import_database(  # noqa: C901
 
     if database.id is None:
         db.session.flush()
+
+    if old_database_name and old_database_name != database.database_name:
+        # The rename hook of the database model rewrites the database and dataset
+        # permissions on flush, but not the schema and catalog ones.
+        db.session.flush()
+        rename_database_in_permissions(database, old_database_name)
 
     if ssh_tunnel_config:
         ssh_tunnel_config["database_id"] = database.id

@@ -96,8 +96,7 @@ describe('Gantt transformProps', () => {
 
     expect(transformedProps.echartOptions.series).toHaveLength(4);
     const series = transformedProps.echartOptions.series as any[];
-    const series0 = series[0];
-    const series1 = series[1];
+    const [series0, series1] = series;
 
     // exclude renderItem because it can't be serialized
     expect(typeof series0.renderItem).toBe('function');
@@ -637,4 +636,56 @@ test('reserves grid room for category names so they are not clipped (#38844)', (
   expect(categoryMarkLine.markLine.label.fontSize).toBe(
     supersetTheme.fontSizeSM,
   );
+});
+
+test('x-axis upper time bound merges the selected time with the latest end date, not the earliest', () => {
+  // Tasks span multiple days: the first ends 1 Feb, the second ends 3 Feb.
+  // The upper bound must be 3 Feb 19:00 (latest end date + selected time);
+  // using the earliest end date would cut the axis off two days early and
+  // clip every task ending after 1 Feb.
+  const props = new ChartProps({
+    ...chartPropsConfig,
+    formData: {
+      ...formData,
+      xAxisTimeBounds: ['08:00:00', '19:00:00'],
+    },
+    queriesData: [
+      {
+        data: [
+          {
+            startTime: Date.UTC(2025, 1, 1, 13, 0, 0),
+            endTime: Date.UTC(2025, 1, 1, 14, 0, 0),
+            'Y Axis': 'first',
+            tooltip_column: 'tooltip value 1',
+            series: 'series value 1',
+          },
+          {
+            startTime: Date.UTC(2025, 1, 3, 18, 0, 0),
+            endTime: Date.UTC(2025, 1, 3, 20, 0, 0),
+            'Y Axis': 'second',
+            tooltip_column: 'tooltip value 2',
+            series: 'series value 2',
+          },
+        ],
+        colnames: [
+          'startTime',
+          'endTime',
+          'Y Axis',
+          'tooltip_column',
+          'series',
+        ],
+      },
+    ],
+  });
+
+  const result = transformProps(props as EchartsGanttChartProps);
+  const xAxis = result.echartOptions.xAxis as {
+    min?: number;
+    max?: number;
+  };
+
+  // Lower bound: selected start-of-day time merged with the earliest start.
+  expect(xAxis.min).toBe(Date.UTC(2025, 1, 1, 8, 0, 0));
+  // Upper bound: selected end-of-day time merged with the latest end.
+  expect(xAxis.max).toBe(Date.UTC(2025, 1, 3, 19, 0, 0));
 });

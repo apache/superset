@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import configureStore from 'redux-mock-store';
+import createMockStore from 'redux-mock-store';
 import thunk from 'redux-thunk';
 import {
   fireEvent,
@@ -48,7 +48,7 @@ jest.mock('@superset-ui/core/components/Select/AsyncSelect', () => () => (
 ));
 
 const middlewares = [thunk];
-const mockStore = configureStore(middlewares);
+const mockStore = createMockStore(middlewares);
 const setup = (queryEditor: QueryEditor, store?: Store) =>
   render(<SqlEditorTabHeader queryEditor={queryEditor} />, {
     useRedux: true,
@@ -169,6 +169,14 @@ test('prefills the rename input with the current tab name', async () => {
     expect(screen.getByTestId('rename-tab-menu-option')).toBeInTheDocument(),
   );
   fireEvent.click(screen.getByTestId('rename-tab-menu-option'));
+
+  const input = await screen.findByTestId('rename-tab-input');
+  expect(input).toHaveValue(defaultQueryEditor.name);
+});
+
+test('opens the rename modal when the tab title is double-clicked', async () => {
+  setup(defaultQueryEditor, mockStore(initialState));
+  await userEvent.dblClick(screen.getByTestId('sql-editor-tab-title'));
 
   const input = await screen.findByTestId('rename-tab-input');
   expect(input).toHaveValue(defaultQueryEditor.name);

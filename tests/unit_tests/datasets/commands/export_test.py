@@ -18,7 +18,9 @@
 
 from uuid import UUID
 
+import pytest
 import yaml
+from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
 from superset import db
@@ -216,8 +218,6 @@ folders:
     - uuid: 00000000-0000-0000-0000-000000000005
       type: column
       name: profit
-partition_column: null
-partition_mapped_column: null
 uuid: {payload["uuid"]}
 metrics:
 - metric_name: cnt
@@ -246,8 +246,6 @@ columns:
   datetime_format: null
   extra:
     certified_by: User
-  partition_value_transform: null
-  partition_transform_is_monotonic: false
   uuid: 00000000-0000-0000-0000-000000000005
 - column_name: ds
   verbose_name: null
@@ -262,8 +260,6 @@ columns:
   python_date_format: null
   datetime_format: null
   extra: null
-  partition_value_transform: null
-  partition_transform_is_monotonic: false
   uuid: 00000000-0000-0000-0000-000000000006
 - column_name: user_id
   verbose_name: null
@@ -278,8 +274,6 @@ columns:
   python_date_format: null
   datetime_format: null
   extra: null
-  partition_value_transform: null
-  partition_transform_is_monotonic: false
   uuid: 00000000-0000-0000-0000-000000000007
 - column_name: revenue
   verbose_name: null
@@ -294,8 +288,6 @@ columns:
   python_date_format: null
   datetime_format: null
   extra: null
-  partition_value_transform: null
-  partition_transform_is_monotonic: false
   uuid: 00000000-0000-0000-0000-000000000008
 - column_name: expenses
   verbose_name: null
@@ -310,8 +302,6 @@ columns:
   python_date_format: null
   datetime_format: null
   extra: null
-  partition_value_transform: null
-  partition_transform_is_monotonic: false
   uuid: 00000000-0000-0000-0000-000000000009
 version: 1.0.0
 database_uuid: {database.uuid}
@@ -440,3 +430,113 @@ def test_export_two_datasets_same_table_name_different_schema(
     assert schemas_in_yaml == {"prod", "dev"}, (
         f"Expected both prod and dev schemas in export, got {schemas_in_yaml}"
     )
+
+
+def test_export_writes_the_partition_mapping_only_when_set(session: Session) -> None:
+    """
+    An older Superset's import schemas refuse a field they do not know, so the
+    mapping fields stay out of the bundle while they hold their defaults -- and
+    only then. The importer reads an omitted field as its default.
+    """
+    from superset.commands.dataset.export import ExportDatasetsCommand
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.core import Database
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+    table = SqlaTable(
+        table_name="web_events",
+        database=database,
+        columns=[
+            TableColumn(
+                column_name="event_time",
+                partition_value_transform="unix_timestamp(:value)",
+                partition_transform_is_monotonic=True,
+            ),
+            TableColumn(column_name="dt_epoch"),
+        ],
+        partition_column="dt_epoch",
+        partition_mapped_column="event_time",
+    )
+    db.session.add(table)
+    db.session.flush()
+
+    payload = yaml.safe_load(ExportDatasetsCommand._file_content(table))
+
+    assert payload["partition_column"] == "dt_epoch"
+    assert payload["partition_mapped_column"] == "event_time"
+    keys = list(payload)
+    assert keys.index("partition_column") + 1 == keys.index("partition_mapped_column")
+    assert keys.index("folders") < keys.index("partition_column") < keys.index("uuid")
+    columns = {column["column_name"]: column for column in payload["columns"]}
+    assert columns["event_time"]["partition_value_transform"] == (
+        "unix_timestamp(:value)"
+    )
+    assert columns["event_time"]["partition_transform_is_monotonic"] is True
+    assert "partition_value_transform" not in columns["dt_epoch"]
+    assert "partition_transform_is_monotonic" not in columns["dt_epoch"]
+
+
+@pytest.mark.parametrize("force_ctas_schema", ["ctas_schema", None])
+@pytest.mark.parametrize("asset", ["dataset", "saved_query"])
+def test_related_database_export_force_ctas_schema(
+    mocker: MockerFixture,
+    session: Session,
+    asset: str,
+    force_ctas_schema: str | None,
+) -> None:
+    """
+    The database file bundled with a dataset (and so chart and dashboard) or
+    saved query export leaves ``force_ctas_schema`` out when it is unset, so
+    older versions can import the bundle, and carries it through an import when
+    it is set.
+    """
+    from superset import security_manager
+    from superset.commands.database.importers.v1.utils import import_database
+    from superset.commands.dataset.export import ExportDatasetsCommand
+    from superset.commands.query.export import ExportSavedQueriesCommand
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.databases.schemas import ImportV1DatabaseSchema
+    from superset.models.core import Database
+    from superset.models.sql_lab import SavedQuery
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(
+        database_name="ctas_db",
+        sqlalchemy_uri="sqlite://",
+        allow_ctas=True,
+        force_ctas_schema=force_ctas_schema,
+    )
+    db.session.add(database)
+    db.session.flush()
+
+    if asset == "dataset":
+        table = SqlaTable(table_name="my_table", database=database)
+        db.session.add(table)
+        db.session.flush()
+        files = dict(ExportDatasetsCommand._export(table))  # pylint: disable=protected-access
+    else:
+        query = SavedQuery(label="my_query", sql="SELECT 1", database=database)
+        db.session.add(query)
+        db.session.flush()
+        files = dict(ExportSavedQueriesCommand._export(query))  # pylint: disable=protected-access
+
+    exported = yaml.safe_load(files["databases/ctas_db.yaml"]())
+    if force_ctas_schema is None:
+        assert "force_ctas_schema" not in exported
+    else:
+        assert exported["force_ctas_schema"] == force_ctas_schema
+
+    config = ImportV1DatabaseSchema().load(exported)
+    db.session.delete(database)
+    db.session.flush()
+
+    imported = import_database(config)
+    assert imported.force_ctas_schema == force_ctas_schema

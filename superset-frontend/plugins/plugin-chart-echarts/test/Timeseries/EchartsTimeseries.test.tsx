@@ -18,19 +18,28 @@
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { AxisType, DTTM_ALIAS, TimeGranularity } from '@superset-ui/core';
+import {
+  AxisType,
+  DTTM_ALIAS,
+  TimeGranularity,
+  VizType,
+} from '@superset-ui/core';
 import { supersetTheme, ThemeProvider } from '@apache-superset/core/theme';
 import { GenericDataType } from '@apache-superset/core/common';
 import { logging } from '@apache-superset/core/utils';
 import type { ECElementEvent } from 'echarts/types/src/util/types';
 import EchartsTimeseries from '../../src/Timeseries/EchartsTimeseries';
+import transformProps from '../../src/Timeseries/transformProps';
 import { DEFAULT_FORM_DATA } from '../../src/Timeseries/constants';
 import {
+  EchartsTimeseriesChartProps,
+  EchartsTimeseriesFormData,
   OrientationType,
   TimeseriesChartTransformedProps,
 } from '../../src/Timeseries/types';
 import type { EchartsProps } from '../../src/types';
-import { LegendOrientation } from '../../src/types';
+import { LegendOrientation, LegendType } from '../../src/types';
+import { createEchartsTimeseriesTestChartProps } from '../helpers';
 
 jest.mock('@visx/responsive', () => ({
   ParentSize: ({
@@ -184,11 +193,24 @@ function renderTimeseries(
     onLegendScroll: jest.fn(),
     ...overrides,
   };
-  return render(
+  const view = render(
     <ThemeProvider theme={supersetTheme}>
       <EchartsTimeseries {...props} />
     </ThemeProvider>,
   );
+  return {
+    ...view,
+    rerenderTimeseries: (
+      overrides: Partial<TimeseriesChartTransformedProps>,
+    ) => {
+      Object.assign(props, overrides);
+      view.rerender(
+        <ThemeProvider theme={supersetTheme}>
+          <EchartsTimeseries {...props} />
+        </ThemeProvider>,
+      );
+    },
+  };
 }
 
 function getLatestEchartProps() {
@@ -424,6 +446,33 @@ test('dragging the handle rebases every series against the snapped x value', () 
   ]);
 });
 
+test('rebases wrapped clamped points like plain tuples', () => {
+  renderTimeseries({
+    echartOptions: {
+      series: [
+        {
+          data: [[0, 10], { value: [2, 30], originalValue: 33.2 }],
+        },
+      ],
+    } as any,
+  });
+  const graphic = getBaselineGraphic();
+  mockChart.setOption.mockClear();
+  // The clamped point's x=2 remains part of the baseline grid even though
+  // its data is wrapped to preserve the source value.
+  graphic.ondrag.call({ x: 2 * PX_PER_UNIT - 4, y: 0 });
+
+  const rebaseCall = mockChart.setOption.mock.calls.find(([option]) =>
+    Array.isArray(option?.series),
+  );
+  expect(rebaseCall).toBeDefined();
+  const [{ series }] = rebaseCall!;
+  expect(series[0].data).toEqual([
+    [0, (1 + 10) / (1 + 30) - 1],
+    [2, 0],
+  ]);
+});
+
 test('dragging snaps to the nearest known x value rather than an arbitrary pixel', () => {
   renderTimeseries();
   const graphic = getBaselineGraphic();
@@ -474,15 +523,63 @@ test('ondragend redraws the handle at its current position', () => {
   ).toBe(true);
 });
 
-test('removes the baseline graphic on unmount', () => {
+test('preserves the dragged baseline when Highlight is toggled and disabled', async () => {
+  const formData = {
+    rebasePercentChange: true,
+    legendType: LegendType.Scroll,
+    showHighlightLegend: true,
+    showLegend: true,
+    showSelectorLegend: true,
+    vizType: VizType.Line,
+  };
+  const echartOptions = {
+    legend: { data: ['Series 1'] },
+    series: [{ data: BASE_SERIES_DATA, name: 'Series 1' }],
+  };
+  const { rerenderTimeseries } = renderTimeseries({
+    formData: formData as any,
+    echartOptions: echartOptions as any,
+  });
+  const graphic = getBaselineGraphic();
+  graphic.ondrag.call({ x: PX_PER_UNIT - 4, y: 0 });
+  graphic.ondragend();
+
+  mockChart.setOption.mockClear();
+  fireEvent.click(screen.getByRole('button', { name: 'Highlight' }));
+
+  await waitFor(() => {
+    const rebasedCall = mockChart.setOption.mock.calls.find(([option]) =>
+      Array.isArray(option?.series),
+    );
+    expect(rebasedCall?.[0].series[0].data).toEqual([
+      [0, (1 + 10) / (1 + 20) - 1],
+      [1, 0],
+      [2, (1 + 30) / (1 + 20) - 1],
+    ]);
+    expect(getBaselineGraphic()).toMatchObject({
+      id: 'percent-change-baseline',
+      x: PX_PER_UNIT - 4,
+    });
+  });
+
+  mockChart.setOption.mockClear();
+  rerenderTimeseries({
+    formData: { ...formData, rebasePercentChange: false } as any,
+    echartOptions: echartOptions as any,
+  });
+
+  expect(mockChart.setOption).not.toHaveBeenCalledWith({
+    graphic: [{ id: 'percent-change-baseline', $action: 'remove' }],
+  });
+});
+
+test('does not mutate chart graphics on unmount', () => {
   const { unmount } = renderTimeseries();
   mockChart.setOption.mockClear();
 
   unmount();
 
-  expect(mockChart.setOption).toHaveBeenCalledWith({
-    graphic: [{ id: 'percent-change-baseline', $action: 'remove' }],
-  });
+  expect(mockChart.setOption).not.toHaveBeenCalled();
 });
 
 test('does not touch the chart instance when rebase is disabled', () => {
@@ -893,12 +990,90 @@ test('context menu cross-filter is available for a temporal bar point', async ()
     expect(onContextMenu).toHaveBeenCalled();
   });
 
-  const { crossFilter } = onContextMenu.mock.calls[0][2];
+  const [[, , { crossFilter }]] = onContextMenu.mock.calls;
   expect(crossFilter.dataMask.extraFormData.filters).toEqual([
     {
       col: 'ds',
       op: 'TEMPORAL_RANGE',
       val: '2021-01-01T00:00:00 : 2021-02-01T00:00:00',
+    },
+  ]);
+});
+
+test('cross-filters a clamped time point that carries originalValue', () => {
+  jest.useFakeTimers();
+  const setDataMask = jest.fn();
+
+  renderTimeseries({
+    emitCrossFilters: true,
+    setDataMask,
+    groupby: [],
+    resolvedTimeGrain: TimeGranularity.DAY,
+    formData: {
+      granularitySqla: 'ds',
+      timeGrainSqla: TimeGranularity.DAY,
+      vizType: 'echarts_timeseries_line',
+    } as any,
+    xAxis: { label: DTTM_ALIAS, type: AxisType.Time },
+  });
+
+  // ECharts passes an empty axis label for time points; the x value has to
+  // come from the wrapped tuple rather than from `name`.
+  getLatestEchartProps().eventHandlers?.click?.({
+    componentType: 'series',
+    seriesName: 'Sales',
+    data: { value: [Date.UTC(2021, 0, 1), 30], originalValue: 33.2 },
+    name: '',
+    dataIndex: 0,
+  });
+  advanceClickTimer();
+
+  expect(setDataMask.mock.calls[0][0].extraFormData.filters).toEqual([
+    {
+      col: 'ds',
+      op: 'TEMPORAL_RANGE',
+      val: '2021-01-01T00:00:00 : 2021-01-02T00:00:00',
+    },
+  ]);
+});
+
+test('context menu drills into the time value of a clamped point', async () => {
+  const onContextMenu = jest.fn();
+  const raw = Date.UTC(2021, 0, 1);
+
+  renderTimeseries({
+    onContextMenu,
+    groupby: [],
+    formData: {
+      ...DEFAULT_FORM_DATA,
+      datasource: '1__table',
+      viz_type: 'echarts_timeseries_line',
+      metric: 'count',
+      groupby: [],
+      granularitySqla: 'ds',
+      timeGrainSqla: undefined,
+    },
+    xAxis: { label: DTTM_ALIAS, type: AxisType.Time },
+  });
+
+  await getLatestEchartProps().eventHandlers?.contextmenu?.({
+    componentType: 'series',
+    seriesName: 'Sales',
+    data: { value: [raw, 30], originalValue: 33.2 },
+    name: '',
+    event: { stop: jest.fn(), event: { clientX: 10, clientY: 20 } },
+  });
+
+  const [, , { drillToDetail, drillBy }] = onContextMenu.mock.lastCall;
+  expect(drillToDetail).toEqual([
+    expect.objectContaining({ col: 'ds', op: '==', val: raw }),
+  ]);
+  expect(drillBy.xAxisFilters).toEqual([
+    {
+      col: 'ds',
+      op: '==',
+      val: '2021-01-01T00:00:00',
+      formattedVal: String(raw),
     },
   ]);
 });
@@ -1014,12 +1189,17 @@ test.each(['order_date', 'Order date'])(
   async label => {
     const onContextMenu = jest.fn();
     const timestamp = Date.UTC(2003, 9, 1);
+    const xAxis = {
+      label,
+      column: 'order_date',
+      type: AxisType.Category,
+    };
     renderTimeseries({
       onContextMenu,
       groupby: [],
       resolvedTimeGrain: TimeGranularity.MONTH,
       formData: { ...DEFAULT_FORM_DATA, xAxisForceCategorical: true },
-      xAxis: { label, column: 'order_date', type: AxisType.Category },
+      xAxis,
       coltypeMapping: { order_date: GenericDataType.Temporal },
     });
     await getLatestEchartProps().eventHandlers?.contextmenu?.({
@@ -1143,3 +1323,114 @@ test('drill to detail skips a metric-prefixed series tuple part when building di
     { col: 'platform', op: '==', val: 'PS4', formattedVal: 'PS4' },
   ]);
 });
+
+function transformVerboseNameChart() {
+  // `sum__sales` gets a verbose name; `count` is given the raw label of
+  // `sum__sales`, so its rename would collide and it keeps its raw name
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsTimeseriesFormData,
+    EchartsTimeseriesChartProps
+  >({
+    defaultFormData: DEFAULT_FORM_DATA,
+    defaultVizType: 'echarts_timeseries_line',
+    formData: {
+      metrics: ['sum__sales', 'count'],
+      groupby: ['platform'],
+      xAxis: 'order_date',
+    },
+    queriesData: [
+      {
+        data: [
+          {
+            order_date: 1,
+            'sum__sales, PS4': 50,
+            'sum__sales, Xbox': 40,
+            'count, PS4': 6,
+            'count, Xbox': 4,
+          },
+        ],
+        colnames: [
+          'order_date',
+          'sum__sales, PS4',
+          'sum__sales, Xbox',
+          'count, PS4',
+          'count, Xbox',
+        ],
+        coltypes: [
+          GenericDataType.Temporal,
+          GenericDataType.Numeric,
+          GenericDataType.Numeric,
+          GenericDataType.Numeric,
+          GenericDataType.Numeric,
+        ],
+        label_map: {
+          'sum__sales, PS4': ['sum__sales', 'PS4'],
+          'sum__sales, Xbox': ['sum__sales', 'Xbox'],
+          'count, PS4': ['count', 'PS4'],
+          'count, Xbox': ['count', 'Xbox'],
+        },
+      } as unknown as EchartsTimeseriesChartProps['queriesData'][number],
+    ],
+    datasource: {
+      verboseMap: { sum__sales: 'NA Sales', count: 'sum__sales' },
+    },
+  });
+  return transformProps(chartProps);
+}
+
+test.each([
+  ['NA Sales, Xbox', 'Xbox'],
+  ['count, PS4', 'PS4'],
+])(
+  'cross-filters a series renamed by a metric verbose name through its rendered name (%s)',
+  (seriesName, platform) => {
+    jest.useFakeTimers();
+    const setDataMask = jest.fn();
+    const transformed = transformVerboseNameChart();
+    expect(transformed.legendData).toContain(seriesName);
+    renderTimeseries({
+      ...transformed,
+      emitCrossFilters: true,
+      setDataMask,
+    });
+
+    getLatestEchartProps().eventHandlers?.click?.({
+      componentType: 'series',
+      seriesName,
+    });
+    advanceClickTimer();
+
+    expect(setDataMask).toHaveBeenCalledTimes(1);
+    expect(setDataMask.mock.calls[0][0].extraFormData.filters).toEqual([
+      { col: 'platform', op: 'IN', val: [platform] },
+    ]);
+  },
+);
+
+test.each([
+  ['NA Sales, Xbox', 'Xbox'],
+  ['count, PS4', 'PS4'],
+])(
+  'drills by a series renamed by a metric verbose name through its rendered name (%s)',
+  async (seriesName, platform) => {
+    const onContextMenu = jest.fn();
+    renderTimeseries({
+      ...transformVerboseNameChart(),
+      onContextMenu,
+    });
+
+    await getLatestEchartProps().eventHandlers?.contextmenu?.({
+      componentType: 'series',
+      seriesName,
+      data: [1, 10],
+      event: { stop: jest.fn(), event: { clientX: 10, clientY: 20 } },
+    });
+
+    await waitFor(() => {
+      expect(onContextMenu).toHaveBeenCalled();
+    });
+    expect(onContextMenu.mock.lastCall[2].drillBy.filters).toEqual([
+      { col: 'platform', op: '==', val: platform, formattedVal: platform },
+    ]);
+  },
+);

@@ -2323,6 +2323,39 @@ test('extractTooltipKeys with rich tooltip and sorting by metrics', () => {
   expect(result).toEqual(['bar', 'foo']);
 });
 
+test('extractTooltipKeys sorts a clamped point by its originalValue', () => {
+  const result = extractTooltipKeys(
+    [
+      { data: [0, 10], seriesId: 'plain' },
+      {
+        data: { value: [0, 30], originalValue: 33.2 },
+        value: [0, 30],
+        seriesId: 'clamped',
+      },
+      { data: [0, 5], seriesId: 'small' },
+    ],
+    1,
+    true,
+    true,
+  );
+  expect(result).toEqual(['clamped', 'plain', 'small']);
+});
+
+test('extractTooltipKeys sorts a series with no value at the hovered point last', () => {
+  const result = extractTooltipKeys(
+    [
+      { data: [0, 5], seriesId: 'five' },
+      { data: [0, null], seriesId: 'null' },
+      { data: [0, 10], seriesId: 'ten' },
+      { data: [0, 7], seriesId: 'seven' },
+    ],
+    1,
+    true,
+    true,
+  );
+  expect(result).toEqual(['ten', 'seven', 'five', 'null']);
+});
+
 test('extractTooltipKeys with non-rich tooltip', () => {
   const result = extractTooltipKeys(forecastValue, 1, false, false);
   expect(result).toEqual(['foo']);
@@ -2773,4 +2806,37 @@ test('getLegendLayoutResult sizes vertical legends from capped names', () => {
   expect(getLegendLayoutResult(args).effectiveMargin).toBeGreaterThan(
     defaultLegendPadding[LegendOrientation.Left],
   );
+});
+
+test('sortRows leaves hidden columns out of an aggregate sort', () => {
+  // plotted totals A=100 and B=10; the hidden tooltip column must not flip them
+  const rows = [
+    { my_x_axis: 'A', rev: 100, profit: 0 },
+    { my_x_axis: 'B', rev: 10, profit: 1000 },
+  ];
+  const sorted = sortRows(
+    rows,
+    [100, 10],
+    'my_x_axis',
+    SortSeriesType.Sum,
+    false,
+    ['profit'],
+  );
+  expect(sorted.map(({ row }) => row.my_x_axis)).toEqual(['A', 'B']);
+});
+
+test('sortRows still counts a hidden column the sort explicitly targets', () => {
+  const rows = [
+    { my_x_axis: 'A', rev: 100, profit: 0 },
+    { my_x_axis: 'B', rev: 10, profit: 1000 },
+  ];
+  const sorted = sortRows(
+    rows,
+    [100, 10],
+    'my_x_axis',
+    { sumOfColumns: ['profit'] },
+    false,
+    ['profit'],
+  );
+  expect(sorted.map(({ row }) => row.my_x_axis)).toEqual(['B', 'A']);
 });
