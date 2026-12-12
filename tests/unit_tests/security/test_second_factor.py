@@ -911,3 +911,52 @@ def test_resend_refused_after_verify_or_lock(
     response = client.post(RESEND_URL)
     assert response.status_code == 401
     assert len(factor.begun) == sent
+
+
+def test_check_failure_limit_shares_the_sign_in_lock(
+    app: Flask,
+    user: User,
+    clock: Clock,
+    audit: list[tuple[str, dict[str, Any]]],
+) -> None:
+    from superset_core.authentication import limits
+
+    from superset.core.api.core_api_injection import (
+        inject_second_factor_implementations,
+    )
+
+    inject_second_factor_implementations()
+    check_failure_limit = limits.check_failure_limit
+    assert check_failure_limit is second_factor.check_failure_limit
+
+    # A valid code gives its failure back.
+    for _ in range(second_factor.MAX_USER_FAILURES):
+        assert check_failure_limit(user.id, lambda: True) is True
+    assert not second_factor.is_locked(user.id)
+
+    # A check that raises stays counted.
+    def broken() -> bool:
+        raise RuntimeError("provider error")
+
+    with pytest.raises(RuntimeError):
+        check_failure_limit(user.id, broken)
+
+    for _ in range(second_factor.MAX_USER_FAILURES - 2):
+        assert check_failure_limit(user.id, lambda: False) is False
+    assert audit == []
+    assert check_failure_limit(user.id, lambda: False) is False
+    assert second_factor.is_locked(user.id)
+    assert audit == [
+        ("UserSecondFactorLocked", {"username": user.username, "user_id": user.id})
+    ]
+
+    # Locked: the check is not called, and sign-in is refused too.
+    called: list[bool] = []
+
+    def valid() -> bool:
+        called.append(True)
+        return True
+
+    assert check_failure_limit(user.id, valid) is None
+    assert called == []
+    assert second_factor.claim_failure(user.id) is None

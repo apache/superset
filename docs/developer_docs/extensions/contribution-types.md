@@ -767,6 +767,20 @@ The contract:
 - If any method raises, the sign-in is refused.
 - `enroll_page` is the path where a signed-in user enrolls. When a member of an enforced role answers `ENROLL`, the refusal message names it.
 
+A code the provider checks outside sign-in, such as before disabling the factor, can count against the same per-user limit and lock:
+
+```python
+from superset_core.authentication.limits import check_failure_limit
+
+passed = check_failure_limit(g.user.id, lambda: disable_factor(code))
+if passed is None:
+    ...  # locked: too many invalid codes
+elif not passed:
+    ...  # invalid code, counted
+```
+
+The failure is counted before the check runs and given back when it returns `True`; if the check raises, it stays counted. The call commits the current database transaction. Import it from `superset_core.authentication.limits`, where Superset installs it at startup.
+
 Which sign-in paths are covered:
 
 | Path | Second factor |

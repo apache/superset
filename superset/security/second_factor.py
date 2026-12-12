@@ -377,6 +377,26 @@ def release(keys: list[UUID]) -> None:
     db.session.commit()  # pylint: disable=consider-using-transaction
 
 
+def check_failure_limit(user_id: int, check: Callable[[], bool]) -> Optional[bool]:
+    """Host implementation of ``superset_core``'s ``check_failure_limit``."""
+    # pylint: disable=import-outside-toplevel
+    from superset.security.manager import _log_audit_event
+
+    claimed = claim_failure(user_id)
+    if claimed is None:
+        return None
+    # If ``check`` raises, the failure stays counted.
+    if passed := bool(check()):
+        release(claimed)
+    elif is_locked(user_id):
+        user = security_manager.get_user_by_id(user_id)
+        _log_audit_event(
+            "UserSecondFactorLocked",
+            {"username": getattr(user, "username", None), "user_id": user_id},
+        )
+    return passed
+
+
 def claim_send(user_id: int) -> bool:
     """Count one code sent to the user; ``False`` once the window's are used."""
     keys, expires_on = _user_slots("send", user_id, MAX_USER_SENDS)
