@@ -20,6 +20,7 @@
 import { useState, useCallback } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
+import { useEscapeToClose } from '@superset-ui/core';
 import { Popover, Tooltip } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
@@ -89,6 +90,8 @@ export default function TaskStackTracePopover({
   const [visible, setVisible] = useState(false);
   const [copied, setCopied] = useState(false);
   const { addDangerToast } = useToasts();
+
+  useEscapeToClose(visible, () => setVisible(false));
 
   const handleCopy = useCallback(() => {
     copyTextToClipboard(() => Promise.resolve(stackTrace))

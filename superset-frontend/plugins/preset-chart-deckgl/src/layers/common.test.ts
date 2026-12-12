@@ -123,12 +123,20 @@ describe('commonLayerProps', () => {
       setTooltipContent: mockSetTooltipContent,
     });
 
-    const mockObject = { picked: true, x: 10, y: 20 };
+    const mockObject = {
+      picked: true,
+      x: 10,
+      y: 20,
+      index: 3,
+      layer: { id: 'scatter-layer' },
+    };
     props.onHover?.(mockObject);
     expect(mockSetTooltip).toHaveBeenCalledWith({
       content: expect.any(Function), // Matches any function
       x: 10,
       y: 20,
+      // Stable per hovered object so an Escape dismissal survives mouse moves
+      id: 'scatter-layer:3',
     });
   });
 
@@ -146,11 +154,18 @@ describe('commonLayerProps', () => {
     });
 
     // Hovering a feature shows the custom tooltip.
-    props.onHover?.({ picked: true, x: 10, y: 20 } as any);
+    props.onHover?.({
+      picked: true,
+      x: 10,
+      y: 20,
+      index: 0,
+      layer: { id: 'geojson-layer' },
+    } as any);
     expect(setTooltip).toHaveBeenLastCalledWith({
       content: customContent,
       x: 10,
       y: 20,
+      id: 'geojson-layer:0',
     });
 
     // Moving off the feature must dismiss it, not keep repositioning it.

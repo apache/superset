@@ -17,7 +17,7 @@
  * under the License.
  */
 // eslint-disable-next-line import/no-extraneous-dependencies
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 // eslint-disable-next-line import/no-extraneous-dependencies
 import '@testing-library/jest-dom';
 import { supersetTheme, ThemeProvider } from '@apache-superset/core/theme';
@@ -61,4 +61,66 @@ test('renders an opaque, themed surface for the custom (handlebars) variant, see
 test('renders nothing without a tooltip', () => {
   const { container } = renderWithTheme(<Tooltip tooltip={null} />);
   expect(container).toBeEmptyDOMElement();
+});
+
+const hover = (id: string, x: number) => ({
+  x,
+  y: 20,
+  // Layers build fresh content on every mouse move.
+  content: <span data-test="tooltip-content">{`object ${id}`}</span>,
+  id,
+});
+
+const pressEscape = () => fireEvent.keyDown(document, { key: 'Escape' });
+
+test('Escape dismisses the tooltip and it stays dismissed while the mouse moves over the same object', () => {
+  const { rerender } = renderWithTheme(
+    <Tooltip tooltip={hover('layer:1', 10)} />,
+  );
+  expect(screen.getByTestId('tooltip-content')).toBeInTheDocument();
+
+  pressEscape();
+  expect(screen.queryByTestId('tooltip-content')).not.toBeInTheDocument();
+
+  rerender(
+    <ThemeProvider theme={supersetTheme}>
+      <Tooltip tooltip={hover('layer:1', 15)} />
+    </ThemeProvider>,
+  );
+  expect(screen.queryByTestId('tooltip-content')).not.toBeInTheDocument();
+});
+
+test('a dismissed tooltip shows again for a different object', () => {
+  const { rerender } = renderWithTheme(
+    <Tooltip tooltip={hover('layer:1', 10)} />,
+  );
+  pressEscape();
+
+  rerender(
+    <ThemeProvider theme={supersetTheme}>
+      <Tooltip tooltip={hover('layer:2', 30)} />
+    </ThemeProvider>,
+  );
+  expect(screen.getByTestId('tooltip-content')).toHaveTextContent(
+    'object layer:2',
+  );
+});
+
+test('a dismissed tooltip shows again after it hides and the object is hovered again', () => {
+  const { rerender } = renderWithTheme(
+    <Tooltip tooltip={hover('layer:1', 10)} />,
+  );
+  pressEscape();
+
+  rerender(
+    <ThemeProvider theme={supersetTheme}>
+      <Tooltip tooltip={null} />
+    </ThemeProvider>,
+  );
+  rerender(
+    <ThemeProvider theme={supersetTheme}>
+      <Tooltip tooltip={hover('layer:1', 10)} />
+    </ThemeProvider>,
+  );
+  expect(screen.getByTestId('tooltip-content')).toBeInTheDocument();
 });

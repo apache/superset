@@ -179,6 +179,7 @@ export const getLayer: GetLayerType<ScreenGridLayer> = function ({
         content: tooltipContent(enhancedInfo),
         x: info.x,
         y: info.y,
+        id: `${info.layer?.id}:${info.index}`,
       });
     } else {
       setTooltip(null);

@@ -16,7 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { render, screen, fireEvent } from 'spec/helpers/testing-library';
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+} from 'spec/helpers/testing-library';
 import { TaskStatus } from './types';
 import TaskDependenciesPopover from './TaskDependenciesPopover';
 
@@ -80,4 +85,27 @@ test('uses the neutral "Dependencies" title when not waiting', async () => {
   fireEvent.mouseEnter(screen.getByRole('img', { name: 'partition' }));
 
   expect(await screen.findByText('Dependencies')).toBeInTheDocument();
+});
+
+test('Escape dismisses the popover and clears the row highlight', async () => {
+  const onHoverChange = jest.fn();
+  render(
+    <TaskDependenciesPopover
+      dependsOn={dependencies}
+      onHoverChange={onHoverChange}
+    />,
+    { useRedux: true },
+  );
+
+  fireEvent.mouseEnter(screen.getByRole('img', { name: 'partition' }));
+  const popover = (await screen.findByText('Totals Query')).closest(
+    '.ant-popover',
+  );
+  expect(popover).not.toHaveClass('ant-popover-hidden');
+  expect(onHoverChange).toHaveBeenLastCalledWith(true);
+
+  fireEvent.keyDown(document.body, { key: 'Escape' });
+
+  await waitFor(() => expect(popover).toHaveClass('ant-popover-hidden'));
+  expect(onHoverChange).toHaveBeenLastCalledWith(false);
 });

@@ -20,6 +20,7 @@
 import { useState } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
+import { useEscapeToClose } from '@superset-ui/core';
 import { Popover } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import TaskStatusIcon from './TaskStatusIcon';
@@ -109,6 +110,12 @@ export default function TaskDependenciesPopover({
   // parent list re-renders when hovering updates the row highlight, which would
   // reset an *uncontrolled* popover's open state and stop it from showing.
   const [open, setOpen] = useState(false);
+
+  // Let keyboard users dismiss the hover content (WCAG 1.4.13).
+  useEscapeToClose(open, () => {
+    setOpen(false);
+    onHoverChange?.(false);
+  });
 
   const content = (
     <DependenciesContainer>

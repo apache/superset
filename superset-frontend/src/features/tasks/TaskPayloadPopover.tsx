@@ -20,6 +20,7 @@
 import { useState } from 'react';
 import { styled } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
+import { useEscapeToClose } from '@superset-ui/core';
 import { Popover } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { type TaskPrivateProperties } from './types';
@@ -83,6 +84,8 @@ export default function TaskPayloadPopover({
     hasContent(taskPrivate?.framework) ||
     hasContent(taskPrivate?.task) ||
     hasContent(taskPrivate?.subscription);
+
+  useEscapeToClose(visible, () => setVisible(false));
 
   const content = (
     <PayloadContainer>
