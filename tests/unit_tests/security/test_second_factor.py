@@ -18,16 +18,18 @@
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Iterator
 from typing import Any
 from unittest.mock import MagicMock
+from urllib.parse import urlsplit
 
 import pytest
-from flask import Flask, g
+from flask import Flask, g, redirect, session
 from flask.sessions import SecureCookieSessionInterface
 from flask_appbuilder.security.manager import AUTH_REMOTE_USER
-from flask_appbuilder.security.sqla.models import User
+from flask_appbuilder.security.sqla.models import Group, User
 from superset_core.authentication import (
     FactorPrompt,
     FactorRequirement,
@@ -112,10 +114,50 @@ def user() -> Iterator[User]:
         synchronize_session=False
     )
     db.session.query(KeyValueEntry).filter(
-        KeyValueEntry.resource == KeyValueResource.SECOND_FACTOR_ATTEMPT.value
+        KeyValueEntry.resource.in_(
+            [
+                KeyValueResource.SECOND_FACTOR_ATTEMPT.value,
+                KeyValueResource.SECOND_FACTOR_THROTTLE.value,
+            ]
+        )
     ).delete(synchronize_session=False)
     db.session.delete(db.session.get(User, user_id))
     db.session.commit()
+
+
+class Clock:
+    """The second-factor module's clock, started just after a 15-minute
+    boundary so a test never straddles two lock windows. It runs ahead of the
+    real clock, so key-value rows never look expired to the database."""
+
+    def __init__(self) -> None:
+        self.now = (time.time() // 900 + 1) * 900 + 1
+
+    def time(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    fake = Clock()
+    monkeypatch.setattr(second_factor, "time", fake)
+    return fake
+
+
+@pytest.fixture
+def audit(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
+    """Every audit event, as (action, payload)."""
+    events: list[tuple[str, dict[str, Any]]] = []
+
+    def record(action: str, payload: dict[str, Any]) -> None:
+        events.append((action, payload))
+
+    monkeypatch.setattr("superset.security.manager._log_audit_event", record)
+    monkeypatch.setattr("superset.security.api._log_audit_event", record)
+    return events
 
 
 @pytest.fixture
@@ -216,7 +258,9 @@ def test_verify_requirement_refuses_jwt_tokens(
     assert "refresh_token" not in response.json
 
 
-def test_prompt_and_resend(client: Any, user: User, factor: FakeFactor) -> None:
+def test_prompt_and_resend(
+    client: Any, user: User, factor: FakeFactor, clock: Clock
+) -> None:
     _form_login(client)
 
     prompt = client.get(PROMPT_URL)
@@ -229,6 +273,7 @@ def test_prompt_and_resend(client: Any, user: User, factor: FakeFactor) -> None:
         "can_resend": True,
     }
 
+    clock.advance(31)
     assert client.post(RESEND_URL).status_code == 200
     assert factor.begun == [user.id, user.id]
 
@@ -325,20 +370,31 @@ def test_expired_pending_login_starts_over(
     assert "_user_id" not in _session(client)
 
 
-def test_backstop_signs_out_a_pending_session(
-    client: Any, user: User, factor: FakeFactor
+def test_backstop_signs_out_a_hold_that_failed_midway(
+    app: Flask,
+    client: Any,
+    user: User,
+    factor: FakeFactor,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _form_login(client)
-    with client.session_transaction() as sess:
-        sess["_user_id"] = str(user.id)
+    """If the hold breaks after FAB's ``login_user``, Flask still saves the
+    signed-in session with the 500; the marker set by ``on_primary_login``
+    makes the next request sign it out."""
+    monkeypatch.setitem(app.config, "PROPAGATE_EXCEPTIONS", False)
+    with monkeypatch.context() as broken:
+        broken.setattr(
+            second_factor, "logout_user", MagicMock(side_effect=RuntimeError)
+        )
+        assert _form_login(client).status_code == 500
     g.pop("_login_user", None)
+    assert _session(client)["_user_id"] == str(user.id)
 
     response = client.get("/api/v1/me/")
 
     assert response.status_code == 401
     stored = _session(client)
     assert "_user_id" not in stored
-    assert second_factor.PENDING_KEY not in stored
+    assert second_factor.HOLD_KEY not in stored
 
 
 def test_provider_error_refuses_sign_in(
@@ -492,3 +548,281 @@ def test_rate_limit_follows_auth_rate_limited(client: Any) -> None:
         for _ in range(3)
     }
     assert statuses == {401}
+
+
+# Security review #1 regressions.
+
+
+def test_enforced_role_from_a_group_is_enforced(
+    app: Flask, client: Any, user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Item 1: roles that come from a FAB group count too."""
+    monkeypatch.setitem(app.config, "AUTH_SECOND_FACTOR_REQUIRED_ROLES", ["Admin"])
+    group = Group(name="second_factor_group", label="2FA", roles=list(user.roles))
+    user.roles = []
+    user.groups = [group]
+    db.session.commit()
+    try:
+        _form_login(client)
+
+        stored = _session(client)
+        assert "_user_id" not in stored
+        assert any("none is available" in message for _, message in stored["_flashes"])
+    finally:
+        user.groups = []
+        db.session.delete(group)
+        db.session.commit()
+
+
+def test_failures_across_sign_ins_lock_the_user(
+    client: Any,
+    user: User,
+    factor: FakeFactor,
+    clock: Clock,
+    audit: list[tuple[str, dict[str, Any]]],
+) -> None:
+    """Item 2: a new primary sign-in resets the per-nonce cap, not the
+    per-user one: ten failures in fifteen minutes lock the user."""
+    _form_login(client)
+    spare = _session(client)[second_factor.PENDING_KEY]
+    for _ in range(2):
+        _form_login(client)
+        for _ in range(5):
+            client.post(VERIFY_URL, json={"factor": "fake", "code": "000000"})
+
+    # The primary sign-in is refused while locked ...
+    response = _form_login(client)
+    assert response.headers["Location"].endswith("/login/")
+    stored = _session(client)
+    assert "_user_id" not in stored
+    assert second_factor.PENDING_KEY not in stored
+    assert any("Too many" in message for _, message in stored["_flashes"])
+
+    # ... and so is a pending sign-in from before the lock, with the right code.
+    with client.session_transaction() as sess:
+        sess[second_factor.PENDING_KEY] = spare
+    response = client.post(VERIFY_URL, json={"factor": "fake", "code": CODE})
+    assert response.status_code == 401
+    assert response.json["start_over"] is True
+    assert "_user_id" not in _session(client)
+    assert "UserSecondFactorLocked" in [action for action, _ in audit]
+
+    # The lock lifts with the window.
+    clock.advance(900)
+    assert _form_login(client).headers["Location"].endswith("/login/second-factor/")
+
+
+def _same_origin(url: str) -> bool:
+    """Whether a browser would stay on this origin when sent to ``url``."""
+    if re.search(r"[\\\x00-\x20\x7f]", url):
+        return False
+    parts = urlsplit(url)
+    return parts.scheme in ("", "http") and parts.netloc in ("", "localhost")
+
+
+UNSAFE_NEXT = [
+    "/\\evil.example",
+    "/\\/evil.example",
+    "\\\\evil",
+    "//evil.example",
+    "https://evil.example/",
+    "/\t/evil.example",
+    "/\x01/evil.example",
+    "/x\x7f\\evil.example",
+]
+
+
+@pytest.mark.parametrize("next_url", UNSAFE_NEXT)
+def test_unsafe_stored_next_is_not_returned(
+    client: Any, user: User, factor: FakeFactor, next_url: str
+) -> None:
+    """Item 3: verify never answers with a cross-origin ``redirect``."""
+    _form_login(client)
+    with client.session_transaction() as sess:
+        sess[second_factor.PENDING_KEY] = {
+            **sess[second_factor.PENDING_KEY],
+            "next": next_url,
+        }
+
+    response = client.post(VERIFY_URL, json={"factor": "fake", "code": CODE})
+
+    assert response.status_code == 200
+    assert _same_origin(response.json["redirect"]), response.json["redirect"]
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["%2F%5Cevil.example", "/%5C/evil.example", "%5C%5Cevil", "%2F%2Fevil.example"],
+)
+def test_unsafe_login_next_is_not_stored(
+    client: Any, user: User, factor: FakeFactor, query: str
+) -> None:
+    """Item 3: the ``next`` FAB accepted is checked again before it is kept."""
+    _form_login(client, query)
+
+    stored = _session(client)[second_factor.PENDING_KEY]["next"]
+    assert stored is None or _same_origin(stored), stored
+
+
+def test_encoded_backslash_stays_a_local_path(
+    client: Any, user: User, factor: FakeFactor
+) -> None:
+    """Item 3: a literal ``%5C`` is not a separator to browsers, so it is kept
+    as a path on this origin."""
+    _form_login(client, "/%255Cevil.example")
+
+    assert _session(client)[second_factor.PENDING_KEY]["next"] == "/%5Cevil.example"
+    response = client.post(VERIFY_URL, json={"factor": "fake", "code": CODE})
+    assert response.json["redirect"] == "/%5Cevil.example"
+
+
+def test_resend_has_a_cooldown_and_a_cap(
+    client: Any, user: User, factor: FakeFactor, clock: Clock
+) -> None:
+    """Item 4: three resends per pending sign-in, 30 s apart."""
+    _form_login(client)
+
+    assert client.post(RESEND_URL).status_code == 429
+    for _ in range(3):
+        clock.advance(31)
+        assert client.post(RESEND_URL).status_code == 200
+    assert client.post(RESEND_URL).status_code == 429
+    clock.advance(31)
+    assert client.post(RESEND_URL).status_code == 429
+    assert len(factor.begun) == 4
+
+
+def test_sends_are_capped_per_user(
+    client: Any,
+    user: User,
+    factor: FakeFactor,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Item 4: signing in again does not reset the per-user send count."""
+    monkeypatch.setattr(second_factor, "MAX_USER_SENDS", 3)
+    _form_login(client)
+    for _ in range(2):
+        clock.advance(31)
+        assert client.post(RESEND_URL).status_code == 200
+    clock.advance(31)
+    assert client.post(RESEND_URL).status_code == 429
+
+    _form_login(client)
+    stored = _session(client)
+    assert "_user_id" not in stored
+    assert second_factor.PENDING_KEY not in stored
+    assert any("Too many codes" in message for _, message in stored["_flashes"])
+    assert len(factor.begun) == 3
+
+
+def test_failed_oauth_callback_creates_no_pending_state(
+    app: Flask, user: User, factor: FakeFactor
+) -> None:
+    """Item 5: FAB's ``oauth_authorized`` calls ``auth_user_oauth`` (and so
+    ``on_user_login``) before it checks the state; on an invalid state it
+    redirects to the login page without signing the user in."""
+    with app.test_request_context("/oauth-authorized/google"):
+        security_manager.on_user_login(user)
+        response = redirect("/login/")
+
+        assert second_factor._hold_login(response) is response
+        assert second_factor.PENDING_KEY not in session
+        assert second_factor.HOLD_KEY not in session
+    assert factor.begun == []
+
+
+def test_verified_sign_in_cannot_be_replayed(
+    client: Any, user: User, factor: FakeFactor
+) -> None:
+    """Item 6: the attempts a verified sign-in did not use are void."""
+    _form_login(client)
+    pending = _session(client)[second_factor.PENDING_KEY]
+    assert (
+        client.post(VERIFY_URL, json={"factor": "fake", "code": CODE}).status_code
+        == 200
+    )
+
+    with client.session_transaction() as sess:
+        sess.clear()
+        sess[second_factor.PENDING_KEY] = pending
+    g.pop("_login_user", None)
+    response = client.post(VERIFY_URL, json={"factor": "fake", "code": CODE})
+
+    assert response.status_code == 401
+    assert response.json["start_over"] is True
+    assert "_user_id" not in _session(client)
+
+
+@pytest.mark.parametrize(
+    "value, location",
+    [("verify", "/login/second-factor/"), ("bogus", "/login/"), (None, "/login/")],
+)
+def test_requirement_values_are_coerced(
+    client: Any, user: User, factor: FakeFactor, value: Any, location: str
+) -> None:
+    """Item 7: a plain ``"verify"`` holds, anything unknown refuses."""
+    factor.requirement_value = value
+
+    response = _form_login(client)
+
+    assert response.headers["Location"].endswith(location)
+    assert "_user_id" not in _session(client)
+
+
+def test_verify_keeps_sso_keys_and_regenerates_the_session(
+    app: Flask,
+    client: Any,
+    user: User,
+    factor: FakeFactor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Item 8: SAML and OAuth logout state survives the verify, and the
+    signed-in session gets a new id (Flask-Session skips an empty one)."""
+    regenerate = MagicMock(side_effect=lambda sess: "_user_id" in sess)
+    monkeypatch.setattr(app.session_interface, "regenerate", regenerate, raising=False)
+    _form_login(client)
+    with client.session_transaction() as sess:
+        sess["saml_name_id"] = "name-id"
+        sess["oauth_provider"] = "google"
+        sess["unrelated"] = "dropped"
+
+    assert (
+        client.post(VERIFY_URL, json={"factor": "fake", "code": CODE}).status_code
+        == 200
+    )
+
+    stored = _session(client)
+    assert stored["saml_name_id"] == "name-id"
+    assert stored["oauth_provider"] == "google"
+    assert "unrelated" not in stored
+    regenerate.assert_called_once()
+    assert "_user_id" in regenerate.call_args.args[0]
+
+
+def test_held_sign_in_is_logged_in_at_verify(
+    client: Any,
+    user: User,
+    factor: FakeFactor,
+    audit: list[tuple[str, dict[str, Any]]],
+) -> None:
+    """Item 9: ``UserLoggedIn`` waits for the second factor."""
+    _form_login(client)
+    actions = [action for action, _ in audit]
+    assert "UserPrimaryAuthSucceeded" in actions
+    assert "UserLoggedIn" not in actions
+
+    client.post(VERIFY_URL, json={"factor": "fake", "code": CODE})
+
+    assert [action for action, _ in audit][-2:] == [
+        "UserSecondFactorVerified",
+        "UserLoggedIn",
+    ]
+
+
+def test_sign_in_without_a_factor_is_logged_in_once(
+    client: Any, user: User, audit: list[tuple[str, dict[str, Any]]]
+) -> None:
+    _form_login(client)
+
+    assert [action for action, _ in audit] == ["UserLoggedIn"]

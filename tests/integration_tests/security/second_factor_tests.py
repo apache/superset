@@ -59,7 +59,12 @@ class TestSecondFactor(SupersetTestCase):
     def tearDown(self) -> None:
         second_factor.registry.clear()
         db.session.query(KeyValueEntry).filter(
-            KeyValueEntry.resource == KeyValueResource.SECOND_FACTOR_ATTEMPT.value
+            KeyValueEntry.resource.in_(
+                [
+                    KeyValueResource.SECOND_FACTOR_ATTEMPT.value,
+                    KeyValueResource.SECOND_FACTOR_THROTTLE.value,
+                ]
+            )
         ).delete(synchronize_session=False)
         if user := self.get_user(USERNAME):
             db.session.delete(user)

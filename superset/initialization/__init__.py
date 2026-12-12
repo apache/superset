@@ -741,6 +741,13 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
             len(extensions) - failed,
             failed,
         )
+        if failed:
+            logger.warning(
+                "If an extension that failed to initialize provides a second "
+                "sign-in factor, users enrolled in it now sign in without it. "
+                "List their roles in AUTH_SECOND_FACTOR_REQUIRED_ROLES to refuse "
+                "those sign-ins instead."
+            )
 
     @staticmethod
     def _remove_continuum_write_listeners() -> None:

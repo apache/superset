@@ -80,7 +80,27 @@ test('shows the prompt and signs in with the right code', async () => {
     factor: prompt.factor,
     code: '123456',
   });
-  expect(assign).toHaveBeenCalledWith('/dashboard/list/');
+  expect(assign).toHaveBeenCalledWith(
+    `${window.location.origin}/dashboard/list/`,
+  );
+});
+
+test.each([
+  '/\\evil.example',
+  '\\\\evil.example',
+  '//evil.example',
+  '/\t/evil.example',
+  'https://evil.example/',
+  'javascript:alert(1)',
+])('never leaves the site for the redirect %p', async redirect => {
+  fetchMock.get(promptEndpoint, { result: prompt });
+  fetchMock.post(verifyEndpoint, { redirect });
+  render(<SecondFactor />);
+
+  await enterCode('123456');
+
+  await screen.findByTestId('verify-button');
+  expect(assign).toHaveBeenCalledWith('/');
 });
 
 test('keeps the form and shows the error after a wrong code', async () => {

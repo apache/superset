@@ -31,8 +31,17 @@ listed in ``AUTH_SECOND_FACTOR_REQUIRED_ROLES``, the login is held:
   code.
 
 Everything fails closed: a provider error refuses the sign-in, and so does an
-enforced role without a usable provider. A ``before_request`` backstop signs
-out any session that is both pending and signed in.
+enforced role without a usable provider or an unknown requirement value.
+``on_primary_login`` also marks the session, and the ``after_request`` hook
+clears the mark once the user is signed out again; a ``before_request``
+backstop signs out any session that still has the mark, which only happens if
+the hook failed midway.
+
+The host counts, in the key-value store so the limits hold across processes,
+without a cache and against a replayed session cookie: verify attempts per
+pending sign-in, failed codes per user (enough of them lock the user's
+sign-in for the rest of a 15-minute window), and codes sent per pending
+sign-in and per user.
 
 Known phase-1 limit: a user whose role is enforced but who is not enrolled yet
 (``ENROLL``) is refused, and an administrator has to enroll them.
@@ -44,8 +53,10 @@ touching the session, so sign-in behaves exactly as without this module.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from contextlib import contextmanager, nullcontext
+from datetime import datetime
 from typing import Any, Callable, Iterator, Optional, TypedDict
 from uuid import UUID, uuid4, uuid5
 
@@ -61,26 +72,49 @@ from flask import (
     url_for,
 )
 from flask_appbuilder.security.manager import AUTH_REMOTE_USER
+from flask_appbuilder.utils.base import get_safe_redirect
 from flask_babel import gettext as __
-from flask_login import logout_user
+from flask_login import login_user, logout_user
 from sqlalchemy.exc import IntegrityError
 from superset_core.authentication.types import FactorRequirement, SecondFactor
+from werkzeug.urls import iri_to_uri
 from werkzeug.wrappers import Response as WerkzeugResponse
 
+from superset.daos.key_value import KeyValueDAO
+from superset.extensions import db, security_manager
 from superset.extensions.context import get_current_extension_context, use_context
+from superset.key_value.models import KeyValueEntry
 from superset.key_value.types import JsonKeyValueCodec, KeyValueResource
 from superset.utils.core import override_user
 
 logger = logging.getLogger(__name__)
 
 PENDING_KEY = "_sf_pending"
+# Set while a primary sign-in is being held; see ``_refuse_mixed_session``.
+HOLD_KEY = "_sf_hold"
 PENDING_TTL_SECONDS = 300
 MAX_ATTEMPTS = 5
+MAX_RESENDS = 3
+RESEND_COOLDOWN_SECONDS = 30
+# Per-user limits, per fixed window.
+# ponytail: fixed windows, so up to twice a limit fits around a window edge;
+# use a sliding window if that matters.
+USER_WINDOW_SECONDS = 15 * 60
+MAX_USER_FAILURES = 10
+MAX_USER_SENDS = 10
+# Session keys that SAML and OAuth sign-in keep for the identity provider's
+# logout; the verify step carries them over to the new session.
+SSO_SESSION_PREFIXES = ("saml_", "oauth")
 CHALLENGE_ENDPOINT = "SecondFactorView.challenge"
 JWT_LOGIN_ENDPOINT = "SecurityApi.login"
 
 _ATTEMPTS = KeyValueResource.SECOND_FACTOR_ATTEMPT
+_THROTTLE = KeyValueResource.SECOND_FACTOR_THROTTLE
 _CODEC = JsonKeyValueCodec()
+_USER_NAMESPACE = UUID("0f6a4f3e-2c55-4d7e-9a0b-8f2d6c1e5b47")
+# A backslash is a path separator to browsers (``/\\host`` is ``//host``), and
+# browsers drop tabs and newlines anywhere in a URL.
+_UNSAFE_REDIRECT = re.compile(r"[\\\x00-\x1f\x7f]")
 
 # Registered providers by key, each with the extension context it was
 # registered under (``None`` for host providers).
@@ -132,60 +166,77 @@ def provider_call(key: str, user: Any) -> Iterator[SecondFactor]:
         yield provider
 
 
-def on_primary_login(user: Any) -> None:
+def on_primary_login(user: Any) -> bool:
     """Decide whether this sign-in needs a second factor.
 
     Called from ``on_user_login``. Records the verdict on ``g`` for the
-    ``after_request`` hook, which enforces it.
+    ``after_request`` hook, which enforces it, and returns whether the sign-in
+    is held (pending a factor, or refused).
     """
     if not is_enabled():
-        return
-    # A new primary sign-in supersedes an abandoned challenge; left in place,
-    # it would make the backstop sign out a login that is not held.
+        return False
+    # A new primary sign-in supersedes an abandoned challenge or hold.
     session.pop(PENDING_KEY, None)
+    session.pop(HOLD_KEY, None)
+    refused, factors = _verdict(user)
+    if refused is None and not factors:
+        return False
+    g._second_factor = {  # pylint: disable=protected-access
+        "user": user,
+        "factors": factors,
+        "refused": refused,
+    }
+    session[HOLD_KEY] = True
+    return True
+
+
+def _verdict(user: Any) -> tuple[Optional[str], list[str]]:
+    """The refusal message, if any, and the factors the user has to pass."""
+    if is_locked(user.id):
+        logger.warning("Refusing sign-in of user %s: too many invalid codes", user.id)
+        return __("Too many invalid codes. Try again later."), []
     required_roles = set(
         current_app.config.get("AUTH_SECOND_FACTOR_REQUIRED_ROLES") or ()
     )
-    enforced = any(role.name in required_roles for role in user.roles)
+    enforced = any(
+        role.name in required_roles for role in security_manager.get_user_roles(user)
+    )
     factors: list[str] = []
     needs_enrollment = False
     try:
         for key in registry:
             with provider_call(key, user) as provider:
-                requirement = provider.requirement(user.id)
+                # An unknown value raises, and so refuses the sign-in.
+                requirement = FactorRequirement(provider.requirement(user.id))
             if requirement is FactorRequirement.VERIFY:
                 factors.append(key)
             elif requirement is FactorRequirement.ENROLL:
                 needs_enrollment = True
-        if factors:
-            with provider_call(factors[0], user) as provider:
-                provider.begin(user.id)
     except Exception:  # pylint: disable=broad-except
         logger.exception("A second factor provider failed; refusing the sign-in")
-        g._second_factor_refused = __(  # pylint: disable=protected-access
-            "Sign-in is unavailable right now. Try again later or contact an "
-            "administrator."
-        )
-        return
+        return _unavailable(), []
 
-    if factors:
-        g._second_factor_pending = {"uid": user.id, "factors": factors}  # pylint: disable=protected-access
-    elif enforced:
-        logger.warning(
-            "Refusing sign-in of user %s: their role requires a second factor",
-            user.id,
-        )
-        g._second_factor_refused = (  # pylint: disable=protected-access
-            __(
-                "Your role requires a second sign-in factor and you are not "
-                "enrolled. Ask an administrator to enroll you."
-            )
-            if needs_enrollment
-            else __(
-                "Your role requires a second sign-in factor, but none is "
-                "available. Contact an administrator."
-            )
-        )
+    if factors or not enforced:
+        return None, factors
+    logger.warning(
+        "Refusing sign-in of user %s: their role requires a second factor",
+        user.id,
+    )
+    if needs_enrollment:
+        return __(
+            "Your role requires a second sign-in factor and you are not "
+            "enrolled. Ask an administrator to enroll you."
+        ), []
+    return __(
+        "Your role requires a second sign-in factor, but none is "
+        "available. Contact an administrator."
+    ), []
+
+
+def _unavailable() -> str:
+    return __(
+        "Sign-in is unavailable right now. Try again later or contact an administrator."
+    )
 
 
 def get_pending() -> Optional[PendingLogin]:
@@ -199,38 +250,166 @@ def get_pending() -> Optional[PendingLogin]:
     return pending
 
 
-def claim_attempt(pending: PendingLogin) -> Optional[int]:
-    """Count one verify attempt against the pending login's nonce.
+def _claim(
+    resource: KeyValueResource,
+    keys: list[UUID],
+    expires_on: datetime,
+    value: Optional[dict[str, Any]] = None,
+) -> Optional[int]:
+    """Insert the first of ``keys`` that is not taken yet.
 
-    Each attempt claims one of ``MAX_ATTEMPTS`` slots in the key-value store,
-    whose unique key makes the count hold under concurrency and against a
-    replayed session cookie. Returns the slot number, or ``None`` once all are
-    used.
+    The key-value store's unique key makes every claim hold under concurrency
+    and against a replayed session cookie. Returns the index of the claimed
+    key, or ``None`` when all are taken.
     """
-    # pylint: disable=import-outside-toplevel
-    from datetime import datetime
-
-    from superset.daos.key_value import KeyValueDAO
-    from superset.extensions import db
-
-    KeyValueDAO.delete_expired_entries(_ATTEMPTS)
-    namespace = UUID(pending["nonce"])
-    for slot in range(MAX_ATTEMPTS):
+    KeyValueDAO.delete_expired_entries(resource)
+    for index, key in enumerate(keys):
         try:
             with db.session.begin_nested():
                 KeyValueDAO.create_entry(
-                    resource=_ATTEMPTS,
-                    value={},
+                    resource=resource,
+                    value=value or {},
                     codec=_CODEC,
-                    key=uuid5(namespace, str(slot)),
-                    expires_on=datetime.fromtimestamp(pending["exp"]),
+                    key=key,
+                    expires_on=expires_on,
                 )
             db.session.commit()  # pylint: disable=consider-using-transaction
-            return slot
+            return index
         except IntegrityError:
             continue
     db.session.commit()  # pylint: disable=consider-using-transaction
     return None
+
+
+def _expiry(pending: PendingLogin) -> datetime:
+    return datetime.fromtimestamp(pending["exp"])
+
+
+def claim_attempt(pending: PendingLogin) -> Optional[int]:
+    """Count one verify attempt against the pending login's nonce.
+
+    Returns the attempt's slot number, or ``None`` once all ``MAX_ATTEMPTS``
+    are used.
+    """
+    namespace = UUID(pending["nonce"])
+    keys = [uuid5(namespace, str(slot)) for slot in range(MAX_ATTEMPTS)]
+    return _claim(_ATTEMPTS, keys, _expiry(pending))
+
+
+def _user_slots(kind: str, user_id: int, count: int) -> tuple[list[UUID], datetime]:
+    """A user's ``count`` slots of one kind in the current window, and the
+    window's end."""
+    window = int(time.time() // USER_WINDOW_SECONDS)
+    keys = [
+        uuid5(_USER_NAMESPACE, f"{kind}:{user_id}:{window}:{slot}")
+        for slot in range(count)
+    ]
+    return keys, datetime.fromtimestamp((window + 1) * USER_WINDOW_SECONDS)
+
+
+def is_locked(user_id: int) -> bool:
+    """Whether the user ran out of failed codes in the current window."""
+    keys, _ = _user_slots("failure", user_id, MAX_USER_FAILURES)
+    taken = (
+        db.session.query(KeyValueEntry)
+        .filter(
+            KeyValueEntry.resource == _THROTTLE.value,
+            KeyValueEntry.uuid.in_(keys),
+        )
+        .count()
+    )
+    return taken >= MAX_USER_FAILURES
+
+
+def claim_failure(user_id: int) -> Optional[UUID]:
+    """Count a code check as failed until ``release`` says otherwise.
+
+    Claimed before the provider checks the code, so parallel checks cannot
+    overshoot the limit. Returns the claimed key, or ``None`` when the user is
+    locked.
+    """
+    keys, expires_on = _user_slots("failure", user_id, MAX_USER_FAILURES)
+    index = _claim(_THROTTLE, keys, expires_on)
+    return None if index is None else keys[index]
+
+
+def release(key: UUID) -> None:
+    """Give back a ``claim_failure`` slot once the code was valid."""
+    KeyValueDAO.delete_entry(_THROTTLE, key)
+    db.session.commit()  # pylint: disable=consider-using-transaction
+
+
+def claim_send(user_id: int) -> bool:
+    """Count one code sent to the user; ``False`` once the window's are used."""
+    keys, expires_on = _user_slots("send", user_id, MAX_USER_SENDS)
+    return _claim(_THROTTLE, keys, expires_on) is not None
+
+
+def claim_resend(pending: PendingLogin) -> bool:
+    """Count one resend: at most ``MAX_RESENDS`` per pending sign-in, each
+    ``RESEND_COOLDOWN_SECONDS`` after the previous send, within the user's
+    send limit."""
+    namespace = UUID(pending["nonce"])
+    last_sent = pending["exp"] - PENDING_TTL_SECONDS
+    for slot in range(MAX_RESENDS):
+        key = uuid5(namespace, f"resend:{slot}")
+        sent = KeyValueDAO.get_value(_THROTTLE, key, _CODEC)
+        if sent is None:
+            break
+        last_sent = sent["at"]
+    else:
+        return False
+    now = time.time()
+    if now < last_sent + RESEND_COOLDOWN_SECONDS:
+        return False
+    # Only this slot: a request that loses the race for it is refused rather
+    # than moving on to the next one, which would skip the cooldown.
+    claimed = _claim(_THROTTLE, [key], _expiry(pending), {"at": now})
+    return claimed is not None and claim_send(pending["uid"])
+
+
+def _done_key(pending: PendingLogin) -> UUID:
+    return uuid5(UUID(pending["nonce"]), "done")
+
+
+def is_done(pending: PendingLogin) -> bool:
+    """Whether the pending sign-in was already verified."""
+    return KeyValueDAO.get_entry(_THROTTLE, _done_key(pending)) is not None
+
+
+def claim_done(pending: PendingLogin) -> bool:
+    """Mark the pending sign-in verified; ``False`` if it already was."""
+    return _claim(_THROTTLE, [_done_key(pending)], _expiry(pending)) is not None
+
+
+def safe_redirect(url: Optional[str]) -> str:
+    """FAB's ``get_safe_redirect``, also refusing what browsers read
+    differently from it, as a URI."""
+    if url and _UNSAFE_REDIRECT.search(url):
+        url = None
+    return iri_to_uri(get_safe_redirect(url or ""))
+
+
+def sign_in(user: Any) -> bool:
+    """Sign the verified user in on a fresh session, keeping what SAML and
+    OAuth need to sign out at the identity provider."""
+    # pylint: disable=import-outside-toplevel
+    from superset.security.session_invalidation import stamp_login_time
+
+    kept = {
+        key: value
+        for key, value in session.items()
+        if key.startswith(SSO_SESSION_PREFIXES)
+    }
+    session.clear()
+    session.update(kept)
+    if not login_user(user):
+        return False
+    # After login_user: Flask-Session leaves an empty session's id as it is.
+    if regenerate := getattr(current_app.session_interface, "regenerate", None):
+        regenerate(session)
+    stamp_login_time()
+    return True
 
 
 def _login_url() -> str:
@@ -243,9 +422,20 @@ def _login_url() -> str:
 
 def _hold_login(response: Response) -> WerkzeugResponse:
     """Enforce the verdict ``on_primary_login`` left on ``g``."""
-    pending = g.pop("_second_factor_pending", None)
-    refused = g.pop("_second_factor_refused", None)
-    if pending is None and refused is None:
+    verdict = g.pop("_second_factor", None)
+    if verdict is None:
+        return response
+    user = verdict["user"]
+    is_jwt_login = request.endpoint == JWT_LOGIN_ENDPOINT
+    signed_in = (
+        response.status_code == 200
+        if is_jwt_login
+        else session.get("_user_id") == str(user.id)
+    )
+    if not signed_in:
+        # The primary flow failed after ``on_user_login``, as FAB's OAuth
+        # callback does on an invalid state: there is nothing to hold.
+        session.pop(HOLD_KEY, None)
         return response
 
     # pylint: disable=import-outside-toplevel
@@ -253,10 +443,22 @@ def _hold_login(response: Response) -> WerkzeugResponse:
 
     logout_user()
     session.pop(SESSION_LOGIN_AT_KEY, None)
-    is_jwt_login = request.endpoint == JWT_LOGIN_ENDPOINT
+    session.pop(HOLD_KEY, None)
+
+    refused = verdict["refused"]
+    factors = verdict["factors"]
+    if refused is None:
+        if not claim_send(user.id):
+            refused = __("Too many codes were sent. Try again later.")
+        else:
+            try:
+                with provider_call(factors[0], user) as provider:
+                    provider.begin(user.id)
+            except Exception:  # pylint: disable=broad-except
+                logger.exception("A second factor provider failed to send a code")
+                refused = _unavailable()
 
     if refused is not None:
-        session.pop(PENDING_KEY, None)
         if is_jwt_login:
             return _json_response(401, message=refused)
         if current_app.config.get("AUTH_TYPE") == AUTH_REMOTE_USER:
@@ -266,13 +468,13 @@ def _hold_login(response: Response) -> WerkzeugResponse:
         flash(refused, "danger")
         return redirect(_login_url())
 
+    is_redirect = response.status_code in (301, 302, 303)
     session[PENDING_KEY] = PendingLogin(
-        uid=pending["uid"],
-        factors=pending["factors"],
+        uid=user.id,
+        factors=factors,
         nonce=str(uuid4()),
         exp=time.time() + PENDING_TTL_SECONDS,
-        # Already validated by the login view; validated again on verify.
-        next=response.location if response.status_code in (301, 302, 303) else None,
+        next=safe_redirect(response.location) if is_redirect else None,
     )
     if is_jwt_login:
         return _json_response(
@@ -284,11 +486,16 @@ def _hold_login(response: Response) -> WerkzeugResponse:
 
 
 def _refuse_mixed_session() -> Optional[WerkzeugResponse]:
-    """Sign out a session that is both pending and signed in."""
-    if not is_enabled() or get_pending() is None or "_user_id" not in session:
+    """Sign out a session whose hold did not complete.
+
+    ``_hold_login`` signs the user out and clears ``HOLD_KEY``; if it fails in
+    between, Flask still saves the signed-in session with the error response.
+    """
+    if not is_enabled() or HOLD_KEY not in session or "_user_id" not in session:
         return None
-    logger.warning("Signing out a session that is still pending a second factor")
+    logger.warning("Signing out a session whose second-factor hold did not finish")
     logout_user()
+    session.pop(HOLD_KEY, None)
     session.pop(PENDING_KEY, None)
     if request.path.startswith("/api/"):
         return _json_response(401, message=__("Sign in again."))

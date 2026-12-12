@@ -761,9 +761,9 @@ class TotpFactor(SecondFactor):
 The contract:
 
 - Superset creates one instance per class and calls every method as the pending user (`g.user`), inside the extension's context, so user-scoped storage works. The user is not signed in during these calls.
-- `requirement` returns `NONE`, `VERIFY` or `ENROLL`. `ENROLL` alone does not hold the sign-in.
-- `begin` runs when the sign-in becomes pending, and again on "send a new code" if the prompt sets `can_resend`.
-- `verify` returns whether the code is valid. Superset allows five attempts per pending sign-in and expires it after five minutes. Replay protection and any longer per-user lockout are the provider's job.
+- `requirement` returns `NONE`, `VERIFY` or `ENROLL` (or their string values). `ENROLL` alone does not hold the sign-in, and any other value refuses it.
+- `begin` runs when the sign-in becomes pending, and again on "send a new code" if the prompt sets `can_resend`. Superset allows three resends per pending sign-in, 30 seconds apart, and sends at most ten codes per user in 15 minutes, counting the first code of each sign-in.
+- `verify` returns whether the code is valid. Superset allows five attempts per pending sign-in, expires it after five minutes, and voids its unused attempts once a code passes. Ten invalid codes in 15 minutes, across sign-ins, lock the user's sign-in until the current 15-minute window ends; the lock is written to the audit log as `UserSecondFactorLocked`. Replay protection of the code itself is the provider's job.
 - If any method raises, the sign-in is refused.
 
 Which sign-in paths are covered:
@@ -780,6 +780,9 @@ Which sign-in paths are covered:
 Operator notes:
 
 - Upgrade every Superset process before installing a factor extension. A process without the second-factor hooks signs users in without asking for the factor.
+- If a factor's extension fails to load, its users sign in without it; Superset logs a warning at startup when any extension fails. Listing their roles in `AUTH_SECOND_FACTOR_REQUIRED_ROLES` makes those sign-ins fail instead.
+- The factor is asked at sign-in only. Browser sessions and JWT refresh tokens issued before a factor was installed or enrolled stay valid until they expire, and `POST /api/v1/security/refresh` keeps issuing access tokens without the factor. Shorten Flask's `PERMANENT_SESSION_LIFETIME` and Flask-JWT-Extended's `JWT_REFRESH_TOKEN_EXPIRES` if every user has to pass the factor sooner.
+- The audit log records a held sign-in as `UserPrimaryAuthSucceeded`, and `UserLoggedIn` once the factor passes. The user's login count and last login time are updated by Flask-AppBuilder at the primary sign-in, before the factor, and are left that way.
 - List the roles that must use a second factor in `AUTH_SECOND_FACTOR_REQUIRED_ROLES`. A member of a listed role is refused sign-in when no installed factor can verify them, so a missing or broken extension cannot silently drop the factor. A member who has not enrolled yet is refused too; for now an administrator has to enroll them.
 - Give service accounts API keys, or a role that is not listed.
 - Factors that keep secrets in encrypted extension storage rely on the encrypted-field engine. Prefer `SQLALCHEMY_ENCRYPTED_FIELD_ENGINE = "aes-gcm"`, which authenticates the ciphertext.

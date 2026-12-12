@@ -107,7 +107,14 @@ export default function SecondFactor() {
         endpoint: `${SECOND_FACTOR_ENDPOINT}verify`,
         jsonPayload: { factor: prompt?.factor, code },
       });
-      window.location.assign(json.redirect);
+      // Stay on this site whatever the server answers: the URL parser reads
+      // backslashes and stray whitespace the way the browser will.
+      const target = new URL(json.redirect, window.location.href);
+      window.location.assign(
+        target.origin === window.location.origin
+          ? target.href
+          : ensureAppRoot('/'),
+      );
     } catch (response) {
       form.setFieldsValue({ code: '' });
       await fail(response);

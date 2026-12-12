@@ -28,9 +28,7 @@ from flask_appbuilder.security.sqla.apis.user.validator import (
     PasswordComplexityValidator,
 )
 from flask_appbuilder.security.sqla.models import RegisterUser, Role
-from flask_appbuilder.utils.base import get_safe_redirect
 from flask_babel import gettext as _
-from flask_login import login_user
 from flask_wtf.csrf import generate_csrf
 from marshmallow import (
     EXCLUDE,
@@ -68,7 +66,6 @@ from superset.security.guest_token import (
     GuestTokenResourceType,
 )
 from superset.security.manager import _log_audit_event
-from superset.security.session_invalidation import stamp_login_time
 from superset.utils.core import get_user_id
 from superset.utils.filters import BaseAllTextFilter
 from superset.views.base_api import (
@@ -801,6 +798,9 @@ class SecondFactorRestApi(BaseSupersetApi):
         ---
         post:
           summary: Resend the second-factor code
+          description: >-
+            At most three resends per pending sign-in, 30 seconds apart, and
+            ten codes per user in 15 minutes.
           security: []
           responses:
             200:
@@ -816,9 +816,16 @@ class SecondFactorRestApi(BaseSupersetApi):
         user = self._pending_user(pending) if pending else None
         if pending is None or user is None:
             return self._start_over()
-        with second_factor.provider_call(pending["factors"][0], user) as provider:
-            if not provider.prompt(user.id).can_resend:
-                return self.response_400(message=_("This factor cannot resend."))
+        factor = pending["factors"][0]
+        with second_factor.provider_call(factor, user) as provider:
+            can_resend = provider.prompt(user.id).can_resend
+        if not can_resend:
+            return self.response_400(message=_("This factor cannot resend."))
+        if not second_factor.claim_resend(pending):
+            return self.response(
+                429, message=_("Wait a moment before asking for another code.")
+            )
+        with second_factor.provider_call(factor, user) as provider:
             provider.begin(user.id)
         return self.response(200, message=_("A new code has been sent."))
 
@@ -827,14 +834,15 @@ class SecondFactorRestApi(BaseSupersetApi):
     @safe
     @statsd_metrics
     @requires_json
-    def verify(self) -> Response:
+    def verify(self) -> Response:  # noqa: C901
         """Check the code and complete the pending sign-in.
         ---
         post:
           summary: Verify the second-factor code
           description: >-
             At most five attempts are accepted per pending sign-in; after that
-            the user has to sign in again.
+            the user has to sign in again. Ten invalid codes in 15 minutes
+            lock the user's sign-in until the window ends.
           security: []
           requestBody:
             required: true
@@ -863,14 +871,20 @@ class SecondFactorRestApi(BaseSupersetApi):
         user = self._pending_user(pending) if pending else None
         if pending is None or user is None:
             return self._start_over()
+        if second_factor.is_done(pending):
+            return self._start_over()
         factor = data["factor"]
         if factor not in pending["factors"]:
             return self.response_400(message=_("Unknown factor."))
 
         too_many = _("Too many attempts. Sign in again.")
+        locked = _("Too many invalid codes. Try again later.")
         slot = second_factor.claim_attempt(pending)
         if slot is None:
             return self._start_over(too_many)
+        failure = second_factor.claim_failure(user.id)
+        if failure is None:
+            return self._start_over(locked)
         try:
             with second_factor.provider_call(factor, user) as provider:
                 verified = provider.verify(user.id, data["code"])
@@ -881,14 +895,23 @@ class SecondFactorRestApi(BaseSupersetApi):
         audit = {"username": user.username, "user_id": user.id, "factor": factor}
         if not verified:
             _log_audit_event("UserSecondFactorFailed", audit)
+            if second_factor.is_locked(user.id):
+                _log_audit_event("UserSecondFactorLocked", audit)
+                return self._start_over(locked)
             if slot == second_factor.MAX_ATTEMPTS - 1:
                 return self._start_over(too_many)
             return self.response(401, message=_("The code is not valid."))
 
-        next_url = get_safe_redirect(pending["next"] or "")
-        session.clear()
-        if not login_user(user):
+        second_factor.release(failure)
+        # Voids the attempts this sign-in did not use, even on a replayed
+        # cookie, and settles a race between two valid codes.
+        if not second_factor.claim_done(pending):
             return self._start_over()
-        stamp_login_time()
+        next_url = second_factor.safe_redirect(pending["next"])
+        if not second_factor.sign_in(user):
+            return self._start_over()
         _log_audit_event("UserSecondFactorVerified", audit)
+        _log_audit_event(
+            "UserLoggedIn", {"username": user.username, "user_id": user.id}
+        )
         return self.response(200, redirect=next_url)
