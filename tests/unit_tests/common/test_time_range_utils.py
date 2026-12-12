@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 from datetime import datetime, timedelta, timezone
+from typing import Any
 from unittest import mock
 
 import pytest
@@ -24,6 +25,7 @@ from superset.common.utils.time_range_utils import (
     get_since_until_from_temporal_filter,
     get_since_until_from_time_range,
     get_time_range_from_filters,
+    get_time_range_normalizer,
 )
 from superset.constants import NO_TIME_RANGE
 from superset.exceptions import QueryObjectValidationError
@@ -107,6 +109,25 @@ def test_temporal_filter_range_parses_like_the_plain_helper(app_context: None) -
     assert get_since_until_from_temporal_filter(
         "2001 : 2002", column="ds"
     ) == get_since_until_from_time_range("2001 : 2002")
+
+
+def test_get_time_range_normalizer_survives_concurrent_column_mutation() -> None:
+    """
+    A concurrent lazy load on the datasource's ORM-backed ``columns``
+    collection can mutate it mid-iteration, raising ``RuntimeError``. The
+    normalizer lookup should degrade to "no normalizer" instead of letting
+    that bubble up as a 500.
+    """
+
+    class _MutatingColumns(list[object]):
+        def __iter__(self) -> Any:
+            raise RuntimeError("deque mutated during iteration")
+
+    datasource = mock.Mock()
+    datasource._inherit_time_bounds = mock.Mock()
+    datasource.columns = _MutatingColumns()
+
+    assert get_time_range_normalizer(datasource, time_column="dttm") is None
 
 
 def test_time_range_selection_ignores_missing_value() -> None:

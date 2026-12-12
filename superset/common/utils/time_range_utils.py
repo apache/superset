@@ -54,7 +54,14 @@ def get_time_range_normalizer(
             filter_column = filter_column.get("sqlExpression")
         if isinstance(filter_column, str):
             time_column = filter_column
-    time_col = next((col for col in columns if col.column_name == time_column), None)
+    try:
+        time_col = next(
+            (col for col in columns if col.column_name == time_column), None
+        )
+    except RuntimeError:
+        # `columns` can be a SQLAlchemy lazy-loaded collection; a concurrent
+        # lazy load on the same ORM instance can mutate it mid-iteration.
+        return None
     return partial(normalize, time_col=time_col)
 
 
