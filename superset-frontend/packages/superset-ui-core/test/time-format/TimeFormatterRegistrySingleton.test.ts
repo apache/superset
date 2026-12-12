@@ -28,6 +28,7 @@ import {
   getTimeFormatterRegistry,
 } from '@superset-ui/core';
 import TimeFormatterRegistry from '../../src/time-format/TimeFormatterRegistry';
+import TimeFormatsForGranularity from '../../src/time-format/TimeFormatsForGranularity';
 
 describe('TimeFormatterRegistrySingleton', () => {
   describe('getTimeFormatterRegistry()', () => {
@@ -185,3 +186,133 @@ describe('TimeFormatterRegistrySingleton', () => {
     });
   });
 });
+
+test.each([
+  [TimeGranularity.SECOND, 5, '2020-05-10 00:00:05'],
+  [TimeGranularity.FIVE_MINUTES, 0, '2020-05-10 00:00 — 2020-05-10 00:04'],
+  [TimeGranularity.FIVE_SECONDS, 5, '2020-05-10 00:00:05 — 00:00:09'],
+  [TimeGranularity.THIRTY_SECONDS, 30, '2020-05-10 00:00:30 — 00:00:59'],
+  [TimeGranularity.HALF_HOUR, 0, '2020-05-10 00:00 — 2020-05-10 00:29'],
+  [TimeGranularity.SIX_HOURS, 0, '2020-05-10 00:00 — 2020-05-10 05:59'],
+  [TimeGranularity.QUARTER_YEAR, 0, '2020 Q2'],
+] as const)(
+  'formats the full %s bucket adaptively',
+  (grain, seconds, expected) => {
+    expect(
+      getTimeFormatterForGranularity(grain)(
+        new Date(Date.UTC(2020, 4, 10, 0, 0, seconds)),
+      ),
+    ).toBe(expected);
+  },
+);
+
+test.each([
+  [TimeGranularity.FIVE_SECONDS, '%H:%M:%S', '08:35:05 — 08:35:09'],
+  [TimeGranularity.THIRTY_SECONDS, '%H:%M:%S', '08:35:05 — 08:35:34'],
+  [TimeGranularity.HALF_HOUR, '%H:%M:%S', '08:35:05 — 09:05:04'],
+  [TimeGranularity.SIX_HOURS, '%H:%M:%S', '08:35:05 — 14:35:04'],
+  [TimeGranularity.QUARTER_YEAR, '%Y-%m-%d', '2020-05-10 — 2020-06-30'],
+] as const)(
+  'respects custom UTC and local formats with %s',
+  (grain, format, expected) => {
+    expect(
+      getTimeFormatter(
+        format,
+        grain,
+      )(new Date(Date.UTC(2020, 4, 10, 8, 35, 5))),
+    ).toBe(expected);
+    expect(
+      getTimeFormatter(
+        `local!${format}`,
+        grain,
+      )(new Date(2020, 4, 10, 8, 35, 5)),
+    ).toBe(expected);
+  },
+);
+
+test.each([
+  [TimeGranularity.FIVE_SECONDS, 5, '08:35:09'],
+  [TimeGranularity.THIRTY_SECONDS, 30, '08:35:59'],
+] as const)(
+  'compacts adaptive %s labels in UTC and local time',
+  (grain, seconds, end) => {
+    expect(
+      getTimeFormatterForGranularity(grain)(
+        new Date(Date.UTC(2026, 11, 7, 8, 35, seconds)),
+      ),
+    ).toBe(`2026-12-07 08:35:${seconds.toString().padStart(2, '0')} — ${end}`);
+    // Grain defaults can use local! just like explicit timestamp formats.
+    const localFormat = jest.replaceProperty(
+      TimeFormatsForGranularity,
+      grain,
+      'local!%Y-%m-%d %H:%M:%S',
+    );
+    try {
+      const formatter = getTimeFormatterForGranularity(grain);
+      expect(formatter.useLocalTime).toBe(true);
+      expect(formatter(new Date(2026, 11, 7, 8, 35, seconds))).toBe(
+        `2026-12-07 08:35:${seconds.toString().padStart(2, '0')} — ${end}`,
+      );
+      // This range crosses UTC midnight, but not local midnight.
+      expect(formatter(new Date(2026, 11, 7, 18, 59, 59))).toBe(
+        `2026-12-07 18:59:59 — 19:00:${grain === TimeGranularity.FIVE_SECONDS ? '03' : '28'}`,
+      );
+    } finally {
+      localFormat.restore();
+    }
+  },
+);
+
+test.each([
+  [TimeGranularity.FIVE_SECONDS, '00:00:03'],
+  [TimeGranularity.THIRTY_SECONDS, '00:00:28'],
+] as const)(
+  'keeps both dates when %s crosses UTC or local midnight',
+  (grain, end) => {
+    const expected = `2026-12-31 23:59:59 — 2027-01-01 ${end}`;
+    expect(
+      getTimeFormatterForGranularity(grain)(
+        new Date(Date.UTC(2026, 11, 31, 23, 59, 59)),
+      ),
+    ).toBe(expected);
+    const localFormat = jest.replaceProperty(
+      TimeFormatsForGranularity,
+      grain,
+      'local!%Y-%m-%d %H:%M:%S',
+    );
+    try {
+      // Both instants are on the same UTC date; the guard must use local dates.
+      expect(
+        getTimeFormatterForGranularity(grain)(
+          new Date(2026, 11, 31, 23, 59, 59),
+        ),
+      ).toBe(expected);
+    } finally {
+      localFormat.restore();
+    }
+  },
+);
+
+test.each([
+  [TimeGranularity.FIVE_SECONDS, '08:35:09'],
+  [TimeGranularity.THIRTY_SECONDS, '08:35:34'],
+] as const)(
+  'keeps explicit full datetime formats and distinct stable IDs for %s',
+  (grain, end) => {
+    const customFormat = '%Y-%m-%d %H:%M:%S';
+    const expected = `2026-12-07 08:35:05 — 2026-12-07 ${end}`;
+    const explicit = getTimeFormatter(customFormat, grain);
+    expect(explicit(new Date(Date.UTC(2026, 11, 7, 8, 35, 5)))).toBe(expected);
+    expect(
+      getTimeFormatter(
+        `local!${customFormat}`,
+        grain,
+      )(new Date(2026, 11, 7, 8, 35, 5)),
+    ).toBe(expected);
+    const adaptive = getTimeFormatterForGranularity(grain);
+    expect(adaptive.id).toBe(`${customFormat}/${grain}/%H:%M:%S`);
+    expect(adaptive.id).toBe(getTimeFormatterForGranularity(grain).id);
+    expect(explicit.id).toBe(`${customFormat}/${grain}`);
+    expect(adaptive.id).not.toBe(explicit.id);
+  },
+);

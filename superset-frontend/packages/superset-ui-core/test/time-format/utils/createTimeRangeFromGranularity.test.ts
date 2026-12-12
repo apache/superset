@@ -189,3 +189,38 @@ describe('createTimeRangeFromGranularity(time, granularity, useLocalTime)', () =
     });
   });
 });
+
+test.each([
+  [TimeGranularity.FIVE_SECONDS, '2020-05-15 00:00:04.999'],
+  [TimeGranularity.THIRTY_SECONDS, '2020-05-15 00:00:29.999'],
+  [TimeGranularity.HALF_HOUR, '2020-05-15 00:29:59.999'],
+  [TimeGranularity.SIX_HOURS, '2020-05-15 05:59:59.999'],
+  [TimeGranularity.QUARTER_YEAR, '2020-06-30 23:59:59.999'],
+] as const)('creates inclusive UTC and local ranges for %s', (grain, end) => {
+  const expected = `2020-05-15 00:00:00.000 — ${end}`;
+  expect(testUTC(grain, 2020, 4, 15)).toBe(expected);
+  expect(testLocal(grain, 2020, 4, 15)).toBe(expected);
+});
+
+test('quarter-year ranges end at the next quarter or year boundary', () => {
+  for (const format of [testUTC, testLocal]) {
+    expect(format(TimeGranularity.QUARTER_YEAR, 2020, 3, 1)).toBe(
+      '2020-04-01 00:00:00.000 — 2020-06-30 23:59:59.999',
+    );
+    expect(format(TimeGranularity.QUARTER_YEAR, 2020, 9, 1)).toBe(
+      '2020-10-01 00:00:00.000 — 2020-12-31 23:59:59.999',
+    );
+  }
+});
+
+test.each([
+  [TimeGranularity.HALF_HOUR, TimeGranularity.THIRTY_MINUTES],
+  [TimeGranularity.QUARTER_YEAR, TimeGranularity.QUARTER],
+] as const)(
+  '%s and %s produce equivalent UTC and local ranges',
+  (alias, grain) => {
+    for (const format of [testUTC, testLocal]) {
+      expect(format(alias, 2020, 9, 1)).toBe(format(grain, 2020, 9, 1));
+    }
+  },
+);

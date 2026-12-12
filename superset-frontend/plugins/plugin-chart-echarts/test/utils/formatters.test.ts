@@ -54,6 +54,7 @@ test.each([
   [TimeGranularity.WEEK, 'Mon 17 Aug 2026'],
   [TimeGranularity.MONTH, 'Aug 2026'],
   [TimeGranularity.QUARTER, '2026 Q3'],
+  [TimeGranularity.QUARTER_YEAR, '2026 Q3'],
   [TimeGranularity.YEAR, '2026'],
   [TimeGranularity.HOUR, '2026-08-17 09:30'],
 ])(
@@ -907,4 +908,37 @@ test('keeps the formatter ID ECharts uses to cache labels', () => {
   const formatter = createPaddedExtentFloorFormatter(base, 0, 1000);
 
   expect(formatter).toHaveProperty('id', SMART_DATE_ID);
+});
+
+test.each([
+  [Date.UTC(2020, 0, 1), '2020 Q1'],
+  [Date.UTC(2020, 3, 1), '2020 Q2'],
+  [Date.UTC(2020, 9, 1), '2020 Q4'],
+  [Date.UTC(2021, 0, 1), '2021 Q1'],
+] as const)(
+  'P0.25Y and P3M have identical smart labels at %s',
+  (date, expected) => {
+    for (const grain of [
+      TimeGranularity.QUARTER,
+      TimeGranularity.QUARTER_YEAR,
+    ]) {
+      expect(getSmartDateFormatter(grain)(date)).toBe(expected);
+      expect(getXAxisFormatter(SMART_DATE_ID, grain)?.(date)).toBe(expected);
+      expect(getTooltipTimeFormatter(SMART_DATE_ID, grain)(date)).toBe(
+        expected,
+      );
+      expect(getBoundaryTimeFormatter(SMART_DATE_ID, grain)(date)).toBe(
+        expected,
+      );
+    }
+  },
+);
+
+test('explicit axis formats take precedence over the quarter-year grain', () => {
+  expect(
+    getXAxisFormatter(
+      '%Y-%m-%d',
+      TimeGranularity.QUARTER_YEAR,
+    )?.(Date.UTC(2020, 3, 1)),
+  ).toBe('2020-04-01');
 });
