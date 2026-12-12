@@ -26,8 +26,8 @@ import {
   useStore,
 } from 'react-redux';
 import cx from 'classnames';
-import { isEqual } from 'lodash-es';
-import type { Filter, JsonObject } from '@superset-ui/core';
+import { isEqual, isPlainObject } from 'lodash-es';
+import type { DataMaskWithId, Filter, JsonObject } from '@superset-ui/core';
 import type { ResizeStartCallback, ResizeCallback } from 're-resizable';
 import { ErrorBoundary } from 'src/components';
 
@@ -37,6 +37,7 @@ import { SafeMarkdown } from '@superset-ui/core/components';
 import { EditorHost } from 'src/core/editors';
 import { URL_PARAMS } from 'src/constants';
 import { updateDataMask } from 'src/dataMask/actions';
+import { getInitialDataMask } from 'src/dataMask/reducer';
 import { getUrlParam } from 'src/utils/urlUtils';
 import { Logger, LOG_ACTIONS_RENDER_CHART } from 'src/logger/LogUtils';
 
@@ -478,6 +479,8 @@ function Markdown({
       const filters = getUrlParam(URL_PARAMS.nativeFilters, url.search);
       if (
         url.origin !== window.location.origin ||
+        // Tab anchors and in-page links need the browser's own navigation.
+        url.hash !== '' ||
         !idOrSlug ||
         ![String(dashboardId), dashboardSlug].includes(
           decodeURIComponent(idOrSlug),
@@ -490,10 +493,39 @@ function Markdown({
       event.preventDefault();
       const { nativeFilters, dataMask: appliedDataMask } = store.getState();
       // Like page-load hydration, ignore ids this dashboard does not
-      // configure, such as an old link to a deleted filter.
-      const linked = Object.entries(filters).filter(([filterId]) =>
-        Object.prototype.hasOwnProperty.call(nativeFilters.filters, filterId),
-      );
+      // configure, such as an old link to a deleted filter, and entries that
+      // are not masks. The link's mask replaces the applied one rather than
+      // merging into it, so nothing stale from the old mask is left behind.
+      const linked = Object.entries(filters).flatMap(([filterId, mask]) => {
+        if (
+          !Object.prototype.hasOwnProperty.call(
+            nativeFilters.filters,
+            filterId,
+          ) ||
+          !isPlainObject(mask)
+        ) {
+          return [];
+        }
+        const fields = Object.fromEntries(
+          ['extraFormData', 'filterState', 'ownState']
+            .filter(key => isPlainObject(mask[key]))
+            .map(key => [key, mask[key]]),
+        );
+        // Like page load, read a pre-2021 link's currentState as filterState.
+        if (!fields.filterState && isPlainObject(mask.currentState)) {
+          fields.filterState = mask.currentState;
+        }
+        return [
+          [
+            filterId,
+            {
+              ...getInitialDataMask(filterId),
+              ...fields,
+              id: filterId,
+            } as DataMaskWithId,
+          ] as const,
+        ];
+      });
       // Like FilterBar, a parent whose extraFormData changes re-initializes
       // its dependent filters, except time filters. The linked masks are
       // applied after, so a dependent the link sets still ends up with the
@@ -501,7 +533,7 @@ function Markdown({
       const clearedIds = new Set<string>();
       linked.forEach(([filterId, dataMask]) => {
         const applied = appliedDataMask[filterId]?.extraFormData;
-        if (isEqual(applied, dataMask.extraFormData ?? applied)) return;
+        if (isEqual(applied ?? {}, dataMask.extraFormData)) return;
         resolveTransitiveChildIds(filterId, nativeFilters.filters).forEach(
           childId => {
             if (
@@ -532,7 +564,7 @@ function Markdown({
         );
       });
       linked.forEach(([filterId, dataMask]) =>
-        dispatch(updateDataMask(filterId, { ...dataMask, id: filterId })),
+        dispatch(updateDataMask(filterId, dataMask)),
       );
       // FilterBar re-initializes the cleared dependents the link does not set.
       const linkedIds = new Set(linked.map(([filterId]) => filterId));

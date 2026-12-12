@@ -61,7 +61,7 @@ const configuredFilter = (
   ...overrides,
 });
 
-const linkTo = (masks: Record<string, { id: string; filterState: object }>) =>
+const linkTo = (masks: Record<string, unknown>) =>
   `/superset/dashboard/sales/?native_filters=${encodeURIComponent(
     rison.encode(masks),
   )}`;
@@ -250,6 +250,83 @@ test('ignores filter ids that this dashboard does not configure', async () => {
   const { dataMask } = store.getState();
   expect(dataMask['NATIVE_FILTER-GONE']).toBeUndefined();
   expect(dataMask['NATIVE_FILTER-A'].filterState).toEqual({ value: ['new'] });
+});
+
+test('skips malformed entries and still applies the valid ones', async () => {
+  const { store, link } = await setupLink(
+    linkTo({
+      'NATIVE_FILTER-B': null,
+      'NATIVE_FILTER-C': 'not a mask',
+      'NATIVE_FILTER-T': ['not', 'a', 'mask'],
+      'NATIVE_FILTER-F': { filterState: null, extraFormData: 'x' },
+      'NATIVE_FILTER-A': maskA,
+    }),
+  );
+  expect(fireEvent.click(link)).toBe(false);
+  const { dataMask } = store.getState();
+  expect(dataMask['NATIVE_FILTER-A'].filterState).toEqual({ value: ['new'] });
+  expect(dataMask['NATIVE_FILTER-B'].filterState).toEqual({ value: ['keep'] });
+  expect(dataMask['NATIVE_FILTER-T'].filterState).toEqual({
+    value: 'Last week',
+  });
+  // Malformed fields fall back to empty ones.
+  expect(dataMask['NATIVE_FILTER-F'].filterState).toEqual({});
+  expect(dataMask['NATIVE_FILTER-F'].extraFormData).toEqual({});
+});
+
+test('reads a legacy currentState link as filterState', async () => {
+  const { store, link } = await setupLink(
+    linkTo({
+      'NATIVE_FILTER-B': {
+        id: 'NATIVE_FILTER-B',
+        currentState: { value: ['legacy'] },
+      },
+    }),
+  );
+  fireEvent.click(link);
+  const mask = store.getState().dataMask['NATIVE_FILTER-B'];
+  expect(mask.filterState).toEqual({ value: ['legacy'] });
+  expect(mask).not.toHaveProperty('currentState');
+});
+
+test('replaces the applied mask with a link carrying only filterState', async () => {
+  const { store, link } = await setupLink(
+    linkTo({ 'NATIVE_FILTER-F': { filterState: { value: ['other'] } } }),
+  );
+  fireEvent.click(link);
+  const mask = store.getState().dataMask['NATIVE_FILTER-F'];
+  expect(mask.filterState).toEqual({ value: ['other'] });
+  expect(mask.extraFormData).toEqual({});
+});
+
+test('replaces the applied mask with a link carrying only extraFormData', async () => {
+  const extraFormData = { filters: [{ col: 'f', op: 'IN', val: ['other'] }] };
+  const { store, link } = await setupLink(
+    linkTo({ 'NATIVE_FILTER-F': { extraFormData } }),
+  );
+  fireEvent.click(link);
+  const mask = store.getState().dataMask['NATIVE_FILTER-F'];
+  expect(mask.extraFormData).toEqual(extraFormData);
+  expect(mask.filterState).toEqual({});
+});
+
+test.each([
+  ['a tab anchor', `${sameDashboardHref}#TAB-1`],
+  ['an in-page anchor', '#section'],
+])('leaves %s to the browser', async (_name, href) => {
+  // A logged-out viewer's URL still carries native_filters, so an in-page
+  // anchor resolves to a same-dashboard URL with native_filters.
+  const previousUrl = window.location.href;
+  window.history.pushState({}, '', sameDashboardHref);
+  try {
+    const { dispatchSpy, link } = await setupLink(href);
+    expect(fireEvent.click(link)).toBe(true);
+    expect(dispatchSpy).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'UPDATE_DATA_MASK' }),
+    );
+  } finally {
+    window.history.pushState({}, '', previousUrl);
+  }
 });
 
 test('matches the dashboard by id as well as slug', async () => {
