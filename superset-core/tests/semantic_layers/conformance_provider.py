@@ -340,7 +340,7 @@ def _occurred_predicate(
         raw: list[object] = (
             [expression.value]
             if expression.operator == Operator.EQUALS
-            else list(expression.value)  # type: ignore[arg-type]
+            else list(expression.value)
         )
         values: list[date] = sorted(value for value in raw if isinstance(value, date))
         if not values or len(values) != len(raw):
