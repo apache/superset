@@ -1395,3 +1395,36 @@ def test_get_function_names_unreachable_database_logs_warning() -> None:
 
     assert logger.warning.called
     assert not logger.error.called
+
+
+def test_connect_spec_get_function_names_memory_limit_exceeded_logs_warning() -> None:
+    """
+    `ClickHouseConnectEngineSpec.get_function_names` queries `system.functions`
+    through the SQLAlchemy engine (`database.get_df`), so a server-side error
+    like ClickHouse's MEMORY_LIMIT_EXCEEDED arrives wrapped as a
+    `sqlalchemy.exc.DBAPIError`, not as a bare clickhouse_connect
+    `ClickHouseError`. Before this fix, that wrapped error wasn't caught here
+    and escaped as an unhandled exception instead of degrading gracefully.
+    """
+    from sqlalchemy.exc import DatabaseError
+
+    from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+
+    ClickHouseConnectEngineSpec._function_names = []
+
+    database = Mock()
+    database.get_df.side_effect = DatabaseError(
+        "SELECT name FROM system.functions",
+        {},
+        Exception(
+            "Received ClickHouse exception, code: 241, server response: "
+            "Code: 241. DB::Exception: (total) memory limit exceeded"
+        ),
+    )
+
+    with patch("superset.db_engine_specs.clickhouse.logger") as logger:
+        assert ClickHouseConnectEngineSpec.get_function_names(database) == []
+
+    assert logger.warning.called
+    assert not logger.error.called
+    assert not logger.exception.called
