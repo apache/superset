@@ -17,6 +17,7 @@
  * under the License.
  */
 import {
+  type ComponentProps,
   FunctionComponent,
   useState,
   useRef,
@@ -96,6 +97,18 @@ const StyledSpan = styled.button`
     color: ${({ theme }) => theme.colorPrimaryTextActive};
   }
 `;
+
+function EditorsCell({
+  row: {
+    original: { editors = [] },
+  },
+}: {
+  row: {
+    original: { editors?: ComponentProps<typeof SubjectPile>['subjects'] };
+  };
+}) {
+  return <SubjectPile subjects={editors} />;
+}
 
 const ChangeDatasourceModal: FunctionComponent<ChangeDatasourceModalProps> = ({
   addDangerToast,
@@ -203,17 +216,28 @@ const ChangeDatasourceModal: FunctionComponent<ChangeDatasourceModalProps> = ({
     setConfirmChange(false);
   };
 
+  const renderNameCell = useCallback(
+    ({ row: { original } }: { row: { original: Dataset } }) => (
+      <StyledSpan
+        type="button"
+        data-test="datasource-link"
+        onClick={() =>
+          selectDatasource({
+            type: 'table',
+            uid: `${original.id}__table`,
+            ...original,
+          })
+        }
+      >
+        {original?.table_name}
+      </StyledSpan>
+    ),
+    [selectDatasource],
+  );
+
   const columns = [
     {
-      Cell: ({ row: { original } }: any) => (
-        <StyledSpan
-          type="button"
-          data-test="datasource-link"
-          onClick={() => selectDatasource({ type: 'table', ...original })}
-        >
-          {original?.table_name}
-        </StyledSpan>
-      ),
+      Cell: renderNameCell,
       Header: t('Name'),
       accessor: 'table_name',
       id: 'table_name',
@@ -236,11 +260,7 @@ const ChangeDatasourceModal: FunctionComponent<ChangeDatasourceModalProps> = ({
       id: 'database.database_name',
     },
     {
-      Cell: ({
-        row: {
-          original: { editors = [] },
-        },
-      }: any) => <SubjectPile subjects={editors} />,
+      Cell: EditorsCell,
       Header: t('Editors'),
       id: 'editors',
       disableSortBy: true,
