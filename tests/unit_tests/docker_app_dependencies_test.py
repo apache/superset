@@ -51,6 +51,10 @@ def test_docker_dependency_layer_preserves_source_cache() -> None:
     dependency_layer = dockerfile.index("/app/docker/install-app-dependencies.sh")
     assert dockerfile.index("COPY pyproject.toml") < dependency_layer
     assert dockerfile.index("COPY superset-core superset-core") < dependency_layer
+    assert (
+        "COPY requirements/base.txt requirements/base.in requirements/"
+        in (dockerfile[:dependency_layer])
+    )
     assert dependency_layer < dockerfile.index("COPY superset superset")
 
 
@@ -79,6 +83,8 @@ def test_dependency_installation_selects_interpreter_contract(metadata: bool) ->
             "./superset-core",
             "-r",
             "pyproject.toml",
+            "-r",
+            "requirements/base.in",
         ]
     else:
         assert arguments[1:] == ["-r", "requirements/base.txt"]

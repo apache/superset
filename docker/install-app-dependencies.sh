@@ -19,7 +19,7 @@ set -euo pipefail
 
 if python -c 'import sys; raise SystemExit(sys.version_info < (3, 15))'; then
     /app/docker/pip-install.sh --requires-build-essential \
-        --no-sources -e ./superset-core -r pyproject.toml
+        --no-sources -e ./superset-core -r pyproject.toml -r requirements/base.in
 else
     /app/docker/pip-install.sh --requires-build-essential -r requirements/base.txt
 fi

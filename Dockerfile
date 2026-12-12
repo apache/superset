@@ -316,7 +316,7 @@ FROM python-common AS lean
 # Requirements are installed *before* the application source is copied
 # below so that source-only changes don't bust this (slow, network-bound)
 # cache layer or defeat --cache-from.
-COPY requirements/base.txt requirements/
+COPY requirements/base.txt requirements/base.in requirements/
 
 # Copy superset-core package needed for editable install in base.txt
 COPY superset-core superset-core
