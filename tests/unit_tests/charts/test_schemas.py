@@ -33,6 +33,7 @@ from superset.charts.schemas import (
     ChartDataAggregateOptionsSchema,
     ChartDataBoxplotOptionsSchema,
     ChartDataExtrasSchema,
+    ChartDataFilterSchema,
     ChartDataPivotOptionsSchema,
     ChartDataPostProcessingOperationSchema,
     ChartDataProphetOptionsSchema,
@@ -975,4 +976,16 @@ def test_aggregate_accepts_an_empty_groupby(app_context: None) -> None:
             "groupby"
         ]
         == []
+    )
+
+
+def test_filter_grain_null_selects_the_native_value(app_context: None) -> None:
+    """`grain: null` asks for the native value; an omitted grain uses the default."""
+    explicit: dict[str, object] = ChartDataFilterSchema().load(
+        {"col": "event_time", "op": "==", "val": "2026-01-15", "grain": None}
+    )
+    assert "grain" in explicit
+    assert explicit["grain"] is None
+    assert "grain" not in ChartDataFilterSchema().load(
+        {"col": "event_time", "op": "==", "val": "2026-01-15"}
     )

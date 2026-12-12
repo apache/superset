@@ -24,6 +24,7 @@ import pytest
 from superset_core.semantic_layers.errors import (
     SemanticResultCompletenessError,
     SemanticResultCompletenessReason,
+    SemanticViewConfigurationError,
 )
 
 
@@ -64,3 +65,22 @@ def test_incomplete_error_survives_serialization(
     restored: SemanticResultCompletenessError = roundtrip(error)
     assert type(restored) is SemanticResultCompletenessError
     assert restored.reason == "unverified"
+
+
+@pytest.mark.parametrize(
+    "roundtrip",
+    [pickle.dumps, copy.copy, copy.deepcopy],
+    ids=["pickle", "copy", "deepcopy"],
+)
+def test_view_configuration_error_survives_serialization(
+    roundtrip: Callable[[SemanticViewConfigurationError], object],
+) -> None:
+    """Task queues and copies must keep the recovery signal and its fixed text."""
+    error: SemanticViewConfigurationError = SemanticViewConfigurationError()
+    copied: object = roundtrip(error)
+    restored: object = (
+        pickle.loads(copied) if isinstance(copied, bytes) else copied  # noqa: S301
+    )
+    assert type(restored) is SemanticViewConfigurationError
+    assert str(restored) == str(error)
+    assert "Re-select fields" in str(restored)

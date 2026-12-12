@@ -74,7 +74,7 @@ from tests.unit_tests.fixtures.common import dttm  # noqa: F401
         ("DATE", types.Date, None, GenericDataType.TEMPORAL, True),
         ("DATETIME", types.DateTime, None, GenericDataType.TEMPORAL, True),
         ("TIMESTAMP", types.TIMESTAMP, None, GenericDataType.TEMPORAL, True),
-        ("TIME", types.Time, None, GenericDataType.TEMPORAL, True),
+        ("TIME", types.Time, None, GenericDataType.STRING, False),
         # Wire-protocol names
         ("VAR_STRING", types.VARCHAR, None, GenericDataType.STRING, False),
         ("NEWDECIMAL", DECIMAL, None, GenericDataType.NUMERIC, False),
