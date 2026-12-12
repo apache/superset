@@ -28,7 +28,7 @@ from flask_appbuilder.security.sqla.models import Role, User
 from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
-from superset import security_manager
+from superset import db, security_manager
 from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
 from superset.commands.dashboard.importers.v1.utils import import_dashboard
 from superset.commands.exceptions import (
@@ -42,6 +42,7 @@ from superset.models.dashboard import Dashboard
 from superset.subjects.models import Subject
 from superset.subjects.types import SubjectType
 from superset.tags.models import TaggedObject
+from superset.time_range_limits.adjustments import TimeRangeAdjustmentsRequiredError
 from superset.time_range_limits.policy import FEATURE_FLAG
 from superset.utils import json
 from superset.utils.core import override_user
@@ -789,15 +790,26 @@ def span(quantity: int, time_grain: str = "P1W") -> dict[str, Any]:
 def time_range_limits_enabled(mocker: MockerFixture) -> None:
     from flask import current_app
 
+    set_flag(mocker, True)
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": DEMO_GLOBAL})
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+
+
+@pytest.fixture
+def can_overwrite(mocker: MockerFixture) -> None:
+    """The importer is an admin who can see the dashboard it overwrites."""
+    mocker.patch.object(security_manager, "can_access_dashboard", return_value=True)
+    mocker.patch.object(security_manager, "is_admin", return_value=True)
+
+
+def set_flag(mocker: MockerFixture, enabled: bool) -> None:
     flags = feature_flag_manager._feature_flags or {}
     mocker.patch.object(
         feature_flag_manager,
         "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: True},
+        return_value={**flags, FEATURE_FLAG: enabled},
     )
-    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": DEMO_GLOBAL})
-    mocker.patch.object(security_manager, "can_access", return_value=True)
-    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
 
 
 def bundle(limits: Any, dataset_limits: Any = None) -> dict[str, str]:
@@ -823,8 +835,45 @@ def bundle(limits: Any, dataset_limits: Any = None) -> dict[str, str]:
     }
 
 
+def add_existing(
+    title: str, metadata: Any, *, commit: bool = True, **fields: Any
+) -> Dashboard:
+    """Store the bundle's dashboard (same uuid) as an existing row with
+    ``metadata``, JSON-encoded unless it is already a string."""
+    dashboard = Dashboard(
+        dashboard_title=title,
+        uuid=dashboard_config["uuid"],
+        json_metadata=metadata if isinstance(metadata, str) else json.dumps(metadata),
+        **fields,
+    )
+    db.session.add(dashboard)
+    if commit:
+        db.session.commit()
+    else:
+        db.session.flush()
+    return dashboard
+
+
+def with_dashboard(
+    contents: dict[str, str],
+    *,
+    filters: list[dict[str, Any]] | None = None,
+    drop_metadata: bool = False,
+    **fields: Any,
+) -> dict[str, str]:
+    """``contents`` with its dashboard file's native filters, metadata or
+    top-level ``fields`` changed."""
+    config = yaml.safe_load(contents[DASHBOARD_FILE])
+    if filters is not None:
+        config["metadata"]["native_filter_configuration"] = filters
+    if drop_metadata:
+        del config["metadata"]
+    config.update(fields)
+    contents[DASHBOARD_FILE] = yaml.safe_dump(config)
+    return contents
+
+
 def count_assets() -> tuple[int, int, int]:
-    from superset import db
     from superset.connectors.sqla.models import SqlaTable
     from superset.models.slice import Slice
 
@@ -838,9 +887,6 @@ def count_assets() -> tuple[int, int, int]:
 def test_import_v1_dashboard_rejects_a_looser_override(
     session_with_schema: Session, time_range_limits_enabled: None
 ) -> None:
-    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
-    from superset.commands.exceptions import CommandInvalidError
-
     with pytest.raises(CommandInvalidError) as excinfo:
         ImportDashboardsCommand(bundle(span(13))).run()
 
@@ -857,9 +903,6 @@ def test_import_v1_dashboard_rejects_a_looser_override(
 def test_import_v1_dashboard_rejects_a_looser_dataset_extra(
     session_with_schema: Session, time_range_limits_enabled: None
 ) -> None:
-    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
-    from superset.commands.exceptions import CommandInvalidError
-
     with pytest.raises(CommandInvalidError) as excinfo:
         ImportDashboardsCommand(bundle(span(9), dataset_limits=span(13))).run()
 
@@ -891,36 +934,24 @@ def test_import_v1_dashboard_dataset_extra_under_a_bad_global(
 
 
 def test_import_v1_dashboard_overwrite_clamps_an_unchanged_stale_override(
-    session_with_schema: Session, time_range_limits_enabled: None, mocker: MockerFixture
+    session_with_schema: Session,
+    time_range_limits_enabled: None,
+    can_overwrite: None,
+    mocker: MockerFixture,
 ) -> None:
-    from superset import db
-    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
-    from superset.time_range_limits.adjustments import (
-        TimeRangeAdjustmentsRequiredError,
-    )
-
     stale = span(20)
-    db.session.add(
-        Dashboard(
-            dashboard_title="Stale",
-            uuid=dashboard_config["uuid"],
-            json_metadata=json.dumps({"time_range_limits": stale}),
-        )
-    )
-    db.session.flush()
-    mocker.patch.object(security_manager, "can_access_dashboard", return_value=True)
-    mocker.patch.object(security_manager, "is_admin", return_value=True)
+    add_existing("Stale", {"time_range_limits": stale}, commit=False)
 
-    contents = bundle(stale, dataset_limits=span(4))
-    config = yaml.safe_load(contents[DASHBOARD_FILE])
-    config["metadata"]["native_filter_configuration"] = [
-        {
-            "id": "NATIVE_FILTER-time",
-            "filterType": "filter_time",
-            "defaultDataMask": {"filterState": {"value": "Last 20 weeks"}},
-        }
-    ]
-    contents[DASHBOARD_FILE] = yaml.safe_dump(config)
+    contents = with_dashboard(
+        bundle(stale, dataset_limits=span(4)),
+        filters=[
+            {
+                "id": "NATIVE_FILTER-time",
+                "filterType": "filter_time",
+                "defaultDataMask": {"filterState": {"value": "Last 20 weeks"}},
+            }
+        ],
+    )
     ImportDashboardsCommand(contents, overwrite=True, adjust_time_ranges=True).run()
 
     dashboard = db.session.query(Dashboard).one()
@@ -945,29 +976,19 @@ def stale_dashboard_bundle(deleted_at: datetime | None = None) -> dict[str, str]
     """An existing dashboard, archived when ``deleted_at`` is given, whose stored
     20-week span a 12-week global made stale, and a bundle that overwrites it
     with a "No filter" default."""
-    from superset import db
 
-    db.session.add(
-        Dashboard(
-            dashboard_title="Stale",
-            uuid=dashboard_config["uuid"],
-            json_metadata=json.dumps({"time_range_limits": span(20)}),
-            deleted_at=deleted_at,
-        )
+    add_existing("Stale", {"time_range_limits": span(20)}, deleted_at=deleted_at)
+    return with_dashboard(
+        bundle(span(20), dataset_limits=span(4)),
+        filters=[
+            {
+                "id": "NATIVE_FILTER-time",
+                "name": "Date",
+                "filterType": "filter_time",
+                "defaultDataMask": {"filterState": {"value": "No filter"}},
+            }
+        ],
     )
-    db.session.commit()
-    contents = bundle(span(20), dataset_limits=span(4))
-    config = yaml.safe_load(contents[DASHBOARD_FILE])
-    config["metadata"]["native_filter_configuration"] = [
-        {
-            "id": "NATIVE_FILTER-time",
-            "name": "Date",
-            "filterType": "filter_time",
-            "defaultDataMask": {"filterState": {"value": "No filter"}},
-        }
-    ]
-    contents[DASHBOARD_FILE] = yaml.safe_dump(config)
-    return contents
 
 
 STALE_IDENTITY = {
@@ -1001,22 +1022,42 @@ STALE_ADJUSTMENTS: list[dict[str, Any]] = [
 ]
 
 
-def test_import_v1_dashboard_asks_before_adjusting_time_ranges(
-    session_with_schema: Session, time_range_limits_enabled: None, mocker: MockerFixture
-) -> None:
-    from superset import db
-    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
-    from superset.models.slice import Slice
-    from superset.time_range_limits.adjustments import (
-        TimeRangeAdjustmentsRequiredError,
+def stored_row() -> Dashboard:
+    """The bundle's dashboard row, archived or not."""
+    from superset.models.helpers import SKIP_VISIBILITY_FILTER_CLASSES
+
+    return (
+        db.session.query(Dashboard)
+        .execution_options(**{SKIP_VISIBILITY_FILTER_CLASSES: {Dashboard}})
+        .filter_by(uuid=dashboard_config["uuid"])
+        .one()
     )
 
-    contents = stale_dashboard_bundle()
-    mocker.patch.object(security_manager, "can_access_dashboard", return_value=True)
-    mocker.patch.object(security_manager, "is_admin", return_value=True)
+
+@pytest.mark.parametrize(
+    "archived,overwrite,with_fingerprint",
+    [(False, True, False), (True, True, True), (True, False, True)],
+    ids=["live", "archived-overwrite", "archived-restore"],
+)
+def test_import_v1_dashboard_asks_before_adjusting_time_ranges(
+    session_with_schema: Session,
+    time_range_limits_enabled: None,
+    can_overwrite: None,
+    archived: bool,
+    overwrite: bool,
+    with_fingerprint: bool,
+) -> None:
+    """Over a live dashboard, or an archived one the import restores in place, it
+    lists and asks for the same changes, keeps the row as it was on refusal, and
+    applies exactly those changes on consent."""
+    from superset.models.slice import Slice
+
+    contents = stale_dashboard_bundle(
+        deleted_at=datetime(2026, 1, 1) if archived else None
+    )
 
     with pytest.raises(TimeRangeAdjustmentsRequiredError) as excinfo:
-        ImportDashboardsCommand(contents, overwrite=True).run()
+        ImportDashboardsCommand(contents, overwrite=overwrite).run()
 
     assert excinfo.value.status == 422
     assert excinfo.value.normalized_messages() == {
@@ -1030,14 +1071,22 @@ def test_import_v1_dashboard_asks_before_adjusting_time_ranges(
         'Dashboard "Test dash": time range filter "Date" default "No filter" → '
         '"Last 4 weeks"'
     )
-    dashboard = db.session.query(Dashboard).one()
-    assert dashboard.dashboard_title == "Stale"
-    assert dashboard.params_dict == {"time_range_limits": span(20)}
+    row = stored_row()
+    assert (row.deleted_at is not None) is archived
+    assert row.dashboard_title == "Stale"
+    assert row.params_dict == {"time_range_limits": span(20)}
     assert db.session.query(Slice).count() == 0
 
-    ImportDashboardsCommand(contents, overwrite=True, adjust_time_ranges=True).run()
+    fingerprint = excinfo.value.fingerprint if with_fingerprint else None
+    ImportDashboardsCommand(
+        contents,
+        overwrite=overwrite,
+        adjust_time_ranges=True,
+        time_range_adjustments_fingerprint=fingerprint,
+    ).run()
 
     dashboard = db.session.query(Dashboard).one()
+    assert dashboard.deleted_at is None
     assert dashboard.dashboard_title == "Test dash"
     metadata = dashboard.params_dict
     assert metadata["time_range_limits"] == {
@@ -1049,62 +1098,7 @@ def test_import_v1_dashboard_asks_before_adjusting_time_ranges(
     assert mask["extraFormData"]["time_range"] == STALE_ADJUSTMENTS[1]["new"]
 
 
-@pytest.mark.parametrize("overwrite", [True, False])
-def test_import_v1_over_an_archived_dashboard_asks_like_a_live_one(
-    session_with_schema: Session,
-    time_range_limits_enabled: None,
-    mocker: MockerFixture,
-    overwrite: bool,
-) -> None:
-    """Re-importing over an archived dashboard restores it in place, so it lists
-    and asks for the same changes as over a live one, keeps it archived on
-    refusal, and restores it with exactly those changes on consent."""
-    from superset import db
-    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
-    from superset.models.helpers import SKIP_VISIBILITY_FILTER_CLASSES
-    from superset.time_range_limits.adjustments import (
-        TimeRangeAdjustmentsRequiredError,
-    )
-
-    contents = stale_dashboard_bundle(deleted_at=datetime(2026, 1, 1))
-    mocker.patch.object(security_manager, "can_access_dashboard", return_value=True)
-    mocker.patch.object(security_manager, "is_admin", return_value=True)
-
-    with pytest.raises(TimeRangeAdjustmentsRequiredError) as preview:
-        ImportDashboardsCommand(contents, overwrite=overwrite).run()
-
-    assert preview.value.payload() == STALE_ADJUSTMENTS
-    archived = (
-        db.session.query(Dashboard)
-        .execution_options(**{SKIP_VISIBILITY_FILTER_CLASSES: {Dashboard}})
-        .filter_by(uuid=dashboard_config["uuid"])
-        .one()
-    )
-    assert archived.deleted_at is not None
-    assert archived.params_dict == {"time_range_limits": span(20)}
-
-    ImportDashboardsCommand(
-        contents,
-        overwrite=overwrite,
-        adjust_time_ranges=True,
-        time_range_adjustments_fingerprint=preview.value.fingerprint,
-    ).run()
-
-    dashboard = db.session.query(Dashboard).one()
-    assert dashboard.deleted_at is None
-    assert dashboard.dashboard_title == "Test dash"
-    metadata = dashboard.params_dict
-    assert metadata["time_range_limits"]["max_span"] == STALE_ADJUSTMENTS[0]["new"]
-    mask = metadata["native_filter_configuration"][0]["defaultDataMask"]
-    assert mask["filterState"]["value"] == STALE_ADJUSTMENTS[1]["new"]
-
-
 def import_with_consent(contents: dict[str, str]) -> list[dict[str, Any]]:
-    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
-    from superset.time_range_limits.adjustments import (
-        TimeRangeAdjustmentsRequiredError,
-    )
-
     with pytest.raises(TimeRangeAdjustmentsRequiredError) as preview:
         ImportDashboardsCommand(contents, overwrite=True).run()
     ImportDashboardsCommand(
@@ -1120,22 +1114,14 @@ def import_with_consent(contents: dict[str, str]) -> list[dict[str, Any]]:
 def test_import_v1_reimporting_the_same_file_after_a_fit_asks_again(
     session_with_schema: Session,
     time_range_limits_enabled: None,
+    can_overwrite: None,
     mocker: MockerFixture,
     archive: bool,
 ) -> None:
     """The first import stores the fitted limit, so the same file differs from the
     stored value on the next import. It asks again instead of refusing, over a live
     or archived dashboard."""
-    from superset import db
-    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
-    from superset.models.helpers import SKIP_VISIBILITY_FILTER_CLASSES
-    from superset.time_range_limits.adjustments import (
-        TimeRangeAdjustmentsRequiredError,
-    )
-
     contents = stale_dashboard_bundle()
-    mocker.patch.object(security_manager, "can_access_dashboard", return_value=True)
-    mocker.patch.object(security_manager, "is_admin", return_value=True)
     import_with_consent(contents)
     dashboard = db.session.query(Dashboard).one()
     assert (
@@ -1149,13 +1135,7 @@ def test_import_v1_reimporting_the_same_file_after_a_fit_asks_again(
         ImportDashboardsCommand(contents, overwrite=True).run()
 
     assert preview.value.payload()[0] == STALE_ADJUSTMENTS[0]
-    stored = (
-        db.session.query(Dashboard)
-        .execution_options(**{SKIP_VISIBILITY_FILTER_CLASSES: {Dashboard}})
-        .filter_by(uuid=dashboard_config["uuid"])
-        .one()
-    )
-    assert (stored.deleted_at is not None) is archive
+    assert (stored_row().deleted_at is not None) is archive
 
     ImportDashboardsCommand(
         contents,
@@ -1172,20 +1152,12 @@ def test_import_v1_reimporting_the_same_file_after_a_fit_asks_again(
 
 
 def test_import_v1_looser_file_over_a_dashboard_without_limits_asks(
-    session_with_schema: Session, time_range_limits_enabled: None, mocker: MockerFixture
+    session_with_schema: Session,
+    time_range_limits_enabled: None,
+    can_overwrite: None,
+    mocker: MockerFixture,
 ) -> None:
-    from superset import db
-
-    db.session.add(
-        Dashboard(
-            dashboard_title="No limits",
-            uuid=dashboard_config["uuid"],
-            json_metadata=json.dumps({}),
-        )
-    )
-    db.session.commit()
-    mocker.patch.object(security_manager, "can_access_dashboard", return_value=True)
-    mocker.patch.object(security_manager, "is_admin", return_value=True)
+    add_existing("No limits", {})
 
     adjustments = import_with_consent(bundle(span(20)))
 
@@ -1195,19 +1167,14 @@ def test_import_v1_looser_file_over_a_dashboard_without_limits_asks(
 
 
 def test_import_v1_dashboard_asks_again_when_the_changes_differ_from_the_preview(
-    session_with_schema: Session, time_range_limits_enabled: None, mocker: MockerFixture
+    session_with_schema: Session,
+    time_range_limits_enabled: None,
+    can_overwrite: None,
+    mocker: MockerFixture,
 ) -> None:
     from flask import current_app
 
-    from superset import db
-    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
-    from superset.time_range_limits.adjustments import (
-        TimeRangeAdjustmentsRequiredError,
-    )
-
     contents = stale_dashboard_bundle()
-    mocker.patch.object(security_manager, "can_access_dashboard", return_value=True)
-    mocker.patch.object(security_manager, "is_admin", return_value=True)
     with pytest.raises(TimeRangeAdjustmentsRequiredError) as preview:
         ImportDashboardsCommand(contents, overwrite=True).run()
 
@@ -1244,36 +1211,25 @@ def test_import_v1_dashboard_asks_again_when_the_changes_differ_from_the_preview
 
 
 def test_import_v1_dashboard_agrees_to_a_migrated_filter_box_on_retry(
-    session_with_schema: Session, time_range_limits_enabled: None, mocker: MockerFixture
+    session_with_schema: Session,
+    time_range_limits_enabled: None,
+    can_overwrite: None,
+    mocker: MockerFixture,
 ) -> None:
     """A legacy Time Range filter box gets a new native filter id on every
     attempt; the fingerprint still matches the reviewed changes."""
     from sqlalchemy.exc import SQLAlchemyError
 
-    from superset import db
     from superset.commands.dashboard import importers
-    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
 
     v1_importer = importers.v1
-    from superset.time_range_limits.adjustments import (
-        TimeRangeAdjustmentsRequiredError,
-    )
 
-    db.session.add(
-        Dashboard(
-            dashboard_title="Stale",
-            uuid=dashboard_config["uuid"],
-            json_metadata=json.dumps({"time_range_limits": span(20)}),
-        )
-    )
-    db.session.commit()
+    add_existing("Stale", {"time_range_limits": span(20)})
     contents = bundle(span(20))
     chart = yaml.safe_load(contents["charts/imported_chart.yaml"])
     chart["viz_type"] = "filter_box"
     chart["params"] = {"date_filter": True, "time_range": "No filter"}
     contents["charts/imported_chart.yaml"] = yaml.safe_dump(chart)
-    mocker.patch.object(security_manager, "can_access_dashboard", return_value=True)
-    mocker.patch.object(security_manager, "is_admin", return_value=True)
 
     previews = []
     for _ in range(2):
@@ -1312,18 +1268,12 @@ def test_import_v1_dashboard_agrees_to_a_migrated_filter_box_on_retry(
 
 
 def test_import_v1_dashboard_asks_for_overwrite_before_adjusting(
-    session_with_schema: Session, time_range_limits_enabled: None, mocker: MockerFixture
+    session_with_schema: Session,
+    time_range_limits_enabled: None,
+    can_overwrite: None,
+    mocker: MockerFixture,
 ) -> None:
-    from superset import db
-    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
-    from superset.commands.exceptions import CommandInvalidError
-    from superset.time_range_limits.adjustments import (
-        TimeRangeAdjustmentsRequiredError,
-    )
-
     contents = stale_dashboard_bundle()
-    mocker.patch.object(security_manager, "can_access_dashboard", return_value=True)
-    mocker.patch.object(security_manager, "is_admin", return_value=True)
 
     for adjust in (False, True):
         with pytest.raises(CommandInvalidError) as excinfo:
@@ -1342,21 +1292,12 @@ def test_import_v1_dashboard_asks_for_overwrite_before_adjusting(
 
 
 def test_import_v1_dashboard_that_fits_imports_without_asking(
-    session_with_schema: Session, time_range_limits_enabled: None, mocker: MockerFixture
+    session_with_schema: Session,
+    time_range_limits_enabled: None,
+    can_overwrite: None,
+    mocker: MockerFixture,
 ) -> None:
-    from superset import db
-    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
-
-    db.session.add(
-        Dashboard(
-            dashboard_title="Fits",
-            uuid=dashboard_config["uuid"],
-            json_metadata=json.dumps({"time_range_limits": span(9)}),
-        )
-    )
-    db.session.commit()
-    mocker.patch.object(security_manager, "can_access_dashboard", return_value=True)
-    mocker.patch.object(security_manager, "is_admin", return_value=True)
+    add_existing("Fits", {"time_range_limits": span(9)})
 
     ImportDashboardsCommand(bundle(span(9)), overwrite=True).run()
 
@@ -1366,20 +1307,13 @@ def test_import_v1_dashboard_that_fits_imports_without_asking(
 
 
 def test_import_v1_dashboard_flag_off_imports_stale_ranges_unchanged(
-    session_with_schema: Session, time_range_limits_enabled: None, mocker: MockerFixture
+    session_with_schema: Session,
+    time_range_limits_enabled: None,
+    can_overwrite: None,
+    mocker: MockerFixture,
 ) -> None:
-    from superset import db
-    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
-
     contents = stale_dashboard_bundle()
-    mocker.patch.object(security_manager, "can_access_dashboard", return_value=True)
-    mocker.patch.object(security_manager, "is_admin", return_value=True)
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: False},
-    )
+    set_flag(mocker, False)
 
     ImportDashboardsCommand(contents, overwrite=True).run()
 
@@ -1390,13 +1324,12 @@ def test_import_v1_dashboard_flag_off_imports_stale_ranges_unchanged(
 
 
 def test_import_v1_dashboard_refuses_a_clamp_to_zero_look_back_and_forward(
-    session_with_schema: Session, time_range_limits_enabled: None, mocker: MockerFixture
+    session_with_schema: Session,
+    time_range_limits_enabled: None,
+    can_overwrite: None,
+    mocker: MockerFixture,
 ) -> None:
     from flask import current_app
-
-    from superset import db
-    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
-    from superset.commands.exceptions import CommandInvalidError
 
     zero_days = {"quantity": 0, "time_grain": "P1D"}
     global_limits = {**span(12), "max_look_back": zero_days}
@@ -1406,15 +1339,7 @@ def test_import_v1_dashboard_refuses_a_clamp_to_zero_look_back_and_forward(
         "max_look_forward": zero_days,
     }
     mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": global_limits})
-    dashboard = Dashboard(
-        dashboard_title="Stale",
-        uuid=dashboard_config["uuid"],
-        json_metadata=json.dumps({"time_range_limits": stale}),
-    )
-    db.session.add(dashboard)
-    db.session.commit()
-    mocker.patch.object(security_manager, "can_access_dashboard", return_value=True)
-    mocker.patch.object(security_manager, "is_admin", return_value=True)
+    dashboard = add_existing("Stale", {"time_range_limits": stale})
 
     with pytest.raises(CommandInvalidError) as excinfo:
         ImportDashboardsCommand(bundle(stale), overwrite=True).run()
@@ -1435,25 +1360,20 @@ def test_import_v1_dashboard_refuses_a_clamp_to_zero_look_back_and_forward(
 
 
 def test_import_v1_dashboard_rolls_back_when_the_time_default_cannot_be_fitted(
-    session_with_schema: Session, time_range_limits_enabled: None, mocker: MockerFixture
+    session_with_schema: Session,
+    time_range_limits_enabled: None,
+    can_overwrite: None,
+    mocker: MockerFixture,
 ) -> None:
     from flask import current_app
-
-    from superset import db
-    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
-    from superset.commands.exceptions import CommandInvalidError
 
     stale = span(20)
     zero_hours = {"quantity": 0, "time_grain": "PT1H"}
     dataset_limits = {**span(12), "max_look_forward": zero_hours}
-    contents = bundle(stale, dataset_limits=dataset_limits)
-    config = yaml.safe_load(contents[DASHBOARD_FILE])
-    config["metadata"]["native_filter_configuration"] = [
-        {"id": "NATIVE_FILTER-time", "filterType": "filter_time"}
-    ]
-    contents[DASHBOARD_FILE] = yaml.safe_dump(config)
-    mocker.patch.object(security_manager, "can_access_dashboard", return_value=True)
-    mocker.patch.object(security_manager, "is_admin", return_value=True)
+    contents = with_dashboard(
+        bundle(stale, dataset_limits=dataset_limits),
+        filters=[{"id": "NATIVE_FILTER-time", "filterType": "filter_time"}],
+    )
     mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": stale})
     ImportDashboardsCommand(contents).run()
     mocker.patch.dict(
@@ -1479,28 +1399,13 @@ def test_import_v1_dashboard_rolls_back_when_the_time_default_cannot_be_fitted(
 
 
 def test_import_v1_dashboard_restoring_a_soft_deleted_row_clamps_its_stale_override(
-    session_with_schema: Session, time_range_limits_enabled: None, mocker: MockerFixture
+    session_with_schema: Session,
+    time_range_limits_enabled: None,
+    can_overwrite: None,
+    mocker: MockerFixture,
 ) -> None:
-    from datetime import datetime
-
-    from superset import db
-    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
-    from superset.time_range_limits.adjustments import (
-        TimeRangeAdjustmentsRequiredError,
-    )
-
     stale = span(20)
-    db.session.add(
-        Dashboard(
-            dashboard_title="Stale",
-            uuid=dashboard_config["uuid"],
-            json_metadata=json.dumps({"time_range_limits": stale}),
-            deleted_at=datetime(2026, 1, 1),
-        )
-    )
-    db.session.commit()
-    mocker.patch.object(security_manager, "can_access_dashboard", return_value=True)
-    mocker.patch.object(security_manager, "is_admin", return_value=True)
+    add_existing("Stale", {"time_range_limits": stale}, deleted_at=datetime(2026, 1, 1))
 
     with pytest.raises(TimeRangeAdjustmentsRequiredError):
         ImportDashboardsCommand(bundle(span(21)), overwrite=True).run()
@@ -1514,27 +1419,15 @@ def test_import_v1_dashboard_restoring_a_soft_deleted_row_clamps_its_stale_overr
 
 
 def test_import_v1_dashboard_clamps_limits_when_metadata_is_omitted(
-    session_with_schema: Session, time_range_limits_enabled: None, mocker: MockerFixture
+    session_with_schema: Session,
+    time_range_limits_enabled: None,
+    can_overwrite: None,
+    mocker: MockerFixture,
 ) -> None:
-    from superset import db
-    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
-
-    db.session.add(
-        Dashboard(
-            dashboard_title="Stale",
-            uuid=dashboard_config["uuid"],
-            json_metadata=json.dumps(
-                {"time_range_limits": span(20), "refresh_frequency": 60}
-            ),
-        )
+    add_existing(
+        "Stale", {"time_range_limits": span(20), "refresh_frequency": 60}, commit=False
     )
-    db.session.flush()
-    mocker.patch.object(security_manager, "can_access_dashboard", return_value=True)
-    mocker.patch.object(security_manager, "is_admin", return_value=True)
-    contents = bundle(None)
-    config = yaml.safe_load(contents[DASHBOARD_FILE])
-    del config["metadata"]
-    contents[DASHBOARD_FILE] = yaml.safe_dump(config)
+    contents = with_dashboard(bundle(None), drop_metadata=True)
 
     ImportDashboardsCommand(contents, overwrite=True, adjust_time_ranges=True).run()
 
@@ -1548,49 +1441,29 @@ def test_import_v1_dashboard_clamps_limits_when_metadata_is_omitted(
 def test_import_v1_dashboard_without_metadata_over_odd_stored_metadata(
     session_with_schema: Session,
     time_range_limits_enabled: None,
+    can_overwrite: None,
     mocker: MockerFixture,
     stored: str,
     flag: bool,
 ) -> None:
-    from superset import db
-    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
-
-    db.session.add(
-        Dashboard(
-            dashboard_title="Odd", uuid=dashboard_config["uuid"], json_metadata=stored
-        )
-    )
-    db.session.flush()
-    mocker.patch.object(security_manager, "can_access_dashboard", return_value=True)
-    mocker.patch.object(security_manager, "is_admin", return_value=True)
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: flag},
-    )
-    contents = bundle(None)
-    config = yaml.safe_load(contents[DASHBOARD_FILE])
-    del config["metadata"]
-    contents[DASHBOARD_FILE] = yaml.safe_dump(config)
+    add_existing("Odd", stored, commit=False)
+    set_flag(mocker, flag)
+    contents = with_dashboard(bundle(None), drop_metadata=True)
 
     ImportDashboardsCommand(contents, overwrite=True).run()
 
     dashboard = db.session.query(Dashboard).one()
-    assert dashboard.dashboard_title == config["dashboard_title"]
+    assert dashboard.dashboard_title == "Test dash"
     assert dashboard.json_metadata == stored
 
 
 def test_import_v1_dashboard_with_a_fresh_uuid_clamps_the_slug_holders_stale_override(
-    session_with_schema: Session, time_range_limits_enabled: None, mocker: MockerFixture
+    session_with_schema: Session,
+    time_range_limits_enabled: None,
+    can_overwrite: None,
+    mocker: MockerFixture,
 ) -> None:
     from uuid import uuid4
-
-    from superset import db
-    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
-    from superset.time_range_limits.adjustments import (
-        TimeRangeAdjustmentsRequiredError,
-    )
 
     stale = span(20)
     db.session.add(
@@ -1601,16 +1474,9 @@ def test_import_v1_dashboard_with_a_fresh_uuid_clamps_the_slug_holders_stale_ove
         )
     )
     db.session.commit()
-    mocker.patch.object(security_manager, "can_access_dashboard", return_value=True)
-    mocker.patch.object(security_manager, "is_admin", return_value=True)
 
     def fresh(limits: Any) -> dict[str, str]:
-        contents = bundle(limits)
-        config = yaml.safe_load(contents[DASHBOARD_FILE])
-        config["uuid"] = str(uuid4())
-        config["slug"] = "same-slug"
-        contents[DASHBOARD_FILE] = yaml.safe_dump(config)
-        return contents
+        return with_dashboard(bundle(limits), uuid=str(uuid4()), slug="same-slug")
 
     with pytest.raises(TimeRangeAdjustmentsRequiredError):
         ImportDashboardsCommand(fresh(span(21)), overwrite=True).run()
@@ -1627,9 +1493,7 @@ def test_import_v1_dashboard_round_trips_without_a_global(
 ) -> None:
     from flask import current_app
 
-    from superset import db
     from superset.commands.dashboard.export import ExportDashboardsCommand
-    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
 
     limits = span(9)
     dashboard = Dashboard(
@@ -1669,7 +1533,6 @@ def test_export_carries_the_dashboard_limit_not_the_global(
 ) -> None:
     from flask import current_app
 
-    from superset import db
     from superset.commands.dashboard.export import ExportDashboardsCommand
 
     assert current_app.config["TIME_RANGE_LIMITS_GLOBAL"] == DEMO_GLOBAL
@@ -1705,7 +1568,6 @@ def test_import_v1_dashboard_bad_global_is_unavailable(
 ) -> None:
     from flask import current_app
 
-    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
     from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
 
     mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": {}})
@@ -1717,15 +1579,7 @@ def test_import_v1_dashboard_bad_global_is_unavailable(
 def test_import_v1_dashboard_flag_off_accepts_a_looser_override(
     session_with_schema: Session, time_range_limits_enabled: None, mocker: MockerFixture
 ) -> None:
-    from superset import db
-    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
-
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: False},
-    )
+    set_flag(mocker, False)
 
     ImportDashboardsCommand(bundle(span(13))).run()
 
@@ -1734,12 +1588,13 @@ def test_import_v1_dashboard_flag_off_accepts_a_looser_override(
 
 
 def test_import_writes_audit_row(
-    session_with_schema: Session, time_range_limits_enabled: None, mocker: MockerFixture
+    session_with_schema: Session,
+    time_range_limits_enabled: None,
+    can_overwrite: None,
+    mocker: MockerFixture,
 ) -> None:
     from flask import current_app
 
-    from superset import db
-    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
     from superset.models.core import Log
     from superset.time_range_limits.audit import (
         AUDIT_ACTION,
@@ -1747,8 +1602,6 @@ def test_import_writes_audit_row(
         remove_audit_listener,
     )
 
-    mocker.patch.object(security_manager, "can_access_dashboard", return_value=True)
-    mocker.patch.object(security_manager, "is_admin", return_value=True)
     user = User(first_name="a", last_name="b", username="u", email="u@x", active=True)
     db.session.add(user)
     db.session.commit()
