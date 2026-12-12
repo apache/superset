@@ -338,6 +338,13 @@ Restoring is offered to the same users who may edit the entity, and is withheld
 from externally managed entities, whose source of truth lives outside Superset
 and would overwrite the restore on the next sync.
 
+API clients can guard a restore the same way they guard an update: send the
+`ETag` from an earlier read of the entity (or of its version list) as an
+`If-Match` header on `POST /api/v1/{chart,dashboard,dataset}/<uuid>/versions/<version_uuid>/restore`.
+If someone saved the entity in the meantime, the restore is refused with
+`412 Precondition Failed`, nothing changes, and the response's `ETag` names the
+current version. Without the header, the restore runs unconditionally.
+
 ## Opening a version as something new
 
 Use the **… (actions)** menu on a save-group header to open that version as

@@ -59,6 +59,29 @@ def test_compressed_stale_if_match_still_raises(app: Flask) -> None:
             raise_for_stale_write(LIVE)
 
 
+def test_dashboard_detail_if_match_passes(app: Flask) -> None:
+    """The dashboard detail GET emits ``"<uuid>-<charts hash>"`` (compressed:
+    ``"<uuid>-<charts hash>:zstd"``); replaying either must match on the
+    version uuid."""
+    for token in (f'"{LIVE}-0123abcd"', f'"{LIVE}-0123abcd:zstd"'):
+        with _put(app, token):
+            raise_for_stale_write(LIVE)
+
+
+def test_dashboard_detail_stale_if_match_still_raises(app: Flask) -> None:
+    with _put(app, '"9f1f4c1e-0000-4000-8000-000000000002-0123abcd"'):
+        with pytest.raises(StaleEntityError):
+            raise_for_stale_write(LIVE)
+
+
+def test_non_hex_suffix_is_not_stripped(app: Flask) -> None:
+    """Only a hex digest suffix is a representation suffix; anything else
+    after the uuid is a different tag."""
+    with _put(app, f'"{LIVE}-not-a-hash"'):
+        with pytest.raises(StaleEntityError):
+            raise_for_stale_write(LIVE)
+
+
 def test_stale_if_match_raises(app: Flask) -> None:
     with _put(app, '"9f1f4c1e-0000-4000-8000-000000000002"'):
         with pytest.raises(StaleEntityError):

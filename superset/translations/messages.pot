@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-11 16:33-0500\n"
+"POT-Creation-Date: 2026-12-12 11:16-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -15679,6 +15679,9 @@ msgstr ""
 msgid "The chart this report targets was deleted. Restore the chart, or update the report to point at an active chart."
 msgstr ""
 
+msgid "The chart was changed by another user or browser tab after you opened it. Reopen it to pick up the latest version, then choose the version to restore again."
+msgstr ""
+
 msgid "The chat failed to load."
 msgstr ""
 
@@ -15766,6 +15769,9 @@ msgstr ""
 msgid "The dashboard this report targets was deleted. Restore the dashboard, or update the report to point at an active dashboard."
 msgstr ""
 
+msgid "The dashboard was changed by another user or browser tab after you opened it. Reopen it to pick up the latest version, then choose the version to restore again."
+msgstr ""
+
 msgid "The dashboard you are looking for may have been deleted or moved."
 msgstr ""
 
@@ -15851,6 +15857,9 @@ msgid "The dataset has been saved"
 msgstr ""
 
 msgid "The dataset uses a catalog that this connection does not allow. Use the connection's default catalog, or ask an administrator to enable access to the required catalog."
+msgstr ""
+
+msgid "The dataset was changed by another user or browser tab after you opened it. Reopen it to pick up the latest version, then choose the version to restore again."
 msgstr ""
 
 msgid "The dataset was changed by another user or browser tab after you opened it. Reopen it to pick up the latest version, then reapply your changes."
@@ -17248,6 +17257,9 @@ msgid "This is the default light theme"
 msgstr ""
 
 msgid "This is the only time you will see this key. Store it securely."
+msgstr ""
+
+msgid "This item was changed by another user or browser tab after you opened it. Reopen it to pick up the latest version, then choose the version to restore again."
 msgstr ""
 
 msgid "This json object describes the positioning of the widgets in the dashboard. It is dynamically generated when adjusting the widgets size and positions by using drag & drop in the dashboard view"

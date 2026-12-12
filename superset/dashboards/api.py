@@ -3882,6 +3882,17 @@ class DashboardRestApi(
             description: >-
               Version UUID as returned by the list-versions endpoint.
               Stable across retention pruning.
+          - in: header
+            schema:
+              type: string
+            name: If-Match
+            required: false
+            description: >-
+              Optional optimistic-concurrency guard. Pass the ``ETag``
+              returned by a prior read of this dashboard (or of its version
+              list); the restore is refused with 412 if the dashboard has
+              changed since. Without the header the restore runs
+              unconditionally.
           responses:
             200:
               description: Dashboard was restored
@@ -3905,6 +3916,20 @@ class DashboardRestApi(
                 A chart the restore was linking or unlinking was permanently
                 deleted while the restore ran. Nothing was changed; retry the
                 same request.
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+            412:
+              description: >-
+                The dashboard changed since the version identified by the
+                request's ``If-Match`` header; nothing was restored. The
+                response's ``ETag`` carries the live version: refetch the
+                dashboard before retrying, since the same request will fail
+                again.
               content:
                 application/json:
                   schema:
