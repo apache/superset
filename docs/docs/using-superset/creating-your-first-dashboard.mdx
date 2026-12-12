@@ -512,6 +512,62 @@ For example, when running the local development build, the following will disabl
 Top Nav and remove the Filter Bar:
 `http://localhost:8088/superset/dashboard/my-dashboard/?standalone=1&show_filters=0`
 
+### Dashboard properties
+
+To change a dashboard's settings, open the **...** menu in the dashboard header and
+choose **Edit properties**. The properties modal groups settings into sections:
+general information, access, styling, refresh settings, certification, and
+advanced settings.
+
+#### Custom time range presets
+
+The **Last** tab of a dashboard's time range filters offers a fixed list of ranges
+(last day, last week, and so on). You can add your own ranges for one dashboard in
+**Advanced settings → Custom time presets**. Type a range and press Enter or type a
+comma to add it, for example `Last 5 minutes`, `Last 2 hours`, or `Last 90 days`.
+
+- Each preset has the form `Last <number> <unit>`. The number is 1 to 9999, and the
+  unit is `second`, `minute`, `hour`, `day`, `week`, `month`, `quarter`, or `year`
+  (singular or plural).
+- A dashboard can have up to 50 presets, and each must be unique. A range that
+  would reach back before year 1 is rejected.
+- Presets that match a built-in range are not listed twice.
+
+After you save, the presets appear under **Last** in the time range picker of the
+dashboard's native time filters, after the built-in ranges. The presets are stored
+in the dashboard's JSON metadata as `custom_time_presets`, so you can also set them
+in the **JSON Metadata** editor or through the API:
+
+```json
+{
+  "custom_time_presets": ["Last 5 minutes", "Last 2 hours", "Last 90 days"]
+}
+```
+
+#### Custom CSS
+
+**Styling → CSS** applies custom CSS to the dashboard. You can start from a CSS
+template or write your own, targeting components by class name or element
+selector.
+
+Some constructs can't be saved in dashboard CSS: `@import` rules, `expression(...)`,
+and script URLs such as `javascript:`. If your CSS contains an `@import` (a Google
+Fonts stylesheet, for example), the editor shows a warning with a
+**Convert @import to inline CSS** button. The conversion runs in your browser:
+
+- Each top-level `@import` is replaced with the contents of the stylesheet it points
+  to. Relative `url(...)` references inside it, such as font files, are rewritten
+  to absolute URLs so they still load.
+- Media, `supports()`, and `layer` conditions on an import are kept by wrapping the
+  inlined rules in the matching `@media`, `@supports`, or `@layer` block.
+- Only one level is resolved. An `@import` inside a fetched stylesheet is left as
+  it is.
+- An import that can't be fetched (blocked by CORS, a network error, an error
+  response, or a response that isn't CSS) is left in place, and a warning lists it.
+  Copy that stylesheet's contents in by hand, or remove the import, before saving.
+
+Review the converted CSS before you save the dashboard.
+
 ### Table Chart Features
 
 The **Table** chart type has several advanced capabilities worth knowing:
