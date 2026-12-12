@@ -128,13 +128,20 @@ def test_restore_with_matching_if_match_proceeds(
     client: FlaskClient, restore_doubles: SimpleNamespace, resource: str
 ) -> None:
     """A token naming the live version restores, including the compressed
-    ``"<uuid>:zstd"`` form Flask-Compress emits."""
-    for token in (f'"{LIVE_VERSION_UUID}"', f'"{LIVE_VERSION_UUID}:zstd"'):
+    ``"<uuid>:zstd"`` form Flask-Compress emits and the dashboard detail
+    GET's charts-hash-suffixed form."""
+    tokens: tuple[str, ...] = (
+        f'"{LIVE_VERSION_UUID}"',
+        f'"{LIVE_VERSION_UUID}:zstd"',
+        # The dashboard detail GET's ``"<version uuid>-<charts hash>"`` form.
+        f'"{LIVE_VERSION_UUID}-9e107d9d372bb6826bd81d3542a419d6"',
+    )
+    for token in tokens:
         response: TestResponse = _restore(client, resource, token)
 
         assert response.status_code == 200, response.json
         assert response.headers["ETag"] == f'"{LIVE_VERSION_UUID}"'
-    assert restore_doubles.revert.call_count == 2
+    assert restore_doubles.revert.call_count == len(tokens)
 
 
 @pytest.mark.parametrize("resource", list(COMMANDS))
