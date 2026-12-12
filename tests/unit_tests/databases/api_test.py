@@ -2798,6 +2798,58 @@ def test_table_metadata_reflection_error_sanitized_for_guest(
     assert "[SQL: SELECT 1]" in response.json["message"]
 
 
+def test_table_metadata_connection_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    An ``OperationalError`` that is a genuine connection failure must surface
+    as a curated 422, not an unhandled 500.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    database = mocker.MagicMock()
+    database.backend = "postgresql"
+    database.db_engine_spec.get_table_metadata.side_effect = OperationalError(
+        "connection failed",
+        None,
+        Exception("could not connect to server: Connection refused"),
+    )
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 422
+    assert "Unable to connect to the database" in response.json["message"]
+
+
+def test_table_metadata_query_level_operational_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    An ``OperationalError`` that is a query-level failure (not a connection
+    failure) must not get the curated connection message; it falls through to
+    the reflection-failure response.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    database = mocker.MagicMock()
+    database.backend = "sqlite"
+    database.db_engine_spec.get_table_metadata.side_effect = OperationalError(
+        "select", None, Exception("no such column: foo")
+    )
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 422
+    assert "Unable to connect to the database" not in response.json["message"]
+    assert "no such column" in response.json["message"]
+
+
 def test_table_metadata_no_table(
     mocker: MockerFixture,
     client: Any,

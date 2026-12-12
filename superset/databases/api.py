@@ -39,7 +39,12 @@ from flask_appbuilder.api.schemas import get_list_schema
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from marshmallow import ValidationError
 from shillelagh.exceptions import Error as ShillelaghError
-from sqlalchemy.exc import DBAPIError, NoSuchTableError, SQLAlchemyError
+from sqlalchemy.exc import (
+    DBAPIError,
+    NoSuchTableError,
+    OperationalError,
+    SQLAlchemyError,
+)
 
 from superset import event_logger
 from superset.commands.database.create import CreateDatabaseCommand
@@ -132,7 +137,7 @@ from superset.databases.schemas import (
     ValidateSQLRequest,
     ValidateSQLResponse,
 )
-from superset.databases.utils import get_table_metadata
+from superset.databases.utils import get_table_metadata, is_connection_failure
 from superset.db_engine_specs import get_available_engine_specs
 from superset.db_engine_specs.databricks import DatabricksNativeEngineSpec
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -1283,6 +1288,23 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                 database, table, partition
             )
         except (SQLAlchemyError, ShillelaghError) as ex:
+            # ``OperationalError`` also wraps query-level failures, so only a
+            # genuine connection failure gets the curated message; anything
+            # else falls through to the reflection-failure response below.
+            if isinstance(ex, OperationalError) and is_connection_failure(ex):
+                logger.warning(
+                    "Unable to fetch table metadata due to a database "
+                    "connection error: %s",
+                    ex,
+                    exc_info=True,
+                )
+                return self.response(
+                    422,
+                    message=(
+                        "Unable to connect to the database. "
+                        "Please check your database connection."
+                    ),
+                )
             # Reflection (get_pk_constraint/get_foreign_keys/get_indexes/
             # get_table_comment) issues catalog queries tailored to the
             # declared dialect. A customer database that only partially
