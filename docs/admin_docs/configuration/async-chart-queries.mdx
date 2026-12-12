@@ -119,7 +119,7 @@ you also run the WebSocket server.
 | --- | --- | --- |
 | `GLOBAL_ASYNC_QUERIES_POLLING_DELAY` | `500` (ms) | How often the browser polls `status_changes` at first |
 | `GLOBAL_ASYNC_QUERIES_POLLING_MAX_DELAY` | `30000` (ms) | The longest poll interval. Polling backs off up to this value while the awaited tasks don't change, and goes back to the initial delay when one does |
-| `GLOBAL_ASYNC_QUERIES_POLLING_STALE_TIMEOUT` | `600000` (ms) | How long the browser waits with no change on the awaited tasks before it shows an error |
+| `GLOBAL_ASYNC_QUERIES_POLLING_STALE_TIMEOUT` | `600000` (ms) | How long the browser waits with no change on the awaited tasks before it shows an error. With the WebSocket server enabled, it's a fixed deadline per chart request instead, counted from when the request starts waiting and not reset as its tasks progress, so a long multi-query chart can still time out |
 | `GLOBAL_ASYNC_QUERIES_MIN_CACHE_TTL` | `300` (s) | The shortest cache TTL for async results, so a result isn't evicted before the browser reads it back. See [Async Query Result Cache TTL](/admin-docs/configuration/cache#async-query-result-cache-ttl) |
 | `GLOBAL_ASYNC_QUERIES_QUERY_TIMEOUT` | `None` | Timeout in seconds for an async chart query task. When it is reached, the task is aborted and, on engines that support query cancellation, the database query is cancelled too. `None` means no limit |
 
@@ -189,7 +189,7 @@ WEBSOCKET_JWT_SECRET = "<output of: openssl rand -base64 42>"
 - `WEBSOCKET_JWT_SECRET` signs the short-lived tickets the browser gets from
   `GET /api/v1/realtime/token/` and sends to the WebSocket server. With `WEBSOCKET_ENABLE` on,
   Superset refuses to start (outside debug and test mode) when the secret is the default
-  placeholder or shorter than 32 bytes.
+  placeholder or shorter than 32 characters.
 - `WEBSOCKET_JWT_EXPIRATION_SECONDS` (default `900`) sets the ticket lifetime. The browser renews
   the ticket on the open socket before it expires.
 - Users need `can_read` on `Realtime`, which the built-in Gamma role has. Grant it to custom roles
