@@ -387,6 +387,49 @@ ORDER BY event_time DESC
 - When the function returns a value, it replaces a `log_comment` set in the
   connection URI.
 
+## Running ClickHouse queries as the logged-in user
+
+With **Impersonate logged in user** turned on for a ClickHouse Connect
+(`clickhousedb://`) database, Superset signs in with the connection's own
+credentials and sends every statement as `EXECUTE AS <user> <statement>`, where
+`<user>` is the logged-in Superset username (or the local part of their email
+with `IMPERSONATE_WITH_EMAIL_PREFIX`). ClickHouse then applies that user's
+grants, row policies, settings profile and quotas, so access to data can be
+managed in ClickHouse alone, and it covers every query Superset sends: charts,
+dashboard filter values, SQL Lab, exports and metadata.
+
+Set up ClickHouse so that the connection's user may act as each Superset user,
+and nothing more:
+
+```sql
+-- One ClickHouse user per Superset user, with their own grants and row policies.
+CREATE USER alice IDENTIFIED WITH sha256_password BY '...';
+GRANT SELECT ON sales.orders TO alice;
+CREATE ROW POLICY orders_alice ON sales.orders USING region = 'emea' TO alice;
+
+-- The connection's user: allowed to act as Superset users, no data of its own.
+CREATE USER superset_connection IDENTIFIED WITH sha256_password BY '...';
+GRANT IMPERSONATE ON alice TO superset_connection;
+GRANT KILL QUERY ON *.* TO superset_connection;
+```
+
+- Turn on the `CACHE_IMPERSONATION` feature flag. Without it, cached results
+  are shared between users, so one user could be served another user's rows.
+- Alerts, reports and thumbnails run as the user Superset executes them as
+  (`ALERT_REPORTS_EXECUTORS`, `THUMBNAIL_EXECUTORS`). Statements run as the
+  connection itself only when no Superset user is set, or when the username is
+  the connection's own. Giving the connection's user no `SELECT` makes those
+  queries fail instead of reading data on someone's behalf.
+- A ClickHouse user without any row policy on a table sees all of its rows, so
+  give every Superset user a policy on each table that has them.
+- `KILL QUERY` lets the connection stop a running query when a user stops it
+  in SQL Lab.
+- Older ClickHouse versions also need `access_control_improvements.allow_impersonate_user`
+  turned on in the server configuration.
+- The prefix is added after Superset has checked the statement. A statement
+  that already starts with `EXECUTE AS` is prefixed as well, which ClickHouse
+  rejects, so users can't choose another identity by typing one.
+
 ## Specifying a SECRET_KEY
 
 ### Adding an initial SECRET_KEY

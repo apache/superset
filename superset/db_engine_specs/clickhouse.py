@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import uuid
+import weakref
 from datetime import datetime, timezone
 from typing import Any, cast, TYPE_CHECKING
 from urllib import parse
@@ -27,7 +29,8 @@ from flask import current_app as app, has_app_context
 from flask_babel import gettext as __
 from marshmallow import fields, Schema
 from marshmallow.validate import Range
-from sqlalchemy import column, func, types
+from sqlalchemy import column, event, func, types
+from sqlalchemy.engine import Engine
 from sqlalchemy.engine.url import URL
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.sql.expression import ColumnClause, ColumnElement, Label
@@ -46,6 +49,7 @@ from superset.db_engine_specs.base import (
 )
 from superset.db_engine_specs.exceptions import SupersetDBAPIDatabaseError
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+from superset.exceptions import SupersetSecurityException
 from superset.extensions import cache_manager
 from superset.superset_typing import ResultSetColumnType
 from superset.utils.core import GenericDataType, get_query_log_comment
@@ -58,6 +62,15 @@ if TYPE_CHECKING:
     from superset.models.sql_lab import Query
 
 logger = logging.getLogger(__name__)
+
+# The ClickHouse user each DB-API connection of an impersonating engine runs as,
+# keyed on the connection's clickhouse-connect client (one per DB-API connection,
+# shared by its cursors). See ``ClickHouseConnectEngineSpec.impersonate_user``.
+_EXECUTE_AS_USERS: weakref.WeakKeyDictionary[Any, str] = weakref.WeakKeyDictionary()
+_EXECUTE_AS_USERS_LOCK = threading.Lock()
+
+# ASCII control characters, which have no business in a user name.
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 
 
 class ClickHouseQueryStoppedBeforeDispatchError(Exception):
@@ -483,6 +496,10 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
     encryption_parameters = {"secure": "true"}
 
     supports_dynamic_schema = True
+
+    # Engine execution option carrying the user that statements run as when
+    # "Impersonate logged in user" is enabled. See ``impersonate_user``.
+    execute_as_option = "clickhouse_execute_as"
 
     metadata = {
         "description": (
@@ -910,6 +927,111 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
         cls.handle_cursor(cursor, query)
 
     @classmethod
+    def impersonate_user(
+        cls,
+        database: Database,
+        username: str | None,
+        user_token: str | None,
+        url: URL,
+        engine_kwargs: dict[str, Any],
+    ) -> tuple[URL, dict[str, Any]]:
+        """
+        Run every statement as ``username`` with ClickHouse's ``EXECUTE AS``.
+
+        ClickHouse can't sign in as another user without that user's own
+        credentials, so the default implementation -- the username swapped on
+        the URL, the connection's password kept -- does not work. Instead the
+        connection signs in as itself, a ClickHouse user granted ``IMPERSONATE``
+        on the users it may act as, and every statement it sends becomes
+        ``EXECUTE AS <user> <statement>``. ClickHouse then applies that user's
+        grants, row policies, settings profile and quotas.
+
+        The user is stored in the engine's execution options, not on the URL:
+        ``Database._get_sqla_engine`` keys its engine cache on the URL and the
+        engine kwargs, so each user gets an engine of their own, and the
+        listeners from ``register_engine_events`` read the user from there.
+
+        The prefix is added at execution time, after Superset has parsed and
+        checked the statement, and it is never skipped: a statement that already
+        starts with ``EXECUTE AS`` is nested, which ClickHouse rejects.
+
+        Without a distinct user -- no logged-in user, in which case the
+        effective user falls back to the username on the URL -- statements run
+        as the connection itself.
+        """
+        if not username or username == url.username:
+            return url, engine_kwargs
+
+        cls.quote_execute_as_user(username)  # reject unusable names up front
+        execution_options = {
+            **(engine_kwargs.get("execution_options") or {}),
+            cls.execute_as_option: username,
+        }
+        return url, {**engine_kwargs, "execution_options": execution_options}
+
+    @classmethod
+    def quote_execute_as_user(cls, username: str) -> str:
+        """
+        Quote a user name as a ClickHouse identifier.
+        """
+        if not username or _CONTROL_CHARACTERS.search(username):
+            raise SupersetSecurityException(
+                SupersetError(
+                    message=__(
+                        "The user name cannot be used to impersonate a ClickHouse user."
+                    ),
+                    error_type=SupersetErrorType.CONNECTION_INVALID_USERNAME_ERROR,
+                    level=ErrorLevel.ERROR,
+                )
+            )
+        escaped = username.replace("\\", "\\\\").replace("`", "\\`")
+        return f"`{escaped}`"
+
+    @classmethod
+    def add_execute_as(cls, statement: str, username: str) -> str:
+        """
+        Prefix a statement so that it runs as ``username``.
+        """
+        return f"EXECUTE AS {cls.quote_execute_as_user(username)}\n{statement}"
+
+    @classmethod
+    def register_engine_events(cls, engine: Engine) -> None:
+        """
+        Prefix the statements of an impersonating engine with ``EXECUTE AS``.
+
+        Statements reach the driver two ways: through SQLAlchemy connections
+        (column values for filters, expression validation, the inspector), which
+        the ``before_cursor_execute`` listener covers, and through raw DB-API
+        cursors (chart data, SQL Lab, column probes), which ``execute`` covers.
+        For the latter, each new DB-API connection is bound to the user here.
+        """
+        super().register_engine_events(engine)
+        username = engine.get_execution_options().get(cls.execute_as_option)
+        if not username:
+            return
+
+        def bind_connection(
+            dbapi_connection: Any,
+            connection_record: Any,  # pylint: disable=unused-argument
+        ) -> None:
+            if (client := getattr(dbapi_connection, "client", None)) is not None:
+                with _EXECUTE_AS_USERS_LOCK:
+                    _EXECUTE_AS_USERS[client] = username
+
+        def add_execute_as(  # pylint: disable=too-many-arguments
+            conn: Any,  # pylint: disable=unused-argument
+            cursor: Any,  # pylint: disable=unused-argument
+            statement: str,
+            parameters: Any,
+            context: Any,  # pylint: disable=unused-argument
+            executemany: bool,  # pylint: disable=unused-argument
+        ) -> tuple[str, Any]:
+            return cls.add_execute_as(statement, username), parameters
+
+        event.listen(engine, "connect", bind_connection)
+        event.listen(engine, "before_cursor_execute", add_execute_as, retval=True)
+
+    @classmethod
     def execute(  # pylint: disable=unused-argument
         cls,
         cursor: Any,
@@ -924,6 +1046,12 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
             cursor, database, kwargs.get("sqllab_query")
         ):
             settings = {"log_comment": log_comment, **(settings or {})}
+        username = None
+        if (client := getattr(cursor, "client", None)) is not None:
+            with _EXECUTE_AS_USERS_LOCK:
+                username = _EXECUTE_AS_USERS.get(client)
+        if username:
+            query = cls.add_execute_as(query, username)
         try:
             cursor.execute(query, settings=settings)
         except Exception as ex:

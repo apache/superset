@@ -16490,6 +16490,9 @@ msgstr ""
 msgid "The user has been updated successfully."
 msgstr ""
 
+msgid "The user name cannot be used to impersonate a ClickHouse user."
+msgstr ""
+
 #, python-format
 msgid "The user this report runs as cannot access this %(kind)s. Choose a %(kind)s that user can access, or ask an admin to change who the report runs as."
 msgstr ""
