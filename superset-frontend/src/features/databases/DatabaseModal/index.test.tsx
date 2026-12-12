@@ -692,6 +692,12 @@ test('failed BigQuery connect preserves its error and pasted credentials', async
   }
 });
 
+// ``withToasts`` binds the toast props to the store, so read toasts there.
+const toastTexts = (store: ReturnType<typeof createStore>) =>
+  (
+    store.getState() as unknown as { messageToasts: { text: string }[] }
+  ).messageToasts.map(toast => toast.text);
+
 // The shape ``BaseEngineSpec.extract_errors`` returns for a driver failure no
 // custom regex matches (e.g. ``sslmode=require`` against a non-SSL server).
 // ``SupersetError`` adds the issue codes on the server side.
@@ -716,9 +722,9 @@ test('a generic connect failure shows its reason in the form, not a toast', asyn
   const resourceHook = jest.spyOn(hooks, 'useSingleViewResource');
   const previousImplementation = resourceHook.getMockImplementation()!;
   resourceHook.mockImplementation(realUseSingleViewResource);
-  const addDangerToast = jest.fn();
+  const store = createStore({}, reducerIndex);
   try {
-    setup({ addDangerToast });
+    render(<DatabaseModal {...dbProps} />, { store });
     await userEvent.click(
       await screen.findByRole('button', { name: /postgresql/i }),
     );
@@ -748,7 +754,7 @@ test('a generic connect failure shows its reason in the form, not a toast', asyn
     expect(await screen.findByRole('alert')).toHaveTextContent(
       "Couldn't connect to PostgreSQL: server does not support SSL, but SSL was required",
     );
-    expect(addDangerToast).not.toHaveBeenCalled();
+    expect(toastTexts(store)).toEqual([]);
     // The failure is not about a field, so the user can retry as is.
     expect(connect).toBeEnabled();
     expect(
@@ -769,9 +775,9 @@ test('a failed Test connection shows its reason in the form, not a toast', async
     status: 400,
     body: { errors: [genericEngineError] },
   });
-  const addDangerToast = jest.fn();
+  const store = createStore({}, reducerIndex);
   try {
-    setup({ addDangerToast });
+    render(<DatabaseModal {...dbProps} />, { store });
     await userEvent.click(
       await screen.findByRole('button', { name: /postgresql/i }),
     );
@@ -788,7 +794,7 @@ test('a failed Test connection shows its reason in the form, not a toast', async
     expect(await screen.findByRole('alert')).toHaveTextContent(
       "Couldn't connect to PostgreSQL: server does not support SSL, but SSL was required",
     );
-    expect(addDangerToast).not.toHaveBeenCalled();
+    expect(toastTexts(store)).toEqual([]);
 
     // Editing the URI clears the stale reason.
     fireEvent.change(screen.getByTestId('sqlalchemy-uri-input'), {
@@ -796,6 +802,104 @@ test('a failed Test connection shows its reason in the form, not a toast', async
     });
     await waitFor(() =>
       expect(screen.queryByRole('alert')).not.toBeInTheDocument(),
+    );
+  } finally {
+    resourceHook.mockImplementation(previousImplementation);
+  }
+});
+
+test('a Test connection failure that lands after an edit is ignored', async () => {
+  const resourceHook = jest.spyOn(hooks, 'useSingleViewResource');
+  const previousImplementation = resourceHook.getMockImplementation()!;
+  resourceHook.mockImplementation(realUseSingleViewResource);
+  let releaseResponse: () => void = () => {};
+  const responseReady = new Promise<void>(resolve => {
+    releaseResponse = resolve;
+  });
+  fetchMock.post('glob:*/api/v1/database/test_connection/', async () => {
+    await responseReady;
+    return { status: 400, body: { errors: [genericEngineError] } };
+  });
+  try {
+    setup();
+    await userEvent.click(
+      await screen.findByRole('button', { name: /postgresql/i }),
+    );
+    await userEvent.click(await screen.findByTestId('sqla-connect-btn'));
+    const uri = await screen.findByTestId('sqlalchemy-uri-input');
+    fireEvent.change(uri, {
+      target: { value: 'postgresql://analyst:secret@db.example.com/a' },
+    });
+    await userEvent.click(
+      screen.getByRole('button', { name: /test connection/i }),
+    );
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls('glob:*/api/v1/database/test_connection/'),
+      ).toHaveLength(1),
+    );
+    fireEvent.change(uri, {
+      target: { value: 'postgresql://analyst:secret@db2.example.com/a' },
+    });
+    releaseResponse();
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: /test connection/i }),
+      ).toBeEnabled(),
+    );
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  } finally {
+    releaseResponse();
+    resourceHook.mockImplementation(previousImplementation);
+  }
+});
+
+// Blur validation (not just Connect) keeps a connection-wide reason, e.g. an
+// access-denied error that names no field.
+test('a connection-wide error on blur shows its reason over field messages', async () => {
+  const resourceHook = jest.spyOn(hooks, 'useSingleViewResource');
+  const previousImplementation = resourceHook.getMockImplementation()!;
+  resourceHook.mockImplementation(realUseSingleViewResource);
+  fetchMock.modifyRoute('validate-params', {
+    response: {
+      status: 422,
+      body: {
+        errors: [
+          {
+            message: 'Either the username or the password is wrong.',
+            error_type: 'CONNECTION_ACCESS_DENIED_ERROR',
+            level: 'error',
+            extra: {
+              engine_name: 'PostgreSQL',
+              issue_codes: [{ code: 1014, message: 'Issue 1014' }],
+            },
+          },
+          {
+            message: 'The port is closed.',
+            error_type: 'INVALID_PAYLOAD_SCHEMA_ERROR',
+            level: 'error',
+            extra: {
+              invalid: ['port'],
+              issue_codes: [{ code: 1008, message: 'Issue 1008' }],
+            },
+          },
+        ],
+      },
+    },
+  });
+  try {
+    setup();
+    await userEvent.click(
+      await screen.findByRole('button', { name: /postgresql/i }),
+    );
+    const host = await waitFor(() =>
+      document.querySelector<HTMLInputElement>('input[name="host"]')!,
+    );
+    await userEvent.type(host, 'db.example.com');
+    fireEvent.blur(host);
+    // The connection-wide reason wins over a later field error's message.
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "Couldn't connect to PostgreSQL: Either the username or the password is wrong.",
     );
   } finally {
     resourceHook.mockImplementation(previousImplementation);
@@ -964,6 +1068,64 @@ test('edit shows the server explanation when validation rejects extra', async ()
   }
 });
 
+test('edit saved from Advanced shows a connect failure on the Basic tab', async () => {
+  const resourceHook = jest.spyOn(hooks, 'useSingleViewResource');
+  const previousImplementation = resourceHook.getMockImplementation()!;
+  resourceHook.mockImplementation(realUseSingleViewResource);
+  fetchMock.get('glob:*/api/v1/database/10/connection', {
+    result: {
+      id: 10,
+      database_name: 'Existing connection',
+      backend: 'postgresql',
+      configuration_method: ConfigurationMethod.DynamicForm,
+      parameters: {
+        host: 'localhost',
+        port: 5432,
+        database: 'postgres',
+        username: 'testdb',
+      },
+      parameters_schema: {
+        properties: { host: { type: 'string' } },
+      },
+    },
+  });
+  fetchMock.modifyRoute('validate-params', {
+    response: {
+      status: 422,
+      body: {
+        errors: [
+          {
+            message: 'server does not support SSL, but SSL was required',
+            error_type: 'GENERIC_DB_ENGINE_ERROR',
+            level: 'error',
+            extra: { engine_name: 'PostgreSQL' },
+          },
+        ],
+      },
+    },
+  });
+  try {
+    render(<DatabaseModal {...dbProps} databaseId={10} />, {
+      useRedux: true,
+    });
+    expect(
+      await screen.findByDisplayValue('Existing connection'),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: /advanced/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(
+      'server does not support SSL, but SSL was required',
+    );
+    expect(screen.getByRole('tab', { name: /basic/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  } finally {
+    resourceHook.mockImplementation(previousImplementation);
+  }
+});
+
 /** Fill a new dynamic-form connection without relying on saved state. */
 const connectPostgres = async (name: string, host: string) => {
   await userEvent.click(
@@ -1035,6 +1197,52 @@ test('step 2 header and setup guide stay visible while connecting', async () => 
       releaseRequest();
       await fetchMock.callHistory.flush(true);
     });
+    resourceHook.mockImplementation(previousImplementation);
+  }
+});
+
+test('a connect failure on Finish still explains itself in a toast', async () => {
+  const resourceHook = jest.spyOn(hooks, 'useSingleViewResource');
+  const previousImplementation = resourceHook.getMockImplementation()!;
+  resourceHook.mockImplementation(realUseSingleViewResource);
+  fetchMock.modifyRoute('database-connect', {
+    response: {
+      id: 77,
+      result: {
+        id: 77,
+        database_name: 'Finish connection',
+        backend: 'postgresql',
+        configuration_method: ConfigurationMethod.DynamicForm,
+      },
+    },
+  });
+  const store = createStore({}, reducerIndex);
+  try {
+    render(<DatabaseModal {...dbProps} />, { store });
+    await connectPostgres('Finish connection', 'finish.example');
+    expect(await screen.findByText(/step 3 of 3/i)).toBeInTheDocument();
+    fetchMock.modifyRoute('validate-params', {
+      response: {
+        status: 422,
+        body: {
+          errors: [
+            {
+              message: 'server does not support SSL, but SSL was required',
+              error_type: 'GENERIC_DB_ENGINE_ERROR',
+              level: 'error',
+              extra: { engine_name: 'PostgreSQL' },
+            },
+          ],
+        },
+      },
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Finish' }));
+    await waitFor(() =>
+      expect(toastTexts(store)).toContain(
+        'server does not support SSL, but SSL was required',
+      ),
+    );
+  } finally {
     resourceHook.mockImplementation(previousImplementation);
   }
 });

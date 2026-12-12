@@ -705,6 +705,14 @@ const DEFAULT_TAB_KEY = TABS_KEYS.BASIC;
 const CONNECTION_ERROR_KEYS = ['error_type', 'description'];
 const hasBlockingValidationErrors = (errors: JsonObject | null) =>
   Object.keys(errors || {}).some(key => !CONNECTION_ERROR_KEYS.includes(key));
+const withoutConnectionError = (errors: JsonObject | null) =>
+  errors?.error_type
+    ? Object.fromEntries(
+        Object.entries(errors).filter(
+          ([key]) => !CONNECTION_ERROR_KEYS.includes(key),
+        ),
+      )
+    : errors;
 
 const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   addDangerToast,
@@ -906,7 +914,11 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
         }
       : availableDbModel;
 
+  // Bumped whenever the form's result is reset, so a Test connection response
+  // that arrives after an edit or close is ignored.
+  const testConnectionRequestRef = useRef(0);
   const handleClearValidationErrors = useCallback(() => {
+    testConnectionRequestRef.current += 1;
     setValidationErrors(null);
     setHasValidated(false);
     lastValidatedDbSnapshotRef.current = null;
@@ -937,10 +949,13 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
           : undefined,
     };
     setTestInProgress(true);
+    const requestId = testConnectionRequestRef.current;
+    const isCurrent = () => requestId === testConnectionRequestRef.current;
     testDatabaseConnection(
       connection,
       (errorMsg: string) => {
         setTestInProgress(false);
+        if (!isCurrent()) return;
         // Shown in the form, like a failed Connect, rather than as a toast.
         setValidationErrors({
           error_type: 'GENERIC_DB_ENGINE_ERROR',
@@ -950,6 +965,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       },
       (errorMsg: string) => {
         setTestInProgress(false);
+        if (!isCurrent()) return;
         addSuccessToast(errorMsg);
         setHasValidated(true);
       },
@@ -976,8 +992,10 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       setDB({ type, payload } as DBReducerActionType);
       // A connection error describes the values as they were; editing clears it.
       clearError();
+      testConnectionRequestRef.current += 1;
+      setValidationErrors(errors => withoutConnectionError(errors));
     },
-    [clearError],
+    [clearError, setValidationErrors],
   );
 
   const handleParametersChange = useCallback(
@@ -1084,6 +1102,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     let dbConfigExtraExtensionOnSaveError;
     setLoading(true);
     setHasValidated(false);
+    // An earlier failed attempt's alert must not stand in for this one's.
+    clearError();
     dbConfigExtraExtension
       ?.onSave(extraExtensionComponentState, db)
       .then(({ error }: { error: any }) => {
@@ -1130,11 +1150,19 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
         const extraError = isEmpty(errors)
           ? undefined
           : (errors as JsonObject).extra;
-        // A connection-wide failure already shows its reason in the form.
-        if (!(errors as JsonObject | null)?.error_type) {
+        // A connection-wide failure shows its reason in the form's alert
+        // (on the Basic tab when tabbed). The step-3 finish screen has no
+        // alert, so it keeps the toast.
+        const alertIsShown = useTabLayout || !hasConnectedDb;
+        if ((errors as JsonObject | null)?.error_type && alertIsShown) {
+          setTabKey(TABS_KEYS.BASIC);
+        } else {
+          const reason = (errors as JsonObject | null)?.error_type
+            ? (errors as JsonObject).description
+            : extraError;
           addDangerToast(
-            typeof extraError === 'string'
-              ? extraError
+            typeof reason === 'string' && reason
+              ? reason
               : t('Connection failed, please check your connection settings.'),
           );
         }
@@ -2391,7 +2419,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
                       <div css={(theme: SupersetTheme) => infoTooltip(theme)}>
                         <Button
                           buttonStyle="link"
-                          onClick={() =>
+                          onClick={() => {
+                            handleClearValidationErrors();
                             setDB({
                               type: ActionType.ConfigMethodChange,
                               payload: {
@@ -2403,8 +2432,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
                                 sqlalchemy_uri_placeholder:
                                   db?.sqlalchemy_uri_placeholder,
                               },
-                            })
-                          }
+                            });
+                          }}
                           css={theme => alchemyButtonLinkStyles(theme)}
                         >
                           {t(

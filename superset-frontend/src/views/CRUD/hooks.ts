@@ -1114,7 +1114,8 @@ export function useDatabaseValidation() {
                   });
                 }
 
-                if (extra?.issue_codes?.length) {
+                // A connection-wide reason, once found, is what the alert shows.
+                if (extra?.issue_codes?.length && !acc.error_type) {
                   acc.description = message || extra.issue_codes[0]?.message;
                 }
 
