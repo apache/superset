@@ -61,7 +61,10 @@ Index creation is dialect-specific:
   for ``CREATE INDEX``, so the inspector is probed first and creation is
   skipped when the index already exists. Functional key parts need MySQL
   8.0.13+, so on MariaDB and older MySQL the index is skipped: it only speeds
-  up the login lookup, which works without it.
+  up the login lookup, which works without it. In offline (``--sql``) mode
+  there is no server version to check and no inspector to probe, so the
+  index is skipped with a warning that gives the statement to run by hand
+  on MySQL 8.0.13+.
 * **Other** -- same probe-then-create as MySQL.
 
 Revision ID: 88a01c781622
@@ -121,6 +124,19 @@ def upgrade() -> None:
     elif dialect == "sqlite":
         op.execute(
             f"CREATE INDEX IF NOT EXISTS {INDEX_NAME} ON {TABLE_NAME} (lower(username))"
+        )
+    elif is_mysql() and ctx.as_sql:
+        # Offline (--sql) mode has no server version and no inspector, so it
+        # can neither tell whether functional key parts are supported nor
+        # probe for an existing index. Skip, and give operators on MySQL
+        # 8.0.13+ the statement to apply by hand.
+        logger.warning(
+            "Skipping %s in an offline (--sql) run: the MySQL server version "
+            "and existing indexes cannot be checked. On MySQL 8.0.13+ run by "
+            "hand: CREATE INDEX %s ON %s ((lower(username)))",
+            INDEX_NAME,
+            INDEX_NAME,
+            TABLE_NAME,
         )
     elif is_mysql() and not mysql_supports_functional_index():
         # MariaDB and MySQL < 8.0.13 cannot build a functional key part. The

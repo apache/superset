@@ -97,6 +97,26 @@ def test_upgrade_creates_functional_index_on_mysql_8_0_13(
     )
 
 
+def test_offline_mysql_upgrade_warns_with_manual_statement(
+    mocker: MockerFixture,
+) -> None:
+    # alembic --sql has no live server, so the version is unknown.
+    op = _patch_op(mocker, _mysql(None))
+    op.get_context.return_value.as_sql = True
+    warning = mocker.patch.object(migration.logger, "warning")
+
+    migration.upgrade()
+
+    op.execute.assert_not_called()
+    warning.assert_called_once()
+    message = warning.call_args.args[0] % warning.call_args.args[1:]
+    assert "--sql" in message
+    assert (
+        "CREATE INDEX ix_ab_user_lower_username ON ab_user ((lower(username)))"
+        in message
+    )
+
+
 def test_upgrade_skips_existing_index_on_mysql(mocker: MockerFixture) -> None:
     op = _patch_op(mocker, _mysql((8, 0, 36)))
     mocker.patch.object(migration, "table_has_index", return_value=True)
