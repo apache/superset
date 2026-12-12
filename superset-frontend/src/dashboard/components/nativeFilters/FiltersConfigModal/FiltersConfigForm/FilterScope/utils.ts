@@ -307,20 +307,22 @@ export const findFilterScope = (
     parents => parents[checkedItemParents[0].length - 1],
   );
 
-  const excluded: number[] = [];
   const isExcluded = (parent: string, item: string) =>
     rootPath.includes(parent) && !chartKeys.includes(item);
   // looking for charts to be excluded: iterate over all charts
   // and looking for charts that have one of their parents in `rootPath` and not in selected items
-  Object.entries(layout).forEach(([key, value]) => {
-    const parents = value.parents || [];
-    if (
-      value.type === CHART_TYPE &&
-      [DASHBOARD_ROOT_ID, ...parents]?.find(parent => isExcluded(parent, key))
-    ) {
-      excluded.push(value.meta.chartId as number);
-    }
-  });
+  const excluded = Object.entries(layout)
+    .filter(
+      ([key, value]) =>
+        value.type === CHART_TYPE &&
+        [DASHBOARD_ROOT_ID, ...(value.parents || [])].some(parent =>
+          isExcluded(parent, key),
+        ),
+    )
+    .map(([, value]) => value.meta?.chartId)
+    .filter((chartId): chartId is number => chartId != null)
+    // Sorted so the saved scope does not depend on the layout's key order
+    .sort((a, b) => a - b);
 
   return {
     rootPath: [...new Set(rootPath)],
