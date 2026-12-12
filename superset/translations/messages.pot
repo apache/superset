@@ -34,6 +34,10 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
 
+#, python-format
+msgid "%(format)s upload"
+msgstr ""
+
 msgid "0.5 (more detail)"
 msgstr ""
 
@@ -52,9 +56,11 @@ msgstr ""
 msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
 msgstr ""
 
+#, python-format
 msgid "Cached %s, expires %s"
 msgstr ""
 
+#, python-format
 msgid "Cached %s, no expiry set"
 msgstr ""
 
@@ -80,7 +86,33 @@ msgstr ""
 msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
 msgstr ""
 
+msgid "No sources were found in this file."
+msgstr ""
+
+msgid "Select a source from the file."
+msgstr ""
+
+msgid "Select a source to upload"
+msgstr ""
+
+msgid "Select a source"
+msgstr ""
+
+msgid "Selecting a source is required"
+msgstr ""
+
 msgid "Show inner box"
+msgstr ""
+
+msgid "Unable to inspect the file."
+msgstr ""
+
+#, python-format
+msgid "Upload %(format)s to database"
+msgstr ""
+
+#, python-format
+msgid "Upload %(format)s"
 msgstr ""
 
 msgid "Violin"
