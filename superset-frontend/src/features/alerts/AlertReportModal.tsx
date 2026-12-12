@@ -625,6 +625,14 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
   const [currentAlert, setCurrentAlert] = useState<AlertFormState | null>();
   const [isHidden, setIsHidden] = useState<boolean>(true);
+  // Inline General errors show only once the user has touched the field, so
+  // a new alert does not open with errors.
+  const [touchedFields, setTouchedFields] = useState<{
+    name?: boolean;
+    editors?: boolean;
+  }>({});
+  const markTouched = (field: 'name' | 'editors') =>
+    setTouchedFields(prev => (prev[field] ? prev : { ...prev, [field]: true }));
 
   const [activeCollapsePanel, setActiveCollapsePanel] = useState<
     string | string[]
@@ -1633,6 +1641,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     updateAlertState(name, parsedValue);
 
     if (name === 'name') {
+      markTouched('name');
       updateEmailSubject();
     }
   };
@@ -1690,6 +1699,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   };
 
   const onEditorsChange = (value: SubjectPickerValue[]) => {
+    markTouched('editors');
     updateAlertState('editors', value || []);
   };
 
@@ -2468,6 +2478,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   // Show/hide
   if (isHidden && show) {
     setIsHidden(false);
+    setTouchedFields({});
   }
 
   const getTitleText = () => {
@@ -2562,6 +2573,17 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                   <ModalFormField
                     label={isReport ? t('Report name') : t('Alert name')}
                     required
+                    error={
+                      currentAlert &&
+                      touchedFields.name &&
+                      validationStatus[Sections.General].errors.includes(
+                        TRANSLATIONS.NAME_ERROR_TEXT,
+                      )
+                        ? isReport
+                          ? t('Report name is required')
+                          : t('Alert name is required')
+                        : undefined
+                    }
                   >
                     <Input
                       name="name"
@@ -2572,9 +2594,22 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                       }
                       value={currentAlert ? currentAlert.name : ''}
                       onChange={onInputChange}
+                      onBlur={() => markTouched('name')}
                     />
                   </ModalFormField>
-                  <ModalFormField label={t('Editors')} required>
+                  <ModalFormField
+                    label={t('Editors')}
+                    required
+                    error={
+                      currentAlert &&
+                      touchedFields.editors &&
+                      validationStatus[Sections.General].errors.includes(
+                        TRANSLATIONS.EDITORS_ERROR_TEXT,
+                      )
+                        ? t('At least one editor is required')
+                        : undefined
+                    }
+                  >
                     <SubjectPicker
                       relatedUrl="/api/v1/report/related/editors"
                       ariaLabel={t('Editors')}
