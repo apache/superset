@@ -20,7 +20,9 @@ import fetchMock from 'fetch-mock';
 import UploadDataModal, {
   validateUploadFileExtension,
 } from 'src/features/databases/UploadDataModel';
+import reducerIndex from 'spec/helpers/reducerIndex';
 import {
+  createStore,
   render,
   screen,
   waitFor,
@@ -666,6 +668,35 @@ test('renders the collaps tab Columnar correctly and resets to default tab after
   rerender(<UploadDataModal {...columnarProps} show={false} />);
   rerender(<UploadDataModal {...columnarProps} />);
   expect(generalInfoTab).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('shows a readable toast when file inspection returns a field validation error', async () => {
+  const message = 'The selected file cannot be inspected.';
+  fetchMock.modifyRoute(metadataRoute, {
+    response: { status: 400, body: { message: { file: [message] } } },
+  });
+  const store = createStore({}, reducerIndex);
+  render(
+    <UploadDataModal
+      show
+      onHide={() => {}}
+      type="acme.sqlite"
+      formatName="SQLite"
+      allowedExtensions={['sqlite']}
+    />,
+    { store },
+  );
+
+  fireEvent.change(screen.getByTestId('model-file-input'), {
+    target: { files: [new File(['test'], 'demo.sqlite')] },
+  });
+
+  await waitFor(() => {
+    const { messageToasts } = store.getState() as unknown as {
+      messageToasts: { text: string }[];
+    };
+    expect(messageToasts.map(toast => toast.text)).toContain(message);
+  });
 });
 
 test('an extension upload submits the selected source from the current file', async () => {

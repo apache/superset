@@ -9,10 +9,16 @@ on:
     types: [synchronize, opened, reopened, ready_for_review]
   workflow_dispatch:
 
-# cancel previous workflow jobs for PRs
+# A newer push to a PR cancels that PR's run. Pushes to master and release
+# branches share one group per branch without cancelling: the running run
+# always finishes, and GitHub keeps only the newest pending run, so commits
+# that merged while the queue was backed up collapse into one run instead of
+# each taking a full set of runners.
+# The surviving run's change detector diffs from the last run that wasn't
+# cancelled, so replaced pushes stay covered.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   TAG: apache/superset:GHA-${{ github.run_id }}
@@ -29,6 +35,7 @@ jobs:
     # private forks return 403.
     permissions:
       contents: read
+      actions: read
       pull-requests: read
     outputs:
       should-run: ${{ steps.check.outputs.frontend }}
@@ -45,6 +52,8 @@ jobs:
         uses: $/.github/actions/change-detector/
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          # Covers pushes whose queued runs were replaced (see concurrency).
+          since-last-run: true
 
       - name: Build Docker Image
         if: steps.check.outputs.frontend
@@ -111,7 +120,10 @@ jobs:
 
   frontend-tests-required:
     needs: [sharded-frontend-tests]
-    if: always()
+    # Required status checks only gate pull requests, so a push run has no
+    # use for this anchor; skipping it on push saves a runner slot and a
+    # queue wait. A job skipped by its `if:` takes no runner.
+    if: always() && github.event_name != 'push'
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions: {}
@@ -258,7 +270,7 @@ jobs:
           bash -c "npm run build-storybook -- --webpack-stats-json"
       - name: Publish to Chromatic
         if: ${{ env.CHROMATIC_PROJECT_TOKEN != '' }}
-        uses: chromaui/action@be7717762c5efa8c59c1e51b7ee173ae9968aa73 # v18.15.5
+        uses: chromaui/action@2f0d984e54aea2fabf88b41e3e0da424af44ede6 # v18.16.0
         with:
           projectToken: ${{ env.CHROMATIC_PROJECT_TOKEN }}
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -268,21 +280,6 @@ jobs:
           exitZeroOnChanges: true
           autoAcceptChanges: ${{ github.ref == 'refs/heads/master' }}
           zip: true
-
-  actions-timeline:
-    # The timeline lists every job in the run through the GitHub API, which
-    # spends the GITHUB_TOKEN rate limit all workflow runs share. Master pushes
-    # and manual runs keep it; pull requests skip it, and its runner slot.
-    needs: [report-coverage, lint-frontend, test-storybook, chromatic]
-    if: always() && github.event_name != 'pull_request'
-    runs-on: ubuntu-slim
-    # It waits out an exhausted rate limit rather than failing, which once
-    # held a runner for 50 minutes; cap it.
-    timeout-minutes: 5
-    permissions:
-      actions: read
-    steps:
-      - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0
 
   # Compares a PR's own bundle size against the last nightly-recorded
   # baseline (see frontend-bundle-size-nightly.yml, which owns actually

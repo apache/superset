@@ -218,6 +218,24 @@ const SwitchContainer = ({
   </StyledSwitchContainer>
 );
 
+function UploadDataModalTitle({
+  type,
+  formatName,
+}: {
+  type: string;
+  formatName?: string;
+}) {
+  const uploadTitles = {
+    csv: t('CSV upload'),
+    excel: t('Excel upload'),
+    columnar: t('Columnar upload'),
+  };
+  const title = isBuiltInUploadFormat(type)
+    ? uploadTitles[type]
+    : t('%(format)s upload', { format: formatName ?? type });
+  return <ModalTitleWithIcon title={title} />;
+}
+
 const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
   addDangerToast,
   addSuccessToast,
@@ -614,15 +632,6 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
     return Promise.resolve();
   };
 
-  const uploadTitles = {
-    csv: t('CSV upload'),
-    excel: t('Excel upload'),
-    columnar: t('Columnar upload'),
-  };
-
-  const title = isBuiltInUploadFormat(type)
-    ? uploadTitles[type]
-    : t('%(format)s upload', { format: formatName ?? type });
   const fileLabel = isBuiltInUploadFormat(type)
     ? extensionsToLabel[type]
     : (formatName ?? type);
@@ -644,7 +653,7 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
       primaryButtonName={t('Upload')}
       centered
       show={show}
-      title={<ModalTitleWithIcon title={title} />}
+      title={<UploadDataModalTitle type={type} formatName={formatName} />}
     >
       <Form
         form={form}
