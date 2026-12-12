@@ -1861,7 +1861,35 @@ silently dropping or moving a predicate.
 
 ## Disabling chart type plugins
 
-The `generate_chart` tool dispatches per chart type (`xy`, `table`, `pie`, `gauge`, `treemap_v2`, `pivot_table`, `interactive_pivot`, `mixed_timeseries`, `handlebars`, `big_number`, `histogram`, `box_plot`, `waterfall`, `bullet`) to a registered chart type plugin. Gauge requests use the public MCP discriminator `chart_type: "gauge"`; Superset stores the corresponding native Explore visualization as `viz_type: "gauge_chart"`. Two settings let operators enable or disable individual chart type plugins at runtime, without a code deploy.
+The `generate_chart` tool dispatches each request, by its `chart_type`, to a registered chart type plugin. The built-in plugins are:
+
+| `chart_type` | Chart |
+|---|---|
+| `xy` | Line / Bar / Area / Scatter Chart |
+| `bullet` | Bullet Chart |
+| `table` | Table |
+| `pie` | Pie / Donut Chart |
+| `sunburst` | Sunburst Chart |
+| `gauge` | Gauge Chart |
+| `funnel` | Funnel Chart |
+| `radar` | Radar Chart |
+| `treemap_v2` | Treemap |
+| `bubble_v2` | Bubble Chart |
+| `pivot_table` | Pivot Table |
+| `interactive_pivot` | Interactive Pivot Table (only when the `AG_GRID_PIVOT_TABLE_ENABLED` feature flag is on) |
+| `mixed_timeseries` | Mixed Timeseries |
+| `handlebars` | Handlebars (Custom Template) |
+| `big_number` | Big Number |
+| `histogram` | Histogram |
+| `box_plot` | Box Plot |
+| `heatmap_v2` | Heatmap |
+| `waterfall` | Waterfall Chart |
+| `gantt` | Gantt Chart |
+| `country_map` | Country Map |
+| `world_map` | World Map |
+| `deck_scatter` | Geographic Points |
+
+Call `get_chart_type_schema` with a `chart_type` for its full config schema and examples. The `chart_type` is the MCP discriminator, which isn't always the stored visualization name: Gauge requests use `chart_type: "gauge"`, and Superset stores the native Explore visualization as `viz_type: "gauge_chart"`. Two settings let operators enable or disable individual chart type plugins at runtime, without a code deploy.
 
 Saved Bubble and Histogram Vega-Lite previews with zero rows return an empty
 specification instead of `NoDataError`, matching their unsaved previews.
