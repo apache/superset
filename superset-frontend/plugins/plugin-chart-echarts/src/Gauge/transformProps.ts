@@ -138,7 +138,7 @@ const getMaxDownwardFactor = (
   }
   // ECharts Gauge sweeps clockwise by default from startAngle down to effectiveEnd.
   const effectiveEnd =
-    end <= start ? end : end - 360 * Math.ceil((end - start) / 360);
+    end <= start ? end : end - 360 * (Math.floor((end - start) / 360) + 1);
   const crossesBottom =
     Math.ceil((effectiveEnd - 270) / 360) <= Math.floor((start - 270) / 360);
   if (crossesBottom) {
