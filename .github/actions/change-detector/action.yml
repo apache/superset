@@ -25,6 +25,9 @@ outputs:
   docs:
     description: Whether docs-related files were changed
     value: ${{ steps.change-detector.outputs.docs }}
+  e2e-async-queries:
+    description: Whether files the E2E Global Async Queries suite guards were changed
+    value: ${{ steps.change-detector.outputs.e2e-async-queries }}
   superset-extensions-cli:
     description: Whether superset-extensions-cli package-related files were changed
     value: ${{ steps.change-detector.outputs.superset-extensions-cli }}

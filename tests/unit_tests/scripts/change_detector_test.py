@@ -689,6 +689,41 @@ def test_sdk_changes_trigger_python_unit_workflow(path: str) -> None:
     assert change_detector.detect_changes([path], change_detector.PATTERNS["python"])
 
 
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("superset/tasks/async_queries.py", True),
+        ("superset-frontend/src/middleware/asyncEvent.ts", True),
+        ("superset/charts/data/api.py", True),
+        (
+            "superset-frontend/packages/superset-ui-core/src/connection/SupersetClientClass.ts",
+            True,
+        ),
+        (".github/workflows/superset-e2e.yml", True),
+        ("superset-frontend/playwright/pages/DashboardPage.ts", True),
+        ("superset-frontend/playwright/components/core/Modal.ts", True),
+        ("superset-frontend/playwright/helpers/fixtures/testAssets.ts", True),
+        (
+            "superset-frontend/playwright/tests/dashboard/dashboard-test-helpers.ts",
+            True,
+        ),
+        ("superset-frontend/playwright/tests/explore/chart.spec.ts", False),
+        ("superset/app.py", False),
+        ("superset-frontend/src/dashboard/components/Header/index.tsx", False),
+        ("superset/mcp_service/chart/tool/get_chart_info.py", False),
+    ],
+)
+def test_e2e_async_queries_group(path: str, expected: bool) -> None:
+    """On pull requests, E2E runs its GAQ suite only for the paths it guards;
+    everything else waits for the master push."""
+    assert (
+        change_detector.detect_changes(
+            [path], change_detector.PATTERNS["e2e-async-queries"]
+        )
+        is expected
+    )
+
+
 RUNS_URL = (
     "https://api.github.com/repos/apache/superset/actions/workflows/"
     "superset-e2e.yml/runs?branch=master&event=push&per_page=100"
