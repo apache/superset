@@ -115,29 +115,46 @@ def import_directory(
     "-f",
     help="Specify the file to export to",
 )
-def export_dashboards(dashboard_file: Optional[str] = None) -> None:
+@click.option(
+    "--username",
+    "-u",
+    required=False,
+    default="admin",
+    help="Specify the user name to export dashboards as",
+)
+def export_dashboards(
+    dashboard_file: Optional[str] = None, username: str = "admin"
+) -> None:
     """Export dashboards to ZIP file"""
     # pylint: disable=import-outside-toplevel
     from superset.commands.dashboard.export import ExportDashboardsCommand
     from superset.models.dashboard import Dashboard
 
-    g.user = security_manager.find_user(username="admin")
-
-    dashboard_ids = [id_ for (id_,) in db.session.query(Dashboard.id).all()]
-    timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-    root = f"dashboard_export_{timestamp}"
-    dashboard_file = dashboard_file or f"{root}.zip"
-
-    try:
-        with ZipFile(dashboard_file, "w") as bundle:
-            for file_name, file_content in ExportDashboardsCommand(dashboard_ids).run():
-                write_zip_entry(bundle, f"{root}/{file_name}", file_content().encode())
-    except Exception:  # pylint: disable=broad-except
-        logger.exception(
-            "There was an error when exporting the dashboards, please check "
-            "the exception traceback in the log"
+    user = security_manager.find_user(username=username)
+    if user is None:
+        raise click.BadParameter(
+            f"User '{username}' not found.", param_hint="'--username'"
         )
-        sys.exit(1)
+    with override_user(user=user):
+        dashboard_ids = [id_ for (id_,) in db.session.query(Dashboard.id).all()]
+        timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+        root = f"dashboard_export_{timestamp}"
+        dashboard_file = dashboard_file or f"{root}.zip"
+
+        try:
+            with ZipFile(dashboard_file, "w") as bundle:
+                for file_name, file_content in ExportDashboardsCommand(
+                    dashboard_ids
+                ).run():
+                    write_zip_entry(
+                        bundle, f"{root}/{file_name}", file_content().encode()
+                    )
+        except Exception:  # pylint: disable=broad-except
+            logger.exception(
+                "There was an error when exporting the dashboards, please check "
+                "the exception traceback in the log"
+            )
+            sys.exit(1)
 
 
 @click.command()
@@ -147,29 +164,44 @@ def export_dashboards(dashboard_file: Optional[str] = None) -> None:
     "-f",
     help="Specify the file to export to",
 )
-def export_datasources(datasource_file: Optional[str] = None) -> None:
+@click.option(
+    "--username",
+    "-u",
+    required=False,
+    default="admin",
+    help="Specify the user name to export datasources as",
+)
+def export_datasources(
+    datasource_file: Optional[str] = None, username: str = "admin"
+) -> None:
     """Export datasources to ZIP file"""
     # pylint: disable=import-outside-toplevel
     from superset.commands.dataset.export import ExportDatasetsCommand
     from superset.connectors.sqla.models import SqlaTable
 
-    g.user = security_manager.find_user(username="admin")
-
-    dataset_ids = [id_ for (id_,) in db.session.query(SqlaTable.id).all()]
-    timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-    root = f"dataset_export_{timestamp}"
-    datasource_file = datasource_file or f"{root}.zip"
-
-    try:
-        with ZipFile(datasource_file, "w") as bundle:
-            for file_name, file_content in ExportDatasetsCommand(dataset_ids).run():
-                write_zip_entry(bundle, f"{root}/{file_name}", file_content().encode())
-    except Exception:  # pylint: disable=broad-except
-        logger.exception(
-            "There was an error when exporting the datasets, please check "
-            "the exception traceback in the log"
+    user = security_manager.find_user(username=username)
+    if user is None:
+        raise click.BadParameter(
+            f"User '{username}' not found.", param_hint="'--username'"
         )
-        sys.exit(1)
+    with override_user(user=user):
+        dataset_ids = [id_ for (id_,) in db.session.query(SqlaTable.id).all()]
+        timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+        root = f"dataset_export_{timestamp}"
+        datasource_file = datasource_file or f"{root}.zip"
+
+        try:
+            with ZipFile(datasource_file, "w") as bundle:
+                for file_name, file_content in ExportDatasetsCommand(dataset_ids).run():
+                    write_zip_entry(
+                        bundle, f"{root}/{file_name}", file_content().encode()
+                    )
+        except Exception:  # pylint: disable=broad-except
+            logger.exception(
+                "There was an error when exporting the datasets, please check "
+                "the exception traceback in the log"
+            )
+            sys.exit(1)
 
 
 @click.command()
