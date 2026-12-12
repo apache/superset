@@ -21,9 +21,9 @@ import extractUrlParams from './extractUrlParams';
 let locationSpy: jest.SpyInstance;
 
 beforeAll(() => {
-  locationSpy = jest
-    .spyOn(window, 'location', 'get')
-    .mockReturnValue({ search: '?edit=true&abc=123' } as Location);
+  locationSpy = jest.spyOn(window, 'location', 'get').mockReturnValue({
+    search: '?edit=true&abc=123&active_tabs=TAB-first%2CTAB-second',
+  } as Location);
 });
 
 afterAll(() => {
@@ -33,6 +33,7 @@ afterAll(() => {
 test('returns all urlParams', () => {
   expect(extractUrlParams('all')).toEqual({
     edit: 'true',
+    active_tabs: 'TAB-first,TAB-second',
     abc: '123',
   });
 });
@@ -40,6 +41,7 @@ test('returns all urlParams', () => {
 test('returns reserved urlParams', () => {
   expect(extractUrlParams('reserved')).toEqual({
     edit: 'true',
+    active_tabs: 'TAB-first,TAB-second',
   });
 });
 

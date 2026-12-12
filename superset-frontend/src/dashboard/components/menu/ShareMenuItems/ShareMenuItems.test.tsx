@@ -390,3 +390,75 @@ test('Should render "Embed code" with data-test attribute', () => {
   );
   expect(screen.getByTestId('embed-code-button')).toBeInTheDocument();
 });
+
+const tabsInitialState = {
+  dashboardInfo: { id: 26, slug: 'sales' },
+  dashboardState: { activeTabs: ['TAB-regions', 'TAB-emea'] },
+  dashboardLayout: {
+    past: [],
+    future: [],
+    present: {
+      ROOT_ID: { type: 'ROOT', children: ['TABS-top'] },
+      'TABS-top': { type: 'TABS', children: ['TAB-regions'] },
+      'TAB-regions': {
+        type: 'TAB',
+        children: ['TABS-nested'],
+        meta: { text: 'Regions' },
+      },
+      'TABS-nested': { type: 'TABS', children: ['TAB-emea'] },
+      'TAB-emea': { type: 'TAB', children: [], meta: { text: 'EMEA' } },
+    },
+  },
+};
+
+test('copies a readable link to the active tab and names it in the toast', async () => {
+  spy.mockResolvedValue(undefined);
+  const props = {
+    ...createProps(),
+    tabLinkMenuItemTitle: 'Copy link to this tab',
+  };
+  render(
+    <MenuWrapper
+      onClick={jest.fn()}
+      selectable={false}
+      forceSubMenuRender
+      shareProps={props}
+    />,
+    { useRedux: true, initialState: tabsInitialState },
+  );
+
+  await userEvent.click(screen.getByText('Copy link to this tab'), {
+    pointerEventsCheck: 0,
+  });
+
+  await waitFor(async () => {
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(await spy.mock.calls[0][0]()).toBe(
+      'http://localhost/dashboard/sales/?active_tabs=regions/emea',
+    );
+    expect(props.addSuccessToast).toHaveBeenCalledWith(
+      'Copied link to the "EMEA" tab',
+    );
+  });
+  expect(
+    fetchMock.callHistory.calls(postDashboardPermalinkMockUrl),
+  ).toHaveLength(0);
+});
+
+test('offers no tab link on a dashboard without tabs', () => {
+  render(
+    <MenuWrapper
+      onClick={jest.fn()}
+      selectable={false}
+      forceSubMenuRender
+      shareProps={{
+        ...createProps(),
+        tabLinkMenuItemTitle: 'Copy link to this tab',
+      }}
+    />,
+    { useRedux: true },
+  );
+
+  expect(screen.queryByText('Copy link to this tab')).not.toBeInTheDocument();
+  expect(screen.getByText('Copy dashboard URL')).toBeInTheDocument();
+});

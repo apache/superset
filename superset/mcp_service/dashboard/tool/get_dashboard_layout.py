@@ -55,9 +55,10 @@ logger = logging.getLogger(__name__)
 
 
 def _resolve_tab(
-    tabs: list[DashboardTab], selector: str
+    layout: DashboardLayout, selector: str
 ) -> DashboardTab | DashboardError:
-    """Match a tab by ID first, then by exact title."""
+    """Match an ID, or an unambiguous URL name path and exact title."""
+    tabs = layout.tabs
     if not selector.strip():
         return DashboardError.create(
             "tab must not be blank. Omit tab for the full layout or use "
@@ -69,17 +70,17 @@ def _resolve_tab(
             "This dashboard has no tabs. Omit tab to get the full layout.",
             "tab_not_found",
         )
-    matches = [tab for tab in tabs if tab.id == selector] or [
-        tab for tab in tabs if tab.name == selector
-    ]
+    match_ids = layout.find_tab_ids(selector)
+    matches = [tab for tab in tabs if tab.id in match_ids]
     if not matches:
         return DashboardError.create(
-            "Tab not found. Use tabs_only=true to discover tab IDs and titles.",
+            "Tab not found. Use tabs_only=true to discover tab IDs, URL names "
+            "and titles.",
             "tab_not_found",
         )
     if len(matches) > 1:
         return DashboardError.create(
-            "Multiple tabs have that title. Use tabs_only=true to discover "
+            "Multiple tabs match this selector. Use tabs_only=true to discover "
             "their IDs, then pass a unique tab ID.",
             "ambiguous_tab",
         )
@@ -117,6 +118,7 @@ def _tab_summaries(
             parent_tab_id=tab.parent_tab_id,
             depth=depths[tab.id],
             chart_count=len(tab.chart_ids),
+            url_name=tab.url_name,
         )
         for tab in tabs
     ]
@@ -169,7 +171,7 @@ def _scope_layout(
 
     selected_tab_id: str | None = None
     if request.tab is not None:
-        selected = _resolve_tab(tabs, request.tab)
+        selected = _resolve_tab(layout, request.tab)
         if isinstance(selected, DashboardError):
             return selected
         selected_tab_id = selected.id
@@ -237,8 +239,10 @@ async def get_dashboard_layout(
 
     For large dashboards, pass ``tabs_only=true`` to discover the complete tab
     tree with nesting depths and descendant chart counts, without chart positions.
-    Then pass ``tab="<ID or exact title>"`` to retrieve only that tab's subtree
-    and chart positions. IDs take precedence; duplicate titles require an ID.
+    Then pass ``tab="<ID, URL name path or exact title>"`` to retrieve only that
+    tab's subtree and chart positions, in that precedence; duplicate titles
+    require an ID. Tabs give url_name and, except with tabs_only, a url
+    opening the dashboard on that tab.
     Combine both options to summarize a subtree. Pass ``untabbed_only=true``
     for charts outside every tab.
     ``components`` uses layout component IDs (not chart database IDs). Pass
@@ -307,7 +311,9 @@ async def get_dashboard_layout(
                         filter_state=permalink_state.state,
                         is_permalink_state=True,
                     )
-                    result = DashboardLayout.model_validate(payload)
+                    result = DashboardLayout.model_validate(payload).with_position_of(
+                        result
+                    )
                 else:
                     await ctx.warning(
                         "permalink_key belongs to a different dashboard; ignoring "

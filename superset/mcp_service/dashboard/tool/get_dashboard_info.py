@@ -84,6 +84,66 @@ def _apply_permalink_state(
     )
 
 
+def _apply_tab_url(
+    result: DashboardInfo, request: GetDashboardInfoRequest
+) -> DashboardInfo | DashboardError:
+    """Attach the readable link opening the dashboard on the requested tab.
+
+    Without a requested tab, a permalink's shared active tabs are used.
+    """
+    if request.tab is not None:
+        tab_ids = result.find_tab_ids(request.tab)
+        if not tab_ids:
+            return DashboardError.create(
+                "Tab not found. Call get_dashboard_layout with tabs_only=true to "
+                "discover tab IDs, URL names and titles.",
+                "tab_not_found",
+            )
+        if len(tab_ids) > 1:
+            return DashboardError.create(
+                "Multiple tabs match this selector. Call get_dashboard_layout with "
+                "tabs_only=true and pass a unique tab ID.",
+                "ambiguous_tab",
+            )
+        tab_url = result.tab_url_for(tab_ids[0])
+    elif result.is_permalink_state and result.filter_state:
+        active_tabs = result.filter_state.get("activeTabs")
+        if not isinstance(active_tabs, list):
+            return result
+        tab_url = result.active_tabs_url(
+            [tab_id for tab_id in active_tabs if isinstance(tab_id, str)]
+        )
+    else:
+        return result
+    return result.model_copy(update={"tab_url": tab_url})
+
+
+def _effective_select_columns(
+    request: GetDashboardInfoRequest, result: DashboardInfo
+) -> list[str]:
+    """Return the response fields, adding state the caller supplied or asked for.
+
+    filter_state and a shared tab's link are included by default when present,
+    but an explicit select_columns projection (model_fields_set = caller chose
+    it) is honored. A requested tab always returns its link.
+    """
+    columns = list(request.select_columns)
+    default_projection = "select_columns" not in request.model_fields_set
+    if (
+        result.filter_state is not None
+        and default_projection
+        and "filter_state" not in columns
+    ):
+        columns.append("filter_state")
+    if (
+        result.tab_url is not None
+        and (default_projection or request.tab is not None)
+        and "tab_url" not in columns
+    ):
+        columns.append("tab_url")
+    return columns
+
+
 def _lookup_dashboard(
     tool: ModelGetInfoCore,
     request: GetDashboardInfoRequest,
@@ -297,6 +357,9 @@ async def get_dashboard_info(
     the URL or bare key as ``identifier`` (or use ``permalink_key`` alone). The
     response includes the dashboard ID plus active tab and filter state.
 
+    Pass ``tab`` (tab ID, URL name path such as ``regions/emea``, or exact title)
+    to get ``tab_url``, a link opening the dashboard on that tab.
+
     Example usage:
     ```json
     {
@@ -406,6 +469,15 @@ async def get_dashboard_info(
                     result, None, filter_state, is_permalink=False
                 )
 
+            tab_result = _apply_tab_url(result, request)
+            if isinstance(tab_result, DashboardError):
+                await ctx.warning(
+                    "Dashboard tab lookup failed: error_type=%s"
+                    % (tab_result.error_type,)
+                )
+                return tab_result
+            result = tab_result
+
             await ctx.info(
                 "Dashboard information retrieved successfully: id=%s, title=%s, "
                 "chart_count=%s, published=%s, is_permalink_state=%s"
@@ -417,15 +489,7 @@ async def get_dashboard_info(
                     result.is_permalink_state,
                 )
             )
-            # Include filter_state by default when present, but honor an explicit
-            # select_columns projection (model_fields_set = caller chose it).
-            effective_select_columns = list(request.select_columns)
-            if (
-                result.filter_state is not None
-                and "select_columns" not in request.model_fields_set
-                and "filter_state" not in effective_select_columns
-            ):
-                effective_select_columns.append("filter_state")
+            effective_select_columns = _effective_select_columns(request, result)
 
             result = _enrich_filter_values(
                 result, lookup_result, request, effective_select_columns, started_at

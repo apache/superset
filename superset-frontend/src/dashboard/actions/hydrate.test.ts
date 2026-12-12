@@ -81,9 +81,10 @@ const hydrate = (
     user?: Record<string, unknown>;
     metadata?: Record<string, unknown>;
     charts?: unknown[];
+    dispatch?: jest.Mock;
   } = {},
 ) => {
-  const dispatch = jest.fn((action: unknown) => action);
+  const dispatch = overrides.dispatch ?? jest.fn((action: unknown) => action);
   const getState = () =>
     ({
       user: overrides.user ?? { roles: {}, userId: 1 },
@@ -240,6 +241,65 @@ test('a permalink activeTabs param suppresses the layout default', () => {
   const action = hydrate(flatTabsPositionData, { activeTabs: ['TAB-2'] });
 
   expect(action.data.dashboardState.activeTabs).toEqual(['TAB-2']);
+});
+
+test('a permalink activeTabs param drops tabs missing from the layout', () => {
+  const action = hydrate(flatTabsPositionData, {
+    activeTabs: ['TAB-2', 'TAB-deleted'],
+  });
+
+  expect(action.data.dashboardState.activeTabs).toEqual(['TAB-2']);
+});
+
+const namedTabsPositionData = () => ({
+  ...flatTabsPositionData,
+  'TAB-1': {
+    ...flatTabsPositionData['TAB-1'],
+    meta: { text: 'Sales Overview' },
+  },
+  'TAB-2': {
+    ...flatTabsPositionData['TAB-2'],
+    meta: { text: 'Regions', urlName: 'regions', previousUrlNames: ['geo'] },
+  },
+});
+
+test('an activeTabs param resolves tab URL names and previous names', () => {
+  expect(
+    hydrate(namedTabsPositionData(), { activeTabs: ['regions'] }).data
+      .dashboardState.activeTabs,
+  ).toEqual(['TAB-2']);
+  expect(
+    hydrate(namedTabsPositionData(), { activeTabs: ['geo'] }).data
+      .dashboardState.activeTabs,
+  ).toEqual(['TAB-2']);
+});
+
+test('stores the URL name of tabs that have none so a rename keeps it', () => {
+  const action = hydrate(namedTabsPositionData());
+
+  expect(action.data.dashboardLayout.present['TAB-1'].meta.urlName).toBe(
+    'sales-overview',
+  );
+  expect(action.data.dashboardLayout.present['TAB-1'].meta.text).toBe(
+    'Sales Overview',
+  );
+});
+
+test('a link to a missing tab opens the first tab and explains why', () => {
+  const dispatch = jest.fn((action: unknown) => action);
+  const action = hydrate(namedTabsPositionData(), {
+    activeTabs: ['deleted-tab'],
+    dispatch,
+  });
+
+  expect(action.data.dashboardState.activeTabs).toEqual([]);
+  expect(dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({
+      payload: expect.objectContaining({
+        text: 'The tab in this link no longer exists, so the dashboard opened on its first tab.',
+      }),
+    }),
+  );
 });
 
 test('a non-empty stored redux activeTabs value suppresses the layout default', () => {
@@ -528,4 +588,62 @@ test('falls back to vertical when metadata has no filter_bar_orientation', () =>
   expect(action.data.dashboardInfo.filterBarOrientation).toBe(
     FilterBarOrientation.Vertical,
   );
+});
+
+test('legacy null permalink entries do not crash nested-tab hydration', () => {
+  const layout = namedTabsPositionData();
+  const nestedLayout = {
+    ...layout,
+    'TAB-2': { ...layout['TAB-2'], children: ['TABS-nested'] },
+    'TABS-nested': layoutItem('TABS-nested', TABS_TYPE, ['TAB-2-2'], []),
+    'TAB-2-2': layoutItem('TAB-2-2', TAB_TYPE, [], []),
+  };
+  expect(
+    hydrate(nestedLayout, {
+      activeTabs: [null, 'TAB-2', 'TAB-2-2'] as unknown as string[],
+    }).data.dashboardState.activeTabs,
+  ).toEqual(['TAB-2', 'TAB-2-2']);
+});
+
+test('a partially missing tab link explains the closest available tab', () => {
+  window.history.replaceState({}, '', '/?active_tabs=regions/deleted');
+  const dispatch = jest.fn((action: unknown) => action);
+  const action = hydrate(namedTabsPositionData(), {
+    activeTabs: ['regions/deleted'],
+    dispatch,
+  });
+  expect(action.data.dashboardState.activeTabs).toEqual(['TAB-2']);
+  expect(dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({
+      payload: expect.objectContaining({
+        text: 'The tab in this link no longer exists, so the dashboard opened on the closest available tab.',
+      }),
+    }),
+  );
+});
+
+test('permalink stale IDs do not warn when the intended tab resolves', () => {
+  window.history.replaceState({}, '', '/');
+  const dispatch = jest.fn((action: unknown) => action);
+  const action = hydrate(namedTabsPositionData(), {
+    activeTabs: ['TAB-2', 'TAB-other-dashboard'],
+    dispatch,
+  });
+  expect(action.data.dashboardState.activeTabs).toEqual(['TAB-2']);
+  expect(dispatch).not.toHaveBeenCalledWith(
+    expect.objectContaining({
+      payload: expect.objectContaining({
+        text: expect.stringContaining('no longer exists'),
+      }),
+    }),
+  );
+});
+
+test.each([2024, false, {}])('hydrates a non-string tab title: %p', title => {
+  const layout = namedTabsPositionData();
+  const action = hydrate({
+    ...layout,
+    'TAB-2': { ...layout['TAB-2'], meta: { text: title } },
+  });
+  expect(action.data.dashboardLayout.present['TAB-2'].meta.urlName).toBe('tab');
 });
