@@ -300,12 +300,6 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
     ),
     (
         "chart/plugins/bullet.py",
-        "post_map_validate",
-        "ValueError",
-        1,
-    ): "in-memory dataset column resolution naming the caller's column",
-    (
-        "chart/plugins/bullet.py",
         "sanitize_data_rows",
         "BulletOutputError",
         1,
