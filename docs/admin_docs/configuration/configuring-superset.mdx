@@ -1000,7 +1000,8 @@ DB_CONNECTION_ALERTS:
 
 `REGIONAL_IPS` maps hostname patterns to addresses. Every key, `default` included, is a regular
 expression matched against the hostname Superset is served from. Keys are checked in order and
-the **last** matching key wins; `default` applies when nothing else matches. A value can be a
+the **last** matching key wins. The `default` entry is also the fallback when no key matches, but
+as a pattern it can still win over an earlier match on a hostname containing `default`. A value can be a
 string or a YAML list. Addresses in a string are separated by ` / `, commas or new lines, and CIDR
 ranges such as `198.51.100.0/24` stay whole.
 
