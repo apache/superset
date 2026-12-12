@@ -3098,6 +3098,9 @@ msgstr ""
 msgid "CC recipients"
 msgstr ""
 
+msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
+msgstr ""
+
 msgid "CREATE TABLE AS"
 msgstr ""
 
@@ -18788,6 +18791,9 @@ msgstr ""
 msgid "WFS"
 msgstr ""
 
+msgid "Whether the X-axis categories are ordered ascending or descending by the selected sort field."
+msgstr ""
+
 #. do-not-translate
 msgid "WMS"
 msgstr ""
@@ -20898,3 +20904,4 @@ msgstr[1] ""
 
 msgid "№"
 msgstr ""
+
