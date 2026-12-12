@@ -33,6 +33,8 @@ from superset.commands.database.exceptions import (
 from superset.daos.database import DatabaseDAO
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
+    OAuth2Error,
+    OAuth2RedirectError,
     SupersetParseError,
     SupersetSecurityException,
     SupersetSyntaxErrorException,
@@ -78,81 +80,86 @@ class ValidateSQLCommand(BaseCommand):
             # path). The ENABLE_TEMPLATE_PROCESSING feature flag is checked
             # within get_template_processor(), which returns
             # NoOpTemplateProcessor when disabled. Template processing errors
-            # (e.g., undefined filters, syntax errors) are caught by the
-            # handlers below and surfaced to the client as ValidatorSQLError or
-            # ValidatorSQL400Error with appropriate error messages.
+            # (e.g., undefined filters, syntax errors) are surfaced to the
+            # client as ValidatorSQLError or ValidatorSQL400Error with
+            # appropriate error messages.
             sql = render_and_authorize_sql(
                 self._model, sql, template_params, catalog, schema
             )
+        except (
+            SupersetSecurityException,
+            SupersetParseError,
+            OAuth2RedirectError,
+            OAuth2Error,
+        ):
+            # Errors from the access check keep their own status and payload.
+            raise
+        except Exception as ex:
+            raise self._to_validator_error(ex) from ex
 
+        try:
             timeout = app.config["SQLLAB_VALIDATION_TIMEOUT"]
             timeout_msg = f"The query exceeded the {timeout} seconds timeout."
             with utils.timeout(seconds=timeout, error_message=timeout_msg):
                 errors = self._validator.validate(sql, catalog, schema, self._model)
             return [err.to_dict() for err in errors]
-        except (SupersetSecurityException, SupersetParseError):
-            # Access and parse errors from the access check keep their own
-            # status and payload.
-            raise
-        except SupersetSyntaxErrorException as ex:
+        except Exception as ex:
+            raise self._to_validator_error(ex) from ex
+
+    def _to_validator_error(self, ex: Exception) -> Exception:
+        """Turn an error from rendering or validating into a validator error."""
+        if isinstance(ex, SupersetSyntaxErrorException):
             # Template syntax errors (e.g., invalid Jinja2 syntax, undefined variables)
             # These contain detailed error information including line numbers
             logger.warning(
                 "Template syntax error during SQL validation",
                 extra={"errors": [err.message for err in ex.errors]},
             )
-            raise ValidatorSQL400Error(ex.errors[0]) from ex
-        except UndefinedTemplateFunctionException as ex:
-            # The user referenced an undefined Jinja function (e.g. a dbt-style
-            # `ref(...)` macro Superset does not provide). This is a user input
-            # mistake, not a system fault, so log at WARNING without a traceback
-            # (mirrors the SupersetSyntaxErrorException branch above and the SQL
-            # Lab execute path in SqlQueryRenderImpl.render). The client-facing
-            # response is unchanged from the generic template-exception branch.
-            logger.warning(
-                "Undefined template function during SQL validation: %s", str(ex)
+            return ValidatorSQL400Error(ex.errors[0])
+        if isinstance(ex, SupersetTemplateException):
+            if isinstance(ex, UndefinedTemplateFunctionException):
+                # The user referenced an undefined Jinja function (e.g. a
+                # dbt-style `ref(...)` macro Superset does not provide). This is
+                # a user input mistake, not a system fault, so log at WARNING
+                # without a traceback (mirrors the syntax error branch above and
+                # the SQL Lab execute path in SqlQueryRenderImpl.render). The
+                # client-facing response matches the generic template error.
+                logger.warning(
+                    "Undefined template function during SQL validation: %s", str(ex)
+                )
+            else:
+                # Internal template processing errors (e.g., recursion,
+                # unexpected failures)
+                logger.error(
+                    "Template processing error during SQL validation",
+                    exc_info=ex,
+                )
+            return ValidatorSQL400Error(
+                SupersetError(
+                    message=__(
+                        "Template processing failed: %(ex)s",
+                        ex=str(ex),
+                    ),
+                    error_type=SupersetErrorType.GENERIC_COMMAND_ERROR,
+                    level=ErrorLevel.ERROR,
+                )
             )
-            superset_error = SupersetError(
-                message=__(
-                    "Template processing failed: %(ex)s",
-                    ex=str(ex),
-                ),
-                error_type=SupersetErrorType.GENERIC_COMMAND_ERROR,
-                level=ErrorLevel.ERROR,
-            )
-            raise ValidatorSQL400Error(superset_error) from ex
-        except SupersetTemplateException as ex:
-            # Internal template processing errors (e.g., recursion, unexpected failures)
-            logger.error(
-                "Template processing error during SQL validation", exc_info=True
-            )
-            superset_error = SupersetError(
-                message=__(
-                    "Template processing failed: %(ex)s",
-                    ex=str(ex),
-                ),
-                error_type=SupersetErrorType.GENERIC_COMMAND_ERROR,
-                level=ErrorLevel.ERROR,
-            )
-            raise ValidatorSQL400Error(superset_error) from ex
-        except Exception as ex:
-            logger.exception(ex)
-            superset_error = SupersetError(
-                message=__(
-                    "%(validator)s was unable to check your query.\n"
-                    "Please recheck your query.\n"
-                    "Exception: %(ex)s",
-                    validator=self._validator.name,
-                    ex=ex,
-                ),
-                error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
-                level=ErrorLevel.ERROR,
-            )
-
-            # Return as a 400 if the database error message says we got a 4xx error
-            if re.search(r"([\W]|^)4\d{2}([\W]|$)", str(ex)):
-                raise ValidatorSQL400Error(superset_error) from ex
-            raise ValidatorSQLError(superset_error) from ex
+        logger.exception(ex)
+        superset_error = SupersetError(
+            message=__(
+                "%(validator)s was unable to check your query.\n"
+                "Please recheck your query.\n"
+                "Exception: %(ex)s",
+                validator=self._validator.name if self._validator else "",
+                ex=ex,
+            ),
+            error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+            level=ErrorLevel.ERROR,
+        )
+        # Return as a 400 if the database error message says we got a 4xx error
+        if re.search(r"([\W]|^)4\d{2}([\W]|$)", str(ex)):
+            return ValidatorSQL400Error(superset_error)
+        return ValidatorSQLError(superset_error)
 
     def validate(self) -> None:
         # Validate/populate model exists

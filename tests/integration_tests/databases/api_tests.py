@@ -5093,12 +5093,13 @@ class TestDatabaseApi(SupersetTestCase):
         uri = f"api/v1/database/{example_db.id}/validate_sql/"
         rv = self.client.post(uri, json=request_payload)
         response = json.loads(rv.data.decode("utf-8"))
-        # The rendered SQL is parsed before it reaches the validator, so SQL
-        # that cannot be parsed comes back as a parse error response rather
-        # than an annotation list. Either way the failure is attributed to the
-        # rendered SQL, which is what this test guards.
+        # PrestoDBSQLValidator parses the script before it can annotate any
+        # statement, so SQL it cannot parse is surfaced as an error response
+        # rather than an annotation list. Either way the failure is attributed
+        # to the rendered SQL, which is what this test guards.
         assert rv.status_code == 422
         message = response["errors"][0]["message"]
+        assert "PrestoDBSQLValidator was unable to check your query" in message
         assert "WHERE" in message
 
     def test_get_databases_with_extra_filters(self):

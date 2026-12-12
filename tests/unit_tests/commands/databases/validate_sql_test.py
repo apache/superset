@@ -481,3 +481,53 @@ def test_validate_sql_access_error_is_not_wrapped(
         ValidateSQLCommand(model_id=1, data=data).run()
 
     mock_validator.validate.assert_not_called()
+
+
+def test_validate_sql_oauth2_redirect_from_access_check_is_not_wrapped(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    An OAuth2 redirect raised by the access check keeps its own payload, so the
+    client can start the sign-in, and the validator does not run.
+    """
+    from superset.exceptions import OAuth2RedirectError
+
+    error = OAuth2RedirectError(
+        url="https://auth.example.org/authorize",
+        tab_id="tab",
+        redirect_uri="https://superset.example.org/oauth2/",
+    )
+    mocker.patch("superset.security_manager.raise_for_access", side_effect=error)
+
+    data = {"sql": "SELECT * FROM t", "schema": "public", "template_params": {}}
+    with pytest.raises(OAuth2RedirectError):
+        ValidateSQLCommand(model_id=1, data=data).run()
+
+    mock_validator.validate.assert_not_called()
+
+
+def test_validate_sql_parse_error_from_validator_is_wrapped(
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_template_processor: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    A parse error raised by the validator itself, not by the access check, is
+    reported as a validator error naming the validator.
+    """
+    from superset.exceptions import SupersetParseError
+
+    mock_template_processor.process_template.return_value = "SELECT * FROM"
+    mock_validator.validate.side_effect = SupersetParseError(
+        "SELECT * FROM", engine="presto", message="Unexpected end of query"
+    )
+
+    data = {"sql": "SELECT * FROM", "schema": "public", "template_params": {}}
+    with pytest.raises(ValidatorSQLError) as exc_info:
+        ValidateSQLCommand(model_id=1, data=data).run()
+
+    assert "PrestoDBSQLValidator" in exc_info.value.error.message
