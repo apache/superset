@@ -110,7 +110,7 @@ try {
 ```
 
 - Entries whose key isn't a filter or chart on this dashboard are ignored, with a warning in the browser console. Entries that aren't objects, such as the `crossFiltersChanged` and `nativeFiltersChanged` flags from `observeDataMask`, are dropped, so a mask received from the observer can be passed back as it is.
-- A mask set before the dashboard has finished loading is applied once it loads.
+- A mask set before the dashboard has finished loading is applied once it loads. The promise resolves as soon as the mask is queued, not when it's applied, so `getDataMask` called right after can still return the earlier state until loading finishes.
 - The promise rejects when the embedded Superset doesn't support `setDataMask`, instead of doing nothing.
 
 `setDataMask` is newer than the other methods. It needs a Superset version that includes it and an `@superset-ui/embedded-sdk` release later than 0.4.0.

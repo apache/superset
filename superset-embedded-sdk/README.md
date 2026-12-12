@@ -92,6 +92,8 @@ You can also load the Embedded SDK from a CDN. The SDK will be available as `sup
 `embedDashboard()` resolves to a handle with these methods: `getScrollSize`, `unmount`,
 `getDashboardPermalink`, `getActiveTabs`, `getDataMask`, `observeDataMask`, `setDataMask`,
 `getChartStates`, `getChartDataPayloads`, `setThemeConfig` and `setThemeMode`.
+`setDataMask` is not in the 0.4.0 release; it needs a later SDK release and a
+Superset version that includes it.
 
 ```js
 const dashboard = await embedDashboard({ /* ... */ });
