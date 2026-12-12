@@ -221,7 +221,13 @@ const ChangeDatasourceModal: FunctionComponent<ChangeDatasourceModalProps> = ({
       <StyledSpan
         type="button"
         data-test="datasource-link"
-        onClick={() => selectDatasource({ type: 'table', ...original })}
+        onClick={() =>
+          selectDatasource({
+            type: 'table',
+            uid: `${original.id}__table`,
+            ...original,
+          })
+        }
       >
         {original?.table_name}
       </StyledSpan>
