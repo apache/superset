@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import re
 from contextlib import suppress
 from datetime import datetime
 from typing import Any
@@ -25,6 +26,7 @@ from superset import security_manager
 from superset.commands.chart.exceptions import (
     ChartForbiddenError,
     ChartQueryContextDatasourceMismatchValidationError,
+    SecondaryDatasourceInvalidValidationError,
 )
 from superset.commands.exceptions import DatasourceTypeInvalidError
 from superset.semantic_layers.access import (
@@ -55,6 +57,60 @@ def validate_chart_datasource_type(datasource_type: str) -> None:
         DatasourceType.SAVEDQUERY,
     ):
         raise DatasourceTypeInvalidError()
+
+
+SECONDARY_DATASOURCE_PATTERN = re.compile(r"^(\d+)__([a-z]+(?:_[a-z]+)*)$")
+
+
+def resolve_secondary_datasource(
+    params: dict[str, Any] | None, viz_type: str | None
+) -> tuple[int, str] | None:
+    """
+    Return the trusted secondary datasource ``(id, type)`` a chart declares.
+
+    Only Mixed Timeseries charts with the secondary switch enabled declare one.
+    The value is parsed from ``params.datasource_b``, which is client-authored,
+    so callers must check access to the result before persisting it. Returns
+    ``None`` when the switch is off or the chart is not a multi-dataset chart.
+
+    :raises SecondaryDatasourceInvalidValidationError: the switch is on but
+        ``datasource_b`` is not a ``"<id>__<type>"`` string.
+    """
+    if viz_type != "mixed_timeseries" or not params:
+        return None
+    if params.get("use_secondary_dataset") is not True:
+        return None
+    raw = params.get("datasource_b")
+    match = SECONDARY_DATASOURCE_PATTERN.match(raw) if isinstance(raw, str) else None
+    if match is None:
+        raise SecondaryDatasourceInvalidValidationError()
+    return int(match.group(1)), match.group(2)
+
+
+def resolve_trusted_secondary_for_save(
+    params: dict[str, Any] | None, viz_type: str | None
+) -> tuple[int, str] | None:
+    """
+    Resolve and authorize the secondary datasource a chart is about to be saved with.
+
+    Returns the ``(id, type)`` to persist in the trusted secondary columns, or
+    ``None`` to clear them. The secondary is only persisted after the saver can
+    read it with the same check used for the primary datasource, so a chart can
+    never declare a dataset its saver could not query.
+
+    :raises SecondaryDatasourceInvalidValidationError: malformed ``datasource_b``.
+    :raises SupersetSecurityException: the saver cannot read the secondary.
+    """
+    declared = resolve_secondary_datasource(params, viz_type)
+    if declared is None:
+        return None
+    # Local import avoids a circular dependency with the commands package.
+    from superset.commands.utils import get_datasource_by_id
+
+    datasource = get_datasource_by_id(declared[0], declared[1])
+    raise_for_saved_query_ownership(datasource)
+    raise_for_chart_datasource_access(datasource)
+    return declared
 
 
 def raise_for_saved_query_ownership(datasource: Any) -> None:

@@ -130,6 +130,10 @@ class Slice(  # pylint: disable=too-many-public-methods
     slice_name = Column(String(250))
     datasource_id = Column(Integer)
     datasource_type = Column(String(200))
+    # Trusted secondary datasource of a multi-dataset chart. Written only by the
+    # server after an access check on save; never copied from client input.
+    secondary_datasource_id = Column(Integer, nullable=True)
+    secondary_datasource_type = Column(String(200), nullable=True)
     datasource_name = Column(String(2000))
     viz_type = Column(String(250))
     params = Column(utils.MediumText())
@@ -234,6 +238,23 @@ class Slice(  # pylint: disable=too-many-public-methods
     @property
     def datasource(self) -> SqlaTable | None:
         return self.table
+
+    @property
+    def secondary_datasource_ref(self) -> tuple[int, str] | None:
+        """
+        Return the trusted secondary ``(id, type)`` this chart declares, if any.
+
+        Defence in depth: the columns are only populated for Mixed Timeseries
+        charts with the secondary enabled, but the viz type is checked again on
+        read so a stale value on another chart type never grants access.
+        """
+        if (
+            self.viz_type != "mixed_timeseries"
+            or self.secondary_datasource_id is None
+            or self.secondary_datasource_type is None
+        ):
+            return None
+        return self.secondary_datasource_id, self.secondary_datasource_type
 
     def _display_datasource(
         self,
