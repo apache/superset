@@ -69,7 +69,11 @@ Hits = dict[str, str]
 def _expression_columns(expression: str, engine: str | None) -> frozenset[str]:
     names = extract_expression_column_names(expression, engine)
     if names is None:
-        return frozenset(re.findall(r"\w+", expression.lower()))
+        lowered = expression.lower()
+        quoted = re.findall(r'"([^"]+)"|`([^`]+)`|\[([^\]]+)\]', lowered)
+        return frozenset(re.findall(r"\w+", lowered)).union(
+            part for groups in quoted for part in groups if part
+        )
     return frozenset(names)
 
 
@@ -184,6 +188,7 @@ def scan_dashboard_filters(
                 name = column.get("name") if isinstance(column, dict) else None
                 if (
                     isinstance(name, str)
+                    and target.get("datasourceType") in (None, "table")
                     and name.lower() in wanted
                     and coerce_dataset_id(target.get("datasetId")) == dataset_id
                 ):

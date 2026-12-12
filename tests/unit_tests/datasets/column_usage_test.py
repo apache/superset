@@ -223,3 +223,32 @@ def test_metric_name_shadows_column_only_in_metric_params() -> None:
         {"groupbyRows": ["count"]}, {"count"}, metric_columns={"count": frozenset()}
     )
     assert hits == {"count": POSSIBLE}
+
+
+def test_semantic_view_filter_target_is_not_the_dataset() -> None:
+    metadata = json.dumps(
+        {
+            "native_filter_configuration": [
+                {
+                    "id": "F",
+                    "targets": [
+                        {
+                            "datasetId": 1,
+                            "datasourceType": "semantic_view",
+                            "column": {"name": "amount"},
+                        }
+                    ],
+                }
+            ]
+        }
+    )
+    assert scan_dashboard_filters(metadata, 1, {"amount"}) == {}
+
+
+def test_unparsable_expression_keeps_quoted_names() -> None:
+    from superset.datasets.column_usage import _expression_columns
+
+    names = _expression_columns(
+        'SUM("Order Amount") {% if x %}+ [Tax Rate]{% endif %}', "postgresql"
+    )
+    assert {"order amount", "tax rate"} <= names
