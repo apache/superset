@@ -1374,14 +1374,17 @@ export const persistDashboardLabelsColor =
   () =>
   async (dispatch: AppDispatch, getState: GetState): Promise<void> => {
     const {
-      dashboardInfo: { id, metadata },
+      dashboardInfo: { id, metadata, dash_edit_perm: canEdit },
       dashboardState: { labelsColorMapMustSync, sharedLabelsColorsMustSync },
     } = getState();
 
     if (labelsColorMapMustSync || sharedLabelsColorsMustSync) {
       dispatch(setDashboardLabelsColorMapSynced());
       dispatch(setDashboardSharedLabelsColorsSynced());
-      storeDashboardColorConfig(id, metadata);
+      // the backend refuses color updates from users who cannot edit
+      if (canEdit) {
+        storeDashboardColorConfig(id, metadata);
+      }
     }
   };
 
@@ -1485,35 +1488,51 @@ export const applyDashboardLabelsColorOnLoad =
  * Ensure that the stored color map matches fresh map.
  *
  * @param metadata - the dashboard metadata
+ * @param forceFresh - when true (all charts have rendered and no filter is
+ * applied) the stored map is replaced by the fresh one, dropping labels no
+ * chart renders anymore
  * @returns void
  */
 export const ensureSyncedLabelsColorMap =
-  (metadata: JsonObject) =>
+  (metadata: JsonObject, forceFresh = false) =>
   (dispatch: AppDispatch, getState: GetState): void => {
     const syncLabelsColorMap = (): void => {
       const {
+        dashboardInfo,
         dashboardState: { labelsColorMapMustSync },
       } = getState();
-      const customLabelsColor = (metadata.label_colors || {}) as Record<
+      // the metadata may have changed during the delay (e.g. a new color scheme)
+      const currentMetadata: JsonObject = dashboardInfo?.metadata ?? metadata;
+      const customLabelsColor = (currentMetadata.label_colors || {}) as Record<
         string,
         string
       >;
       const fullLabelsColors = getDynamicLabelsColors(
-        (metadata.map_label_colors || {}) as Record<string, string>,
+        (currentMetadata.map_label_colors || {}) as Record<string, string>,
         customLabelsColor,
       );
       const freshColorMapEntries =
         getFreshLabelsColorMapEntries(customLabelsColor);
-      const isMapSynced = isLabelsColorMapSynced(
-        fullLabelsColors,
-        freshColorMapEntries,
-        customLabelsColor,
-      );
+      const hasStaleLabels =
+        forceFresh &&
+        Object.keys(fullLabelsColors).some(
+          label => !Object.hasOwn(freshColorMapEntries, label),
+        );
+      const isMapSynced =
+        !hasStaleLabels &&
+        isLabelsColorMapSynced(
+          fullLabelsColors,
+          freshColorMapEntries,
+          customLabelsColor,
+        );
 
       if (!isMapSynced) {
         dispatch(
           setDashboardMetadata({
-            map_label_colors: freshColorMapEntries,
+            map_label_colors: forceFresh
+              ? freshColorMapEntries
+              : // keep stored labels of charts that have not rendered yet (e.g. other tabs)
+                { ...fullLabelsColors, ...freshColorMapEntries },
           }),
         );
       }
