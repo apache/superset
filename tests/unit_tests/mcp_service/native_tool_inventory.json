@@ -570,11 +570,11 @@
       "compact_description_chars": 73,
       "description_chars": 1094,
       "entry_bytes": {
-        "structured": 3829,
-        "text_only": 2116
+        "structured": 4420,
+        "text_only": 2370
       },
-      "input_schema_bytes": 716,
-      "output_schema_bytes": 1697
+      "input_schema_bytes": 970,
+      "output_schema_bytes": 2034
     },
     "get_compatible_metrics": {
       "annotations": {
@@ -586,11 +586,11 @@
       "compact_description_chars": 271,
       "description_chars": 952,
       "entry_bytes": {
-        "structured": 4706,
-        "text_only": 1960
+        "structured": 5297,
+        "text_only": 2214
       },
-      "input_schema_bytes": 713,
-      "output_schema_bytes": 2730
+      "input_schema_bytes": 967,
+      "output_schema_bytes": 3067
     },
     "get_dashboard_data": {
       "annotations": {
@@ -826,10 +826,10 @@
       "compact_description_chars": 63,
       "description_chars": 63,
       "entry_bytes": {
-        "structured": 9170,
-        "text_only": 3613
+        "structured": 9655,
+        "text_only": 4098
       },
-      "input_schema_bytes": 3327,
+      "input_schema_bytes": 3812,
       "output_schema_bytes": 5541
     },
     "get_tag_info": {
@@ -984,13 +984,13 @@
         "readOnlyHint": true
       },
       "compact_description_chars": 295,
-      "description_chars": 749,
+      "description_chars": 968,
       "entry_bytes": {
-        "structured": 5439,
-        "text_only": 1646
+        "structured": 6062,
+        "text_only": 1909
       },
-      "input_schema_bytes": 627,
-      "output_schema_bytes": 3777
+      "input_schema_bytes": 668,
+      "output_schema_bytes": 4137
     },
     "list_charts": {
       "annotations": {
@@ -1016,13 +1016,13 @@
         "readOnlyHint": true
       },
       "compact_description_chars": 256,
-      "description_chars": 777,
+      "description_chars": 996,
       "entry_bytes": {
-        "structured": 5483,
-        "text_only": 1690
+        "structured": 6106,
+        "text_only": 1953
       },
-      "input_schema_bytes": 631,
-      "output_schema_bytes": 3777
+      "input_schema_bytes": 672,
+      "output_schema_bytes": 4137
     },
     "list_dashboards": {
       "annotations": {
@@ -1098,11 +1098,11 @@
       "compact_description_chars": 279,
       "description_chars": 712,
       "entry_bytes": {
-        "structured": 5411,
+        "structured": 5748,
         "text_only": 2067
       },
       "input_schema_bytes": 1099,
-      "output_schema_bytes": 3328
+      "output_schema_bytes": 3665
     },
     "list_queries": {
       "annotations": {
@@ -1651,12 +1651,12 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 679820,
-      "text_only": 278121
+      "structured": 683070,
+      "text_only": 279640
     },
     "compact_catalog_bytes": {
-      "structured": 609472,
-      "text_only": 207773
+      "structured": 612278,
+      "text_only": 208848
     },
     "largest_entry": {
       "structured": {

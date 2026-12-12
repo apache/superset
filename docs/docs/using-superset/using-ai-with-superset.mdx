@@ -406,6 +406,18 @@ to see which columns are calculated.
 | `list_dashboard_versions`         | List a dashboard's saved versions, newest first; same shape and gating as `list_chart_versions` |
 | `restore_dashboard_version`       | Restore a dashboard's settings and chart membership to an earlier version (chart content is not changed); reports the chart ids removed, re-attached, and skipped because they no longer exist. Same refusals as `restore_chart_version`, plus `RetryableConflict` (with `retryable`) if a chart was deleted during the restore |
 
+Chart and dashboard version lists fit within the configured MCP response-size limit.
+`returned_count` tells you how many versions arrived; `truncated` is true when the
+byte budget cut the page or a version's change details. Use the returned
+`next_offset` as `offset` in the next call, keeping the same `page_size`, until
+`next_offset` is null. This continues from the last returned version even when a
+page is shorter than requested. `offset` takes precedence over `page`; if
+`total_count` changes between calls, restart from page 1 without `offset`.
+An individually oversized version keeps its identity and restore handles, with
+omitted change details counted in `changes_omitted`. These are positional pages,
+not a snapshot: concurrent saves and retention pruning can shift positions.
+De-duplicate by `version_uuid` when combining pages.
+
 ### Dashboard text components
 
 Use `manage_dashboard_markdown` to add, update, or remove markdown tiles,

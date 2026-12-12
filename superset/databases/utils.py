@@ -17,11 +17,12 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any, TYPE_CHECKING
 
 from sqlalchemy.engine.url import make_url, URL
-from sqlalchemy.exc import NoSuchTableError
+from sqlalchemy.exc import NoSuchTableError, OperationalError
 
 from superset.commands.database.exceptions import DatabaseInvalidError
 from superset.constants import EMBEDDED_CREDENTIALS_KEY, PASSWORD_MASK
@@ -35,6 +36,35 @@ if TYPE_CHECKING:
         TableMetadataResponse,
     )
     from superset.db_engine_specs.base import BaseEngineSpec
+
+
+# MySQL client/server error codes that mean the connection itself could not be
+# established or was dropped (1040 too many connections, 2002/2003 can't
+# connect, 2006 server gone away, 2013 lost connection during query).
+_CONNECTION_FAILURE_DB_CODES = {1040, 2002, 2003, 2006, 2013}
+_CONNECTION_FAILURE_PATTERN = re.compile(
+    r"too many connections|too many clients|could not connect|can't connect|"
+    r"connection refused|connection timed out|server closed the connection|"
+    r"lost connection|server has gone away|remaining connection slots|"
+    r"authentication failed",
+    re.IGNORECASE,
+)
+
+
+def is_connection_failure(ex: OperationalError) -> bool:
+    """
+    Whether an ``OperationalError`` is a genuine connection failure.
+
+    ``OperationalError`` also wraps query-level failures (SQLite ``no such
+    column``, MySQL 1054, Postgres statement timeouts) that indicate a broken
+    dataset rather than an unavailable database; those must keep propagating.
+    """
+    if ex.connection_invalidated:
+        return True
+    args = getattr(ex.orig, "args", ())
+    if args and isinstance(args[0], int) and args[0] in _CONNECTION_FAILURE_DB_CODES:
+        return True
+    return bool(_CONNECTION_FAILURE_PATTERN.search(str(ex.orig or ex)))
 
 
 def get_foreign_keys_metadata(
