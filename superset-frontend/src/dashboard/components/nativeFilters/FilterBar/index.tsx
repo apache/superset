@@ -33,7 +33,6 @@ import {
   DataMaskStateWithId,
   DataMaskWithId,
   Filter,
-  Filters,
   Divider,
   DataMask,
   isNativeFilter,
@@ -87,7 +86,12 @@ import {
 } from './utils';
 import { extractLabel } from '../selectors';
 import {
+  getCascadeStagedState,
+  getClearedValue,
+  hasDefaultToResolve,
+  isCascadeExempt,
   isHiddenSemanticCustomization,
+  subscribeCascadeReinit,
   withNativeFilterProvenance,
 } from '../utils';
 import { FiltersBarProps } from './types';
@@ -119,39 +123,6 @@ const EXCLUDED_URL_PARAMS: string[] = [
 ];
 
 const EMPTY_DATA_MASK_RECORD: Record<string, DataMask> = {};
-
-// Canonical cleared value for a filter of a given type. Range filters stage
-// [null, null] (bare null is ignored by RangeFilterPlugin's sync effect),
-// everything else stages null, which every plugin reads as "cleared" rather
-// than as the uninitialized state that re-applies defaults.
-const getClearedValue = (filterType?: string) =>
-  filterType === 'filter_range' ? [null, null] : null;
-
-// A time range is not scoped by anything a parent filter selects, so a parent
-// change has no opinion about it and leaves a dependent time filter alone
-// instead of discarding a choice the user made deliberately.
-const CASCADE_EXEMPT_FILTER_TYPES = new Set(['filter_time']);
-
-const isCascadeExempt = (filter: Filters[string] | undefined) =>
-  !!filter &&
-  'filterType' in filter &&
-  CASCADE_EXEMPT_FILTER_TYPES.has(filter.filterType ?? '');
-
-// Whether a filter has a default to resolve, and so is re-initialized by a
-// parent change rather than emptied: either the first option of its newly
-// scoped set, or a configured default. An all-null value is how a range filter
-// spells "no default", so it does not count as one.
-const hasDefaultToResolve = (filter: Filters[string] | undefined) => {
-  if (!filter || !('filterType' in filter)) return false;
-  if (filter.controlValues?.defaultToFirstItem) return true;
-  const configuredDefault = filter.defaultDataMask?.filterState?.value;
-  if (configuredDefault == null) return false;
-  return (
-    !Array.isArray(configuredDefault) ||
-    (configuredDefault.length > 0 &&
-      !configuredDefault.every(entry => entry === null))
-  );
-};
 
 const publishDataMask = debounce(
   async (
@@ -627,30 +598,11 @@ const FilterBar: FC<FiltersBarProps> = ({
             // evaluating their newly scoped options. Other children stage the
             // cleared value, so an unopened tab or a failed reload stays empty
             // instead of applying a default against stale options.
-            const stagesPendingValue =
-              !!childFilter?.controlValues?.defaultToFirstItem;
             const { filterState } = childMask;
             if (filterState) {
               const childIsRequired =
                 !!childFilter?.controlValues?.enableEmptyFilter;
-              // An auto-select child stages undefined and stays
-              // pending until its plugin has evaluated the re-scoped options;
-              // dependent filters wait for it before fetching their own.
-              const childAwaitsAutoSelect = isAutoSelectSingleValueEnabled(
-                childFilter?.filterType,
-                childFilter?.controlValues,
-              );
-              filterState.value =
-                stagesPendingValue || childAwaitsAutoSelect
-                  ? undefined
-                  : getClearedValue(childFilter?.filterType);
-              // The plugin of a pending child still reads the marker to tell
-              // the viewer an automatic pick was cleared.
-              if (!childAwaitsAutoSelect) {
-                filterState.autoSelected = undefined;
-              }
-              filterState.autoSelectPending =
-                childAwaitsAutoSelect || undefined;
+              Object.assign(filterState, getCascadeStagedState(childFilter));
               // Out-of-scope descendants are staged Apply-safe: an error
               // status would disable Apply one tab away. Apply still commits
               // their cleared mask (see cascadeClearedIdsRef), so the other
@@ -771,6 +723,43 @@ const FilterBar: FC<FiltersBarProps> = ({
 
     prevDataMaskAppliedRef.current = dataMaskApplied;
   }, [dataMaskApplied, setDataMaskSelected, dashboardId, previousDashboardId]);
+
+  // Dependents a Markdown link cleared in the applied state, mapped to whether
+  // they have a default to resolve.
+  const pendingLinkReinitRef = useRef<Map<string, boolean>>(new Map());
+  useEffect(
+    () =>
+      subscribeCascadeReinit(filterIds => {
+        filterIds.forEach(filterId => {
+          pendingLinkReinitRef.current.set(
+            filterId,
+            hasDefaultToResolve(filters[filterId]),
+          );
+        });
+      }),
+    [filters],
+  );
+
+  // Runs after the sync above has copied the link's applied state into the
+  // selection, so the latch is only set once the plugins see the parent's new
+  // value and the staged dependents, not the selection being replaced. The
+  // dependents are already applied, so those with a default commit what they
+  // resolve to as soon as it arrives, as after an Apply.
+  useEffect(() => {
+    const linkReinit = pendingLinkReinitRef.current;
+    if (!linkReinit.size) return;
+    pendingLinkReinitRef.current = new Map();
+    linkReinit.forEach((hasDefault, filterId) => {
+      if (hasDefault) awaitingReseedIdsRef.current.add(filterId);
+    });
+    setCascadeReinitTriggers(prev => {
+      const next = { ...prev };
+      linkReinit.forEach((_, filterId) => {
+        next[filterId] = (next[filterId] ?? 0) + 1;
+      });
+      return next;
+    });
+  }, [dataMaskApplied]);
 
   useEffect(() => {
     // embedded users can't persist filter combinations

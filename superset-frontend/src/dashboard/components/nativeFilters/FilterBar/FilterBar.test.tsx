@@ -51,6 +51,7 @@ import { FILTER_BAR_TEST_ID } from './utils';
 import FilterBar from '.';
 import { FILTERS_CONFIG_MODAL_TEST_ID } from '../FiltersConfigModal/FiltersConfigModal';
 import * as dataMaskActions from 'src/dataMask/actions';
+import { requestCascadeReinit } from '../utils';
 import * as loggerActions from 'src/logger/actions';
 import {
   LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECTED,
@@ -4389,6 +4390,127 @@ test('a search the user ran does not decide whether a dependent default survives
         ?.value,
     ).toEqual(['London']);
   });
+});
+
+// What a Markdown link to this dashboard does when it changes the parent: it
+// writes the parent's new mask and the child's staged mask straight to the
+// applied state, then asks the bar to re-initialize the child.
+async function followLinkToUk(
+  store: Store,
+  stagedChildId: string,
+  stagedValue: unknown,
+) {
+  await act(async () => {
+    store.dispatch(
+      dataMaskActions.updateDataMask(stagedChildId, {
+        extraFormData: {},
+        filterState: { value: stagedValue },
+      }),
+    );
+    store.dispatch(
+      dataMaskActions.updateDataMask(
+        parentId,
+        createDataMask(parentId, ['UK'], {
+          filters: [{ col: 'country', op: 'IN', val: ['UK'] }],
+        }),
+      ),
+    );
+    requestCascadeReinit([stagedChildId]);
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+}
+
+test('a dependent cleared by a Markdown link resolves its configured default without Apply', async () => {
+  setupCascadeCityData({
+    USA: ['New York', 'London'],
+    UK: ['London', 'Manchester'],
+  });
+  const { defaultChildId, state } = createCascadeDefaultState('London');
+  const store: Store = createStore(state, reducerIndex);
+  renderFilterBar(createOpenedBarProps(), undefined, store);
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  await followLinkToUk(store, defaultChildId, null);
+
+  await waitFor(() => {
+    expect(
+      (store.getState() as RootState).dataMask[defaultChildId]?.filterState
+        ?.value,
+    ).toEqual(['London']);
+  });
+  expect(
+    (store.getState() as RootState).dataMask[defaultChildId]?.extraFormData
+      ?.filters,
+  ).toEqual([{ col: 'city', op: 'IN', val: ['London'] }]);
+});
+
+test('a defaultToFirstItem dependent cleared by a Markdown link applies the first option of the new scope without Apply', async () => {
+  setupCascadeCityData({ USA: ['Champaign'], UK: ['London', 'Manchester'] });
+  const defaultFirstChildId = 'NATIVE_FILTER-cascade-default-first';
+  const defaultFirstChild = createFilter({
+    id: defaultFirstChildId,
+    name: 'Default City',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'city' } }],
+    cascadeParentIds: [parentId],
+    controlValues: { defaultToFirstItem: true },
+    chartsInScope: [18],
+  });
+  const baseState = createCascadeState();
+  const store: Store = createStore(
+    {
+      ...baseState,
+      nativeFilters: {
+        filters: {
+          [parentId]: baseState.nativeFilters.filters[parentId],
+          [defaultFirstChildId]: defaultFirstChild,
+        },
+        filtersState: {},
+      },
+      dashboardInfo: {
+        ...baseState.dashboardInfo,
+        metadata: {
+          native_filter_configuration: [
+            baseState.dashboardInfo.metadata.native_filter_configuration[0],
+            defaultFirstChild,
+          ],
+          chart_configuration: {},
+        },
+      },
+      dataMask: {
+        [parentId]: createDataMask(parentId, ['USA'], {
+          filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+        }),
+        [defaultFirstChildId]: createDataMask(
+          defaultFirstChildId,
+          ['Champaign'],
+          { filters: [{ col: 'city', op: 'IN', val: ['Champaign'] }] },
+        ),
+      },
+    },
+    reducerIndex,
+  );
+  renderFilterBar(createOpenedBarProps(), undefined, store);
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  await followLinkToUk(store, defaultFirstChildId, undefined);
+
+  await waitFor(() => {
+    expect(
+      (store.getState() as RootState).dataMask[defaultFirstChildId]?.filterState
+        ?.value,
+    ).toEqual(['London']);
+  });
+  expect(
+    (store.getState() as RootState).dataMask[defaultFirstChildId]?.extraFormData
+      ?.filters,
+  ).toEqual([{ col: 'city', op: 'IN', val: ['London'] }]);
 });
 
 const autoSelectChildId = 'NATIVE_FILTER-cascade-auto-city';
