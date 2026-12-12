@@ -118,6 +118,72 @@ def get_or_create_user(get_user, create_user) -> ab_models.User:
 
 
 @pytest.fixture(autouse=True, scope="session")
+def xdist_celery_worker() -> Any:
+    """
+    Under pytest-xdist, start a Celery worker per xdist worker.
+
+    The test config routes each xdist worker's tasks to its own queue
+    (``celery_gwN``) and points it at its own SQLite files, so the Celery
+    worker must run with the same ``PYTEST_XDIST_WORKER`` to read and write
+    the same metadata DB. Outside xdist this is a no-op and the externally
+    started worker (CI's ``celery-worker`` step) serves the default queue.
+    """
+    worker_id = os.environ.get("PYTEST_XDIST_WORKER")
+    if not worker_id or os.environ.get("XDIST_CELERY", "1") == "0":
+        yield
+        return
+
+    import atexit
+    import signal
+    import subprocess  # noqa: S404
+    import sys
+    import tempfile
+
+    def _die_with_parent() -> None:
+        # Linux: have the kernel SIGTERM the Celery worker if this xdist
+        # worker dies without reaching fixture teardown (crash, SIGKILL).
+        import ctypes
+
+        pr_set_pdeathsig = 1
+        ctypes.CDLL("libc.so.6", use_errno=True).prctl(pr_set_pdeathsig, signal.SIGTERM)
+
+    log_path = os.path.join(tempfile.gettempdir(), f"celery_{worker_id}.log")
+    with open(log_path, "w") as log_file:
+        proc = subprocess.Popen(  # noqa: S603
+            [
+                sys.executable,
+                "-m",
+                "celery",
+                "--app=superset.tasks.celery_app:app",
+                "worker",
+                "--pool=threads",
+                "--concurrency=2",
+                f"--hostname=celery_{worker_id}@%h",
+                f"--queues=celery_{worker_id}",
+            ],
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            env=os.environ.copy(),
+            preexec_fn=_die_with_parent if sys.platform == "linux" else None,  # noqa: PLW1509
+        )
+
+    def _stop() -> None:
+        if proc.poll() is not None:
+            return
+        proc.terminate()
+        try:
+            proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+    # Also stop it on interpreter exit, for runs that end without teardown.
+    atexit.register(_stop)
+    yield
+    _stop()
+
+
+@pytest.fixture(autouse=True, scope="session")
 def setup_sample_data() -> Any:
     # TODO(john-bodley): Determine a cleaner way of setting up the sample data without
     # relying on `tests.integration_tests.test_app.app` leveraging an `app` fixture
@@ -131,6 +197,14 @@ def setup_sample_data() -> Any:
         from superset.examples.css_templates import load_css_templates
 
         load_css_templates()
+
+        # `superset init` syncs Public to PUBLIC_ROLE_LIKE ("Gamma" in the test
+        # config). Tests expect an empty Public role unless they opt in via the
+        # `public_role_like_gamma` fixture, whose teardown empties it; in a
+        # single-process run some earlier file always did that first. Start
+        # every session (and every xdist worker) from that state explicitly.
+        security_manager.get_public_role().permissions = []
+        db.session.commit()
 
     yield
 

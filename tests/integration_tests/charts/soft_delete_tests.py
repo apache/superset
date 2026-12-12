@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from unittest.mock import patch
 
+import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
 from superset import security_manager
@@ -44,6 +45,44 @@ from tests.integration_tests.constants import (
     GAMMA_USERNAME,
 )
 from tests.integration_tests.insert_chart_mixin import InsertChartMixin
+from tests.integration_tests.test_app import app
+
+_SOFT_DELETE_DATASET: dict[str, int] = {}
+
+
+def _dataset_id() -> int:
+    """The id of the dataset this module's charts point at."""
+    return _SOFT_DELETE_DATASET["id"]
+
+
+@pytest.fixture(autouse=True, scope="module")
+def soft_delete_dataset() -> Any:
+    """
+    Build a dataset for this module's charts instead of assuming one with
+    ``id=1`` exists, which only held when an earlier file had loaded examples.
+    """
+    with app.app_context():
+        database = Database(
+            database_name="soft_delete_probe_db", sqlalchemy_uri="sqlite://"
+        )
+        db.session.add(database)
+        db.session.flush()
+        table = SqlaTable(
+            table_name="soft_delete_probe_tbl", database=database, schema=None
+        )
+        db.session.add(table)
+        db.session.commit()
+        _SOFT_DELETE_DATASET["id"] = table.id
+        database_id = database.id
+
+    yield
+
+    with app.app_context():
+        db.session.query(SqlaTable).filter(
+            SqlaTable.id == _SOFT_DELETE_DATASET.pop("id")
+        ).delete()
+        db.session.query(Database).filter(Database.id == database_id).delete()
+        db.session.commit()
 
 
 def _hard_delete_chart(chart_id: int) -> None:
@@ -79,7 +118,7 @@ class TestChartSoftDelete(InsertChartMixin, SupersetTestCase):
     def test_delete_chart_soft_deletes(self) -> None:
         """DELETE /api/v1/chart/<pk> sets deleted_at instead of removing."""
         admin_id = self.get_user("admin").id
-        chart = self.insert_chart("soft_delete_test", [admin_id], 1)
+        chart = self.insert_chart("soft_delete_test", [admin_id], _dataset_id())
         chart_id = chart.id
         self.login(ADMIN_USERNAME)
 
@@ -103,7 +142,7 @@ class TestChartSoftDelete(InsertChartMixin, SupersetTestCase):
     def test_soft_deleted_chart_excluded_from_get(self) -> None:
         """GET /api/v1/chart/<pk> returns 404 for a soft-deleted chart."""
         admin_id = self.get_user("admin").id
-        chart = self.insert_chart("invisible_chart", [admin_id], 1)
+        chart = self.insert_chart("invisible_chart", [admin_id], _dataset_id())
         chart_id = chart.id
         self.login(ADMIN_USERNAME)
 
@@ -118,7 +157,7 @@ class TestChartSoftDelete(InsertChartMixin, SupersetTestCase):
     def test_soft_deleted_chart_excluded_from_list(self) -> None:
         """GET /api/v1/chart/ should not include soft-deleted charts."""
         admin_id = self.get_user("admin").id
-        chart = self.insert_chart("listed_then_deleted", [admin_id], 1)
+        chart = self.insert_chart("listed_then_deleted", [admin_id], _dataset_id())
         chart_id = chart.id
         self.login(ADMIN_USERNAME)
 
@@ -135,7 +174,7 @@ class TestChartSoftDelete(InsertChartMixin, SupersetTestCase):
     def test_soft_deleted_chart_included_in_list_when_requested(self) -> None:
         """GET /api/v1/chart/ with chart_deleted_state=include returns deleted charts."""  # noqa: E501
         admin_id = self.get_user("admin").id
-        chart = self.insert_chart("listed_with_deleted", [admin_id], 1)
+        chart = self.insert_chart("listed_with_deleted", [admin_id], _dataset_id())
         chart_id = chart.id
         self.login(ADMIN_USERNAME)
 
@@ -160,8 +199,8 @@ class TestChartSoftDelete(InsertChartMixin, SupersetTestCase):
     def test_only_filter_returns_only_soft_deleted_charts(self) -> None:
         """chart_deleted_state=only excludes live rows and returns only deleted ones."""
         admin_id = self.get_user("admin").id
-        live_chart = self.insert_chart("only_live", [admin_id], 1)
-        deleted_chart = self.insert_chart("only_deleted", [admin_id], 1)
+        live_chart = self.insert_chart("only_live", [admin_id], _dataset_id())
+        deleted_chart = self.insert_chart("only_deleted", [admin_id], _dataset_id())
         live_id = live_chart.id
         deleted_id = deleted_chart.id
         self.login(ADMIN_USERNAME)
@@ -187,7 +226,7 @@ class TestChartSoftDelete(InsertChartMixin, SupersetTestCase):
         Deleted-state scoping mirrors the restore audience, so it must not lock
         editors out of their deleted charts."""
         alpha_id = self.get_user(ALPHA_USERNAME).id
-        chart = self.insert_chart("sd_editor_chart", [alpha_id], 1)
+        chart = self.insert_chart("sd_editor_chart", [alpha_id], _dataset_id())
         chart_id = chart.id
 
         chart.deleted_at = datetime(2026, 1, 1, 12, 0, 0)
@@ -217,10 +256,10 @@ class TestChartSoftDelete(InsertChartMixin, SupersetTestCase):
         via ``include`` or ``only``.
         """
         admin_id = self.get_user(ADMIN_USERNAME).id
-        chart = self.insert_chart("sd_acl_chart", [admin_id], 1)
+        chart = self.insert_chart("sd_acl_chart", [admin_id], _dataset_id())
         chart_id = chart.id
 
-        table = db.session.query(SqlaTable).get(1)
+        table = db.session.query(SqlaTable).get(_dataset_id())
         gamma_role = security_manager.find_role("Gamma")
         pvm = security_manager.add_permission_view_menu("datasource_access", table.perm)
         gamma_role.permissions.append(pvm)
@@ -270,7 +309,7 @@ class TestChartSoftDelete(InsertChartMixin, SupersetTestCase):
     def test_delete_already_soft_deleted_chart_returns_404(self) -> None:
         """DELETE on an already soft-deleted chart returns 404 (FR-008)."""
         admin_id = self.get_user("admin").id
-        chart = self.insert_chart("double_delete_test", [admin_id], 1)
+        chart = self.insert_chart("double_delete_test", [admin_id], _dataset_id())
         chart_id = chart.id
         self.login(ADMIN_USERNAME)
 
@@ -297,7 +336,7 @@ class TestChartSoftDelete(InsertChartMixin, SupersetTestCase):
         `commands/report/execute.py:_get_url`.
         """
         admin_id = self.get_user("admin").id
-        chart = self.insert_chart("blocked_by_report_test", [admin_id], 1)
+        chart = self.insert_chart("blocked_by_report_test", [admin_id], _dataset_id())
         chart_id = chart.id
 
         report = ReportSchedule(
@@ -346,7 +385,7 @@ class TestChartRestore(InsertChartMixin, SupersetTestCase):
     def test_restore_soft_deleted_chart(self) -> None:
         """POST /api/v1/chart/<uuid>/restore makes the chart visible again."""
         admin_id = self.get_user("admin").id
-        chart = self.insert_chart("restore_test", [admin_id], 1)
+        chart = self.insert_chart("restore_test", [admin_id], _dataset_id())
         chart_id = chart.id
         chart_uuid = str(chart.uuid)
         self.login(ADMIN_USERNAME)
@@ -377,7 +416,7 @@ class TestChartRestore(InsertChartMixin, SupersetTestCase):
         )
 
         admin_id = self.get_user("admin").id
-        chart = self.insert_chart("restore_fail_test", [admin_id], 1)
+        chart = self.insert_chart("restore_fail_test", [admin_id], _dataset_id())
         chart_id = chart.id
         chart_uuid = str(chart.uuid)
         self.login(ADMIN_USERNAME)
@@ -406,7 +445,7 @@ class TestChartRestore(InsertChartMixin, SupersetTestCase):
     def test_restore_active_chart_returns_404(self) -> None:
         """POST /api/v1/chart/<uuid>/restore on active chart returns 404."""
         admin_id = self.get_user("admin").id
-        chart = self.insert_chart("active_restore_test", [admin_id], 1)
+        chart = self.insert_chart("active_restore_test", [admin_id], _dataset_id())
         chart_id = chart.id
         chart_uuid = str(chart.uuid)
         self.login(ADMIN_USERNAME)
@@ -433,7 +472,7 @@ class TestChartRestore(InsertChartMixin, SupersetTestCase):
         exercise the mapping.
         """
         alpha = self.get_user(ALPHA_USERNAME)
-        chart = self.insert_chart("restore_perm_test", [alpha.id], 1)
+        chart = self.insert_chart("restore_perm_test", [alpha.id], _dataset_id())
         chart_id = chart.id
         chart_uuid = str(chart.uuid)
 
@@ -473,7 +512,7 @@ class TestChartRestore(InsertChartMixin, SupersetTestCase):
         admin = self.get_user("admin")
         admin_id = admin.id
 
-        chart = self.insert_chart("reattach_test_chart", [admin_id], 1)
+        chart = self.insert_chart("reattach_test_chart", [admin_id], _dataset_id())
         chart_id = chart.id
         chart_uuid = str(chart.uuid)
 
@@ -562,7 +601,7 @@ class TestChartRestore(InsertChartMixin, SupersetTestCase):
         alpha = self.get_user(ALPHA_USERNAME)
         alpha_id = alpha.id
 
-        chart = self.insert_chart("alpha_editable_chart", [alpha_id], 1)
+        chart = self.insert_chart("alpha_editable_chart", [alpha_id], _dataset_id())
         chart_id = chart.id
         chart_uuid = str(chart.uuid)
 
@@ -739,8 +778,8 @@ class TestChartArchiveListing(InsertChartMixin, SupersetTestCase):
         """``order_column:deleted_at`` sorts archived charts by deletion time
         (SQL-layer ordering, not merely field presence)."""
         admin_id = self.get_user("admin").id
-        older = self.insert_chart("arch_order_older", [admin_id], 1)
-        newer = self.insert_chart("arch_order_newer", [admin_id], 1)
+        older = self.insert_chart("arch_order_older", [admin_id], _dataset_id())
+        newer = self.insert_chart("arch_order_newer", [admin_id], _dataset_id())
         older_id, newer_id = older.id, newer.id
         older.deleted_at = datetime(2026, 1, 1, 12, 0, 0)
         newer.deleted_at = datetime(2026, 3, 1, 12, 0, 0)
@@ -768,8 +807,8 @@ class TestChartArchiveListing(InsertChartMixin, SupersetTestCase):
         """A ``deleted_at`` ``gt`` cutoff narrows the archive and composes with
         the deleted-state filter."""
         admin_id = self.get_user("admin").id
-        old = self.insert_chart("arch_cut_old", [admin_id], 1)
-        recent = self.insert_chart("arch_cut_recent", [admin_id], 1)
+        old = self.insert_chart("arch_cut_old", [admin_id], _dataset_id())
+        recent = self.insert_chart("arch_cut_recent", [admin_id], _dataset_id())
         old_id, recent_id = old.id, recent.id
         old.deleted_at = datetime(2026, 1, 1, 12, 0, 0)
         recent.deleted_at = datetime(2026, 6, 1, 12, 0, 0)
@@ -797,7 +836,7 @@ class TestChartArchiveListing(InsertChartMixin, SupersetTestCase):
         """A non-owner (Gamma) cannot restore another user's archived chart —
         the restore gate is owner/admin only (SC-003)."""
         admin_id = self.get_user(ADMIN_USERNAME).id
-        chart = self.insert_chart("arch_rbac_chart", [admin_id], 1)
+        chart = self.insert_chart("arch_rbac_chart", [admin_id], _dataset_id())
         chart_id = chart.id
         chart_uuid = str(chart.uuid)
         chart.deleted_at = datetime(2026, 1, 1, 12, 0, 0)
@@ -814,7 +853,7 @@ class TestChartArchiveListing(InsertChartMixin, SupersetTestCase):
     def test_purge_by_owner_permanently_deletes(self) -> None:
         """POST /api/v1/chart/<uuid>/purge hard-deletes an archived chart."""
         admin_id = self.get_user("admin").id
-        chart = self.insert_chart("arch_purge_chart", [admin_id], 1)
+        chart = self.insert_chart("arch_purge_chart", [admin_id], _dataset_id())
         chart_id = chart.id
         chart_uuid = str(chart.uuid)
         chart.deleted_at = datetime(2026, 1, 1, 12, 0, 0)
@@ -844,7 +883,7 @@ class TestChartArchiveListing(InsertChartMixin, SupersetTestCase):
         irreversibly delete a dashboard the caller was never checked against.
         """
         admin_id = self.get_user(ADMIN_USERNAME).id
-        chart = self.insert_chart("arch_uuid_collision", [admin_id], 1)
+        chart = self.insert_chart("arch_uuid_collision", [admin_id], _dataset_id())
         chart_id = chart.id
         shared_uuid = str(chart.uuid)
         chart.deleted_at = datetime(2026, 1, 1, 12, 0, 0)
@@ -904,7 +943,7 @@ class TestChartArchiveListing(InsertChartMixin, SupersetTestCase):
         was still in the archive.
         """
         admin_id = self.get_user(ADMIN_USERNAME).id
-        chart = self.insert_chart("arch_purge_raced", [admin_id], 1)
+        chart = self.insert_chart("arch_purge_raced", [admin_id], _dataset_id())
         chart_id = chart.id
         chart_uuid = str(chart.uuid)
         chart.deleted_at = datetime(2026, 1, 1, 12, 0, 0)
@@ -951,7 +990,7 @@ class TestChartArchiveListing(InsertChartMixin, SupersetTestCase):
         way to permanently destroy an object through a feature nobody can see.
         """
         admin_id = self.get_user(ADMIN_USERNAME).id
-        chart = self.insert_chart("arch_purge_flagoff", [admin_id], 1)
+        chart = self.insert_chart("arch_purge_flagoff", [admin_id], _dataset_id())
         chart_id = chart.id
         chart_uuid = str(chart.uuid)
         chart.deleted_at = datetime(2026, 1, 1, 12, 0, 0)
@@ -977,7 +1016,7 @@ class TestChartArchiveListing(InsertChartMixin, SupersetTestCase):
         goes off; clearing that state is reversible, so it stays available.
         """
         admin_id = self.get_user(ADMIN_USERNAME).id
-        chart = self.insert_chart("arch_restore_flagoff", [admin_id], 1)
+        chart = self.insert_chart("arch_restore_flagoff", [admin_id], _dataset_id())
         chart_uuid = str(chart.uuid)
         chart.deleted_at = datetime(2026, 1, 1, 12, 0, 0)
         db.session.commit()
@@ -996,7 +1035,7 @@ class TestChartArchiveListing(InsertChartMixin, SupersetTestCase):
         the archive on that answer.
         """
         admin_id = self.get_user(ADMIN_USERNAME).id
-        chart = self.insert_chart("arch_purge_blocked", [admin_id], 1)
+        chart = self.insert_chart("arch_purge_blocked", [admin_id], _dataset_id())
         chart_id = chart.id
         chart_uuid = str(chart.uuid)
         report = ReportSchedule(
@@ -1040,7 +1079,7 @@ class TestChartArchiveListing(InsertChartMixin, SupersetTestCase):
         """A non-owner (Gamma) cannot permanently delete another user's archived
         chart — purge is owner/admin only, mirroring restore (SC-003)."""
         admin_id = self.get_user(ADMIN_USERNAME).id
-        chart = self.insert_chart("arch_purge_rbac", [admin_id], 1)
+        chart = self.insert_chart("arch_purge_rbac", [admin_id], _dataset_id())
         chart_id = chart.id
         chart_uuid = str(chart.uuid)
         chart.deleted_at = datetime(2026, 1, 1, 12, 0, 0)
@@ -1058,7 +1097,7 @@ class TestChartArchiveListing(InsertChartMixin, SupersetTestCase):
         """The purge endpoint only operates on soft-deleted rows; a live chart
         returns 404 (use DELETE to archive first)."""
         admin_id = self.get_user("admin").id
-        chart = self.insert_chart("arch_purge_live", [admin_id], 1)
+        chart = self.insert_chart("arch_purge_live", [admin_id], _dataset_id())
         chart_id = chart.id
         chart_uuid = str(chart.uuid)
 
@@ -1075,7 +1114,7 @@ class TestChartArchiveListing(InsertChartMixin, SupersetTestCase):
         the ``ChartDeleteFailedError`` handler) rather than an unhandled 500 —
         mirroring the restore failure path."""
         admin_id = self.get_user("admin").id
-        chart = self.insert_chart("arch_purge_fail", [admin_id], 1)
+        chart = self.insert_chart("arch_purge_fail", [admin_id], _dataset_id())
         chart_id = chart.id
         chart_uuid = str(chart.uuid)
         chart.deleted_at = datetime(2026, 1, 1, 12, 0, 0)
@@ -1108,7 +1147,7 @@ class TestChartArchiveListing(InsertChartMixin, SupersetTestCase):
         deliberate refusal.
         """
         admin_id = self.get_user("admin").id
-        chart = self.insert_chart("arch_purge_bug", [admin_id], 1)
+        chart = self.insert_chart("arch_purge_bug", [admin_id], _dataset_id())
         chart_id = chart.id
         chart_uuid = str(chart.uuid)
         chart.deleted_at = datetime(2026, 1, 1, 12, 0, 0)
@@ -1134,7 +1173,7 @@ class TestAuditRequiredOnRestPurge(InsertChartMixin, SupersetTestCase):
         present to see it; a REST principal is not, so the route fails closed
         -- 422, entity untouched, nothing destroyed off the record."""
         admin_id = self.get_user("admin").id
-        chart = self.insert_chart("audit_required", [admin_id], 1)
+        chart = self.insert_chart("audit_required", [admin_id], _dataset_id())
         chart_id = chart.id
         chart_uuid = str(chart.uuid)
         chart.deleted_at = datetime(2026, 1, 1, 12, 0, 0)

@@ -558,13 +558,16 @@ class TestChartsCreateCommand(SupersetTestCase):
         """Test that the create chart command creates a chart"""
         user = security_manager.find_user(username="admin")
         mock_u_g.user = mock_c_g.user = mock_sm_g.user = user
+        energy_table = (
+            db.session.query(SqlaTable).filter_by(table_name="energy_usage").one()
+        )
         chart_data = {
             "slice_name": "new chart",
             "description": "new description",
             "viz_type": "new_viz_type",
             "params": json.dumps({"viz_type": "new_viz_type"}),
             "cache_timeout": 1000,
-            "datasource_id": 1,
+            "datasource_id": energy_table.id,
             "datasource_type": "table",
         }
         command = CreateChartCommand(chart_data)
