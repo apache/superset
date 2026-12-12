@@ -559,12 +559,16 @@ def _select_records(
     payload: dict[str, Any],
     form_data: dict[str, Any],
     fallback: Callable[[], list[dict[str, Any]]],
+    allow_explode: bool = False,
 ) -> tuple[list[dict[str, Any]], tuple[dict[str, Any], dict[str, Any]]]:
     """
     The records to log, and the payload and form data the curated arguments are
     taken from.
 
-    Without an ``explode`` key the payload itself is logged. A key that is present
+    ``explode`` is request input, so it is honored only for a view that opts in with
+    ``allow_explode``; for any other view the payload itself is logged, whatever the
+    request carries. Without an ``explode`` key the payload itself is logged. A key
+    that is present
     must hold the name of an approved batch field the request has, whose value
     decodes to a list of objects, and those events are the records, with the batch
     field left out of the curated inputs. Any other value, ``None`` and the empty
@@ -572,7 +576,7 @@ def _select_records(
     payload is logged but the validated identifiers of the request, and the curated
     arguments are taken from empty inputs, so a rejected batch reaches no argument.
     """
-    if "explode" not in payload:
+    if not allow_explode or "explode" not in payload:
         return [payload], (payload, form_data)
     explode_by = payload["explode"]
     if (
@@ -753,6 +757,7 @@ class AbstractEventLogger(ABC):
         log_to_statsd: bool = True,
         database: Any | None = None,
         include_request_data: bool = True,
+        allow_explode: bool = False,
         **payload_override: object,
     ) -> None:
         # pylint: disable=import-outside-toplevel
@@ -829,7 +834,7 @@ class AbstractEventLogger(ABC):
             return _fallback_identifiers(payload, object_ref, dashboard_id, slice_id)
 
         records, (curated_source, curated_form_source) = _select_records(
-            payload, form_data, fallback
+            payload, form_data, fallback, allow_explode
         )
         records = _redact_log_value(records, fallback)
 
@@ -859,6 +864,7 @@ class AbstractEventLogger(ABC):
         log_to_statsd: bool = True,
         include_request_data: bool = True,
         best_effort: bool = False,
+        allow_explode: bool = False,
         **kwargs: Any,
     ) -> Iterator[Callable[..., None]]:
         """
@@ -869,6 +875,8 @@ class AbstractEventLogger(ABC):
         :param include_request_data: whether to include form, query, JSON, and referrer
             data
         :param best_effort: whether event logger failures should be logged and ignored
+        :param allow_explode: whether the request's ``explode`` field may split its
+            ``events`` batch into one record per event; only the event log view sets it
         """
         payload_override = kwargs.copy()
         start = datetime.now()
@@ -885,6 +893,7 @@ class AbstractEventLogger(ABC):
                 object_ref,
                 log_to_statsd,
                 include_request_data=include_request_data,
+                allow_explode=allow_explode,
                 **payload_override,
             )
         except Exception as ex:  # pylint: disable=broad-except
