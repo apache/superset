@@ -755,7 +755,10 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
                 # default matched case
                 since_and_until.append(f"DATETIME('{part}')")
 
-        _since, _until = map(datetime_eval, since_and_until)
+        try:
+            _since, _until = map(datetime_eval, since_and_until)
+        except ValueError as ex:
+            raise TimeRangeParseFailError(time_range) from ex
     else:
         # Only an omitted time_range may use the legacy separate bounds.
         # Explicit values must resolve through the range grammar above.
