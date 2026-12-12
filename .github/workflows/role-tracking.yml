@@ -1,0 +1,103 @@
+name: Role Permission Tracking
+
+on:
+  pull_request:
+    types: [synchronize, opened, reopened, ready_for_review]
+    paths:
+      - 'superset/security/manager.py'
+      - 'superset/security/**'
+      - 'RESOURCES/STANDARD_ROLES.md'
+
+# Cancel previous workflow jobs for PRs
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  track-role-changes:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: "Checkout PR head"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+
+      - name: Extract role definitions from PR head
+        run: |
+          python scripts/extract_role_definitions.py --output head_roles.json
+
+      - name: "Checkout base branch"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          clean: false
+          path: base
+
+      - name: Extract role definitions from base
+        run: |
+          cd base
+          python scripts/extract_role_definitions.py --output ../base_roles.json
+
+      - name: "Restore PR head for comparison script"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          clean: false
+
+      - name: Compare role definitions
+        id: compare
+        run: |
+          python scripts/compare_role_definitions.py \
+            base_roles.json \
+            head_roles.json \
+            --format markdown \
+            --output role_changes.md \
+            --github-output
+
+      - name: Create or update PR comment
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('role_changes.md', 'utf8');
+            const {owner, repo} = context.repo;
+            const issue_number = context.payload.pull_request.number;
+            const comments = await github.paginate(
+              github.rest.issues.listComments,
+              {owner, repo, issue_number},
+            );
+            const existing = comments.find(
+              c =>
+                c.user.login === 'github-actions[bot]' &&
+                c.body.includes('Role Definitions:'),
+            );
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner, repo, comment_id: existing.id, body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner, repo, issue_number, body,
+              });
+            }
+
+      - name: Upload comparison artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: role-definitions-comparison
+          path: |
+            base_roles.json
+            head_roles.json
+            role_changes.md
+          retention-days: 30
