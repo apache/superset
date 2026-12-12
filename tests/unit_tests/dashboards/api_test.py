@@ -544,46 +544,30 @@ BAD_LIMITS_FIELDS = [
 ]
 
 
-@pytest.mark.parametrize(("limits", "field"), BAD_LIMITS_FIELDS)
+@pytest.mark.parametrize(
+    ("limits", "field", "enabled"),
+    [
+        (limits, field, enabled)
+        for enabled in (True, False)
+        # The flag off stores an unknown unit.
+        for limits, field in BAD_LIMITS_FIELDS
+        if enabled or field != "max_look_forward.time_grain"
+    ],
+)
 def test_put_dashboard_rejects_bad_time_range_limits(
     dashboard_for_put: Any,
     client: Any,
     full_api_access: None,
     mocker: MockerFixture,
-    limits_on: None,
+    enabled: bool,
     limits: Any,
     field: str | None,
 ) -> None:
+    """A bad shape is refused with the flag on or off; an unknown unit only on."""
     from superset.daos.dashboard import DashboardDAO
 
-    update = mocker.patch.object(DashboardDAO, "update")
-
-    response = client.put(
-        f"/api/v1/dashboard/{dashboard_for_put.id}",
-        json={"json_metadata": json.dumps({"time_range_limits": limits})},
-    )
-
-    assert response.status_code == 400
-    key = "json_metadata.time_range_limits"
-    assert list(response.json["message"]) == [f"{key}.{field}" if field else key]
-    update.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    ("limits", "field"),
-    [case for case in BAD_LIMITS_FIELDS if case[1] != "max_look_forward.time_grain"],
-)
-def test_put_dashboard_rejects_a_bad_shape_with_the_flag_off(
-    dashboard_for_put: Any,
-    client: Any,
-    full_api_access: None,
-    mocker: MockerFixture,
-    limits: Any,
-    field: str | None,
-) -> None:
-    from superset.daos.dashboard import DashboardDAO
-
-    set_flag(mocker, False)
+    set_flag(mocker, enabled)
+    set_global(mocker, DEMO_GLOBAL if enabled else None)
     update = mocker.patch.object(DashboardDAO, "update")
 
     response = client.put(
@@ -800,32 +784,15 @@ def test_put_dashboard_must_be_stricter_than_the_global(
     assert put(client, saved_dashboard, allowed).status_code == 200
     assert stored_policy(saved_dashboard) == allowed
 
-    response = put(client, saved_dashboard, limits_policy((13, "P1W")))
-    assert response.status_code == 422
-    assert response.json == {
-        "message": {
-            f"{SPAN}.quantity": ["Dashboard maximum span must be 12 weeks or less."]
+    for looser in ((13, "P1W"), (3, "P1M"), (2017, "PT1H")):
+        response = put(client, saved_dashboard, limits_policy(looser))
+        assert response.status_code == 422
+        assert response.json == {
+            "message": {
+                f"{SPAN}.quantity": ["Dashboard maximum span must be 12 weeks or less."]
+            }
         }
-    }
-    assert stored_policy(saved_dashboard) == allowed
-
-    response = put(client, saved_dashboard, limits_policy((3, "P1M")))
-    assert response.status_code == 422
-    assert response.json == {
-        "message": {
-            f"{SPAN}.quantity": ["Dashboard maximum span must be 12 weeks or less."]
-        }
-    }
-    assert stored_policy(saved_dashboard) == allowed
-
-    response = put(client, saved_dashboard, limits_policy((2017, "PT1H")))
-    assert response.status_code == 422
-    assert response.json == {
-        "message": {
-            f"{SPAN}.quantity": ["Dashboard maximum span must be 12 weeks or less."]
-        }
-    }
-    assert stored_policy(saved_dashboard) == allowed
+        assert stored_policy(saved_dashboard) == allowed
 
     hours = limits_policy((72, "PT1H"))
     assert put(client, saved_dashboard, hours).status_code == 200
@@ -986,12 +953,15 @@ def test_put_filters_refuses_a_time_range_default_outside_the_limits(
     }
 
 
-def test_put_filters_removes_the_parent_of_a_stale_time_range_filter(
+@pytest.mark.parametrize("edited", [False, True], ids=["only-unlinked", "renamed"])
+def test_put_filters_removing_the_parent_of_a_stale_time_range_filter(
     saved_dashboard: Any,
     client: Any,
     full_api_access: None,
     limits_on: None,
+    edited: bool,
 ) -> None:
+    """Unlinking a stale child from a removed parent saves; editing it is checked."""
     parent = time_range_filter("NATIVE_FILTER-parent", "Last week")
     child = {
         **time_range_filter("NATIVE_FILTER-child", "Last year"),
@@ -1001,46 +971,21 @@ def test_put_filters_removes_the_parent_of_a_stale_time_range_filter(
         {"native_filter_configuration": [parent, child]}
     )
     db.session.commit()
+    modified = {**child, "cascadeParentIds": []}
+    if edited:
+        modified["name"] = "Renamed"
 
     response = client.put(
         f"/api/v1/dashboard/{saved_dashboard.id}/filters",
-        json={
-            "deleted": ["NATIVE_FILTER-parent"],
-            "modified": [{**child, "cascadeParentIds": []}],
-        },
+        json={"deleted": ["NATIVE_FILTER-parent"], "modified": [modified]},
     )
 
-    assert response.status_code == 200
-    db.session.refresh(saved_dashboard)
-    assert json.loads(saved_dashboard.json_metadata)["native_filter_configuration"] == [
-        {**child, "cascadeParentIds": []}
-    ]
-
-
-def test_put_filters_checks_a_stale_default_edited_with_a_parent_removal(
-    saved_dashboard: Any,
-    client: Any,
-    full_api_access: None,
-    limits_on: None,
-) -> None:
-    parent = time_range_filter("NATIVE_FILTER-parent", "Last week")
-    child = {
-        **time_range_filter("NATIVE_FILTER-child", "Last year"),
-        "cascadeParentIds": ["NATIVE_FILTER-parent"],
-    }
-    saved_dashboard.json_metadata = json.dumps(
-        {"native_filter_configuration": [parent, child]}
-    )
-    db.session.commit()
-
-    response = client.put(
-        f"/api/v1/dashboard/{saved_dashboard.id}/filters",
-        json={
-            "deleted": ["NATIVE_FILTER-parent"],
-            "modified": [{**child, "name": "Renamed", "cascadeParentIds": []}],
-        },
-    )
-
+    if not edited:
+        assert response.status_code == 200
+        db.session.refresh(saved_dashboard)
+        metadata = json.loads(saved_dashboard.json_metadata)
+        assert metadata["native_filter_configuration"] == [modified]
+        return
     assert response.status_code == 422
     assert list(response.json["message"]) == [
         "modified.NATIVE_FILTER-child.defaultDataMask"
@@ -1149,18 +1094,16 @@ def test_flag_off_accepts_looser_values(
     assert post(client, limits_policy((0, "P1W"))).status_code == 400
 
 
-@pytest.mark.parametrize(
-    "global_policy, details",
-    [
-        ({}, {"source": "global", "field": "max_look_back"}),
-        (limits_policy(None, (0, "P1D"), (0, "P1D")), {"source": "global"}),
-        (
-            limits_policy((12, "P1W")),
-            {"source": "global", "field": "max_span.time_grain"},
-        ),
-    ],
-    ids=["empty", "zero-zero", "denylisted"],
-)
+# With P1W denylisted, each of these globals is unusable, for the reason given.
+BAD_GLOBALS = [
+    ({}, {"source": "global", "field": "max_look_back"}),
+    (limits_policy(None, (0, "P1D"), (0, "P1D")), {"source": "global"}),
+    (limits_policy((12, "P1W")), {"source": "global", "field": "max_span.time_grain"}),
+]
+BAD_GLOBAL_IDS = ["empty", "zero-zero", "denylisted"]
+
+
+@pytest.mark.parametrize("global_policy, details", BAD_GLOBALS, ids=BAD_GLOBAL_IDS)
 def test_bad_global_is_a_503(
     saved_dashboard: Any,
     client: Any,
@@ -1219,9 +1162,7 @@ def test_bad_global_is_a_503(
 
 
 @pytest.mark.parametrize(
-    "global_policy",
-    [{}, limits_policy(None, (0, "P1D"), (0, "P1D")), limits_policy((12, "P1W"))],
-    ids=["empty", "zero-zero", "denylisted"],
+    "global_policy", [policy for policy, _details in BAD_GLOBALS], ids=BAD_GLOBAL_IDS
 )
 def test_bad_global_only_blocks_a_changed_policy(
     saved_dashboard: Any,
