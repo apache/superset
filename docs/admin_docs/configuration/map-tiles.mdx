@@ -6,7 +6,27 @@ version: 1
 
 # Map tiles
 
-Superset uses OSM and Mapbox tiles by default. OSM is free but you still need setting your MAPBOX_API_KEY if you want to use mapbox maps.
+Map charts (the deck.gl charts and the point cluster map) draw their base map with one of
+two renderers, chosen per chart with the **Map Renderer** control:
+
+- **MapLibre** (`maplibre`) is open source and needs no API key. It draws OpenStreetMap
+  tiles and the other tile URLs listed in `DECKGL_BASE_MAP`.
+- **Mapbox** (`mapbox`) draws `mapbox://` styles and needs `MAPBOX_API_KEY`. Without a key
+  the Mapbox option is not offered (an existing chart that already uses it shows it disabled).
+
+## Default map renderer
+
+`DEFAULT_MAP_RENDERER` sets which renderer the **Map Renderer** control starts with on a new
+chart. It defaults to `maplibre` and can also be set with the `DEFAULT_MAP_RENDERER`
+environment variable:
+
+```python
+DEFAULT_MAP_RENDERER = "mapbox"
+MAPBOX_API_KEY = "your-mapbox-token"
+```
+
+Set it to `mapbox` only together with `MAPBOX_API_KEY`: when no key is configured, the
+control falls back to `maplibre`. Charts that already chose a renderer keep their choice.
 
 ## Setting map tiles
 

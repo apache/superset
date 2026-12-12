@@ -138,6 +138,21 @@ included when your formatter provides them (for example `celery.app.log.TaskForm
 Celery versions add a `worker_skip_logging_setup` setting with the same effect; once your Celery
 has it, set it in `CELERY_CONFIG` instead of connecting the receiver.
 
+### Log files with the Docker Compose setup
+
+The `worker` and `beat` services of the Docker Compose files start Celery through
+`docker/docker-bootstrap.sh`, which logs to standard error. To write the logs to a file
+instead, set `WORKER_LOG_FILE` (for `celery worker`) or `BEAT_LOG_FILE` (for `celery beat`),
+for example in `docker/.env-local`:
+
+```bash
+WORKER_LOG_FILE=/app/superset_home/celery-worker.log
+BEAT_LOG_FILE=/app/superset_home/celery-beat.log
+```
+
+Each is passed to Celery as `--logfile`, so it has no effect once the `setup_logging`
+receiver above is connected. Left unset (the default), no `--logfile` option is passed.
+
 ## Celery Flower
 
 Flower is a web based tool for monitoring the Celery cluster which you can install from pip:
