@@ -252,3 +252,39 @@ def test_unparsable_expression_keeps_quoted_names() -> None:
         'SUM("Order Amount") {% if x %}+ [Tax Rate]{% endif %}', "postgresql"
     )
     assert {"order amount", "tax rate"} <= names
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"seriesType": "line"},
+        {"legendOrientation": "top", "label_position": "top"},
+        {"comparison_type": "values", "sort_series_type": "sum"},
+        {"y_axis_title": "count", "x_axis_title": "value"},
+        {"label_colors": {"line": "#000000"}},
+        {"matrixify_mode_columns": "metrics"},
+        {"queryFields": {"columns": "groupby"}},
+    ],
+)
+def test_chart_settings_are_not_column_mentions(params: dict[str, Any]) -> None:
+    wanted = {"line", "top", "values", "sum", "count", "value", "metrics", "groupby"}
+    assert scan_chart_params(params, wanted) == {}
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"groupbyRows": ["line"]},
+        {"source": "line", "target": "other"},
+        {"source_category": "line", "target_category": "other"},
+        {"x_axis_sort": "line"},
+        {"spatial": {"type": "latlong", "latCol": "line", "lonCol": "other"}},
+        {"tooltip_columns": ["line"]},
+        {"metrics_b": ["line"]},
+        {"temporal_columns_lookup": {"line": True}},
+        {"point_radius_fixed": {"type": "metric", "value": {"column": "line"}}},
+        {"custom_plugin_setting": {"sqlExpression": "MAX(line)"}},
+    ],
+)
+def test_column_controls_still_match(params: dict[str, Any]) -> None:
+    assert scan_chart_params(params, {"line"}) == {"line": POSSIBLE}

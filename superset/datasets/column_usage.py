@@ -49,7 +49,61 @@ COLUMN_PARAM_KEYS = (
 )
 ADHOC_PARAM_KEYS = ("metric", "metrics", "adhoc_filters")
 SQL_PARAM_KEYS = ("where", "having")
-IGNORED_PARAM_KEYS = ("viz_type", "datasource", "slice_id", "dashboards")
+IGNORED_PARAM_KEYS = (
+    "viz_type",
+    "datasource",
+    "slice_id",
+    "dashboards",
+    "queryFields",
+    "url_params",
+)
+NAME_PARAM_KEYS = frozenset(
+    {
+        "column_config",
+        "end_time",
+        "entity",
+        "geojson",
+        "granularity",
+        "granularity_sqla",
+        "groupbyColumns",
+        "groupbyRows",
+        "id",
+        "name",
+        "order_by_cols",
+        "parent",
+        "series",
+        "size",
+        "source",
+        "source_category",
+        "start_time",
+        "target",
+        "target_category",
+        "temporal_columns_lookup",
+        "x",
+        "x_axis",
+        "x_axis_sort",
+        "y",
+        "y_axis",
+    }
+)
+NAME_KEY_WORDS = frozenset(
+    {
+        "col",
+        "cols",
+        "column",
+        "columns",
+        "dimension",
+        "dimensions",
+        "groupby",
+        "metric",
+        "metrics",
+        "spatial",
+        "subject",
+    }
+)
+SETTING_KEY_WORDS = frozenset(
+    {"color", "format", "label", "mode", "order", "position", "sort", "title", "type"}
+)
 VALUE_KEYS = (
     "aggregate",
     "clause",
@@ -75,6 +129,15 @@ def _expression_columns(expression: str, engine: str | None) -> frozenset[str]:
             part for groups in quoted for part in groups if part
         )
     return frozenset(names)
+
+
+def _holds_names(key: str) -> bool:
+    if key in NAME_PARAM_KEYS or key in COLUMN_PARAM_KEYS + ADHOC_PARAM_KEYS:
+        return True
+    words = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key).lower().split("_")
+    while len(words) > 1 and (words[-1].isdigit() or len(words[-1]) <= 1):
+        words.pop()
+    return words[-1] in NAME_KEY_WORDS and not SETTING_KEY_WORDS.intersection(words)
 
 
 def _add(hits: Hits, name: str, certainty: str) -> None:
@@ -107,15 +170,16 @@ def _scan_possible(  # noqa: C901
     hits: Hits,
     depth: int = 0,
     shadow: bool = True,
+    names: bool = True,
 ) -> None:
     if depth > MAX_DEPTH:
         return
     if isinstance(value, str):
+        if not names:
+            return
         lowered = value.lower()
         for name in metric_columns.get(lowered, ()):
             _add(hits, name, POSSIBLE)
-        # A saved-metric name only shadows a same-named column where a
-        # metric is expected; elsewhere the string names the column.
         if lowered in wanted and not (shadow and lowered in metric_columns):
             _add(hits, lowered, POSSIBLE)
         if value.startswith("["):
@@ -129,7 +193,7 @@ def _scan_possible(  # noqa: C901
     elif isinstance(value, list):
         for entry in value:
             _scan_possible(
-                entry, wanted, engine, metric_columns, hits, depth + 1, shadow
+                entry, wanted, engine, metric_columns, hits, depth + 1, shadow, names
             )
     elif isinstance(value, dict):
         if isinstance(sql := value.get("sqlExpression"), str):
@@ -138,11 +202,18 @@ def _scan_possible(  # noqa: C901
             ):
                 _add(hits, name, POSSIBLE)
         for key, entry in value.items():
-            if isinstance(key, str) and key.lower() in wanted:
+            if names and isinstance(key, str) and key.lower() in wanted:
                 _add(hits, key.lower(), POSSIBLE)
             if key not in VALUE_KEYS:
                 _scan_possible(
-                    entry, wanted, engine, metric_columns, hits, depth + 1, shadow
+                    entry,
+                    wanted,
+                    engine,
+                    metric_columns,
+                    hits,
+                    depth + 1,
+                    shadow,
+                    names or (isinstance(key, str) and _holds_names(key)),
                 )
 
 
@@ -168,6 +239,7 @@ def scan_chart_params(
                 metric_columns or {},
                 hits,
                 shadow="metric" in key.lower(),
+                names=_holds_names(key),
             )
     return hits
 
@@ -200,7 +272,6 @@ def scan_dashboard_filters(
 def _expand(
     names: frozenset[str], wanted: set[str], derived: dict[str, frozenset[str]]
 ) -> set[str]:
-    """Wanted columns in ``names``, plus those behind derived names in it."""
     found = set(names & wanted)
     for name in names:
         found |= derived.get(name, frozenset())
@@ -214,11 +285,6 @@ def _dataset_references(
     list[tuple[str, frozenset[str]]],
     dict[str, frozenset[str]],
 ]:
-    """Calculated columns and metrics referencing a wanted column.
-
-    Also returns the wanted columns behind each calculated column and metric
-    name, so a chart or metric using one of them by name is reported too.
-    """
     derived: dict[str, frozenset[str]] = {}
     calculated: list[tuple[str, frozenset[str]]] = []
     for column in dataset.columns:
