@@ -99,6 +99,21 @@ class SupersetAuthView(BaseSupersetView, AuthView):
         return super().render_app_template()
 
 
+class SecondFactorView(BaseSupersetView):
+    """SPA page asking for the second sign-in factor's code.
+
+    A view of its own, registered for every auth type, because
+    ``SupersetAuthView`` is skipped under ``AUTH_REMOTE_USER``.
+    """
+
+    route_base = "/login/second-factor"
+
+    @expose("/")
+    @no_cache
+    def challenge(self) -> WerkzeugResponse:
+        return super().render_app_template()
+
+
 class SupersetRegisterUserView(BaseSupersetView):
     route_base = "/register"
     activation_template = ""

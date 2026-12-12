@@ -34,6 +34,8 @@ import {
 } from 'src/features/userInfo/UserInfoModal';
 import { Icons, Collapse, Descriptions } from '@superset-ui/core/components';
 import { ApiKeyList } from 'src/features/apiKeys/ApiKeyList';
+import { TotpSection } from 'src/features/userInfo/TotpSection';
+import getBootstrapData from 'src/utils/getBootstrapData';
 
 const StyledHeader = styled.div`
   ${({ theme }) => css`
@@ -87,6 +89,9 @@ enum ModalType {
 
 export function UserInfo({ user }: { user: UserWithPermissionsAndRoles }) {
   const theme = useTheme();
+  const totpEnabled = Boolean(
+    getBootstrapData().common.conf.AUTH_SECOND_FACTOR_TOTP,
+  );
   const [modalState, setModalState] = useState({
     resetPassword: false,
     edit: false,
@@ -170,6 +175,7 @@ export function UserInfo({ user }: { user: UserWithPermissionsAndRoles }) {
             ...(isFeatureEnabled(FeatureFlag.FabApiKeyEnabled)
               ? ['apiKeys']
               : []),
+            ...(totpEnabled ? ['totp'] : []),
           ]}
           ghost
         >
@@ -227,6 +233,16 @@ export function UserInfo({ user }: { user: UserWithPermissionsAndRoles }) {
               key="apiKeys"
             >
               <ApiKeyList />
+            </Collapse.Panel>
+          )}
+          {totpEnabled && (
+            <Collapse.Panel
+              header={
+                <DescriptionTitle>{t('Authenticator app')}</DescriptionTitle>
+              }
+              key="totp"
+            >
+              <TotpSection />
             </Collapse.Panel>
           )}
         </Collapse>

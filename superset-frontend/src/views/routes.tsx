@@ -189,6 +189,10 @@ const ForgotPassword = lazyWithRetry(
     import(/* webpackChunkName: "ForgotPassword" */ 'src/pages/ForgotPassword'),
 );
 
+const SecondFactor = lazyWithRetry(
+  () => import(/* webpackChunkName: "SecondFactor" */ 'src/pages/SecondFactor'),
+);
+
 const ResetPassword = lazyWithRetry(
   () =>
     import(/* webpackChunkName: "ResetPassword" */ 'src/pages/ResetPassword'),
@@ -243,6 +247,11 @@ export const routes: Routes = [
   {
     path: RoutePaths.RESET_PASSWORD,
     Component: ResetPassword,
+    mobileSupported: true,
+  },
+  {
+    path: RoutePaths.SECOND_FACTOR,
+    Component: SecondFactor,
     mobileSupported: true,
   },
   { path: RoutePaths.LOGIN, Component: Login, mobileSupported: true },

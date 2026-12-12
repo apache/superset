@@ -1775,6 +1775,13 @@ class TestRolePermission(SupersetTestCase):
             ["PasswordRecoveryRestApi", "reset"],
             ["SupersetAuthView", "forgot_password"],
             ["SupersetAuthView", "reset_password"],
+            # The second sign-in factor runs before the user is signed in, so
+            # it is anonymous by design; every endpoint needs the signed
+            # pending-login state from a successful primary sign-in.
+            ["SecondFactorRestApi", "prompt"],
+            ["SecondFactorRestApi", "resend"],
+            ["SecondFactorRestApi", "verify"],
+            ["SecondFactorView", "challenge"],
             # Language pack endpoint serves JS bundle translations, no auth
             # needed; embedded dashboards fetch this without a guest-token
             # header, so it must be reachable unauthenticated.

@@ -12888,6 +12888,25 @@
         },
         "type": "object"
       },
+      "SecondFactorVerifySchema": {
+        "properties": {
+          "code": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "factor": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "factor"
+        ],
+        "type": "object"
+      },
       "SelectStarResponseSchema": {
         "properties": {
           "result": {
@@ -37070,6 +37089,81 @@
         ],
         "tags": [
           "Security Roles"
+        ]
+      }
+    },
+    "/api/v1/security/second_factor/prompt": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "The prompt"
+          },
+          "401": {
+            "description": "No pending sign-in; start over"
+          }
+        },
+        "security": [],
+        "summary": "Get the second-factor prompt",
+        "tags": [
+          "Security"
+        ]
+      }
+    },
+    "/api/v1/security/second_factor/resend": {
+      "post": {
+        "description": "At most three resends per pending sign-in, 30 seconds apart, and ten codes per user in 15 minutes.",
+        "responses": {
+          "200": {
+            "description": "A new code was sent"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "description": "No pending sign-in, already verified, or the user is locked; start over"
+          },
+          "429": {
+            "description": "Too many requests"
+          }
+        },
+        "security": [],
+        "summary": "Resend the second-factor code",
+        "tags": [
+          "Security"
+        ]
+      }
+    },
+    "/api/v1/security/second_factor/verify": {
+      "post": {
+        "description": "At most five attempts are accepted per pending sign-in; after that the user has to sign in again. Ten invalid codes in 15 minutes lock the user's sign-in until the window ends, and thirty in a UTC day lock it until that day ends.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecondFactorVerifySchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in; ``redirect`` is where to go next"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "description": "Wrong code, or ``start_over`` when the sign-in has expired or ran out of attempts"
+          },
+          "429": {
+            "description": "Too many requests"
+          }
+        },
+        "security": [],
+        "summary": "Verify the second-factor code",
+        "tags": [
+          "Security"
         ]
       }
     },
