@@ -17,7 +17,7 @@
 import logging
 from typing import Any, cast
 
-from flask import current_app as app, make_response, request, Response
+from flask import current_app as app, g, make_response, request, Response
 from flask_appbuilder.api import expose, protect, rison, safe
 from flask_appbuilder.api.schemas import get_list_schema
 from marshmallow import ValidationError
@@ -142,11 +142,16 @@ def _column_values_cache_key(
             if not context.is_guest:
                 material["semantic_user"] = context.principal_id
     elif isinstance(datasource, (SqlaTable, Query)) and datasource.database:
-        # An engine that filters rows per user returns different values per
-        # user, so the entry must be partitioned per user when per-user
-        # caching is enabled; without it every user with the same RLS
-        # shares one entry (#45898).
+        # Honor optional impersonation/user partitions as well as the
+        # mandatory OAuth connection identity partition below.
         add_impersonation_cache_key_if_needed(datasource.database, material)
+        if (
+            datasource.database.impersonate_user
+            and datasource.database.is_oauth2_enabled()
+        ):
+            # Only impersonating connections pass the caller's OAuth token to
+            # the engine. Keep that identity partition even with per-user caching off.
+            material["oauth_user_id"] = getattr(getattr(g, "user", None), "id", None)
         engine_spec = datasource.database.db_engine_spec
         if engine_spec.has_fetch_memory_cap():
             material["fetch_memory_cap"] = engine_spec.get_fetch_memory_cap()
@@ -167,10 +172,6 @@ def _column_values_cache_key(
         inner_rls := datasource.get_inner_rls_cache_key()
     ):
         material["inner_rls"] = inner_rls
-    # The query runs under the caller's connection identity, which an embedded
-    # credential or per-user caching makes part of the result.
-    if isinstance(datasource, (SqlaTable, Query)):
-        add_impersonation_cache_key_if_needed(datasource.database, material)
     return "col_values:" + hash_from_dict(material)
 
 
@@ -194,12 +195,12 @@ def get_cached_column_values(
 
     Callers must have authorized the datasource (``raise_for_access``) first:
     the key partitions entries by effective RLS (the datasource's own rules and
-    those of the tables its SQL reads) and, when per-user caching is enabled
-    (``CACHE_QUERY_BY_USER``, ``CACHE_IMPERSONATION`` with impersonation, or the
-    database's ``per_user_caching``), by user. Neither partition is an access
-    check; authorization still happens before any lookup. ``search`` must
-    already be stripped, with ``None`` for "no search", so equal queries
-    produce equal keys.
+    those of the tables its SQL reads), by OAuth2 caller identity when impersonation
+    is enabled, and, when per-user caching is enabled (``CACHE_QUERY_BY_USER``,
+    ``CACHE_IMPERSONATION`` with impersonation, or the database's
+    ``per_user_caching``), by user. None of these partitions is an access check;
+    authorization still happens before any lookup. ``search`` must already be
+    stripped, with ``None`` for "no search", so equal queries produce equal keys.
 
     Returns ``(values, cache_hit)``. ``force`` skips the read and refreshes
     the entry.
