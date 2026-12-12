@@ -34,7 +34,9 @@ import { dashboardInfoChanged } from 'src/dashboard/actions/dashboardInfo';
 import { HYDRATE_DASHBOARD } from 'src/dashboard/actions/hydrate';
 import getFormDataWithExtraFilters from 'src/dashboard/util/charts/getFormDataWithExtraFilters';
 import { CHART_TYPE } from '../../util/componentTypes';
-import DashboardContainer from './DashboardContainer';
+import DashboardContainer, {
+  hasActiveFiltersSelector,
+} from './DashboardContainer';
 import * as nativeFiltersActions from '../../actions/nativeFilters';
 import * as chartCustomizationActions from '../../actions/chartCustomizationActions';
 
@@ -1401,4 +1403,88 @@ test('waits for dashboard hydration before mounting cached charts', () => {
 
   expect(applyDashboardLabelsColorOnLoad).toHaveBeenCalled();
   expect(screen.getByTestId('mock-dashboard-grid')).toBeInTheDocument();
+});
+
+test('hasActiveFiltersSelector is false when no filter has a value', () => {
+  expect(
+    hasActiveFiltersSelector({
+      dataMask: {
+        'NATIVE_FILTER-1': { id: 'NATIVE_FILTER-1', filterState: {} },
+        'NATIVE_FILTER-2': {
+          id: 'NATIVE_FILTER-2',
+          filterState: { value: [] },
+        },
+        'NATIVE_FILTER-3': {
+          id: 'NATIVE_FILTER-3',
+          filterState: { value: null },
+        },
+      },
+    } as any),
+  ).toBe(false);
+});
+
+test('hasActiveFiltersSelector is true when a native filter or cross-filter has a value', () => {
+  expect(
+    hasActiveFiltersSelector({
+      dataMask: {
+        'NATIVE_FILTER-1': {
+          id: 'NATIVE_FILTER-1',
+          filterState: { value: ['CA'] },
+        },
+      },
+    } as any),
+  ).toBe(true);
+  expect(
+    hasActiveFiltersSelector({
+      dataMask: { 42: { id: 42, filterState: { value: ['Boys'] } } },
+    } as any),
+  ).toBe(true);
+});
+
+test('hasActiveFiltersSelector is true when filters are applied without a value', () => {
+  // Unmatched ?f= URL filter: only extraFormData.filters is set
+  expect(
+    hasActiveFiltersSelector({
+      dataMask: {
+        'NATIVE_FILTER-1': {
+          id: 'NATIVE_FILTER-1',
+          filterState: {},
+          extraFormData: {
+            filters: [{ col: 'country', op: 'IN', val: ['CA'] }],
+          },
+        },
+      },
+    } as any),
+  ).toBe(true);
+  // Select filter with the empty-filter option and nothing selected
+  expect(
+    hasActiveFiltersSelector({
+      dataMask: {
+        'NATIVE_FILTER-1': {
+          id: 'NATIVE_FILTER-1',
+          filterState: { value: null },
+          extraFormData: {
+            adhoc_filters: [
+              {
+                expressionType: 'SQL',
+                clause: 'WHERE',
+                sqlExpression: '1 = 0',
+              },
+            ],
+          },
+        },
+      },
+    } as any),
+  ).toBe(true);
+  expect(
+    hasActiveFiltersSelector({
+      dataMask: {
+        'NATIVE_FILTER-1': {
+          id: 'NATIVE_FILTER-1',
+          filterState: { value: null },
+          extraFormData: { filters: [], adhoc_filters: [] },
+        },
+      },
+    } as any),
+  ).toBe(false);
 });
