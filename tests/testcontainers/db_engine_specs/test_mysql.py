@@ -47,6 +47,7 @@ and hide behind it.
 
 import tempfile
 from collections.abc import Iterator
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -148,6 +149,63 @@ def test_get_columns_maps_native_types(engine: Engine) -> None:
         assert spec is not None
         assert spec.generic_type == GenericDataType.NUMERIC
         assert isinstance(spec.sqla_type, Integer)
+
+
+@pytest.mark.parametrize(
+    "pdf,value,expected",
+    [
+        ("epoch_ms", -1, datetime(1969, 12, 31, 23, 59, 59, 999000)),
+        ("epoch_ms", -1500, datetime(1969, 12, 31, 23, 59, 58, 500000)),
+        ("epoch_ms", -86400001, datetime(1969, 12, 30, 23, 59, 59, 999000)),
+        ("epoch_ms", 0, datetime(1970, 1, 1)),
+        ("epoch_ms", 1500, datetime(1970, 1, 1, 0, 0, 1, 500000)),
+        ("epoch_ms", 1700000000123, datetime(2023, 11, 14, 22, 13, 20, 123000)),
+        ("epoch_us", -1500999, datetime(1969, 12, 31, 23, 59, 58, 499001)),
+        ("epoch_us", 1500999, datetime(1970, 1, 1, 0, 0, 1, 500999)),
+    ],
+)
+def test_epoch_templates_convert_values_before_the_epoch(
+    engine: Engine, pdf: str, value: int, expected: datetime
+) -> None:
+    """
+    ``FROM_UNIXTIME`` returns NULL for negative values, so the generic
+    ``from_unixtime(({col}/1000))`` gave NULL for every pre-1970 millisecond
+    epoch. The epoch_ms template (which the default epoch_us template routes
+    through) converts them on a real BIGINT column.
+    """
+    template = getattr(MySQLEngineSpec, f"{pdf}_to_dttm")()
+    sql = (
+        f"SELECT {template.format(col='v')} "  # noqa: S608
+        f"FROM (SELECT CAST({value} AS SIGNED) AS v) AS t"
+    )
+    with engine.connect() as conn:
+        conn.execute(text("SET time_zone = '+00:00'"))
+        assert conn.execute(text(sql)).scalar() == expected
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (-1, datetime(1970, 1, 1, 4, 59, 59, 999000)),
+        (0, datetime(1970, 1, 1, 5, 0, 0)),
+        (1, datetime(1970, 1, 1, 5, 0, 0, 1000)),
+    ],
+)
+def test_epoch_ms_template_follows_a_non_utc_session_time_zone(
+    engine: Engine, value: int, expected: datetime
+) -> None:
+    """
+    Both branches of the epoch_ms template convert to the session time zone,
+    so values on either side of the epoch stay contiguous.
+    """
+    template = MySQLEngineSpec.epoch_ms_to_dttm()
+    sql = (
+        f"SELECT {template.format(col='v')} "  # noqa: S608
+        f"FROM (SELECT CAST({value} AS SIGNED) AS v) AS t"
+    )
+    with engine.connect() as conn:
+        conn.execute(text("SET time_zone = '+05:00'"))
+        assert conn.execute(text(sql)).scalar() == expected
 
 
 @pytest.fixture(scope="module")

@@ -1607,3 +1607,45 @@ def test_alias_unnamed_projections() -> None:
     assert PrestoEngineSpec.alias_unnamed_projections(sql) == (
         "SELECT regionkey, count(*) AS _col1 FROM nation GROUP BY regionkey"
     )
+
+
+@pytest.mark.parametrize(
+    "spec_path",
+    [
+        "superset.db_engine_specs.presto.PrestoEngineSpec",
+        "superset.db_engine_specs.trino.TrinoEngineSpec",
+    ],
+)
+def test_epoch_subsecond_templates_keep_milliseconds(spec_path: str) -> None:
+    """
+    ``{col}/1000`` is integer division for integer columns, which drops the
+    milliseconds and truncates pre-1970 values toward zero. The millisecond
+    template divides a DOUBLE instead; the microsecond one floors to whole
+    milliseconds in DECIMAL first, so large values aren't rounded through
+    DOUBLE.
+    """
+    from importlib import import_module
+
+    module_name, class_name = spec_path.rsplit(".", 1)
+    spec = getattr(import_module(module_name), class_name)
+    assert spec.epoch_ms_to_dttm() == "from_unixtime(CAST(({col}) AS DOUBLE) / 1000)"
+    assert spec.epoch_us_to_dttm() == (
+        "from_unixtime(floor(CAST(({col}) AS DECIMAL(38, 3)) / 1000) / 1000)"
+    )
+
+    expr = spec.get_timestamp_expr(column("ts"), "epoch_ms", "P1D")
+    assert str(expr.compile()) == (
+        "date_trunc('day', CAST(from_unixtime(CAST((ts) AS DOUBLE) / 1000) "
+        "AS TIMESTAMP))"
+    )
+
+
+def test_hive_keeps_the_generic_epoch_templates() -> None:
+    """
+    Hive's ``from_unixtime`` takes whole seconds (BIGINT), so it doesn't
+    inherit the DOUBLE-based Presto/Trino templates.
+    """
+    from superset.db_engine_specs.hive import HiveEngineSpec
+
+    assert HiveEngineSpec.epoch_ms_to_dttm() == "from_unixtime(({col}/1000))"
+    assert HiveEngineSpec.epoch_us_to_dttm() == "from_unixtime((({col}/1000)/1000))"

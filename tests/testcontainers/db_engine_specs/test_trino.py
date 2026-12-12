@@ -22,6 +22,7 @@ Trino, despite sharing lineage with Presto, is not.
 """
 
 from collections.abc import Iterator
+from datetime import datetime
 
 import pytest
 from sqlalchemy import (
@@ -31,6 +32,7 @@ from sqlalchemy import (
     Integer,
     MetaData,
     Table as SATable,
+    text,
 )
 from sqlalchemy.engine import Engine
 
@@ -102,3 +104,40 @@ def test_get_columns_maps_native_types(engine: Engine) -> None:
         assert spec is not None
         assert spec.generic_type == GenericDataType.NUMERIC
         assert isinstance(spec.sqla_type, Integer)
+
+
+@pytest.mark.parametrize(
+    "pdf,value,expected",
+    [
+        ("epoch_ms", -1, datetime(1969, 12, 31, 23, 59, 59, 999000)),
+        ("epoch_ms", -1500, datetime(1969, 12, 31, 23, 59, 58, 500000)),
+        ("epoch_ms", 1500, datetime(1970, 1, 1, 0, 0, 1, 500000)),
+        ("epoch_ms", 253402300799999, datetime(9999, 12, 31, 23, 59, 59, 999000)),
+        ("epoch_us", -1500999, datetime(1969, 12, 31, 23, 59, 58, 499000)),
+        ("epoch_us", 1500999, datetime(1970, 1, 1, 0, 0, 1, 500000)),
+        (
+            "epoch_us",
+            253402300799999999,
+            datetime(9999, 12, 31, 23, 59, 59, 999000),
+        ),
+    ],
+)
+def test_epoch_templates_keep_subsecond_and_pre_epoch_values(
+    engine: Engine, pdf: str, value: int, expected: datetime
+) -> None:
+    """
+    The epoch_ms/epoch_us templates keep milliseconds and floor pre-1970 values
+    on a real BIGINT column. The generic ``from_unixtime(({col}/1000))`` does
+    integer division, which drops the milliseconds and truncates -1 ms up to
+    1970-01-01 00:00:00.
+    """
+    template = getattr(TrinoEngineSpec, f"{pdf}_to_dttm")()
+    sql = (
+        # ``from_unixtime`` returns a TIMESTAMP WITH TIME ZONE in the session
+        # time zone, which follows the client's; read it as UTC.
+        f"SELECT CAST({template.format(col='v')} AT TIME ZONE 'UTC' "  # noqa: S608
+        "AS TIMESTAMP(3)) "
+        f"FROM (VALUES BIGINT '{value}') AS t(v)"
+    )
+    with engine.connect() as conn:
+        assert conn.execute(text(sql)).scalar() == expected
