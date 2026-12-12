@@ -153,6 +153,21 @@ assists people when migrating to a new version.
   during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory
   for reconfiguration.
 
+- The database connection modal reads `DB_CONNECTION_ALERTS` in `superset_text.yml` differently.
+  `DEFAULT` now renders as one line on the connection step, whose link opens the addresses from
+  `REGIONAL_IPS` with a copy button. New optional keys `lead`, `link`, `popover_title` and
+  `popover_description` set that copy; `message` and `description` still work as the popover's
+  title and text, and as the line itself when no addresses are configured. `REGIONAL_IPS` values
+  are split into separate addresses on ` / `, commas or new lines (CIDR ranges stay whole).
+  Values may also be YAML lists. Pattern matching is unchanged: every key, `default` included, is a hostname pattern, the last match wins, and `default` applies when nothing matches.
+  `REGIONAL_IPS` is displayed only when `DEFAULT` is configured.
+  Without addresses, the notice displays only the first available value from `lead`, `description`, or `message`, in that order.
+  When `ADD_DATABASE` is configured, the built-in "Any databases that allow connections via SQL Alchemy URIs can be added." sentence is omitted.
+  `ADD_DATABASE.message` is no longer an alert title: it is shown inline before the contact link.
+  The built-in "Additional fields may be required" and Google Sheets notices were removed.
+  Reworded text (help, notices and the Snowflake `Account identifier` label) stays untranslated
+  until the catalogs catch up; other field labels and the step indicator keep their existing text.
+
 - [47041](https://github.com/apache/superset/pull/47041): Columns of type `TIME` (time of
   day with no date part, including `TIME WITH TIME ZONE`) are no longer classified as
   temporal. New datasets and newly synced columns of that type are not marked
