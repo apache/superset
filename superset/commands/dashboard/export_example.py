@@ -456,7 +456,7 @@ def remap_position(
             continue
         if isinstance(value, dict):
             updated_value = value.copy()
-            if "children" in updated_value:
+            if isinstance(updated_value.get("children"), list):
                 updated_value["children"] = [
                     child
                     for child in updated_value["children"]

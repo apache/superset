@@ -33,6 +33,7 @@ from superset.commands.dashboard.export_example import (
     export_dataset_data,
     export_dataset_yaml,
     ExportExampleCommand,
+    remap_position,
     sanitize_filename,
 )
 from superset.common.db_query_status import QueryStatus
@@ -624,3 +625,15 @@ def test_export_example_command_exports_all_definitions_with_full_access() -> No
     assert "datasets/table_two.yaml" in files
     assert "charts/Chart_One.yaml" in files
     assert "charts/Chart_Two.yaml" in files
+
+
+def test_remap_position_tolerates_null_children() -> None:
+    position = {
+        "ROOT_ID": {"type": "ROOT", "children": None},
+        "CHART-a": {"type": "CHART", "meta": {"chartId": 1}},
+    }
+
+    result = remap_position(position, {1: "uuid-a"}, set())
+
+    assert result["ROOT_ID"]["children"] is None
+    assert result["CHART-a"]["meta"]["uuid"] == "uuid-a"
