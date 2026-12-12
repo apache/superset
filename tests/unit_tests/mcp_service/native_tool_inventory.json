@@ -647,14 +647,14 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "compact_description_chars": 275,
-      "description_chars": 1256,
+      "compact_description_chars": 292,
+      "description_chars": 2173,
       "entry_bytes": {
-        "structured": 7528,
-        "text_only": 2516
+        "structured": 11136,
+        "text_only": 3722
       },
-      "input_schema_bytes": 978,
-      "output_schema_bytes": 4996
+      "input_schema_bytes": 1255,
+      "output_schema_bytes": 7398
     },
     "get_database_info": {
       "annotations": {
@@ -1320,12 +1320,12 @@
         "readOnlyHint": false
       },
       "compact_description_chars": 190,
-      "description_chars": 1149,
+      "description_chars": 1662,
       "entry_bytes": {
-        "structured": 8021,
-        "text_only": 6060
+        "structured": 12524,
+        "text_only": 10563
       },
-      "input_schema_bytes": 4528,
+      "input_schema_bytes": 8511,
       "output_schema_bytes": 1945
     },
     "manage_dashboard_owners": {
@@ -1370,11 +1370,27 @@
       "compact_description_chars": 146,
       "description_chars": 1567,
       "entry_bytes": {
-        "structured": 15293,
-        "text_only": 12962
+        "structured": 15465,
+        "text_only": 13134
       },
-      "input_schema_bytes": 11075,
+      "input_schema_bytes": 11247,
       "output_schema_bytes": 2315
+    },
+    "move_dashboard_component": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "compact_description_chars": 151,
+      "description_chars": 1991,
+      "entry_bytes": {
+        "structured": 7125,
+        "text_only": 4310
+      },
+      "input_schema_bytes": 1992,
+      "output_schema_bytes": 2799
     },
     "open_sql_lab_with_context": {
       "annotations": {
@@ -1651,12 +1667,12 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 683070,
-      "text_only": 279640
+      "structured": 698479,
+      "text_only": 289832
     },
     "compact_catalog_bytes": {
-      "structured": 612278,
-      "text_only": 208848
+      "structured": 624373,
+      "text_only": 215726
     },
     "largest_entry": {
       "structured": {
@@ -1664,10 +1680,10 @@
         "name": "update_chart"
       },
       "text_only": {
-        "bytes": 12962,
+        "bytes": 13134,
         "name": "manage_native_filters"
       }
     },
-    "tool_count": 103
+    "tool_count": 104
   }
 }
