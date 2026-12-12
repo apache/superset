@@ -4888,6 +4888,29 @@ def test_table_derived_small_number_format_uses_its_own_currency() -> None:
     assert formatted["% My Metric"].tolist() == ["$ 10.0"]
 
 
+def test_table_derived_small_number_format_blank_and_cleared_currency() -> None:
+    """
+    A blank small-number format is unset, and a cleared currency drops ``$``.
+
+    The blank case needs a value the raw fallback and SMART_NUMBER render
+    differently, or an unstripped blank would pass unnoticed. A ``currencyFormat``
+    object, even an empty one, makes ``getSmallNumberFormatter`` build a
+    ``CurrencyFormatter``, which strips ``$``; without one the ``$`` stays.
+    """
+    df = pd.DataFrame({"m": [0.123456], "m__P1D": [0]})
+    column_config = {
+        "Main m": {"d3SmallNumberFormat": "$.2f", "currencyFormat": {}},
+        "# m": {"d3SmallNumberFormat": "$.2f"},
+        "△ m": {"d3SmallNumberFormat": "  "},
+    }
+
+    formatted = table(df, comparison_form_data(column_config=column_config))
+
+    assert formatted["Main m"].tolist() == ["0.12"]
+    assert formatted["# m"].tolist() == ["$0.00"]
+    assert formatted["△ m"].tolist() == ["0.1235"]
+
+
 def test_table_derives_for_a_verbose_renamed_metric() -> None:
     """
     The offset is read off the query's labels, not the verbose ones.
