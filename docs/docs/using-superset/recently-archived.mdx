@@ -463,7 +463,7 @@ Settings in `superset_config.py`:
 | Setting | Default | Meaning |
 |---|---|---|
 | `PURGE_AUDIT_PRUNING_ENABLED` | `False` | Turns pruning on. Only the literal `True` enables it; any other non-boolean value is logged at startup and pruning stays off. |
-| `PURGE_AUDIT_OPERATIONAL_RETENTION_DAYS` | `90` | Age, in days, after which operational records are removed. A zero, negative or non-integer value skips that category for the run. |
+| `PURGE_AUDIT_OPERATIONAL_RETENTION_DAYS` | `90` | Age, in days, after which operational records are removed. A whole number of days; a numeric string such as `"30"` also works. A zero, negative, fractional, boolean or non-numeric value skips that category for the run. |
 | `PURGE_AUDIT_EVIDENCE_RETENTION_DAYS` | `None` | Set a positive number of days to let completed-destruction evidence older than that expire. Only set it if your compliance policy allows it. |
 | `PURGE_AUDIT_PRUNING_BATCH_SIZE` | `50` | Candidate rows per batch, an integer from 1 to 100. Any other value skips the whole run and reports the key. |
 
@@ -502,7 +502,9 @@ Before you enable it:
   lock through its delete, so a purge's audit write can wait on it. On
   PostgreSQL with no lock timeout the write waits and succeeds; with a lock or
   statement timeout, on MySQL (`innodb_lock_wait_timeout`) and on SQLite, it
-  fails instead, and that purge cycle is retried on its next run. Lock time
+  fails instead. What happens next depends on the caller: the scheduled purge
+  task skips that cycle and retries on its next run, the REST purge refuses,
+  and the CLI `force-purge` goes ahead without an audit record. Lock time
   grows with the batch size and how much history each entity has. Run pruning
   off-peak if the overlap is noticeable. MySQL before 8.0, MariaDB before 10.2,
   SQLite before 3.25 and unrecognized versions use a different query plan that
