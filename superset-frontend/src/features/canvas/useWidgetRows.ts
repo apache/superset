@@ -43,6 +43,14 @@ export interface WidgetRows extends PlacementData {
   datasource?: string;
 }
 
+/** The column the server groups by the grain: the first non-empty dimension. */
+function grainedColumn(binding: DataBinding | undefined) {
+  const column = binding?.dimensions?.find(Boolean);
+  return binding?.timeGrain && column
+    ? { column, grain: binding.timeGrain }
+    : undefined;
+}
+
 /** Restrict the shared normalizer to server responses and fixed transport errors. */
 function canNormalizeError(
   error: unknown,
@@ -131,6 +139,7 @@ export function useWidgetRows(
       draftToken,
       versionUuid,
       filters: selected,
+      grained: grainedColumn(binding),
     })
       .then(data => {
         if (!cancelled) {
@@ -150,7 +159,7 @@ export function useWidgetRows(
           if (canNormalizeError(input)) {
             const clientError = await getClientErrorObject(input);
             if (clientError.error) message = clientError.error;
-            status = clientError.status;
+            ({ status } = clientError);
             errorType = clientError.errors?.[0]?.error_type;
           }
         } catch {

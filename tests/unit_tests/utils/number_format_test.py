@@ -560,6 +560,35 @@ def test_number_format_branch_coverage(
     assert format_number_with_config(d3_format, None, value) == expected
 
 
+@pytest.mark.parametrize(
+    "d3_format,value,expected",
+    [
+        ("SMART_NUMBER", 0.0009994, "999µ"),
+        ("SMART_NUMBER", 0.00099949999, "999µ"),
+        ("SMART_NUMBER", 0.0009995, "0.001"),
+        ("SMART_NUMBER", 0.0009999, "0.001"),
+        ("SMART_NUMBER", -0.000999, "-999µ"),
+        ("SMART_NUMBER", -0.0009995, "-0.001"),
+        ("SMART_NUMBER", -0.0009999, "-0.001"),
+        ("SMART_NUMBER_SIGNED", 0.0009999, "+0.001"),
+        ("SMART_NUMBER_SIGNED", -0.0009996, "-0.001"),
+    ],
+)
+def test_smart_number_just_under_one_thousandth_does_not_roll_over_to_kilo_micro(
+    d3_format: str, value: float, expected: str
+) -> None:
+    assert format_number_with_config(d3_format, None, value) == expected
+
+
+def test_currency_smart_number_just_under_one_thousandth() -> None:
+    assert (
+        format_number_with_config(
+            None, {"symbol": "USD", "symbolPosition": "prefix"}, 0.0009996
+        )
+        == "$ 0.001"
+    )
+
+
 def test_default_helper_and_whole_float_fallback() -> None:
     assert format_default(1000, ",") == "1,000"
     assert format_number_with_config(None, None, 42.0) == "42"

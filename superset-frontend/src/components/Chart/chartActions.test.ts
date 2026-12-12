@@ -40,6 +40,7 @@ import { handleChartDataResponse } from 'src/components/Chart/chartAction';
 import * as dataMaskActions from 'src/dataMask/actions';
 
 import configureMockStore from 'redux-mock-store';
+import { waitFor } from 'spec/helpers/testing-library';
 import thunk from 'redux-thunk';
 import { initialState } from 'src/SqlLab/fixtures';
 
@@ -430,6 +431,30 @@ test('should handle the bigint without regression', async () => {
   );
 });
 
+test('should send BigInt filter values in the chart data request body', async () => {
+  await runChartActionTest(
+    async () => {
+      buildV1ChartDataPayloadStub.mockResolvedValue({
+        queries: [
+          { filters: [{ col: 'id', op: 'IN', val: [284093548321816582n] }] },
+        ],
+      } as unknown as Awaited<
+        ReturnType<typeof exploreUtils.buildV1ChartDataPayload>
+      >);
+
+      await actions.getChartDataRequest({
+        formData: fakeMetadata as QueryFormData,
+      });
+
+      expect(fetchMock.callHistory.calls(MOCK_URL)).toHaveLength(1);
+      expect(fetchMock.callHistory.calls(MOCK_URL)[0].options.body).toBe(
+        '{"queries":[{"filters":[{"col":"id","op":"IN","val":["284093548321816582"]}]}]}',
+      );
+    },
+    { v1: true },
+  );
+});
+
 test('handleChartDataResponse should return result if GlobalAsyncQueries flag is disabled', async () => {
   await runChartActionTest(
     async () => {
@@ -677,6 +702,11 @@ test('rejects rather than treating a repeat 202 body as chart data', async () =>
       expect(initialBody.async_mode).toBe(true);
       expect(typeof initialBody.tab_id).toBe('string');
       expect(initialBody.tab_id.length).toBeGreaterThan(0);
+      // A non-forced read-back is marked too (as a query arg, so an older
+      // backend ignores it); the submit is not.
+      expect(history[0].url).not.toContain('async_read_back');
+      expect(history[1].url).toContain('async_read_back=true');
+      expect(String(history[1].options.body)).not.toContain('async_read_back');
     },
     { v1: true, asyncQuery: true },
   );
@@ -725,6 +755,10 @@ test('re-issues synchronously after async completion, reading the warm cache', a
       // The submit opts into async; the re-issue is synchronous (no new GTF task).
       expect(String(history[0].options.body)).toContain('async_mode');
       expect(String(history[1].options.body)).not.toContain('async_mode');
+      // Only the read-back carries the event-log marker, so it is not counted
+      // as an independent cache hit.
+      expect(history[0].url).not.toContain('async_read_back');
+      expect(history[1].url).toContain('async_read_back=true');
       // The forced-refresh nonce IS the async task's UUID: the submit carries
       // none (the worker stamps each query with its own task id and records the
       // marker), and the synchronous re-issue carries the 202's task_ids as the
@@ -920,7 +954,7 @@ test('exploreJSON fails a chart without a datasource with an access error instea
     expect(result).toEqual([]);
     expect(getChartDataRequestSpy).not.toHaveBeenCalled();
     expect(dispatchMock).toHaveBeenCalledTimes(1);
-    const [action] = dispatchMock.mock.calls[0];
+    const [[action]] = dispatchMock.mock.calls;
     expect(action.type).toBe(actions.CHART_UPDATE_FAILED);
     expect(action.key).toBe(9);
     expect(action.queriesResponse[0].errors[0].error_type).toBe(
@@ -954,4 +988,44 @@ test('exploreJSON aborts a query already running for a chart that turns out to h
   // rather than overwriting the access error.
   expect(pending.signal.aborted).toBe(true);
   expect(dispatchMock.mock.calls[0][0].type).toBe(actions.CHART_UPDATE_FAILED);
+});
+
+test('redirectSQLLab shows a toast instead of opening SQL Lab when the response has no query', async () => {
+  await runChartActionTest(
+    async () => {
+      // Roles without "can view query on Dashboard" get the result without
+      // the generated SQL.
+      const postSpy = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+        json: { result: [{ language: 'sql' }] },
+      } as unknown as Awaited<ReturnType<typeof SupersetClient.post>>);
+      const addDangerToastSpy = jest.spyOn(toastActions, 'addDangerToast');
+      const history = { push: jest.fn() };
+
+      try {
+        actions.redirectSQLLab(
+          { viz_type: 'my_viz', datasource: '1__table' } as QueryFormData,
+          history as unknown as Parameters<typeof actions.redirectSQLLab>[1],
+        )(
+          dispatch as unknown as actions.ChartThunkDispatch,
+          mockGetState as unknown as () => actions.RootState,
+          undefined,
+        );
+
+        await waitFor(() =>
+          expect(
+            addDangerToastSpy.mock.calls.length +
+              history.push.mock.calls.length,
+          ).toBeGreaterThan(0),
+        );
+
+        expect(postSpy).toHaveBeenCalled();
+        expect(addDangerToastSpy).toHaveBeenCalledWith('No SQL query found');
+        expect(history.push).not.toHaveBeenCalled();
+      } finally {
+        addDangerToastSpy.mockRestore();
+        postSpy.mockRestore();
+      }
+    },
+    { v1: true },
+  );
 });

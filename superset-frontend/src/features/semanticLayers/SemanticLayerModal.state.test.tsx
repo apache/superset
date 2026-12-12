@@ -372,6 +372,26 @@ test.each(backfillCases)(
   },
 );
 
+test('a read-only advanced default is saved while the section is collapsed', async () => {
+  expect.hasAssertions();
+  await setup({ warehouse: 'wh' }, {
+    type: 'object',
+    properties: {
+      warehouse: { type: 'string', title: 'Warehouse' },
+      region: {
+        type: 'string',
+        title: 'Region',
+        readOnly: true,
+        default: 'us-east-1',
+        'x-advanced': true,
+      },
+    },
+  } as JsonSchema);
+  expect(screen.queryByRole('textbox', { name: 'Region' })).toBeNull();
+  await save({ warehouse: 'wh', region: 'us-east-1' });
+  expect(screen.queryByRole('textbox', { name: 'Region' })).toBeNull();
+});
+
 test('editing a self-dependent field preserves its own value', async () => {
   expect.hasAssertions();
   const selfDependentSchema = {

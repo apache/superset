@@ -1677,6 +1677,14 @@
             "nullable": true,
             "type": "array"
           },
+          "dimension_grains": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "description": "Explicit semantic dimension grains; null selects native.",
+            "type": "object"
+          },
           "having": {
             "description": "HAVING clause to be added to aggregate queries using AND operator.",
             "type": "string"
@@ -1732,8 +1740,9 @@
             "example": "country"
           },
           "grain": {
-            "description": "Optional time grain for temporal filters",
+            "description": "Optional time grain for temporal filters. Omit it to use the dimension's default; null compares the native value.",
             "example": "PT1M",
+            "nullable": true,
             "type": "string"
           },
           "isExtra": {
@@ -4686,7 +4695,7 @@
             "type": "boolean"
           },
           "offset": {
-            "type": "integer"
+            "type": "number"
           },
           "order_by_choices": {
             "items": {
@@ -6684,7 +6693,7 @@
           },
           "offset": {
             "description": "Dataset offset.",
-            "type": "integer"
+            "type": "number"
           },
           "order_by_choices": {
             "description": "List of order by columns.",
@@ -7370,7 +7379,7 @@
           },
           "offset": {
             "nullable": true,
-            "type": "integer"
+            "type": "number"
           },
           "order_by_choices": {
             "readOnly": true
@@ -8062,7 +8071,7 @@
           },
           "offset": {
             "nullable": true,
-            "type": "integer"
+            "type": "number"
           },
           "partition_column": {
             "maxLength": 250,
@@ -10690,7 +10699,7 @@
           "log_retention": {
             "description": "How long to keep the logs around for this report (in days)",
             "example": 90,
-            "minimum": 1,
+            "minimum": 0,
             "type": "integer"
           },
           "name": {
@@ -12977,6 +12986,9 @@
             "nullable": true,
             "type": "integer"
           },
+          "configuration": {
+            "type": "object"
+          },
           "description": {
             "nullable": true,
             "type": "string"
@@ -13130,6 +13142,23 @@
             "type": "string"
           },
           "secondary_label": {
+            "type": "string"
+          },
+          "type": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "SubjectResponse1": {
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "img": {
+            "type": "string"
+          },
+          "label": {
             "type": "string"
           },
           "type": {
@@ -14544,6 +14573,9 @@
             "type": "array"
           }
         },
+        "required": [
+          "name"
+        ],
         "type": "object"
       },
       "TagPostBulkResponseObject": {
@@ -14738,6 +14770,9 @@
             "type": "array"
           }
         },
+        "required": [
+          "name"
+        ],
         "type": "object"
       },
       "TagRestApi.put": {
@@ -14756,6 +14791,9 @@
             "type": "array"
           }
         },
+        "required": [
+          "name"
+        ],
         "type": "object"
       },
       "TaggedObjectEntityResponseSchema": {
@@ -14793,6 +14831,12 @@
           },
           "url": {
             "type": "string"
+          },
+          "viewers": {
+            "items": {
+              "$ref": "#/components/schemas/SubjectResponse1"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -17742,6 +17786,10 @@
                     "description": "JSON map of secret values for masked encrypted_extra fields. Each key is a database file path and the value is a map of JSONPath expressions to secret values. For example: `{\"databases/db.yaml\": {\"$.credentials_info.secret\": \"foo\"}}`.",
                     "type": "string"
                   },
+                  "ignore_unknown_fields": {
+                    "description": "skip fields this Superset version doesn't recognise; skipped fields are returned in `warnings`",
+                    "type": "boolean"
+                  },
                   "overwrite": {
                     "description": "overwrite existing assets? Defaults to ``true`` for backwards compatibility. When ``false``, the import fails if any of the assets already exist.",
                     "type": "boolean"
@@ -17781,6 +17829,13 @@
                   "properties": {
                     "message": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "description": "fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"
@@ -19822,6 +19877,10 @@
                     "format": "binary",
                     "type": "string"
                   },
+                  "ignore_unknown_fields": {
+                    "description": "skip fields this Superset version doesn't recognise; skipped fields are returned in `warnings`",
+                    "type": "boolean"
+                  },
                   "overwrite": {
                     "description": "overwrite existing charts?",
                     "type": "boolean"
@@ -19857,6 +19916,13 @@
                   "properties": {
                     "message": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "description": "fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"
@@ -22350,6 +22416,10 @@
                     "format": "binary",
                     "type": "string"
                   },
+                  "ignore_unknown_fields": {
+                    "description": "skip fields this Superset version doesn't recognise; skipped fields are returned in `warnings`",
+                    "type": "boolean"
+                  },
                   "overwrite": {
                     "description": "overwrite existing dashboards?",
                     "type": "boolean"
@@ -22389,6 +22459,13 @@
                   "properties": {
                     "message": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "description": "fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"
@@ -25417,6 +25494,10 @@
                     "format": "binary",
                     "type": "string"
                   },
+                  "ignore_unknown_fields": {
+                    "description": "skip fields this Superset version doesn't recognise; skipped fields are returned in `warnings`",
+                    "type": "boolean"
+                  },
                   "overwrite": {
                     "description": "overwrite existing databases?",
                     "type": "boolean"
@@ -25452,6 +25533,13 @@
                   "properties": {
                     "message": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "description": "fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"
@@ -26460,6 +26548,9 @@
           },
           "404": {
             "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
           },
           "500": {
             "$ref": "#/components/responses/500"
@@ -27830,6 +27921,10 @@
                     "format": "binary",
                     "type": "string"
                   },
+                  "ignore_unknown_fields": {
+                    "description": "skip fields this Superset version doesn't recognise; skipped fields are returned in `warnings`",
+                    "type": "boolean"
+                  },
                   "overwrite": {
                     "description": "overwrite existing datasets?",
                     "type": "boolean"
@@ -27873,6 +27968,13 @@
                   "properties": {
                     "message": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "description": "fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"
@@ -29639,6 +29741,14 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "dimension_grains": {
+                    "additionalProperties": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "description": "Selected dimension names mapped to ISO durations; null explicitly requests native values.",
+                    "type": "object"
+                  },
                   "selected_dimensions": {
                     "items": {
                       "type": "string"
@@ -29677,6 +29787,13 @@
                             "type": "string"
                           },
                           "type": "array"
+                        },
+                        "dimension_support": {
+                          "additionalProperties": {
+                            "type": "object"
+                          },
+                          "description": "Per-dimension supported grains and omission defaults.",
+                          "type": "object"
                         }
                       },
                       "type": "object"
@@ -29699,6 +29816,9 @@
           },
           "404": {
             "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "description": "Saved semantic configuration needs field re-selection; includes error_type and recovery identifiers."
           }
         },
         "security": [
@@ -33749,6 +33869,10 @@
                     "format": "binary",
                     "type": "string"
                   },
+                  "ignore_unknown_fields": {
+                    "description": "skip fields this Superset version doesn't recognise; skipped fields are returned in `warnings`",
+                    "type": "boolean"
+                  },
                   "overwrite": {
                     "description": "overwrite existing saved queries?",
                     "type": "boolean"
@@ -33784,6 +33908,13 @@
                   "properties": {
                     "message": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "description": "fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"
@@ -38229,6 +38360,43 @@
       "get": {
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "items": {
+                        "properties": {
+                          "description": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "logo_url": {
+                            "description": "Path of the provider's logo on this server, relative to the application root (clients prefix it as they do other API paths), or null when the provider declares none.",
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "short_name": {
+                            "description": "Short display name the provider declares, for compact UI such as a provider picker.",
+                            "nullable": true,
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
             "description": "A list of semantic layer types"
           },
           "401": {
@@ -41269,6 +41437,10 @@
                     "format": "binary",
                     "type": "string"
                   },
+                  "ignore_unknown_fields": {
+                    "description": "skip fields this Superset version doesn't recognise; skipped fields are returned in `warnings`",
+                    "type": "boolean"
+                  },
                   "overwrite": {
                     "type": "string"
                   }
@@ -41287,6 +41459,13 @@
                   "properties": {
                     "message": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "description": "fields skipped because this Superset version doesn't recognise them, as `<file>: <field path>`",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"

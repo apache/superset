@@ -33,6 +33,7 @@ from flask_appbuilder.api import expose, protect
 from flask_babel import gettext as _
 from flask_caching.backends import NullCache
 from marshmallow import Schema, ValidationError
+from sqlalchemy.exc import DBAPIError
 from werkzeug.utils import secure_filename
 
 from superset import is_feature_enabled, security_manager
@@ -60,11 +61,17 @@ from superset.commands.chart.exceptions import (
 )
 from superset.commands.streaming_export.base import encode_csv_stream
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
-from superset.common.chart_data_timing import ChartDataExecutionResult
+from superset.common.chart_data_timing import (
+    cache_age_seconds,
+    ChartDataExecutionResult,
+    datasource_engine,
+    to_ms,
+)
 from superset.common.query_context_factory import QueryContextFactory
 from superset.connectors.sqla.models import BaseDatasource
 from superset.constants import CACHE_DISABLED_TIMEOUT, SemanticCacheStatus
 from superset.daos.exceptions import DatasourceNotFound
+from superset.databases.error_provenance import is_database_engine_error
 from superset.errors import SupersetErrorType
 from superset.exceptions import (
     QueryObjectValidationError,
@@ -601,6 +608,7 @@ class ChartDataRestApi(ChartRestApi):
                     # This indicates no async job was triggered - data was already
                     # cached and a synchronous response is being returned immediately.
                     self._log_is_cached(result.materialize(), add_extra_log_payload)
+                    self._log_query_details(result, add_extra_log_payload)
                     return self._send_chart_response(result)
             except ChartDataCacheLoadError:
                 pass
@@ -610,6 +618,13 @@ class ChartDataRestApi(ChartRestApi):
         # synchronously from the per-query DATA cache the tasks populated.
         with timed("chart_data.async.submit"):
             job = submit_chart_data_query_tasks(command.query_context, get_user_id())
+        if add_extra_log_payload:
+            # The queries run in a worker, so this row has no per-query details;
+            # mark it so cache hit rates can account for it.
+            add_extra_log_payload(
+                db_engine=datasource_engine(command.query_context.datasource),
+                async_submitted=True,
+            )
         return self.response(202, **job)
 
     def _send_chart_response(  # noqa: C901
@@ -721,10 +736,9 @@ class ChartDataRestApi(ChartRestApi):
                 ):
                     query["timing"] = query_result.timing.as_public_dict()
 
-            # Guest (embedded) responses drop the generated SQL unless the guest
-            # role has "can view query on Dashboard", and always drop stacktraces
-            # and raw driver errors; a no-op for other principals. See
-            # ``redact_sensitive_query_fields``.
+            # Drop the generated SQL unless the principal has "can view query
+            # on Dashboard"; guest (embedded) responses also drop stacktraces
+            # and raw driver errors. See ``redact_sensitive_query_fields``.
             redact_sensitive_query_fields(queries)
 
             payload: dict[str, Any] = {"result": queries}
@@ -813,6 +827,37 @@ class ChartDataRestApi(ChartRestApi):
             elif is_cached_values:
                 add_extra_log_payload(is_cached=is_cached_values)
 
+    @staticmethod
+    def _log_query_details(
+        result: ChartDataExecutionResult,
+        add_extra_log_payload: Callable[..., None] | None,
+    ) -> None:
+        """
+        Log how the request's queries were served, for cache and latency analysis.
+
+        Per-query values are lists aligned with ``queries``, like ``is_cached``.
+        They are read from the query payloads and the timing sidecar, so nothing
+        is added to the API response. ``cache_age_s`` is set on cache hits and
+        ``query_ms`` (time spent fetching from the datasource) on misses.
+        """
+        if not add_extra_log_payload or not result.queries:
+            return
+        # A query that ran is not a hit, even if it replaced a loaded cache entry.
+        ages = [
+            cache_age_seconds(query.payload.get("cached_dttm"))
+            if query.timing.data_acquisition_ns is None
+            else None
+            for query in result.queries
+        ]
+        add_extra_log_payload(
+            db_engine=datasource_engine(result.query_context.datasource),
+            cache_age_s=[None if age is None else round(age) for age in ages],
+            row_count=[query.payload.get("rowcount") for query in result.queries],
+            query_ms=[
+                to_ms(query.timing.data_acquisition_ns) for query in result.queries
+            ],
+        )
+
     @event_logger.log_this
     def _get_data_response(
         self,
@@ -865,6 +910,19 @@ class ChartDataRestApi(ChartRestApi):
             QueryObjectValidationError,
         ) as exc:
             return self.response_400(message=sanitize_error_message(exc.message))
+        except DBAPIError as ex:
+            if not is_database_engine_error(ex):
+                # e.g. a Superset metadata-DB failure: keep it a 5xx
+                raise
+            # Query execution failures are wrapped as ChartDataQueryFailedError, so a
+            # raw DBAPIError here comes from acquiring a connection outside query
+            # execution (e.g. dialect initialization while computing the cache key).
+            logger.warning(
+                "Database error while acquiring chart data payload", exc_info=True
+            )
+            return self.response_422(
+                message=_("There was an error connecting to the database")
+            )
 
             # Log is_cached if extra payload callback is provided
         materialized_result = result.materialize()
@@ -873,6 +931,7 @@ class ChartDataRestApi(ChartRestApi):
                 query.get("is_cached") for query in materialized_result["queries"]
             ]
             add_extra_log_payload(is_cached=is_cached_values)
+        self._log_query_details(result, add_extra_log_payload)
 
         try:
             return self._send_chart_response(

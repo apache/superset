@@ -54,6 +54,14 @@ const EDIT_PROPERTIES_INITIAL_STATE = {
   explore: { can_overwrite: true, can_add: true },
 };
 
+// "View query" and "Run in SQL Lab" are offered only with this permission.
+const VIEW_QUERY_USER = {
+  userId: 1,
+  username: 'viewer',
+  permissions: {},
+  roles: { Viewer: [['can_view_query', 'Dashboard']] },
+};
+
 fetchMock.get(chartEndpoint, { json: 'foo' });
 
 // antd submenus mount their popups asynchronously (through rc-motion), so a
@@ -185,6 +193,7 @@ const createShareStore = () =>
         slice: { slice_id: 318 },
         chartStates: { 318: { state: SEEDED_CHART_STATE } },
       },
+      user: VIEW_QUERY_USER,
     },
     reducerIndex,
   );
@@ -924,7 +933,10 @@ test.each(
         datasource: `49__${type}`,
         slice_id: saved ? 318 : undefined,
       };
-      render(<ExploreHeader {...props} />, { useRedux: true });
+      render(<ExploreHeader {...props} />, {
+        useRedux: true,
+        initialState: { user: VIEW_QUERY_USER },
+      });
       await userEvent.click(
         await screen.findByLabelText('Menu actions trigger'),
       );
@@ -959,7 +971,7 @@ test('Should open a menu', async () => {
     const props = createProps();
     render(<ExploreHeader {...props} />, {
       useRedux: true,
-      initialState: EDIT_PROPERTIES_INITIAL_STATE,
+      initialState: { ...EDIT_PROPERTIES_INITIAL_STATE, user: VIEW_QUERY_USER },
     });
 
     await userEvent.click(screen.getByLabelText('Menu actions trigger'));
@@ -1337,6 +1349,7 @@ test('Should call getChartDataRequest when click on "View query"', async () => {
     const getChartDataRequest = jest.spyOn(chartAction, 'getChartDataRequest');
     render(<ExploreHeader {...props} />, {
       useRedux: true,
+      initialState: { user: VIEW_QUERY_USER },
     });
 
     expect(getChartDataRequest).toHaveBeenCalledTimes(0);
@@ -1358,6 +1371,7 @@ test('Should call onOpenInEditor when click on "Run in SQL Lab"', async () => {
     const props = createProps();
     render(<ExploreHeader {...props} />, {
       useRedux: true,
+      initialState: { user: VIEW_QUERY_USER },
     });
     expect(await screen.findByText('Save')).toBeInTheDocument();
 

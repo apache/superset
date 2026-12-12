@@ -591,7 +591,7 @@ function DashboardList(props: DashboardListProps) {
                   label={t('Export')}
                   tooltip={t('Export')}
                   placement="bottom"
-                  icon={<Icons.UploadOutlined iconSize="l" />}
+                  icon={<Icons.DownloadOutlined iconSize="l" />}
                   dataTest="dashboard-row-export"
                   onClick={handleExport}
                 />
@@ -732,6 +732,7 @@ function DashboardList(props: DashboardListProps) {
               id: 'tags',
               input: 'select',
               operator: FilterOperator.DashboardTagById,
+              selectMode: 'multiple',
               unfilteredLabel: t('All'),
               fetchSelects: loadTags,
             },
@@ -890,7 +891,7 @@ function DashboardList(props: DashboardListProps) {
           title={t('Import dashboards')}
           placement="bottomRight"
         >
-          <Icons.DownloadOutlined
+          <Icons.Import
             iconSize="l"
             data-test="import-button"
             aria-label={t('Import dashboards')}

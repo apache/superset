@@ -56,6 +56,10 @@ from superset.mcp_service.dashboard.tool.manage_native_filters import (
     _value_label,
     current_native_filter_config,
 )
+from superset.mcp_service.utils.tool_errors import (
+    internal_error_response,
+    report_tool_error,
+)
 from superset.utils import json
 from superset.utils.core import apply_max_row_limit
 from superset.utils.number_format import format_smart_number
@@ -274,7 +278,12 @@ def _filter_bar_dataset(
 
 
 def _column_values(
-    dataset: "SqlaTable", column: str, search: str | None = None
+    dataset: "SqlaTable",
+    column: str,
+    search: str | None = None,
+    *,
+    expected: Sequence[FilterSelectValue] = (),
+    force: bool = False,
 ) -> tuple[list[Any], bool]:
     """Return ``column``'s distinct values and whether that list is complete.
 
@@ -287,21 +296,32 @@ def _column_values(
     and timeout), so a heavy virtual dataset is not re-queried per filter or
     per tool call, and the UI and this tool warm each other. The key is
     partitioned by the effective RLS, so entries are not shared across users
-    with different row-level security; the caller authorizes the dataset
-    before this runs. Searches are cached too, under the API's short
-    search-term timeout.
+    with different row-level security or OAuth2 identities; the caller
+    authorizes the dataset before this runs. Searches are cached too, under
+    the API's short search-term timeout.
+
+    If a complete cached list lacks an expected selection, refresh it at most
+    once per short cache window before establishing absence. If that refresh
+    fails, retain the cached evidence. With no expected selections, reuse the
+    cache; ``force`` explicitly bypasses the cached read.
     """
-    from superset.datasource.api import get_cached_column_values
+    from superset.datasource.api import (
+        _column_values_cache_key,
+        cache_manager,
+        get_cached_column_values,
+        SEARCH_CACHE_TIMEOUT,
+    )
 
     limit = apply_max_row_limit(current_app.config["FILTER_SELECT_ROW_LIMIT"])
     if limit <= 0:
         raise ValueError("Column-value validation requires a positive row limit")
-    values, _ = get_cached_column_values(
+    values, cache_hit = get_cached_column_values(
         dataset,
         column_name=column,
         limit=limit,
         denormalize_column=not dataset.normalize_columns,
         search=search or None,
+        force=force,
     )
     # Match the JSON scalar options the column-values API sends to the UI,
     # rather than returning driver-specific date/decimal/numpy objects to the
@@ -311,7 +331,40 @@ def _column_values(
         v is not None and not isinstance(v, (str, int, float, bool)) for v in candidates
     ):
         raise NotImplementedError("Structured column values are not scalar selections")
-    return candidates, len(values) < limit
+    complete = len(values) < limit
+    if (
+        not force
+        and cache_hit
+        and complete
+        and any(_match_value(value, candidates) is _NOT_FOUND for value in expected)
+    ):
+        # Use the full value-query key so refresh budgets share its identity,
+        # RLS and search partitions. Failed refreshes consume the budget too.
+        refresh_key = "col_values_refreshed:" + _column_values_cache_key(
+            dataset,
+            {
+                "col": column,
+                "limit": limit,
+                "denorm": not dataset.normalize_columns,
+                "elements": False,
+                "q": search or None,
+            },
+        )
+        try:
+            if cache_manager.data_cache.get(refresh_key) is None:
+                cache_manager.data_cache.set(
+                    refresh_key, True, timeout=SEARCH_CACHE_TIMEOUT
+                )
+                return _column_values(dataset, column, search, force=True)
+        except Exception:  # noqa: BLE001 pylint: disable=broad-except
+            # A failed optional refresh does not invalidate a complete list.
+            # Initial reads retain their existing exception handling.
+            logger.warning(
+                "Could not refresh values of column %s; using cached values",
+                column,
+                exc_info=True,
+            )
+    return candidates, complete
 
 
 def _normalize_value(value: FilterSelectValue) -> str:
@@ -508,7 +561,12 @@ def _search_value(
                 return value, []
             # Count failed attempts too, and reuse their unchecked result.
             cache[key] = ([], False)
-            cache[key] = _column_values(dataset, column, search=term)
+            cache[key] = _column_values(dataset, column, search=term, expected=[value])
+        elif cache[key][1] and _match_value(value, cache[key][0]) is _NOT_FOUND:
+            # A shared term may have been read for a different selection that
+            # was present. Give this missing selection the same bounded refresh
+            # check before treating the reused complete result as evidence.
+            cache[key] = _column_values(dataset, column, search=term, expected=[value])
         searched, complete = cache[key]
     except Exception:  # noqa: BLE001 pylint: disable=broad-except
         logger.warning(
@@ -558,7 +616,7 @@ def _verify_select_values(
             return values
         # The column-values API gates on the same check before reading values.
         dataset.raise_for_access()
-        candidates, complete = _column_values(dataset, column)
+        candidates, complete = _column_values(dataset, column, expected=values)
     except SupersetSecurityException:
         return values
     except Exception:  # noqa: BLE001 pylint: disable=broad-except
@@ -980,6 +1038,34 @@ def _build_data_mask(
     return data_mask, summaries
 
 
+_BASE_PERMALINK_REJECTED = (
+    "Failed to use the base permalink: it was not found, has expired, belongs "
+    "to a different dashboard, or holds invalid filter state. Omit "
+    "base_permalink_key to start over."
+)
+
+
+def _base_permalink_rejection(exc: ValueError, dashboard_id: int) -> str:
+    """Return the client-facing reason a base permalink was rejected.
+
+    ``get_dashboard_permalink_data_mask`` raises a plain ``ValueError`` with one
+    of the reasons below, all written by Superset. Decoding stored state can
+    raise other ``ValueError`` types (such as ``JSONDecodeError``) whose text is
+    not Superset's, so anything else gets a fixed message.
+    """
+    reasons = (
+        "Base permalink was not found or has expired.",
+        f"Base permalink does not belong to dashboard {dashboard_id}.",
+        "Base permalink contains invalid dashboard state.",
+        "Base permalink contains an invalid dataMask.",
+    )
+    if type(exc) is ValueError:
+        for reason in reasons:
+            if str(exc) == reason:
+                return reason
+    return _BASE_PERMALINK_REJECTED
+
+
 @tool(
     tags=["core"],
     class_permission_name="Dashboard",
@@ -1119,8 +1205,14 @@ async def apply_dashboard_filters(
                     ),
                 )
             except ValueError as exc:
+                logger.warning(
+                    "Base permalink rejected for dashboard %s: %s",
+                    request.dashboard_id,
+                    exc,
+                )
                 return ApplyDashboardFiltersResponse(
-                    dashboard_id=request.dashboard_id, error=str(exc)
+                    dashboard_id=request.dashboard_id,
+                    error=_base_permalink_rejection(exc, dashboard.id),
                 )
             # An entry for a filter the dashboard no longer defines is stale:
             # opening the permalink drops it during hydration, but a live
@@ -1176,19 +1268,24 @@ async def apply_dashboard_filters(
             ),
         )
     except DashboardPermalinkCreateFailedError as exc:
-        await ctx.error("Failed to create dashboard permalink: %s" % (exc,))
-        return ApplyDashboardFiltersResponse(
+        await report_tool_error(
+            ctx,
+            "Failed to store the filtered dashboard state",
+            exc,
             dashboard_id=request.dashboard_id,
-            error=f"Failed to store the filtered dashboard state: {exc}",
+        )
+        return internal_error_response(
+            ApplyDashboardFiltersResponse,
+            "Failed to store the filtered dashboard state",
+            exc,
+            log=False,
+            dashboard_id=request.dashboard_id,
         )
     except Exception as exc:
-        await ctx.error(
-            "Unexpected error applying dashboard filters: %s: %s"
-            % (type(exc).__name__, exc)
-        )
-        logger.exception(
-            "Unexpected error applying filters to dashboard %s: %s",
-            request.dashboard_id,
+        await report_tool_error(
+            ctx,
+            "Unexpected error applying dashboard filters",
             exc,
+            dashboard_id=request.dashboard_id,
         )
         raise

@@ -197,7 +197,7 @@ async def test_get_dashboard_layout_basic(mock_find, mcp_server):
     chart = data["charts"][0]
     assert chart["chart_id"] == 42
     assert chart["slice_name"] == _wrapped("Revenue Chart")
-    assert chart["tab_id"] is None
+    assert chart.get("tab_id") is None
     assert chart["tab_path"] == []
     assert chart["width"] == 4
     assert chart["height"] == 50
@@ -573,17 +573,21 @@ async def test_layout_tab_filter_large_tree(
 
 @patch("superset.daos.dashboard.DashboardDAO.find_by_id")
 @pytest.mark.asyncio
-async def test_layout_default_response_unchanged(
+async def test_layout_default_response_includes_component_identity(
     mock_find: Mock, mcp_server: FastMCP
 ) -> None:
-    """Omitting scope options preserves the complete existing response shape."""
+    """Omitting scope options returns the full layout with chart move identities."""
     dashboard = _build_dashboard_mock(position_json=_tabbed_layout())
     mock_find.return_value = dashboard
     async with Client(mcp_server) as client:
         result = await client.call_tool(
             "get_dashboard_layout", {"request": {"identifier": 1}}
         )
-    assert json.loads(result.content[0].text) == {
+    data = json.loads(result.content[0].text)
+    assert data.pop("components") == []
+    assert data.pop("components_total") == 0
+    assert data.pop("components_next_offset") is None
+    assert data == {
         "id": 1,
         "dashboard_title": "Test Dashboard",
         "uuid": "dashboard-uuid-1",
@@ -610,6 +614,7 @@ async def test_layout_default_response_unchanged(
         ],
         "charts": [
             {
+                "component_id": "CHART-a",
                 "chart_id": 10,
                 "slice_name": "Top KPIs",
                 "tab_id": "TAB-1",
@@ -618,6 +623,7 @@ async def test_layout_default_response_unchanged(
                 "height": 40,
             },
             {
+                "component_id": "CHART-b",
                 "chart_id": 20,
                 "slice_name": "Detail Chart",
                 "tab_id": "TAB-2",
@@ -813,12 +819,11 @@ async def test_layout_untabbed_charts_are_reachable(
     }
     assert untabbed["charts"] == [
         {
+            "component_id": "CHART-u",
             "chart_id": 30,
             "slice_name": "Headline KPI",
-            "tab_id": None,
             "tab_path": [],
             "width": 12,
-            "height": None,
         }
     ]
     # Scoping only removes placements; it never adds one the full layout lacks.
@@ -849,7 +854,7 @@ def test_layout_untabbed_count_is_distinct_charts() -> None:
     full = _scoped_payload(position_json)
     untabbed = _scoped_payload(position_json, untabbed_only=True)
     assert full["untabbed_chart_count"] == 1
-    assert [chart["chart_id"] for chart in untabbed["charts"]] == [30, 30, None]
+    assert [chart.get("chart_id") for chart in untabbed["charts"]] == [30, 30, None]
 
     message = format_size_limit_error(
         tool_name="get_dashboard_layout",
@@ -1155,3 +1160,308 @@ async def test_layout_empty_tab(
     else:
         assert len(data["tabs"]) == 1
         assert data["tabs"][0]["chart_ids"] == []
+
+
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+@pytest.mark.asyncio
+async def test_get_dashboard_layout_failure_hides_exception_text(
+    mock_find: Mock, mcp_server: FastMCP
+) -> None:
+    """Exception text goes to the server log, not to the response or ctx."""
+    leak_marker = "password=hunter2 host=db.internal"
+    mock_find.side_effect = RuntimeError(leak_marker)
+    notifications: list[str] = []
+
+    async def log_handler(message: Any) -> None:
+        notifications.append(str(getattr(message, "data", message)))
+
+    async with Client(mcp_server, log_handler=log_handler) as client:
+        result = await client.call_tool(
+            "get_dashboard_layout", {"request": {"identifier": 1}}
+        )
+    data = json.loads(result.content[0].text)
+    assert data["error_type"] == "InternalError"
+    assert data["error"].startswith("Failed to get dashboard layout: ")
+    assert leak_marker not in result.content[0].text
+    assert not any(leak_marker in text for text in notifications)
+    assert any("Failed to get dashboard layout" in text for text in notifications)
+
+
+@pytest.mark.parametrize("guest", [False, True])
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+@pytest.mark.asyncio
+async def test_get_dashboard_layout_superset_error_reaches_signed_in_users_only(
+    mock_find: Mock, mcp_server: FastMCP, guest: bool
+) -> None:
+    """A Superset exception's message reaches signed-in users, not guests."""
+    from superset.commands.exceptions import CommandException
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    leak_marker = "password=hunter2 host=db.internal"
+    mock_find.side_effect = CommandException(leak_marker)
+    notifications: list[str] = []
+
+    async def log_handler(message: object) -> None:
+        notifications.append(str(getattr(message, "data", message)))
+
+    with patch(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        return_value=guest,
+    ):
+        async with Client(mcp_server, log_handler=log_handler) as client:
+            result = await client.call_tool(
+                "get_dashboard_layout", {"request": {"identifier": 1}}
+            )
+    data: dict[str, Any] = json.loads(result.content[0].text)
+    assert data["error_type"] == "InternalError"
+    reported = [data["error"]] + [
+        text for text in notifications if "Failed to get dashboard layout" in text
+    ]
+    assert len(reported) > 1
+    if guest:
+        expected = f"Failed to get dashboard layout: {GENERIC_ERROR_MESSAGE}"
+        assert all(expected in text for text in reported)
+        assert leak_marker not in result.content[0].text
+        assert not any(leak_marker in text for text in notifications)
+    else:
+        expected = f"Failed to get dashboard layout: {leak_marker}"
+        assert all(expected in text for text in reported)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chart_count,markdown_count", [(20, 20), (200, 0)])
+@pytest.mark.parametrize("include_components", [False, True])
+async def test_layout_component_discovery_size_guard(
+    mcp_server: FastMCP, chart_count: int, markdown_count: int, include_components: bool
+) -> None:
+    """Default and opt-in discovery retain every move ID within the byte budget."""
+    from superset.mcp_service.constants import DEFAULT_MAX_RESPONSE_BYTES
+    from superset.mcp_service.middleware import ResponseSizeGuardMiddleware
+    from superset.mcp_service.utils.response_size_utils import get_response_size_bytes
+
+    position: dict[str, Any] = json.loads(_simple_layout())
+    position["GRID_ID"]["children"] = []
+    del position["ROW-1"], position["CHART-a"]
+    for index in range(chart_count + markdown_count):
+        row_id = f"ROW-{index}"
+        component_id = f"CHART-{index}" if index < chart_count else f"MARKDOWN-{index}"
+        position["GRID_ID"]["children"].append(row_id)
+        position[row_id] = {"type": "ROW", "children": [component_id]}
+        meta: dict[str, Any] = (
+            {"chartId": index, "width": 4, "height": 50}
+            if index < chart_count
+            else {"code": "x" * 2500, "width": 12, "height": 50}
+        )
+        position[component_id] = {
+            "type": "CHART" if index < chart_count else "MARKDOWN",
+            "children": [],
+            "meta": meta,
+        }
+    dashboard = _build_dashboard_mock(position_json=json.dumps(position))
+    # This is the payload master returned: chart positions, without components.
+    legacy = _scoped_payload(dashboard.position_json)
+    legacy.pop("components")
+    assert get_response_size_bytes(legacy) < DEFAULT_MAX_RESPONSE_BYTES
+
+    guarded = FastMCP("layout-size-regression")
+    guarded.mount(mcp_server)
+    guarded.add_middleware(ResponseSizeGuardMiddleware())
+    with patch(
+        "superset.daos.dashboard.DashboardDAO.find_by_id", return_value=dashboard
+    ):
+        async with Client(guarded) as client:
+            result = await client.call_tool(
+                "get_dashboard_layout",
+                {
+                    "request": {
+                        "identifier": 1,
+                        "include_components": include_components,
+                    }
+                },
+            )
+    data = json.loads(result.content[0].text)
+    assert len(data["charts"]) == chart_count
+    assert [chart["component_id"] for chart in data["charts"]] == [
+        f"CHART-{index}" for index in range(chart_count)
+    ]
+    if include_components:
+        assert [component["id"] for component in data["components"]] == [
+            f"CHART-{index}" if index < chart_count else f"MARKDOWN-{index}"
+            for index in range(min(chart_count + markdown_count, 100))
+        ]
+        assert data["components_total"] == chart_count + markdown_count
+        for component in data["components"][chart_count:]:
+            assert component["text"] == "x" * 200
+            assert component["text_truncated"] is True
+    else:
+        assert data["components"] == []
+    assert get_response_size_bytes(data) < DEFAULT_MAX_RESPONSE_BYTES
+
+
+@pytest.mark.asyncio
+async def test_layout_named_chart_component_pages_size_guard(
+    mcp_server: FastMCP,
+) -> None:
+    """Named charts fit the real guard and every placement is discoverable."""
+    from fastmcp.tools import ToolResult
+
+    from superset.mcp_service.constants import DEFAULT_MAX_RESPONSE_BYTES
+    from superset.mcp_service.middleware import ResponseSizeGuardMiddleware
+    from superset.mcp_service.utils.response_size_utils import get_response_size_bytes
+
+    position = json.loads(_simple_layout())
+    position["GRID_ID"]["children"] = []
+    del position["ROW-1"], position["CHART-a"]
+    for index in range(200):
+        row_id = f"ROW-{index}"
+        chart_id = f"CHART-{index}"
+        position["GRID_ID"]["children"].append(row_id)
+        position[row_id] = {"type": "ROW", "children": [chart_id]}
+        position[chart_id] = {
+            "type": "CHART",
+            "children": [],
+            "meta": {
+                "chartId": index,
+                "sliceName": f"Revenue Chart {index}",
+                "width": 4,
+                "height": 50,
+            },
+        }
+    dashboard = _build_dashboard_mock(position_json=json.dumps(position))
+    guarded = FastMCP("named-layout-size-regression")
+    guarded.mount(mcp_server)
+    guarded.add_middleware(ResponseSizeGuardMiddleware())
+    discovered: list[str] = []
+    with patch(
+        "superset.daos.dashboard.DashboardDAO.find_by_id", return_value=dashboard
+    ):
+        async with Client(guarded) as client:
+            for offset in (0, 100):
+                result = await client.call_tool(
+                    "get_dashboard_layout",
+                    {
+                        "request": {
+                            "identifier": 1,
+                            "include_components": True,
+                            "components_offset": offset,
+                        }
+                    },
+                )
+                data = json.loads(result.content[0].text)
+                assert len(data["charts"]) == 200
+                assert data["charts"][199]["slice_name"] == "Revenue Chart 199"
+                assert len(data["components"]) == 100
+                assert data["components_total"] == 200
+                assert data["components_next_offset"] == (100 if offset == 0 else None)
+                discovered.extend(component["id"] for component in data["components"])
+                assert get_response_size_bytes(data) < DEFAULT_MAX_RESPONSE_BYTES
+                assert (
+                    get_response_size_bytes(ToolResult(content=result.content))
+                    < DEFAULT_MAX_RESPONSE_BYTES
+                )
+    assert discovered == [f"CHART-{index}" for index in range(200)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scope", [{}, {"untabbed_only": True}])
+async def test_layout_component_overflow_names_include_components(
+    mcp_server: FastMCP, scope: dict[str, bool]
+) -> None:
+    """An overflowing opt-in page suggests dropping the flag or reducing its cap."""
+    from fastmcp.exceptions import ToolError
+
+    from superset.mcp_service.middleware import ResponseSizeGuardMiddleware
+
+    position = json.loads(_simple_layout())
+    position["ROW-1"]["children"].append("MARKDOWN-1")
+    position["MARKDOWN-1"] = {
+        "type": "MARKDOWN",
+        "children": [],
+        "meta": {"code": "x" * 200},
+    }
+    dashboard = _build_dashboard_mock(position_json=json.dumps(position))
+    guarded = FastMCP("component-overflow-regression")
+    guarded.mount(mcp_server)
+    guarded.add_middleware(ResponseSizeGuardMiddleware(max_bytes=600))
+    with patch(
+        "superset.daos.dashboard.DashboardDAO.find_by_id", return_value=dashboard
+    ):
+        async with Client(guarded) as client:
+            baseline = await client.call_tool(
+                "get_dashboard_layout", {"request": {"identifier": 1, **scope}}
+            )
+            assert len(json.loads(baseline.content[0].text)["charts"]) == 1
+            with pytest.raises(ToolError) as error:
+                await client.call_tool(
+                    "get_dashboard_layout",
+                    {"request": {"identifier": 1, "include_components": True, **scope}},
+                )
+    message = str(error.value)
+    assert "include_components=false" in message
+    assert "components_limit" in message
+    if "list_charts" in message:
+        assert message.index("include_components") < message.index("list_charts")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scope,expected_ids",
+    [
+        ({"tab": "TAB-1"}, ["CHART-a", "CHART-extra"]),
+        ({"untabbed_only": True}, ["CHART-c"]),
+        ({"tabs_only": True}, []),
+    ],
+)
+async def test_layout_component_pagination_applies_after_scope(
+    mcp_server: FastMCP, scope: dict[str, object], expected_ids: list[str]
+) -> None:
+    """Offsets and counts refer to the selected subtree, not the full layout."""
+    position = json.loads(_tabbed_layout())
+    position["ROW-1"]["children"].append("CHART-extra")
+    position["CHART-extra"] = {"type": "CHART", "children": [], "meta": {"chartId": 30}}
+    position["ROOT_ID"]["children"].append("CHART-c")
+    position["CHART-c"] = {"type": "CHART", "children": [], "meta": {"chartId": 40}}
+    dashboard = _build_dashboard_mock(position_json=json.dumps(position))
+    with patch(
+        "superset.daos.dashboard.DashboardDAO.find_by_id", return_value=dashboard
+    ):
+        async with Client(mcp_server) as client:
+            for offset in range(len(expected_ids) + 1):
+                result = await client.call_tool(
+                    "get_dashboard_layout",
+                    {
+                        "request": {
+                            "identifier": 1,
+                            "include_components": True,
+                            "components_limit": 1,
+                            "components_offset": offset,
+                            **scope,
+                        }
+                    },
+                )
+                data = json.loads(result.content[0].text)
+                assert [item["id"] for item in data["components"]] == expected_ids[
+                    offset : offset + 1
+                ]
+                assert data["components_total"] == len(expected_ids)
+                assert data["components_next_offset"] == (
+                    offset + 1 if offset + 1 < len(expected_ids) else None
+                )
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"components_limit": 0},
+        {"components_limit": 101},
+        {"components_offset": -1},
+    ],
+)
+def test_layout_component_pagination_bounds(options: dict[str, int]) -> None:
+    """Invalid page bounds cannot silently drop placements or bypass the cap."""
+    from pydantic import ValidationError
+
+    from superset.mcp_service.dashboard.schemas import GetDashboardLayoutRequest
+
+    with pytest.raises(ValidationError):
+        GetDashboardLayoutRequest.model_validate({"identifier": 1, **options})
