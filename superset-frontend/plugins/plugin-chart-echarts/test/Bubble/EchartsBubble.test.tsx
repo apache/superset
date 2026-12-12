@@ -16,14 +16,22 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { render } from '@testing-library/react';
+import {
+  render,
+  screen,
+  userEvent,
+} from '../../../../spec/helpers/testing-library';
 import { ChartProps, SqlaFormData } from '@superset-ui/core';
 import { supersetTheme } from '@apache-superset/core/theme';
 import EchartsBubble from '../../src/Bubble/EchartsBubble';
 import transformProps from '../../src/Bubble/transformProps';
 import { EchartsBubbleChartProps } from '../../src/Bubble/types';
 import Echart from '../../src/components/Echart';
-import { EventHandlers } from '../../src/types';
+import {
+  type EchartsProps,
+  LegendOrientation,
+  LegendType,
+} from '../../src/types';
 
 jest.mock('../../src/components/Echart', () => ({
   __esModule: true,
@@ -39,6 +47,7 @@ const formData: SqlaFormData = {
   x: 'count',
   y: 'price',
   size: 'sales',
+  showLegend: false,
 };
 
 const queriesData = [
@@ -62,11 +71,24 @@ const queriesData = [
   },
 ];
 
+function getLatestEchartProps(): EchartsProps {
+  const lastCall = [...mockedEchart.mock.calls]
+    .reverse()
+    .find(([props]) => props !== undefined);
+  if (!lastCall) {
+    throw new Error('Bubble chart did not render');
+  }
+  return lastCall[0] as EchartsProps;
+}
+
 function setup(
   overrides: {
     emitCrossFilters?: boolean;
     filterState?: { selectedValues?: string[] | null };
     series?: string;
+    highlight?: boolean;
+    showLegend?: boolean;
+    legendOrientation?: LegendOrientation;
   } = {},
 ) {
   const onContextMenu = jest.fn();
@@ -76,6 +98,22 @@ function setup(
       formData: {
         ...formData,
         ...(overrides.series ? { series: overrides.series } : {}),
+        ...(overrides.showLegend !== undefined
+          ? {
+              showLegend: overrides.showLegend,
+              legendType: LegendType.Scroll,
+              legendOrientation:
+                overrides.legendOrientation ?? LegendOrientation.Top,
+            }
+          : {}),
+        ...(overrides.highlight
+          ? {
+              showSelectorLegend: true,
+              showHighlightLegend: true,
+              highlightDeselectedSeries: ['Alpha Cognac'],
+              highlightOpacity: 0.25,
+            }
+          : {}),
       },
       width: 800,
       height: 600,
@@ -100,13 +138,70 @@ function setup(
     />,
   );
 
-  const lastCall = mockedEchart.mock.calls[mockedEchart.mock.calls.length - 1];
-  const { eventHandlers } = lastCall[0] as { eventHandlers: EventHandlers };
+  const { eventHandlers } = getLatestEchartProps();
+  if (!eventHandlers) {
+    throw new Error('Bubble chart rendered without event handlers');
+  }
   return { eventHandlers, onContextMenu, setDataMask };
 }
 
 beforeEach(() => {
   mockedEchart.mockClear();
+});
+
+test('highlight applies author-selected opacity and restores the original chart', async () => {
+  const user = userEvent.setup();
+  setup({ highlight: true, showLegend: true });
+  const originalSeries = getLatestEchartProps().echartOptions.series;
+
+  await user.click(screen.getByRole('button', { name: 'Highlight' }));
+  expect(getLatestEchartProps().echartOptions.series).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        name: 'Alpha Cognac',
+        itemStyle: expect.objectContaining({ opacity: 0.15 }),
+      }),
+    ]),
+  );
+
+  await user.click(screen.getByRole('button', { name: 'Highlight' }));
+  expect(getLatestEchartProps().echartOptions.series).toEqual(originalSeries);
+});
+
+test('bottom scroll legend uses the shared controls instead of native selectors', () => {
+  setup({
+    highlight: true,
+    showLegend: true,
+    legendOrientation: LegendOrientation.Bottom,
+  });
+
+  expect(screen.getByRole('button', { name: 'All' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Inverse' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Highlight' })).toBeInTheDocument();
+  const { legend } = getLatestEchartProps().echartOptions;
+  expect(legend).toEqual(
+    expect.objectContaining({
+      bottom: 2,
+      left: 0,
+      selector: false,
+      width: expect.any(Number),
+    }),
+  );
+  expect(legend).toEqual(
+    expect.objectContaining({ right: expect.any(Number) }),
+  );
+});
+
+test('left scroll legend is bottom-anchored beneath the controls', () => {
+  setup({
+    highlight: true,
+    showLegend: true,
+    legendOrientation: LegendOrientation.Left,
+  });
+
+  expect(getLatestEchartProps().echartOptions.legend).toEqual(
+    expect.objectContaining({ bottom: 0, height: 40 }),
+  );
 });
 
 test('click emits a cross-filter on the bubble entity', () => {
