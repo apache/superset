@@ -5,6 +5,10 @@ on:
   workflow_run:
     workflows: ["Translations"]
     types: [completed]
+    # Push runs have no PR to comment on.
+    branches-ignore:
+      - master
+      - "[0-9].[0-9]*"
 
 # This workflow posts a PR comment when the Translations workflow detects a
 # regression. It uses the workflow_run trigger so that it always runs in the
