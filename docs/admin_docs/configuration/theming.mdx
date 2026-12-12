@@ -96,6 +96,30 @@ previously selected dark mode is returned to light mode on their next page load.
 This takes precedence over a system dark theme set through the UI, so dark mode
 stays off even on a deployment where one was designated earlier.
 
+### Custom Theme Tokens
+
+The theme editor checks every key under `token` against the Ant Design and
+Superset token names it knows, and shows an "Unknown token" warning for anything
+else. If your deployment or a custom plugin reads its own tokens through
+`useTheme`, register their names with `EXTRA_THEME_TOKENS` so they validate
+cleanly:
+
+```python
+# superset_config.py
+EXTRA_THEME_TOKENS = ["myPluginAccent", "myPluginHeaderHeight"]
+
+THEME_DEFAULT = {
+    "token": {
+        "colorPrimary": "#2893B3",
+        "myPluginAccent": "#E04355",
+        "myPluginHeaderHeight": 48,
+    }
+}
+```
+
+The default is an empty list. The names are sent to the frontend with the rest of
+the bootstrap data, so a change takes effect after a restart and a page reload.
+
 ### Default Theme Mode
 
 By default, Superset mimics the visitor's OS/browser preference (light or dark) for
@@ -430,6 +454,35 @@ THEME_DEFAULT = {
     }
 }
 ```
+
+### Accessible Chart Descriptions (ARIA)
+
+ECharts can generate a text description of each chart (chart type, series and
+data values) and expose it to screen readers through an `aria-label`. Superset
+registers this feature but leaves it off by default (`aria.enabled: false`), so
+existing deployments see no change. A few charts turn it on for themselves, such
+as the Big Number with Trendline and the Pie chart when its legend is shown.
+
+To turn it on for every ECharts chart, add it to the global overrides:
+
+```python
+THEME_DEFAULT = {
+    "token": {
+        "colorPrimary": "#2893B3",
+    },
+    "echartsOptionsOverrides": {
+        "aria": {
+            "enabled": True
+        }
+    }
+}
+```
+
+To turn it on for some chart types only, put the same `aria` block under
+`echartsOptionsOverridesByChartType` (for example under `"echarts_timeseries"`).
+The block accepts the rest of ECharts'
+[`aria` options](https://echarts.apache.org/en/option.html#aria) too, such as
+`label.description` or `label.data.maxCount`.
 
 ### UI Configuration
 
