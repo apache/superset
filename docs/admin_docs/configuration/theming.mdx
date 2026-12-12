@@ -457,6 +457,11 @@ THEME_DEFAULT = {
 
 ### Accessible Chart Descriptions (ARIA)
 
+:::note
+ARIA support landed after the Superset 6.1 release and first ships in 7.0. On
+6.0 and 6.1, setting `aria.enabled` has no effect.
+:::
+
 ECharts can generate a text description of each chart (chart type, series and
 data values) and expose it to screen readers through an `aria-label`. Superset
 registers this feature but leaves it off by default (`aria.enabled: false`), so
