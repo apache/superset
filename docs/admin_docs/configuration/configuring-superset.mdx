@@ -1101,6 +1101,26 @@ SUPERSET_DASHBOARD_POSITION_DATA_LIMIT = 131072  # double the default
 
 Alternatively, split a very large dashboard into several smaller ones. Note that this check is enforced when saving layout edits in the UI; a dashboard imported from a ZIP with an oversized layout will load and render, but cannot be edited and re-saved until the limit is raised.
 
+## Upload, import and request size limits
+
+These settings bound the work a single upload, import or request can cause. Set
+them in `superset_config.py`:
+
+| Setting | Default | Applies to | Past the limit |
+| ------- | ------- | ---------- | -------------- |
+| `UPLOAD_MAX_FILE_SIZE_BYTES` | `100 * 1024 * 1024` (100 MB) | CSV, Excel and columnar file uploads to a database | The upload is rejected with HTTP 413 before the file contents are read. Set to `None` to turn the check off. |
+| `ZIPPED_FILE_MAX_SIZE` | `100 * 1024 * 1024` (100 MB) | Each file inside a ZIP archive: zipped columnar uploads, asset import bundles and extension bundles. Also caps the bytes read from a dataset's example data URI, before and after gzip decompression. | The archive is rejected. |
+| `ZIP_FILE_MAX_TOTAL_SIZE` | `1024 * 1024 * 1024` (1 GB) | The total uncompressed size of all files in one of those ZIP archives | The archive is rejected. |
+| `ZIP_FILE_MAX_COMPRESS_RATIO` | `200.0` | The ratio of total uncompressed size to total compressed size of one of those ZIP archives | The archive is rejected. |
+| `SQLALCHEMY_DAO_MAX_PAGE_SIZE` | `1000` | The page size of list queries that go through Superset's DAO layer, such as the MCP service's `list_*` tools. The `/api/v1/<resource>/` list endpoints are bounded by Flask-AppBuilder's `FAB_API_MAX_PAGE_SIZE` instead. | The page size is lowered to the limit; the request still succeeds. Values that are not a positive integer fall back to `1000`. |
+| `MAX_PROPHET_PERIODS` | `10000` | The `periods` of the Prophet forecast post-processing operation in chart data requests | The request fails validation. Values that are not a positive integer fall back to `10000`. |
+
+```python
+# superset_config.py
+UPLOAD_MAX_FILE_SIZE_BYTES = 250 * 1024 * 1024  # allow uploads up to 250 MB
+SQLALCHEMY_DAO_MAX_PAGE_SIZE = 500
+```
+
 ## Semantic layer setup documentation
 
 Set `SEMANTIC_LAYER_DOCUMENTATION_URL` in `superset_config.py` to an absolute
