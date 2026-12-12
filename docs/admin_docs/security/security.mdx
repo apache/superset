@@ -486,13 +486,13 @@ cannot modify or delete the asset.
 
 ### SQL Execution Security Considerations
 
-Apache Superset includes features designed to provide safeguards when interacting with connected databases, such as the `DISALLOWED_SQL_FUNCTIONS` configuration setting. This aims to prevent the execution of potentially harmful database functions or system variables directly from Superset interfaces like SQL Lab.
+Apache Superset includes features designed to provide safeguards when interacting with connected databases, such as the `DISALLOWED_SQL_FUNCTIONS` and `DISALLOWED_SQL_TABLES` configuration settings. These aim to prevent the execution of potentially harmful database functions or system variables, and queries against system catalog tables (including the PostgreSQL `information_schema` views by default), directly from Superset interfaces like SQL Lab. `SQL_MAX_PARSE_LENGTH` caps the size of SQL handed to the parser (1 MB by default). See [Configuring Superset](/admin-docs/configuration/configuring-superset#configuring-disallowed-sql-tables) for how to change them.
 
 However, it is crucial to understand the following:
 
 **Superset is Not a Database Firewall**: Superset's built-in checks, like `DISALLOWED_SQL_FUNCTIONS`, provide a layer of protection but cannot guarantee complete security against all database-level threats or advanced bypass techniques (like specific comment injection methods). They should be viewed as a supplement to, not a replacement for, robust database security.
 
-**Configuration is Key**: The effectiveness of Superset's safeguards heavily depends on proper configuration by the Superset administrator. This includes maintaining the `DISALLOWED_SQL_FUNCTIONS` list, carefully managing feature flags (like `ENABLE_TEMPLATE_PROCESSING`), and configuring other security settings appropriately.
+**Configuration is Key**: The effectiveness of Superset's safeguards heavily depends on proper configuration by the Superset administrator. This includes maintaining the `DISALLOWED_SQL_FUNCTIONS` and `DISALLOWED_SQL_TABLES` lists, carefully managing feature flags (like `ENABLE_TEMPLATE_PROCESSING`), and configuring other security settings appropriately.
 
 **Database Security is Paramount**: The ultimate responsibility for securing database access, controlling permissions, and preventing unauthorized function execution lies with the database administrators (DBAs) and security teams managing the underlying database instance.
 
