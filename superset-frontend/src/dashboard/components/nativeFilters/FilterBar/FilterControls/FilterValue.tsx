@@ -79,6 +79,10 @@ import {
 } from '../../utils';
 import { useFilterDependencies, useTransitiveParentIds } from './state';
 import { useFilterOutlined } from '../useFilterOutlined';
+import {
+  clearNativeFilterLoadError,
+  markNativeFilterLoadError,
+} from 'src/dashboard/util/nativeFilterLoadErrors';
 
 const HEIGHT = 32;
 
@@ -400,6 +404,15 @@ const FilterValue: FC<FilterValueProps> = ({
     initializesDescendants,
     awaitsOwnClauses,
   ]);
+
+  // A filter whose query failed shows an error instead of its control, so
+  // its value is never applied. Record that while the error is shown, so the
+  // embedded load tracker does not wait on this filter forever.
+  useEffect(() => {
+    if (!error || isCustomization) return undefined;
+    markNativeFilterLoadError(id);
+    return () => clearNativeFilterLoadError(id);
+  }, [error, id, isCustomization]);
 
   // Block while a parent is still settling: a defaultToFirstItem parent that
   // hasn't auto-selected yet, an auto-select parent that hasn't evaluated its
