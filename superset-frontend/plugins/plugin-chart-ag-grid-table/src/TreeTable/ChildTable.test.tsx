@@ -420,3 +420,34 @@ test('a middle level without detail fields still gets a +/- column when a level 
   );
   expect(toggleChild).toHaveBeenCalledWith(['S1', 'a']);
 });
+
+test('a height change alone caps or uncaps the child table against its measured rows', async () => {
+  const manyRows: ChildrenEntry = {
+    ...entry,
+    rows: Array.from({ length: 12 }, (_, index) => ({
+      step_id: `s${index}`,
+      session_id: 'S1',
+      item_desc: `Item ${index}`,
+      step: index,
+    })),
+    total: 12,
+  };
+  const value = contextValue();
+  const children = childrenValue();
+  const at = (childGridMaxHeight: number) =>
+    table({ ...value, childGridMaxHeight }, step, manyRows, children);
+  const { container, rerender } = render(at(5000));
+  await screen.findByText('Item 0');
+  const wrapper = () => container.querySelector('.ag-root-wrapper')!;
+  const box = () => container.querySelector('div[style="height: 200px;"]');
+  expect(wrapper()).toHaveClass('ag-layout-auto-height');
+  expect(box()).toBeNull();
+  rerender(at(200));
+  await tick();
+  expect(wrapper()).toHaveClass('ag-layout-normal');
+  expect(box()).toContainElement(wrapper() as HTMLElement);
+  rerender(at(5000));
+  await tick();
+  expect(wrapper()).toHaveClass('ag-layout-auto-height');
+  expect(box()).toBeNull();
+});

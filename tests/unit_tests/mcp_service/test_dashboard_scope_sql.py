@@ -619,7 +619,7 @@ def test_qualified_calls_never_match_a_builtin_name() -> None:
 
 
 def test_predicate_form_engines_are_refused(database: Any) -> None:
-    """The predicate form misses parenthesised reads such as ``FROM (orders)``."""
+    """Dashboard filters are only applied with the sub-query form."""
     from superset.sql.parse import RLSMethod
 
     with (
@@ -802,3 +802,36 @@ async def test_scoped_sql_default_resolution_failure_hides_driver_text(
         assert private_text not in text
     execute.assert_not_called()
     log_error.assert_called_once_with("Failed to resolve query default schema", error)
+
+
+@pytest.mark.parametrize(
+    ("native_type", "expects_cast"),
+    [("TIME", True), ("TIME WITH TIME ZONE", True), ("UUID", True), ("TEXT", False)],
+)
+@pytest.mark.parametrize("op", ["LIKE", "ILIKE"])
+def test_like_filter_casts_like_the_dataset_path(
+    native_type: str, expects_cast: bool, op: str
+) -> None:
+    """
+    LIKE/ILIKE casts the column to a string whenever the dataset path does:
+    TIME and native UUID columns report a STRING generic type, but PostgreSQL
+    rejects LIKE/ILIKE against them without a cast.
+    """
+    from sqlalchemy.sql.elements import Cast
+    from sqlalchemy.sql.visitors import iterate
+
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.mcp_service.dashboard_scope_sql import _filter_clause
+    from superset.models.core import Database
+
+    column = TableColumn(column_name="opens_at", type=native_type)
+    dataset = SqlaTable(
+        table_name="t",
+        database=Database(database_name="pg", sqlalchemy_uri="postgresql://"),
+        columns=[column],
+    )
+    clause = _filter_clause(
+        dataset, column, {"col": "opens_at", "op": op, "val": "09:%"}
+    )
+    has_cast = any(isinstance(node, Cast) for node in iterate(clause))
+    assert has_cast is expects_cast, str(clause)

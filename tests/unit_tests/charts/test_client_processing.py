@@ -253,7 +253,7 @@ def test_apply_client_processing_temporal_pivot_totals(
 
 def test_apply_client_processing_pivot_unknown_metric_raises_validation_error() -> None:
     """A metric/column label absent from the query result is a bad request,
-    not an unhandled 500 (SUPERSET-PYTHON-1CG5)."""
+    not an unhandled 500."""
     source = pd.DataFrame(
         {
             "region": ["east", "west"],
@@ -413,6 +413,38 @@ def test_pivot_df_rows_total_keeps_nan_text_in_non_numeric_metric() -> None:
 
     assert pivoted.loc[("boy",), ("MAX(num)",)] == "nan"
     assert pivoted.to_csv().splitlines()[1] == "boy,NULL,nan,"
+
+
+@pytest.mark.parametrize(
+    "dtype",
+    [
+        pytest.param(object, id="object"),
+        pytest.param("str", id="default-str"),
+        pytest.param(pd.StringDtype(), id="string"),
+    ],
+)
+def test_pivot_df_sums_text_metric_numerically(dtype: Any) -> None:
+    """
+    A metric column holding only text is summed as numbers, whatever dtype
+    pandas gives it: pandas 3 stores plain strings as ``str`` rather than
+    ``object``, and an object-only guard let ``"1" + "2"`` concatenate.
+    """
+    df = pd.DataFrame(
+        {
+            "gender": pd.Series(["boy", "boy", "girl"], dtype=dtype),
+            "SUM(num)": pd.Series(["1", "2", "NULL"], dtype=dtype),
+        }
+    )
+
+    pivoted = pivot_df(
+        df,
+        rows=["gender"],
+        columns=[],
+        metrics=["SUM(num)"],
+        aggfunc="Sum",
+    )
+
+    assert pivoted.loc[("boy",), ("SUM(num)",)] == 3
 
 
 def test_pivot_df_no_cols_no_rows_two_metrics():
@@ -1000,7 +1032,7 @@ def test_pivot_df_single_row_null_mix_values_strings():
 
 
 def test_pivot_df_aggregates_duplicate_group_with_mixed_string_metric():
-    """https://preset-inc.sentry.io/issues/7874953952/ (SUPERSET-PYTHON-1D8M)
+    """A duplicate pivot group mixing a string metric with numbers must not raise.
 
     A literal "NULL" string alongside real numbers in the same metric column
     is harmless as long as every pivot cell has at most one source row: the
@@ -6732,6 +6764,41 @@ def _assert_xlsx_client_processing(index: bool) -> None:
     else:
         assert query["indexnames"] == [0, 1]
     assert query["rowcount"] == 2
+
+
+@with_config({"EXCEL_EXPORT": {"index": False}})
+def test_apply_client_processing_xlsx_attaches_table_cell_bars() -> None:
+    """Table XLSX export should carry Excel data bars when show_cell_bars is on."""
+    source_df = pd.DataFrame({"city": ["Paris", "London"], "value": [10, 20]})
+    result = {
+        "queries": [
+            {
+                "result_format": ChartDataResultFormat.XLSX,
+                "data": excel.df_to_excel(source_df, index=False),
+            }
+        ]
+    }
+    form_data = {
+        "viz_type": "table",
+        "columns": ["city", "value"],
+        "metrics": ["value"],
+        "show_cell_bars": True,
+        "conditional_formatting": [],
+    }
+
+    processed_result = apply_client_processing(result, form_data)
+    from openpyxl import load_workbook
+    from openpyxl.worksheet.worksheet import Worksheet
+
+    sheet: Worksheet = load_workbook(
+        BytesIO(processed_result["queries"][0]["data"])
+    ).active
+    types = [
+        rule.type
+        for cf_list in sheet.conditional_formatting._cf_rules.values()  # noqa: SLF001
+        for rule in cf_list
+    ]
+    assert "dataBar" in types
 
 
 @with_config({"EXCEL_EXPORT": {"index": True}})

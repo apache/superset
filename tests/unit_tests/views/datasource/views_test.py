@@ -1913,11 +1913,13 @@ def test_samples_guest_drill_denial_returns_403(
     mock_get_samples.assert_not_called()
 
 
+@patch("superset.views.datasource.views.redact_sensitive_query_fields")
 @patch("superset.views.datasource.views.get_samples")
 @patch("superset.views.datasource.views.security_manager", new_callable=MagicMock)
 def test_samples_proceeds_for_supported_datasource_type(
     mock_security_manager: MagicMock,
     mock_get_samples: MagicMock,
+    mock_redact: MagicMock,
 ) -> None:
     """A `query` datasource (supports_samples=True) bypasses the 400 short-circuit."""
     mock_security_manager.is_guest_user.return_value = False
@@ -1934,6 +1936,7 @@ def test_samples_proceeds_for_supported_datasource_type(
         raw_samples(view)
 
     mock_get_samples.assert_called_once()
+    mock_redact.assert_called_once_with([{"rows": []}])
     view.json_response.assert_called_once_with({"result": {"rows": []}})
 
 

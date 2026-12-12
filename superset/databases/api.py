@@ -39,7 +39,12 @@ from flask_appbuilder.api.schemas import get_list_schema
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from marshmallow import ValidationError
 from shillelagh.exceptions import Error as ShillelaghError
-from sqlalchemy.exc import NoSuchTableError, OperationalError, SQLAlchemyError
+from sqlalchemy.exc import (
+    DBAPIError,
+    NoSuchTableError,
+    OperationalError,
+    SQLAlchemyError,
+)
 
 from superset import event_logger
 from superset.commands.database.create import CreateDatabaseCommand
@@ -95,6 +100,7 @@ from superset.commands.importers.v1.utils import (
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
 from superset.daos.database import DatabaseDAO
 from superset.databases.decorators import check_table_access
+from superset.databases.error_provenance import is_database_engine_error
 from superset.databases.filters import (
     DatabaseFilter,
     DatabaseOAuth2TokensUserFilter,
@@ -131,7 +137,7 @@ from superset.databases.schemas import (
     ValidateSQLRequest,
     ValidateSQLResponse,
 )
-from superset.databases.utils import get_table_metadata
+from superset.databases.utils import get_table_metadata, is_connection_failure
 from superset.db_engine_specs import get_available_engine_specs
 from superset.db_engine_specs.databricks import DatabricksNativeEngineSpec
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -864,9 +870,14 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                 catalogs,
             )
             return self.response(200, result=list(catalogs))
-        except OperationalError:
+        except DBAPIError as ex:
+            if not is_database_engine_error(ex):
+                raise
+            logger.warning(
+                "Error connecting to database %s to list catalogs", pk, exc_info=True
+            )
             return self.response(
-                500,
+                422,
                 message="There was an error connecting to the database",
             )
         except OAuth2RedirectError:
@@ -895,7 +906,7 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.schemas",
         log_to_statsd=False,
     )
-    def schemas(self, pk: int, **kwargs: Any) -> FlaskResponse:
+    def schemas(self, pk: int, **kwargs: Any) -> FlaskResponse:  # noqa: C901
         """Get all schemas from a database.
         ---
         get:
@@ -964,9 +975,14 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                         ],
                     )
             return self.response(200, result=list(schemas))
-        except OperationalError:
+        except DBAPIError as ex:
+            if not is_database_engine_error(ex):
+                raise
+            logger.warning(
+                "Error connecting to database %s to list schemas", pk, exc_info=True
+            )
             return self.response(
-                500, message="There was an error connecting to the database"
+                422, message="There was an error connecting to the database"
             )
         except OAuth2RedirectError:
             raise
@@ -1271,6 +1287,23 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                 database, table, partition
             )
         except (SQLAlchemyError, ShillelaghError) as ex:
+            # ``OperationalError`` also wraps query-level failures, so only a
+            # genuine connection failure gets the curated message; anything
+            # else falls through to the reflection-failure response below.
+            if isinstance(ex, OperationalError) and is_connection_failure(ex):
+                logger.warning(
+                    "Unable to fetch table metadata due to a database "
+                    "connection error: %s",
+                    ex,
+                    exc_info=True,
+                )
+                return self.response(
+                    422,
+                    message=(
+                        "Unable to connect to the database. "
+                        "Please check your database connection."
+                    ),
+                )
             # Reflection (get_pk_constraint/get_foreign_keys/get_indexes/
             # get_table_comment) issues catalog queries tailored to the
             # declared dialect. A customer database that only partially
