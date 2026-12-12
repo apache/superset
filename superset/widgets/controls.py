@@ -654,7 +654,11 @@ class EchartsControls(BaseModel):
             "options are not allowed; where ECharts takes a formatter function "
             '(`formatter`, `valueFormatter`) use {"$template": "<Handlebars>"} '
             "(see `chrome.tooltipTemplate` for the syntax) or an ECharts "
-            "template string. Features new in ECharts 6 are available: a "
+            "template string. Numbers in series labels, tooltips and value "
+            "axis labels, including `{c}` in a template string and `{value}` "
+            "in an axis label template, show in Superset's default number "
+            "format (e.g. `3.92M`); for another format use a `$template` "
+            "with `formatNumber`. Features new in ECharts 6 are available: a "
             "beeswarm is a scatter on a category axis with `jitter` and "
             "`jitterOverlap: false`, and an axis takes `breaks` to skip a "
             "value range."
