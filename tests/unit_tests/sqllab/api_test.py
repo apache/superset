@@ -93,6 +93,45 @@ def test_streaming_csv_body_uses_csv_export_encoding() -> None:
     assert body == codecs.BOM_UTF8 + "".join(chunks).encode("utf-8")
 
 
+def test_format_sql_template_params_filters(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    ``_filters`` in the format request's ``template_params`` reach
+    ``filter_values``, as they do when the query is run.
+    """
+    from sqlalchemy.dialects import postgresql
+
+    database = mocker.MagicMock()
+    database.backend = "postgresql"
+    database.db_engine_spec.engine = "postgresql"
+    database.get_dialect.return_value = postgresql.dialect()
+    mocker.patch(
+        "superset.sqllab.api.DatabaseDAO.find_by_id",
+        return_value=database,
+    )
+    mocker.patch("superset.sqllab.api.security_manager.raise_for_access")
+
+    response = client.post(
+        "/api/v1/sqllab/format_sql/",
+        json={
+            "sql": (
+                "SELECT * FROM sales "
+                "WHERE region IN {{ filter_values('region') | where_in }}"
+            ),
+            "database_id": 1,
+            "template_params": (
+                '{"_filters": [{"col": "region", "op": "IN", "val": ["North"]}]}'
+            ),
+        },
+    )
+
+    assert response.status_code == 200
+    assert "region IN ('North')" in response.json["result"]
+
+
 def test_format_sql_checks_access_before_rendering(
     mocker: MockerFixture,
     client: Any,
@@ -288,3 +327,23 @@ def test_format_sql_reports_a_render_time_template_error(
 
     assert response.status_code == 422
     assert "Jinja2 template error (TypeError)" in response.json["errors"][0]["message"]
+
+
+def test_export_csv_non_ascii_query_name(
+    app: SupersetApp,
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """Non-ASCII SQL Lab query names emit an ASCII fallback and RFC 5987 filename*."""
+    mocker.patch.dict(app.config, {"REQUIRE_DOWNLOAD_REASON": False})
+    export_result = _export_result()
+    export_result["query"].name = "Résumé"
+    command_cls = mocker.patch("superset.sqllab.api.SqlResultExportCommand")
+    command_cls.return_value.run.return_value = export_result
+
+    response = client.get("/api/v1/sqllab/export/abc/")
+    assert response.status_code == 200
+    assert response.headers["Content-Disposition"] == (
+        "attachment; filename=\"Resume.csv\"; filename*=UTF-8''R%C3%A9sum%C3%A9.csv"
+    )

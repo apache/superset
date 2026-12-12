@@ -967,7 +967,8 @@ def test_busy_callback_skips_sdk_and_installation_processing(
     request_handler = AsyncMock()
     monkeypatch.setattr(teams_adapter, "_CALLBACK_LOCK_TIMEOUT", 0.01)
     assert lock.acquire(blocking=False)
-    release = Timer(1.0, lock.release)
+    # Hang guard only: fires if the request blocks on the lock instead of timing out.
+    release = Timer(30.0, lock.release)
     release.start()
     try:
         with (

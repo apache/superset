@@ -418,6 +418,10 @@ test.each<[string, FrameName, string]>([
   ['Last week', 'Common', 'Last'],
   ['previous calendar month', 'Calendar', 'Previous'],
   ['Current quarter', 'Current', 'Current'],
+  ['week to date', 'Current', 'Current'],
+  ['month to date', 'Current', 'Current'],
+  ['quarter to date', 'Current', 'Current'],
+  ['year to date', 'Current', 'Current'],
   ['2021-03-16T00:00:00 : 2021-03-17T00:00:00', 'Custom', 'Custom'],
   ['Last week : tomorrow', 'Advanced', 'Advanced'],
 ])(

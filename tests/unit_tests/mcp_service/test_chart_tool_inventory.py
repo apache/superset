@@ -74,9 +74,9 @@ CHART_TOOLS = [
 # update_chart_preview 2003, generate_explore_link 1924; apply the same formula.
 TOOL_BUDGETS: list[tuple[str, int]] = [
     ("generate_chart", 2_800),
-    # 2,414 measured bytes, rounded up plus 100-byte headroom.
-    ("duplicate_chart", 2_600),
-    ("update_chart", 4_500),
+    # Snapshot handoff and typed metric replacements: 4,657 / 5,360 bytes.
+    ("duplicate_chart", 4_800),
+    ("update_chart", 5_500),
     ("update_chart_preview", 2_200),
     ("generate_explore_link", 2_100),
 ]
