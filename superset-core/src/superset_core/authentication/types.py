@@ -72,7 +72,9 @@ class SecondFactor(ABC):
     the instance.
     """
 
-    #: Path of a page where the user enrolls, if the provider has one.
+    #: Path of a page where the user enrolls, if the provider has one. A
+    #: member of an enforced role who is not enrolled is refused sign-in, and
+    #: the refusal names this page. Enrolling there needs a signed-in user.
     enroll_page: str | None = None
 
     @abstractmethod

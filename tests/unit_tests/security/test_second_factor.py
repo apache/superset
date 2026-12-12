@@ -444,7 +444,38 @@ def test_enforced_role_needing_enrollment_refuses_sign_in(
 
     stored = _session(client)
     assert "_user_id" not in stored
-    assert any("not enrolled" in message for _, message in stored["_flashes"])
+    messages = [message for _, message in stored["_flashes"]]
+    assert any("not enrolled" in message for message in messages)
+    assert not any("enroll at" in message for message in messages)
+
+
+def test_enforced_role_needing_enrollment_names_the_enroll_page(
+    app: Flask,
+    client: Any,
+    user: User,
+    factor: FakeFactor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(app.config, "AUTH_SECOND_FACTOR_REQUIRED_ROLES", ["Admin"])
+    factor.requirement_value = FactorRequirement.ENROLL
+    factor.enroll_page = "/extensions/pages/fake.settings"
+
+    _form_login(client)
+
+    stored = _session(client)
+    assert "_user_id" not in stored
+    assert second_factor.PENDING_KEY not in stored
+    assert any(
+        "enroll at /extensions/pages/fake.settings" in message
+        for _, message in stored["_flashes"]
+    )
+
+    # Under REMOTE_USER the refusal is a plain-text page.
+    monkeypatch.setitem(app.config, "AUTH_TYPE", AUTH_REMOTE_USER)
+    response = _form_login(client)
+    assert response.status_code == 403
+    assert response.mimetype == "text/plain"
+    assert b"/extensions/pages/fake.settings" in response.data
 
 
 def test_enrollment_without_enforcement_signs_in(

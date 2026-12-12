@@ -43,8 +43,11 @@ pending sign-in, failed codes per user (enough of them lock the user's
 sign-in for the rest of a 15-minute window), and codes sent per pending
 sign-in and per user.
 
-Known phase-1 limit: a user whose role is enforced but who is not enrolled yet
-(``ENROLL``) is refused, and an administrator has to enroll them.
+A user whose role is enforced but who is not enrolled yet (``ENROLL``) is
+refused, and the message names the provider's ``enroll_page``. The host has no
+enrollment-only session: extension pages load only for a signed-in user. An
+administrator enrolls the user, or lets them sign in without the enforced
+role to enroll; or the role is enforced only once its members have enrolled.
 
 With no provider registered and no enforced role every hook returns before
 touching the session, so sign-in behaves exactly as without this module.
@@ -209,11 +212,14 @@ def _verdict(user: Any) -> tuple[Optional[str], list[str]]:
     )
     factors: list[str] = []
     needs_enrollment = False
+    enroll_page: Optional[str] = None
     try:
         for key in registry:
             with provider_call(key, user) as provider:
                 # An unknown value raises, and so refuses the sign-in.
                 requirement = FactorRequirement(provider.requirement(user.id))
+                if requirement is FactorRequirement.ENROLL:
+                    enroll_page = enroll_page or provider.enroll_page
             if requirement is FactorRequirement.VERIFY:
                 factors.append(key)
             elif requirement is FactorRequirement.ENROLL:
@@ -228,6 +234,13 @@ def _verdict(user: Any) -> tuple[Optional[str], list[str]]:
         "Refusing sign-in of user %s: their role requires a second factor",
         user.id,
     )
+    if needs_enrollment and enroll_page:
+        return __(
+            "Your role requires a second sign-in factor and you are not "
+            "enrolled. Ask an administrator to enroll you, or to let you sign "
+            "in to enroll at %(page)s.",
+            page=enroll_page,
+        ), []
     if needs_enrollment:
         return __(
             "Your role requires a second sign-in factor and you are not "
@@ -489,7 +502,8 @@ def _hold_login(response: Response) -> WerkzeugResponse:
         if current_app.config.get("AUTH_TYPE") == AUTH_REMOTE_USER:
             # Redirecting to the login view would sign the user in again from
             # the proxy header and loop.
-            return Response(refused, 403)
+            # Plain text: the message can carry a provider's enroll page.
+            return Response(refused, 403, mimetype="text/plain")
         flash(refused, "danger")
         return redirect(_login_url())
 

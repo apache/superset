@@ -19708,6 +19708,10 @@ msgstr ""
 msgid "Your role does not have access to the profile page needed to change your password. Contact an administrator."
 msgstr ""
 
+#, python-format
+msgid "Your role requires a second sign-in factor and you are not enrolled. Ask an administrator to enroll you, or to let you sign in to enroll at %(page)s."
+msgstr ""
+
 msgid "Your role requires a second sign-in factor and you are not enrolled. Ask an administrator to enroll you."
 msgstr ""
 

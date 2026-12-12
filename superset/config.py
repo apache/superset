@@ -477,9 +477,10 @@ ENABLE_FORCE_PASSWORD_CHANGE = False
 # Roles whose members must pass a second sign-in factor. Factors come from
 # extensions (see "Authentication: second factor" in the extension docs); a
 # member of a listed role is refused sign-in when no installed factor can
-# verify them, so a missing extension cannot silently drop the factor. API
-# keys, guest tokens and machine logins are not affected: give service accounts
-# API keys or a role that is not listed. Empty by default.
+# verify them, so a missing extension cannot silently drop the factor. That
+# includes members who have not enrolled yet, so list a role once its members
+# have enrolled. API keys, guest tokens and machine logins are not affected:
+# give service accounts API keys or a role that is not listed. Empty by default.
 AUTH_SECOND_FACTOR_REQUIRED_ROLES: list[str] = []
 
 # Password complexity policy, enforced (via Flask-AppBuilder) across
