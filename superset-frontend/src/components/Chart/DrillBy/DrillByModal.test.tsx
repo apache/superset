@@ -427,7 +427,7 @@ test('temporal drill sends the same bucket filter to the query, CSV and Explore'
     await screen.findByRole('button', { name: 'Download' }),
   );
   await userEvent.click(await screen.findByText('Export to CSV'));
-  const exported = exportChartMock.mock.lastCall[0];
+  const [exported] = exportChartMock.mock.lastCall;
   expect(exported.resultFormat).toBe('csv');
   expect(exported.formData.adhoc_filters).toEqual(
     drilledFormData.adhoc_filters,

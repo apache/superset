@@ -37,6 +37,7 @@ from superset.mcp_service.constants import (
 )
 from superset.mcp_service.guest_token_verifier import GuestTokenVerifier
 from superset.mcp_service.jwt_verifier import DetailedJWTVerifier, MCPJWTVerifier
+from superset.mcp_service.utils.tool_errors import MCPValidationError
 
 if TYPE_CHECKING:
     from superset.mcp_service.dataset_scope import DatasetScopeResolver
@@ -44,7 +45,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class MCPAuthConfigError(ValueError):
+class MCPAuthConfigError(MCPValidationError):
     """Raised when MCP auth is enabled but configured in an unusable state.
 
     Distinct from the generic build errors (e.g. malformed key material) that
@@ -461,6 +462,7 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
         "duplicate_dashboard",
         "execute_sql",
         "generate_chart",
+        "duplicate_chart",
         "generate_dashboard",
         "generate_explore_link",
         "manage_dashboard_certification",
@@ -470,8 +472,14 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
         "manage_native_filters",
         "remove_chart_from_dashboard",
         "restore_chart",
+        "restore_chart_version",
         "restore_dashboard",
+        "restore_dashboard_version",
         "restore_dataset",
+        # Version history is edit-gated per object and changes on every save,
+        # so a principal-blind cache must never serve it.
+        "list_chart_versions",
+        "list_dashboard_versions",
         "save_sql_query",
         "update_chart",
         "update_chart_preview",

@@ -33,6 +33,7 @@ from superset_core.semantic_layers.layer import ConfigT, SemanticLayer
 from superset_core.semantic_layers.transport import ProviderTransport
 from superset_core.semantic_layers.types import (
     Dimension,
+    DimensionSelection,
     Filter,
     Operator,
     PredicateType,
@@ -88,9 +89,9 @@ def test_sdk_only_provider(semantic_layer_registration: None) -> None:
     }
     view: ExampleView = layer.get_semantic_view("example", {})
     assert view.uid() == "example"
-    assert view.get_values(next(iter(view.get_dimensions()))).results.to_pydict() == {
-        "category": ["A", "B"]
-    }
+    assert view.get_values(
+        DimensionSelection(next(iter(view.get_dimensions())))
+    ).results.to_pydict() == {"category": ["A", "B"]}
     assert view.metadata_cache_token == generation
     transport.request.assert_not_called()
 
@@ -130,7 +131,7 @@ def test_example_rejects_unknown_dimension(semantic_layer_registration: None) ->
     dimension: Dimension = Dimension(id="unknown", name="unknown", type=pa.string())
     error: pytest.ExceptionInfo[SemanticQueryRejectedError]
     with pytest.raises(SemanticQueryRejectedError) as error:
-        ExampleView().get_values(dimension)
+        ExampleView().get_values(DimensionSelection(dimension))
     assert error.value.code == SemanticQueryErrorCode.INVALID_QUERY
 
 
@@ -142,13 +143,13 @@ def test_example_refuses_unsupported_search(semantic_layer_registration: None) -
     dimension: Dimension = next(iter(view.get_dimensions()))
     narrowing: Filter = Filter(
         type=PredicateType.WHERE,
-        column=dimension,
+        column=DimensionSelection(dimension),
         operator=Operator.LIKE,
         value="%A%",
     )
     error: pytest.ExceptionInfo[SemanticQueryRejectedError]
     with pytest.raises(SemanticQueryRejectedError) as error:
-        view.get_values(dimension, {narrowing})
+        view.get_values(DimensionSelection(dimension), {narrowing})
     assert error.value.code == SemanticQueryErrorCode.UNSUPPORTED_QUERY
 
 
@@ -171,6 +172,37 @@ def test_registration_sets_display_metadata(
     assert decorated is Provider
     assert Provider.name == "Example"
     assert Provider.description == description
+
+
+def test_registration_accepts_display_name_and_logo(
+    semantic_layer_registration: None,
+) -> None:
+    """Providers declaring a short name and logo import under the test kit."""
+    from superset_core.semantic_layers.decorators import semantic_layer
+
+    class Provider:
+        """A provider declaring optional display metadata."""
+
+    semantic_layer(
+        id="example", name="Example", short_name=" Ex ", logo="images/logo.svg"
+    )(Provider)
+    # Normalized as the host does; the logo is resolved only by a host.
+    assert Provider.short_name == "Ex"  # type: ignore[attr-defined]
+    assert Provider.logo_url is None  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("short_name", ["", "   "])
+def test_registration_drops_blank_short_name(
+    semantic_layer_registration: None, short_name: str
+) -> None:
+    """A blank short name is dropped, matching the host."""
+    from superset_core.semantic_layers.decorators import semantic_layer
+
+    class Provider:
+        """A provider declaring a blank short name."""
+
+    semantic_layer(id="example", name="Example", short_name=short_name)(Provider)
+    assert Provider.short_name is None  # type: ignore[attr-defined]
 
 
 @pytest.mark.parametrize("method", ["get_configuration_schema", "get_runtime_schema"])

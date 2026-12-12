@@ -41,9 +41,16 @@ def test_ibmi_metadata() -> None:
 
 
 def test_ibmi_epoch_to_dttm() -> None:
+    """
+    An epoch-seconds column is turned into a timestamp, not the reverse.
+    """
     assert (
         IBMiEngineSpec.epoch_to_dttm().format(col="ts")
-        == "(DAYS(ts) - DAYS('1970-01-01')) * 86400 + MIDNIGHT_SECONDS(ts)"
+        == "(TIMESTAMP('1970-01-01', '00:00:00') + ts SECONDS)"
+    )
+    assert (
+        IBMiEngineSpec.epoch_ms_to_dttm().format(col="ts")
+        == "(TIMESTAMP('1970-01-01', '00:00:00') + (ts/1000) SECONDS)"
     )
 
 
@@ -67,16 +74,16 @@ def test_ibmi_epoch_to_dttm() -> None:
             " - SECOND(my_col) SECONDS - MICROSECOND(my_col) MICROSECONDS ",
         ),
         (TimeGrain.DAY, "DATE(my_col)"),
-        (TimeGrain.WEEK, "my_col - (DAYOFWEEK_ISO(my_col)-1) DAYS"),
-        (TimeGrain.MONTH, "my_col - (DAY(my_col)-1) DAYS"),
+        (TimeGrain.WEEK, "DATE(my_col) - (DAYOFWEEK_ISO(my_col)-1) DAYS"),
+        (TimeGrain.MONTH, "DATE(my_col) - (DAY(my_col)-1) DAYS"),
         (
             TimeGrain.QUARTER,
-            "my_col - (DAY(my_col)-1) DAYS"
+            "DATE(my_col) - (DAY(my_col)-1) DAYS"
             " - (MONTH(my_col)-1) MONTHS + ((QUARTER(my_col)-1) * 3) MONTHS",
         ),
         (
             TimeGrain.YEAR,
-            "my_col - (DAY(my_col)-1) DAYS - (MONTH(my_col)-1) MONTHS",
+            "DATE(my_col) - (DAY(my_col)-1) DAYS - (MONTH(my_col)-1) MONTHS",
         ),
     ],
 )

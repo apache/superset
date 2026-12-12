@@ -181,6 +181,46 @@ test('loads layers on open and adds selected semantic views', async () => {
   expect(props.onHide).toHaveBeenCalled();
 });
 
+test('labels a view whose archived twin holds its slot', async () => {
+  mockedGet.mockResolvedValue({
+    json: { result: [{ uuid: 'layer-1', name: 'Snowflake SL' }] },
+  });
+  mockedPost.mockImplementation(({ endpoint }: { endpoint: string }) => {
+    if (endpoint === '/api/v1/semantic_layer/layer-1/schema/runtime') {
+      return Promise.resolve({ json: { result: { properties: {} } } });
+    }
+    if (endpoint === '/api/v1/semantic_layer/layer-1/views') {
+      return Promise.resolve({
+        json: {
+          result: [
+            { name: 'orders', already_added: true, archived: true },
+            { name: 'customers', already_added: true },
+          ],
+        },
+      });
+    }
+    return Promise.reject(new Error(`Unexpected endpoint: ${endpoint}`));
+  });
+
+  render(<AddSemanticViewModal {...createProps()} />);
+
+  await selectOption('Semantic layer', 'Snowflake SL');
+  await waitFor(() => {
+    expect(
+      screen.getByRole('combobox', { name: 'Semantic views' }),
+    ).toBeEnabled();
+  });
+  await userEvent.click(
+    screen.getByRole('combobox', { name: 'Semantic views' }),
+  );
+  expect(
+    await screen.findByRole('option', { name: 'orders (archived)' }),
+  ).toHaveAttribute('aria-disabled', 'true');
+  expect(
+    screen.getByRole('option', { name: 'customers (already added)' }),
+  ).toBeInTheDocument();
+});
+
 test('shows partial success feedback when only some semantic views are created', async () => {
   mockedGet.mockResolvedValue({
     json: {
@@ -1920,58 +1960,126 @@ test.each(['resolve', 'reject'])(
   },
 );
 
-describe('setup documentation', () => {
-  test.each([
-    undefined,
-    null,
-    '',
-    '   ',
-    '/relative',
-    'https://',
-    'https:example.org',
-    '//example.org/docs',
-    // Deliberately unsafe input: the link must reject executable URLs.
-    // eslint-disable-next-line no-script-url
-    'javascript:alert(1)',
-    'data:text/html,test',
-    'https://user:secret@example.org/docs',
-    123,
-  ])('hides an unset or unsafe URL: %p', async url => {
-    mockSemanticDocsUrl = url;
-    mockedGet.mockReset().mockResolvedValue({ json: { result: [] } });
-    render(<AddSemanticViewModal {...createProps()} />);
-    await screen.findByText(/No semantic layer/);
-    expect(
-      screen.queryByRole('link', { name: 'Semantic layer setup guide' }),
-    ).not.toBeInTheDocument();
-  });
+test.each([
+  undefined,
+  null,
+  '',
+  '   ',
+  '/relative',
+  'https://',
+  'https:example.org',
+  '//example.org/docs',
+  // Deliberately unsafe input: the link must reject executable URLs.
+  // eslint-disable-next-line no-script-url
+  'javascript:alert(1)',
+  'data:text/html,test',
+  'https://user:secret@example.org/docs',
+  123,
+])('hides an unset or unsafe URL: %p', async url => {
+  mockSemanticDocsUrl = url;
+  mockedGet.mockReset().mockResolvedValue({ json: { result: [] } });
+  render(<AddSemanticViewModal {...createProps()} />);
+  await screen.findByText(/No semantic layer/);
+  expect(
+    screen.queryByRole('link', { name: 'Semantic layer setup guide' }),
+  ).not.toBeInTheDocument();
+});
 
-  test.each([
-    'https://docs.example.org/setup',
-    'http://docs.example.org/setup',
-  ])(
-    'keeps the configured help link available while loading and after failure: %s',
-    async url => {
-      mockSemanticDocsUrl = url;
-      let reject!: (reason: Error) => void;
-      mockedGet.mockReset().mockReturnValue(
-        new Promise((_, rejectRequest) => {
-          reject = rejectRequest;
-        }),
-      );
-      render(<AddSemanticViewModal {...createProps()} />);
-      const link = screen.getByRole('link', {
-        name: 'Semantic layer setup guide',
-      });
-      expect(link).toHaveAttribute('href', url);
-      expect(link).toHaveAttribute('target', '_blank');
-      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
-      await act(async () => reject(new Error('private detail')));
-      expect(screen.getByRole('alert')).toHaveTextContent('Unable to load');
-      expect(
-        screen.getByRole('link', { name: 'Semantic layer setup guide' }),
-      ).toHaveAttribute('href', url);
-      expect(screen.queryByText('private detail')).not.toBeInTheDocument();
-    },
+test.each(['https://docs.example.org/setup', 'http://docs.example.org/setup'])(
+  'keeps the configured help link available while loading and after failure: %s',
+  async url => {
+    mockSemanticDocsUrl = url;
+    let reject!: (reason: Error) => void;
+    mockedGet.mockReset().mockReturnValue(
+      new Promise((_, rejectRequest) => {
+        reject = rejectRequest;
+      }),
+    );
+    render(<AddSemanticViewModal {...createProps()} />);
+    const link = screen.getByRole('link', {
+      name: 'Semantic layer setup guide',
+    });
+    expect(link).toHaveAttribute('href', url);
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    await act(async () => reject(new Error('private detail')));
+    expect(screen.getByRole('alert')).toHaveTextContent('Unable to load');
+    expect(
+      screen.getByRole('link', { name: 'Semantic layer setup guide' }),
+    ).toHaveAttribute('href', url);
+    expect(screen.queryByText('private detail')).not.toBeInTheDocument();
+  },
+);
+test('re-selection saves fields on the original view ID without creating another view', async () => {
+  mockedGet.mockResolvedValue({
+    json: { result: [{ uuid: 'layer-1', name: 'MF' }] },
+  });
+  mockedPost.mockImplementation(({ endpoint }: { endpoint: string }) =>
+    Promise.resolve({
+      json: {
+        result: endpoint.endsWith('/schema/runtime')
+          ? { properties: {} }
+          : [{ name: 'saved', already_added: true }],
+      },
+    }),
   );
+  const put = jest
+    .spyOn(SupersetClient, 'put')
+    .mockResolvedValue({ json: { id: 9 } } as never);
+  const props = createProps();
+  render(
+    <AddSemanticViewModal
+      {...props}
+      existingView={{ id: 9, name: 'saved', semantic_layer_uuid: 'layer-1' }}
+    />,
+  );
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Save fields' })).toBeEnabled(),
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Save fields' }));
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith({
+      endpoint: '/api/v1/semantic_view/9',
+      jsonPayload: { configuration: {} },
+    }),
+  );
+  expect(mockedPost).not.toHaveBeenCalledWith(
+    expect.objectContaining({ endpoint: '/api/v1/semantic_view/' }),
+  );
+  expect(props.onSuccess).toHaveBeenCalledTimes(1);
+  put.mockRestore();
+});
+
+test('re-selection cannot save when only a different view resolves', async () => {
+  mockedGet.mockResolvedValue({
+    json: { result: [{ uuid: 'layer-1', name: 'MF' }] },
+  });
+  mockedPost.mockImplementation(({ endpoint }: { endpoint: string }) =>
+    Promise.resolve({
+      json: {
+        result: endpoint.endsWith('/schema/runtime')
+          ? { properties: {} }
+          : [{ name: 'different', already_added: false }],
+      },
+    }),
+  );
+  render(
+    <AddSemanticViewModal
+      {...createProps()}
+      existingView={{ id: 9, name: 'saved', semantic_layer_uuid: 'layer-1' }}
+    />,
+  );
+  await waitFor(() =>
+    expect(mockedPost).toHaveBeenCalledWith(
+      expect.objectContaining({
+        endpoint: '/api/v1/semantic_layer/layer-1/views',
+      }),
+    ),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByText('Loading semantic views…'),
+    ).not.toBeInTheDocument(),
+  );
+  expect(screen.getByRole('button', { name: 'Save fields' })).toBeDisabled();
 });
