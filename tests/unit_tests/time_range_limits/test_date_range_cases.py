@@ -76,799 +76,538 @@ def P(  # noqa: N802
     }
 
 
-def case(
-    name: str,
-    now: str,
-    levels: list[tuple[str, dict[str, Any] | None]],
-    since: str | None,
-    until: str | None,
-    expected: str | Fail,
-    *,
-    time_offset: str | None = None,
-    dashboard_id: int | None = None,
-) -> Any:
-    return pytest.param(
-        now, levels, since, until, expected, time_offset, dashboard_id, id=name
-    )
+def G(  # noqa: N802
+    max_span: Rule | None = None,
+    max_look_back: Rule | None = None,
+    max_look_forward: Rule | None = None,
+) -> list[tuple[str, dict[str, Any] | None]]:
+    """The levels of a global policy alone."""
+    return [("global", P(max_span, max_look_back, max_look_forward))]
 
 
-CASES = [
-    case(
-        "whole unit rounding day exactly limit",
+UNITS = {
+    "PT1S": "second",
+    "PT1M": "minute",
+    "PT1H": "hour",
+    "P1D": "day",
+    "P1W": "week",
+    "P1M": "month",
+    "P3M": "quarter",
+    "P0.25Y": "quarter",
+    "P1Y": "year",
+}
+
+
+def span_fail(source: str, limit: Rule, length: str, offset: str | None = None) -> Fail:
+    quantity, grain = limit
+    label = f"{quantity} {UNITS[grain]}{'' if quantity == 1 else 's'}"
+    message = f"Range can't be longer than {label}. This one is {length}."
+    if offset:
+        message = f'Time comparison "{offset}": {message}'
+    return Fail("MAX_SPAN_EXCEEDED", "max_span", source, limit, message)
+
+
+def back_fail(source: str, limit: Rule, start: str) -> Fail:
+    message = f"Start can't be earlier than {start}."
+    return Fail("MAX_LOOK_BACK_EXCEEDED", "max_look_back", source, limit, message)
+
+
+def forward_fail(source: str, limit: Rule, end: str) -> Fail:
+    message = f"End can't be later than {end}."
+    return Fail("MAX_LOOK_FORWARD_EXCEEDED", "max_look_forward", source, limit, message)
+
+
+def at_midnight(value: str | None) -> str | None:
+    """``value``, with midnight added to a date given without a time."""
+    return f"{value}T00:00:00" if value and len(value) == 10 else value
+
+
+# name: (now, levels, since, until, expected[, time_offset])
+TABLE: dict[str, tuple[Any, ...]] = {
+    "whole unit rounding day exactly limit": (
         "2026-04-01T12:00:00",
-        [("global", P((90, "P1D")))],
-        "2026-01-01T00:00:00",
-        "2026-04-01T00:00:00",
+        G((90, "P1D")),
+        "2026-01-01",
+        "2026-04-01",
         "pass",
     ),
-    case(
-        "whole unit rounding day plus one second",
+    "whole unit rounding day plus one second": (
         "2026-04-01T12:00:00",
-        [("global", P((90, "P1D")))],
-        "2026-01-01T00:00:00",
+        G((90, "P1D")),
+        "2026-01-01",
         "2026-04-01T00:00:01",
-        Fail(
-            "MAX_SPAN_EXCEEDED",
-            "max_span",
-            "global",
-            (90, "P1D"),
-            "Range can't be longer than 90 days. This one is 91 days.",
-        ),
+        span_fail("global", (90, "P1D"), "91 days"),
     ),
-    case(
-        "whole unit rounding hour exactly limit",
+    "whole unit rounding hour exactly limit": (
         "2026-04-01T12:00:00",
-        [("global", P((6, "PT1H")))],
-        "2026-01-01T00:00:00",
+        G((6, "PT1H")),
+        "2026-01-01",
         "2026-01-01T06:00:00",
         "pass",
     ),
-    case(
-        "whole unit rounding hour plus one second",
+    "whole unit rounding hour plus one second": (
         "2026-04-01T12:00:00",
-        [("global", P((6, "PT1H")))],
-        "2026-01-01T00:00:00",
+        G((6, "PT1H")),
+        "2026-01-01",
         "2026-01-01T06:00:01",
-        Fail(
-            "MAX_SPAN_EXCEEDED",
-            "max_span",
-            "global",
-            (6, "PT1H"),
-            "Range can't be longer than 6 hours. This one is 7 hours.",
-        ),
+        span_fail("global", (6, "PT1H"), "7 hours"),
     ),
-    case(
-        "whole unit rounding minute exactly limit",
+    "whole unit rounding minute exactly limit": (
         "2026-04-01T12:00:00",
-        [("global", P((15, "PT1M")))],
-        "2026-01-01T00:00:00",
+        G((15, "PT1M")),
+        "2026-01-01",
         "2026-01-01T00:15:00",
         "pass",
     ),
-    case(
-        "whole unit rounding minute plus one second",
+    "whole unit rounding minute plus one second": (
         "2026-04-01T12:00:00",
-        [("global", P((15, "PT1M")))],
-        "2026-01-01T00:00:00",
+        G((15, "PT1M")),
+        "2026-01-01",
         "2026-01-01T00:15:01",
-        Fail(
-            "MAX_SPAN_EXCEEDED",
-            "max_span",
-            "global",
-            (15, "PT1M"),
-            "Range can't be longer than 15 minutes. This one is 16 minutes.",
-        ),
+        span_fail("global", (15, "PT1M"), "16 minutes"),
     ),
-    case(
-        "whole unit rounding month end exactly limit",
+    "whole unit rounding month end exactly limit": (
         "2026-04-01T12:00:00",
-        [("global", P((1, "P1M")))],
-        "2026-02-28T00:00:00",
-        "2026-03-31T00:00:00",
+        G((1, "P1M")),
+        "2026-02-28",
+        "2026-03-31",
         "pass",
     ),
-    case(
-        "whole unit rounding month end plus one second",
+    "whole unit rounding month end plus one second": (
         "2026-04-01T12:00:00",
-        [("global", P((1, "P1M")))],
-        "2026-02-28T00:00:00",
+        G((1, "P1M")),
+        "2026-02-28",
         "2026-03-31T00:00:01",
-        Fail(
-            "MAX_SPAN_EXCEEDED",
-            "max_span",
-            "global",
-            (1, "P1M"),
-            "Range can't be longer than 1 month. This one is 2 months.",
-        ),
+        span_fail("global", (1, "P1M"), "2 months"),
     ),
-    case(
-        "whole unit rounding leap year exactly limit",
+    "whole unit rounding leap year exactly limit": (
         "2026-04-01T12:00:00",
-        [("global", P((1, "P1Y")))],
-        "2024-02-28T00:00:00",
-        "2025-02-28T00:00:00",
+        G((1, "P1Y")),
+        "2024-02-28",
+        "2025-02-28",
         "pass",
     ),
-    case(
-        "whole unit rounding leap year plus one second",
+    "whole unit rounding leap year plus one second": (
         "2026-04-01T12:00:00",
-        [("global", P((1, "P1Y")))],
-        "2024-02-28T00:00:00",
+        G((1, "P1Y")),
+        "2024-02-28",
         "2025-02-28T00:00:01",
-        Fail(
-            "MAX_SPAN_EXCEEDED",
-            "max_span",
-            "global",
-            (1, "P1Y"),
-            "Range can't be longer than 1 year. This one is 2 years.",
-        ),
+        span_fail("global", (1, "P1Y"), "2 years"),
     ),
-    case(
-        "whole unit rounding DST day wall clock exactly limit",
+    "whole unit rounding DST day wall clock exactly limit": (
         "2026-04-01T12:00:00",
-        [("global", P((1, "P1D")))],
-        "2026-03-29T00:00:00",
-        "2026-03-30T00:00:00",
+        G((1, "P1D")),
+        "2026-03-29",
+        "2026-03-30",
         "pass",
     ),
-    case(
-        "whole unit rounding DST day wall clock plus one second",
+    "whole unit rounding DST day wall clock plus one second": (
         "2026-04-01T12:00:00",
-        [("global", P((1, "P1D")))],
-        "2026-03-29T00:00:00",
+        G((1, "P1D")),
+        "2026-03-29",
         "2026-03-30T00:00:01",
-        Fail(
-            "MAX_SPAN_EXCEEDED",
-            "max_span",
-            "global",
-            (1, "P1D"),
-            "Range can't be longer than 1 day. This one is 2 days.",
-        ),
+        span_fail("global", (1, "P1D"), "2 days"),
     ),
-    case(
-        "Last 3 months",
+    "Last 3 months": (
         "2025-05-31T14:30:00",
-        [("global", P((3, "P1M"), (13, "P1M"), (0, "P1D")))],
-        "2025-02-28T00:00:00",
-        "2025-05-31T00:00:00",
+        G((3, "P1M"), (13, "P1M"), (0, "P1D")),
+        "2025-02-28",
+        "2025-05-31",
         "pass",
     ),
-    case(
-        "Last 3 months, 1 year ago",
+    "Last 3 months, 1 year ago": (
         "2025-05-31T14:30:00",
-        [("global", P((3, "P1M"), (13, "P1M"), (0, "P1D")))],
-        "2024-02-28T00:00:00",
-        "2024-05-31T00:00:00",
-        Fail(
-            "MAX_SPAN_EXCEEDED",
-            "max_span",
-            "global",
-            (3, "P1M"),
-            'Time comparison "1 year ago": Range can\'t be longer than 3 months. This '
-            "one is 4 months.",
-        ),
-        time_offset="1 year ago",
+        G((3, "P1M"), (13, "P1M"), (0, "P1D")),
+        "2024-02-28",
+        "2024-05-31",
+        span_fail("global", (3, "P1M"), "4 months", offset="1 year ago"),
+        "1 year ago",
     ),
-    case(
-        "Current quarter",
+    "Current quarter": (
         "2025-05-31T14:30:00",
-        [("global", P((3, "P1M"), (13, "P1M"), (0, "P1D")))],
-        "2025-04-01T00:00:00",
-        "2025-07-01T00:00:00",
-        Fail(
-            "MAX_LOOK_FORWARD_EXCEEDED",
-            "max_look_forward",
-            "global",
-            (0, "P1D"),
-            "End can't be later than today.",
-        ),
+        G((3, "P1M"), (13, "P1M"), (0, "P1D")),
+        "2025-04-01",
+        "2025-07-01",
+        forward_fail("global", (0, "P1D"), "today"),
     ),
-    case(
-        "previous calendar quarter",
+    "previous calendar quarter": (
         "2025-05-31T14:30:00",
-        [("global", P((3, "P1M"), (13, "P1M"), (0, "P1D")))],
-        "2025-01-01T00:00:00",
-        "2025-04-01T00:00:00",
+        G((3, "P1M"), (13, "P1M"), (0, "P1D")),
+        "2025-01-01",
+        "2025-04-01",
         "pass",
     ),
-    case(
-        "tie 3 x 13 x P1M",
+    "tie 3 x 13 x P1M": (
         "2025-05-31T14:30:00",
         [
             ("global", P(None, (13, "P1M"))),
             ("dataset", P(None, (13, "P1M"))),
             ("dashboard", P(None, (13, "P1M"))),
         ],
-        "2023-01-01T00:00:00",
-        "2025-05-01T00:00:00",
-        Fail(
-            "MAX_LOOK_BACK_EXCEEDED",
-            "max_look_back",
-            "global",
-            (13, "P1M"),
-            "Start can't be earlier than Apr 30, 2024 (13 months ago).",
-        ),
+        "2023-01-01",
+        "2025-05-01",
+        back_fail("global", (13, "P1M"), "Apr 30, 2024 (13 months ago)"),
     ),
-    case(
-        "12 x P1M vs 1 x P1Y",
+    "12 x P1M vs 1 x P1Y": (
         "2025-05-31T14:30:00",
         [("global", P(None, (12, "P1M"))), ("dashboard", P(None, (1, "P1Y")))],
-        "2023-01-01T00:00:00",
-        "2025-05-01T00:00:00",
-        Fail(
-            "MAX_LOOK_BACK_EXCEEDED",
-            "max_look_back",
-            "global",
-            (12, "P1M"),
-            "Start can't be earlier than May 31, 2024 (12 months ago).",
-        ),
+        "2023-01-01",
+        "2025-05-01",
+        back_fail("global", (12, "P1M"), "May 31, 2024 (12 months ago)"),
     ),
-    case(
-        "dataset 6 x P1M",
+    "dataset 6 x P1M": (
         "2025-05-31T14:30:00",
         [
             ("global", P(None, (13, "P1M"))),
             ("dataset", P(None, (6, "P1M"))),
             ("dashboard", P(None, (13, "P1M"))),
         ],
-        "2023-01-01T00:00:00",
-        "2025-05-01T00:00:00",
-        Fail(
-            "MAX_LOOK_BACK_EXCEEDED",
-            "max_look_back",
-            "dataset",
-            (6, "P1M"),
-            "Start can't be earlier than Nov 30, 2024 (6 months ago).",
-        ),
+        "2023-01-01",
+        "2025-05-01",
+        back_fail("dataset", (6, "P1M"), "Nov 30, 2024 (6 months ago)"),
     ),
-    case(
-        "spans 90 x P1D + 3 x P1M",
+    "spans 90 x P1D + 3 x P1M": (
         "2025-05-31T14:30:00",
         [("global", P((90, "P1D"))), ("dashboard", P((3, "P1M")))],
-        "2025-02-28T00:00:00",
-        "2025-05-31T00:00:00",
-        Fail(
-            "MAX_SPAN_EXCEEDED",
-            "max_span",
-            "global",
-            (90, "P1D"),
-            "Range can't be longer than 90 days. This one is 92 days.",
-        ),
+        "2025-02-28",
+        "2025-05-31",
+        span_fail("global", (90, "P1D"), "92 days"),
     ),
-    case(
-        "3 months back, May 31",
+    "3 months back, May 31": (
         "2025-05-31T14:30:00",
-        [("global", P(None, (3, "P1M")))],
-        "2025-02-27T00:00:00",
-        "2025-03-01T00:00:00",
-        Fail(
-            "MAX_LOOK_BACK_EXCEEDED",
-            "max_look_back",
-            "global",
-            (3, "P1M"),
-            "Start can't be earlier than Feb 28, 2025 (3 months ago).",
-        ),
+        G(None, (3, "P1M")),
+        "2025-02-27",
+        "2025-03-01",
+        back_fail("global", (3, "P1M"), "Feb 28, 2025 (3 months ago)"),
     ),
-    case(
-        "1 year back, Feb 29",
+    "1 year back, Feb 29": (
         "2024-02-29T10:00:00",
-        [("global", P(None, (1, "P1Y")))],
-        "2023-02-27T00:00:00",
-        "2023-03-01T00:00:00",
-        Fail(
-            "MAX_LOOK_BACK_EXCEEDED",
-            "max_look_back",
-            "global",
-            (1, "P1Y"),
-            "Start can't be earlier than Feb 28, 2023 (1 year ago).",
-        ),
+        G(None, (1, "P1Y")),
+        "2023-02-27",
+        "2023-03-01",
+        back_fail("global", (1, "P1Y"), "Feb 28, 2023 (1 year ago)"),
     ),
-    case(
-        "no limits, No filter",
+    "no limits, No filter": (
         "2025-05-31T14:30:00",
         [("global", P()), ("dataset", P()), ("dashboard", P())],
         None,
         None,
         "no_limits",
     ),
-    case(
-        "PT0.5H look-back",
+    "PT0.5H look-back": (
         "2025-05-31T14:30:00",
-        [("global", P(None, (1, "PT0.5H")))],
+        G(None, (1, "PT0.5H")),
         "2025-05-31T13:00:00",
         "2025-05-31T14:30:00",
-        Fail(
-            "MAX_LOOK_BACK_EXCEEDED",
-            "max_look_back",
-            "global",
-            (1, "PT0.5H"),
-            "Start can't be earlier than May 31, 2025 14:00 (30 minutes ago).",
-        ),
+        back_fail("global", (1, "PT0.5H"), "May 31, 2025 14:00 (30 minutes ago)"),
     ),
-    case(
-        "P0.25Y span, 1 year ago",
+    "P0.25Y span, 1 year ago": (
         "2025-05-31T14:30:00",
-        [("global", P((1, "P0.25Y")))],
-        "2024-02-28T00:00:00",
-        "2024-05-31T00:00:00",
-        Fail(
-            "MAX_SPAN_EXCEEDED",
-            "max_span",
-            "global",
-            (1, "P0.25Y"),
-            'Time comparison "1 year ago": Range can\'t be longer than 1 quarter. '
-            "This one is 2 quarters.",
-        ),
-        time_offset="1 year ago",
+        G((1, "P0.25Y")),
+        "2024-02-28",
+        "2024-05-31",
+        span_fail("global", (1, "P0.25Y"), "2 quarters", offset="1 year ago"),
+        "1 year ago",
     ),
-    case(
-        "P3M span",
+    "P3M span": (
         "2025-05-31T14:30:00",
-        [("global", P((1, "P3M")))],
-        "2025-01-01T00:00:00",
-        "2025-05-31T00:00:00",
-        Fail(
-            "MAX_SPAN_EXCEEDED",
-            "max_span",
-            "global",
-            (1, "P3M"),
-            "Range can't be longer than 1 quarter. This one is 2 quarters.",
-        ),
+        G((1, "P3M")),
+        "2025-01-01",
+        "2025-05-31",
+        span_fail("global", (1, "P3M"), "2 quarters"),
     ),
-    case(
-        "P3M look-back x 2",
+    "P3M look-back x 2": (
         "2025-05-31T14:30:00",
-        [("global", P(None, (2, "P3M")))],
-        "2024-11-01T00:00:00",
-        "2025-05-31T00:00:00",
-        Fail(
-            "MAX_LOOK_BACK_EXCEEDED",
-            "max_look_back",
-            "global",
-            (2, "P3M"),
-            "Start can't be earlier than Nov 30, 2024 (2 quarters ago).",
-        ),
+        G(None, (2, "P3M")),
+        "2024-11-01",
+        "2025-05-31",
+        back_fail("global", (2, "P3M"), "Nov 30, 2024 (2 quarters ago)"),
     ),
-    case(
-        "unknown grain P1Q",
+    "unknown grain P1Q": (
         "2025-05-31T14:30:00",
-        [("global", P((1, "P1Q")))],
-        "2025-02-28T00:00:00",
-        "2025-05-31T00:00:00",
+        G((1, "P1Q")),
+        "2025-02-28",
+        "2025-05-31",
         "invalid_policy",
     ),
-    case(
-        "month end, 3 months back passes at the clamped bound",
+    "month end, 3 months back passes at the clamped bound": (
         "2025-05-31T14:30:00",
-        [("global", P(None, (3, "P1M")))],
-        "2025-02-28T00:00:00",
-        "2025-05-31T00:00:00",
+        G(None, (3, "P1M")),
+        "2025-02-28",
+        "2025-05-31",
         "pass",
     ),
-    case(
-        "leap day, 1 year back passes at the clamped bound",
+    "leap day, 1 year back passes at the clamped bound": (
         "2024-02-29T10:00:00",
-        [("global", P(None, (1, "P1Y")))],
-        "2023-02-28T00:00:00",
-        "2024-02-29T00:00:00",
+        G(None, (1, "P1Y")),
+        "2023-02-28",
+        "2024-02-29",
         "pass",
     ),
-    case(
-        "month end, 1 month span from Mar 31",
+    "month end, 1 month span from Mar 31": (
         "2025-05-31T14:30:00",
-        [("global", P((1, "P1M")))],
-        "2025-02-28T00:00:00",
-        "2025-03-31T00:00:00",
+        G((1, "P1M")),
+        "2025-02-28",
+        "2025-03-31",
         "pass",
     ),
-    case(
-        "month end, 1 month span from Feb 27 fails",
+    "month end, 1 month span from Feb 27 fails": (
         "2025-05-31T14:30:00",
-        [("global", P((1, "P1M")))],
-        "2025-02-27T00:00:00",
-        "2025-03-31T00:00:00",
-        Fail(
-            "MAX_SPAN_EXCEEDED",
-            "max_span",
-            "global",
-            (1, "P1M"),
-            "Range can't be longer than 1 month. This one is 2 months.",
-        ),
+        G((1, "P1M")),
+        "2025-02-27",
+        "2025-03-31",
+        span_fail("global", (1, "P1M"), "2 months"),
     ),
-    case(
-        "zero look-forward, end tomorrow midnight passes",
+    "zero look-forward, end tomorrow midnight passes": (
         "2025-05-31T14:30:00",
-        [("global", P(None, None, (0, "P1D")))],
-        "2025-05-30T00:00:00",
-        "2025-06-01T00:00:00",
+        G(None, None, (0, "P1D")),
+        "2025-05-30",
+        "2025-06-01",
         "pass",
     ),
-    case(
-        "zero look-forward in hours, end one second past now passes",
+    "zero look-forward in hours, end one second past now passes": (
         "2025-05-31T14:30:00",
-        [("global", P(None, None, (0, "PT1H")))],
-        "2025-05-31T00:00:00",
+        G(None, None, (0, "PT1H")),
+        "2025-05-31",
         "2025-05-31T14:30:01",
         "pass",
     ),
-    case(
-        "zero look-forward in hours, end two seconds past now fails",
+    "zero look-forward in hours, end two seconds past now fails": (
         "2025-05-31T14:30:00",
-        [("global", P(None, None, (0, "PT1H")))],
-        "2025-05-31T00:00:00",
+        G(None, None, (0, "PT1H")),
+        "2025-05-31",
         "2025-05-31T14:30:02",
-        Fail(
-            "MAX_LOOK_FORWARD_EXCEEDED",
-            "max_look_forward",
-            "global",
-            (0, "PT1H"),
-            "End can't be later than now.",
-        ),
+        forward_fail("global", (0, "PT1H"), "now"),
     ),
-    case(
-        "sub-day span of exactly 6 hours passes",
+    "sub-day span of exactly 6 hours passes": (
         "2025-05-31T14:30:00",
-        [("global", P((6, "PT1H")))],
+        G((6, "PT1H")),
         "2025-05-31T08:30:00",
         "2025-05-31T14:30:00",
         "pass",
     ),
-    case(
-        "sub-day span one second over fails",
+    "sub-day span one second over fails": (
         "2025-05-31T14:30:00",
-        [("global", P((6, "PT1H")))],
+        G((6, "PT1H")),
         "2025-05-31T08:29:59",
         "2025-05-31T14:30:00",
-        Fail(
-            "MAX_SPAN_EXCEEDED",
-            "max_span",
-            "global",
-            (6, "PT1H"),
-            "Range can't be longer than 6 hours. This one is 7 hours.",
-        ),
+        span_fail("global", (6, "PT1H"), "7 hours"),
     ),
-    case(
-        "1 hour span, 1 hour 59 minutes 59 seconds reads 2 hours",
+    "1 hour span, 1 hour 59 minutes 59 seconds reads 2 hours": (
         "2026-06-15T12:00:00",
-        [("global", P((1, "PT1H")))],
+        G((1, "PT1H")),
         "2026-06-11T12:00:01",
         "2026-06-11T14:00:00",
-        Fail(
-            "MAX_SPAN_EXCEEDED",
-            "max_span",
-            "global",
-            (1, "PT1H"),
-            "Range can't be longer than 1 hour. This one is 2 hours.",
-        ),
+        span_fail("global", (1, "PT1H"), "2 hours"),
     ),
-    case(
-        "1 day span, 1 day 23 hours 59 minutes 59 seconds reads 2 days",
+    "1 day span, 1 day 23 hours 59 minutes 59 seconds reads 2 days": (
         "2026-06-15T12:00:00",
-        [("global", P((1, "P1D")))],
-        "2026-06-11T00:00:00",
+        G((1, "P1D")),
+        "2026-06-11",
         "2026-06-12T23:59:59",
-        Fail(
-            "MAX_SPAN_EXCEEDED",
-            "max_span",
-            "global",
-            (1, "P1D"),
-            "Range can't be longer than 1 day. This one is 2 days.",
-        ),
+        span_fail("global", (1, "P1D"), "2 days"),
     ),
-    case(
-        "1 week span, 13 days 23 hours 59 minutes 59 seconds reads 2 weeks",
+    "1 week span, 13 days 23 hours 59 minutes 59 seconds reads 2 weeks": (
         "2026-06-15T12:00:00",
-        [("global", P((1, "P1W")))],
+        G((1, "P1W")),
         "2026-06-01T00:00:01",
-        "2026-06-15T00:00:00",
-        Fail(
-            "MAX_SPAN_EXCEEDED",
-            "max_span",
-            "global",
-            (1, "P1W"),
-            "Range can't be longer than 1 week. This one is 2 weeks.",
-        ),
+        "2026-06-15",
+        span_fail("global", (1, "P1W"), "2 weeks"),
     ),
-    case(
-        "spring, 6 hours back, start 02:00 passes",
+    "spring, 6 hours back, start 02:00 passes": (
         "2026-03-29T08:00:00",
-        [("global", P(None, (6, "PT1H")))],
+        G(None, (6, "PT1H")),
         "2026-03-29T02:00:00",
         "2026-03-29T08:00:00",
         "pass",
     ),
-    case(
-        "spring, 6 hours back, start 01:59:58 fails",
+    "spring, 6 hours back, start 01:59:58 fails": (
         "2026-03-29T08:00:00",
-        [("global", P(None, (6, "PT1H")))],
+        G(None, (6, "PT1H")),
         "2026-03-29T01:59:58",
         "2026-03-29T08:00:00",
-        Fail(
-            "MAX_LOOK_BACK_EXCEEDED",
-            "max_look_back",
-            "global",
-            (6, "PT1H"),
-            "Start can't be earlier than Mar 29, 2026 02:00 (6 hours ago).",
-        ),
+        back_fail("global", (6, "PT1H"), "Mar 29, 2026 02:00 (6 hours ago)"),
     ),
-    case(
-        "autumn, 6 hours back, start 23:00 the day before passes",
+    "autumn, 6 hours back, start 23:00 the day before passes": (
         "2026-10-25T05:00:00",
-        [("global", P(None, (6, "PT1H")))],
+        G(None, (6, "PT1H")),
         "2026-10-24T23:00:00",
         "2026-10-25T05:00:00",
         "pass",
     ),
-    case(
-        "autumn, 6 hours back, start 22:59:58 the day before fails",
+    "autumn, 6 hours back, start 22:59:58 the day before fails": (
         "2026-10-25T05:00:00",
-        [("global", P(None, (6, "PT1H")))],
+        G(None, (6, "PT1H")),
         "2026-10-24T22:59:58",
         "2026-10-25T05:00:00",
-        Fail(
-            "MAX_LOOK_BACK_EXCEEDED",
-            "max_look_back",
-            "global",
-            (6, "PT1H"),
-            "Start can't be earlier than Oct 24, 2026 23:00 (6 hours ago).",
-        ),
+        back_fail("global", (6, "PT1H"), "Oct 24, 2026 23:00 (6 hours ago)"),
     ),
-    case(
-        "spring, 2 hours forward, end 02:30 passes",
+    "spring, 2 hours forward, end 02:30 passes": (
         "2026-03-29T00:30:00",
-        [("global", P(None, None, (2, "PT1H")))],
-        "2026-03-29T00:00:00",
+        G(None, None, (2, "PT1H")),
+        "2026-03-29",
         "2026-03-29T02:30:00",
         "pass",
     ),
-    case(
-        "spring, 2 hours forward, end 02:30:02 fails",
+    "spring, 2 hours forward, end 02:30:02 fails": (
         "2026-03-29T00:30:00",
-        [("global", P(None, None, (2, "PT1H")))],
-        "2026-03-29T00:00:00",
+        G(None, None, (2, "PT1H")),
+        "2026-03-29",
         "2026-03-29T02:30:02",
-        Fail(
-            "MAX_LOOK_FORWARD_EXCEEDED",
-            "max_look_forward",
-            "global",
-            (2, "PT1H"),
-            "End can't be later than Mar 29, 2026 02:30 (2 hours from now).",
-        ),
+        forward_fail("global", (2, "PT1H"), "Mar 29, 2026 02:30 (2 hours from now)"),
     ),
-    case(
-        "spring, 1 day back from 14:30, start Mar 28 passes",
+    "spring, 1 day back from 14:30, start Mar 28 passes": (
         "2026-03-29T14:30:00",
-        [("global", P(None, (1, "P1D")))],
-        "2026-03-28T00:00:00",
+        G(None, (1, "P1D")),
+        "2026-03-28",
         "2026-03-29T14:00:00",
         "pass",
     ),
-    case(
-        "spring, 1 day back from 14:30, start Mar 27 23:00 fails",
+    "spring, 1 day back from 14:30, start Mar 27 23:00 fails": (
         "2026-03-29T14:30:00",
-        [("global", P(None, (1, "P1D")))],
+        G(None, (1, "P1D")),
         "2026-03-27T23:00:00",
         "2026-03-29T14:00:00",
-        Fail(
-            "MAX_LOOK_BACK_EXCEEDED",
-            "max_look_back",
-            "global",
-            (1, "P1D"),
-            "Start can't be earlier than Mar 28, 2026 (1 day ago).",
-        ),
+        back_fail("global", (1, "P1D"), "Mar 28, 2026 (1 day ago)"),
     ),
-    case(
-        "spring, 1 day back from Mar 30, start Mar 29 passes",
+    "spring, 1 day back from Mar 30, start Mar 29 passes": (
         "2026-03-30T10:00:00",
-        [("global", P(None, (1, "P1D")))],
-        "2026-03-29T00:00:00",
+        G(None, (1, "P1D")),
+        "2026-03-29",
         "2026-03-30T10:00:00",
         "pass",
     ),
-    case(
-        "spring, 1 day back from Mar 30, start Mar 28 23:00 fails",
+    "spring, 1 day back from Mar 30, start Mar 28 23:00 fails": (
         "2026-03-30T10:00:00",
-        [("global", P(None, (1, "P1D")))],
+        G(None, (1, "P1D")),
         "2026-03-28T23:00:00",
         "2026-03-30T10:00:00",
-        Fail(
-            "MAX_LOOK_BACK_EXCEEDED",
-            "max_look_back",
-            "global",
-            (1, "P1D"),
-            "Start can't be earlier than Mar 29, 2026 (1 day ago).",
-        ),
+        back_fail("global", (1, "P1D"), "Mar 29, 2026 (1 day ago)"),
     ),
-    case(
-        "spring, 1 day span over the 23-hour day passes",
+    "spring, 1 day span over the 23-hour day passes": (
         "2026-03-30T12:00:00",
-        [("global", P((1, "P1D")))],
-        "2026-03-29T00:00:00",
-        "2026-03-30T00:00:00",
+        G((1, "P1D")),
+        "2026-03-29",
+        "2026-03-30",
         "pass",
     ),
-    case(
-        "spring, 1 day span to 01:00 the next day fails",
+    "spring, 1 day span to 01:00 the next day fails": (
         "2026-03-30T12:00:00",
-        [("global", P((1, "P1D")))],
-        "2026-03-29T00:00:00",
+        G((1, "P1D")),
+        "2026-03-29",
         "2026-03-30T01:00:00",
-        Fail(
-            "MAX_SPAN_EXCEEDED",
-            "max_span",
-            "global",
-            (1, "P1D"),
-            "Range can't be longer than 1 day. This one is 2 days.",
-        ),
+        span_fail("global", (1, "P1D"), "2 days"),
     ),
-    case(
-        "autumn, 1 day span over the 25-hour day passes",
+    "autumn, 1 day span over the 25-hour day passes": (
         "2026-10-26T12:00:00",
-        [("global", P((1, "P1D")))],
-        "2026-10-25T00:00:00",
-        "2026-10-26T00:00:00",
+        G((1, "P1D")),
+        "2026-10-25",
+        "2026-10-26",
         "pass",
     ),
-    case(
-        "autumn, 1 day span to 01:00 the next day fails",
+    "autumn, 1 day span to 01:00 the next day fails": (
         "2026-10-26T12:00:00",
-        [("global", P((1, "P1D")))],
-        "2026-10-25T00:00:00",
+        G((1, "P1D")),
+        "2026-10-25",
         "2026-10-26T01:00:00",
-        Fail(
-            "MAX_SPAN_EXCEEDED",
-            "max_span",
-            "global",
-            (1, "P1D"),
-            "Range can't be longer than 1 day. This one is 2 days.",
-        ),
+        span_fail("global", (1, "P1D"), "2 days"),
     ),
-    case(
-        "dataset look-back, dashboard look-forward, start too early",
+    "dataset look-back, dashboard look-forward, start too early": (
         "2025-05-31T14:30:00",
         [("dataset", P(None, (6, "P1M"))), ("dashboard", P(None, None, (0, "P1D")))],
-        "2024-01-01T00:00:00",
-        "2025-05-01T00:00:00",
-        Fail(
-            "MAX_LOOK_BACK_EXCEEDED",
-            "max_look_back",
-            "dataset",
-            (6, "P1M"),
-            "Start can't be earlier than Nov 30, 2024 (6 months ago).",
-        ),
+        "2024-01-01",
+        "2025-05-01",
+        back_fail("dataset", (6, "P1M"), "Nov 30, 2024 (6 months ago)"),
     ),
-    case(
-        "dashboard look-back, dataset look-forward, start too early",
+    "dashboard look-back, dataset look-forward, start too early": (
         "2025-05-31T14:30:00",
         [("dataset", P(None, None, (0, "P1D"))), ("dashboard", P(None, (6, "P1M")))],
-        "2024-01-01T00:00:00",
-        "2025-05-01T00:00:00",
-        Fail(
-            "MAX_LOOK_BACK_EXCEEDED",
-            "max_look_back",
-            "dashboard",
-            (6, "P1M"),
-            "Start can't be earlier than Nov 30, 2024 (6 months ago).",
-        ),
+        "2024-01-01",
+        "2025-05-01",
+        back_fail("dashboard", (6, "P1M"), "Nov 30, 2024 (6 months ago)"),
     ),
-    case(
-        "span tie dataset=dashboard 30 d",
+    "span tie dataset=dashboard 30 d": (
         "2026-10-30T12:00:00",
         [("global", None), ("dataset", P((30, "P1D"))), ("dashboard", P((30, "P1D")))],
-        "2026-09-15T00:00:00",
-        "2026-10-30T00:00:00",
-        Fail(
-            "MAX_SPAN_EXCEEDED",
-            "max_span",
-            "dataset",
-            (30, "P1D"),
-            "Range can't be longer than 30 days. This one is 45 days.",
-        ),
+        "2026-09-15",
+        "2026-10-30",
+        span_fail("dataset", (30, "P1D"), "45 days"),
     ),
-    case(
-        "look-back tie 30 d",
+    "look-back tie 30 d": (
         "2026-10-30T12:00:00",
         [
             ("global", None),
             ("dataset", P(None, (30, "P1D"))),
             ("dashboard", P(None, (30, "P1D"))),
         ],
-        "2026-09-01T00:00:00",
-        "2026-10-30T00:00:00",
-        Fail(
-            "MAX_LOOK_BACK_EXCEEDED",
-            "max_look_back",
-            "dataset",
-            (30, "P1D"),
-            "Start can't be earlier than Sep 30, 2026 (30 days ago).",
-        ),
+        "2026-09-01",
+        "2026-10-30",
+        back_fail("dataset", (30, "P1D"), "Sep 30, 2026 (30 days ago)"),
     ),
-    case(
-        "look-forward tie 1 d",
+    "look-forward tie 1 d": (
         "2026-10-30T12:00:00",
         [
             ("global", None),
             ("dataset", P(None, None, (1, "P1D"))),
             ("dashboard", P(None, None, (1, "P1D"))),
         ],
-        "2026-10-30T00:00:00",
-        "2026-11-05T00:00:00",
-        Fail(
-            "MAX_LOOK_FORWARD_EXCEEDED",
-            "max_look_forward",
-            "dataset",
-            (1, "P1D"),
-            "End can't be later than Oct 31, 2026 (1 day from now).",
-        ),
+        "2026-10-30",
+        "2026-11-05",
+        forward_fail("dataset", (1, "P1D"), "Oct 31, 2026 (1 day from now)"),
     ),
-    case(
-        "span tie in other units (4 weeks vs 28 days)",
+    "span tie in other units (4 weeks vs 28 days)": (
         "2026-10-30T12:00:00",
         [("global", None), ("dataset", P((4, "P1W"))), ("dashboard", P((28, "P1D")))],
-        "2026-09-15T00:00:00",
-        "2026-10-30T00:00:00",
-        Fail(
-            "MAX_SPAN_EXCEEDED",
-            "max_span",
-            "dataset",
-            (4, "P1W"),
-            "Range can't be longer than 4 weeks. This one is 7 weeks.",
-        ),
+        "2026-09-15",
+        "2026-10-30",
+        span_fail("dataset", (4, "P1W"), "7 weeks"),
     ),
-    case(
-        "control: dashboard stricter (20 d vs 30 d)",
+    "control: dashboard stricter (20 d vs 30 d)": (
         "2026-10-30T12:00:00",
         [("global", None), ("dataset", P((30, "P1D"))), ("dashboard", P((20, "P1D")))],
-        "2026-09-15T00:00:00",
-        "2026-10-30T00:00:00",
-        Fail(
-            "MAX_SPAN_EXCEEDED",
-            "max_span",
-            "dashboard",
-            (20, "P1D"),
-            "Range can't be longer than 20 days. This one is 45 days.",
-        ),
+        "2026-09-15",
+        "2026-10-30",
+        span_fail("dashboard", (20, "P1D"), "45 days"),
     ),
-    case(
-        "control: global ties too (global first both orders)",
+    "control: global ties too (global first both orders)": (
         "2026-10-30T12:00:00",
         [
             ("global", P((30, "P1D"))),
             ("dataset", P((30, "P1D"))),
             ("dashboard", P((30, "P1D"))),
         ],
-        "2026-09-15T00:00:00",
-        "2026-10-30T00:00:00",
-        Fail(
-            "MAX_SPAN_EXCEEDED",
-            "max_span",
-            "global",
-            (30, "P1D"),
-            "Range can't be longer than 30 days. This one is 45 days.",
-        ),
+        "2026-09-15",
+        "2026-10-30",
+        span_fail("global", (30, "P1D"), "45 days"),
     ),
-    case(
-        "Today, zero look-forward passes",
+    "Today, zero look-forward passes": (
         "2026-11-03T14:30:00",
-        [("global", P(None, (7, "P1D"), (0, "P1D")))],
-        "2026-11-03T00:00:00",
-        "2026-11-04T00:00:00",
+        G(None, (7, "P1D"), (0, "P1D")),
+        "2026-11-03",
+        "2026-11-04",
         "pass",
     ),
-    case(
-        "zero look-back, start one second before midnight today fails",
+    "zero look-back, start one second before midnight today fails": (
         "2026-11-03T14:30:00",
-        [("global", P(None, (0, "P1D"), (1, "P1D")))],
+        G(None, (0, "P1D"), (1, "P1D")),
         "2026-11-02T23:59:59",
         "2026-11-03T14:30:00",
-        Fail(
-            "MAX_LOOK_BACK_EXCEEDED",
-            "max_look_back",
-            "global",
-            (0, "P1D"),
-            "Start can't be earlier than today.",
-        ),
+        back_fail("global", (0, "P1D"), "today"),
     ),
+}
+
+CASES = [
+    pytest.param(
+        now,
+        levels,
+        at_midnight(since),
+        at_midnight(until),
+        expected,
+        *(time_offset or [None]),
+        None,
+        id=name,
+    )
+    for name, (now, levels, since, until, expected, *time_offset) in TABLE.items()
 ]
 
 
