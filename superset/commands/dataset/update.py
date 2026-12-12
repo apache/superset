@@ -297,8 +297,9 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         Same derivation as ``CreateDatasetCommand``: when every table the SQL
         reads is qualified with one ``(catalog, schema)``, that location wins
         over the submitted (or stored) one, so the dataset is bound where its
-        SQL actually reads. Only asked when the request changes the SQL or the
-        schema; anything the derivation can't settle keeps the values as sent.
+        SQL actually reads. Only asked when the request changes the SQL, its
+        template params or the schema; anything the derivation can't settle
+        keeps the values as sent.
         Runs before the move detection, so a derived schema that differs from
         the stored one counts as a move.
         """
@@ -311,7 +312,13 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         schema_changed = "schema" in self._properties and (
             (self._properties["schema"] or None) != (model.schema or None)
         )
-        if not (sql_changed or schema_changed):
+        # A params-only edit can repoint a templated table reference.
+        params_changed = "template_params" in self._properties and (
+            _template_params_differ(
+                self._properties["template_params"], model.template_params
+            )
+        )
+        if not (sql_changed or schema_changed or params_changed):
             return
 
         try:
@@ -337,7 +344,14 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             )
             return
         self._properties["schema"] = derived_schema
-        if derived_catalog is not None:
+        if derived_catalog is not None and not (
+            # A legacy row stored without a catalog already lives in the
+            # connection's default one; writing it in would read as a move.
+            not model.catalog
+            and not self._properties.get("catalog")
+            and db.id == model.database.id
+            and derived_catalog == db.get_default_catalog()
+        ):
             self._properties["catalog"] = derived_catalog
 
     def _moves_location(self, database_changed: bool) -> bool:

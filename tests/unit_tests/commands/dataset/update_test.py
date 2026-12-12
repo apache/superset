@@ -740,6 +740,47 @@ def test_update_virtual_dataset_derived_catalog(
     mock_dataset_dao.update.assert_called_once()
 
 
+def test_update_virtual_dataset_params_only_change_rederives_schema(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A params-only edit that repoints a templated table reference rebinds the
+    dataset to the schema the SQL renders to.
+    """
+    mock_dataset_dao, dataset, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+    dataset.sql = "SELECT * FROM {{ src }}.orders"
+    dataset.schema = "sales"
+    dataset.template_params = '{"src": "sales"}'
+
+    UpdateDatasetCommand(1, {"template_params": '{"src": "hr"}'}).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "hr"
+    assert raise_for_access.call_args.kwargs["schema"] == "hr"
+
+
+@pytest.mark.parametrize("allow_multi_catalog", [True, False])
+def test_update_virtual_dataset_default_catalog_is_not_a_move_for_legacy_row(
+    mocker: MockerFixture, allow_multi_catalog: bool
+) -> None:
+    """
+    SQL naming the default catalog on a row stored without one stays where it
+    was: the derived catalog isn't written in, so it doesn't read as a move.
+    """
+    mock_dataset_dao, dataset, _ = _mock_postgres_virtual_dataset_update(
+        mocker, allow_multi_catalog=allow_multi_catalog
+    )
+    dataset.catalog = None
+
+    command = UpdateDatasetCommand(1, {"sql": "SELECT * FROM catalog.public.orders"})
+    command.run()
+
+    assert command._location_changed is False
+    if allow_multi_catalog:
+        assert "catalog" not in _updated_attributes(mock_dataset_dao)
+
+
 def test_update_dataset_reserialized_template_params_is_not_a_change(
     mocker: MockerFixture,
 ) -> None:
