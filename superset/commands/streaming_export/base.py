@@ -43,6 +43,10 @@ from superset.utils.csv import escape_value, format_decimal
 
 logger = logging.getLogger(__name__)
 
+_STREAM_ERROR_MARKER = (
+    "__STREAM_ERROR__:Export failed. Please try again in some time.\n"
+)
+
 _T = TypeVar("_T")
 
 # Substrings of DBAPI error messages that indicate the failure is caused by
@@ -63,6 +67,23 @@ def _is_customer_caused_db_error(ex: Exception) -> bool:
     return any(
         pattern.search(message) for pattern in _CUSTOMER_CAUSED_DB_ERROR_PATTERNS
     )
+
+
+def _log_csv_generator_error(e: Exception) -> None:
+    """Log a streaming CSV export failure at the appropriate level.
+
+    Query-execution errors (e.g. a statement/warehouse timeout, a
+    cancellation, bad user SQL) are data/customer-config issues, not
+    Superset bugs, and shouldn't page via the error-rate alert.
+    """
+    if isinstance(e, DBAPIError):
+        logger.warning("Query failed in streaming CSV generator: %s", e)
+        return
+
+    logger.error("Error in streaming CSV generator: %s", e)
+    import traceback
+
+    logger.error("Traceback: %s", traceback.format_exc())
 
 
 def _reload_if_detached(instance: _T) -> _T:
@@ -432,19 +453,8 @@ class BaseStreamingCSVExportCommand(BaseCommand):
                     sql, database, limit, catalog, schema
                 )
             except Exception as e:
-                log = (
-                    logger.warning if _is_customer_caused_db_error(e) else logger.error
-                )
-                log("Error in streaming CSV generator: %s", e)
-                import traceback
-
-                log("Traceback: %s", traceback.format_exc())
-
-                # Send error marker for frontend to detect
-                error_marker = (
-                    "__STREAM_ERROR__:Export failed. Please try again in some time.\n"
-                )
-                yield error_marker
+                _log_csv_generator_error(e)
+                yield _STREAM_ERROR_MARKER
 
         def stream() -> Iterator[str]:
             """
