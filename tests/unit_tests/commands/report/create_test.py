@@ -206,6 +206,74 @@ def test_validate_report_extra_malformed_position_json() -> None:
     assert exceptions[0].field_name == "extra"
 
 
+@pytest.mark.parametrize("position_json", ["[]", '"TAB-1"', "1", '["TAB-1"]'])
+def test_validate_report_extra_non_object_position_json(position_json: str) -> None:
+    # Valid JSON of the wrong shape must surface a ValidationError rather than
+    # an AttributeError from looking up tab ids on a non-dict.
+    command = CreateReportScheduleCommand({})
+    dashboard = MagicMock()
+    dashboard.position_json = position_json
+    command._properties = {
+        "extra": {"dashboard": {"activeTabs": ["TAB-1"], "anchor": "TAB-1"}},
+        "dashboard": dashboard,
+    }
+
+    exceptions: list[ValidationError] = []
+    command._validate_report_extra(exceptions)
+
+    assert len(exceptions) == 1
+    assert exceptions[0].field_name == "extra"
+    assert "position_json" in str(exceptions[0].messages)
+
+
+def test_validate_report_extra_null_position_json_is_an_empty_layout() -> None:
+    command = CreateReportScheduleCommand({})
+    dashboard = MagicMock()
+    dashboard.position_json = "null"
+    command._properties = {
+        "extra": {"dashboard": {"activeTabs": ["TAB-1"]}},
+        "dashboard": dashboard,
+    }
+
+    exceptions: list[ValidationError] = []
+    command._validate_report_extra(exceptions)
+
+    assert len(exceptions) == 1
+    assert "Invalid tab ids" in str(exceptions[0].messages)
+
+
+@pytest.mark.parametrize(
+    "json_metadata",
+    ["[]", "1", '{"native_filter_configuration": {"id": "x"}}'],
+)
+def test_validate_report_extra_non_object_json_metadata(json_metadata: str) -> None:
+    command = CreateReportScheduleCommand({})
+    dashboard = MagicMock()
+    dashboard.position_json = json.dumps({"TAB-1": {}})
+    dashboard.json_metadata = json_metadata
+    command._properties = {
+        "extra": {
+            "dashboard": {
+                "nativeFilters": [
+                    {
+                        "nativeFilterId": "NATIVE_FILTER-1",
+                        "filterType": "filter_select",
+                        "columnName": "col",
+                        "filterValues": [],
+                    }
+                ]
+            }
+        },
+        "dashboard": dashboard,
+    }
+
+    exceptions: list[ValidationError] = []
+    command._validate_report_extra(exceptions)
+
+    assert len(exceptions) == 1
+    assert "dashboard metadata" in str(exceptions[0].messages)
+
+
 def test_validate_report_extra_malformed_json_metadata() -> None:
     # A dashboard whose json_metadata is not valid JSON must surface a
     # ValidationError while validating native filters rather than letting a
