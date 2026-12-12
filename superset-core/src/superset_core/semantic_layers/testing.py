@@ -28,6 +28,7 @@ cannot tell whether a live backend computes the right numbers.
 """
 
 import math
+import warnings
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, timedelta
@@ -814,9 +815,10 @@ class SemanticProviderConformance:
         selected members, read the member at the fixture's type and repeat no
         bucket. Unless the query filters on that member, on a metric or in the
         HAVING stage, ``SUM`` and ``COUNT`` metrics must keep the fixture's
-        grand total (floating-point totals within a relative 1e-9). A grain
-        refused with ``SemanticResultCompletenessError`` is unverified, not
-        failed; any other refusal of a declared grain fails.
+        grand total (floating-point totals approximately). A grain refused
+        with ``SemanticResultCompletenessError`` is unverified, not failed: it
+        is reported as a warning, or the check skips when every grain is.
+        Any other refusal of a declared grain fails.
         """
         if "grain" not in semantic_query_cases:
             pytest.skip("grain: no grain fixture")
@@ -850,6 +852,7 @@ class SemanticProviderConformance:
             *(selection.name for selection in query.dimensions),
             *(metric.name for metric in query.metrics),
         ]
+        unverified: list[str] = []
         grain: Grain
         for grain in sorted(context.grains, key=lambda item: item.representation):
             label: str = f"{target.name} at {grain.name} ({grain.representation})"
@@ -866,7 +869,8 @@ class SemanticProviderConformance:
                         order=None,
                     )
                 ).results
-            except SemanticResultCompletenessError:
+            except SemanticResultCompletenessError as error:
+                unverified.append(f"{grain.name} ({error.reason})")
                 continue
             except SemanticQueryRejectedError as error:
                 raise AssertionError(
@@ -894,6 +898,13 @@ class SemanticProviderConformance:
             assert len(keys) == len(set(keys)), f"{label}: repeats a bucket"
             if keeps_totals:
                 _assert_additive_totals(label, query.metrics, actual, expected)
+        if unverified:
+            message: str = (
+                f"declared grains: {target.name} unverified at {', '.join(unverified)}"
+            )
+            if len(unverified) == len(context.grains):
+                pytest.skip(message)
+            warnings.warn(message, stacklevel=1)
 
     def test_selection_identity_version(
         self, semantic_view: SemanticView, semantic_reloaded_view: SemanticView
@@ -1034,6 +1045,8 @@ _NULL_WHEN_EMPTY: frozenset[AggregationType] = frozenset(
 _ADDITIVE: frozenset[AggregationType] = frozenset(
     {AggregationType.SUM, AggregationType.COUNT}
 )
+# Relative rounding allowance by float width: half, single and double precision.
+_FLOAT_TOLERANCE: dict[int, float] = {16: 1e-2, 32: 1e-5, 64: 1e-9}
 _REQUIREMENT_CODES: frozenset[SemanticQueryErrorCode] = frozenset(
     {
         SemanticQueryErrorCode.TIME_RANGE_REQUIRED,
@@ -1092,7 +1105,12 @@ def _keeps_totals(
 def _assert_additive_totals(
     label: str, metrics: Sequence[Metric], actual: pa.Table, expected: pa.Table
 ) -> None:
-    """Compare ``SUM`` and ``COUNT`` grand totals; floats within a relative 1e-9."""
+    """Compare ``SUM`` and ``COUNT`` grand totals, floating-point ones approximately.
+
+    Summation order differs by grain, so float totals may differ by rounding.
+    The tolerance scales with the column's precision and with the sum of the
+    fixture's absolute values, so cancelling terms near zero still compare.
+    """
     metric: Metric
     for metric in metrics:
         if metric.aggregation not in _ADDITIVE:
@@ -1100,13 +1118,17 @@ def _assert_additive_totals(
         total: object = pc.sum(actual.column(metric.name)).as_py()
         want: object = pc.sum(expected.column(metric.name)).as_py()
         same: bool = total == want
+        column: pa.ChunkedArray = expected.column(metric.name)
         if (
-            isinstance(total, (int, float))
+            pa.types.is_floating(column.type)
+            and isinstance(total, (int, float))
             and isinstance(want, (int, float))
-            and (isinstance(total, float) or isinstance(want, float))
         ):
-            # Summation order differs by grain, so float totals may differ in ulps.
-            same = math.isclose(total, want, rel_tol=1e-9)
+            tolerance: float = _FLOAT_TOLERANCE.get(column.type.bit_width, 1e-9)
+            magnitude: float = float(pc.sum(pc.abs(column)).as_py() or 0.0)
+            same = math.isclose(
+                total, want, rel_tol=tolerance, abs_tol=tolerance * magnitude
+            )
         assert same, (
             f"{label}: {metric.name} total {total} differs from the grain "
             f"fixture's total {want}"

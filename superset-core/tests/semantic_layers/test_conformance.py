@@ -23,7 +23,6 @@ from pathlib import Path
 from typing import NoReturn, TYPE_CHECKING
 
 import pyarrow as pa
-import pyarrow.compute as pc
 import pytest
 from superset_core.semantic_layers.errors import (
     SemanticQueryErrorCode,
@@ -1662,24 +1661,6 @@ def test_declared_grain_check_accepts_equal_order_keys(
     )
 
 
-def test_declared_grain_check_treats_completeness_as_unverified(
-    backend: "Backend",
-    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
-) -> None:
-    """A grain refused for its budget is unverified coverage, not a failure."""
-    from conformance_provider import QueryView
-
-    class Budgeted(QueryView):
-        def get_table(self, query: SemanticQuery) -> SemanticResult:
-            if any(d.grain == Grains.QUARTER for d in query.dimensions):
-                raise SemanticResultCompletenessError("unverified")
-            return super().get_table(query)
-
-    SemanticProviderConformance().test_declared_grains_decode(
-        Budgeted(backend), semantic_query_cases
-    )
-
-
 @pytest.mark.parametrize("stage", ["where_on_member", "having"])
 def test_declared_grain_check_skips_totals_for_selective_filters(
     backend: "Backend",
@@ -1710,21 +1691,58 @@ def test_declared_grain_check_skips_totals_for_selective_filters(
     assert testing._keeps_totals({other}, target)
 
 
-def test_declared_grain_check_tolerates_float_summation_order() -> None:
-    """Float totals regrouped in another order compare within tolerance."""
+@pytest.mark.parametrize(
+    "dtype, fine, coarse, wrong",
+    [
+        (pa.float64(), [0.1, 0.2, 0.3], [0.6], [0.7]),
+        (pa.float32(), [0.1, 0.2, 0.3], [0.6], [0.7]),
+        (pa.float64(), [0.1, 0.2, -0.3], [0.0], [0.1]),
+    ],
+)
+def test_declared_grain_check_tolerates_float_summation_order(
+    dtype: pa.DataType, fine: list[float], coarse: list[float], wrong: list[float]
+) -> None:
+    """Float totals regrouped in another order compare within precision."""
     from superset_core.semantic_layers import testing
 
     total: Metric = Metric(
-        "total", "total", pa.float64(), "SUM(x)", aggregation=AggregationType.SUM
+        "total", "total", dtype, "SUM(x)", aggregation=AggregationType.SUM
     )
-    fine: pa.Table = pa.table({"total": pa.array([0.1, 0.2, 0.3])})
-    coarse: pa.Table = pa.table({"total": pa.array([0.6])})
-    assert pc.sum(fine.column("total")).as_py() != 0.6
-    testing._assert_additive_totals("float", [total], coarse, fine)
+    fixture: pa.Table = pa.table({"total": pa.array(fine, dtype)})
+    testing._assert_additive_totals(
+        "float", [total], pa.table({"total": pa.array(coarse, dtype)}), fixture
+    )
     with pytest.raises(AssertionError, match="total"):
         testing._assert_additive_totals(
-            "float", [total], pa.table({"total": pa.array([0.7])}), fine
+            "float", [total], pa.table({"total": pa.array(wrong, dtype)}), fixture
         )
+
+
+@pytest.mark.parametrize("refused", ["some", "all"])
+def test_declared_grain_check_reports_unverified_grains(
+    backend: "Backend",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    refused: str,
+) -> None:
+    """Budget refusals warn, and skip the check when no grain was verified."""
+    from conformance_provider import QueryView
+
+    class Budgeted(QueryView):
+        def get_table(self, query: SemanticQuery) -> SemanticResult:
+            grains: set[Grain] = {Grains.QUARTER}
+            if refused == "all":
+                grains.add(Grains.MONTH)
+            if any(d.grain in grains for d in query.dimensions):
+                raise SemanticResultCompletenessError("unverified")
+            return super().get_table(query)
+
+    suite: SemanticProviderConformance = SemanticProviderConformance()
+    if refused == "all":
+        with pytest.raises(pytest.skip.Exception, match="unverified at"):
+            suite.test_declared_grains_decode(Budgeted(backend), semantic_query_cases)
+    else:
+        with pytest.warns(UserWarning, match="unverified at Quarter"):
+            suite.test_declared_grains_decode(Budgeted(backend), semantic_query_cases)
 
 
 def test_declared_grain_check_compares_additive_totals(

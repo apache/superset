@@ -136,12 +136,13 @@ These checks need no new fixture entries:
   member at the same Arrow type as the `grain` expected table, and repeat no
   bucket. Unless the query filters on that member, on a metric or in the
   HAVING stage, `SUM` and `COUNT` metrics must keep the expected table's grand
-  total at every grain (floating-point totals within a relative tolerance of
-  1e-9). Declare semi-additive or windowed measures, such as balances, as
+  total at every grain (floating-point totals within a tolerance scaled by
+  the column's precision and the fixture's absolute values). Declare semi-additive or windowed measures, such as balances, as
   `OTHER`, not `SUM`. A declared grain refused with
   `SemanticQueryRejectedError` fails: declare only the grains the query
   context can answer. A grain refused with `SemanticResultCompletenessError`
-  is unverified, not failed. Bucket boundaries (calendar alignment, week
+  is unverified, not failed: the test warns, or skips when every grain is.
+  Bucket boundaries (calendar alignment, week
   start, time zone) are provider conventions and are not checked. The case
   skips when the `grain` query has a limit, offset or group limit. Fixtures
   that read `request.node.callspec` must tolerate this unparametrized test.
