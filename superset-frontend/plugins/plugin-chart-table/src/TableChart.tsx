@@ -402,6 +402,28 @@ function getTimeRangeFromGranularity(
   }
 }
 
+function SummaryValue({
+  column,
+  value,
+  allowRenderHtml,
+}: {
+  column: DataColumnMeta;
+  value: DataRecordValue;
+  allowRenderHtml: boolean;
+}) {
+  const [isHtml, text] = formatColumnValue(column, value);
+  if (isHtml && allowRenderHtml) {
+    return (
+      <strong
+        // Safe: HTML is sanitized via formatColumnValue
+        // eslint-disable-next-line react/no-danger
+        dangerouslySetInnerHTML={{ __html: text }}
+      />
+    );
+  }
+  return <strong>{text}</strong>;
+}
+
 export default function TableChart<D extends DataRecord = DataRecord>(
   props: TableChartTransformedProps<D> & {
     sticky?: DataTableProps<D>['sticky'];
@@ -1559,9 +1581,11 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             </th>
           ) : (
             <td key={`footer-total-${i}`} style={sharedStyle}>
-              <strong>
-                {formatColumnValue(column, displayedTotals[key])[1]}
-              </strong>
+              <SummaryValue
+                column={column}
+                value={displayedTotals[key]}
+                allowRenderHtml={allowRenderHtml}
+              />
             </td>
           )
         ) : undefined,
