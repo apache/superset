@@ -94,7 +94,7 @@ import FAQSchema from '@site/src/components/FAQSchema';
     {
       question: 'Does Superset offer a public API?',
       answer:
-        'Yes, Superset has a public REST API documented using Swagger. Enable FAB_API_SWAGGER_UI in superset_config.py to access interactive API documentation at /swagger/v1.',
+        'Yes, Superset has a public REST API documented using Swagger. The interactive API documentation at /swagger/v1 is off by default; turn it on by setting FAB_API_SWAGGER_UI = True in superset_config.py or the SUPERSET_ENABLE_SWAGGER_UI environment variable to true.',
     },
     {
       question: 'How can I see usage statistics (e.g., monthly active users)?',
@@ -396,11 +396,14 @@ original vision for the collection of endpoints under **/api/v1** was originally
 made to cover more and more use cases.
 
 The API available is documented using [Swagger](https://swagger.io/) and the documentation can be
-made available under **/swagger/v1** by enabling the following flag in `superset_config.py`:
+made available under **/swagger/v1** by enabling the following flag in `superset_config.py`
+(it is off by default):
 
 ```python
 FAB_API_SWAGGER_UI = True
 ```
+
+Setting the `SUPERSET_ENABLE_SWAGGER_UI` environment variable to `true` does the same.
 
 There are other undocumented [private] ways to interact with Superset programmatically that offer no
 guarantees and are not recommended but may fit your use case temporarily:
