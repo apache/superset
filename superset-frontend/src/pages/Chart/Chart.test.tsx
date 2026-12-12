@@ -406,6 +406,54 @@ test('overrides the form_data with dashboardContextFormData', async () => {
   }
 });
 
+test('sends the dashboard id from the dashboard context to the explore api', async () => {
+  // The page id in the URL is a per-page nanoid, not the dashboard's id:
+  // the explore bootstrap must carry the real numeric dashboard id from
+  // the stored dashboard context, or the backend cannot bind the load
+  // to that dashboard (issue 46003).
+  const dashboardId = 42;
+  localStorage.setItem(
+    LocalStorageKeys.DashboardExploreContext,
+    JSON.stringify({
+      [dashboardPageId]: { dashboardId },
+    }),
+  );
+  try {
+    const dashboardFormData = getDashboardFormData();
+    (getFormDataWithExtraFilters as jest.Mock).mockReturnValue(
+      dashboardFormData,
+    );
+    (getParsedExploreURLParams as jest.Mock).mockReturnValue(
+      new URLSearchParams(
+        `slice_id=7&${URL_PARAMS.dashboardPageId.name}=${dashboardPageId}`,
+      ),
+    );
+    const exploreApiRoute = 'glob:*/api/v1/explore/*';
+    const exploreFormData = getExploreFormData();
+    fetchMock.get(exploreApiRoute, {
+      result: { dataset: { id: 1 }, form_data: exploreFormData },
+    });
+    window.history.pushState(
+      {},
+      '',
+      `/explore/?slice_id=7&${URL_PARAMS.dashboardPageId.name}=${dashboardPageId}`,
+    );
+    render(<ChartPage />, {
+      useRouter: true,
+      useRedux: true,
+      useDnd: true,
+    });
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls(exploreApiRoute).length).toBe(1),
+    );
+    expect(fetchMock.callHistory.lastCall(exploreApiRoute)?.url).toContain(
+      `${URL_PARAMS.dashboardId.name}=${dashboardId}`,
+    );
+  } finally {
+    clearDashboardExploreContext();
+  }
+});
+
 test('overrides the form_data with exploreFormData when location is updated', async () => {
   setupDashboardExploreContext();
   try {

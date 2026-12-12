@@ -30166,6 +30166,13 @@
           },
           {
             "in": "query",
+            "name": "dashboard_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
             "name": "datasource_id",
             "schema": {
               "type": "integer"

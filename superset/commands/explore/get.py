@@ -17,12 +17,13 @@
 import contextlib
 import logging
 from abc import ABC
-from typing import Any, cast, Optional, TYPE_CHECKING
+from typing import Any, cast, Optional
 
 from flask import request
 from flask_babel import lazy_gettext as _
 from sqlalchemy.exc import SQLAlchemyError
 
+from superset import db
 from superset.commands.base import BaseCommand
 from superset.commands.explore.form_data.get import GetFormDataCommand
 from superset.commands.explore.form_data.parameters import (
@@ -38,6 +39,8 @@ from superset.exceptions import SupersetException
 from superset.explore.exceptions import WrongEndpointError
 from superset.explore.permalink.exceptions import ExplorePermalinkGetFailedError
 from superset.extensions import security_manager
+from superset.models.dashboard import Dashboard
+from superset.models.slice import Slice
 from superset.models.sql_lab import Query
 from superset.superset_typing import ExplorableData
 from superset.utils import core as utils, json
@@ -47,14 +50,45 @@ from superset.views.utils import (
     sanitize_datasource_data,
 )
 
-if TYPE_CHECKING:
-    from superset.models.slice import Slice
-
 logger = logging.getLogger(__name__)
 
 
+def _dashboard_bound_dashboard(
+    slc: "Slice", dashboard_id: Optional[int]
+) -> Optional[Dashboard]:
+    """
+    Return the dashboard whose viewer grant covers loading ``slc`` in a
+    bootstrap request bound to it, or None when the grant does not apply.
+
+    A bootstrap request is bound to a dashboard when it carries the
+    dashboard's id (``dashboard_id``), which the frontend sends when
+    a chart is opened in Explore from the dashboard page. The grant is
+    the request-bound one chart-data requests already use: listed
+    viewers of a published dashboard may read its member charts and
+    their datasources while ``VIEWER_PROMISCUOUS_MODE`` is on (with
+    ``ENABLE_VIEWERS``). It never applies to a bare chart load, to a
+    chart that is not a member of the named dashboard, or to dashboard
+    editors, who the grant deliberately excludes.
+    """
+    if dashboard_id is None:
+        return None
+
+    dashboard = db.session.query(Dashboard).filter_by(id=dashboard_id).one_or_none()
+    if (
+        dashboard is None
+        or not security_manager.has_promiscuous_dashboard_access(dashboard)
+        or slc not in dashboard.slices
+        or not security_manager.can_access_dashboard(dashboard)
+    ):
+        return None
+
+    return dashboard
+
+
 def _authorize_datasource(
-    datasource: "BaseDatasource | Query", slc: Optional["Slice"]
+    datasource: "BaseDatasource | Query",
+    slc: Optional["Slice"],
+    dashboard_id: Optional[int] = None,
 ) -> None:
     """
     Raise if the current user cannot access the resource being explored.
@@ -63,9 +97,12 @@ def _authorize_datasource(
     routing below is testable without a request context.
     """
     if slc:
-        security_manager.raise_for_access(chart=slc)
-        # Chart access covers only the chart's own datasource. The request's
-        # form_data can name a different one, which then needs its own check.
+        if _dashboard_bound_dashboard(slc, dashboard_id) is None:
+            security_manager.raise_for_access(chart=slc)
+        # Chart access — standalone, or through the dashboard's viewer
+        # grant on a bound load — covers only the chart's own datasource.
+        # The request's form_data can name a different one, which then
+        # needs its own check.
         if (slc.datasource_id, slc.datasource_type) == (
             datasource.id,
             datasource.type,
@@ -114,6 +151,7 @@ class GetExploreCommand(BaseCommand, ABC):
         self._datasource_id = params.datasource_id
         self._datasource_type = params.datasource_type
         self._slice_id = params.slice_id
+        self._dashboard_id = params.dashboard_id
 
     # pylint: disable=too-many-locals,too-many-branches,too-many-statements
     def run(self) -> Optional[dict[str, Any]]:  # noqa: C901
@@ -158,6 +196,27 @@ class GetExploreCommand(BaseCommand, ABC):
             use_slice_data=True,
             initial_form_data=initial_form_data,
         )
+        if slc is None and self._dashboard_id is not None:
+            # ``get_form_data`` drops a chart the caller cannot access on
+            # its own. A load bound to a dashboard can still be covered
+            # by the dashboard's viewer grant, so retry the slice load
+            # with that binding before giving up on the chart.
+            # Prefer the slice ``get_form_data`` tried: it reads
+            # ``form_data["slice_id"]`` before the ``slice_id`` param, so
+            # retrying the param could pick a different chart than the
+            # one ``get_form_data`` dropped.
+            bound_slice_id = form_data.get("slice_id") or self._slice_id
+            if isinstance(bound_slice_id, int) and not isinstance(bound_slice_id, bool):
+                bound_slc = (
+                    db.session.query(Slice).filter_by(id=bound_slice_id).one_or_none()
+                )
+                if bound_slc and _dashboard_bound_dashboard(
+                    bound_slc, self._dashboard_id
+                ):
+                    slice_form_data = bound_slc.form_data.copy()
+                    slice_form_data.update(form_data)
+                    form_data = slice_form_data
+                    slc = bound_slc
         try:
             self._datasource_id, self._datasource_type = get_datasource_info(
                 self._datasource_id, self._datasource_type, form_data
@@ -179,7 +238,7 @@ class GetExploreCommand(BaseCommand, ABC):
 
         if datasource:
             datasource_name = datasource.name
-            _authorize_datasource(datasource, slc)
+            _authorize_datasource(datasource, slc, self._dashboard_id)
 
         viz_type = form_data.get("viz_type")
         if (
