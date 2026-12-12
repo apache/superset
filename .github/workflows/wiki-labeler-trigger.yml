@@ -36,6 +36,19 @@ permissions: {}
 jobs:
   record-event:
     name: record-event
+    # Label allowlist: a labeled/unlabeled event runs only for a label whose
+    # name contains "hold". On a commit already labeled, a label event gets
+    # wiki-labeler.yml's status-only pass, and the one thing that pass reads
+    # from labels is whether any name contains "hold" (case-insensitive, like
+    # `contains()`), which decides `check-hold-label`. Every other label
+    # (size/*, review:*, merge-if-green, dependabot's, roster and org labels)
+    # leaves that status unchanged. The allowlist is that rule, not a list of
+    # names, so a new hold label is covered without editing this file.
+    # A skipped job takes no runner, and wiki-labeler.yml skips the `skipped`
+    # run that follows. Neither job is a required check.
+    if: >-
+      (github.event.action != 'labeled' && github.event.action != 'unlabeled')
+      || contains(github.event.label.name, 'hold')
     runs-on: ubuntu-slim
     steps:
     - name: Hand the event to wiki-labeler.yml

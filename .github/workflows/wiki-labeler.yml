@@ -62,7 +62,12 @@ permissions:
 jobs:
   wiki-labeler:
     name: wiki-labeler
-    if: github.event_name != 'workflow_dispatch'
+    # A trigger run ends `skipped` when its job skipped a label event that
+    # can't change the hold status (see wiki-labeler-trigger.yml). Every
+    # other conclusion, `cancelled` included, still names a real event.
+    if: >-
+      github.event_name != 'workflow_dispatch'
+      && github.event.workflow_run.conclusion != 'skipped'
     permissions:
       contents: read
       issues: write # to add a roster label to an issue, and to create a label on first use
