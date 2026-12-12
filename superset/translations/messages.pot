@@ -19838,10 +19838,10 @@ msgid "Your role does not have access to the profile page needed to change your 
 msgstr ""
 
 #, python-format
-msgid "Your role requires a second sign-in factor and you are not enrolled. Ask an administrator to enroll you at %(page)s."
+msgid "Your role requires a second sign-in factor and you are not enrolled. Ask an administrator to let you sign in once without it, then enroll at %(page)s."
 msgstr ""
 
-msgid "Your role requires a second sign-in factor and you are not enrolled. Ask an administrator to enroll you."
+msgid "Your role requires a second sign-in factor and you are not enrolled. Ask an administrator to let you sign in once without it, then enroll."
 msgstr ""
 
 msgid "Your role requires a second sign-in factor, but none is available. Contact an administrator."
