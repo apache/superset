@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import logging
 import re
 from datetime import datetime
@@ -95,6 +96,7 @@ from superset.utils.core import (
 from superset.utils.decorators import logs_context
 from superset.utils.download_reason import check_download_reason
 from superset.utils.error_sanitization import (
+    is_sanitization_required,
     redact_sensitive_query_fields,
     sanitize_error_message,
 )
@@ -827,6 +829,18 @@ class ChartDataRestApi(ChartRestApi):
             elif is_cached_values:
                 add_extra_log_payload(is_cached=is_cached_values)
 
+    def _query_failed_response(self, exc: ChartDataQueryFailedError) -> Response:
+        required = is_sanitization_required()
+        if required or not exc.errors:
+            return self.response_400(
+                message=sanitize_error_message(exc.message, required=required)
+            )
+        return self.response(
+            400,
+            message=exc.message,
+            errors=[dataclasses.asdict(error) for error in exc.errors],
+        )
+
     @staticmethod
     def _log_query_details(
         result: ChartDataExecutionResult,
@@ -904,8 +918,9 @@ class ChartDataRestApi(ChartRestApi):
                 result = command.execute(force_cached=force_cached)
         except ChartDataCacheLoadError as exc:
             return self.response_422(message=sanitize_error_message(exc.message))
+        except ChartDataQueryFailedError as exc:
+            return self._query_failed_response(exc)
         except (
-            ChartDataQueryFailedError,
             SemanticLayerQueryRejectedError,
             QueryObjectValidationError,
         ) as exc:

@@ -146,6 +146,11 @@ assists people when migrating to a new version.
   during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory
   for reconfiguration.
 
+- [47122](https://github.com/apache/superset/pull/47122): When a chart query fails, `/api/v1/chart/data`
+  returns the engine's typed errors in `errors` alongside `message`. Errors the engine spec doesn't
+  classify fall back to `GENERIC_DB_ENGINE_ERROR`, so nearly every failed chart shows the database
+  error box with issue codes instead of the "Data error" alert with the raw driver message. Embedded
+  (guest token) viewers are unaffected and still see the generic "Data error" message.
 - [47041](https://github.com/apache/superset/pull/47041): Columns of type `TIME` (time of
   day with no date part, including `TIME WITH TIME ZONE`) are no longer classified as
   temporal. New datasets and newly synced columns of that type are not marked
