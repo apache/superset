@@ -7842,6 +7842,284 @@ def test_sqlstatement_is_select(sql: str, engine: str, expected: bool) -> None:
 
 
 @pytest.mark.parametrize(
+    "engine,sql",
+    [
+        ("mssql", "SELECT DATEDIFF(day, opened_at, closed_at) FROM tickets"),
+        ("mssql", "SELECT DATEADD(month, 1, opened_at) FROM tickets"),
+        ("mssql", "SELECT DATEPART(quarter, opened_at) FROM tickets"),
+        ("mssql", "SELECT DATENAME(month, opened_at) FROM tickets"),
+        ("mssql", "SELECT EOMONTH(opened_at, 1) FROM tickets"),
+        ("mssql", "SELECT CONVERT(varchar(10), opened_at, 23) FROM tickets"),
+        ("mssql", "SELECT CAST(amount AS decimal(18, 2)) FROM sales"),
+        ("mssql", "SELECT TRY_CAST(raw_amount AS decimal(18, 2)) FROM sales"),
+        ("mssql", "SELECT IIF(amount > 0, 1, 0) FROM sales"),
+        ("mssql", "SELECT ISNULL(region, 'other') FROM sales"),
+        ("mssql", "SELECT COALESCE(discount, amount, 0) FROM sales"),
+        ("mssql", "SELECT amount / NULLIF(quantity, 0) FROM sales"),
+        (
+            "mssql",
+            "SELECT CASE WHEN amount >= 100 THEN 'large' ELSE 'small' END FROM sales",
+        ),
+        ("mssql", "SELECT FORMAT(amount, 'N2', 'en-US') FROM sales"),
+        ("mssql", "SELECT CHARINDEX('-', code, 2) FROM sales"),
+        ("mssql", "SELECT PATINDEX('%[0-9]%', code) FROM sales"),
+        ("mssql", "SELECT SUBSTRING(code, 2, 4) FROM sales"),
+        ("mssql", "SELECT STUFF(code, 2, 3, '-') FROM sales"),
+        (
+            "mssql",
+            "SELECT STRING_AGG(code, ',') WITHIN GROUP (ORDER BY code) FROM sales",
+        ),
+        (
+            "mssql",
+            "SELECT ROW_NUMBER() OVER (PARTITION BY region ORDER BY amount DESC) "
+            "FROM sales",
+        ),
+        (
+            "mssql",
+            "SELECT TOP (10) region FROM (SELECT TOP (5) region, amount FROM sales "
+            "ORDER BY amount DESC) AS s ORDER BY region",
+        ),
+        (
+            "mssql",
+            "WITH totals AS (SELECT region, SUM(amount) AS total FROM sales GROUP "
+            "BY region) SELECT region FROM totals WHERE total > 100",
+        ),
+        (
+            "mssql",
+            "SELECT region, [Q1], [Q2] FROM (SELECT region, period, amount FROM "
+            "sales) AS s PIVOT (SUM(amount) FOR period IN ([Q1], [Q2])) AS p",
+        ),
+        (
+            "mssql",
+            "SELECT region, period, amount FROM totals UNPIVOT (amount FOR period "
+            "IN ([Q1], [Q2])) AS u",
+        ),
+        ("mssql", "SELECT JSON_VALUE(payload, '$.region') FROM events"),
+        (
+            "mssql",
+            "SELECT SUM(amount) OVER (PARTITION BY region ORDER BY sale_id ROWS "
+            "BETWEEN 2 PRECEDING AND CURRENT ROW) FROM sales",
+        ),
+        ("mssql", "SELECT DATEDIFF_BIG(second, opened_at, closed_at) FROM tickets"),
+        ("mssql", "SELECT DATEFROMPARTS(report_year, report_month, 1) FROM sales"),
+        ("mssql", "SELECT ';' AS separator;"),
+        ("mssql", "SELECT code COLLATE Latin1_General_CI_AS FROM sales"),
+        ("postgresql", "SELECT raw_amount::numeric(12, 2) FROM sales"),
+        ("postgresql", "SELECT DATE_TRUNC('week', created_at) FROM events"),
+        ("postgresql", "SELECT created_at AT TIME ZONE 'UTC' FROM events"),
+        ("postgresql", "SELECT EXTRACT(epoch FROM elapsed) FROM events"),
+        ("postgresql", "SELECT payload ->> 'region' FROM events"),
+        ("postgresql", "SELECT ARRAY_AGG(region ORDER BY region) FROM sales"),
+        ("postgresql", "SELECT SUM(amount) FILTER (WHERE approved) FROM sales"),
+        ("postgresql", "SELECT created_at + INTERVAL '2 days' FROM events"),
+        ("postgresql", "SELECT (ARRAY[10, 20, 30])[2]"),
+        ("postgresql", "SELECT ROUND(SQRT(ABS(amount))::numeric, 2) FROM sales"),
+        (
+            "postgresql",
+            "SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY amount) FROM sales",
+        ),
+        (
+            "postgresql",
+            "SELECT region, SUM(amount) FROM sales GROUP BY GROUPING SETS "
+            "((region), ())",
+        ),
+        ("postgresql", "SELECT item FROM UNNEST(ARRAY[1, 2]) AS u(item)"),
+        (
+            "postgresql",
+            "SELECT id FROM current_events UNION ALL SELECT id FROM archived_events",
+        ),
+        ("postgresql", "SELECT JSONB_OBJECT_AGG(region, amount) FROM sales"),
+        ("postgresql", "SELECT INTERVAL '1' YEAR TO MONTH"),
+        ("postgresql", "SELECT value FROM (VALUES (1), (2)) AS t(value)"),
+        ("bigquery", "SELECT STRUCT(region AS name, amount AS total) FROM sales"),
+        ("bigquery", "SELECT (STRUCT(42 AS total)).total"),
+        ("bigquery", "SELECT JSON_EXTRACT(payload, '$.tags[0]') FROM events"),
+        ("bigquery", "SELECT DATE_TRUNC(DATE(created_at), WEEK(MONDAY)) FROM events"),
+        ("bigquery", "SELECT SAFE.SUBSTR(name, 1, 3) FROM sales"),
+        ("duckdb", "PIVOT sales ON region USING SUM(amount)"),
+        ("duckdb", "UNPIVOT totals ON q1, q2 INTO NAME quarter VALUE amount"),
+        (
+            "duckdb",
+            "SELECT STRUCT_EXTRACT(STRUCT_PACK(total := amount), 'total') FROM sales",
+        ),
+        ("duckdb", "SELECT LIST_TRANSFORM([1, 2], x -> x + 1)"),
+    ],
+)
+def test_read_only_analytics(engine: str, sql: str) -> None:
+    script = SQLScript(sql, engine)
+    assert script.is_read_only()
+    assert SQLScript(script.format(), engine).is_read_only()
+
+
+@pytest.mark.parametrize(
+    ("sql", "read_only"),
+    [
+        ("SELECT pkg.fn FROM dual", False),
+        ("SELECT app.pkg.fn FROM dual", False),
+        ("SELECT fn FROM dual", False),
+        ("SELECT fn FROM orders o", False),
+        ("SELECT other.orders.amount FROM sales.orders", False),
+        ("SELECT sales.o.amount FROM sales.orders o", False),
+        ("SELECT orders.amount FROM sales.orders o", False),
+        ("SELECT orders.amount FROM sales.orders", True),
+        ("SELECT sales.orders.amount FROM sales.orders", True),
+        ("SELECT o.amount FROM sales.orders o", True),
+        (
+            "SELECT sales.orders.amount, history.orders.amount FROM sales.orders "
+            "JOIN history.orders ON sales.orders.id = history.orders.id",
+            True,
+        ),
+        ("SELECT (o.record_value).field_name FROM orders o", True),
+        ('SELECT "Sales"."Orders"."Amount" FROM "Sales"."Orders"', True),
+        ('SELECT sales."Orders"."Amount" FROM "Sales"."Orders"', False),
+        ('SELECT "o".amount FROM orders "o"', True),
+        ('SELECT o.amount FROM orders "o"', False),
+        ('SELECT o.amount FROM orders "O"', True),
+        ('SELECT "Order.Items".amount FROM orders "Order.Items"', True),
+        ("SELECT STRASSE.amount FROM orders straße", False),
+        (
+            "SELECT SYSDATE, USER, ROWNUM, UID, DBTIMEZONE, SESSIONTIMEZONE FROM dual",
+            True,
+        ),
+        ('SELECT "user", "rownum" FROM dual', False),
+        ('SELECT "USER" FROM dual', False),
+        ("SELECT object_id FROM dual", False),
+        ("SELECT o.object_id FROM report_objects o", True),
+        ("SELECT o.amount AS total FROM orders o ORDER BY total", True),
+        ('SELECT o.amount AS "Total" FROM orders o ORDER BY total', False),
+        ("SELECT total AS total FROM orders o", False),
+        ("SELECT 'TOTAL' FROM dual ORDER BY total", False),
+        ("WITH t AS (SELECT 'TOTAL' FROM dual) SELECT total FROM t", False),
+        (
+            "SELECT o.amount FROM orders o WHERE EXISTS "
+            "(SELECT 1 FROM items i WHERE i.id = o.id)",
+            True,
+        ),
+        (
+            "SELECT (SELECT i.x FROM inner_tbl i WHERE i.id = o.id) FROM outer_tbl o",
+            True,
+        ),
+        (
+            "SELECT sales.orders.amount FROM sales.orders WHERE EXISTS "
+            "(SELECT 1 FROM history.orders WHERE history.orders.id = sales.orders.id)",
+            True,
+        ),
+        (
+            "SELECT i.amount FROM orders o WHERE EXISTS (SELECT 1 FROM items i)",
+            False,
+        ),
+        (
+            "WITH totals(amount) AS (SELECT 1 FROM dual) "
+            "SELECT totals.amount, amount, totals.* FROM totals",
+            True,
+        ),
+        (
+            'WITH "Totals" AS (SELECT 1 AS "Amount" FROM dual) '
+            'SELECT "Totals"."Amount" FROM "Totals"',
+            True,
+        ),
+        (
+            'WITH "Totals" AS (SELECT 1 AS "Amount" FROM dual) '
+            'SELECT "Totals".amount FROM "Totals"',
+            False,
+        ),
+        ("WITH t AS (SELECT 1 AS x FROM dual) SELECT t.x FROM dual", False),
+        ("SELECT * FROM (SELECT sub.x FROM orders sub)", True),
+        ("SELECT v.amount FROM (SELECT 1 AS amount FROM dual) v", True),
+        ("SELECT v.amount FROM (SELECT o.* FROM orders o) v", True),
+        ("SELECT v.amount FROM (SELECT 1 AS id FROM dual) v", False),
+        (
+            "SELECT * FROM orders o, (SELECT o.amount AS x FROM dual) v",
+            False,
+        ),
+        (
+            "SELECT v.x FROM orders o CROSS APPLY (SELECT o.amount AS x FROM dual) v",
+            True,
+        ),
+        (
+            "SELECT v.x FROM orders o "
+            "CROSS APPLY (SELECT i.amount AS x FROM dual) v, items i",
+            False,
+        ),
+        (
+            "SELECT 1 FROM orders o WHERE EXISTS "
+            "(WITH c AS (SELECT o.amount AS n FROM dual) SELECT c.n FROM c)",
+            False,
+        ),
+        ("SELECT o.amount FROM orders o, items o", False),
+        ("VALUES (unbound_value)", False),
+        ("1 = 1 UNION ALL SELECT 1", False),
+        ("SELECT 1 AS n FROM dual UNION ALL SELECT 2 FROM dual ORDER BY n", True),
+    ],
+)
+def test_oracle_read_only_column_resolution(sql: str, read_only: bool) -> None:
+    script = SQLScript(sql, "oracle")
+    formatted = script.format()
+    assert script.is_read_only() is read_only
+    assert script.format() == formatted
+    assert SQLScript(formatted, "oracle").is_read_only() is read_only
+
+
+@pytest.mark.parametrize(
+    "engine,sql",
+    [
+        ("mssql", "INSERT INTO sample (amount) VALUES (1)"),
+        ("mssql", "UPDATE sample SET amount = 1"),
+        ("mssql", "DELETE FROM sample"),
+        (
+            "mssql",
+            "MERGE INTO sample AS t USING incoming AS s ON t.id = s.id WHEN MATCHED "
+            "THEN UPDATE SET amount = s.amount;",
+        ),
+        ("mssql", "CREATE TABLE sample (id int)"),
+        ("mssql", "DROP TABLE sample"),
+        ("mssql", "ALTER TABLE sample ADD amount int"),
+        ("mssql", "TRUNCATE TABLE sample"),
+        ("mssql", "SELECT * INTO #t FROM sample"),
+        ("mssql", "EXEC dbo.refresh_report"),
+        ("mssql", "SELECT dbo.fn_amount(amount) FROM sales"),
+        ("mssql", "SELECT amount FROM sales WITH (UPDLOCK)"),
+        ("mssql", "SET NOCOUNT ON"),
+        ("mssql", "SELECT dbo.PATINDEX('%x%', code) FROM sales"),
+        ("mssql", "SELECT NEXT VALUE FOR report_seq"),
+        ("mssql", "SELECT dbo.ABS(amount) FROM sales"),
+        ("mssql", "SELECT [PATINDEX]('%x%', code) FROM sales"),
+        ("mssql", "SELECT * FROM dbo.ABS(5)"),
+        ("postgresql", "WITH x AS (DELETE FROM sample RETURNING id) SELECT * FROM x"),
+        ("postgresql", "CALL refresh_report()"),
+        ("postgresql", "DO $$ BEGIN NULL; END $$"),
+        ("postgresql", "SELECT id FROM sample FOR UPDATE"),
+        ("postgresql", "LOCK TABLE sample IN SHARE MODE"),
+        ("postgresql", "SELECT 1; DELETE FROM sample"),
+        ("postgresql", "SELECT 1; SELECT 2"),
+        ("postgresql", "SELECT report_amount(amount) FROM sales"),
+        ("postgresql", "SELECT COALESCE(report_amount(amount), 0) FROM sales"),
+        ("postgresql", ""),
+        ("postgresql", "SELECT patindex('%x%', code) FROM sales"),
+        ("postgresql", "SELECT amount::report_amount_type FROM sales"),
+        ("postgresql", "SELECT id FROM sample FOR SHARE"),
+        (
+            "postgresql",
+            "WITH locked AS (SELECT id FROM sample FOR UPDATE) SELECT * FROM locked",
+        ),
+        ("sqlite", "PRAGMA table_info(sample)"),
+        ("sqlite", "PRAGMA user_version = 1"),
+        ("oracle", "SELECT report_seq.NEXTVAL FROM dual"),
+        ("mysql", "SELECT 1 /*! SQL_NO_CACHE */"),
+        ("duckdb", "SELECT * FROM READ_CSV('report.csv')"),
+        ("bigquery", "SELECT SAFE.unknown_routine(amount) FROM sales"),
+    ],
+)
+def test_read_only_rejects_unknown_effects(engine: str, sql: str) -> None:
+    assert not SQLScript(sql, engine).is_read_only()
+
+
+def test_read_only_rejects_unparseable_waitfor() -> None:
+    with pytest.raises(SupersetParseError):
+        SQLScript("WAITFOR DELAY '00:00:01'", "mssql")
+
+
+@pytest.mark.parametrize(
     "kql, expected",
     [
         ("StormEvents | take 10", True),

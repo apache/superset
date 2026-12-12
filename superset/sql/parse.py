@@ -875,6 +875,10 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
         """
         raise NotImplementedError()
 
+    def is_read_only(self) -> bool:
+        """Only opt in when the parser can establish the statement's effects."""
+        return False
+
     def is_mutating(self) -> bool:  # noqa: C901
         """
         Check if the statement mutates data (DDL/DML).
@@ -1416,6 +1420,112 @@ def _call_path(node: exp.Expression) -> list[str]:
         if "@" in part.name:
             break
     return names
+
+
+_OracleSources = dict[tuple[str, ...], exp.Table | Scope | None]
+# SQLGlot represents these Oracle built-ins as columns. Object-table
+# pseudocolumns still need a source because they depend on the type of the table.
+_ORACLE_BARE_READ_NAMES = {
+    "DBTIMEZONE",
+    "LEVEL",
+    "ROWID",
+    "ROWNUM",
+    "SESSIONTIMEZONE",
+    "UID",
+    "USER",
+}
+
+
+def _oracle_select_names(query: exp.Expression) -> set[str]:
+    """Only a column or alias declares a name; a literal's text is not its name."""
+    if not isinstance(query, exp.Query):
+        return set()
+    return {
+        identifier.name
+        for projection in query.selects
+        if (identifier := _oracle_output_identifier(projection)) is not None
+    }
+
+
+def _oracle_read_sources(scope: Scope, outer: _OracleSources) -> _OracleSources:
+    """Index FROM items by their visible qualifier; a duplicate alias is ambiguous."""
+    local: _OracleSources = {}
+    for name, ref in scope.references:
+        if isinstance(ref, exp.Table) and ref.db and not ref.alias:
+            local[tuple(part.name for part in ref.parts)] = ref
+        local[(name,)] = None if (name,) in local else scope.sources.get(name)
+    if scope.is_subquery or scope.is_set_operation:
+        return outer | local
+    # LATERAL can see earlier FROM items. CTEs and ordinary inline views are isolated.
+    return {
+        path: source
+        for path, source in outer.items()
+        if source is not None and scope.lateral_sources.get(path[-1]) is source
+    } | local
+
+
+def _oracle_read_bindings(
+    sources: _OracleSources,
+) -> tuple[set[tuple[str, ...]], set[tuple[str, ...]]]:
+    """Collect table qualifiers and the paths of explicitly projected columns."""
+    tables: set[tuple[str, ...]] = set()
+    columns: set[tuple[str, ...]] = set()
+    for path, source in sources.items():
+        if isinstance(source, exp.Table):
+            tables.add(path)
+        elif isinstance(source, Scope):
+            query = source.expression
+            if isinstance(query, exp.Lateral) and isinstance(query.this, exp.Query):
+                query = query.this
+            for name in source.outer_columns or _oracle_select_names(query):
+                columns.add((name,))
+                columns.add((*path, name))
+            if not source.outer_columns and query.is_star:
+                tables.add(path)
+    return tables, columns
+
+
+def _oracle_read_only_columns(expression: exp.Expression) -> bool:
+    """Require a visible source for names that could invoke a no-argument routine.
+
+    Without catalog metadata an unqualified physical column is ambiguous.
+    Match its qualifier to a FROM item, or its bare name to a projection.
+    """
+    query = expression.copy()
+    for identifier in query.find_all(exp.Identifier):
+        identifier.set("this", _cte_name_key(identifier, Dialects.ORACLE))
+
+    unchecked = {id(column) for column in query.find_all(exp.Column)}
+    bindings: dict[Scope | None, _OracleSources] = {}
+    try:
+        for scope in reversed(traverse_scope(query)):  # visit parents before children
+            sources = _oracle_read_sources(scope, bindings.get(scope.parent, {}))
+            bindings[scope] = sources
+            tables, columns = _oracle_read_bindings(sources)
+            output_names = _oracle_select_names(scope.expression)
+            for column in scope.find_all(exp.Column):
+                path = tuple(part.name for part in column.parts)
+                if not (
+                    path in columns
+                    or path[:-1] in tables
+                    or (column.is_star and sources.get(path[:-1]) is not None)
+                    or (
+                        not column.table
+                        and not column.this.quoted
+                        and column.name in _ORACLE_BARE_READ_NAMES
+                    )
+                    or (
+                        not column.table
+                        and isinstance(column.parent, exp.Ordered)
+                        and column.parent.parent is scope.expression.args.get("order")
+                        and column.name in output_names
+                    )
+                ):
+                    return False
+                unchecked.discard(id(column))
+    except OptimizeError:
+        return False
+    return not unchecked
 
 
 def _flatten_and(condition: exp.Expression) -> list[exp.Expression]:
@@ -2167,6 +2277,202 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         Check if the statement is a `SELECT` statement.
         """
         return isinstance(self._parsed, exp.Select)
+
+    # SQLGlot models both scalar built-ins and effectful or opaque calls as Func.
+    # Resolve reviewed node names to concrete classes; new classes must opt in.
+    _READ_ONLY_NODES = frozenset(
+        exp.EXPR_CLASSES[key]
+        for key in (
+            # Query structure, grouping, windows and literal values.
+            "Select Union Intersect Except Subquery CTE With From Join Lateral "
+            "Where PreWhere Group GroupingSets Rollup Cube Having Qualify Order "
+            "Ordered Limit LimitOptions Offset Fetch Distinct Table TableAlias "
+            "Alias Aliases Column Identifier Star Values Tuple Paren Literal "
+            "Boolean Null Window WindowSpec Filter WithinGroup IgnoreNulls "
+            "RespectNulls HavingMax Pivot PivotAlias PivotAny UnpivotColumns "
+            "BitString ByteString HexString UnicodeString RawString National "
+            "Introducer Distribute Sort Cluster Partition Pseudocolumn Lambda Kwarg "
+            "Bracket Slice Dot PropertyEQ ColumnDef RecursiveWithSearch Prior "
+            "Connect Version Grouping GroupingId "
+            # Predicates, operators and type expressions.
+            "Add Adjacent All And Any AtIndex AtTimeZone Between BitwiseAnd "
+            "BitwiseLeftShift BitwiseNot BitwiseOr BitwiseRightShift BitwiseXor "
+            "DPipe Distance DistanceNd Div EQ Escape ExtendsLeft ExtendsRight "
+            "FromTimeZone GT GTE Glob ILike In IntDiv Is LT LTE Like Match Mod Mul "
+            "NEQ Neg Not NullSafeEQ NullSafeNEQ Or Overlaps Pow RegexpLike "
+            "SimilarTo Sub Xor DataType DataTypeParam Interval IntervalSpan "
+            "FormatPhrase OverflowTruncateBehavior TranslateCharacters Typeof Var "
+            # Conditionals, casts and scalar built-ins.
+            "Case Cast CastToStrType CheckXml Coalesce Collate Collation Columns "
+            "ConnectByRoot Convert CurrentAccount CurrentAccountName "
+            "CurrentAvailableRoles CurrentCatalog CurrentClient CurrentDatabase "
+            "CurrentIpAddress CurrentOrganizationName CurrentOrganizationUser "
+            "CurrentRegion CurrentRole CurrentRoleType CurrentSchema CurrentSchemas "
+            "CurrentSecondaryRoles CurrentSession CurrentStatement "
+            "CurrentTransaction CurrentUser CurrentUserId CurrentVersion "
+            "CurrentWarehouse DecodeCase EqualNull Exists Float64 GetIgnoreCase "
+            "Greatest Host If Int64 IsArray IsNullValue JSONCast LaxBool LaxFloat64 "
+            "LaxInt64 LaxString Least Normal Nullif Nvl2 ObjectTransform ParseIp "
+            "Rand Randn Randstr RangeBucket RangeN RegDomain SafeFunc SessionUser "
+            "ToBoolean "
+            "ToVariant Try TryCast Uniform Uuid WeekStart WidthBucket XMLGet "
+            "XMLElement Zipf "
+            # Date and time.
+            "AddMonths ConvertTimezone CurrentDate CurrentDatetime CurrentTime "
+            "CurrentTimestamp CurrentTimestampLTZ CurrentTimezone Date DateAdd "
+            "DateBin DateDiff DateFromParts DateFromUnixDate DateStrToDate DateSub "
+            "DateToDateStr DateToDi DateTrunc Datetime DatetimeAdd DatetimeDiff "
+            "DatetimeSub DatetimeTrunc Day DayOfMonth DayOfWeek DayOfWeekIso "
+            "DayOfYear Dayname DiToDate Extract FromISO8601Date "
+            "FromISO8601Timestamp FromISO8601TimestampNanos GapFill "
+            "GenerateDateArray GenerateTimestampArray GetExtract Hour JustifyDays "
+            "JustifyHours JustifyInterval LastDay Localtime Localtimestamp "
+            "MakeInterval Minute Month Monthname MonthsBetween NextDay "
+            "ParseDatetime ParseTime PreviousDay Quarter Second StrToDate StrToTime "
+            "StrToUnix Systimestamp Time TimeAdd TimeDiff TimeFromParts TimeSlice "
+            "TimeStrToDate TimeStrToTime TimeStrToUnix TimeSub TimeToStr "
+            "TimeToTimeStr TimeToUnix TimeTrunc Timestamp TimestampAdd "
+            "TimestampDiff TimestampFromParts TimestampLtzFromParts TimestampSub "
+            "TimestampTrunc TimestampTzFromParts ToDays TsOrDiToDi TsOrDsAdd "
+            "TsOrDsDiff TsOrDsToDate TsOrDsToDateStr TsOrDsToDatetime TsOrDsToTime "
+            "TsOrDsToTimestamp UnixDate UnixMicros UnixMillis UnixSeconds UnixToStr "
+            "UnixToTime UnixToTimeStr UtcDate UtcTime UtcTimestamp Week WeekOfYear "
+            "Year YearOfWeek YearOfWeekIso "
+            # Strings, encodings and hashes.
+            "Ascii Base64DecodeBinary Base64DecodeString Base64Encode BitLength "
+            "ByteLength Chr CityHash64 CodePointsToBytes CodePointsToString "
+            "Compress Concat ConcatWs Contains ConvertToCharset Decode "
+            "DecompressBinary DecompressString Decrypt DecryptRaw Elt Encode "
+            "Encrypt EncryptRaw EndsWith FarmFingerprint Format FromBase FromBase32 "
+            "FromBase64 Hex HexDecodeString Initcap IsAscii Left Length Levenshtein "
+            "Lower LowerHex MD5 MD5Digest MD5NumberLower64 MD5NumberUpper64 "
+            "MatchAgainst Normalize NumberToStr Overlay Pad ParseBignumeric "
+            "ParseNumeric ParseUrl RegexpCount RegexpExtract RegexpExtractAll "
+            "RegexpFullMatch RegexpILike RegexpInstr RegexpReplace RegexpSplit "
+            "RegexpSubstr Repeat Replace Reverse Right RtrimmedLength SHA "
+            "SHA1Digest SHA2 SHA2Digest SafeConvertBytesToString Search SearchIp "
+            "Soundex SoundexP123 Space Split SplitPart StandardHash StartsWith "
+            "StrPosition StrToMap String Strtok Stuff Substring SubstringIndex "
+            "ToBase32 ToBase64 ToBinary ToChar ToCodePoints ToDecfloat ToDouble "
+            "ToNumber Translate Trim TryBase64DecodeBinary TryBase64DecodeString "
+            "TryHexDecodeBinary TryHexDecodeString TryToDecfloat Unhex Unicode "
+            "Upper WeightString "
+            # Numeric and statistical operations.
+            "Abs Acos Acosh Asin Asinh Atan Atan2 Atanh BitmapBitPosition "
+            "BitmapBucketNumber BitmapConstructAgg BitmapCount BitmapOrAgg "
+            "BitwiseAndAgg BitwiseCount BitwiseOrAgg BitwiseXorAgg Booland Boolnot "
+            "Boolor BoolxorAgg Cbrt Ceil Cos Cosh CosineDistance Cot Coth Csc Csch "
+            "Degrees DotProduct EuclideanDistance Exp Factorial Floor Getbit IsInf "
+            "IsNan JarowinklerSimilarity Ln Log ManhattanDistance Nanvl Negative Pi "
+            "Radians Rint Round SafeAdd SafeDivide SafeMultiply SafeNegate "
+            "SafeSubtract Sec Sech Sign Sin Sinh Sqrt Tan Tanh Trunc "
+            # Aggregates and window functions.
+            "AnyValue ApproxPercentileAccumulate ApproxPercentileCombine "
+            "ApproxPercentileEstimate ApproxQuantile ApproxQuantiles ApproxTopK "
+            "ApproxTopKAccumulate ApproxTopKCombine ApproxTopKEstimate ApproxTopSum "
+            "ApproximateSimilarity ArgMax ArgMin ArrayAgg ArrayConcatAgg "
+            "ArrayUnionAgg ArrayUniqueAgg Avg Corr Count CountIf CovarPop CovarSamp "
+            "CumeDist DenseRank First FirstValue GroupConcat Kurtosis Lag Last "
+            "LastValue Lead LogicalAnd LogicalOr Max Median Min Minhash "
+            "MinhashCombine Mode NthValue Ntile ObjectAgg PercentRank "
+            "PercentileCont PercentileDisc Quantile Rank RegrAvgx RegrAvgy "
+            "RegrCount RegrIntercept RegrR2 RegrSlope RegrSxx RegrSxy RegrSyy "
+            "RegrValx RegrValy RowNumber Skewness Stddev StddevPop StddevSamp Sum "
+            "Variance VariancePop ApproxDistinct HashAgg Hll "
+            # Arrays, maps and structs.
+            "Array ArrayAll ArrayAny ArrayAppend ArrayCompact ArrayConcat "
+            "ArrayConstructCompact ArrayContainedBy ArrayContains ArrayContainsAll "
+            "ArrayDistinct ArrayExcept ArrayFilter ArrayFirst ArrayInsert "
+            "ArrayIntersect ArrayLast ArrayMax ArrayMin ArrayOverlaps ArrayPosition "
+            "ArrayPrepend ArrayRemove ArrayRemoveAt ArrayReverse ArraySize "
+            "ArraySlice ArraySort ArraySum ArrayToString ArraysZip Explode "
+            "ExplodingGenerateSeries Flatten GenerateSeries Generator Inline List "
+            "Map MapCat MapContainsKey MapDelete MapFromEntries MapInsert MapKeys "
+            "MapPick MapSize Posexplode PosexplodeOuter PositionalColumn Reduce "
+            "Shuffle SplitToTable StDistance StPoint Stack StarMap StringToArray "
+            "StrtokSplitToTable StrtokToArray Struct StructExtract ToArray ToMap "
+            "Transform Unnest VarMap _ExplodeOuter "
+            # JSON values, paths and projections.
+            "CheckJson FromJson JSONArray JSONArrayAgg JSONArrayAppend "
+            "JSONArrayContains JSONArrayInsert JSONBContains "
+            "JSONBContainsAllTopKeys JSONBContainsAnyTopKeys JSONBContainsTopKey "
+            "JSONBDeleteAtPath JSONBExists JSONBExtract JSONBExtractScalar "
+            "JSONBObjectAgg JSONBPathExists JSONBool JSONExists JSONExtract "
+            "JSONExtractArray JSONExtractScalar JSONFormat JSONKeys JSONKeysAtDepth "
+            "JSONObject JSONObjectAgg JSONRemove JSONSet JSONStripNulls JSONTable "
+            "JSONType ObjectId ObjectInsert OpenJSON ParseJSON StripNullValue JSON "
+            "JSONColumnDef JSONExtractQuote JSONKeyValue JSONPath JSONPathKey "
+            "JSONPathRecursive JSONPathRoot JSONPathSelector JSONPathSlice "
+            "JSONPathSubscript JSONPathUnion JSONPathWildcard JSONValue JSONValueArray "
+            "OpenJSONColumnDef "
+        )
+        .lower()
+        .split()
+        if key in exp.EXPR_CLASSES
+    )
+
+    def is_read_only(self) -> bool:
+        """Whether every operation is a recognized read in this engine's dialect."""
+        return (
+            self._dialect not in (None, Dialects.DIALECT)
+            and isinstance(self._parsed, (exp.Query, exp.Pivot, exp.Values))
+            and all(self._is_read_only_node(node) for node in self._parsed.walk())
+            and (
+                self._dialect != Dialects.ORACLE
+                or _oracle_read_only_columns(self._parsed)
+            )
+        )
+
+    def _is_read_only_node(self, node: exp.Expression) -> bool:
+        if any(
+            c.lstrip().upper().startswith(("!", "M!", "+")) for c in node.comments or ()
+        ):
+            # Some dialects execute versioned comments or optimizer hints.
+            return False
+        if type(node) is exp.Anonymous:
+            # SQLGlot 30.31 represents even the built-in T-SQL PATINDEX as Anonymous.
+            return (
+                self._dialect == Dialects.TSQL
+                and isinstance(node.this, str)
+                and node.this.upper() == "PATINDEX"
+                and len(node.expressions) == 2
+                and not isinstance(node.parent, (exp.Dot, exp.Table))
+            )
+        return type(node) in self._READ_ONLY_NODES and self._is_read_only_operand(node)
+
+    @staticmethod
+    def _is_read_only_operand(node: exp.Expression) -> bool:
+        if isinstance(node, (exp.Column, exp.Dot)):
+            # Allow field access but not a qualified routine or a sequence advance.
+            return node.name.upper() != "NEXTVAL" and (
+                not isinstance(node, exp.Dot)
+                or isinstance(node.expression, exp.Identifier)
+            )
+        if isinstance(node, exp.Table) and isinstance(node.this, exp.Func):
+            # A qualified table function may resolve to a warehouse routine.
+            return not (node.db or node.catalog)
+        if isinstance(node, exp.Var):
+            # Only admit unquoted tokens in their modeled grammar positions.
+            return node.name.isidentifier() and (
+                (isinstance(node.parent, exp.TimeUnit) and node.arg_key == "unit")
+                or (
+                    isinstance(
+                        node.parent,
+                        (exp.Extract, exp.GetExtract, exp.Week, exp.WeekStart),
+                    )
+                    and node.arg_key == "this"
+                )
+                or isinstance(node.parent, exp.IntervalSpan)
+                or (
+                    isinstance(node.parent, exp.Collate)
+                    and node.arg_key == "expression"
+                )
+            )
+        if isinstance(node, exp.DataType):
+            return node.this != exp.DataType.Type.USERDEFINED
+        if isinstance(node, exp.PropertyEQ):
+            return isinstance(node.parent, exp.Struct)
+        return True
 
     def _command_head(self) -> str | None:
         """
@@ -4182,6 +4488,10 @@ class SQLScript:
             settings.update(statement.get_settings())
 
         return settings
+
+    def is_read_only(self) -> bool:
+        """Accept exactly one statement with known read-only operations."""
+        return len(self.statements) == 1 and self.statements[0].is_read_only()
 
     def has_mutation(self) -> bool:
         """
