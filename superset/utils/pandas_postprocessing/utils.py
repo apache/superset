@@ -27,8 +27,6 @@ from pandas import DataFrame, NamedAgg
 from superset.constants import TimeGrain
 from superset.exceptions import InvalidPostProcessingError
 
-_PANDAS_VERSION = tuple(int(x) for x in pd.__version__.split(".")[:2])
-
 NUMPY_FUNCTIONS: dict[str, Callable[..., Any]] = {
     "average": np.average,
     "argmin": np.argmin,
@@ -94,6 +92,11 @@ ALLOWLIST_CUMULATIVE_FUNCTIONS = (
     "cumsum",
 )
 
+# Month, quarter and year buckets are truncated to the start of the period, so
+# forecasts use start-anchored frequencies; the forecast keeps the history's
+# offset from the nearest period start (see `prophet._future_dates`). P1W is
+# truncated to Monday by some engines and to Sunday by others, so it steps a
+# fixed seven days from whatever weekday the history is aligned to.
 PROPHET_TIME_GRAIN_MAP: dict[str, str] = {
     TimeGrain.SECOND: "s",
     TimeGrain.FIVE_SECONDS: "5s",
@@ -109,12 +112,12 @@ PROPHET_TIME_GRAIN_MAP: dict[str, str] = {
     TimeGrain.HOUR: "h",
     TimeGrain.SIX_HOURS: "6h",
     TimeGrain.DAY: "D",
-    TimeGrain.WEEK: "W",
-    TimeGrain.MONTH: "ME" if _PANDAS_VERSION >= (2, 2) else "M",
-    TimeGrain.QUARTER: "QE" if _PANDAS_VERSION >= (2, 2) else "Q",
+    TimeGrain.WEEK: "7D",
+    TimeGrain.MONTH: "MS",
+    TimeGrain.QUARTER: "QS",
     # An alternate ISO-8601 spelling of QUARTER, as with HALF_HOUR above.
-    TimeGrain.QUARTER_YEAR: "QE" if _PANDAS_VERSION >= (2, 2) else "Q",
-    TimeGrain.YEAR: "YE" if _PANDAS_VERSION >= (2, 2) else "A",
+    TimeGrain.QUARTER_YEAR: "QS",
+    TimeGrain.YEAR: "YS",
     TimeGrain.WEEK_STARTING_SUNDAY: "W-SUN",
     TimeGrain.WEEK_STARTING_MONDAY: "W-MON",
     TimeGrain.WEEK_ENDING_SATURDAY: "W-SAT",
