@@ -16,8 +16,14 @@
 # under the License.
 from unittest.mock import patch
 
+import pytest
+from sqlalchemy.exc import OperationalError
+
 from superset.commands.explore.form_data.create import CreateFormDataCommand
 from superset.commands.explore.form_data.parameters import CommandParameters
+from superset.commands.temporary_cache.exceptions import (
+    TemporaryCacheDatabaseTimeoutError,
+)
 from superset.utils.core import DatasourceType
 
 
@@ -122,3 +128,30 @@ def test_run_sets_cache_with_explicit_timeout():
         for call in mock_cache_manager.explore_form_data_cache.set.call_args_list:
             assert call.kwargs.get("timeout") == expected_timeout
         assert mock_cache_manager.explore_form_data_cache.set.call_count >= 1
+
+
+def test_run_raises_typed_error_on_db_statement_timeout():
+    """
+    A statement timeout/connection failure while resolving the chart/dataset
+    (e.g. via ``check_access`` -> ``DAO.find_by_id``) against Superset's own
+    metadata database must surface as a ``TemporaryCacheDatabaseTimeoutError``
+    (422), not the generic 500 ``TemporaryCacheCreateFailedError``.
+    """
+    cmd_params = CommandParameters(
+        datasource_id=1,
+        datasource_type=DatasourceType.TABLE,
+        chart_id=1,
+        tab_id=1,
+        form_data='{"test": "data"}',
+    )
+    command = CreateFormDataCommand(cmd_params)
+
+    with (
+        patch(
+            "superset.commands.explore.form_data.create.check_access",
+            side_effect=OperationalError("statement timeout", None, None),
+        ),
+        patch.object(command, "_get_session_id", return_value="test-session-id"),
+    ):
+        with pytest.raises(TemporaryCacheDatabaseTimeoutError):
+            command.run()
