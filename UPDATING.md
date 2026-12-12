@@ -24,6 +24,13 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The built-in Gamma role receives `can get column values`,
+  `can validate expression` and `can compatible` on `Datasource` when
+  `superset init` next syncs role definitions. These are the read operations
+  behind Explore filter value suggestions, SQL expression validation and
+  compatible metric/dimension discovery; each endpoint still requires access
+  to the specific datasource, so no dataset becomes visible that was not
+  already granted. Custom roles are unchanged.
 - Chart-data responses (`/api/v1/chart/data`, `/datasource/samples`,
   `POST /api/v1/datasource/<type>/<id>/query` and the legacy `/api/v1/query/`)
   include the generated SQL under `query` only when the requesting role has

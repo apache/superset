@@ -2682,6 +2682,14 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         # being in GAMMA_READ_ONLY_MODEL_VIEWS makes _is_alpha_only withhold
         # can_query from Gamma.
         "can_query",
+        # The Explore datasource helpers are read operations too: column
+        # value suggestions, SQL expression validation and compatible member
+        # discovery, each still gated on access to the specific datasource.
+        # Without these, _is_alpha_only withholds them from Gamma the same
+        # way it withheld can_query.
+        "can_get_column_values",
+        "can_validate_expression",
+        "can_compatible",
     }
 
     ALPHA_ONLY_PERMISSIONS = {
