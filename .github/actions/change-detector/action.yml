@@ -19,6 +19,9 @@ outputs:
   frontend:
     description: Whether frontend-related files were changed
     value: ${{ steps.change-detector.outputs.frontend }}
+  e2e-app-root:
+    description: Whether files the E2E `/app/prefix` leg guards were changed
+    value: ${{ steps.change-detector.outputs.e2e-app-root }}
   docker:
     description: Whether docker-related files were changed
     value: ${{ steps.change-detector.outputs.docker }}

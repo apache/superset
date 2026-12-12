@@ -43,6 +43,12 @@ jobs:
     outputs:
       python: ${{ steps.check.outputs.python }}
       frontend: ${{ steps.check.outputs.frontend }}
+      # Every event but a pull request runs the `/app/prefix` leg of
+      # playwright-tests; a pull request runs it only when its change touches
+      # the "e2e-app-root" paths in scripts/change_detector.py.
+      app-roots: >-
+        ${{ (github.event_name != 'pull_request' || steps.check.outputs.e2e-app-root == 'true')
+        && '["", "/app/prefix"]' || '[""]' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -162,9 +168,12 @@ jobs:
       fail-fast: false
       matrix:
         browser: ["chromium"]
-        # Subdirectory deployment (APPLICATION_ROOT) is a required-to-pass
-        # dimension, so it runs on every event.
-        app_root: ["", "/app/prefix"]
+        # Subdirectory deployment (APPLICATION_ROOT). Required to pass
+        # wherever it runs: on every push, and on pull requests that touch
+        # routing, URL building, app setup or the Playwright suite itself
+        # (see `changes`). The root leg keeps the `playwright-tests
+        # (chromium)` name either way.
+        app_root: ${{ fromJSON(needs.changes.outputs.app-roots) }}
     env:
       SUPERSET_ENV: development
       SUPERSET_CONFIG: tests.integration_tests.superset_test_config

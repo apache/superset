@@ -917,3 +917,30 @@ def test_main_push_since_last_run_assumes_all_changed_without_a_covering_run(
     )
     for group in change_detector.PATTERNS:
         assert f"{group}=true" in output
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("superset/app.py", True),
+        ("superset-frontend/src/utils/pathUtils.ts", True),
+        (
+            "superset-frontend/packages/superset-ui-core/src/connection/SupersetClientClass.ts",
+            True,
+        ),
+        (".github/workflows/superset-e2e.yml", True),
+        ("superset-frontend/playwright/pages/DashboardPage.ts", True),
+        ("superset-frontend/playwright/components/core/Modal.ts", True),
+        ("superset-frontend/playwright/tests/explore/chart.spec.ts", True),
+        ("superset/tasks/async_queries.py", False),
+        ("superset-frontend/src/dashboard/components/Header/index.tsx", False),
+        ("superset/mcp_service/chart/tool/get_chart_info.py", False),
+    ],
+)
+def test_e2e_app_root_group(path: str, expected: bool) -> None:
+    """On pull requests, E2E runs its `/app/prefix` leg only for the paths it
+    guards; everything else waits for the master push."""
+    assert (
+        change_detector.detect_changes([path], change_detector.PATTERNS["e2e-app-root"])
+        is expected
+    )
