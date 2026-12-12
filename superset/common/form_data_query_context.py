@@ -1384,6 +1384,23 @@ def _timeseries_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
     )
     if extra_metric is not None:
         query.setdefault("metrics", []).append(extra_metric)
+
+    if tooltip_metrics := _as_list(form_data.get("tooltip_metrics")):
+        query["metrics"] = _deduplicate_fields(
+            [*(query.get("metrics") or []), *tooltip_metrics], metric=True
+        )
+        pivot = next(
+            (
+                operation
+                for operation in post_processing
+                if operation.get("operation") == "pivot"
+            ),
+            None,
+        )
+        if pivot is not None:
+            aggregates = pivot["options"]["aggregates"]
+            for metric in tooltip_metrics:
+                aggregates.setdefault(_label(metric, metric=True), {"operator": "mean"})
     query["post_processing"] = post_processing
     query["time_offsets"] = time_offsets
     if form_data.get("viz_type") != "mixed_timeseries":
