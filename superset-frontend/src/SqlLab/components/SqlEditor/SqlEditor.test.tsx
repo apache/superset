@@ -31,6 +31,7 @@ import {
   waitFor,
 } from 'spec/helpers/testing-library';
 import fetchMock from 'fetch-mock';
+import Mousetrap from 'mousetrap';
 import reducers from 'spec/helpers/reducerIndex';
 import { setupStore } from 'src/views/store';
 import {
@@ -38,11 +39,15 @@ import {
   queries,
   table,
   defaultQueryEditor,
+  extraQueryEditor1,
 } from 'src/SqlLab/fixtures';
 import ResultSet from 'src/SqlLab/components/ResultSet';
 import { api } from 'src/hooks/apiResources/queryApi';
 import setupCodeOverrides from 'src/setup/setupCodeOverrides';
+import { views } from 'src/core';
+import { ViewLocations } from 'src/core/viewLocations';
 import type { Action, Middleware, Store } from 'redux';
+import { useExtensionsReady } from 'src/extensions/useExtensionsReady';
 import SqlEditor, { Props } from '.';
 
 jest.mock('react-virtualized-auto-sizer', () => ({
@@ -130,6 +135,11 @@ jest.mock('@superset-ui/core', () => ({
   isFeatureEnabled: jest.fn(),
 }));
 const mockIsFeatureEnabled = isFeatureEnabled as jest.Mock;
+
+jest.mock('src/extensions/useExtensionsReady', () => ({
+  useExtensionsReady: jest.fn(() => true),
+}));
+const mockUseExtensionsReady = useExtensionsReady as jest.Mock;
 
 const setup = (props: Props, store: Store) =>
   render(<SqlEditor {...props} />, {
@@ -390,6 +400,131 @@ test('renders an Extension if provided', async () => {
   expect(
     await findByText('sqleditor.extension.form extension component'),
   ).toBeInTheDocument();
+});
+
+// The fixture has no tabViewId, so the component falls back to the id;
+// mirror that here to derive the same per-tab persistence key.
+const northPaneStorageKey = (queryEditorId: string) =>
+  `sqllab.northPaneView.${queryEditorId}`;
+
+const registerTestNorthPaneView = () =>
+  views.registerView(
+    { id: 'test.northPane', name: 'Test North Pane' },
+    ViewLocations.sqllab.northPane,
+    () => <div data-test="np-view">NorthPane content</div>,
+  );
+
+test('renders a registered northPane view in place of the editor', async () => {
+  const { queryEditor } = mockedProps;
+  const storageKey = northPaneStorageKey(queryEditor.id);
+  localStorage.setItem(storageKey, 'test.northPane');
+  const disposable = registerTestNorthPaneView();
+
+  const bind = jest.spyOn(Mousetrap, 'bind');
+  try {
+    const { findByTestId, queryByTestId } = setup(mockedProps, store);
+    expect(await findByTestId('np-view')).toBeInTheDocument();
+    expect(document.getElementById('js-sql-toolbar')).not.toBeInTheDocument();
+    expect(bind).not.toHaveBeenCalledWith('ctrl+enter', expect.any(Function));
+    // The default SQL editor pane is replaced, not rendered alongside.
+    expect(queryByTestId('react-ace')).not.toBeInTheDocument();
+  } finally {
+    bind.mockRestore();
+    disposable.dispose();
+    localStorage.removeItem(storageKey);
+  }
+});
+
+test('opens the northPane view carried on the query editor and persists the per-tab key', async () => {
+  const { queryEditor } = mockedProps;
+  const storageKey = northPaneStorageKey(queryEditor.id);
+  const disposable = registerTestNorthPaneView();
+
+  try {
+    // createTab({ northPaneViewId }) stamps the view onto the tab's own
+    // state, so nothing shared between tabs is involved.
+    const { findByTestId, queryByTestId } = setup(
+      {
+        ...mockedProps,
+        queryEditor: { ...queryEditor, northPaneViewId: 'test.northPane' },
+      },
+      store,
+    );
+    expect(await findByTestId('np-view')).toBeInTheDocument();
+    expect(queryByTestId('react-ace')).not.toBeInTheDocument();
+    // The chosen view is persisted under the per-tab key so it survives a
+    // reload that rehydrates the editor without the field.
+    expect(localStorage.getItem(storageKey)).toEqual('test.northPane');
+  } finally {
+    disposable.dispose();
+    localStorage.removeItem(storageKey);
+  }
+});
+
+test('does not open a northPane view requested for a different tab', () => {
+  const { queryEditor } = mockedProps;
+  const storageKey = northPaneStorageKey(queryEditor.id);
+  const disposable = registerTestNorthPaneView();
+  // Another tab was created with the view; this one mounts as a plain tab
+  // (as happens when a reload restores several tabs at once).
+  const otherTabStore = createStore({
+    ...mockInitialState,
+    sqlLab: {
+      ...mockInitialState.sqlLab,
+      queryEditors: mockInitialState.sqlLab.queryEditors.map(qe =>
+        qe.id === extraQueryEditor1.id
+          ? { ...qe, northPaneViewId: 'test.northPane' }
+          : qe,
+      ),
+      tabHistory: [extraQueryEditor1.id],
+    },
+  });
+
+  try {
+    const { container, queryByTestId } = setup(mockedProps, otherTabStore);
+    expect(container.querySelector('.north-pane')).toBeInTheDocument();
+    expect(queryByTestId('np-view')).not.toBeInTheDocument();
+    expect(localStorage.getItem(storageKey)).toBeNull();
+  } finally {
+    disposable.dispose();
+    localStorage.removeItem(storageKey);
+  }
+});
+
+test('shows a loading state, not a runnable editor, while the extension view is still loading', async () => {
+  const { queryEditor } = mockedProps;
+  const storageKey = northPaneStorageKey(queryEditor.id);
+  // After a reload the tab remembers its view, but the extension providing
+  // it hasn't registered yet.
+  localStorage.setItem(storageKey, 'test.northPane');
+  mockUseExtensionsReady.mockReturnValue(false);
+
+  const bind = jest.spyOn(Mousetrap, 'bind');
+  try {
+    const { findByTestId, queryByTestId } = setup(mockedProps, store);
+    expect(await findByTestId('loading-indicator')).toBeInTheDocument();
+    expect(queryByTestId('react-ace')).not.toBeInTheDocument();
+    expect(document.getElementById('js-sql-toolbar')).not.toBeInTheDocument();
+    expect(bind).not.toHaveBeenCalledWith('ctrl+enter', expect.any(Function));
+  } finally {
+    bind.mockRestore();
+    mockUseExtensionsReady.mockReturnValue(true);
+    localStorage.removeItem(storageKey);
+  }
+});
+
+test('falls back to the query pane once extensions load without the view', async () => {
+  const { queryEditor } = mockedProps;
+  const storageKey = northPaneStorageKey(queryEditor.id);
+  localStorage.setItem(storageKey, 'test.northPane');
+
+  try {
+    const { findByTestId, queryByTestId } = setup(mockedProps, store);
+    expect(await findByTestId('react-ace')).toBeInTheDocument();
+    expect(queryByTestId('loading-indicator')).not.toBeInTheDocument();
+  } finally {
+    localStorage.removeItem(storageKey);
+  }
 });
 
 test('sends the catalog and schema to the endpoint', async () => {

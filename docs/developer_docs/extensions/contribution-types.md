@@ -74,7 +74,7 @@ carries no contributions at all.
 | `listView.rls.actions` | In a rule row's action buttons | `{ assetId }` |
 | `listView.rls.deleteConfirmation` | In the dialog that asks the reader to confirm deleting a rule | `{ assetId }` |
 | `rls.ruleForm` | Above the form in the Add Rule and Edit Rule modal | `{ assetId? }` |
-| `sqllab.{leftSidebar,rightSidebar,panels,editor,statusBar,results,queryHistory}` | See [SQL Lab](./extension-points/sqllab.md) | — |
+| `sqllab.{leftSidebar,rightSidebar,panels,editor,statusBar,results,queryHistory,northPane,newTab}` | See [SQL Lab](./extension-points/sqllab.md) | — |
 
 A location marked — renders its component with no props. Whatever such a
 component needs, it asks for: context comes from the namespace for the surface
