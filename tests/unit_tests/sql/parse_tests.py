@@ -2456,6 +2456,181 @@ def test_is_mutating_fails_closed_on_gate_blind_spots(sql: str, engine: str) -> 
     assert SQLStatement(sql, engine).is_mutating()
 
 
+@pytest.mark.parametrize(
+    "sql, engine",
+    [
+        # T-SQL batches need no delimiter between statements, so a write can
+        # follow a head that sqlglot falls back to an opaque command for.
+        ("BEGIN DELETE FROM t END", "mssql"),
+        ("BEGIN UPDATE t SET a = 1 END", "mssql"),
+        ("BEGIN TRY DELETE FROM t END TRY BEGIN CATCH END CATCH", "mssql"),
+        ("DECLARE @x INT DELETE FROM t", "mssql"),
+        ("DECLARE @x INT = 1 DROP TABLE t", "mssql"),
+        ("SET NOCOUNT ON DELETE FROM t", "mssql"),
+        ("PRINT 'x' DELETE FROM t", "mssql"),
+        # Write forms that fall back to an opaque command on other dialects.
+        ("TRUNCATE TABLE t DROP STORAGE", "oracle"),
+        ("TRUNCATE TABLE t REUSE STORAGE", "oracle"),
+        ("TRUNCATE ALL TABLES FROM db", "clickhouse"),
+        ("EXCHANGE TABLES a AND b", "clickhouse"),
+        ("ATTACH TABLE t", "clickhouse"),
+        ("OPTIMIZE TABLE t FINAL DEDUPLICATE", "clickhouse"),
+        ("MSCK REPAIR TABLE t", "hive"),
+        # A newline-separated T-SQL batch is classified statement by
+        # statement, so a write anywhere in it makes the batch mutating.
+        ("SET NOCOUNT ON\nDELETE FROM t", "mssql"),
+        ("DECLARE @d DATE = GETDATE()\nUPDATE t SET a = @d", "mssql"),
+        ("SET NOCOUNT ON\nSELECT 1 AS a\nDELETE FROM t", "mssql"),
+        ("SET NOCOUNT ON\nSELECT * FROM t\nDROP TABLE t", "mssql"),
+        ("SET NOCOUNT ON\nINSERT INTO t\nSELECT 1", "mssql"),
+        ("SET NOCOUNT ON\nSELECT *\nINTO new_t\nFROM t", "mssql"),
+        ("SET NOCOUNT ON\nEXEC('DELETE FROM t')", "mssql"),
+        ("SET NOCOUNT ON\nGO\nDELETE FROM t", "mssql"),
+        # The keyword that starts a write is not lost to the line before it,
+        # whether a comment sits between them or the parser would read it as
+        # a column alias.
+        ("SET NOCOUNT ON\nSELECT 1 /* x\n*/ DELETE FROM t", "mssql"),
+        ("SET NOCOUNT ON\nSELECT 1 -- x\nDELETE FROM t", "mssql"),
+        ("SET NOCOUNT ON\nSELECT 1\nDELETE t", "mssql"),
+        ("SET NOCOUNT ON\nSELECT 1\nCOMMIT", "mssql"),
+        ("SET NOCOUNT ON\nSELECT 1\nSHUTDOWN", "mssql"),
+        ("SET NOCOUNT ON\nSELECT 1\nDBCC FREEPROCCACHE", "mssql"),
+        ("SET NOCOUNT ON\nSELECT 1\nRECONFIGURE", "mssql"),
+        ("SET NOCOUNT ON\nSELECT 1 AS x\nENABLE TRIGGER tr ON t", "mssql"),
+        # Only a line holding just GO (and a count) separates batches.
+        ("SET NOCOUNT ON\nGO DELETE FROM t", "mssql"),
+        # A command head keeps the space after it when the batch is rebuilt,
+        # so a statement spread over lines stays one statement.
+        ("RENAME OBJECT t\nTO u", "mssql"),
+        ("UPDATE STATISTICS t\nWITH FULLSCAN", "mssql"),
+        # A multi-word head that sqlglot keeps as one name still counts as
+        # the statement keyword it starts with.
+        ("SET NOCOUNT ON\nIF 1 = 1\nUPDATE STATISTICS t", "mssql"),
+        ("SET NOCOUNT ON\nWHILE 1 = 1\nUPDATE STATISTICS t", "mssql"),
+        # Going back to read a SELECT's continuation line with it still finds
+        # a write after it.
+        (
+            "SET NOCOUNT ON\nSELECT a FROM t ORDER BY a OFFSET 0 ROWS\n"
+            "FETCH NEXT 5 ROWS ONLY\nDELETE FROM t",
+            "mssql",
+        ),
+        ("SET NOCOUNT ON\nSELECT a FROM t\nWITH (NOLOCK)\nDELETE FROM t", "mssql"),
+        ("SET NOCOUNT ON\nIF 1 = 1\nSELECT 1 AS a\nELSE\nDELETE FROM t", "mssql"),
+        # A batch with a piece that cannot be parsed into a statement is
+        # refused as a whole.
+        ("SET STATISTICS IO ON\nSELECT 1", "mssql"),
+        ("PRINT 'x'\nSELECT 1", "mssql"),
+        ("BEGIN\nSELECT 1\nEND", "mssql"),
+        # Past a budget of parses, a batch of many statements is refused.
+        ("SET NOCOUNT ON\n" + "SELECT 1 AS a\n" * 300, "mssql"),
+    ],
+)
+def test_has_mutation_opaque_command_writes(sql: str, engine: str) -> None:
+    """
+    A statement sqlglot cannot model is sent to the database as written, so the
+    read-only check must not treat it as a read when it carries a write.
+    """
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT TOP 10 * FROM t",
+        "SET NOCOUNT ON",
+        "DECLARE @x INT",
+        "WITH c AS (SELECT 1 AS a) SELECT a FROM c",
+        "SELECT * FROM t WITH (NOLOCK)",
+    ],
+)
+def test_has_mutation_tsql_reads(sql: str) -> None:
+    """T-SQL reads that sqlglot models are still reads."""
+    assert not SQLScript(sql, "mssql").has_mutation()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SET NOCOUNT ON\nSELECT 1 AS a",
+        "DECLARE @d DATE = GETDATE()\nSELECT @d AS d",
+        "DECLARE @x INT\nSET @x = 1\nSELECT @x AS x",
+        "SET NOCOUNT ON\nSELECT a\nFROM t\nWHERE b IN (\nSELECT x FROM y\n)",
+        "SET NOCOUNT ON\nWITH c AS (\nSELECT 1 AS a\n)\nSELECT a FROM c",
+        "SET NOCOUNT ON\nGO\nSELECT 1 AS a",
+        "SET NOCOUNT ON\nGO 2\nSELECT 1 AS a",
+        # Write text inside a string or a quoted name is not a statement.
+        "SET NOCOUNT ON\nSELECT 'a\nDELETE FROM t' AS x",
+        "SET NOCOUNT ON\nSELECT 1 AS [a\nDELETE FROM t]",
+        # Pieces are only cut before lines that open with a statement
+        # keyword, so a statement over many lines costs a handful of parses.
+        "SET NOCOUNT ON\nSELECT a\n" + ", a\n" * 300 + "FROM t",
+        "SET NOCOUNT ON\n;WITH c AS (SELECT 1 AS a)\nSELECT a FROM c",
+        # The next line is tried alone first, so a short head followed by a
+        # long statement (or many short ones) is not re-parsed over and over.
+        "SET NOCOUNT ON\n"
+        + "UNION ALL\n".join(
+            [
+                "SELECT 1 AS column_a, 2 AS column_b, 3 AS column_c, "
+                "4 AS column_d, 5 AS column_e, 6 AS column_f, 7 AS column_g, "
+                "8 AS column_h, 9 AS column_i\n"
+            ]
+            * 51
+        ),
+        "SET NOCOUNT ON\n" + "SELECT 1 AS a\n" * 30,
+        # Variable names and unreserved keywords used as column names are
+        # not statements.
+        "DECLARE @start DATE = '2024-01-01', @end DATE = '2024-02-01'\n"
+        "SELECT * FROM t WHERE d BETWEEN @start AND @end",
+        "SET NOCOUNT ON\nSELECT enable, get FROM t",
+        "SET NOCOUNT ON\nSELECT start_date AS [Start], end_date AS [End] FROM t",
+        # A SELECT whose continuation opens a line with a statement keyword.
+        "SET NOCOUNT ON\nSELECT a FROM t ORDER BY a OFFSET 0 ROWS\n"
+        "FETCH NEXT 5 ROWS ONLY",
+        "SET NOCOUNT ON\nSELECT a FROM t\nWITH (NOLOCK)",
+        "SET NOCOUNT ON\nSELECT a, COUNT(*) AS n FROM t GROUP BY a\nWITH ROLLUP",
+        "SET NOCOUNT ON\nIF 1 = 1\nSELECT 1 AS a\nELSE\nSELECT 2 AS a",
+        # A quoted GO on a line of its own is a value, not a batch separator.
+        "SET NOCOUNT ON\nSELECT a FROM t WHERE status =\n'GO'",
+        "SET NOCOUNT ON\nSELECT a FROM t WHERE b =\n[GO]",
+        "SET NOCOUNT ON\nSELECT a FROM t WHERE b =\nN'GO'",
+    ],
+)
+def test_has_mutation_tsql_read_batches(sql: str) -> None:
+    """
+    A newline-separated T-SQL batch of reads parses as one opaque command, and
+    is classified statement by statement, so it stays a read.
+    """
+    assert not SQLScript(sql, "mssql").has_mutation()
+
+
+def test_tsql_batch_untokenizable_is_mutating(mocker: MockerFixture) -> None:
+    """An opaque T-SQL batch that cannot be re-tokenized counts as mutating."""
+    statement = SQLStatement("SET NOCOUNT ON\nSELECT 1 AS a", "mssql")
+    mocker.patch(
+        "superset.sql.parse.sqlglot.tokenize",
+        side_effect=sqlglot.errors.TokenError("boom"),
+    )
+    assert statement.is_mutating()
+
+
+def test_tsql_batch_parsed_characters_budget(mocker: MockerFixture) -> None:
+    """A T-SQL batch whose splitting parses too much text counts as mutating."""
+    statement = SQLStatement(
+        "SET NOCOUNT ON\nSELECT 1 AS a\nUNION ALL\nSELECT 2 AS a", "mssql"
+    )
+    assert not statement.is_mutating()
+    mocker.patch.object(SQLStatement, "_TSQL_BATCH_PARSED_CHARS_PER_CHAR", 1)
+    mocker.patch.object(SQLStatement, "_TSQL_BATCH_PARSED_CHARS_ALLOWANCE", 0)
+    assert statement.is_mutating()
+
+
+def test_tsql_keeps_statement_keywords_dropped_keyword() -> None:
+    """A parse that drops a statement keyword is not trusted."""
+    piece = "SELECT 1\nDELETE FROM t"
+    parsed = [parse_one("SELECT 1", dialect="tsql")]
+    assert not SQLStatement._tsql_keeps_statement_keywords(piece, parsed)
+
+
 @pytest.mark.parametrize("engine", ["mysql", "sqlite"])
 def test_is_mutating_replace_function_is_read(engine: str) -> None:
     """The REPLACE() string function inside a SELECT is a read; only the

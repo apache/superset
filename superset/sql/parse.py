@@ -22,6 +22,7 @@ import enum
 import logging
 import re
 import urllib.parse
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
@@ -1667,6 +1668,21 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # structured node), and neither has a read-only form.
             "REPLACE",
             "RENAME",
+            # Table-level writes that sqlglot only models for some of their
+            # forms; the rest fall back to an opaque exp.Command with these
+            # heads, e.g. Oracle `TRUNCATE TABLE t DROP STORAGE`, ClickHouse
+            # `TRUNCATE ALL TABLES FROM db`, `EXCHANGE TABLES a AND b`,
+            # `ATTACH TABLE t`, `OPTIMIZE TABLE t FINAL DEDUPLICATE`,
+            # Snowflake/ClickHouse `UNDROP TABLE t`, Oracle `PURGE TABLE t`
+            # and Hive/Spark `MSCK REPAIR TABLE t`. None has a read-only form.
+            "TRUNCATE",
+            "EXCHANGE",
+            "ATTACH",
+            "DETACH",
+            "OPTIMIZE",
+            "UNDROP",
+            "PURGE",
+            "MSCK",
             # NOTE: `SHOW` is intentionally NOT included. It is a read (mutates
             # nothing), so classifying it as mutating would be wrong for every
             # is_mutating()/has_mutation() consumer (the commit decision, the
@@ -2618,6 +2634,17 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         if isinstance(self._parsed, exp.Command):
             command_name = self._parsed.name.upper()
 
+            # T-SQL runs a batch of statements that need no delimiter between
+            # them, so text sqlglot could not model can carry further
+            # statements after the head (`BEGIN DELETE FROM t END`,
+            # `DECLARE @x INT DELETE FROM t`, `SET NOCOUNT ON DROP TABLE t`),
+            # and the command is sent to the server as written. The head says
+            # nothing about what follows it, so the batch is split into its
+            # statements and each one is classified; anything that cannot be
+            # split cleanly counts as mutating.
+            if self._dialect == Dialects.TSQL:
+                return self._tsql_batch_is_mutating()
+
             # Newer sqlglot releases fold multi-word heads into ``name``
             # (e.g. ``ADD SQLBLACKLIST``), so match on the leading keyword.
             if command_name.partition(" ")[0] in self._MUTATING_COMMAND_NAMES:
@@ -2636,6 +2663,334 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 return inner
 
         return False
+
+    # Upper bounds on the work ``_tsql_batch_is_mutating`` spends splitting
+    # one opaque T-SQL batch: the number of parses, and the characters parsed
+    # in all (a multiple of the batch length plus a fixed allowance).
+    # Splitting can re-parse the text between every pair of cut points, so a
+    # batch that needs more counts as mutating rather than costing a
+    # quadratic amount of parsing.
+    _TSQL_BATCH_MAX_PARSES = 256
+    _TSQL_BATCH_PARSED_CHARS_PER_CHAR = 4
+    _TSQL_BATCH_PARSED_CHARS_ALLOWANCE = 64 * 1024
+
+    # Keywords that can begin a T-SQL statement. Without delimiters, sqlglot
+    # can read one of these as an alias of the line before it, or drop it
+    # (`SELECT 1` followed by `DELETE FROM t` on the next line parses as one
+    # SELECT whose column is named DELETE), while SQL Server starts a new
+    # statement there. A piece whose parse loses any of them is not split
+    # there.
+    _TSQL_STATEMENT_KEYWORDS: frozenset[str] = frozenset(
+        {
+            "ALTER",
+            "BACKUP",
+            "BEGIN",
+            "BREAK",
+            "BULK",
+            "CHECKPOINT",
+            "CLOSE",
+            "COMMIT",
+            "CONTINUE",
+            "CREATE",
+            "DBCC",
+            "DEALLOCATE",
+            "DECLARE",
+            "DELETE",
+            "DENY",
+            "DISABLE",
+            "DROP",
+            "DUMP",
+            "ENABLE",
+            "END",
+            "EXEC",
+            "EXECUTE",
+            "FETCH",
+            "GET",
+            "GOTO",
+            "GRANT",
+            "IF",
+            "INSERT",
+            "KILL",
+            "LOAD",
+            "MERGE",
+            "MOVE",
+            "OPEN",
+            "PRINT",
+            "RAISERROR",
+            "READTEXT",
+            "RECEIVE",
+            "RECONFIGURE",
+            "RESTORE",
+            "RETURN",
+            "REVERT",
+            "REVOKE",
+            "ROLLBACK",
+            "SAVE",
+            "SELECT",
+            "SEND",
+            "SET",
+            "SETUSER",
+            "SHUTDOWN",
+            "THROW",
+            "TRUNCATE",
+            "UPDATE",
+            "UPDATETEXT",
+            "USE",
+            "WAITFOR",
+            "WHILE",
+            "WITH",
+            "WRITETEXT",
+        }
+    )
+
+    # The statement keywords SQL Server does not reserve, so they are valid
+    # unquoted column and table names (`SELECT enable, get FROM t`). As a
+    # name they are only suspect where they could be the next line's
+    # statement read as an alias.
+    _TSQL_UNRESERVED_STATEMENT_KEYWORDS: frozenset[str] = frozenset(
+        {"DISABLE", "ENABLE", "GET", "MOVE", "RECEIVE", "SEND", "THROW"}
+    )
+
+    @classmethod
+    def _tsql_statement_keyword_counts(cls, text: str) -> Counter[str]:
+        """
+        Count the statement keywords in T-SQL text, outside quoted text.
+
+        :param text: The T-SQL text to scan
+        :return: How often each of ``_TSQL_STATEMENT_KEYWORDS`` appears as a
+            bare word (string literals and quoted identifiers are skipped)
+        """
+        return Counter(
+            word
+            for token in sqlglot.tokenize(text, read=Dialects.TSQL)
+            if token.token_type not in {TokenType.STRING, TokenType.IDENTIFIER}
+            and (word := token.text.upper()) in cls._TSQL_STATEMENT_KEYWORDS
+        )
+
+    @classmethod
+    def _parse_tsql_piece(cls, piece: str) -> list[exp.Expression] | None:
+        """
+        Parse a piece of a T-SQL batch into structured statements.
+
+        :param piece: The T-SQL text to parse
+        :return: The statements, or ``None`` when the piece does not parse,
+            falls back to an opaque command, or loses a statement keyword
+        """
+        try:
+            parsed = [ast for ast in sqlglot.parse(piece, dialect=Dialects.TSQL) if ast]
+            if (
+                parsed
+                and not any(isinstance(ast, exp.Command) for ast in parsed)
+                and cls._tsql_keeps_statement_keywords(piece, parsed)
+            ):
+                return parsed
+        except Exception:  # pylint: disable=broad-except
+            # sqlglot raises bare exceptions on some malformed input, and any
+            # failure here only means the piece is not classified.
+            logger.debug("T-SQL batch piece did not parse", exc_info=True)
+        return None
+
+    @classmethod
+    def _tsql_keeps_statement_keywords(
+        cls,
+        piece: str,
+        parsed: list[exp.Expression],
+    ) -> bool:
+        """
+        Check that parsing a T-SQL piece kept every statement keyword in it.
+
+        SQL Server never reads a bare reserved keyword as a name, so a parse
+        that holds one as an unquoted name, or whose rendering back to T-SQL
+        has fewer of some keyword than the piece, does not show what the
+        server runs. Variable names (`@end`) are not keywords, and an
+        unreserved keyword is only suspect as an alias.
+
+        :param piece: The T-SQL text that was parsed
+        :param parsed: The statements it parsed into
+        :return: True if no statement keyword was read as a name or dropped
+        """
+        if any(
+            cls._tsql_name_is_statement_keyword(node)
+            for ast in parsed
+            for node in ast.find_all(exp.Identifier, exp.Var)
+        ):
+            return False
+        rendered = cls._tsql_statement_keyword_counts(
+            ";\n".join(ast.sql(dialect=Dialects.TSQL) for ast in parsed)
+        )
+        return not cls._tsql_statement_keyword_counts(piece) - rendered
+
+    @classmethod
+    def _tsql_name_is_statement_keyword(cls, node: exp.Expression) -> bool:
+        """
+        Check whether a parsed name is a T-SQL statement keyword.
+
+        :param node: An ``exp.Identifier`` or ``exp.Var`` from a parsed piece
+        :return: True for an unquoted name that SQL Server would read as the
+            start of a statement: a reserved statement keyword anywhere other
+            than a variable name, or an unreserved one used as an alias
+        """
+        # sqlglot can keep a multi-word head as one name (`UPDATE STATISTICS`),
+        # so the first word decides.
+        name = node.name.upper().partition(" ")[0]
+        if (
+            node.args.get("quoted")
+            or name not in cls._TSQL_STATEMENT_KEYWORDS
+            or isinstance(node.parent, (exp.Parameter, exp.SessionParameter))
+        ):
+            return False
+        if name in cls._TSQL_UNRESERVED_STATEMENT_KEYWORDS:
+            return isinstance(node.parent, (exp.Alias, exp.TableAlias))
+        return True
+
+    @staticmethod
+    def _tsql_batch_lines(text: str) -> list[list[list[Token]]] | None:
+        """
+        Group the tokens of a T-SQL batch into lines, per ``GO``-separated batch.
+
+        A token opens a new line when a newline separates it from the previous
+        token and no parenthesis is open. ``GO`` (optionally with a repeat
+        count) on a line of its own is the client-side batch separator, not a
+        statement: it splits the text into batches and is itself left out.
+
+        :param text: The T-SQL text to split
+        :return: The lines of tokens of each batch, or ``None`` when the text
+            does not tokenize
+        """
+        try:
+            tokens = sqlglot.tokenize(text, read=Dialects.TSQL)
+        except sqlglot.errors.TokenError:
+            return None
+
+        lines: list[list[Token]] = []
+        depth = 0
+        previous: Token | None = None
+        for token in tokens:
+            if (
+                previous is None
+                or depth == 0
+                and "\n" in text[previous.end + 1 : token.start]
+            ):
+                lines.append([])
+            lines[-1].append(token)
+            if token.token_type == TokenType.L_PAREN:
+                depth += 1
+            elif token.token_type == TokenType.R_PAREN:
+                depth -= 1
+            previous = token
+
+        batches: list[list[list[Token]]] = [[]]
+        for line in lines:
+            if (
+                line[0].text.upper() == "GO" and line[0].token_type == TokenType.COMMAND
+            ) and (
+                len(line) == 1
+                or len(line) == 2
+                and line[1].token_type == TokenType.NUMBER
+            ):
+                batches.append([])
+            else:
+                batches[-1].append(line)
+        return batches
+
+    def _tsql_batch_is_mutating(self) -> bool:
+        """
+        Classify an opaque T-SQL command as a batch of separate statements.
+
+        T-SQL needs no delimiter between the statements of a batch, so a
+        newline-separated batch such as ``SET NOCOUNT ON`` followed by a
+        ``SELECT`` reaches sqlglot as one opaque ``exp.Command``. The text is
+        cut before lines (outside parentheses) that open with a statement
+        keyword, and at ``GO`` separator lines, into pieces that each parse
+        into structured statements (the next line alone if it parses, else
+        the longest piece that does); each statement is then
+        classified on its own. Cuts only fall between tokens, so a string
+        literal or comment spanning lines is never split.
+
+        The batch is mutating when any statement is, and also when any part
+        of it cannot be parsed into structured statements, since that part
+        would reach the server unchecked.
+
+        :return: True if the batch writes, or cannot be fully classified
+        """
+        body = self._parsed.expression
+        # sqlglot strips the whitespace between the head and the body, so it
+        # is put back: `RENAME OBJECT t` must not be rebuilt as `RENAMEOBJECT t`.
+        text = (
+            self._parsed.name
+            + " "
+            + (body.name if isinstance(body, exp.Literal) else str(body or ""))
+        )
+        if (batches := self._tsql_batch_lines(text)) is None:
+            return True
+
+        statements: list[exp.Expression] = []
+        parses_left = self._TSQL_BATCH_MAX_PARSES
+        chars_left = (
+            self._TSQL_BATCH_PARSED_CHARS_PER_CHAR * len(text)
+            + self._TSQL_BATCH_PARSED_CHARS_ALLOWANCE
+        )
+        for batch in batches:
+            # Only a line that opens with a statement keyword (or a `;`) can
+            # start a statement, so pieces are only cut before those lines.
+            cuts = [
+                index
+                for index, line in enumerate(batch)
+                if index == 0
+                or line[0].token_type == TokenType.SEMICOLON
+                or line[0].text.upper() in self._TSQL_STATEMENT_KEYWORDS
+            ]
+            cuts.append(len(batch))
+            start = 0
+            # Where the last piece taken as the next line alone started, and
+            # how many statements had been collected before it.
+            shortcut: tuple[int, int] | None = None
+            longest_first = False
+            while start < len(cuts) - 1:
+                # The next line alone is tried first: most batches hold one
+                # statement per keyword-led line, and taking it keeps a long
+                # statement after a short head (`SET NOCOUNT ON` then a
+                # UNION spread over many lines) from re-parsing almost the
+                # whole batch on every shorter try. Then the longest piece
+                # first, down to two lines.
+                longer = range(len(cuts) - 1, start + 1, -1)
+                ends = list(longer) if longest_first else [start + 1, *longer]
+                for end in ends:
+                    piece = text[
+                        batch[cuts[start]][0].start : batch[cuts[end] - 1][-1].end + 1
+                    ]
+                    parses_left -= 1
+                    chars_left -= len(piece)
+                    if parses_left < 0 or chars_left < 0:
+                        return True
+                    if (parsed := self._parse_tsql_piece(piece)) is not None:
+                        shortcut = (
+                            (start, len(statements))
+                            if end == start + 1 and not longest_first
+                            else None
+                        )
+                        statements.extend(parsed)
+                        start = end
+                        longest_first = False
+                        break
+                else:
+                    if shortcut is None:
+                        # No piece starting here parses into structured
+                        # statements, so this part of the batch is unknown.
+                        return True
+                    # The line taken alone before this one may have been only
+                    # the start of its statement (a SELECT whose `FETCH NEXT`,
+                    # `WITH (NOLOCK)` or `WITH ROLLUP` sits on the next line),
+                    # so go back and try the longer pieces from there.
+                    start, collected = shortcut
+                    del statements[collected:]
+                    shortcut = None
+                    longest_first = True
+
+        return any(
+            SQLStatement(ast=ast, engine=self.engine).is_mutating()
+            for ast in statements
+        )
 
     def get_client_file_transfer_command(self) -> str | None:
         """
