@@ -2719,7 +2719,8 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         ):
             return True
 
-        # These engines share metadata SHOW forms modeled by the MySQL parser.
+        # Recognize complete metadata forms, not arbitrary SHOW tails. A
+        # reparsed exp.Show can itself silently omit an incomplete FROM clause.
         # Do not transfer this exemption to ASE, where SHOW is unclassified.
         metadata_dialects = {
             None,
@@ -2729,15 +2730,19 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             Dialects.PRESTO,
             Dialects.TRINO,
         }
-        if self._dialect in metadata_dialects and command.name.upper() == "SHOW":
-            if re.fullmatch(r"SHOW\s+CATALOGS", sql, re.I):
-                return True
-            try:
-                parsed = self._parse(sql, "mysql")
-                if len(parsed) == 1 and isinstance(parsed[0], exp.Show):
-                    return True
-            except SupersetParseError:
-                pass
+        metadata_identifier = (
+            r'(?:[A-Za-z_][A-Za-z_0-9]*|`(?:[^`]|``)+`|"(?:[^"]|"")+")'
+        )
+        metadata_target = rf"{metadata_identifier}(?:\.{metadata_identifier})*"
+        if self._dialect in metadata_dialects and re.fullmatch(
+            rf"SHOW\s+(?:CATALOGS|SCHEMAS|DATABASES|"
+            rf"TABLES(?:\s+(?:FROM|IN)\s+{metadata_target})?|"
+            rf"CREATE\s+TABLE\s+{metadata_target}|"
+            rf"(?:COLUMNS|FIELDS|INDEX|INDEXES|KEYS)\s+(?:FROM|IN)\s+{metadata_target})",
+            sql,
+            re.I,
+        ):
+            return True
 
         if match := re.fullmatch(r"EXPLAIN\s+(SELECT\b.*)", sql, re.I | re.S):
             return is_read(match[1])

@@ -11193,3 +11193,28 @@ def test_dropped_alias_remains_blocked(engine: str, sql: str) -> None:
     """Parsing must not silently discard a dangling AS and authorize a read."""
     with pytest.raises(SupersetParseError):
         SQLScript(sql, engine)
+
+
+@pytest.mark.parametrize("engine", ["bigquery", "base", "presto"])
+@pytest.mark.parametrize("sql", ["SHOW CREATE TABLE", "SHOW TABLES FROM"])
+def test_incomplete_metadata_command_fails_closed(engine: str, sql: str) -> None:
+    """A partially parsed SHOW must not qualify for the metadata-read exception."""
+    assert SQLStatement(sql, engine).is_mutating()
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["sybase", "mssql"])
+def test_unparseable_print_expression_fails_closed(engine: str) -> None:
+    """A recognized command head does not authorize an unparseable expression."""
+    assert SQLStatement("PRINT (", engine).is_mutating()
+    assert SQLScript("PRINT (", engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["sybase", "mssql"])
+@pytest.mark.parametrize("head", ["OPEN", "CLOSE", "DEALLOCATE"])
+def test_classified_cursor_command_ast_remains_read_only(
+    engine: str, head: str
+) -> None:
+    """Cursor result-set management has the same policy for either AST shape."""
+    command = exp.Command(this=head, expression=exp.Literal.string("c"))
+    assert not SQLStatement(ast=command, engine=engine).is_mutating()
