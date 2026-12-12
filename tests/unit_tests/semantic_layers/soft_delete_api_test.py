@@ -196,6 +196,9 @@ def test_add_views_marks_an_archived_twin_only_for_its_audience(
     upstream: MagicMock = MagicMock()
     upstream.name = "Orders"
     layer.implementation.get_semantic_views.return_value = [upstream]
+    layer.implementation.prepare_view_configuration.side_effect = (
+        lambda name, config: config
+    )
     dao: MagicMock = mocker.patch("superset.semantic_layers.api.SemanticLayerDAO")
     dao.find_by_uuid.return_value = layer
     archived: MagicMock = MagicMock(

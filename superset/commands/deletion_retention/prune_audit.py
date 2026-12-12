@@ -121,6 +121,7 @@ from superset.commands.deletion_retention.audit import (
     TRIGGER_FORCE,
     utc_now,
 )
+from superset.commands.retention import MAX_RETENTION_DAYS
 from superset.models.purge_audit_log import (
     PurgeAuditLog,
     STATUS_BLOCKED,
@@ -202,7 +203,9 @@ def _validated_window(key: str, value: Any) -> ResolvedWindow:
             days: int = int(value)
         except (TypeError, ValueError):
             days = 0
-        if days > 0:
+        # Oversized counts fail closed too: the cutoff arithmetic would
+        # overflow datetime's range and crash the run instead of pruning.
+        if 0 < days <= MAX_RETENTION_DAYS:
             return ResolvedWindow(days)
     logger.warning(
         "prune_audit: invalid %s=%r; skipping this category for the run "
