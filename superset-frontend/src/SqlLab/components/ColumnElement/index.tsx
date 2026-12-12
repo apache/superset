@@ -16,11 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactNode } from 'react';
+import { FC, ReactNode } from 'react';
 import { ClassNames } from '@emotion/react';
 import { t } from '@apache-superset/core/translation';
 import { styled, useTheme } from '@apache-superset/core/theme';
 import { Flex, Tooltip } from '@superset-ui/core/components';
+import { Icons, type IconType } from '@superset-ui/core/components/Icons';
 
 const StyledTooltip = (props: any) => {
   const theme = useTheme();
@@ -54,10 +55,10 @@ const Hr = styled.hr`
   margin-top: ${({ theme }) => theme.sizeUnit * 1.5}px;
 `;
 
-const iconMap = {
-  pk: 'fa-key',
-  fk: 'fa-link',
-  index: 'fa-bookmark',
+const iconMap: Record<string, FC<IconType>> = {
+  pk: Icons.KeyOutlined,
+  fk: Icons.LinkOutlined,
+  index: Icons.BookOutlined,
 };
 
 const tooltipTitleMap = {
@@ -84,29 +85,33 @@ const ColumnType = styled.div`
 `;
 
 const ColumnElement = ({ column, actions }: ColumnElementProps) => {
+  const theme = useTheme();
   let columnName: ReactNode = column.name;
   let icons;
   if (column.keys && column.keys.length > 0) {
     columnName = <strong>{column.name}</strong>;
-    icons = column.keys.map((key, i) => (
-      <span key={i} className="ColumnElement">
-        <StyledTooltip
-          placement="right"
-          title={
-            <>
-              <strong>{tooltipTitleMap[key.type]}</strong>
-              <Hr />
-              <pre className="text-small">
-                {JSON.stringify(key, null, '  ')}
-              </pre>
-            </>
-          }
-        >
-          {' '}
-          <i className={`fa text-muted ${iconMap[key.type]}`} />
-        </StyledTooltip>
-      </span>
-    ));
+    icons = column.keys.map((key, i) => {
+      const KeyIcon = iconMap[key.type];
+      return (
+        <span key={i} className="ColumnElement">
+          <StyledTooltip
+            placement="right"
+            title={
+              <>
+                <strong>{tooltipTitleMap[key.type]}</strong>
+                <Hr />
+                <pre className="text-small">
+                  {JSON.stringify(key, null, '  ')}
+                </pre>
+              </>
+            }
+          >
+            {' '}
+            <KeyIcon iconSize="s" iconColor={theme.colorTextSecondary} />
+          </StyledTooltip>
+        </span>
+      );
+    });
   }
   return (
     <Flex align="center" justify="space-between">
