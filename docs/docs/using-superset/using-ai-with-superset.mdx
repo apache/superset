@@ -312,6 +312,8 @@ Ask your admin for the MCP server URL and any authentication tokens you need.
 | `get_instance_info` | Get instance statistics (dataset, chart, dashboard counts)           |
 | `get_schema`        | Discover available charts, datasets, and dashboards with schema info |
 | `get_catalog`       | Compact, permission-filtered page of databases, datasets, charts, or dashboards (id, uuid, name, description, url) |
+| `find_users`        | Resolve a person's name to user IDs, for use as a filter value (for example, charts owned by someone) |
+| `generate_bug_report` | Build a copy-pasteable bug report about a failing tool, with emails, IP addresses, tokens and credentialed URLs stripped from the free-text fields; it points to the contact in `MCP_BUG_REPORT_CONTACT`, or to your administrator and the Apache Superset issue tracker when that is unset |
 
 Catalog pages are ordered oldest first (by id) and stay within 32 KiB. URLs longer than 2,048 characters are returned as
 `null` with `fields_shortened: true`, rather than shortened into unusable links.
@@ -327,7 +329,12 @@ the corresponding catalog asset type, subject to the caller's permissions.
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
 | `list_datasets`          | List datasets with filtering and search                                                                                      |
 | `get_dataset_info`       | Get dataset metadata (columns, metrics, schema details)                                                                      |
+| `create_dataset`         | Register a physical table as a dataset on an existing database connection (requires write access)                             |
 | `create_virtual_dataset` | Create a virtual dataset from a SQL query                                                                                    |
+| `update_dataset`         | Update a dataset's name, SQL (virtual datasets), description, default datetime column or cache timeout; columns are re-synced when the SQL changes (requires dataset ownership) |
+| `query_dataset`          | Query a dataset through its saved metrics, dimensions and filters, without a saved chart                                     |
+| `delete_dataset`         | Delete a dataset by ID or UUID. Destructive: charts built on it stop working. Soft-deletes to trash when `SOFT_DELETE` is enabled, permanent otherwise (requires editor rights: owner or Admin) |
+| `restore_dataset`        | Restore a soft-deleted dataset from trash by ID or UUID; only datasets trashed under `SOFT_DELETE` can be restored (requires editor rights: owner or Admin) |
 | `create_dataset_metric` | Add a saved metric with a unique name and SQL expression; accepts the same optional properties as `update_dataset_metric` (requires dataset editorship) |
 | `delete_dataset_metric` | Delete only the selected saved metric by ID, UUID, or name, preserving concurrently added metrics, and report accessible charts referencing it; chart definitions are not modified (requires dataset editorship) |
 | `update_dataset_metric`  | Update a saved metric's expression, name, verbose_name, or format (affects every chart using it; requires dataset ownership) |
@@ -369,6 +376,7 @@ to see which columns are calculated.
 
 | Tool                         | Description                                                                                                                       |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `list_semantic_views`         | Search compact summaries of the semantic sources you can access, without loading provider schemas                                 |
 | `list_metrics`                | Discover metrics by name/description across built-in datasets and external semantic views; pass `include_compatible_dimensions` to embed each metric's compatible dimensions (off by default)    |
 | `get_table`                   | Query a dataset or semantic view by metric and dimension names, with optional filters, time range, and sorting                    |
 | `get_compatible_dimensions`   | Given metrics/dimensions already selected, return the full set of dimensions compatible with that selection (may include ones already selected) |
@@ -382,7 +390,9 @@ to see which columns are calculated.
 | `get_chart_info`        | Get chart metadata and configuration                                                                                                              |
 | `get_chart_data`        | Retrieve chart data (JSON, CSV, or Excel)                                                                                                         |
 | `get_chart_preview`     | Generate a chart preview (URL, ASCII, table, or Vega-Lite)                                                                                        |
+| `get_chart_sql`         | Get the rendered SQL query for a chart without executing it                                                                                       |
 | `get_chart_type_schema` | Get the configuration schema for a chart type                                                                                                     |
+| `duplicate_chart`       | Copy a saved chart with its settings and optional overrides; returns a preview unless `save_chart=True` (requires write access)                  |
 | `generate_chart`        | Create a new chart from a specification (defaults to preview mode — review before saving)                                                        |
 | `update_chart`          | Modify an existing chart's configuration (pass `generate_preview=False` to persist immediately instead of returning a preview URL)               |
 | `update_chart_preview`  | Update a cached chart preview without saving                                                                                                      |
@@ -398,9 +408,21 @@ to see which columns are calculated.
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `list_dashboards`                 | List dashboards with filtering and search                                                                                                                                            |
 | `get_dashboard_info`              | Get dashboard metadata and layout                                                                                                                                                    |
+| `get_dashboard_layout`            | Get a dashboard's parsed tabs, charts and text components with their positions, by identifier or shared permalink                                                                    |
+| `get_dashboard_datasets`          | List the datasets used by a dashboard's charts, with their columns and metrics                                                                                                       |
 | `get_dashboard_data`              | Get bounded, filter-aware data across a dashboard's charts in one call                                                                                                               |
 | `generate_dashboard`              | Create a new dashboard with specified charts                                                                                                                                         |
+| `update_dashboard`                | Update a dashboard's title, description, slug, published state, layout, theme or CSS (requires write access and editorship)                                                          |
+| `duplicate_dashboard`             | Copy a dashboard under a new title; its charts are copied too unless `duplicate_slices=false` (requires write access)                                                                |
 | `add_chart_to_existing_dashboard` | Add a chart to an existing dashboard                                                                                                                                                 |
+| `remove_chart_from_dashboard`     | Remove a chart from a dashboard's layout; the chart itself is not deleted (requires write access)                                                                                    |
+| `manage_native_filters`           | Add, update, remove or reorder a dashboard's native filters (requires write access)                                                                                                  |
+| `apply_dashboard_filters`         | Apply values to a dashboard's existing native filters and return a shareable permalink; the saved dashboard is not changed                                                          |
+| `manage_dashboard_markdown`       | Add, update or remove markdown tiles, headers and dividers (see below; requires write access)                                                                                        |
+| `move_dashboard_component`        | Move or resize a chart or text tile by its layout component ID (see below; requires write access)                                                                                    |
+| `manage_dashboard_owners`         | Add or remove dashboard owners; refuses changes that would leave no owners (requires write access)                                                                                   |
+| `manage_dashboard_roles`          | Add or remove the roles that can access a dashboard (requires write access)                                                                                                          |
+| `manage_dashboard_certification`  | Set or clear a dashboard's certification badge (requires write access)                                                                                                               |
 | `delete_dashboard`                | Delete a dashboard by ID, UUID, or slug; leaves its charts intact (soft-deletes to trash when `SOFT_DELETE` is enabled; fails if alerts/reports are still attached, checked before editorship; otherwise returns `permission_denied` if the caller isn't an editor of the dashboard — owners, Admins, and explicitly granted editors qualify) |
 | `restore_dashboard`               | Restore a soft-deleted dashboard from trash by ID or UUID (slug lookup does not cover trashed dashboards); not gated on `SOFT_DELETE`, so rows trashed while it was enabled stay recoverable, but only soft-deleted dashboards can be restored — permanently deleted dashboards are unrecoverable; returns `permission_denied` if the caller can see the dashboard but isn't an editor of it, or `NotFound` if the dashboard is outside the caller's RBAC visibility entirely |
 | `list_dashboard_versions`         | List a dashboard's saved versions, newest first; same shape and gating as `list_chart_versions` |
@@ -553,6 +575,10 @@ avoid simultaneous edits from the UI and MCP clients.
 | `execute_sql`               | Run a SQL query with RBAC enforcement          |
 | `save_sql_query`            | Persist a SQL query to SQL Lab's saved queries |
 | `open_sql_lab_with_context` | Open SQL Lab with a pre-populated query        |
+| `list_saved_queries`        | List your saved queries with filtering and search |
+| `get_saved_query_info`      | Get a saved query's details by ID or UUID      |
+| `list_queries`              | List SQL query history with filtering and search: your own queries, or every user's for Admins |
+| `get_query_info`            | Get a query history entry's details by ID      |
 
 `execute_sql` returns the last data-bearing statement's `rows`, `columns`, and
 `row_count` at the top level. Each entry in `statements` retains execution
@@ -576,6 +602,48 @@ also have `data: null`. For each statement, `executed_sql` is `null` when it equ
 | `list_themes`    | Discover themes (antd design-token configurations) with filters           |
 | `get_theme_info` | Get a theme's tokens (`json_data`) by ID or UUID                          |
 | `create_theme`   | Create a reusable theme from antd design tokens (requires write access)   |
+
+### Annotation layers
+
+| Tool                        | Description                                              |
+| --------------------------- | -------------------------------------------------------- |
+| `list_annotation_layers`    | List annotation layers with filtering and search         |
+| `get_annotation_layer_info` | Get an annotation layer's details by ID                  |
+| `list_layer_annotations`    | List the annotations in a layer (takes `layer_id`)       |
+| `get_layer_annotation_info` | Get one annotation's details by `layer_id` and annotation ID |
+
+### Alerts and reports
+
+| Tool              | Description                                                                  |
+| ----------------- | ---------------------------------------------------------------------------- |
+| `list_reports`    | List alert and report schedules with filtering and search                    |
+| `get_report_info` | Get an alert or report schedule's details by ID (needs the `ALERT_REPORTS` feature flag) |
+
+### Tags and background tasks
+
+| Tool            | Description                                                                                                  |
+| --------------- | ------------------------------------------------------------------------------------------------------------ |
+| `list_tags`     | List tags with filtering and search                                                                          |
+| `get_tag_info`  | Get a tag's name, type and description by ID                                                                 |
+| `list_tasks`    | List background tasks with status filtering; non-Admins see only tasks they are subscribed to               |
+| `get_task_info` | Get a task's details by integer ID or UUID                                                                   |
+
+The task tools are registered only when the `GLOBAL_TASK_FRAMEWORK` feature flag is on.
+
+### Users, roles and row level security
+
+These tools are for administrators: the default roles give access to them only to Admin.
+
+| Tool                  | Description                                                                         |
+| --------------------- | ----------------------------------------------------------------------------------- |
+| `list_users`          | List users with filtering and search; emails and roles are included only for callers with data model metadata access |
+| `get_user_info`       | Get a user's details by ID                                                          |
+| `list_roles`          | List roles with filtering and search                                                |
+| `get_role_info`       | Get a role's details by ID                                                          |
+| `list_rls_filters`    | List row level security filters with filtering and search                           |
+| `get_rls_filter_info` | Get an RLS filter's tables, subjects and clause by ID                               |
+
+Tools that need the `CANVAS` feature flag are not listed here.
 
 ---
 
