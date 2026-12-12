@@ -2060,14 +2060,14 @@ def _validate_orderby(
         )
 
     # Refuse here so every provider refuses an unselected metric the same way.
-    # A name that is also a dimension orders by the dimension (see
-    # ``_get_order_from_query_object``). Charts that also copy their series
-    # limit metric into ``orderby`` (``normalizeOrderBy``) are checked.
+    # A name that is also a dimension orders by the metric (``_map_query_object``
+    # resolves order names that are metrics as metrics), so it is checked too.
+    # Charts that also copy their series limit metric into ``orderby``
+    # (``normalizeOrderBy``) are checked.
     unselected_name: str | None = unselected_sort_metric(
         query_object.orderby,
         selected_metrics=query_object.metrics or [],
         metric_names=metric_names,
-        dimension_names=dimension_names,
     )
     if unselected_name is not None:
         unselected: Metric = next(

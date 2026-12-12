@@ -360,7 +360,7 @@ def validate_semantic_view_form_data(
     if ordering_error is not None:
         return ordering_error
     sort_error: ChartGenerationError | None = _unselected_sort_metric_error(
-        form_data, target, metrics, columns
+        form_data, target, metrics
     )
     if sort_error is not None:
         return sort_error
@@ -386,7 +386,6 @@ def _unselected_sort_metric_error(
     form_data: dict[str, Any],
     target: ChartDatasource,
     metric_names: set[str],
-    dimension_names: set[str],
 ) -> ChartGenerationError | None:
     """Refuse the sort the semantic query would reject at preview time.
 
@@ -423,7 +422,6 @@ def _unselected_sort_metric_error(
             query.get("orderby") or [],
             selected_metrics=query.get("metrics") or [],
             metric_names=metric_names,
-            dimension_names=dimension_names,
         )
         if name is None:
             continue

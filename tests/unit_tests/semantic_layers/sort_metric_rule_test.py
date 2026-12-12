@@ -31,7 +31,7 @@ from superset.semantic_layers.ordering import unselected_sort_metric
         ([("revenue", True), ("orders", False)], "orders"),
         ([["revenue", True]], None),
         ([["region", True]], None),
-        ([["both", True]], None),
+        ([["both", True]], "both"),
         ([[], "orders", None, ["orders", False]], "orders"),
     ],
     ids=["unselected", "second-key", "selected", "dimension", "name-clash", "junk"],
@@ -43,7 +43,6 @@ def test_unselected_sort_metric(orderby: list[Any], expected: str | None) -> Non
             orderby,
             selected_metrics=["revenue"],
             metric_names={"revenue", "orders", "both"},
-            dimension_names={"region", "both"},
         )
         == expected
     )

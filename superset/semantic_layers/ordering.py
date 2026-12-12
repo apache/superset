@@ -35,13 +35,13 @@ def unselected_sort_metric(
     *,
     selected_metrics: Collection[Any],
     metric_names: Collection[str],
-    dimension_names: Collection[str],
 ) -> str | None:
     """Return the first view metric that *orderby* sorts by but the query omits.
 
     A provider can sort only by metrics the query selects, and one that ignores
     an unselected metric sort key would return an arbitrary top N. A name that
-    is also a dimension orders by the dimension. Only ``orderby`` is checked:
+    is also a dimension orders by the metric, as the query mapper resolves
+    it, so it is checked too. Only ``orderby`` is checked:
     a group limit's ``series_limit_metric`` may rank by any view metric, which
     is how Box Plot's "Series limit by" works.
     """
@@ -53,7 +53,6 @@ def unselected_sort_metric(
         if (
             isinstance(element, str)
             and element in metric_names
-            and element not in dimension_names
             and element not in selected_metrics
         ):
             return element
