@@ -403,6 +403,17 @@ assists people when migrating to a new version.
   run keeps the permissions admin-only rather than handing them back to the
   stock roles.
 
+- `SemanticProviderConformance` adds three checks that run on the fixtures a
+  provider already supplies, so a provider that passes today can fail them:
+  `get_row_count` must return one integer `rowcount` column equal to the
+  expected result's rows (refusing with `UNSUPPORTED_QUERY` skips); the
+  `grain` case's member must decode one distinct bucket column that keeps
+  additive totals at every grain its query context declares; and a declared
+  `selection_identity_version` must refuse other versions. Fixtures that read
+  `request.node.callspec` must tolerate the new unparametrized grain test. Three further
+  checks run only when their new fixtures are supplied. See the
+  [provider testing guide](docs/developer_docs/semantic-layer-provider-testing.md).
+
 - Provider tests inheriting `SemanticProviderConformance` must supply four
   additional `semantic_query_cases`: `or_not_in`, `or_not_equals`, `or_not_like`,
   and `or_not_ilike`. These check the existing normalized exclusion-filter

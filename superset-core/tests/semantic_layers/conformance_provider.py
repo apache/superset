@@ -19,6 +19,7 @@
 
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from datetime import date, datetime
 from typing import Any
 
@@ -38,6 +39,7 @@ from superset_core.semantic_layers.types import (
     DimensionSelection,
     Filter,
     FilterExpression,
+    Grain,
     Grains,
     Metric,
     Operator,
@@ -55,6 +57,8 @@ class Backend:
         self.revision: int = 0
         self.fault: bool = False
         self.completeness: SemanticResultCompletenessReason | None = None
+        # The provider's own row ceiling, as a page size or transport cap would be.
+        self.cap: int | None = None
 
     def execute(self, sql: str, parameters: list[object]) -> list[tuple[Any, ...]]:
         """Execute against deliberately unsorted data, including a NULL group."""
@@ -87,6 +91,7 @@ class QueryView(ExampleView):
     features: frozenset[SemanticViewFeature] = frozenset(
         {SemanticViewFeature.ROW_OFFSET}
     )
+    selection_identity_version: str | None = "example-v1"
 
     def __init__(self, backend: Backend, token: str | None = None) -> None:
         self.backend: Backend = backend
@@ -99,13 +104,16 @@ class QueryView(ExampleView):
         return self.token
 
     def get_dimensions(self) -> set[Dimension]:
-        """One catalog member advertises month support alongside native selection."""
+        """One catalog member advertises month and quarter beside native selection."""
         return {
             Dimension(
                 "private-category", "category", pa.string(), verbose_name="Label"
             ),
             Dimension(
-                "private-day", "occurred", pa.date32(), grains=frozenset({Grains.MONTH})
+                "private-day",
+                "occurred",
+                pa.date32(),
+                grains=frozenset({Grains.MONTH, Grains.QUARTER}),
             ),
             *{
                 Dimension(f"private-{revision}", f"revision_{revision}", pa.string())
@@ -145,8 +153,7 @@ class QueryView(ExampleView):
         if any(m not in self.get_metrics() for m in query.metrics):
             raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
         expressions: list[str] = [
-            "substr(occurred, 1, 7) || '-01'" if d.grain == Grains.MONTH else d.name
-            for d in query.dimensions
+            _GRAIN_SQL.get(d.grain, d.name) for d in query.dimensions
         ]
         columns: list[DimensionSelection | Metric] = [*query.dimensions, *query.metrics]
         selections: list[str] = [
@@ -172,12 +179,13 @@ class QueryView(ExampleView):
                 for member, direction in query.order
                 if not isinstance(member, AdhocExpression)
             )
-        if query.limit is not None:
-            sql += " LIMIT ? OFFSET ?"
-            parameters.extend([query.limit, query.offset or 0])
+        cap: int | None = self.backend.cap
+        sql += _window(query, cap, parameters)
         rows: list[tuple[Any, ...]] = self.backend.execute(sql, parameters)
         if self.backend.completeness is not None:
             raise SemanticResultCompletenessError(self.backend.completeness)
+        if cap is not None and _capped(query, cap) and len(rows) > cap:
+            raise SemanticResultCompletenessError("incomplete")
         return _result(columns, rows)
 
     def get_values(
@@ -193,9 +201,57 @@ class QueryView(ExampleView):
         )
 
     def get_row_count(self, query: SemanticQuery) -> SemanticResult:
-        """Exercise failure propagation without defining a new count convention."""
-        self.get_table(query)
-        raise SemanticQueryRejectedError(SemanticQueryErrorCode.UNSUPPORTED_QUERY)
+        """Count the requested result window in the ``rowcount`` column."""
+        rows: int = self.get_table(replace(query, order=None)).results.num_rows
+        return SemanticResult(
+            requests=[], results=pa.table({"rowcount": pa.array([rows], pa.int64())})
+        )
+
+
+class CumulativeView(QueryView):
+    """Adds a running total that only a bounded time range can answer."""
+
+    def get_metrics(self) -> set[Metric]:
+        """The base metrics plus one that requires a time range."""
+        return {*super().get_metrics(), _RUNNING_TOTAL}
+
+    def get_table(self, query: SemanticQuery) -> SemanticResult:
+        """Refuse an unbounded running total before reaching the backend."""
+        if _RUNNING_TOTAL in query.metrics and not any(
+            isinstance(leaf, Filter)
+            and leaf.operator in _RANGES
+            and isinstance(leaf.column, DimensionSelection)
+            and leaf.column.name == "occurred"
+            for leaf in query.filters or set()
+        ):
+            raise SemanticQueryRejectedError(SemanticQueryErrorCode.TIME_RANGE_REQUIRED)
+        return super().get_table(query)
+
+
+_RUNNING_TOTAL: Metric = Metric(
+    "private-running",
+    "running_total",
+    pa.int64(),
+    "SUM(amount)",
+    aggregation=AggregationType.OTHER,
+)
+
+
+def _capped(query: SemanticQuery, cap: int | None) -> bool:
+    """Whether the backend ceiling, not the requested limit, bounds this query."""
+    return cap is not None and (query.limit is None or query.limit > cap)
+
+
+def _window(query: SemanticQuery, cap: int | None, parameters: list[object]) -> str:
+    """Apply the requested window, or the ceiling plus one probe row."""
+    if cap is not None and _capped(query, cap):
+        # Fetch one row past the ceiling to learn whether it cut the result.
+        parameters.extend([cap + 1, query.offset or 0])
+        return " LIMIT ? OFFSET ?"
+    if query.limit is not None:
+        parameters.extend([query.limit, query.offset or 0])
+        return " LIMIT ? OFFSET ?"
+    return ""
 
 
 def _predicate(expression: FilterExpression, parameters: list[object]) -> str:
@@ -240,6 +296,15 @@ def _filter_operands(
             if isinstance(leaf.column, DimensionSelection):
                 operands.append(leaf.column)
     return operands
+
+
+_GRAIN_SQL: dict[Grain | None, str] = {
+    Grains.MONTH: "substr(occurred, 1, 7) || '-01'",
+    Grains.QUARTER: (
+        "substr(occurred, 1, 5) || printf('%02d', "
+        "(CAST(substr(occurred, 6, 2) AS INTEGER) - 1) / 3 * 3 + 1) || '-01'"
+    ),
+}
 
 
 _RANGES: dict[Operator, str] = {
