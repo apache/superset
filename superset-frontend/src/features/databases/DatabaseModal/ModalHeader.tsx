@@ -167,18 +167,19 @@ const ModalHeader = ({
           })}
         </p>
         <Typography.Title level={4}>
-          {t('Enter the required %(dbModelName)s credentials', {
+          {t('Enter your %(dbModelName)s database connection details', {
             dbModelName: dbModel.name,
           })}
         </Typography.Title>
         <p className="helper-bottom">
-          {t('Need help? Learn more about')}{' '}
           <a
             href={documentationLink(db?.engine)}
             target="_blank"
             rel="noopener noreferrer"
           >
-            {t('connecting to %(dbModelName)s', { dbModelName: dbModel.name })}.
+            {t('Need help? Read the %(dbModelName)s setup guide', {
+              dbModelName: dbModel.name,
+            })}
           </a>
         </p>
       </StyledFormHeader>

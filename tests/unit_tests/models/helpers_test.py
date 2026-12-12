@@ -6230,6 +6230,158 @@ def test_like_filter_on_uuid_column_casts_to_string(
     )
 
 
+@pytest.mark.parametrize(
+    "native_type",
+    ["TIME", "time", "TIME WITH TIME ZONE", "time(3)"],
+)
+@pytest.mark.parametrize(
+    "op",
+    ["LIKE", "ILIKE", "NOT LIKE", "NOT ILIKE"],
+)
+def test_like_filter_on_time_column_casts_to_string(
+    database: Database, native_type: str, op: str
+) -> None:
+    """
+    LIKE-family filters on TIME columns must cast the column to string.
+
+    TIME (time of day only) maps to ``GenericDataType.STRING`` rather than
+    temporal, so the generic-type guard alone skips the string cast, but
+    PostgreSQL rejects LIKE/ILIKE against a raw TIME column ("operator does
+    not exist: time ~~* unknown"). Like native UUID columns, it gets the cast.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="opens_at", type=native_type)],
+    )
+
+    result = table.get_sqla_query(
+        columns=["opens_at"],
+        metrics=[],
+        extras={},
+        filter=[{"col": "opens_at", "op": op, "val": "09:%"}],
+        granularity=None,
+        is_timeseries=False,
+        orderby=[],
+    )
+    whereclause: ColumnElement = result.sqla_query.whereclause
+    assert any(isinstance(node, Cast) for node in iterate(whereclause)), (
+        f"Expected a Cast node in the filter expression: {whereclause}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("native_type", "expects_cast"),
+    [("TIME", True), ("time(3)", True), ("TEXT", False)],
+)
+@pytest.mark.parametrize("op", ["LIKE", "ILIKE", "NOT LIKE", "NOT ILIKE"])
+def test_like_filter_on_adhoc_column_follows_dataset_column_type(
+    database: Database, native_type: str, expects_cast: bool, op: str
+) -> None:
+    """
+    An adhoc (dict) filter column that refers to a dataset column has no native
+    type in the filter loop, so the LIKE cast decision falls back to the
+    SQLAlchemy type of the expression: a TIME column is cast, a string column
+    is not.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="opens_at", type=native_type)],
+    )
+
+    result = table.get_sqla_query(
+        columns=["opens_at"],
+        metrics=[],
+        extras={},
+        filter=[
+            {
+                "col": AdhocColumn(
+                    label="opens_at",
+                    sqlExpression="opens_at",
+                ),
+                "op": op,
+                "val": "09:%",
+            }
+        ],
+        granularity=None,
+        is_timeseries=False,
+        orderby=[],
+    )
+    whereclause: ColumnElement = result.sqla_query.whereclause
+    has_cast = any(isinstance(node, Cast) for node in iterate(whereclause))
+    assert has_cast is expects_cast, str(whereclause)
+
+
+@pytest.mark.parametrize(
+    ("probed_type", "expects_cast"),
+    [("TIME", True), ("TIME WITH TIME ZONE", True), ("VARCHAR", False)],
+)
+@pytest.mark.parametrize("op", ["LIKE", "ILIKE", "NOT LIKE", "NOT ILIKE"])
+def test_like_filter_on_adhoc_expression_follows_probed_type(
+    database: Database, probed_type: str, expects_cast: bool, op: str
+) -> None:
+    """
+    An inline adhoc filter expression that isn't a dataset column (such as
+    ``CAST(ts AS TIME)``) only learns its type from the DB probe. A probed TIME
+    expression is cast to a string for LIKE/ILIKE, a probed string one is not.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="ts", type="TIMESTAMP", is_dttm=True)],
+    )
+
+    def fake_get_columns_description(
+        db: object, catalog: object, schema: object, sql: str
+    ) -> list[dict[str, object]]:
+        spec = table.db_engine_spec.get_column_spec(native_type=probed_type)
+        return [
+            {
+                "column_name": "opens_at",
+                "name": "opens_at",
+                "type": probed_type,
+                "type_generic": spec.generic_type if spec else None,
+                "is_dttm": False,
+            }
+        ]
+
+    with patch(
+        "superset.connectors.sqla.models.get_columns_description",
+        side_effect=fake_get_columns_description,
+    ):
+        result = table.get_sqla_query(
+            columns=["ts"],
+            metrics=[],
+            extras={},
+            filter=[
+                {
+                    "col": AdhocColumn(
+                        label="opens_at",
+                        sqlExpression="CAST(ts AS TIME)",
+                    ),
+                    "op": op,
+                    "val": "09:%",
+                }
+            ],
+            granularity=None,
+            is_timeseries=False,
+            orderby=[],
+        )
+    whereclause: ColumnElement = result.sqla_query.whereclause
+    has_cast = any(isinstance(node, Cast) for node in iterate(whereclause))
+    assert has_cast is expects_cast, str(whereclause)
+
+
 def test_like_filter_on_string_column_does_not_cast(database: Database) -> None:
     """
     LIKE-family filters on plain string columns must not add a redundant cast.
@@ -7733,6 +7885,65 @@ def test_date_range_and_relative_comparisons_on_a_series_chart_in_either_order(
         for day, grp in zip(df["event_ts"], df["grp"], strict=True)
     ]
     assert df[RELATIVE_COMPARISON_COLUMN].tolist() == expected
+
+
+def test_get_from_clause_aliases_unnamed_projections_for_trino(
+    mocker: MockerFixture,
+    database: Database,
+) -> None:
+    """
+    A virtual dataset saved from Trino's ``SELECT count(*) ...`` has a column
+    named ``_col0``. The inner SQL must alias the expression with that name, or
+    the outer ``SELECT _col0 FROM (...) AS virtual_table`` can't resolve it.
+    Jinja is rendered first, so the alias lands in the rendered SQL.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.db_engine_specs.trino import TrinoEngineSpec
+    from superset.jinja_context import get_template_processor
+    from superset.models.core import Database as DatabaseModel
+
+    mocker.patch.object(
+        DatabaseModel,
+        "db_engine_spec",
+        new_callable=mocker.PropertyMock,
+        return_value=TrinoEngineSpec,
+    )
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="virtual_t",
+        sql="SELECT b, count(*) FROM t WHERE a > {{ 0 }} GROUP BY b",
+        columns=[TableColumn(column_name="b"), TableColumn(column_name="_col1")],
+    )
+
+    from_clause, cte = table.get_from_clause(
+        get_template_processor(database=database, table=table)
+    )
+
+    assert cte is None
+    inner_sql = " ".join(str(from_clause.element).split())
+    assert inner_sql == "SELECT b, count(*) AS _col1 FROM t WHERE a > 0 GROUP BY b"
+
+
+def test_get_from_clause_leaves_sql_verbatim_by_default(database: Database) -> None:
+    """
+    Engines that don't override ``alias_unnamed_projections`` get the virtual
+    dataset SQL unchanged.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    sql = "SELECT b, count(*) FROM t GROUP BY b"
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="virtual_t",
+        sql=sql,
+        columns=[TableColumn(column_name="b")],
+    )
+
+    from_clause, _ = table.get_from_clause()
+
+    assert str(from_clause.element).strip() == sql
 
 
 def test_group_others_preserves_orderby_limit_and_offset(database: Database) -> None:
