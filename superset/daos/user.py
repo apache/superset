@@ -99,6 +99,9 @@ def user_foreign_keys(user_table: Table) -> Iterator[ForeignKey]:
                 yield foreign_key
 
 
+_IN_CLAUSE_BATCH_SIZE = 500
+
+
 def _update_keeping_audit_columns(
     table: Table, whereclause: Any, values: dict[str, Any]
 ) -> None:
@@ -340,11 +343,16 @@ class UserDAO(BaseDAO[User]):
             return
         # Bypass the ORM so that the audit columns keep naming the last person
         # who edited the schedule, not the one deleting the user.
-        _update_keeping_audit_columns(
-            ReportSchedule.__table__,
-            ReportSchedule.id.in_([s.id for s in orphaned]),
-            {"active": False},
-        )
+        orphaned_ids = [s.id for s in orphaned]
+        # Bound IN clauses for metadata databases with parameter limits.
+        for offset in range(0, len(orphaned_ids), _IN_CLAUSE_BATCH_SIZE):
+            _update_keeping_audit_columns(
+                ReportSchedule.__table__,
+                ReportSchedule.id.in_(
+                    orphaned_ids[offset : offset + _IN_CLAUSE_BATCH_SIZE]
+                ),
+                {"active": False},
+            )
         for schedule in orphaned:
             logger.info(
                 "Deactivated report schedule %s (%s): nobody left to run it "

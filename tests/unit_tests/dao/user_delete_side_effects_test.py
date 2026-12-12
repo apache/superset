@@ -22,6 +22,7 @@ could not recover from.
 
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 from unittest.mock import patch
 
@@ -243,6 +244,28 @@ def test_report_shared_by_two_users_deleted_together_is_deactivated(
         UserDAO.delete([creator, modifier])
         db.session.flush()
     assert _active(schedule.id) is False
+
+
+def test_deactivating_many_reports_stays_within_the_bind_parameter_limit(
+    after_each: None,  # noqa: F811
+) -> None:
+    leaver = _make_user("leaver")
+    schedules = [
+        _schedule(f"report {i}", creator=leaver, modifier=leaver, editors=[leaver])
+        for i in range(12)
+    ]
+    sqlite_connection = db.session.connection().connection.driver_connection
+    default_limit = sqlite_connection.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+    sqlite_connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 10)
+    try:
+        with (
+            patch("superset.daos.user._IN_CLAUSE_BATCH_SIZE", 5),
+            _executors(ExecutorType.EDITOR),
+        ):
+            _delete(leaver)
+    finally:
+        sqlite_connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, default_limit)
+    assert not any(_active(schedule.id) for schedule in schedules)
 
 
 def test_deactivating_a_report_keeps_its_last_modifier(
