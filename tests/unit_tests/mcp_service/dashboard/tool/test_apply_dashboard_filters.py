@@ -202,12 +202,22 @@ async def _call(mcp_server: object, request: dict[str, Any]) -> dict[str, Any]:
 
 
 @pytest.mark.asyncio
-async def test_apply_select_values_by_name(mcp_server: object) -> None:
-    """Apply select values by name."""
+@pytest.mark.parametrize("operator_type", ["exact", None])
+async def test_apply_select_values_by_name(
+    mcp_server: object, operator_type: str | None
+) -> None:
+    """Apply exact select values, including the persisted null-operator fallback."""
     captured: dict[str, Any] = {}
+    config = {
+        **SELECT_FILTER,
+        "controlValues": {
+            **SELECT_FILTER["controlValues"],
+            "operatorType": operator_type,
+        },
+    }
 
     with (
-        patch(DAO_GET, return_value=_mock_dashboard([SELECT_FILTER])),
+        patch(DAO_GET, return_value=_mock_dashboard([config])),
         patch(CREATE_PERMALINK, side_effect=_mock_permalink_command(captured)),
     ):
         data = await _call(

@@ -203,6 +203,8 @@ class TestDatabaseModel(SupersetTestCase):
             "STRING": GenericDataType.STRING,
             "TEXT": GenericDataType.STRING,
             "NTEXT": GenericDataType.STRING,
+            # time of day only, no date part
+            "TIME": GenericDataType.STRING,
             # numeric
             "INTEGER": GenericDataType.NUMERIC,
             "BIGINT": GenericDataType.NUMERIC,
@@ -210,7 +212,6 @@ class TestDatabaseModel(SupersetTestCase):
             # temporal
             "DATE": GenericDataType.TEMPORAL,
             "DATETIME": GenericDataType.TEMPORAL,
-            "TIME": GenericDataType.TEMPORAL,
             "TIMESTAMP": GenericDataType.TEMPORAL,
         }
 

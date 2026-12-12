@@ -4667,6 +4667,16 @@ def test_get_time_filter_follows_a_dashboard_time_column_override() -> None:
             "latest_partition",
             Table("t", "other", "warehouse"),
         ),
+        (
+            "{{ presto.latest_partition('other. \"t\" ') }}",
+            "latest_partition",
+            Table("t", "other", "warehouse"),
+        ),
+        (
+            "{{ presto.latest_sub_partition(' other .`t`', ds='x') }}",
+            "latest_sub_partition",
+            Table("t", "other", "warehouse"),
+        ),
     ],
 )
 def test_partition_macros_read_the_default_location(
@@ -4686,6 +4696,37 @@ def test_partition_macros_read_the_default_location(
 
     getattr(database.db_engine_spec, method).assert_called_once()
     assert getattr(database.db_engine_spec, method).call_args.kwargs["table"] == table
+
+
+@pytest.mark.parametrize("engine", ["presto", "hive", "spark", "trino"])
+def test_partition_macros_take_schema_and_table_only(
+    mocker: MockerFixture, engine: str
+) -> None:
+    """
+    A partition macro takes ``schema.table`` or ``table``; a name with a
+    catalog is refused before any partition lookup.
+    """
+    from superset.jinja_context import (
+        HiveTemplateProcessor,
+        SparkTemplateProcessor,
+        TrinoTemplateProcessor,
+    )
+
+    processors = {
+        "presto": PrestoTemplateProcessor,
+        "hive": HiveTemplateProcessor,
+        "spark": SparkTemplateProcessor,
+        "trino": TrinoTemplateProcessor,
+    }
+    database = mocker.MagicMock()
+    processor = processors[engine](database=database)
+
+    with pytest.raises(SupersetTemplateException):
+        processor.process_template(
+            "{{ " + engine + ".latest_partition('lake.other.t') }}"
+        )
+
+    database.db_engine_spec.latest_partition.assert_not_called()
 
 
 def test_partition_macros_read_the_query_location(mocker: MockerFixture) -> None:

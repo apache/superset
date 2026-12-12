@@ -24,7 +24,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache, partial, wraps
-from typing import Any, Callable, cast, TYPE_CHECKING, TypedDict, Union
+from typing import Any, Callable, cast, Collection, TYPE_CHECKING, TypedDict, Union
 
 from flask import current_app, g, has_request_context, request
 from flask_babel import gettext as _
@@ -46,11 +46,12 @@ from superset.common.utils.time_range_utils import get_since_until_from_time_ran
 from superset.constants import LRU_CACHE_MAX_SIZE, NO_TIME_RANGE
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
+    SupersetParseError,
     SupersetSyntaxErrorException,
     SupersetTemplateException,
 )
 from superset.extensions import feature_flag_manager
-from superset.sql.parse import Table
+from superset.sql.parse import partition_macro_table, Table
 from superset.superset_typing import Column, QueryObjectDict
 from superset.utils import json
 from superset.utils.class_utils import _Unset
@@ -1259,6 +1260,7 @@ class BaseTemplateProcessor:
     ) -> None:
         self._database = database
         self._query = query
+        self._allowed_partition_tables: frozenset[Table] | None = None
         self._schema = None
         if query and query.schema:
             self._schema = query.schema
@@ -1300,6 +1302,22 @@ class BaseTemplateProcessor:
         """
         self._catalog = catalog
         self._schema = schema
+
+    def set_allowed_partition_tables(self, tables: Collection[Table] | None) -> None:
+        """
+        Restrict the tables partition macros (e.g. ``latest_partition``) may read.
+
+        When set, partition macros may only read these tables, spelled as
+        ``process_jinja_sql`` reads them from the template; a macro call on any
+        other table raises ``SupersetParseError`` instead of querying it, unless
+        the user can access the whole database. ``None`` leaves the macros
+        unrestricted. Like ``set_default_location``, this is not a constructor
+        argument, so template processors with their own ``__init__`` need no
+        change to support it.
+
+        :param tables: The tables partition macros may read, or ``None``
+        """
+        self._allowed_partition_tables = None if tables is None else frozenset(tables)
 
     def get_context(self) -> dict[str, Any]:
         """
@@ -1624,13 +1642,48 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
 
     def _partition_table(self, table_name: str) -> Table:
         """
-        The table a partition macro reads: ``schema.table`` as given, or an
-        unqualified name in the processor's catalog and schema.
+        The table a partition macro reads, after checking it may read it.
+
+        The name is read once, the way ``process_jinja_sql`` reads a constant
+        macro argument, and that same table is both checked and read. Parts
+        the name leaves out resolve to the processor's catalog and schema.
+
+        :raises ValueError: If the name is not ``schema.table`` or ``table``
         """
-        schema = self._schema
-        if "." in table_name:
-            schema, table_name = table_name.split(".")
-        return Table(table_name, schema, self._catalog)
+        table = partition_macro_table(table_name)
+        if table.catalog is not None:
+            raise ValueError(
+                "Partition macros take a table name as `schema.table` or `table`"
+            )
+        self._check_partition_table(table, table_name)
+        return table.qualify(catalog=self._catalog, schema=self._schema)
+
+    def _check_partition_table(self, table: Table, table_name: str) -> None:
+        """
+        Refuse a partition macro call on a table outside the allowed set.
+
+        ``table`` is the table as named in the macro call, so a call
+        ``process_jinja_sql`` found in the template matches, and any other
+        call (one it could not see, such as a subscript or an alias) does not.
+        A user with access to the whole database may read any table.
+
+        :param table: The table as named in the macro call, before qualifying
+        :param table_name: The name passed to the macro, for the error message
+        """
+        allowed = getattr(self, "_allowed_partition_tables", None)
+        if allowed is None:
+            return
+        if table not in allowed and not (
+            security_manager.can_access_database(self._database)
+        ):
+            raise SupersetParseError(
+                str(table_name),
+                self._database.db_engine_spec.engine,
+                message=(
+                    "Unable to determine the table referenced by a partition "
+                    "macro; use a single constant table reference"
+                ),
+            )
 
     def first_latest_partition(self, table_name: str) -> str | None:
         """

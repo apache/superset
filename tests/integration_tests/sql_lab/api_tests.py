@@ -425,6 +425,32 @@ class TestSqlLabApi(SupersetTestCase):
         assert resp_data.get("status") == "success"
         assert rv.status_code == 200
 
+    @mock.patch("superset.commands.sql_lab.results.results_backend_use_msgpack", False)
+    def test_execute_no_executable_statements(self):
+        """
+        Empty, whitespace-only, comment-only, or bare-semicolon SQL has no
+        executable statements and must be rejected with a typed 400
+        (INVALID_SQL_ERROR), not an internal 500 whose message leaks
+        "list index out of range".
+        """
+        self.login(ADMIN_USERNAME)
+
+        for sql in ["", "   ", "-- nothing to run", "/* just a comment */", ";"]:
+            for run_async in [False, True]:
+                data = {
+                    "sql": sql,
+                    "database_id": 1,
+                    "client_id": f"{random.getrandbits(64)}"[:10],
+                    "runAsync": run_async,
+                }
+                rv = self.client.post(
+                    "/api/v1/sqllab/execute/",
+                    json=data,
+                )
+                resp_data = json.loads(rv.data.decode("utf-8"))
+                assert rv.status_code == 400, (sql, run_async, resp_data)
+                assert resp_data["errors"][0]["error_type"] == "INVALID_SQL_ERROR"
+
     @mock.patch(
         "tests.integration_tests.superset_test_custom_template_processors.datetime"
     )

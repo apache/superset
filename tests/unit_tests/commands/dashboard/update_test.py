@@ -209,6 +209,70 @@ def test_process_native_filter_diff_only_touches_reports_on_the_updated_dashboar
     report_dao.update.assert_called_once_with(own_report, {"active": False})
 
 
+def _native_filter_diff_command(
+    new_metadata: dict[str, object],
+) -> UpdateDashboardCommand:
+    """A command on dashboard 1 that stores NATIVE_FILTER-1."""
+    command = UpdateDashboardCommand(1, {"json_metadata": json.dumps(new_metadata)})
+    model = MagicMock()
+    model.id = 1
+    model.json_metadata = json.dumps(
+        {"native_filter_configuration": [{"id": "NATIVE_FILTER-1"}]}
+    )
+    command._model = model  # noqa: SLF001
+    return command
+
+
+def _filter_report_with_editor() -> MagicMock:
+    report = _filter_report(10, 1, "NATIVE_FILTER-1")
+    editor = MagicMock()
+    editor.type = SubjectType.USER
+    editor.user.email = "editor@example.com"
+    report.editors = [editor]
+    return report
+
+
+def test_process_native_filter_diff_ignores_metadata_without_native_filters(
+    app_context: None,
+) -> None:
+    """Metadata that omits ``native_filter_configuration`` keeps the stored
+    filters, so the reports that use them stay active and nobody is emailed.
+    """
+    command = _native_filter_diff_command({"color_scheme": "supersetColors"})
+    report = _filter_report_with_editor()
+
+    with (
+        patch("superset.commands.dashboard.update.ReportScheduleDAO") as report_dao,
+        patch("superset.commands.dashboard.update.send_email_smtp") as send_email,
+    ):
+        report_dao.find_by_native_filter_id.return_value = [report]
+        command.process_native_filter_diff()
+
+    report_dao.update.assert_not_called()
+    send_email.assert_not_called()
+
+
+def test_process_native_filter_diff_deactivates_reports_on_removed_filters(
+    app_context: None,
+) -> None:
+    """Metadata whose ``native_filter_configuration`` drops a filter still
+    deactivates and emails the reports that use it.
+    """
+    command = _native_filter_diff_command({"native_filter_configuration": []})
+    report = _filter_report_with_editor()
+
+    with (
+        patch("superset.commands.dashboard.update.ReportScheduleDAO") as report_dao,
+        patch("superset.commands.dashboard.update.send_email_smtp") as send_email,
+    ):
+        report_dao.find_by_native_filter_id.return_value = [report]
+        command.process_native_filter_diff()
+
+    report_dao.find_by_native_filter_id.assert_called_once_with("NATIVE_FILTER-1")
+    report_dao.update.assert_called_once_with(report, {"active": False})
+    send_email.assert_called_once()
+
+
 def test_run_repairs_a_position_json_with_a_detached_cycle(
     mocker: MockerFixture, app_context: None
 ) -> None:

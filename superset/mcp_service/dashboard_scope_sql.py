@@ -381,7 +381,7 @@ def _filter_clause(
     """
     import sqlalchemy as sa
 
-    from superset.models.helpers import keep_null_rows
+    from superset.models.helpers import keep_null_rows, needs_string_cast_for_like
     from superset.utils.core import FilterOperator, GenericDataType
 
     values = clause["val"] if isinstance(clause["val"], list) else [clause["val"]]
@@ -417,7 +417,11 @@ def _filter_clause(
     if op in (FilterOperator.IS_NULL, FilterOperator.IS_NOT_NULL):
         return db_engine_spec.handle_null_filter(sqla_col, op)
     if op in (FilterOperator.LIKE, FilterOperator.ILIKE):
-        if target_type != GenericDataType.STRING:
+        if needs_string_cast_for_like(
+            target_type,
+            column.type,
+            column_spec.sqla_type if column_spec else None,
+        ):
             sqla_col = sa.cast(sqla_col, sa.String)
         return (
             sqla_col.like(value) if op == FilterOperator.LIKE else sqla_col.ilike(value)

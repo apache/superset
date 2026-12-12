@@ -333,3 +333,64 @@ def test_column_values_cache_key_tracks_fetch_memory_budget(
     capped_key = _column_values_cache_key(datasource, query)
     current_app.config["BQ_FETCH_MAX_MB"] = budget
     assert _column_values_cache_key(datasource, query) != capped_key
+
+
+def _run_query_endpoint(app, can_view_query: bool) -> dict[str, Any]:
+    """Run ``_run`` against a stubbed query-context payload and decode it."""
+    from unittest.mock import MagicMock, patch
+
+    from flask import Response
+
+    from superset.datasource.api import DatasourceRestApi
+    from superset.utils import json
+
+    resolved = MagicMock()
+    resolved.explorable.id = 1
+    resolved.explorable.type = "table"
+    payload: dict[str, Any] = {
+        "result_format": ChartDataResultFormat.JSON,
+        "use_cache": True,
+        "force": False,
+        "cache_timeout": None,
+    }
+    result = {"queries": [{"data": [{"a": 1}], "query": "SELECT a FROM t"}]}
+
+    api = DatasourceRestApi()
+    with (
+        app.test_request_context("/api/v1/datasource/table/1/query"),
+        patch(
+            "superset.datasource.api.execute_tabular_query",
+            return_value=result,
+        ),
+        patch(
+            "superset.datasource.api.security_manager.is_guest_user",
+            return_value=False,
+        ),
+        patch(
+            "superset.datasource.api.security_manager.can_access",
+            return_value=can_view_query,
+        ) as can_access,
+    ):
+        response = api._run(resolved, payload, {})
+
+    assert isinstance(response, Response)
+    assert response.status_code == 200
+    can_access.assert_any_call("can_view_query", "Dashboard")
+    return json.loads(response.get_data(as_text=True))["result"][0]
+
+
+def test_query_endpoint_keeps_sql_with_can_view_query(app) -> None:
+    """A role with "can view query on Dashboard" receives the generated SQL."""
+    query = _run_query_endpoint(app, can_view_query=True)
+
+    assert query["query"] == "SELECT a FROM t"
+    assert query["data"] == [{"a": 1}]
+
+
+def test_query_endpoint_drops_sql_without_can_view_query(app) -> None:
+    """A role without "can view query on Dashboard" receives the data but not
+    the generated SQL, as on ``/api/v1/chart/data``."""
+    query = _run_query_endpoint(app, can_view_query=False)
+
+    assert "query" not in query
+    assert query["data"] == [{"a": 1}]
