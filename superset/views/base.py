@@ -23,9 +23,10 @@ import logging
 import os
 import re
 import traceback
+import unicodedata
 from datetime import datetime
 from typing import Any, Callable, cast
-from urllib.parse import SplitResult, urlsplit
+from urllib.parse import quote, SplitResult, urlsplit
 
 from flask import (
     abort,
@@ -76,6 +77,7 @@ from superset.themes.utils import (
 )
 from superset.translations.utils import get_language_pack_version
 from superset.utils import core as utils, json
+from superset.utils.file import sanitize_title
 from superset.utils.filters import get_dataset_access_filters
 from superset.utils.version import get_version_metadata, visible_version_metadata
 from superset.views.error_handling import json_error_response
@@ -180,10 +182,28 @@ def data_payload_response(payload_json: str, has_error: bool = False) -> FlaskRe
 def generate_download_headers(
     extension: str, filename: str | None = None
 ) -> dict[str, Any]:
-    filename = filename if filename else datetime.now().strftime("%Y%m%d_%H%M%S")
-    content_disp = f"attachment; filename={filename}.{extension}"
-    headers = {"Content-Disposition": content_disp}
-    return headers
+    raw_name = filename if filename else datetime.now().strftime("%Y%m%d_%H%M%S")
+    # Strip C0/C1 control characters (including CR/LF) to prevent header injection.
+    clean_name = sanitize_title(raw_name) or "export"
+    full_name = f"{clean_name}.{extension}"
+
+    if full_name.isascii():
+        quoted_name = full_name.replace("\\", "\\\\").replace('"', '\\"')
+        content_disp = f'attachment; filename="{quoted_name}"'
+    else:
+        normalized = unicodedata.normalize("NFKD", clean_name)
+        ascii_fallback = (
+            normalized.encode("ascii", "ignore").decode("ascii").strip() or "export"
+        )
+        quoted_fallback = f"{ascii_fallback}.{extension}".replace("\\", "\\\\").replace(
+            '"', '\\"'
+        )
+        utf8_name = quote(full_name, safe="")
+        content_disp = (
+            f"attachment; filename=\"{quoted_fallback}\"; filename*=UTF-8''{utf8_name}"
+        )
+
+    return {"Content-Disposition": content_disp}
 
 
 def deprecated(

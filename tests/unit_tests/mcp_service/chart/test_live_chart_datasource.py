@@ -661,10 +661,20 @@ async def test_deleted_dataset_keeps_access_error(
     session: Session, charts: PersistedCharts, tool_name: str
 ) -> None:
     """Missing datasets keep the pre-existing tool validation error."""
+    from superset import security_manager
     from superset.daos.dataset import DatasetDAO
 
     module = import_module(f"superset.mcp_service.chart.tool.{tool_name}")
+    can_access = security_manager.can_access
+
+    def can_view_query(permission_name: str, view_name: str) -> bool:
+        # get_chart_sql needs "can view query on Dashboard" before the lookup.
+        if (permission_name, view_name) == ("can_view_query", "Dashboard"):
+            return True
+        return can_access(permission_name, view_name)
+
     with (
+        patch.object(security_manager, "can_access", side_effect=can_view_query),
         patch.object(module.event_logger, "log_context", return_value=nullcontext()),
         patch.object(
             get_chart_info_module,

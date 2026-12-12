@@ -47,6 +47,7 @@ import {
   Space,
   Constants,
   Input,
+  Tooltip,
 } from '@superset-ui/core/components';
 import {
   hasOption,
@@ -56,6 +57,10 @@ import {
 import { FilterBarOrientation } from 'src/dashboard/types';
 import { getDataRecordFormatter, getSelectExtraFormData } from '../../utils';
 import { FilterPluginStyle, StatusMessage } from '../common';
+import {
+  getSingleOptionValue,
+  isAutoSelectSingleValueEnabled,
+} from './autoSelect';
 import {
   PluginFilterSelectProps,
   SelectFilterOperatorType,
@@ -71,6 +76,9 @@ type DataMaskAction =
         value: SelectValue;
         label?: string;
         excludeFilterValues?: boolean;
+        autoSelected?: boolean;
+        autoSelectPending?: boolean;
+        autoSelectEvaluated?: boolean;
       };
     };
 
@@ -105,10 +113,20 @@ function reducer(draft: DataMask, action: DataMaskAction) {
 const StyledSpace = styled(Space)<{
   inverseSelection: boolean;
   appSection: AppSection;
+  autoSelected?: boolean;
 }>`
   display: flex;
   align-items: center;
   width: 100%;
+
+  ${({ autoSelected, theme }) =>
+    autoSelected &&
+    `
+    .select-container .ant-select {
+      border-color: ${theme.colorPrimary};
+      background-color: ${theme.colorPrimaryBg};
+    }
+  `}
 
   .exclude-select {
     width: 100%;
@@ -178,8 +196,11 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     inverseSelection,
     defaultToFirstItem,
     searchAllOptions,
-    operatorType = SelectFilterOperatorType.Exact,
   } = formData;
+  const operatorType = formData.operatorType ?? SelectFilterOperatorType.Exact;
+  const isAutoSelectEnabled =
+    appSection !== AppSection.FilterConfigModal &&
+    isAutoSelectSingleValueEnabled('filter_select', formData);
 
   const groupby = useMemo(
     () => ensureIsArray(formData.groupby).map(getColumnLabel),
@@ -203,6 +224,12 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   // the searchAllOptions dispatch once the deferred value catches up.
   const hasSearchedRef = useRef(false);
   const userClearedRef = useRef(false);
+  // Retains the automatic provenance until the new options settle.
+  const clearedAutoPickRef = useRef(false);
+  const restoringPendingRef = useRef(
+    !cascadeReinitPending && !!filterState.autoSelectPending,
+  );
+  const [showAutoPickCleared, setShowAutoPickCleared] = useState(false);
   // Read through a ref so `resetSearchState` keeps a stable identity: it is
   // consumed by effects that must fire on their signal, not on this changing.
   const appliedOwnStateRef = useRef(appliedOwnState);
@@ -247,6 +274,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   // Bumped whenever the plugin's selection is reset (clear-all or cascade), so
   // the Select remounts and drops any stale search text still held inside it.
   const [resetToken, setResetToken] = useState(0);
+  const [republishToken, setRepublishToken] = useState(0);
 
   useEffect(() => {
     const externalValue =
@@ -282,7 +310,13 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   }, [filterBarOrientation]);
 
   const updateDataMask = useCallback(
-    (values: SelectValue) => {
+    (
+      values: SelectValue,
+      {
+        autoSelected = false,
+        autoSelectEvaluated = filterState.autoSelectEvaluated,
+      } = {},
+    ) => {
       emptyDefaultRef.current = false;
       const emptyFilter =
         enableEmptyFilter && !inverseSelection && !values?.length;
@@ -309,6 +343,11 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
               ? undefined
               : values,
           excludeFilterValues,
+          // Undefined rather than false so a filter that never used the
+          // option keeps the same state shape as before.
+          autoSelected: autoSelected && values?.length ? true : undefined,
+          autoSelectPending: undefined,
+          autoSelectEvaluated,
         },
       });
     },
@@ -391,6 +430,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   const handleChange = useCallback(
     (value?: SelectValue | number | string) => {
       const values = value === null ? [null] : ensureIsArray(value);
+      setShowAutoPickCleared(false);
 
       if (values.length === 0) {
         userClearedRef.current = true;
@@ -408,10 +448,22 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       ? t('No data')
       : tn('%s option', '%s options', data.length, data.length);
 
+  const rowLimit = Number(formData.rowLimit) || 0;
+  const optionsMayBeTruncated = rowLimit > 0 && data.length >= rowLimit;
+  const singleOptionValue = optionsMayBeTruncated
+    ? null
+    : getSingleOptionValue(data, col);
+
+  const isAutoSelected =
+    !!filterState.autoSelected &&
+    !isRefreshing &&
+    !(searchAllOptions && hasSearchedRef.current) &&
+    singleOptionValue?.[0] === filterState.value?.[0] &&
+    ensureIsArray(filterState.value).length > 0;
+
   // A capped list reads as the whole set, so a value sitting past the row
   // limit looks like a value that does not exist. Each sentence is only added
   // when it is actually true of this filter's configuration.
-  const rowLimit = Number(formData.rowLimit) || 0;
   const helperText = useMemo(() => {
     if (!rowLimit || data.length < rowLimit) {
       return undefined;
@@ -435,8 +487,28 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
         </StatusMessage>
       );
     }
+    if (isAutoSelectEnabled && isAutoSelected) {
+      return (
+        <StatusMessage status="info" data-test="auto-selected-hint">
+          {t('Selected automatically (only option)')}
+        </StatusMessage>
+      );
+    }
+    if (isAutoSelectEnabled && showAutoPickCleared) {
+      return (
+        <StatusMessage status="info" data-test="auto-select-cleared-hint">
+          {t('Automatic selection cleared: more than one option is available')}
+        </StatusMessage>
+      );
+    }
     return undefined;
-  }, [filterState.validateMessage, filterState.validateStatus]);
+  }, [
+    filterState.validateMessage,
+    filterState.validateStatus,
+    isAutoSelectEnabled,
+    isAutoSelected,
+    showAutoPickCleared,
+  ]);
 
   // The configured default value, or null when the loaded options no longer
   // offer it. A capped list cannot prove a value absent, and a LIKE match is
@@ -522,7 +594,9 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     // empty extraFormData.
     if (hasOnlyOrientationChanged.current) {
       if (!isDisabled && filterState.value != null) {
-        updateDataMask(filterState.value);
+        updateDataMask(filterState.value, {
+          autoSelected: !!filterState.autoSelected,
+        });
       }
       return;
     }
@@ -544,7 +618,9 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       !(filterState.value === null && emptyDefaultRef.current)
     ) {
       // Set the filter state value if it is defined
-      updateDataMask(filterState.value);
+      updateDataMask(filterState.value, {
+        autoSelected: !!filterState.autoSelected,
+      });
       return;
     }
 
@@ -607,6 +683,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     // `userClearedRef` alone would not survive a reload.
     if (
       !clearAllTrigger &&
+      !cascadeReinitPending &&
       defaultToFirstItem &&
       !userClearedRef.current &&
       Object.keys(formData?.extraFormData || {}).length &&
@@ -628,9 +705,49 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     clearAllTrigger,
   ]);
 
+  // Only unsearched, fully loaded options may initialize an automatic pick.
+  const hasDefaultValue = ensureIsArray(formData.defaultValue).length > 0;
+  const isValueUnset = filterState.value === undefined;
+  useEffect(() => {
+    if (
+      !isAutoSelectEnabled ||
+      isRefreshing ||
+      clearAllTrigger ||
+      cascadeReinitPending ||
+      cascadeReinitTrigger ||
+      filterState.autoSelectPending ||
+      !isValueUnset ||
+      hasDefaultValue ||
+      userClearedRef.current ||
+      searchInput ||
+      settledSearch ||
+      (searchAllOptions && hasSearchedRef.current)
+    ) {
+      return;
+    }
+    updateDataMask(singleOptionValue, {
+      autoSelected: !!singleOptionValue,
+      autoSelectEvaluated: true,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    isAutoSelectEnabled,
+    isRefreshing,
+    clearAllTrigger,
+    cascadeReinitPending,
+    cascadeReinitTrigger,
+    isValueUnset,
+    hasDefaultValue,
+    data,
+    col,
+    optionsMayBeTruncated,
+    settledSearch,
+    searchAllOptions,
+  ]);
+
   useEffect(() => {
     setDataMask(dataMask);
-  }, [stringifyWithBigInt(dataMask)]);
+  }, [stringifyWithBigInt(dataMask), republishToken]);
 
   // Drops the local value, so the clauses this filter contributes go with it.
   const clearFilterState = useCallback(() => {
@@ -640,6 +757,8 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       filterState: {
         value: undefined,
         label: undefined,
+        autoSelected: undefined,
+        autoSelectPending: undefined,
       },
     });
   }, [dispatchDataMask]);
@@ -686,10 +805,12 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   useEffect(() => {
     if (clearAllTrigger) {
       resetSearchState();
+      setShowAutoPickCleared(false);
       clearFilterState();
       updateDataMask(null);
       onClearAllComplete?.(formData.nativeFilterId);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     clearAllTrigger,
     clearFilterState,
@@ -708,6 +829,8 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   // what makes the request the resolution waits for an unscoped one.
   useEffect(() => {
     if (cascadeReinitPending) {
+      clearedAutoPickRef.current = !!filterState.autoSelected;
+      setShowAutoPickCleared(false);
       resetSearchState();
       // A cascade re-initializes the filter, so a clear from before this round
       // does not stand in the way of the default it resolves to. Scoped to the
@@ -722,10 +845,17 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   // ...and then the value, once FilterValue hands over the latch, which it
   // does only when the options on hand came from a request for what this
   // filter is being asked about now.
+  const restoredPending =
+    restoringPendingRef.current &&
+    isAutoSelectEnabled &&
+    filterState.autoSelectPending &&
+    !cascadeReinitPending &&
+    !isRefreshing;
   useEffect(() => {
-    if (!cascadeReinitTrigger) {
+    if (!cascadeReinitTrigger && !restoredPending) {
       return;
     }
+    restoringPendingRef.current = false;
     if (filterState.value != null || userClearedRef.current) {
       // The control stays usable while its options reload, so what the user
       // did in that window is the answer and there is nothing left to resolve
@@ -736,6 +866,21 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       return;
     }
     clearFilterState();
+    if (isAutoSelectEnabled) {
+      updateDataMask(singleOptionValue, {
+        autoSelected: !!singleOptionValue,
+        autoSelectEvaluated: true,
+      });
+      setShowAutoPickCleared(
+        clearedAutoPickRef.current && !singleOptionValue && data.length > 1,
+      );
+      clearedAutoPickRef.current = false;
+      // An unchanged result still completes this cascade. Publish it so the
+      // bar drops its pending marker before Apply can commit that marker.
+      setRepublishToken(token => token + 1);
+      onCascadeReinitComplete?.(formData.nativeFilterId);
+      return;
+    }
     const resolved = defaultToFirstItem
       ? data[0]
         ? (groupby.map(col => data[0][col]) as string[])
@@ -755,7 +900,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     }
     onCascadeReinitComplete?.(formData.nativeFilterId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cascadeReinitTrigger]);
+  }, [cascadeReinitTrigger, restoredPending]);
 
   useEffect(() => {
     if (prevExcludeFilterValues.current !== excludeFilterValues) {
@@ -870,77 +1015,94 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     }
   }, [operatorType]);
 
+  const horizontalAutoHint =
+    filterBarOrientation === FilterBarOrientation.Horizontal &&
+    !filterState.validateMessage &&
+    isAutoSelectEnabled &&
+    (isAutoSelected || showAutoPickCleared);
+
+  const selectControl = (
+    <StyledSpace
+      appSection={appSection}
+      inverseSelection={inverseSelection}
+      autoSelected={isAutoSelectEnabled && isAutoSelected}
+    >
+      {appSection !== AppSection.FilterConfigModal && inverseSelection && (
+        <Select
+          className="exclude-select"
+          value={`${excludeFilterValues}`}
+          options={[
+            { value: 'true', label: t('is not') },
+            { value: 'false', label: t('is') },
+          ]}
+          onChange={handleExclusionToggle}
+          getPopupContainer={getSelectPopupContainer}
+        />
+      )}
+      {isLikeOperator ? (
+        <Input
+          allowClear
+          placeholder={likeInputPlaceholder}
+          value={likeInputValue}
+          onChange={handleLikeInputChange}
+          onFocus={setFocusedFilter}
+          onBlur={unsetFocusedFilter}
+          onMouseEnter={setHoveredFilter}
+          onMouseLeave={unsetHoveredFilter}
+          disabled={isDisabled}
+          ref={inputRef}
+        />
+      ) : (
+        <Select
+          name={formData.nativeFilterId}
+          key={resetToken}
+          allowClear
+          autoClearSearchValue
+          allowNewOptions={creatable !== false}
+          allowNewOptionsOnPaste={multiSelect && searchAllOptions}
+          allowSelectAll={!searchAllOptions}
+          stableSelectAll={!searchAllOptions}
+          value={multiSelect ? filterState.value || [] : filterState.value}
+          disabled={isDisabled}
+          getPopupContainer={getSelectPopupContainer}
+          showSearch={showSearch}
+          mode={multiSelect ? 'multiple' : 'single'}
+          placeholder={placeholderText}
+          helperText={helperText}
+          onClear={() => handleSearch('')}
+          onSearch={handleSearch}
+          onBlur={handleBlur}
+          onFocus={setFocusedFilter}
+          onMouseEnter={setHoveredFilter}
+          onMouseLeave={unsetHoveredFilter}
+          // @ts-expect-error
+          onChange={handleChange}
+          ref={inputRef}
+          loading={isRefreshing}
+          oneLine={filterBarOrientation === FilterBarOrientation.Horizontal}
+          invertSelection={inverseSelection && excludeFilterValues}
+          options={options}
+          sortComparator={sortComparator}
+          onOpenChange={setFilterActive}
+          className="select-container"
+        />
+      )}
+    </StyledSpace>
+  );
+
   return (
     <FilterPluginStyle height={height} width={width}>
       <FormItem
         validateStatus={filterState.validateStatus}
-        extra={formItemExtra}
+        extra={horizontalAutoHint ? undefined : formItemExtra}
       >
-        <StyledSpace
-          appSection={appSection}
-          inverseSelection={inverseSelection}
-        >
-          {appSection !== AppSection.FilterConfigModal && inverseSelection && (
-            <Select
-              className="exclude-select"
-              value={`${excludeFilterValues}`}
-              options={[
-                { value: 'true', label: t('is not') },
-                { value: 'false', label: t('is') },
-              ]}
-              onChange={handleExclusionToggle}
-              getPopupContainer={getSelectPopupContainer}
-            />
-          )}
-          {isLikeOperator ? (
-            <Input
-              allowClear
-              placeholder={likeInputPlaceholder}
-              value={likeInputValue}
-              onChange={handleLikeInputChange}
-              onFocus={setFocusedFilter}
-              onBlur={unsetFocusedFilter}
-              onMouseEnter={setHoveredFilter}
-              onMouseLeave={unsetHoveredFilter}
-              disabled={isDisabled}
-              ref={inputRef}
-            />
-          ) : (
-            <Select
-              name={formData.nativeFilterId}
-              key={resetToken}
-              allowClear
-              autoClearSearchValue
-              allowNewOptions={creatable !== false}
-              allowNewOptionsOnPaste={multiSelect && searchAllOptions}
-              allowSelectAll={!searchAllOptions}
-              stableSelectAll={!searchAllOptions}
-              value={multiSelect ? filterState.value || [] : filterState.value}
-              disabled={isDisabled}
-              getPopupContainer={getSelectPopupContainer}
-              showSearch={showSearch}
-              mode={multiSelect ? 'multiple' : 'single'}
-              placeholder={placeholderText}
-              helperText={helperText}
-              onClear={() => handleSearch('')}
-              onSearch={handleSearch}
-              onBlur={handleBlur}
-              onFocus={setFocusedFilter}
-              onMouseEnter={setHoveredFilter}
-              onMouseLeave={unsetHoveredFilter}
-              // @ts-expect-error
-              onChange={handleChange}
-              ref={inputRef}
-              loading={isRefreshing}
-              oneLine={filterBarOrientation === FilterBarOrientation.Horizontal}
-              invertSelection={inverseSelection && excludeFilterValues}
-              options={options}
-              sortComparator={sortComparator}
-              onOpenChange={setFilterActive}
-              className="select-container"
-            />
-          )}
-        </StyledSpace>
+        {horizontalAutoHint ? (
+          <Tooltip title={formItemExtra} trigger={['hover', 'focus']}>
+            {selectControl}
+          </Tooltip>
+        ) : (
+          selectControl
+        )}
       </FormItem>
     </FilterPluginStyle>
   );

@@ -1519,6 +1519,56 @@ def test_v2_send_with_csv_calls_files_upload_v2(
     )
 
 
+@pytest.mark.parametrize(
+    "result_format, query_count, extension",
+    [
+        ("csv", 2, "zip"),
+        ("xlsx", 2, "zip"),
+        ("xlsx", 1, "xlsx"),
+    ],
+)
+@patch("superset.reports.notifications.slackv2.g")
+@patch("superset.reports.notifications.slackv2.get_slack_client")
+def test_v2_send_names_tabular_file_by_its_content(
+    slack_client_mock: MagicMock,
+    flask_global_mock: MagicMock,
+    result_format: str,
+    query_count: int,
+    extension: str,
+    mock_header_data,
+    raw_upload_mock: MagicMock,
+) -> None:
+    """
+    A chart with several queries exports a zip of files, which is named .zip.
+    """
+    from superset.utils.core import create_zip
+    from superset.utils.excel import df_to_excel
+
+    flask_global_mock.logs_context = {}
+    client = _configure_v2_upload_client(slack_client_mock.return_value)
+    query_data = (
+        b"a\n1\n"
+        if result_format == "csv"
+        else df_to_excel(pd.DataFrame({"a": [1]}), index=False)
+    )
+    data = (
+        create_zip(
+            {f"query_{i + 1}.{result_format}": query_data for i in range(query_count)}
+        ).getvalue()
+        if query_count > 1
+        else query_data
+    )
+    content = _make_content(mock_header_data, **{result_format: data})
+    notification = _make_v2_notification(content, target="C12345")
+
+    notification.send()
+
+    client.files_getUploadURLExternal.assert_called_once_with(
+        filename=f"test alert.{extension}",
+        length=len(data),
+    )
+
+
 @patch("superset.reports.notifications.slackv2.g")
 @patch("superset.reports.notifications.slackv2.get_slack_client")
 def test_v2_send_with_pdf_calls_files_upload_v2(
@@ -2588,3 +2638,59 @@ def test_auto_upgrade_round_trip_v1_to_v2(
             v2_client_mock.return_value.chat_postMessage.call_args.kwargs["channel"]
             == "C12345"
         )
+
+
+def test_slack_mixin_truncation_with_duplicate_columns(mock_header_data) -> None:
+    """Truncating a Slack table with duplicate column names must not crash."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+    from superset.reports.notifications.slack import SlackNotification
+
+    # Create enough rows/text to exceed MAXIMUM_MESSAGE_SIZE (4000 chars)
+    df = pd.DataFrame(
+        [[f"row_{i}_" + "x" * 100, f"val_{i}_" + "y" * 100] for i in range(30)],
+        columns=["dup_col", "dup_col"],
+    )
+    content = NotificationContent(
+        name="dup col report",
+        header_data=mock_header_data,
+        embedded_data=df,
+    )
+    notification = SlackNotification(
+        recipient=ReportRecipients(
+            type=ReportRecipientType.SLACK,
+            recipient_config_json='{"target": "some_channel"}',
+        ),
+        content=content,
+    )
+    body = notification._get_body(content)
+    assert "(table was truncated)" in body
+    assert "..." in body
+
+
+def test_slack_mixin_does_not_mutate_embedded_data(mock_header_data) -> None:
+    """_get_body must not mutate content.embedded_data columns or index in place."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+    from superset.reports.notifications.slack import SlackNotification
+
+    df = pd.DataFrame(
+        [[1, 2]],
+        columns=pd.MultiIndex.from_tuples([("grp", "a"), ("grp", "b")]),
+        index=pd.MultiIndex.from_tuples([("row", "1")]),
+    )
+    content = NotificationContent(
+        name="multiindex report",
+        header_data=mock_header_data,
+        embedded_data=df,
+    )
+    notification = SlackNotification(
+        recipient=ReportRecipients(
+            type=ReportRecipientType.SLACK,
+            recipient_config_json='{"target": "some_channel"}',
+        ),
+        content=content,
+    )
+    notification._get_body(content)
+    assert isinstance(df.columns, pd.MultiIndex)
+    assert isinstance(df.index, pd.MultiIndex)
