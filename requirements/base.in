@@ -30,7 +30,7 @@ numexpr>=2.9.0
 # Security: CVE-2026-34073 (MEDIUM) - Improper Certificate Validation;
 # CVE-2026-69247, CVE-2026-69249, GHSA-537c-gmf6-5ccf, CVE-2026-69248:
 # certificate verification, path-building, and packaging advisories (#45087)
-cryptography>=50.0.2,<51.0.0
+cryptography>=51.0.1,<52.0.0
 # Security: GHSA-6v7p-g79w-8964 / CVE-2026-57585 (HIGH) - Out-of-bounds
 # read/crash on Unpacker reuse; GHSA-j586-36cw-2gc2 (HIGH) - C extension
 # memory leak on map key validation failure (#45087)
