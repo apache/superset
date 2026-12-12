@@ -1591,19 +1591,19 @@ describe('plugin-chart-ag-grid-table', () => {
     });
 
     test('should keep an explicit orderby over the metric default in aggregate mode', () => {
-      const query = buildQueryUncached({
+      const [query] = buildQueryUncached({
         ...basicFormData,
         orderby: [['state', true]],
-      }).queries[0];
+      }).queries;
 
       expect(query.orderby).toEqual([['state', true]]);
     });
 
     test('should default to the first metric when only raw-mode order_by_cols is set', () => {
-      const query = buildQueryUncached({
+      const [query] = buildQueryUncached({
         ...basicFormData,
         order_by_cols: ['["state", true]'],
-      }).queries[0];
+      }).queries;
 
       expect(query.orderby).toEqual([['count', false]]);
     });
