@@ -330,3 +330,46 @@ test('shows why the server refused to delete a user', async () => {
   );
   fetchMock.removeRoute('delete-user');
 });
+
+test('bulk delete sends one delete request at a time', async () => {
+  let finishFirstDelete: () => void = () => {};
+  const firstDeleteDone = new Promise<void>(resolve => {
+    finishFirstDelete = resolve;
+  });
+  fetchMock.delete(
+    'glob:*/api/v1/security/users/1',
+    () => firstDeleteDone.then(() => ({ message: 'OK' })),
+    { name: 'delete-user-1' },
+  );
+  fetchMock.delete(
+    'glob:*/api/v1/security/users/2',
+    { message: 'OK' },
+    { name: 'delete-user-2' },
+  );
+  await renderAndWait();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Bulk select' }));
+  await screen.findByTestId('bulk-select-controls');
+  const table = screen.getByRole('table');
+  const rowCheckboxes = within(table).getAllByRole('checkbox');
+  // The first checkbox selects every row; pick the first two users only.
+  fireEvent.click(rowCheckboxes[1]);
+  fireEvent.click(rowCheckboxes[2]);
+  fireEvent.click(await screen.findByTestId('bulk-select-action'));
+  await userEvent.type(screen.getByTestId('delete-modal-input'), 'DELETE');
+  fireEvent.click(
+    within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }),
+  );
+
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls('delete-user-1')).toHaveLength(1),
+  );
+  expect(fetchMock.callHistory.calls('delete-user-2')).toHaveLength(0);
+
+  finishFirstDelete();
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls('delete-user-2')).toHaveLength(1),
+  );
+  fetchMock.removeRoute('delete-user-1');
+  fetchMock.removeRoute('delete-user-2');
+});
