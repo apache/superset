@@ -137,8 +137,11 @@ def test_example_export_rejects_semantic_assets(
     dashboard_builder.assert_not_called()
 
 
-def test_table_only_example_bundle_is_unchanged(example_dashboard: Dashboard) -> None:
+def test_table_only_example_bundle_is_unchanged(
+    example_dashboard: Dashboard, mocker: MockerFixture
+) -> None:
     """Keep the ordinary dataset/chart/filter UUID mapping and bundle layout."""
+    mocker.patch("superset.security_manager.raise_for_access")
     files: dict[str, Callable[[], bytes]] = dict(
         ExportExampleCommand(1, export_data=False).run()
     )
