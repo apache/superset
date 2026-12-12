@@ -26,7 +26,10 @@ from sqlalchemy.orm.session import Session
 from werkzeug.test import TestResponse
 
 from superset import db, security_manager
-from superset.commands.dataset.exceptions import DatasetUpdateFailedError
+from superset.commands.dataset.exceptions import (
+    DatasetRefreshFailedError,
+    DatasetUpdateFailedError,
+)
 from superset.utils import json
 from superset.versioning.api_helpers import EntityVersionInfo
 
@@ -785,6 +788,53 @@ def test_put_dataset_without_if_match_never_locks(
     # flag); the endpoint calls the helper again after the command for
     # new_info, without the kwarg.
     assert version_info.call_args_list[0].kwargs["lock_for_stale_check"] is False
+
+
+def test_refresh_dataset_logs_warning_on_transient_connection_error(
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """SUPERSET-PYTHON-1DZ8: a dropped metadata-DB connection during refresh
+    should still answer 422 (unchanged), but must log at warning, not error,
+    so a transient infra blip doesn't read as an unhandled bug in Sentry.
+    """
+    dataset: SqlaTable = _create_dataset("test_refresh_transient_conn_error")
+    failure: DatasetRefreshFailedError = DatasetRefreshFailedError()
+    dropped_connection: OperationalError = OperationalError(
+        "SELECT", None, Exception("SSL connection has been closed unexpectedly")
+    )
+    dropped_connection.connection_invalidated = True
+    failure.__cause__ = dropped_connection
+
+    logger_mock = mocker.patch("superset.datasets.api.logger")
+    with patch("superset.datasets.api.RefreshDatasetCommand.run", side_effect=failure):
+        response: TestResponse = client.put(f"/api/v1/dataset/{dataset.id}/refresh")
+
+    assert response.status_code == 422
+    logger_mock.warning.assert_called_once()
+    logger_mock.error.assert_not_called()
+
+
+def test_refresh_dataset_logs_error_on_unrelated_failure(
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """A refresh failure unrelated to connection loss keeps the error log."""
+    dataset: SqlaTable = _create_dataset("test_refresh_unrelated_failure")
+    failure: DatasetRefreshFailedError = DatasetRefreshFailedError()
+    failure.__cause__ = ValueError("bad metadata")
+
+    logger_mock = mocker.patch("superset.datasets.api.logger")
+    with patch("superset.datasets.api.RefreshDatasetCommand.run", side_effect=failure):
+        response: TestResponse = client.put(f"/api/v1/dataset/{dataset.id}/refresh")
+
+    assert response.status_code == 422
+    logger_mock.error.assert_called_once()
+    logger_mock.warning.assert_not_called()
 
 
 def test_put_dataset_keeps_422_when_sql_text_merely_mentions_a_lock(
