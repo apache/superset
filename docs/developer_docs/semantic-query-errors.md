@@ -66,7 +66,8 @@ results that are much smaller. Its guidance says the query asks for more rows
 than the provider can return and suggests fewer rows, more filters, or an
 earlier page. Raise it before returning any rows, when the window is known to
 exceed the ceiling (for example from a reported row count); when the cap is
-only discovered after rows were cut off, or the total is unknown, raise
+only discovered after rows were cut off, or the requested window cannot be
+verified as complete, raise
 `SemanticResultCompletenessError` instead. The host text does not include the provider's configured limit. Don't use
 it for upstream timeouts or other execution failures. Providers compatible with
 older SDKs should feature-detect the enum member and keep their own refusal when
