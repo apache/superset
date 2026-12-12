@@ -694,7 +694,7 @@ opentelemetry-api==1.45.2
     #   mcp
     #   microsoft-teams-api
     #   microsoft-teams-apps
-oracledb==26.0.0
+oracledb==26.2.0
     # via
     #   apache-superset
     #   testcontainers
