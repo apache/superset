@@ -340,6 +340,49 @@ def test_exec_post_processing_resample_without_fill_time_range():
     )
 
 
+def test_exec_post_processing_resample_drops_legacy_fill_range_option():
+    """
+    Regression test for Sentry SUPERSET-PYTHON-1DZ7: a chart's stored
+    `query_context` can carry `fill_range`, an option name that was never a
+    `resample()` kwarg (the shipped flag is `fill_time_range`, resolved by
+    `QueryObject` into `time_range_start`/`time_range_end` before the pandas
+    call). Replaying such a query_context used to raise
+    `TypeError: resample() got an unexpected keyword argument 'fill_range'`
+    on every read (chart data endpoint, alerts/reports, thumbnails, CSV
+    export). `_drop_unsupported_options` must drop it like any other option
+    the operation does not accept, instead of letting it reach pandas.
+    """
+    query_object = QueryObject(
+        row_limit=1,
+        post_processing=[
+            {
+                "operation": "resample",
+                "options": {
+                    "method": "asfreq",
+                    "rule": "1D",
+                    "fill_value": 0,
+                    "fill_range": True,
+                },
+            }
+        ],
+        from_dttm=datetime(2019, 1, 1),
+        to_dttm=datetime(2019, 1, 5),
+    )
+    # the unsupported option must not survive into the stored post_processing
+    assert "fill_range" not in query_object.post_processing[0]["options"]
+
+    df = pd.DataFrame(
+        index=pd.to_datetime(["2019-01-03"]),
+        data={"y": [1.0]},
+    )
+
+    # must not raise TypeError, and since `fill_range` is not `fill_time_range`,
+    # the result stays bound to the extremes of the data (no time-range padding)
+    assert query_object.exec_post_processing(df).index.equals(
+        pd.to_datetime(["2019-01-03"])
+    )
+
+
 def test_cache_key_consistent_for_query_object():
     """
     When the same query is object is used, the
