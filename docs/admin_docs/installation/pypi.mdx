@@ -15,6 +15,27 @@ import useBaseUrl from '@docusaurus/useBaseUrl';
 
 This page describes how to install Superset using the `apache_superset` package [published on PyPI](https://pypi.org/project/apache_superset/).
 
+## Python Compatibility
+
+The minimum Python version is 3.11. The Python version classifiers in
+[pyproject.toml](https://github.com/apache/superset/blob/master/pyproject.toml)
+list the officially supported versions; the open-ended `requires-python` lower
+bound does not certify every newer interpreter.
+
+Python 3.15 compatibility is experimental and applies to source checkouts, not
+necessarily published PyPI releases. To try it, run the following from the
+repository root in an isolated Python 3.15 environment:
+
+```bash
+python -m pip install -e ./superset-core -e . -r requirements/base.in
+```
+
+Some dependencies require a C/C++ toolchain. The focused
+[compatibility workflow](https://github.com/apache/superset/blob/master/.github/workflows/python-metadata-compatibility.yml)
+checks Python 3.14 and 3.15 when dependency files change or on manual dispatch;
+it does not certify every optional feature or a complete container image.
+Use an officially supported Python version for production.
+
 ## OS Dependencies
 
 Superset stores database connection information in its metadata database. For that purpose, we use

@@ -315,13 +315,13 @@ FROM python-common AS lean
 # Requirements are installed *before* the application source is copied
 # below so that source-only changes don't bust this (slow, network-bound)
 # cache layer or defeat --cache-from.
-COPY requirements/base.txt requirements/
+COPY requirements/base.txt requirements/base.in requirements/
 
 # Copy superset-core package needed for editable install in base.txt
 COPY superset-core superset-core
 
 RUN --mount=type=cache,target=${SUPERSET_HOME}/.cache/uv \
-    /app/docker/pip-install.sh --requires-build-essential -r requirements/base.txt
+    /app/docker/install-app-dependencies.sh
 
 # Copy compiled frontend assets and application source now that
 # dependencies have been resolved and cached above.
@@ -339,8 +339,8 @@ COPY --from=superset-node /app/superset/translations superset/translations
 COPY --from=python-translation-compiler /app/translations_mo superset/translations
 
 # Install the superset package itself. --no-deps because its dependencies
-# were already installed from requirements/base.txt above, so this layer
-# stays fast even though the source copy above changes on every edit.
+# were already installed above, so this layer stays fast even though the
+# source copy above changes on every edit.
 RUN --mount=type=cache,target=${SUPERSET_HOME}/.cache/uv \
     uv pip install -e . --no-deps
 RUN python -m compileall /app/superset
