@@ -18447,6 +18447,9 @@ msgstr ""
 msgid "Use this to define a static color for all circles"
 msgstr ""
 
+msgid "Use whole seconds in Workers Analytics Engine timestamp filters."
+msgstr ""
+
 msgid "Used internally to identify the plugin. Should be set to the package name from the pluginʼs package.json"
 msgstr ""
 
