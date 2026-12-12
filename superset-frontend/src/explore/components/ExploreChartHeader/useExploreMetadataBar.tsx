@@ -69,5 +69,11 @@ export const useExploreMetadataBar = (
         value: slice?.description,
       });
     }
+    if (slice?.slice_id) {
+      items.push({
+        type: MetadataType.Id as const,
+        value: slice.slice_id,
+      });
+    }
     return <MetadataBar items={items} tooltipPlacement="bottom" />;
-  }, [metadata, slice?.description]);
+  }, [metadata, slice?.description, slice?.slice_id]);
