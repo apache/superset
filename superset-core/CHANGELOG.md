@@ -49,8 +49,8 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   grained ranges raw and grained equality by bucket, and declares grain
   defaults inside its grains.
 - Conformance kit checks for row counts (`rowcount` equal to the result
-  window), every grain a dimension declares in its metrics' context, and a
-  declared `selection_identity_version`, plus opt-in checks, each enabled by
+  window), every grain the `grain` case's member declares in its query
+  context, and a declared `selection_identity_version`, plus opt-in checks, each enabled by
   its own fixture, that a value list or an unlimited table past the
   provider's own ceiling is whole or raises `SemanticResultCompletenessError`,
   and that a query missing a member's time requirement is refused before it
@@ -80,6 +80,9 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 
 ### Compatibility
 
+- The conformance kit's row-count, declared-grain and selection identity
+  checks run on the fixtures providers already supply, so a provider that
+  passed the kit before can fail them. See `UPDATING.md`.
 - Breaking semantic-layer contract: `Dimension.grain` is removed. Each catalog
   `Dimension` is one member per `name` that declares its supported `grains`,
   whether native operands are allowed (`allows_default_grain`) and the

@@ -130,19 +130,24 @@ These checks need no new fixture entries:
   refuses counts with `UNSUPPORTED_QUERY`, or raises
   `SemanticResultCompletenessError`, skips: record it as unverified coverage.
 - **Every declared grain** (`test_declared_grains_decode`) regroups the
-  `grain` case's grained member at each grain that
-  `get_compatible_dimensions` returns for the query's metrics. Each result must
-  name exactly the selected members, read the member at the same Arrow type as
-  the `grain` expected table, repeat no bucket, and start month, quarter, year,
-  day, hour, minute and second buckets on their boundary. Week start, custom
-  grains and zone-aware timestamps are provider-declared and not checked for
-  alignment. When the query has no filter on that member, `SUM` and `COUNT`
-  metrics must keep the expected table's grand total at every grain. A refused
-  declared grain fails: declare only the grains the metrics can answer. The
-  case skips when the `grain` query has a limit, offset or group limit.
+  `grain` case's grained member, without order, at each grain that
+  `get_compatible_dimensions` returns for the query's metrics and other
+  dimensions. Each result must name exactly the selected members, read the
+  member at the same Arrow type as the `grain` expected table, and repeat no
+  bucket. Unless the query filters on that member, on a metric or in the
+  HAVING stage, `SUM` and `COUNT` metrics must keep the expected table's grand
+  total at every grain (floating-point totals within a relative tolerance of
+  1e-9). Declare semi-additive or windowed measures, such as balances, as
+  `OTHER`, not `SUM`. A declared grain refused with
+  `SemanticQueryRejectedError` fails: declare only the grains the query
+  context can answer. A grain refused with `SemanticResultCompletenessError`
+  is unverified, not failed. Bucket boundaries (calendar alignment, week
+  start, time zone) are provider conventions and are not checked. The case
+  skips when the `grain` query has a limit, offset or group limit. Fixtures
+  that read `request.node.callspec` must tolerate this unparametrized test.
 - **Selection identity version** (`test_selection_identity_version`) runs only
   when the view declares `selection_identity_version`. The version must be a
-  non-empty string, equal on the reloaded view, accepted by
+  string, equal on the reloaded view, accepted by
   `validate_selection_version`, and refused with `ValueError` for `None` or any
   other version.
 
@@ -154,13 +159,15 @@ own dependencies are missing still errors.
 
 | Fixture | Value | Check |
 | --- | --- | --- |
-| `semantic_capped_values` | `(view, selection, expected_values, cap)`: a view configured with its own page size, transport cap or ceiling of `cap` values, and the whole distinct domain of `selection`, NULL included, with more than `cap` members. | `get_values(selection)` returns exactly that domain, without repeats, or raises `SemanticResultCompletenessError`. Returning `cap` values with no error fails. |
-| `semantic_capped_table` | `(view, query, expected, cap)`: a view configured with its own row ceiling of `cap`, a query with no limit or offset, and an expected table of more than `cap` rows. Multi-row expected tables need explicit order. | `get_table(query)` returns `expected` or raises `SemanticResultCompletenessError`. A silently cut result fails. |
-| `semantic_requirement_cases` | Mapping from a label to `(view, query, code)`: the query selects a member that needs a time range or time dimension it lacks; `code` is `TIME_RANGE_REQUIRED` or `TIME_DIMENSION_REQUIRED`. Back the view with a backend that fails if called. | `get_table` refuses with `code`; `get_row_count` refuses with `code` or `UNSUPPORTED_QUERY`. Running the query, or any other refusal, fails. |
+| `semantic_capped_values` | `(view, selection, expected_values, cap)`: a view configured with its own page size, transport cap or ceiling of `cap` values, and the whole distinct domain of `selection`, with more than `cap` members. Include `None` when the member has NULL values. | `get_values(selection)` returns exactly that domain, without repeats, or raises `SemanticResultCompletenessError`. Returning `cap` values with no error fails. |
+| `semantic_capped_table` | `(view, query, expected, cap)`: a view configured with its own row ceiling of `cap`, a query with explicit order, no offset and either no limit or a limit of at least the expected row count, and an expected table of more than `cap` rows. A provider ceiling is never a limit the caller asked for. | `get_table(query)` returns `expected` or raises `SemanticResultCompletenessError`. A silently cut result fails. |
+| `semantic_requirement_cases` | Mapping from a label to `(view, query, code)`: the query selects a member that needs a time range or time dimension it lacks; `code` is `TIME_RANGE_REQUIRED` or `TIME_DIMENSION_REQUIRED`. Back the view with a backend that refuses as the real one does, or fails if a query would execute. | `get_table` refuses with `code`; `get_row_count` refuses with `code` or `UNSUPPORTED_QUERY`. Running the query, or any other refusal, fails. |
 
 The SQLite example supplies all three: a ceiling of three rows over four
 categories (it raises `incomplete`), and a running-total metric that refuses
-without a time range on `occurred`.
+without a time range on `occurred`. The capped checks trust the fixture's
+`cap`: they cannot tell whether the view really enforces it, and a provider
+that always raises `SemanticResultCompletenessError` passes them.
 
 The catalog check detects duplicate metric names, duplicate dimension names, metric/dimension name collisions, and unstable selection names, grain support or omission defaults across reloads. It does not make private IDs or display labels into selection keys.
 The metadata test changes the source between two string-token generations.

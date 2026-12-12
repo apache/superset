@@ -184,7 +184,7 @@ class QueryView(ExampleView):
         rows: list[tuple[Any, ...]] = self.backend.execute(sql, parameters)
         if self.backend.completeness is not None:
             raise SemanticResultCompletenessError(self.backend.completeness)
-        if query.limit is None and cap is not None and len(rows) > cap:
+        if cap is not None and _capped(query, cap) and len(rows) > cap:
             raise SemanticResultCompletenessError("incomplete")
         return _result(columns, rows)
 
@@ -237,16 +237,21 @@ _RUNNING_TOTAL: Metric = Metric(
 )
 
 
+def _capped(query: SemanticQuery, cap: int | None) -> bool:
+    """Whether the backend ceiling, not the requested limit, bounds this query."""
+    return cap is not None and (query.limit is None or query.limit > cap)
+
+
 def _window(query: SemanticQuery, cap: int | None, parameters: list[object]) -> str:
-    """Apply the requested window, or the backend ceiling plus one probe row."""
+    """Apply the requested window, or the ceiling plus one probe row."""
+    if cap is not None and _capped(query, cap):
+        # Fetch one row past the ceiling to learn whether it cut the result.
+        parameters.extend([cap + 1, query.offset or 0])
+        return " LIMIT ? OFFSET ?"
     if query.limit is not None:
         parameters.extend([query.limit, query.offset or 0])
         return " LIMIT ? OFFSET ?"
-    if cap is None:
-        return ""
-    # Fetch one row past the ceiling to learn whether it cut the result.
-    parameters.append(cap + 1)
-    return " LIMIT ?"
+    return ""
 
 
 def _predicate(expression: FilterExpression, parameters: list[object]) -> str:

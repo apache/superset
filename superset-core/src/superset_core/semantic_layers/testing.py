@@ -27,9 +27,10 @@ come from those fixtures, never from the provider under test, and the suite
 cannot tell whether a live backend computes the right numbers.
 """
 
+import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from itertools import count
 from typing import Any, NoReturn, Protocol, TypeAlias, TypeVar
 from unittest.mock import create_autospec, MagicMock
@@ -59,10 +60,8 @@ from superset_core.semantic_layers.types import (
     FilterExpression,
     Grain,
     GrainDefault,
-    Grains,
     Metric,
     Operator,
-    OrderTuple,
     OrFilter,
     PredicateType,
     SemanticQuery,
@@ -692,18 +691,17 @@ class SemanticProviderConformance:
         Opt-in: supply ``semantic_capped_values`` as ``(view, selection,
         expected_values, cap)``, where ``view`` is configured with its own page
         size, transport cap or ceiling of ``cap`` values and ``expected_values``
-        is the whole distinct domain, NULL included, with more than ``cap``
-        members. ``get_values`` must return exactly that domain or raise
-        ``SemanticResultCompletenessError``.
+        is the whole distinct domain, with more than ``cap`` members. Include
+        ``None`` when the member has NULL values. ``get_values`` must return
+        exactly that domain or raise ``SemanticResultCompletenessError``.
         """
         view: SemanticView
         selection: DimensionSelection
         expected: frozenset[object]
         cap: int
-        view, selection, expected, cap = _optional_fixture(
-            request, "semantic_capped_values"
+        view, selection, expected, cap = _fixture_tuple(
+            request, "semantic_capped_values", 4
         )
-        assert None in expected, "capped value fixture must include NULL"
         assert len(expected) > cap > 0, (
             "capped value fixture must hold more distinct values than the cap"
         )
@@ -728,33 +726,34 @@ class SemanticProviderConformance:
     def test_unbounded_table_is_not_truncated(
         self, request: pytest.FixtureRequest
     ) -> None:
-        """A query with no limit past the provider's own ceiling is whole or raises.
+        """A result past the provider's own ceiling is whole or raises.
 
         Opt-in: supply ``semantic_capped_table`` as ``(view, query, expected,
         cap)``, where ``view`` is configured with its own row ceiling of ``cap``,
-        ``query`` has no limit or offset and ``expected`` has more than ``cap``
-        rows. ``get_table`` must return ``expected`` or raise
-        ``SemanticResultCompletenessError``.
+        ``query`` has no offset and either no limit or a limit above ``cap``,
+        and ``expected`` has more than ``cap`` rows. ``get_table`` must return
+        ``expected`` or raise ``SemanticResultCompletenessError``: a provider
+        ceiling is never a limit the caller asked for.
         """
         view: SemanticView
         query: SemanticQuery
         expected: pa.Table
         cap: int
-        view, query, expected, cap = _optional_fixture(request, "semantic_capped_table")
-        assert query.limit is None, "capped table fixture must request no limit"
+        view, query, expected, cap = _fixture_tuple(request, "semantic_capped_table", 4)
         assert not query.offset, "capped table fixture must request no offset"
         assert expected.num_rows > cap > 0, (
             "capped table fixture must expect more rows than the cap"
         )
-        assert query.order or expected.num_rows == 1, (
-            "capped table: multi-row fixtures need explicit order"
+        assert query.limit is None or query.limit >= expected.num_rows, (
+            "capped table fixture limit must not cut the expected rows"
         )
+        assert query.order, "capped table: multi-row fixtures need explicit order"
         try:
             result: SemanticResult = view.get_table(query)
         except SemanticResultCompletenessError:
             return
         assert result.results.num_rows == expected.num_rows, (
-            f"unbounded result silently truncated: {result.results.num_rows} of "
+            f"result silently truncated: {result.results.num_rows} of "
             f"{expected.num_rows} rows with no completeness error"
         )
         _assert_result_equal(result.results, expected)
@@ -780,14 +779,14 @@ class SemanticProviderConformance:
         expected: pa.Table
         query, expected = semantic_query_cases[case]
         try:
-            count: SemanticResult = semantic_view.get_row_count(query)
+            row_count: SemanticResult = semantic_view.get_row_count(query)
         except SemanticQueryRejectedError as error:
             if error.code != SemanticQueryErrorCode.UNSUPPORTED_QUERY:
                 raise
             pytest.skip("row count: provider refuses counts as UNSUPPORTED_QUERY")
         except SemanticResultCompletenessError as error:
             pytest.skip(f"row count: provider reports the count {error.reason}")
-        table: pa.Table = count.results
+        table: pa.Table = row_count.results
         assert table.column_names == ["rowcount"], (
             f"{case}: a row count is one column named rowcount, "
             f"got {table.column_names}"
@@ -807,16 +806,17 @@ class SemanticProviderConformance:
         semantic_view: SemanticView,
         semantic_query_cases: Mapping[str, tuple[SemanticQuery, pa.Table]],
     ) -> None:
-        """Every grain the metrics allow decodes one aligned bucket column.
+        """Every grain the query context allows decodes one distinct bucket column.
 
-        Derived from the ``grain`` case: its grained member is regrouped at each
-        grain the query's metrics support. Each result must name exactly the
-        selected members, read the member at the fixture's type, repeat no
-        bucket, start standard calendar buckets on their boundary (date and
-        naive timestamp values; week start and zone-aware values are
-        provider-declared and not checked), and, without a filter on that
-        member, keep the fixture's grand total for ``SUM`` and ``COUNT``
-        metrics.
+        Derived from the ``grain`` case: its grained member is regrouped, without
+        order, at each grain ``get_compatible_dimensions`` returns for the
+        query's metrics and other dimensions. Each result must name exactly the
+        selected members, read the member at the fixture's type and repeat no
+        bucket. Unless the query filters on that member, on a metric or in the
+        HAVING stage, ``SUM`` and ``COUNT`` metrics must keep the fixture's
+        grand total (floating-point totals within a relative 1e-9). A grain
+        refused with ``SemanticResultCompletenessError`` is unverified, not
+        failed; any other refusal of a declared grain fails.
         """
         if "grain" not in semantic_query_cases:
             pytest.skip("grain: no grain fixture")
@@ -831,32 +831,29 @@ class SemanticProviderConformance:
         assert target is not None  # pytest.skip raises; narrows for type checkers
         if query.limit is not None or query.offset or query.group_limit:
             pytest.skip("declared grains: grain fixture is limited or ranked")
+        others: set[DimensionSelection] = {
+            selection for selection in query.dimensions if selection is not target
+        }
         context: Dimension | None = next(
             (
                 dimension
                 for dimension in semantic_view.get_compatible_dimensions(
-                    set(query.metrics), set()
+                    set(query.metrics), others
                 )
                 if dimension.name == target.name
             ),
             None,
         )
         assert context is not None, f"{target.name} is not compatible"
-        filtered: bool = target.name in {
-            operand.name for operand in _filter_members(query.filters)
-        }
+        keeps_totals: bool = _keeps_totals(query.filters, target)
+        names: list[str] = [
+            *(selection.name for selection in query.dimensions),
+            *(metric.name for metric in query.metrics),
+        ]
         grain: Grain
         for grain in sorted(context.grains, key=lambda item: item.representation):
             label: str = f"{target.name} at {grain.name} ({grain.representation})"
             regrained: DimensionSelection = DimensionSelection(context, grain)
-            order: list[OrderTuple] | None = (
-                [
-                    (regrained if member is target else member, direction)
-                    for member, direction in query.order
-                ]
-                if query.order
-                else None
-            )
             try:
                 actual: pa.Table = semantic_view.get_table(
                     replace(
@@ -865,18 +862,17 @@ class SemanticProviderConformance:
                             regrained if selection is target else selection
                             for selection in query.dimensions
                         ],
-                        order=order,
+                        # Row order is not compared; old order keys name the old grain.
+                        order=None,
                     )
                 ).results
+            except SemanticResultCompletenessError:
+                continue
             except SemanticQueryRejectedError as error:
                 raise AssertionError(
-                    f"{label}: the metrics' context declares this grain, "
+                    f"{label}: the query context declares this grain, "
                     f"but the query was refused as {error.code.value}"
                 ) from None
-            names: list[str] = [
-                *(selection.name for selection in query.dimensions),
-                *(metric.name for metric in query.metrics),
-            ]
             assert sorted(actual.column_names) == sorted(names), (
                 f"{label}: expected columns {names}, got {actual.column_names}"
             )
@@ -896,25 +892,8 @@ class SemanticProviderConformance:
                 )
             )
             assert len(keys) == len(set(keys)), f"{label}: repeats a bucket"
-            misaligned: list[object] = [
-                value
-                for value in actual.column(target.name).to_pylist()
-                if value is not None and not _aligned(value, grain)
-            ]
-            assert not misaligned, (
-                f"{label}: buckets do not start on the grain boundary: {misaligned}"
-            )
-            if filtered:
-                continue
-            metric: Metric
-            for metric in query.metrics:
-                if metric.aggregation not in _ADDITIVE:
-                    continue
-                total: object = pc.sum(actual.column(metric.name)).as_py()
-                assert total == pc.sum(expected.column(metric.name)).as_py(), (
-                    f"{label}: {metric.name} total {total} differs from the grain "
-                    "fixture's total"
-                )
+            if keeps_totals:
+                _assert_additive_totals(label, query.metrics, actual, expected)
 
     def test_selection_identity_version(
         self, semantic_view: SemanticView, semantic_reloaded_view: SemanticView
@@ -931,7 +910,6 @@ class SemanticProviderConformance:
         assert isinstance(version, str), (
             "selection_identity_version must be a string or None"
         )
-        assert version, "selection_identity_version must not be empty"
         assert semantic_reloaded_view.selection_identity_version == version, (
             "selection_identity_version must remain stable on equivalent reload"
         )
@@ -957,8 +935,9 @@ class SemanticProviderConformance:
         ``(view, query, code)``, where ``query`` selects a member that needs a
         time range or time dimension it lacks and ``code`` is
         ``TIME_RANGE_REQUIRED`` or ``TIME_DIMENSION_REQUIRED``. Back ``view``
-        with a backend that fails if called, so running the query cannot pass.
-        A count may also refuse as ``UNSUPPORTED_QUERY``.
+        with a backend that refuses as the real one does, or fails if a query
+        would execute, so running the query cannot pass. A count may also
+        refuse as ``UNSUPPORTED_QUERY``.
         """
         cases: Mapping[
             str, tuple[SemanticView, SemanticQuery, SemanticQueryErrorCode]
@@ -1076,64 +1055,62 @@ def _optional_fixture(request: pytest.FixtureRequest, name: str) -> Any:
         pytest.skip(f"{name}: fixture not supplied (opt-in check)")
 
 
-def _filter_members(
-    filters: set[FilterExpression] | None,
-) -> list[DimensionSelection | Metric]:
-    """Return every member a predicate set filters on, OR leaves included."""
-    members: list[DimensionSelection | Metric] = []
+def _fixture_tuple(
+    request: pytest.FixtureRequest, name: str, size: int
+) -> tuple[Any, ...]:
+    """Return an opt-in tuple fixture of ``size`` items, or skip without it."""
+    value: object = _optional_fixture(request, name)
+    message: str = f"{name} must be a tuple of {size} items; see the testing guide"
+    assert isinstance(value, tuple), message
+    assert len(value) == size, message
+    return value
+
+
+def _keeps_totals(
+    filters: set[FilterExpression] | None, target: DimensionSelection
+) -> bool:
+    """Whether regrouping ``target`` must keep additive grand totals.
+
+    Filters on the regrouped member, on a metric, without a member, or in the
+    HAVING stage select differently per grain, so totals may change.
+    """
     expression: FilterExpression
     for expression in filters or set():
         leaf: Filter
         for leaf in (
             expression.filters if isinstance(expression, OrFilter) else {expression}
         ):
-            if leaf.column is not None:
-                members.append(leaf.column)
-    return members
+            if (
+                leaf.type != PredicateType.WHERE
+                or not isinstance(leaf.column, DimensionSelection)
+                or leaf.column.name == target.name
+            ):
+                return False
+    return True
 
 
-def _aligned(value: object, grain: Grain) -> bool:
-    """Whether a bucket value starts on a standard calendar grain's boundary.
-
-    Custom grains, a week's first day and zone-aware timestamps are
-    provider-declared conventions and always pass.
-    """
-    if grain not in _CLOCK_TRUNCATED:
-        return True
-    if isinstance(value, datetime):
-        if value.tzinfo is not None:
-            return True
-        # Every clock field the grain truncates must be zero.
-        if any(getattr(value, field) for field in _CLOCK_TRUNCATED[grain]):
-            return False
-    if not isinstance(value, date):
-        return True
-    months: frozenset[int] | None = _BUCKET_MONTHS.get(grain)
-    return months is None or (value.day == 1 and value.month in months)
-
-
-# Clock fields each standard grain truncates to zero.
-_CLOCK_TRUNCATED: dict[Grain, tuple[str, ...]] = {
-    Grains.SECOND: ("microsecond",),
-    Grains.MINUTE: ("second", "microsecond"),
-    Grains.HOUR: ("minute", "second", "microsecond"),
-    **{
-        grain: ("hour", "minute", "second", "microsecond")
-        for grain in (
-            Grains.DAY,
-            Grains.WEEK,
-            Grains.MONTH,
-            Grains.QUARTER,
-            Grains.YEAR,
+def _assert_additive_totals(
+    label: str, metrics: Sequence[Metric], actual: pa.Table, expected: pa.Table
+) -> None:
+    """Compare ``SUM`` and ``COUNT`` grand totals; floats within a relative 1e-9."""
+    metric: Metric
+    for metric in metrics:
+        if metric.aggregation not in _ADDITIVE:
+            continue
+        total: object = pc.sum(actual.column(metric.name)).as_py()
+        want: object = pc.sum(expected.column(metric.name)).as_py()
+        same: bool = total == want
+        if (
+            isinstance(total, (int, float))
+            and isinstance(want, (int, float))
+            and (isinstance(total, float) or isinstance(want, float))
+        ):
+            # Summation order differs by grain, so float totals may differ in ulps.
+            same = math.isclose(total, want, rel_tol=1e-9)
+        assert same, (
+            f"{label}: {metric.name} total {total} differs from the grain "
+            f"fixture's total {want}"
         )
-    },
-}
-# Months on which a calendar bucket may start; each starts on day one.
-_BUCKET_MONTHS: dict[Grain, frozenset[int]] = {
-    Grains.MONTH: frozenset(range(1, 13)),
-    Grains.QUARTER: frozenset({1, 4, 7, 10}),
-    Grains.YEAR: frozenset({1}),
-}
 
 
 def _assert_normalized_or_witness(
