@@ -781,6 +781,8 @@ elif not passed:
 
 The failure is counted before the check runs and given back when it returns `True`; if the check raises, it stays counted. The call commits the current database transaction. Import it from `superset_core.authentication.limits`, where Superset installs it at startup.
 
+Storage: the generic extension storage REST API lets a signed-in user read and change their own user-scoped keys. Keep factor secrets in server-only values once they exist; see the server-only storage values PR.
+
 Which sign-in paths are covered:
 
 | Path | Second factor |
