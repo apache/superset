@@ -3786,11 +3786,14 @@ def test_validate_query_object_group_others_not_supported_error(
         group_others_when_limit_reached=True,  # Not supported
     )
 
-    with pytest.raises(
-        QueryObjectValidationError,
-        match="Grouping others when limit is reached is not supported",
-    ):
+    with pytest.raises(QueryObjectValidationError) as excinfo:
         validate_query_object(query_object)
+
+    # The refusal names the chart option the user turned on and how to fix it.
+    assert str(excinfo.value) == (
+        'Group remaining as "Others" is not supported on this semantic view. '
+        "Turn it off to continue."
+    )
 
 
 def test_validate_query_object_adhoc_orderby_not_supported_error(
