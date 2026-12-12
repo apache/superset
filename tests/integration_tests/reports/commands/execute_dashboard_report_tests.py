@@ -56,8 +56,8 @@ def test_report_for_dashboard_with_tabs(
     with create_dashboard_report(
         dashboard=tabbed_dashboard,
         extra={
-            "anchor": "TAB-L1B",
-            "activeTabs": ["TAB-L1B", "TAB-L2BB"],
+            "anchor": "TAB-L1BB",
+            "activeTabs": ["TAB-L1BB", "TAB-L2AB"],
             "urlParams": [["native_filters", "()"]],
         },
         name="test report tabbed dashboard",
@@ -104,8 +104,8 @@ def test_report_with_header_data(
     with create_dashboard_report(
         dashboard=tabbed_dashboard,
         extra={
-            "anchor": "TAB-L1B",
-            "activeTabs": ["TAB-L1B", "TAB-L2BB"],
+            "anchor": "TAB-L1BB",
+            "activeTabs": ["TAB-L1BB", "TAB-L2AB"],
             "urlParams": [["native_filters", "()"]],
         },
         name="test report tabbed dashboard",

@@ -33,6 +33,7 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
 from superset.reports.models import (
     ReportCreationMethod,
+    ReportDataFormat,
     ReportScheduleType,
     ReportState,
 )
@@ -633,4 +634,199 @@ def test_update_accepts_retry_on_report(mocker: MockerFixture) -> None:
     cmd = UpdateReportScheduleCommand(
         model_id=1, data={"retry_on_failure": True, "retry_max_attempts": 5}
     )
+    cmd.validate()  # should not raise
+
+
+# --- Re-enabling a report whose referenced filter/tab was deleted ---
+
+
+def _stale_extra_model(mocker: MockerFixture, *, active: bool) -> Mock:
+    """A deactivated report whose stored extra points at a deleted filter."""
+    model = _make_model(mocker, model_type=ReportScheduleType.REPORT, database_id=None)
+    model.active = active
+    model.dashboard.position_json = '{"TAB-live": {}}'
+    model.dashboard.json_metadata = (
+        '{"native_filter_configuration": [{"id": "NATIVE_FILTER-live"}]}'
+    )
+    model.extra = {
+        "dashboard": {
+            "nativeFilters": [
+                {
+                    "nativeFilterId": "NATIVE_FILTER-deleted",
+                    "columnName": "state",
+                    "filterType": "filter_select",
+                    "filterValues": ["TX"],
+                }
+            ]
+        }
+    }
+    return model
+
+
+def test_reenable_rejected_when_stored_filter_was_deleted(
+    mocker: MockerFixture,
+) -> None:
+    """Switching a report back on must validate the extra already stored on it.
+
+    The Alerts & Reports list toggle PUTs ``{"active": true}`` and nothing
+    else, so validation has to fall back to the model's own extra or a report
+    referencing a deleted filter is re-enabled and then silently delivers the
+    unfiltered dashboard.
+    """
+    model = _stale_extra_model(mocker, active=False)
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
+
+    with pytest.raises(ReportScheduleInvalidError) as exc_info:
+        cmd.validate()
+    messages = _get_validation_messages(exc_info)
+    assert "extra" in messages
+    assert "NATIVE_FILTER-deleted" in messages["extra"]
+
+
+def _deleted_anchor_model(mocker: MockerFixture) -> Mock:
+    """A deactivated report whose stored anchor points at a deleted tab."""
+    model = _make_model(mocker, model_type=ReportScheduleType.REPORT, database_id=None)
+    model.active = False
+    model.dashboard.position_json = '{"TAB-live": {}}'
+    model.extra = {"dashboard": {"anchor": "TAB-deleted"}}
+    return model
+
+
+@patch.dict(
+    "superset.extensions.feature_flag_manager._feature_flags",
+    {"ALERT_REPORT_TABS": True},
+)
+def test_reenable_rejected_when_stored_anchor_tab_was_deleted(
+    mocker: MockerFixture,
+) -> None:
+    model = _deleted_anchor_model(mocker)
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
+
+    with pytest.raises(ReportScheduleInvalidError) as exc_info:
+        cmd.validate()
+    messages = _get_validation_messages(exc_info)
+    assert "extra" in messages
+    assert "invalid tab ids" in messages["extra"].lower()
+
+
+@patch.dict(
+    "superset.extensions.feature_flag_manager._feature_flags",
+    {"ALERT_REPORT_TABS": False},
+)
+def test_reenable_accepted_for_deleted_tab_while_tabs_flag_is_off(
+    mocker: MockerFixture,
+) -> None:
+    """A stale tab id must not block the toggle when tabs are never applied.
+
+    ``get_dashboard_urls`` ignores ``anchor``/``activeTabs`` while
+    ``ALERT_REPORT_TABS`` is off, and the modal shows no tab picker, so
+    refusing the re-enable would strand a report the user cannot repair.
+    """
+    model = _deleted_anchor_model(mocker)
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
+
+    cmd.validate()
+
+
+@patch.dict(
+    "superset.extensions.feature_flag_manager._feature_flags",
+    {"ALERT_REPORT_TABS": True},
+)
+def test_reenable_accepted_for_attachment_free_alert(
+    mocker: MockerFixture,
+) -> None:
+    """An alert that sends no attachment never applies its stored ids.
+
+    It links to the plain dashboard, so a deleted filter or tab cannot change
+    what it delivers and must not block switching it back on.
+    """
+    model = _stale_extra_model(mocker, active=False)
+    model.type = ReportScheduleType.ALERT
+    # An alert requires a database; without one it would fail validation for
+    # an unrelated reason and prove nothing about the stored extra.
+    model.database_id = 5
+    model.report_format = ReportDataFormat.NONE
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
+
+    cmd.validate()
+
+
+def test_reenable_accepted_when_stored_references_are_live(
+    mocker: MockerFixture,
+) -> None:
+    """A clean report still toggles back on."""
+    model = _stale_extra_model(mocker, active=False)
+    model.extra["dashboard"]["nativeFilters"][0]["nativeFilterId"] = (
+        "NATIVE_FILTER-live"
+    )
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
+
+    cmd.validate()  # should not raise
+
+
+def test_metadata_edit_not_blocked_by_a_stale_stored_filter(
+    mocker: MockerFixture,
+) -> None:
+    """Only the re-enable transition consults the stored extra.
+
+    An unrelated edit (here, a rename) on an already-deactivated report must
+    stay possible, otherwise a report with a stale filter becomes uneditable
+    and the user cannot fix it.
+    """
+    model = _stale_extra_model(mocker, active=False)
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"name": "renamed"})
+
+    cmd.validate()  # should not raise
+
+
+def test_deactivating_not_blocked_by_a_stale_stored_filter(
+    mocker: MockerFixture,
+) -> None:
+    """Switching a report off is always allowed."""
+    model = _stale_extra_model(mocker, active=True)
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"active": False})
+
+    cmd.validate()  # should not raise
+
+
+def test_submitted_extra_still_wins_over_the_stored_one(
+    mocker: MockerFixture,
+) -> None:
+    """Re-enabling while fixing the filter in the same PUT must succeed."""
+    model = _stale_extra_model(mocker, active=False)
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(
+        model_id=1,
+        data={
+            "active": True,
+            "extra": {
+                "dashboard": {
+                    "nativeFilters": [
+                        {
+                            "nativeFilterId": "NATIVE_FILTER-live",
+                            "columnName": "state",
+                            "filterType": "filter_select",
+                            "filterValues": ["TX"],
+                        }
+                    ]
+                }
+            },
+        },
+    )
+
     cmd.validate()  # should not raise

@@ -1434,6 +1434,23 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
             );
           }
           const anchor = currentAlert?.extra?.dashboard?.anchor;
+          // Clearing a deleted tab silently left the field reading "Select a
+          // tab" with no hint that the report had lost the tab it targeted,
+          // so say what happened and that the report needs a new one.
+          const clearDeletedAnchor = () => {
+            updateAnchorState(undefined);
+            // Only explain it when the tab picker is actually shown. Without
+            // one there is nothing to reselect, and with tabs off a dashboard
+            // switch leaves the previous dashboard's anchor behind, so the
+            // message would claim a tab was deleted when none was.
+            if (tabsEnabled && attachmentControlsVisible) {
+              addDangerToast(
+                t(
+                  'The dashboard tab this report was sending no longer exists. Select a tab before saving, or the report will send the whole dashboard.',
+                ),
+              );
+            }
+          };
           if (anchor) {
             try {
               const parsedAnchor = JSON.parse(anchor);
@@ -1450,14 +1467,14 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                 const isValidSubset =
                   allTabs && parsedAnchor.every(tab => tab in allTabs);
                 if (!isValidSubset) {
-                  updateAnchorState(undefined);
+                  clearDeletedAnchor();
                 }
               } else {
                 throw new Error('Parsed value is not an array');
               }
             } catch (error) {
               if (!allTabs || !(anchor in allTabs)) {
-                updateAnchorState(undefined);
+                clearDeletedAnchor();
               }
             }
           } else if (nativeFilters?.all) {
@@ -1474,6 +1491,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     dashboard,
     tabsEnabled,
     filtersEnabled,
+    attachmentControlsVisible,
     currentAlert?.extra,
     addDangerToast,
   ]);

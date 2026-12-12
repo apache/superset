@@ -335,16 +335,63 @@ class BaseReportScheduleCommand(BaseCommand):
         ):
             raise ReportScheduleForbiddenError()
 
+    def _is_reactivating(self, model: Any) -> bool:
+        """Whether this update switches an inactive report back on."""
+        return bool(
+            self._properties.get("active", getattr(model, "active", False))
+        ) and not getattr(model, "active", False)
+
+    def _stored_extra_to_revalidate(self, model: Any) -> ReportScheduleExtra | None:
+        """
+        The stored extra a re-enable must re-check: only what delivery applies.
+
+        An attachment-free alert links to the plain dashboard, so its stored
+        filter and tab ids are never applied, and the tab anchors are also
+        ignored while ``ALERT_REPORT_TABS`` is off. The modal cannot edit
+        either in those cases, so refusing the re-enable over them would leave
+        the report impossible to switch back on from the UI.
+        """
+        report_type = self._properties.get("type", getattr(model, "type", None))
+        report_format = self._properties.get(
+            "report_format",
+            getattr(model, "report_format", ReportDataFormat.PNG),
+        )
+        if not self._delivers_content(report_type, report_format):
+            return None
+
+        extra: ReportScheduleExtra | None = getattr(model, "extra", None)
+        if extra is None or is_feature_enabled("ALERT_REPORT_TABS"):
+            return extra
+
+        dashboard_state = extra.get("dashboard")
+        if not isinstance(dashboard_state, dict):
+            return extra
+        untabbed = {
+            key: value
+            for key, value in dashboard_state.items()
+            if key not in ("anchor", "activeTabs")
+        }
+        return cast(ReportScheduleExtra, {**extra, "dashboard": untabbed})
+
     def _validate_report_extra(  # noqa: C901
         self, exceptions: list[ValidationError]
     ) -> None:
         extra: ReportScheduleExtra | None = self._properties.get("extra")
         dashboard = self._properties.get("dashboard")
+        model = getattr(self, "_model", None)
 
         # On PUT requests, dashboard may not be in the payload — fall back to the model
         if dashboard is None:
-            model = getattr(self, "_model", None)
             dashboard = getattr(model, "dashboard", None)
+
+        # Switching a report back on must re-check what it already refers to: the
+        # list toggle sends only ``active``, so without this the stored filter and
+        # tab ids are never validated and a report whose filter was deleted is
+        # re-enabled and then delivers the unfiltered dashboard. Scoped to the
+        # off→on transition so an unrelated edit can still save, leaving the user
+        # able to repair a report that refers to something deleted.
+        if extra is None and model is not None and self._is_reactivating(model):
+            extra = self._stored_extra_to_revalidate(model)
 
         if extra is None or dashboard is None:
             return
@@ -485,7 +532,7 @@ class BaseReportScheduleCommand(BaseCommand):
                     break
                 valid_filter_ids = {
                     f["id"]
-                    for f in json_metadata.get("native_filter_configuration", [])
+                    for f in json_metadata.get("native_filter_configuration") or []
                     if "id" in f
                 }
             if filter_id not in valid_filter_ids:

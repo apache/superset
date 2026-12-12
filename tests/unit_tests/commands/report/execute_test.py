@@ -38,6 +38,7 @@ from superset.commands.report.exceptions import (
     ReportScheduleAlertGracePeriodError,
     ReportScheduleClientErrorsException,
     ReportScheduleCsvFailedError,
+    ReportScheduleDashboardReferenceMissingError,
     ReportScheduleExecuteUnexpectedError,
     ReportScheduleExecutorAccessDeniedError,
     ReportScheduleExecutorNotFoundError,
@@ -4379,6 +4380,7 @@ def _make_notification_state(
     schedule.working_timeout = None
     schedule.recipients = []
     schedule.editors = []
+    schedule.missing_dashboard_references.return_value = []
 
     if has_chart:
         schedule.chart = mocker.Mock()
@@ -4761,6 +4763,7 @@ def _make_state_instance(
     schedule.last_state = last_state
     schedule.grace_period = grace_period
     schedule.working_timeout = working_timeout
+    schedule.missing_dashboard_references.return_value = []
     schedule.last_eval_dttm = datetime.utcnow()
     schedule.name = "Test"
     schedule.editors = []
@@ -7329,6 +7332,7 @@ def _make_missing_executor_schedule(mocker: MockerFixture, target: str) -> Any:
     schedule.last_state = ReportState.NOOP
     schedule.grace_period = 3600
     schedule.working_timeout = 3600
+    schedule.missing_dashboard_references.return_value = []
     schedule.last_eval_dttm = datetime.utcnow()
     schedule.include_cta = True
     schedule.retry_on_failure = True
@@ -7814,3 +7818,129 @@ def test_crashed_dashboard_reports_friendly_error(
 
     assert "unexpected error" in str(exc_info.value)
     assert "Failed taking a screenshot" not in str(exc_info.value)
+
+
+# --- A run that cannot honor a referenced filter/tab must not report Success ---
+
+
+def _reference_report_state(
+    mocker: MockerFixture, missing: list[str]
+) -> BaseReportState:
+    mock_report_schedule: ReportSchedule = mocker.Mock(spec=ReportSchedule)
+    mock_report_schedule.chart = False
+    mock_report_schedule.chart_id = None
+    mock_report_schedule.dashboard_id = 123
+    mock_report_schedule.force_screenshot = False
+    mock_report_schedule.type = "report_type"
+    mock_report_schedule.report_format = "report_format"
+    mock_report_schedule.editors = []
+    mock_report_schedule.recipients = []
+    mock_report_schedule.extra = {
+        "dashboard": {
+            "anchor": None,
+            "dataMask": None,
+            "activeTabs": None,
+            "urlParams": None,
+        }
+    }
+    mock_report_schedule.get_native_filters_params.return_value = (  # type: ignore
+        "()",
+        [],
+    )
+    mock_report_schedule.missing_dashboard_references.return_value = missing  # type: ignore
+    state: BaseReportState = BaseReportState(
+        mock_report_schedule, "January 1, 2021", "execution_id_example"
+    )
+    state._report_schedule = mock_report_schedule
+    return state
+
+
+def test_send_refuses_a_report_whose_filter_was_deleted(
+    mocker: MockerFixture,
+) -> None:
+    """Delivery must stop rather than send the unfiltered dashboard."""
+    state = _reference_report_state(mocker, ["native filter NATIVE_FILTER-deleted"])
+    mocker.patch.object(BaseReportState, "_validate_recipients_policy")
+    content = mocker.patch.object(BaseReportState, "_get_notification_content")
+    send = mocker.patch.object(BaseReportState, "_send")
+
+    with pytest.raises(ReportScheduleDashboardReferenceMissingError) as exc_info:
+        state.send()
+
+    assert "NATIVE_FILTER-deleted" in str(exc_info.value)
+    # Nothing is rendered or delivered.
+    content.assert_not_called()
+    send.assert_not_called()
+
+
+def test_send_refuses_a_report_whose_tab_was_deleted(
+    mocker: MockerFixture,
+) -> None:
+    state = _reference_report_state(mocker, ["dashboard tab TAB-deleted"])
+    mocker.patch.object(BaseReportState, "_validate_recipients_policy")
+    mocker.patch.object(BaseReportState, "_get_notification_content")
+    send = mocker.patch.object(BaseReportState, "_send")
+
+    with pytest.raises(ReportScheduleDashboardReferenceMissingError) as exc_info:
+        state.send()
+
+    assert "TAB-deleted" in str(exc_info.value)
+    send.assert_not_called()
+
+
+def test_send_proceeds_when_all_references_are_live(
+    mocker: MockerFixture,
+) -> None:
+    state = _reference_report_state(mocker, [])
+    mocker.patch.object(BaseReportState, "_validate_recipients_policy")
+    mocker.patch.object(BaseReportState, "_get_notification_content")
+    send = mocker.patch.object(BaseReportState, "_send")
+
+    state.send()
+
+    send.assert_called_once()
+
+
+def test_missing_reference_error_is_not_retried(mocker: MockerFixture) -> None:
+    """A deleted filter will not come back on a retry, so don't schedule one."""
+    state = _reference_report_state(mocker, [])
+    reset = mocker.patch.object(BaseReportState, "_reset_retry_counter")
+
+    scheduled = state._handle_retry_or_error(
+        "missing references",
+        ReportScheduleDashboardReferenceMissingError(["native filter X"]),
+    )
+
+    assert scheduled is False
+    reset.assert_called_once()
+
+
+def test_success_log_records_each_execution_warning_once(
+    mocker: MockerFixture,
+) -> None:
+    """``create_log`` already prepends the warnings.
+
+    Passing them again as ``error_message`` wrote every warning into the log
+    row twice, which is what made the execution log show the same filter
+    warning repeated.
+    """
+    schedule = mocker.Mock(spec=ReportSchedule)
+    schedule.last_value = None
+    schedule.last_value_row_json = None
+    schedule.last_state = ReportState.SUCCESS
+
+    state = BaseReportState(schedule, datetime.utcnow(), uuid4())
+    state._report_schedule = schedule
+    state._execution_warnings.append("Skipping malformed native filter")
+    mocker.patch.object(BaseReportState, "update_report_schedule")
+    mocker.patch.object(BaseReportState, "_budget_values", return_value=(0.0, None))
+
+    mock_db = mocker.patch("superset.commands.report.execute.db")
+    working_log = mocker.Mock()
+    mock_db.session.query.return_value.filter.return_value.first.return_value = (
+        working_log
+    )
+
+    state._record_success()
+
+    assert working_log.error_message == "Skipping malformed native filter"

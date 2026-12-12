@@ -917,3 +917,152 @@ def test_get_native_filters_params_tolerates_unreadable_dashboard_metadata():
 
         assert "NATIVE_FILTER-2" in result
         assert warnings == []
+
+
+def _reference_report(
+    *,
+    dashboard_metadata: object = None,
+    position_json: str | None = None,
+    native_filter_ids: list[str] | None = None,
+    anchor: str | None = None,
+    active_tabs: list[str] | None = None,
+) -> ReportSchedule:
+    """Build a report whose stored ``extra`` references the given objects."""
+    from superset.models.dashboard import Dashboard
+    from superset.utils import json
+
+    report_schedule = ReportSchedule()
+    report_schedule.dashboard = Dashboard(
+        json_metadata=(
+            dashboard_metadata
+            if isinstance(dashboard_metadata, str) or dashboard_metadata is None
+            else json.dumps(dashboard_metadata)
+        ),
+        position_json=position_json,
+    )
+    dashboard_state: dict[str, Any] = {}
+    if native_filter_ids is not None:
+        dashboard_state["nativeFilters"] = [
+            {
+                "nativeFilterId": filter_id,
+                "columnName": "region",
+                "filterType": "filter_select",
+                "filterValues": ["TX"],
+            }
+            for filter_id in native_filter_ids
+        ]
+    if anchor is not None:
+        dashboard_state["anchor"] = anchor
+    if active_tabs is not None:
+        dashboard_state["activeTabs"] = active_tabs
+    report_schedule.extra = {"dashboard": dashboard_state}  # type: ignore[typeddict-item]
+    return report_schedule
+
+
+def test_missing_dashboard_references_flags_a_deleted_filter() -> None:
+    """A stored filter id absent from the live dashboard is reported."""
+    report_schedule = _reference_report(
+        dashboard_metadata={"native_filter_configuration": [{"id": "NATIVE_FILTER-1"}]},
+        native_filter_ids=["NATIVE_FILTER-2"],
+    )
+
+    missing = report_schedule.missing_dashboard_references()
+
+    assert len(missing) == 1
+    assert "NATIVE_FILTER-2" in missing[0]
+
+
+def test_missing_dashboard_references_passes_a_live_filter() -> None:
+    report_schedule = _reference_report(
+        dashboard_metadata={"native_filter_configuration": [{"id": "NATIVE_FILTER-2"}]},
+        native_filter_ids=["NATIVE_FILTER-2"],
+    )
+
+    assert report_schedule.missing_dashboard_references() == []
+
+
+def test_missing_dashboard_references_flags_a_deleted_anchor_tab() -> None:
+    """A stored single-tab anchor absent from the live layout is reported."""
+    report_schedule = _reference_report(
+        position_json='{"TAB-live": {}}',
+        anchor="TAB-deleted",
+    )
+
+    missing = report_schedule.missing_dashboard_references()
+
+    assert len(missing) == 1
+    assert "TAB-deleted" in missing[0]
+
+
+def test_missing_dashboard_references_flags_a_deleted_tab_in_a_list_anchor() -> None:
+    from superset.utils import json
+
+    report_schedule = _reference_report(
+        position_json='{"TAB-live": {}}',
+        anchor=json.dumps(["TAB-live", "TAB-deleted"]),
+    )
+
+    missing = report_schedule.missing_dashboard_references()
+
+    assert len(missing) == 1
+    assert "TAB-deleted" in missing[0]
+
+
+def test_missing_dashboard_references_flags_deleted_active_tabs() -> None:
+    report_schedule = _reference_report(
+        position_json='{"TAB-live": {}}',
+        active_tabs=["TAB-live", "TAB-deleted"],
+    )
+
+    missing = report_schedule.missing_dashboard_references()
+
+    assert len(missing) == 1
+    assert "TAB-deleted" in missing[0]
+
+
+def test_missing_dashboard_references_passes_live_tabs() -> None:
+    from superset.utils import json
+
+    report_schedule = _reference_report(
+        position_json='{"TAB-live": {}, "TAB-other": {}}',
+        anchor=json.dumps(["TAB-live", "TAB-other"]),
+        active_tabs=["TAB-live"],
+    )
+
+    assert report_schedule.missing_dashboard_references() == []
+
+
+def test_missing_dashboard_references_tolerates_unreadable_dashboard_state() -> None:
+    """An unreadable dashboard yields no references rather than failing a run."""
+    for metadata in ("{not json", "[]", "null", {"native_filter_configuration": 3}):
+        report_schedule = _reference_report(
+            dashboard_metadata=metadata,
+            native_filter_ids=["NATIVE_FILTER-2"],
+        )
+
+        assert report_schedule.missing_dashboard_references() == []
+
+    for position in ("{not json", "[]", "null"):
+        report_schedule = _reference_report(
+            position_json=position,
+            anchor="TAB-deleted",
+        )
+
+        assert report_schedule.missing_dashboard_references() == []
+
+
+def test_missing_dashboard_references_flags_a_tab_on_an_empty_layout() -> None:
+    """An absent layout has no tabs, matching how create/update validate them."""
+    report_schedule = _reference_report(position_json=None, anchor="TAB-deleted")
+
+    missing = report_schedule.missing_dashboard_references()
+
+    assert len(missing) == 1
+    assert "TAB-deleted" in missing[0]
+
+
+def test_missing_dashboard_references_without_a_dashboard() -> None:
+    report_schedule = ReportSchedule()
+    report_schedule.extra = {"dashboard": {"anchor": "TAB-deleted"}}
+
+    assert report_schedule.missing_dashboard_references() == []

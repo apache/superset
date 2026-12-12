@@ -3622,6 +3622,40 @@ test('stale JSON array anchor is cleared without crash or toast', async () => {
   }
 });
 
+test('deleted anchor tab is explained instead of silently cleared', async () => {
+  const staleAnchor = JSON.stringify(['TAB-abc', 'TAB-missing']);
+  setupAnchorMocks({}, staleAnchor, {
+    all_tabs: { 'TAB-abc': 'Tab ABC' },
+    tab_tree: [{ title: 'Tab ABC', value: 'TAB-abc' }],
+  });
+
+  const store = createStore({}, reducerIndex);
+
+  try {
+    render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+      store,
+    });
+
+    await userEvent.click(screen.getByTestId('contents-panel'));
+    await screen.findByText(/test dashboard/i);
+
+    await waitFor(
+      () => {
+        const toasts = (store.getState() as Record<string, unknown>)
+          .messageToasts as { text: string }[];
+        expect(
+          toasts.some((toast: { text: string }) =>
+            toast.text.includes('no longer exists'),
+          ),
+        ).toBe(true);
+      },
+      { timeout: 10000 },
+    );
+  } finally {
+    restoreAnchorMocks();
+  }
+});
+
 test('tabs API failure shows danger toast via Redux store', async () => {
   fetchMock.removeRoute(tabsEndpoint);
   fetchMock.get(tabsEndpoint, 500, { name: tabsEndpoint });
