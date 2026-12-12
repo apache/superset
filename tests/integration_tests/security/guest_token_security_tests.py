@@ -424,6 +424,89 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
                 }
             )
 
+    def _drill_by_query_context(self, queries: list[Mock]) -> Mock:
+        """A Drill By request from the "Girls" table chart, grouped by gender."""
+        return Mock(
+            datasource=self.datasource,
+            form_data={
+                "dashboardId": self.dash.id,
+                "slice_id": 0,
+                "chart_id": self.chart.id,
+                "groupby": ["gender"],
+            },
+            slice_=None,
+            queries=queries,
+            result_type="full",
+        )
+
+    def test_raise_for_access__drill_by_modal_request(self) -> None:
+        """
+        Drill By: the query the Drill By modal sends for a table chart (the
+        drilled column plus the chart's own metrics) is accepted.
+        """
+        g.user = self.authorized_guest
+        metrics: list[Any] = self.chart.params_dict["metrics"]
+        security_manager.raise_for_access(
+            query_context=self._drill_by_query_context(
+                [
+                    Mock(
+                        columns=["gender"],
+                        metrics=metrics,
+                        orderby=[[metrics[0], False]],
+                        is_timeseries=False,
+                        granularity=None,
+                        series_limit_metric=None,
+                        timeseries_limit_metric=None,
+                        result_type="full",
+                    )
+                ]
+            )
+        )
+
+    def test_raise_for_access__drill_by_query_not_built_from_chart(self) -> None:
+        """
+        Drill By is denied when the executed query is not the source chart's
+        query regrouped by drillable dimensions: an adhoc column, an ungrouped
+        query, or a metric the chart does not have.
+        """
+        g.user = self.authorized_guest
+        metrics: list[Any] = self.chart.params_dict["metrics"]
+        adhoc_column: dict[str, Any] = {
+            "label": "x",
+            "sqlExpression": "UPPER(name)",
+            "expressionType": "SQL",
+        }
+        other_metric: dict[str, Any] = {
+            "expressionType": "SQL",
+            "sqlExpression": "MAX(num)",
+            "label": "m",
+        }
+        cases: dict[str, dict[str, Any]] = {
+            "adhoc column": {"columns": ["gender", adhoc_column], "metrics": metrics},
+            "ungrouped query": {"columns": ["gender"], "metrics": None},
+            "metric not on chart": {"columns": ["gender"], "metrics": [other_metric]},
+            "order-by not on chart": {
+                "columns": ["gender"],
+                "metrics": metrics,
+                "orderby": [[other_metric, True]],
+            },
+        }
+        for name, fields in cases.items():
+            query: Mock = Mock(
+                orderby=[],
+                is_timeseries=False,
+                granularity=None,
+                series_limit_metric=None,
+                timeseries_limit_metric=None,
+                result_type="full",
+            )
+            query.configure_mock(**fields)
+            with self.subTest(name):
+                with self.assertRaises(SupersetSecurityException):  # noqa: PT027
+                    security_manager.raise_for_access(
+                        query_context=self._drill_by_query_context([query])
+                    )
+
     def test_raise_for_access__drill_by_chart_not_on_dashboard(self):
         """
         Drill By is denied when chart_id refers to a chart that is not on the
