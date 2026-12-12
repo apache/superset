@@ -134,6 +134,9 @@ class CreateSemanticViewCommand(BaseCommand):
         # No lock yet: it would be held across the provider call.
         self._validate_uniqueness(name, layer_uuid, configuration, lock=False)
         try:
+            configuration = layer.implementation.prepare_view_configuration(
+                name, configuration
+            )
             view: SemanticViewABC | None = layer.implementation.get_semantic_view(
                 name, configuration
             )
@@ -157,6 +160,8 @@ class CreateSemanticViewCommand(BaseCommand):
                     "or the semantic layer is unreachable."
                 )
             ) from None
+
+        self._properties["configuration"] = configuration
 
         # Check again after the lookup, this time locking the layer row until the
         # insert commits, so a concurrent create, rename or restore of the same

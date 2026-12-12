@@ -1101,7 +1101,7 @@ const DashboardBuilder = () => {
                     title={t('Unable to load dashboard')}
                     body={t(
                       `The following filters have the 'Select first filter value by default'
-                    option checked and could not be loaded, which is preventing the dashboard
+                    or 'Auto-select when only one value is available' option checked and could not be loaded, which is preventing the dashboard
                     from rendering: %s`,
                       missingInitialFilters.join(', '),
                     )}
