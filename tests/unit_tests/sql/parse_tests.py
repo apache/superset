@@ -10405,7 +10405,8 @@ def test_extract_tables_cte_folds_only_ascii(
 def test_has_mutation_in_bigquery_script_blocks(sql: str) -> None:
     """Writes inside opaque BigQuery scripting commands must not look read-only."""
     assert SQLScript(sql, "bigquery").has_mutation()
-    assert not SQLScript(
+    # Even a block with no write keyword remains opaque and must stay blocked.
+    assert SQLScript(
         "BEGIN SELECT REPLACE('INSERT', 'UPDATE', 'DELETE'), t.update, `MERGE` "
         "FROM t; -- DELETE FROM t\nEND;",
         "bigquery",
@@ -10430,9 +10431,11 @@ def test_has_mutation_in_bigquery_script_blocks(sql: str) -> None:
         "CASE WHEN TRUE THEN SELECT REPLACE('a', 'a', 'b'); ELSE SELECT 2; END CASE",
     ],
 )
-def test_bigquery_script_case_expressions_are_read_only(body: str) -> None:
-    """Expression branches and control-flow predicates are not statement heads."""
-    assert not SQLScript(f"BEGIN {body}; END;", "bigquery").has_mutation()
+def test_bigquery_script_case_expressions_do_not_prove_read_only(body: str) -> None:
+    """No known write head does not prove an opaque script is a read."""
+    sql = f"BEGIN {body}; END;"
+    assert not SQLStatement._bigquery_body_has_mutation(sql)
+    assert SQLScript(sql, "bigquery").has_mutation()
 
 
 @pytest.mark.parametrize(
@@ -10470,13 +10473,12 @@ def test_bigquery_script_case_statements_preserve_mutations(body: str) -> None:
 @pytest.mark.parametrize(
     "head, tail", [("IF", "THEN SELECT 1; END IF"), ("WHILE", "DO SELECT 1; END WHILE")]
 )
-def test_bigquery_script_function_predicates_are_read_only(
+def test_bigquery_script_function_predicates_do_not_prove_read_only(
     head: str, tail: str
 ) -> None:
-    """A command's opaque body can start with a predicate, not a statement."""
-    assert not SQLScript(
-        f"{head} REPLACE('a', 'a', 'b') = 'b' {tail};", "bigquery"
-    ).has_mutation()
+    """A predicate scan cannot prove a command's opaque body is read-only."""
+    sql = f"{head} REPLACE('a', 'a', 'b') = 'b' {tail};"
+    assert SQLScript(sql, "bigquery").has_mutation()
 
 
 @pytest.mark.parametrize(
@@ -10694,7 +10696,9 @@ def test_tsql_select_into_in_batches(engine: str, batch: str, target: str) -> No
     """Table creation is a write, retaining each engine's variable-INTO policy."""
     sql = batch.format(select=f"SELECT 1 AS n INTO {target}")
     assert SQLScript(sql, engine).has_mutation() is (
-        engine == "mssql" or target != "@tablevar"
+        engine == "mssql"
+        or target != "@tablevar"
+        or batch == "BEGIN SELECT 0; BEGIN {select} END END"
     )
 
 
@@ -11039,3 +11043,153 @@ def test_has_aliases_not_a_select() -> None:
     """A statement without an outermost SELECT can't be checked for aliases."""
     statement = SQLStatement("SHOW TABLES", "trino")
     assert statement._has_aliases("SHOW TABLES", {0: "_col0"}) is False
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        (engine, sql)
+        for engine in ["sybase", "mssql", "postgresql", "mysql", "bigquery"]
+        for sql in [
+            "FETCH vendor_option",
+            "SHOW vendor_option extra",
+            "EXPLAIN vendor_option",
+        ]
+        if (engine, sql) != ("mysql", "EXPLAIN vendor_option")
+    ],
+)
+def test_unclassified_command_fails_closed(engine: str, sql: str) -> None:
+    """An opaque command is not evidence that its body is read-only."""
+    statement = SQLStatement(sql, engine)
+    assert statement.is_mutating()
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize(
+    "engine", ["sybase", "mssql", "postgresql", "mysql", "bigquery"]
+)
+@pytest.mark.parametrize("sql", ["SELECT", "SELECT (SELECT)"])
+def test_incomplete_select_fails_closed(engine: str, sql: str) -> None:
+    """A partial SELECT tree must not count as a classified read."""
+    assert SQLStatement(sql, engine).is_mutating()
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["sybase", "mssql"])
+@pytest.mark.parametrize(
+    "sql", ["BEGIN vendor_option END", "PRINT", "GO vendor_option", "IF 1=1 SELECT"]
+)
+def test_tsql_unclassified_batch_fails_closed(engine: str, sql: str) -> None:
+    """A token scan finding no write keyword cannot validate an opaque batch."""
+    assert SQLStatement(sql, engine).is_mutating()
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", sorted(SQLGLOT_DIALECTS))
+@pytest.mark.parametrize("nested", [False, True])
+def test_opaque_command_ast_fails_closed_for_all_dialects(
+    engine: str, nested: bool
+) -> None:
+    """The shared classifier must reject opaque nodes, including nested ones."""
+    command = exp.Command(this="VENDOR_OPTION", expression=exp.Literal.string("body"))
+    ast = exp.Block(expressions=[command]) if nested else command
+    assert SQLStatement(ast=ast, engine=engine).is_mutating()
+
+
+@pytest.mark.parametrize(
+    "engine", ["sybase", "mssql", "postgresql", "mysql", "bigquery"]
+)
+def test_standalone_expression_is_not_a_classified_read(engine: str) -> None:
+    """A name parsed as a column is not a complete read-only statement."""
+    assert SQLStatement("vendor_option", engine).is_mutating()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT CURRENT_TIMESTAMP",
+        "SELECT CURRENT_DATE()",
+        "SELECT CAST('2000-01-01' AS DATETIME)",
+        "SELECT CAST(1 AS TIMESTAMP)",
+    ],
+)
+def test_sybase_classified_datetime_reads_remain_read_only(sql: str) -> None:
+    """The fail-closed gate does not confuse date-time reads with row-version DDL."""
+    assert not SQLStatement(sql, "sybase").is_mutating()
+    assert not SQLScript(sql, "sybase").has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["sybase", "mssql"])
+@pytest.mark.parametrize("sql", ["IF 1=1 vendor_option", "WHILE 1=1 vendor_option"])
+def test_unclassified_control_flow_statement_fails_closed(
+    engine: str, sql: str
+) -> None:
+    """A structured wrapper does not classify its expression-shaped body."""
+    assert SQLStatement(sql, engine).is_mutating()
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "BEGIN vendor_option; END;",
+        "IF TRUE THEN vendor_option; END IF;",
+        "LOOP vendor_option; END LOOP;",
+    ],
+)
+def test_unclassified_bigquery_source_fails_closed(sql: str) -> None:
+    """The preserved script source is not safe merely because no write was found."""
+    assert SQLScript(sql, "bigquery").has_mutation()
+
+
+def test_unclassified_mysql_retry_fails_closed(mocker: MockerFixture) -> None:
+    """A successful dialect retry must still classify the returned command."""
+    mocker.patch(
+        "superset.sql.parse.sqlglot.parse",
+        side_effect=[
+            sqlglot.errors.ParseError("base parse failed"),
+            [exp.Command(this="FETCH", expression=exp.Literal.string("vendor_option"))],
+        ],
+    )
+    assert SQLScript("SELECT `x` FROM t", "base").has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["sybase", "mssql"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "FETCH NEXT FROM c INTO @v vendor_option",
+        "DECLARE c CURSOR FOR SELECT",
+        "DECLARE c CURSOR FOR SELECT 1 vendor_option extra",
+        "PRINT 1 vendor_option",
+        "PRINT 1, 2",
+        "BEGIN vendor_option END",
+        "SET NOCOUNT ON vendor_option",
+        "IF 1=1 PRINT",
+    ],
+)
+def test_read_command_exemptions_require_complete_syntax(engine: str, sql: str) -> None:
+    """Read exceptions must not admit unknown tails or incomplete inner SQL."""
+    assert SQLStatement(sql, engine).is_mutating()
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize(
+    "engine", ["sybase", "mssql", "postgresql", "mysql", "bigquery"]
+)
+def test_incomplete_set_fails_closed(engine: str) -> None:
+    """An empty SET is not a classified session-setting statement."""
+    assert SQLStatement("SET", engine).is_mutating()
+    assert SQLScript("SET", engine).has_mutation()
+
+
+@pytest.mark.parametrize(
+    "engine", ["sybase", "mssql", "postgresql", "mysql", "bigquery"]
+)
+@pytest.mark.parametrize(
+    "sql", ["SELECT 1 AS", "SELECT (SELECT 1 AS)", "SELECT 1 AS; SELECT 2"]
+)
+def test_dropped_alias_remains_blocked(engine: str, sql: str) -> None:
+    """Parsing must not silently discard a dangling AS and authorize a read."""
+    with pytest.raises(SupersetParseError):
+        SQLScript(sql, engine)

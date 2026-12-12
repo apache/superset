@@ -73,6 +73,13 @@ read-only inside supported batches, as do table aliases in joins such as
 `SELECT * FROM a JOIN b AS send ON conversation.id = b.id`. Use database-level
 permissions to enforce read-only access in addition to Superset's SQL classification.
 
+With **Allow DML** disabled, an unclassified statement is blocked even when no
+known write keyword is found. This includes unknown commands, incomplete queries,
+and opaque scripting bodies that cannot be fully classified. In particular,
+BigQuery opaque control-flow scripts remain blocked even if a token scan finds
+no writes. Recognized metadata reads, supported cursor operations, and fully
+parsed date-time expressions remain read-only.
+
 ### Public
 
 The **Public** role is the most restrictive built-in role, designed specifically for anonymous/unauthenticated
