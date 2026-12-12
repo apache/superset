@@ -183,6 +183,31 @@ def test_epoch_templates_convert_values_before_the_epoch(
         assert conn.execute(text(sql)).scalar() == expected
 
 
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (-1, datetime(1970, 1, 1, 4, 59, 59, 999000)),
+        (0, datetime(1970, 1, 1, 5, 0, 0)),
+        (1, datetime(1970, 1, 1, 5, 0, 0, 1000)),
+    ],
+)
+def test_epoch_ms_template_follows_a_non_utc_session_time_zone(
+    engine: Engine, value: int, expected: datetime
+) -> None:
+    """
+    Both branches of the epoch_ms template convert to the session time zone,
+    so values on either side of the epoch stay contiguous.
+    """
+    template = MySQLEngineSpec.epoch_ms_to_dttm()
+    sql = (
+        f"SELECT {template.format(col='v')} "  # noqa: S608
+        f"FROM (SELECT CAST({value} AS SIGNED) AS v) AS t"
+    )
+    with engine.connect() as conn:
+        conn.execute(text("SET time_zone = '+05:00'"))
+        assert conn.execute(text(sql)).scalar() == expected
+
+
 @pytest.fixture(scope="module")
 def no_tls_container() -> Iterator[MySqlContainer]:
     """A server with TLS fully disabled, to test the fail-closed guarantee.
