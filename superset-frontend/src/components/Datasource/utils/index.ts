@@ -381,18 +381,18 @@ export async function fetchColumnUsage(
   ) {
     batches.push(columns.slice(start, start + COLUMN_USAGE_BATCH_SIZE));
   }
-  const responses = await Promise.all(
-    batches.map(batch =>
-      SupersetClient.post({
-        endpoint: `/api/v1/dataset/${datasetId}/column_usage`,
-        jsonPayload: { columns: batch },
-        signal,
-      }),
-    ),
-  );
-  return mergeColumnUsage(
-    responses.map(({ json }) => json.result as ColumnUsage),
-  );
+  // Sequential on purpose: every request rescans all charts of the dataset,
+  // and the first failure stops the remaining requests.
+  const results: ColumnUsage[] = [];
+  for (const batch of batches) {
+    const { json } = await SupersetClient.post({
+      endpoint: `/api/v1/dataset/${datasetId}/column_usage`,
+      jsonPayload: { columns: batch },
+      signal,
+    });
+    results.push(json.result as ColumnUsage);
+  }
+  return mergeColumnUsage(results);
 }
 
 export function listColumnUsage(usage: ColumnUsage): ColumnUsageEntry[] {
