@@ -124,7 +124,7 @@ dependencies = [
     "tzdata",
     "waitress; sys_platform == 'win32'",
     "watchdog>=7.1.0",
-    "wtforms>=3.3.0, <4",
+    "wtforms>=3.3.2, <4",
     "wtforms-json",
     "xlsxwriter>=3.3.3, <3.4",
 ]
