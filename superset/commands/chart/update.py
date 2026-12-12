@@ -175,16 +175,21 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
             ]
             touch_dashboards(affected_dashboards)
 
-        if "query_context" in self._properties:
-            # A concurrent save can replace the loaded context without changing the
-            # datasource. Write the requested value even if it equals the loaded one.
-            self._model.query_context = self._properties["query_context"]
-            flag_modified(self._model, "query_context")
+        # A concurrent save can replace the loaded query definition without
+        # changing the datasource. Write each requested value even if it equals
+        # the loaded one, so params and query_context persist as a pair.
+        for key in ("params", "viz_type", "query_context"):
+            if key in self._properties:
+                setattr(self._model, key, self._properties[key])
+                flag_modified(self._model, key)
 
         return ChartDAO.update(self._model, self._properties)
 
     def _fence_values(self, expected: dict[str, object]) -> None:
-        """Conditionally acquire the write fence without changing stored values."""
+        """Conditionally acquire the write fence without changing stored values.
+
+        See docs/decisions/chart-query-write-consistency.md for write invariants.
+        """
         table: Table = Slice.__table__
         # Core UPDATE avoids ORM history for the guard. Pin onupdate columns to
         # themselves so acquiring the fence does not change audit timestamps.
