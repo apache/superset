@@ -100,7 +100,7 @@ afterEach(() => {
 });
 
 test('renders tabs container with correct test attributes', () => {
-  render(<TabsRenderer {...mockProps} />);
+  render(<TabsRenderer {...mockProps} />, { useRedux: true });
 
   const tabsContainer = screen.getByTestId('dashboard-component-tabs');
 
@@ -109,14 +109,16 @@ test('renders tabs container with correct test attributes', () => {
 });
 
 test('renders LineEditableTabs with correct props', () => {
-  render(<TabsRenderer {...mockProps} />);
+  render(<TabsRenderer {...mockProps} />, { useRedux: true });
 
   const editableTabs = screen.getByTestId('nav-list');
   expect(editableTabs).toBeInTheDocument();
 });
 
 test('applies correct tab bar padding', () => {
-  const { rerender } = render(<TabsRenderer {...mockProps} />);
+  const { rerender } = render(<TabsRenderer {...mockProps} />, {
+    useRedux: true,
+  });
 
   let editableTabs = screen.getByTestId('nav-list');
   expect(editableTabs).toBeInTheDocument();
@@ -134,7 +136,7 @@ test('calls handleClickTab when tab is clicked', () => {
     activeKey: 'tab-2',
     handleClickTab: handleClickTabMock,
   };
-  render(<TabsRenderer {...propsWithTab2Active} />);
+  render(<TabsRenderer {...propsWithTab2Active} />, { useRedux: true });
 
   const tabElement = screen.getByText('Tab 1').closest('[role="tab"]');
   expect(tabElement).not.toBeNull();
@@ -154,7 +156,7 @@ test('shows hover menu in edit mode', () => {
     tabsDragSourceRef: mockRef,
   };
 
-  render(<TabsRenderer {...editModeProps} />);
+  render(<TabsRenderer {...editModeProps} />, { useRedux: true });
 
   const hoverMenu = document.querySelector('.hover-menu');
 
@@ -168,7 +170,7 @@ test('hides hover menu when not in edit mode', () => {
     renderHoverMenu: true,
   };
 
-  render(<TabsRenderer {...viewModeProps} />);
+  render(<TabsRenderer {...viewModeProps} />, { useRedux: true });
 
   const hoverMenu = document.querySelector('.hover-menu');
 
@@ -184,7 +186,7 @@ test('hides hover menu when renderHoverMenu is false', () => {
     tabsDragSourceRef: mockRef,
   };
 
-  render(<TabsRenderer {...noHoverMenuProps} />);
+  render(<TabsRenderer {...noHoverMenuProps} />, { useRedux: true });
 
   const hoverMenu = document.querySelector('.hover-menu');
 
@@ -192,7 +194,10 @@ test('hides hover menu when renderHoverMenu is false', () => {
 });
 
 test('renders with correct tab type based on edit mode', () => {
-  const { rerender } = render(<TabsRenderer {...mockProps} editMode={false} />);
+  const { rerender } = render(
+    <TabsRenderer {...mockProps} editMode={false} />,
+    { useRedux: true },
+  );
 
   let editableTabs = screen.getByTestId('nav-list');
   expect(editableTabs).toBeInTheDocument();
@@ -216,7 +221,7 @@ test('handles default props correctly', () => {
     handleEdit: mockProps.handleEdit,
   };
 
-  render(<TabsRenderer {...minimalProps} />);
+  render(<TabsRenderer {...minimalProps} />, { useRedux: true });
 
   const tabsContainer = screen.getByTestId('dashboard-component-tabs');
 
@@ -231,20 +236,20 @@ test('calls onEdit when edit action is triggered', () => {
     handleEdit: handleEditMock,
   };
 
-  render(<TabsRenderer {...editableProps} />);
+  render(<TabsRenderer {...editableProps} />, { useRedux: true });
 
   expect(screen.getByTestId('nav-list')).toBeInTheDocument();
 });
 
 test('renders tab content correctly', () => {
-  render(<TabsRenderer {...mockProps} />);
+  render(<TabsRenderer {...mockProps} />, { useRedux: true });
 
   expect(screen.getByText('Tab 1 Content')).toBeInTheDocument();
   expect(screen.queryByText('Tab 2 Content')).not.toBeInTheDocument(); // Not active
 });
 
 test('drags from the tab title and shows the drag indicator only then', async () => {
-  render(<TabsRenderer {...draggableTabProps} />);
+  render(<TabsRenderer {...draggableTabProps} />, { useRedux: true });
   const container = screen.getByTestId('dashboard-component-tabs');
   const title = container.querySelector('textarea') as HTMLTextAreaElement;
 
@@ -283,6 +288,7 @@ test('pins the tab bar below the offset supplied by the dashboard', () => {
     <StickyTabsOffsetContext.Provider value={64}>
       <TabsRenderer {...mockProps} />
     </StickyTabsOffsetContext.Provider>,
+    { useRedux: true },
   );
   const container = screen.getByTestId('dashboard-component-tabs');
 
@@ -291,7 +297,7 @@ test('pins the tab bar below the offset supplied by the dashboard', () => {
 });
 
 test('leaves the tab bar in document flow without a dashboard offset', () => {
-  render(<TabsRenderer {...mockProps} />);
+  render(<TabsRenderer {...mockProps} />, { useRedux: true });
   const container = screen.getByTestId('dashboard-component-tabs');
 
   expect(container).not.toHaveStyleRule('position', 'sticky', TAB_BAR);
@@ -302,6 +308,7 @@ test('leaves the tab bar in document flow in edit mode', () => {
     <StickyTabsOffsetContext.Provider value={64}>
       <TabsRenderer {...mockProps} editMode />
     </StickyTabsOffsetContext.Provider>,
+    { useRedux: true },
   );
   const container = screen.getByTestId('dashboard-component-tabs');
 
@@ -332,6 +339,7 @@ test('stacks nested tab bars beneath its own tab bar', () => {
       <StickyTabsOffsetContext.Provider value={64}>
         <TabsRenderer {...mockProps} tabItems={nestedTabItems} />
       </StickyTabsOffsetContext.Provider>,
+      { useRedux: true },
     );
 
     expect(screen.getByTestId('nested-offset')).toHaveTextContent('104');
@@ -367,6 +375,7 @@ test('restacks nested tab bars when its own tab bar reflows', () => {
       <StickyTabsOffsetContext.Provider value={64}>
         <TabsRenderer {...mockProps} tabItems={nestedTabItems} />
       </StickyTabsOffsetContext.Provider>,
+      { useRedux: true },
     );
     expect(screen.getByTestId('nested-offset')).toHaveTextContent('104');
 
@@ -396,6 +405,7 @@ function renderPinnedTabSet(containerTop: number, offset?: number) {
     <StickyTabsOffsetContext.Provider value={offset}>
       <TabsRenderer {...mockProps} />
     </StickyTabsOffsetContext.Provider>,
+    { useRedux: true },
   );
   fireEvent.click(screen.getByText('Tab 2').closest('[role="tab"]')!);
   rectSpy.mockRestore();
