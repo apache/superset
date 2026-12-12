@@ -280,6 +280,51 @@ def test_apply_client_processing_pivot_unknown_metric_raises_validation_error() 
         apply_client_processing(result, form_data)
 
 
+@pytest.mark.parametrize(
+    "result_format", [ChartDataResultFormat.JSON, ChartDataResultFormat.CSV]
+)
+def test_pivot_table_v2_adhoc_labels_named_like_a_verbose_field(
+    result_format: ChartDataResultFormat,
+) -> None:
+    """
+    An adhoc metric or column labelled like a dataset field is still found.
+
+    The result columns are renamed through ``verbose_map`` whatever produced
+    them, so an adhoc label that is also a field name with a verbose name
+    arrives under that verbose name. The chart renders it, so the pivoted
+    export must too.
+    """
+    datasource = MagicMock()
+    datasource.columns = []
+    datasource.data = {
+        "verbose_map": {"region": "Sales Region", "%Res": "% Resolved"},
+        "column_formats": {},
+    }
+    frame = pd.DataFrame({"region": ["east", "west"], "%Res": [0.25, 0.75]})
+    if result_format == ChartDataResultFormat.JSON:
+        data: Any = frame.to_dict("records")
+    else:
+        data = frame.rename(columns=datasource.data["verbose_map"]).to_csv(index=False)
+    result = {"queries": [{"result_format": result_format, "data": data}]}
+    form_data = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": [
+            {"expressionType": "SQL", "sqlExpression": "region", "label": "region"}
+        ],
+        "groupbyColumns": [],
+        "metrics": [
+            {"expressionType": "SQL", "sqlExpression": "AVG(x)", "label": "%Res"}
+        ],
+        "valueFormat": ".2f",
+    }
+
+    processed = apply_client_processing(result, form_data, datasource)
+
+    query = processed["queries"][0]
+    assert query["rowcount"] == 2
+    assert query["colnames"] == [("% Resolved",)]
+
+
 def test_pivot_df_no_cols_no_rows_single_metric():
     """
     Pivot table when no cols/rows and 1 metric are selected.

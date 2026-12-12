@@ -1442,7 +1442,24 @@ def pivot_table_v2(
     Pivot table v2.
     """
     verbose_map = datasource.data["verbose_map"] if datasource else None
-    metrics = get_metric_names(form_data["metrics"], verbose_map)
+
+    def frame_label(label: str) -> str:
+        """Return ``label`` as it appears in ``df``.
+
+        Every result column is renamed through ``verbose_map`` before it gets
+        here (by ``apply_client_processing`` for JSON, by
+        ``QueryContextProcessor.get_data`` for CSV/XLSX), an adhoc metric's or
+        column's own label included, while ``get_metric_names`` and
+        ``get_column_names`` only map saved (string) references.
+        """
+        if label in df.columns or not verbose_map:
+            return label
+        return verbose_map.get(label, label)
+
+    metrics = [
+        frame_label(name)
+        for name in get_metric_names(form_data["metrics"], verbose_map)
+    ]
     # A non-additive metric makes the chart query every rollup level at once:
     # the leaf rows describe the table, the rest are its database-computed
     # totals.
@@ -1459,8 +1476,14 @@ def pivot_table_v2(
     if aggregate_function not in pivot_v2_aggfunc_map:
         aggregate_function = "Sum"
     pivot_options: dict[str, Any] = {
-        "rows": get_column_names(form_data.get("groupbyRows"), verbose_map),
-        "columns": get_column_names(form_data.get("groupbyColumns"), verbose_map),
+        "rows": [
+            frame_label(name)
+            for name in get_column_names(form_data.get("groupbyRows"), verbose_map)
+        ],
+        "columns": [
+            frame_label(name)
+            for name in get_column_names(form_data.get("groupbyColumns"), verbose_map)
+        ],
         "metrics": metrics,
         "aggfunc": aggregate_function,
         "transpose_pivot": bool(form_data.get("transposePivot")),
@@ -1469,9 +1492,12 @@ def pivot_table_v2(
         "show_columns_total": bool(form_data.get("colTotals")),
         "apply_metrics_on_rows": form_data.get("metricsLayout") == "ROWS",
         "show_values_as": percent_mode,
-        "metric_rollup_reducers": get_metric_rollup_reducers(
-            form_data["metrics"], verbose_map
-        ),
+        "metric_rollup_reducers": {
+            frame_label(name): reducer
+            for name, reducer in get_metric_rollup_reducers(
+                form_data["metrics"], verbose_map
+            ).items()
+        },
         "rollup_levels": rollup_levels,
     }
 
