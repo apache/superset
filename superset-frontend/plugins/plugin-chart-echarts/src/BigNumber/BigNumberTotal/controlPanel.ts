@@ -130,6 +130,7 @@ export default {
                     : explore?.form_data?.secondary_metric;
                 const hasSecondaryMetric = Boolean(secondaryMetricValue);
                 const previousSecondaryMetric =
+                  chart?.latestQueryFormData?.secondary_metric ??
                   explore?.form_data?.secondary_metric;
                 const secondaryMetricCleared =
                   Boolean(previousSecondaryMetric) && !hasSecondaryMetric;
@@ -202,9 +203,7 @@ export default {
                 return {
                   columnOptions,
                   verboseMap,
-                  ...(shouldPruneClearedSecondary
-                    ? { removeIrrelevantConditions: true }
-                    : {}),
+                  removeIrrelevantConditions: shouldPruneClearedSecondary,
                 };
               },
             },

@@ -306,7 +306,7 @@ describe('BigNumberTotal controlPanel', () => {
       total: 'Total',
       [COMPLIANCE_RATIO_COLUMN]: 'Ratio (%)',
     });
-    expect(mappedSuccess.removeIrrelevantConditions).toBeUndefined();
+    expect(mappedSuccess.removeIrrelevantConditions).toBe(false);
 
     const exploreWithArrayColumns = {
       controls: { secondary_metric: { value: 'total' } },
@@ -365,7 +365,7 @@ describe('BigNumberTotal controlPanel', () => {
     ]);
     expect(mapped.verboseMap).toEqual({ completed: 'Completed' });
     expect(mapped.verboseMap).not.toHaveProperty(COMPLIANCE_RATIO_COLUMN);
-    expect(mapped.removeIrrelevantConditions).toBeUndefined();
+    expect(mapped.removeIrrelevantConditions).toBe(false);
   });
 
   test('omits __ratio__ when controls.secondary_metric is cleared to null even if form_data still has secondary_metric', () => {
@@ -458,6 +458,111 @@ describe('BigNumberTotal controlPanel', () => {
     expect(mapped.removeIrrelevantConditions).toBe(true);
   });
 
+  test('omits cleared saved secondary_metric and __ratio__ when both controls and form_data are null using chart.latestQueryFormData', () => {
+    const cfControl = findChartOptionControl('conditional_formatting');
+    const mapStateToProps = cfControl!.config.mapStateToProps!;
+
+    const exploreWithClearedControl = {
+      controls: {
+        metric: { value: 'completed' },
+        secondary_metric: { value: null },
+      },
+      form_data: {
+        metric: 'completed',
+        secondary_metric: null,
+      },
+      datasource: {
+        verbose_map: { completed: 'Completed', total: 'Total' },
+      },
+    } as unknown as ControlPanelState;
+
+    const successChart = {
+      chartStatus: 'success',
+      latestQueryFormData: {
+        metric: 'completed',
+        secondary_metric: 'total',
+      },
+      queriesResponse: [
+        {
+          colnames: ['completed', 'total'],
+          coltypes: [GenericDataType.Numeric, GenericDataType.Numeric],
+        },
+      ],
+    };
+
+    const mapped = mapStateToProps(
+      exploreWithClearedControl,
+      {} as never,
+      successChart as never,
+    );
+
+    expect(mapped.columnOptions).toEqual([
+      {
+        value: 'completed',
+        label: 'Completed',
+        dataType: GenericDataType.Numeric,
+      },
+    ]);
+    expect(mapped.verboseMap).not.toHaveProperty(COMPLIANCE_RATIO_COLUMN);
+    expect(mapped.removeIrrelevantConditions).toBe(true);
+  });
+
+  test('omits cleared adhoc secondary_metric and __ratio__ when both controls and form_data are null using chart.latestQueryFormData', () => {
+    const cfControl = findChartOptionControl('conditional_formatting');
+    const mapStateToProps = cfControl!.config.mapStateToProps!;
+
+    const adhocSecondary: AdhocMetricSimple = {
+      expressionType: 'SIMPLE',
+      column: { column_name: 'total' },
+      aggregate: 'SUM',
+      label: 'SUM(total)',
+    };
+
+    const exploreWithClearedAdhoc = {
+      controls: {
+        metric: { value: 'completed' },
+        secondary_metric: { value: null },
+      },
+      form_data: {
+        metric: 'completed',
+        secondary_metric: null,
+      },
+      datasource: {
+        verbose_map: { completed: 'Completed' },
+      },
+    } as unknown as ControlPanelState;
+
+    const successChart = {
+      chartStatus: 'success',
+      latestQueryFormData: {
+        metric: 'completed',
+        secondary_metric: adhocSecondary,
+      },
+      queriesResponse: [
+        {
+          colnames: ['completed', 'SUM(total)'],
+          coltypes: [GenericDataType.Numeric, GenericDataType.Numeric],
+        },
+      ],
+    };
+
+    const mapped = mapStateToProps(
+      exploreWithClearedAdhoc,
+      {} as never,
+      successChart as never,
+    );
+
+    expect(mapped.columnOptions).toEqual([
+      {
+        value: 'completed',
+        label: 'Completed',
+        dataType: GenericDataType.Numeric,
+      },
+    ]);
+    expect(mapped.verboseMap).not.toHaveProperty(COMPLIANCE_RATIO_COLUMN);
+    expect(mapped.removeIrrelevantConditions).toBe(true);
+  });
+
   test('does not duplicate __ratio__ option or overwrite verboseMap when a real metric is literally named __ratio__', () => {
     const cfControl = findChartOptionControl('conditional_formatting');
     const mapStateToProps = cfControl!.config.mapStateToProps!;
@@ -520,7 +625,7 @@ describe('BigNumberTotal controlPanel', () => {
       },
       form_data: {
         metric: 'completed',
-        secondary_metric: 'total',
+        secondary_metric: null,
       },
       datasource: {
         verbose_map: { completed: 'Completed', total: 'Total' },
@@ -529,10 +634,18 @@ describe('BigNumberTotal controlPanel', () => {
 
     const loadingChart = {
       chartStatus: 'loading',
+      latestQueryFormData: {
+        metric: 'completed',
+        secondary_metric: 'total',
+      },
       queriesResponse: [],
     };
     const failedChart = {
       chartStatus: 'failed',
+      latestQueryFormData: {
+        metric: 'completed',
+        secondary_metric: 'total',
+      },
       queriesResponse: [],
     };
 
@@ -542,7 +655,7 @@ describe('BigNumberTotal controlPanel', () => {
       loadingChart as never,
     );
     expect(mappedLoading.columnOptions).toEqual([]);
-    expect(mappedLoading.removeIrrelevantConditions).toBeUndefined();
+    expect(mappedLoading.removeIrrelevantConditions).toBe(false);
 
     const mappedFailed = mapStateToProps(
       exploreWithClearedControl,
@@ -550,7 +663,7 @@ describe('BigNumberTotal controlPanel', () => {
       failedChart as never,
     );
     expect(mappedFailed.columnOptions).toEqual([]);
-    expect(mappedFailed.removeIrrelevantConditions).toBeUndefined();
+    expect(mappedFailed.removeIrrelevantConditions).toBe(false);
   });
 
   test('does not inject synthetic __ratio__ or overwrite verboseMap when a non-numeric metric is literally named __ratio__', () => {
