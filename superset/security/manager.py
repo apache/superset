@@ -2626,6 +2626,12 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         # the view-menu name from the class name; without this entry
         # _is_gamma_pvm grants its permissions to stock Gamma and Alpha.
         "UserRegistrationsRestAPI",
+        # Cache invalidation deletes cached query results for arbitrary
+        # datasource uids with no per-datasource access check, so it is
+        # admin-only like can_warm_up_cache. FAB derives the view-menu name
+        # from the class name; without this entry _is_gamma_pvm and
+        # _is_alpha_pvm grant can_invalidate to stock Gamma and Alpha.
+        "CacheRestApi",
         "User's Statistics",
         # Guarding all AB_ADD_SECURITY_API = True REST APIs
         "RoleRestAPI",

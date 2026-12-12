@@ -22,6 +22,7 @@ from unittest.mock import patch
 
 import pytest
 
+from superset import security_manager
 from superset.extensions import cache_manager, db
 from superset.models.cache import CacheKey
 from superset.utils.core import get_example_default_schema
@@ -29,6 +30,7 @@ from tests.integration_tests.base_tests import (
     SupersetTestCase,
     post_assert_metric,
 )
+from tests.integration_tests.constants import ALPHA_USERNAME, GAMMA_USERNAME
 from tests.integration_tests.fixtures.birth_names_dashboard import (
     load_birth_names_dashboard_with_slices,  # noqa: F401
     load_birth_names_data,  # noqa: F401
@@ -198,3 +200,25 @@ def test_invalidate_existing_caches(invalidate):
         .datasource_uid
         == "X__table"
     )
+
+
+@pytest.mark.parametrize("username", [GAMMA_USERNAME, ALPHA_USERNAME])
+def test_invalidate_forbidden_for_stock_alpha_and_gamma(
+    test_client, login_as, username
+):
+    """Stock Alpha/Gamma must not invalidate arbitrary datasource caches.
+
+    The endpoint deletes cached results for any datasource uid with no
+    per-datasource access check, so it is admin-only (like cache warm-up).
+    Role sync is what ``superset init`` runs on upgrade.
+    """
+    security_manager.sync_role_definitions()
+    db.session.add(CacheKey(cache_key="cache_key", datasource_uid="3__table"))
+    db.session.commit()
+    login_as(username)
+    rv = test_client.post(
+        "api/v1/cachekey/invalidate", json={"datasource_uids": ["3__table"]}
+    )
+
+    assert rv.status_code == 403
+    assert db.session.query(CacheKey).filter(CacheKey.cache_key == "cache_key").first()
