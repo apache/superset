@@ -26,7 +26,11 @@ import {
 } from 'react';
 
 import { t } from '@apache-superset/core/translation';
-import { getClientErrorObject, SupersetClient } from '@superset-ui/core';
+import {
+  getClientErrorObject,
+  selectClientErrorMessage,
+  SupersetClient,
+} from '@superset-ui/core';
 import { SupersetTheme } from '@apache-superset/core/theme';
 import {
   Button,
@@ -446,7 +450,7 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
         getClientErrorObject(response).then(error => {
           if (!controller.signal.aborted) {
             addDangerToast(
-              error.message || error.error || t('Unable to inspect the file.'),
+              selectClientErrorMessage(error, t('Unable to inspect the file.')),
             );
           }
         }),
