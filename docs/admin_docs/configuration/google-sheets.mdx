@@ -21,6 +21,21 @@ specific language governing permissions and limitations
 under the License.
 */}
 
+## Public or private sheets
+
+The Google Sheets connection form starts with **Type of Google Sheets allowed**:
+
+- **Publicly shared sheets only** (the default for a new connection): no credentials are
+  needed, and the credential fields are hidden. Only sheets shared publicly ("Anyone with the
+  link") can be added and queried. Switching an existing connection to this option removes its
+  stored service-account and OAuth2 client credentials when you save.
+- **Public and privately shared sheets**: shows the credential fields (service-account JSON,
+  uploaded or pasted, and the OAuth2 client fields). Private sheets are read with those
+  credentials; see below.
+
+When you edit an existing connection, the form shows **Public and privately shared sheets** if
+the connection has stored credentials, and **Publicly shared sheets only** otherwise.
+
 ## Service-account connections
 
 When configuring Google Sheets with service-account JSON in the database dialog,
