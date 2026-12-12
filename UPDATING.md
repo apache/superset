@@ -24,6 +24,8 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Datasource-info responses add optional `capabilities.operations` metadata. An absent list preserves legacy behavior; an empty list explicitly declares no host operations. Existing sample, drill-to-detail and ad-hoc metric flags are projected from the same declaration wherever those keys are returned in authorized metadata. This metadata does not grant access or change query validation.
+
 - Time comparison with the "Percentage change" calculation type divides by the
   absolute value of the earlier period, as Big Number with Time Comparison and
   the Table charts already do. Timeseries charts whose earlier period is negative
