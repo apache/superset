@@ -6659,6 +6659,26 @@ def test_export_as_example_is_admin_only() -> None:
     assert sm._is_gamma_pvm(plain_export)
 
 
+def test_cache_invalidate_is_admin_only() -> None:
+    """``can_invalidate on CacheRestApi`` stays off Alpha and Gamma.
+
+    The cachekey invalidate endpoint deletes cached query results and their
+    ``CacheKey`` rows for arbitrary datasource uids, with no per-datasource
+    access check. ``sync_role_definitions`` builds Alpha and Gamma from the
+    ``_is_alpha_pvm`` / ``_is_gamma_pvm`` denylists, so without an
+    admin-only classification the stock viewer roles receive it -- unlike
+    the sibling cache operation ``can_warm_up_cache``, which is admin-only.
+    """
+    sm = _classifier()
+    assert "CacheRestApi" in sm.ADMIN_ONLY_VIEW_MENUS
+    invalidate = _pvm("can_invalidate", "CacheRestApi")
+    assert sm._is_admin_only(invalidate)
+    assert not sm._is_alpha_pvm(invalidate)
+    assert not sm._is_gamma_pvm(invalidate)
+    # Parity with the sibling cache operation:
+    assert sm._is_admin_only(_pvm("can_warm_up_cache", "Chart"))
+
+
 def test_skip_legacy_fab_password_view_registration_refuses_reset_views(
     app_context: None,
 ) -> None:
