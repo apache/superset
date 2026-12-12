@@ -83,7 +83,7 @@ def is_valid_python_date_format(fmt: str) -> bool:
             return _is_iso_python_date_format(fmt)
 
     if not has_directive:
-        return False
+        return _is_iso_python_date_format(fmt)
 
     try:
         datetime.strptime(_PYTHON_DATE_FORMAT_PROBE.strftime(fmt), fmt)

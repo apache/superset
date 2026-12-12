@@ -30,6 +30,7 @@ from superset.daos.dataset import DatasetDAO
         ("%d/%m/%Y", True),
         ("%m/%d/%Y", True),
         ("%d-%m-%Y %H:%M", True),
+        ("2024-01-01", True),
         ("epoch_ns", False),
         ("not a format", False),
         ("%Q", False),

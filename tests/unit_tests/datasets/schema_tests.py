@@ -51,6 +51,8 @@ from superset.datasets.schemas import (
         "%Y/%m/%dT%H:%M:%S.%f",
         "%d-%b-%Y",
         "%I:%M %p",
+        # No directive but renders ISO 8601, accepted by the earlier rule.
+        "2024-01-01",
     ],
 )
 def test_validate_python_date_format(payload) -> None:
