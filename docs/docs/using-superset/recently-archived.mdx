@@ -422,7 +422,9 @@ For automatic retention, operators need all of the following:
   `superset.tasks.version_history_retention`.
 - Entries in `CELERY_CONFIG.beat_schedule` for
   `deletion_retention.purge_soft_deleted` and
-  `version_history.prune_old_versions`. When replacing `CELERY_CONFIG`,
+  `version_history.prune_old_versions` (plus
+  `deletion_retention.prune_purge_audit` if you
+  [prune the purge audit log](#pruning-the-purge-audit-log)). When replacing `CELERY_CONFIG`,
   preserve the default imports and schedules or supply equivalent entries;
   task registration alone does not schedule execution.
 - Retention windows other than zero and, for deletion purging, `SOFT_DELETE`
@@ -432,6 +434,87 @@ Check startup warnings for missing imports or schedules, and verify completed
 runs and their results in worker logs or monitoring. A configured schedule
 does not prove a task has run successfully. The two tasks have separate
 controls: the purge dry-run switch does not disable version-history pruning.
+
+### Pruning the purge audit log
+
+Every scheduled or forced purge attempt writes a row to the purge audit log
+(`purge_audit_log`). Roots that stay blocked or keep failing are retried on
+later runs and add records, so without pruning the table keeps growing. The
+`deletion_retention.prune_purge_audit` task trims it. It is **off by default**;
+the task runs on schedule but removes nothing until you opt in.
+
+What a pruning run removes:
+
+- **Duplicate `blocked` records** within an entity's current blockage streak.
+  The streak's earliest ("blocked since") record and the first record after
+  each change of block reason are kept. Only proof that the object is gone
+  (`confirmed` or `target_absent`) ends a streak; a `failed` attempt does not.
+- **Operational records** older than the operational retention window:
+  `failed` records and `blocked` records from streaks that have ended.
+- **Completed-destruction evidence** (`confirmed`, `target_absent`) only if you
+  set an evidence retention window. By default it is never removed, since it is
+  the only remaining trace of a destroyed object.
+
+`blocked` records written by `force-purge` are never removed, whatever the
+settings.
+
+Settings in `superset_config.py`:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `PURGE_AUDIT_PRUNING_ENABLED` | `False` | Turns pruning on. Only the literal `True` enables it; any other non-boolean value is logged at startup and pruning stays off. |
+| `PURGE_AUDIT_OPERATIONAL_RETENTION_DAYS` | `90` | Age, in days, after which operational records are removed. A whole number of days; a numeric string such as `"30"` also works. A zero, negative, fractional, boolean or non-numeric value skips that category for the run. |
+| `PURGE_AUDIT_EVIDENCE_RETENTION_DAYS` | `None` | Set a positive number of days to let completed-destruction evidence older than that expire. Only set it if your compliance policy allows it. |
+| `PURGE_AUDIT_PRUNING_BATCH_SIZE` | `50` | Candidate rows per batch, an integer from 1 to 100. Any other value skips the whole run and reports the key. |
+
+Each run processes at most 10 batches shared across all categories, so it
+removes at most 500 rows at the default batch size (1,000 at 100). The default
+`CELERY_CONFIG` schedules the task daily at 03:30. If you replace
+`CELERY_CONFIG`, carry this entry into your `beat_schedule`:
+
+```python
+from celery.schedules import crontab
+
+# inside your CELERY_CONFIG.beat_schedule, alongside the default entries
+"deletion_retention.prune_purge_audit": {
+    "task": "deletion_retention.prune_purge_audit",
+    "schedule": crontab(minute=30, hour=3),
+},
+```
+
+The task lives in `superset.tasks.deletion_retention`, the same module as the
+purge task, so no extra worker import is needed. It is not gated on the
+`SOFT_DELETE` flag: audit rows from earlier purges stay eligible after the flag
+is turned off. With pruning enabled, a missing beat entry logs a startup
+warning.
+
+Before you enable it:
+
+- **Upgrade every audit writer first.** Pruning relies on audit writes taking
+  a shared coordination lock. Deploy the release to every process that writes
+  audit rows (web/API servers, Celery workers, and anywhere the
+  `superset deletion-retention` CLI runs), let in-flight writes from older
+  processes finish, and only then set `PURGE_AUDIT_PRUNING_ENABLED = True`.
+  Before rolling an audit writer back to an older release, set it back to
+  `False` and wait for any running prune task to finish; the flag is read only
+  when a run starts.
+- **Measure lock time on your workload.** Each batch holds that coordination
+  lock through its delete, so a purge's audit write can wait on it. On
+  PostgreSQL with no lock timeout the write waits and succeeds; with a lock or
+  statement timeout, on MySQL (`innodb_lock_wait_timeout`) and on SQLite, it
+  fails instead. What happens next depends on the caller: the scheduled purge
+  task skips that cycle and retries on its next run, the REST purge refuses,
+  and the CLI `force-purge` goes ahead without an audit record. Lock time
+  grows with the batch size and how much history each entity has. Run pruning
+  off-peak if the overlap is noticeable. MySQL before 8.0, MariaDB before 10.2,
+  SQLite before 3.25 and unrecognized versions use a different query plan that
+  can be slower on long histories, so measure on the backend you run.
+
+Monitor the `deletion_retention.prune_purge_audit.*` metrics: `removed.<category>`
+and `carried_over` gauges, plus `success`, `invalid_config`,
+`skipped_disabled` and `failed` counters. A run skipped for invalid
+configuration reports `carried_over=0`, which does not mean the backlog is
+empty.
 
 ### Immediate operator purge
 
