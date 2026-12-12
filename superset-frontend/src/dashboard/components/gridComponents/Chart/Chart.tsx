@@ -789,6 +789,11 @@ const Chart = (props: ChartProps) => {
       // eslint-disable-next-line camelcase
       (q: JsonObject) => q.cached_dttm as string,
     ) || [];
+  const cacheTimeout: (number | null)[] =
+    queriesResponse?.map(
+      // eslint-disable-next-line camelcase
+      (q: JsonObject) => (q.cache_timeout as number | null | undefined) ?? null,
+    ) || [];
 
   // Build slice header shape matching SliceHeaderControlsProps
   // A panel can override the chart's name for this dashboard, and the override
@@ -823,6 +828,7 @@ const Chart = (props: ChartProps) => {
         isExpanded={isExpanded}
         isCached={isCached as boolean[]}
         cachedDttm={cachedDttm as string[]}
+        cacheTimeout={cacheTimeout}
         queriedDttm={queriedDttm as string | null | undefined}
         updatedDttm={chartUpdateEndTime ?? null}
         toggleExpandSlice={boundActionCreators.toggleExpandSlice}
@@ -895,7 +901,11 @@ const Chart = (props: ChartProps) => {
 
       <ChartWrapper
         className={cx('dashboard-chart')}
-        aria-label={slice.description}
+        // `aria-label` is not allowed on a generic div, so name the wrapper
+        // only when there is a description, and give it a role that can be named.
+        {...(slice.description
+          ? { role: 'figure', 'aria-label': slice.description }
+          : {})}
       >
         {isLoading && !suppressLoadingSpinner && (
           <ChartOverlay
@@ -929,6 +939,7 @@ const Chart = (props: ChartProps) => {
           timeout={timeout}
           triggerQuery={chart.triggerQuery && !waitingForTemporalMetadata}
           vizType={slice.viz_type}
+          sliceName={displayName || undefined}
           setControlValue={props.setControlValue ?? NOOP}
           datasetsStatus={
             datasetsStatus as 'loading' | 'error' | 'complete' | undefined

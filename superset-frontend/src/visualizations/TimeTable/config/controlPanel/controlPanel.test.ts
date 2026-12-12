@@ -32,7 +32,7 @@ test('should have time series time section', () => {
 });
 
 test('should have query section with required controls', () => {
-  const querySection = controlPanelConfig.controlPanelSections[1];
+  const [, querySection] = controlPanelConfig.controlPanelSections;
   const { controlSetRows } = querySection!;
 
   expect(querySection).toBeDefined();
@@ -47,7 +47,7 @@ test('should have query section with required controls', () => {
 });
 
 test('should have column collection control', () => {
-  const querySection = controlPanelConfig.controlPanelSections[1];
+  const [, querySection] = controlPanelConfig.controlPanelSections;
   const columnCollectionRow = querySection!.controlSetRows.find(
     (row: any) =>
       Array.isArray(row) &&
@@ -68,7 +68,7 @@ test('should have column collection control', () => {
 });
 
 test('should have URL control', () => {
-  const querySection = controlPanelConfig.controlPanelSections[1];
+  const [, querySection] = controlPanelConfig.controlPanelSections;
   const urlRow = querySection!.controlSetRows.find(
     (row: any) =>
       Array.isArray(row) && row.length === 1 && row[0].name === 'url',
@@ -88,4 +88,23 @@ test('should have control overrides for groupby', () => {
 test('should have form data overrides function', () => {
   expect(controlPanelConfig.formDataOverrides).toBeDefined();
   expect(typeof controlPanelConfig.formDataOverrides).toBe('function');
+});
+
+test('should expose a display-only sort control without the shared order_desc', () => {
+  const rows = controlPanelConfig.controlPanelSections[1]!.controlSetRows;
+  const sortRow = rows.find(
+    (row: any) =>
+      Array.isArray(row) && row.length === 1 && row[0].name === 'sort_desc',
+  );
+
+  expect((sortRow as any)![0].config).toMatchObject({
+    type: 'CheckboxControl',
+    default: true,
+    renderTrigger: true,
+  });
+  // Exposing order_desc would fill in its `true` default for saved charts
+  // that lack it and flip their query order (buildQuery treats a missing
+  // order_desc as ascending).
+  expect(rows).not.toContainEqual(['order_desc']);
+  expect(controlPanelConfig.controlOverrides?.order_desc).toBeUndefined();
 });

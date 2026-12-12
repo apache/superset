@@ -26,6 +26,7 @@ import React, {
   SetStateAction,
 } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import {
   isFeatureEnabled,
   FeatureFlag,
@@ -36,6 +37,7 @@ import {
   DatasourceType,
   Behavior,
   getChartMetadataRegistry,
+  stringifyWithBigInt,
 } from '@superset-ui/core';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
@@ -63,6 +65,7 @@ import {
 } from 'src/utils/downloadReason';
 import { openVersionHistoryPanel } from 'src/features/versionHistory/reducer';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
+import { findPermission } from 'src/utils/findPermission';
 import { canOverwriteSlice } from 'src/explore/exploreUtils/canOverwriteSlice';
 import {
   LOG_ACTIONS_CHART_DOWNLOAD_AS_IMAGE,
@@ -389,7 +392,7 @@ export const useExploreAdditionalActionsMenu = (
 ): UseExploreAdditionalActionsMenuReturn => {
   const theme = useTheme();
   const { addDangerToast, addSuccessToast, addWarningToast } = useToasts();
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const [isDropdownVisible, setIsDropdownVisible] = useState(false);
   const [dashboardSearchTerm, setDashboardSearchTerm] = useState('');
   const deferredDashboardSearchTerm = useDeferredValue(dashboardSearchTerm);
@@ -434,6 +437,14 @@ export const useExploreAdditionalActionsMenu = (
   // that's gated server-side). Editing properties, however, always PUTs the
   // chart, so it additionally needs the write permission above.
   const canEditProperties = canModifySlice && canWriteChart;
+  // The generated SQL is returned only to roles with "can view query on
+  // Dashboard". Without it "View query" would open an empty modal and "Run in
+  // SQL Lab" would find no SQL to open, so both entries are left out.
+  const canViewQuery = findPermission(
+    'can_view_query',
+    'Dashboard',
+    user?.roles,
+  );
 
   const dataExportDisabled = !canDownloadCSV;
   const imageExportDisabled = !canExportImage;
@@ -623,7 +634,8 @@ export const useExploreAdditionalActionsMenu = (
     };
 
     const payload = { meta, data };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    // Rows can hold BigInt values (json-bigint) for large integer columns.
+    const blob = new Blob([stringifyWithBigInt(payload, 2)], {
       type: 'application/json;charset=utf-8;',
     });
     const link = document.createElement('a');
@@ -1171,38 +1183,43 @@ export const useExploreAdditionalActionsMenu = (
         key: MENU_KEYS.VERSION_HISTORY,
         label: t('View version history'),
         onClick: () => {
-          dispatch(openVersionHistoryPanel('chart'));
+          dispatch(
+            openVersionHistoryPanel('chart', { focusCloseOnOpen: true }),
+          );
           setIsDropdownVisible(false);
         },
       });
     }
 
     // View query
-    menuItems.push({
-      key: MENU_KEYS.VIEW_QUERY,
-      label: (
-        <ModalTrigger
-          triggerNode={
-            <div data-test="view-query-menu-item">{t('View query')}</div>
-          }
-          modalTitle={t('View query')}
-          modalBody={
-            <ViewQueryModal
-              chartId={slice?.slice_id}
-              latestQueryFormData={latestQueryFormData as QueryFormData}
-              ownState={ownState}
-            />
-          }
-          draggable
-          resizable
-          responsive
-        />
-      ),
-      onClick: () => setIsDropdownVisible(false),
-    });
+    if (canViewQuery) {
+      menuItems.push({
+        key: MENU_KEYS.VIEW_QUERY,
+        label: (
+          <ModalTrigger
+            triggerNode={
+              <div data-test="view-query-menu-item">{t('View query')}</div>
+            }
+            modalTitle={t('View query')}
+            modalBody={
+              <ViewQueryModal
+                chartId={slice?.slice_id}
+                latestQueryFormData={latestQueryFormData as QueryFormData}
+                ownState={ownState}
+              />
+            }
+            draggable
+            resizable
+            responsive
+          />
+        ),
+        onClick: () => setIsDropdownVisible(false),
+      });
+    }
 
     // Run in SQL Lab
     if (
+      canViewQuery &&
       datasource &&
       !datasource.endsWith(`__${DatasourceType.SemanticView}`)
     ) {
@@ -1225,6 +1242,7 @@ export const useExploreAdditionalActionsMenu = (
     canDownloadCSV,
     canEditProperties,
     canModifySlice,
+    canViewQuery,
     copyLink,
     dashboards,
     dashboardMenuItems,

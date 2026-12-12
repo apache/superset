@@ -54,7 +54,14 @@ export const BaseIconComponent = forwardRef<
   ) => {
     const theme = useTheme();
     const whatRole = rest?.onClick ? 'button' : 'img';
+    // A custom icon's wrapper carries the role, so a caller's aria-label has
+    // to name the wrapper: on the inner <svg> it would be ignored.
+    const { 'aria-label': explicitAriaLabel, ...svgProps } = rest;
     const ariaLabel = genAriaLabel(fileName || '');
+    // An icon marked aria-hidden is decorative: it gets no role or name, so
+    // assistive technology ignores it.
+    const isDecorative =
+      rest['aria-hidden'] === true || rest['aria-hidden'] === 'true';
     const style = {
       color: iconColor,
       fontSize: iconSize
@@ -71,8 +78,9 @@ export const BaseIconComponent = forwardRef<
     return customIcons ? (
       <span
         ref={ref as React.Ref<HTMLSpanElement>}
-        role={whatRole}
-        aria-label={ariaLabel}
+        role={isDecorative ? undefined : whatRole}
+        aria-label={isDecorative ? undefined : explicitAriaLabel || ariaLabel}
+        aria-hidden={isDecorative || undefined}
         data-test={ariaLabel}
         css={[
           css`
@@ -96,15 +104,15 @@ export const BaseIconComponent = forwardRef<
               ? `${getFontSize(theme, iconSize) || theme.fontSize}px`
               : `${theme.fontSize}px`
           }
-          {...(rest as CustomIconType)}
+          {...(svgProps as CustomIconType)}
         />
       </span>
     ) : (
       <AntdComponent
         ref={ref}
-        role={whatRole}
+        role={isDecorative ? undefined : whatRole}
         style={style}
-        aria-label={ariaLabel}
+        aria-label={isDecorative ? undefined : ariaLabel}
         data-test={ariaLabel}
         {...(rest as AntdIconType)}
       />

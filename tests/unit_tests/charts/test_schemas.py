@@ -31,7 +31,9 @@ from superset.charts.schemas import (
     chart_get_list_schema,
     ChartDataAdhocMetricSchema,
     ChartDataAggregateOptionsSchema,
+    ChartDataBoxplotOptionsSchema,
     ChartDataExtrasSchema,
+    ChartDataFilterSchema,
     ChartDataPivotOptionsSchema,
     ChartDataPostProcessingOperationSchema,
     ChartDataProphetOptionsSchema,
@@ -49,6 +51,54 @@ from superset.charts.schemas import (
     MAX_VIZ_TYPE_ORDER_LENGTH,
 )
 from superset.utils.pandas_postprocessing.utils import PROPHET_TIME_GRAIN_MAP
+
+
+@pytest.mark.parametrize("points", [20, 100, 500])
+@pytest.mark.parametrize("bandwidth", [0.1, 1.0, 5.0])
+def test_boxplot_schema_accepts_density_settings(points: int, bandwidth: float) -> None:
+    """The documented density ranges match runtime validation."""
+    options = {
+        "whisker_type": "tukey",
+        "density_points": points,
+        "density_bandwidth": bandwidth,
+    }
+    assert ChartDataBoxplotOptionsSchema().load(options) == options
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"whisker_type": "tukey"}, {"whisker_type": "tukey", "density_points": None}],
+)
+def test_boxplot_schema_does_not_enable_density_by_default(
+    options: dict[str, object],
+) -> None:
+    """Loading a legacy request never injects a density point default."""
+    assert ChartDataBoxplotOptionsSchema().load(options) == options
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("density_points", 19),
+        ("density_points", 501),
+        ("density_points", 100.5),
+        ("density_points", True),
+        ("density_points", "100"),
+        ("density_bandwidth", 0.05),
+        ("density_bandwidth", 5.1),
+        ("density_bandwidth", True),
+        ("density_bandwidth", None),
+        ("density_bandwidth", float("nan")),
+        ("density_bandwidth", float("inf")),
+    ],
+)
+def test_boxplot_schema_rejects_invalid_density_settings(
+    field: str, value: object
+) -> None:
+    """Invalid limits and types cannot load through the boxplot schema."""
+    with pytest.raises(ValidationError) as exc_info:
+        ChartDataBoxplotOptionsSchema().load({"whisker_type": "tukey", field: value})
+    assert field in exc_info.value.messages
 
 
 def test_chart_get_list_schema_accepts_viz_type_display_order() -> None:
@@ -257,6 +307,37 @@ def test_chart_post_schema_query_context_requires_datasource_and_queries(
         schema.load({**base, "query_context": VALID_QUERY_CONTEXT})["query_context"]
         == VALID_QUERY_CONTEXT
     )
+
+
+def test_chart_schemas_reject_blank_names(app_context: None) -> None:
+    """POST and PUT reject whitespace-only and BOM-only names."""
+    for schema_class in (ChartPostSchema, ChartPutSchema):
+        for name in (" \ufeff\t", "   ", "\t\n", "\u00a0"):
+            data: dict[str, object] = {"slice_name": name}
+            if schema_class is ChartPostSchema:
+                data.update({"datasource_id": 1, "datasource_type": "table"})
+
+            with pytest.raises(ValidationError) as exc_info:
+                schema_class().load(data)
+
+            assert (
+                "Name cannot consist of whitespace only."
+                in exc_info.value.messages["slice_name"]
+            )
+
+
+def test_chart_schema_preserves_whitespace_in_valid_name(app_context: None) -> None:
+    """PUT retains empty names and valid chart names keep their whitespace."""
+    name = "  Sales chart  "
+    assert (
+        ChartPostSchema().load(
+            {"slice_name": name, "datasource_id": 1, "datasource_type": "table"}
+        )["slice_name"]
+        == name
+    )
+    assert ChartPutSchema().load({"slice_name": name})["slice_name"] == name
+    assert ChartPutSchema().load({"slice_name": None})["slice_name"] is None
+    assert ChartPutSchema().load({"slice_name": ""})["slice_name"] == ""
 
 
 def test_chart_data_prophet_options_schema_periods_range(
@@ -895,4 +976,16 @@ def test_aggregate_accepts_an_empty_groupby(app_context: None) -> None:
             "groupby"
         ]
         == []
+    )
+
+
+def test_filter_grain_null_selects_the_native_value(app_context: None) -> None:
+    """`grain: null` asks for the native value; an omitted grain uses the default."""
+    explicit: dict[str, object] = ChartDataFilterSchema().load(
+        {"col": "event_time", "op": "==", "val": "2026-01-15", "grain": None}
+    )
+    assert "grain" in explicit
+    assert explicit["grain"] is None
+    assert "grain" not in ChartDataFilterSchema().load(
+        {"col": "event_time", "op": "==", "val": "2026-01-15"}
     )

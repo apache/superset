@@ -61,19 +61,19 @@ describe('BoxPlot buildQuery', () => {
   });
 
   test('omits a saved semantic limit when there are no series columns', () => {
-    const semanticQuery = buildQuery({
+    const [semanticQuery] = buildQuery({
       ...formData,
       datasource: '5__semantic_view',
       granularity_sqla: undefined,
       groupby: [],
       series_limit: 2,
-    }).queries[0];
-    const sqlQuery = buildQuery({
+    }).queries;
+    const [sqlQuery] = buildQuery({
       ...formData,
       granularity_sqla: undefined,
       groupby: [],
       series_limit: 2,
-    }).queries[0];
+    }).queries;
 
     expect(semanticQuery.series_columns).toEqual([]);
     expect(semanticQuery.series_limit).toBe(0);
@@ -95,4 +95,33 @@ describe('BoxPlot buildQuery', () => {
     expect(query.series_limit_metric).toBe('baz');
     expect(query.orderby ?? []).toEqual([]);
   });
+});
+
+test('Box Plot query forwards raw violin settings as numeric density options', () => {
+  const queryContext = buildQuery({
+    ...DEFAULT_TITLE_FORM_DATA,
+    datasource: '5__table',
+    viz_type: 'my_chart',
+    columns: ['year'],
+    groupby: ['region'],
+    metrics: ['population'],
+    whiskerOptions: 'Tukey',
+    distribution_style: 'violin',
+    density_bandwidth: '1.3',
+    show_inner_box: false,
+  });
+
+  expect(queryContext.queries[0].post_processing).toEqual([
+    {
+      operation: 'boxplot',
+      options: {
+        groupby: ['region'],
+        metrics: ['population'],
+        whisker_type: 'tukey',
+        percentiles: undefined,
+        density_points: 100,
+        density_bandwidth: 1.3,
+      },
+    },
+  ]);
 });
