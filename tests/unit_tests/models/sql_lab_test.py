@@ -19,6 +19,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+import sqlalchemy
 from flask_appbuilder import Model
 from jinja2.exceptions import TemplateError
 from pytest_mock import MockerFixture
@@ -758,6 +759,68 @@ def test_adhoc_column_to_sqla_skips_time_grain_for_non_temporal_column() -> None
     result, _ = query.adhoc_column_to_sqla(col)
 
     assert "start of day" not in _compile(result)
+
+
+def test_adhoc_column_to_sqla_types_time_result_column() -> None:
+    """
+    An adhoc column that refers to a TIME result column carries the TIME type,
+    which is what the LIKE/ILIKE filter checks to cast it to a string first.
+    """
+    query = _query_with_column({"column_name": "t", "is_dttm": False, "type": "TIME"})
+    col: AdhocColumn = {"sqlExpression": "t", "label": "t"}
+
+    result, _ = query.adhoc_column_to_sqla(col)
+
+    assert isinstance(result.type, sqlalchemy.types.Time)
+
+
+def test_adhoc_column_to_sqla_leaves_other_result_columns_untyped() -> None:
+    """Only TIME result columns get a type; others keep an untyped expression."""
+    query = _query_with_column(
+        {"column_name": "t", "is_dttm": False, "type": "VARCHAR"}
+    )
+    col: AdhocColumn = {"sqlExpression": "t", "label": "t"}
+
+    result, _ = query.adhoc_column_to_sqla(col)
+
+    assert isinstance(result.type, sqlalchemy.types.NullType)
+
+
+@pytest.mark.parametrize("op", ["LIKE", "ILIKE"])
+def test_query_casts_adhoc_time_column_for_like(op: str) -> None:
+    """
+    A LIKE/ILIKE filter on an adhoc column over a TIME result column casts the
+    column to a string, since PostgreSQL rejects LIKE on TIME without the cast.
+    """
+    query = Query(
+        database=Database(
+            database_name="postgres",
+            sqlalchemy_uri="postgresql://user:password@host/db",
+        ),
+        sql="SELECT t FROM events",
+    )
+    query.extra = {
+        "columns": [{"column_name": "t", "is_dttm": False, "type": "TIME"}],
+    }
+    query_object: QueryObjectDict = {
+        "columns": ["t"],
+        "metrics": [],
+        "is_timeseries": False,
+        "filter": [
+            {
+                "col": {"sqlExpression": "t", "label": "t"},
+                "op": op,
+                "val": "%10:%",
+            },
+        ],
+        "extras": {},
+        "orderby": [],
+        "row_limit": 10,
+    }
+
+    sql = query.get_query_str_extended(query_object).sql
+
+    assert f"WHERE CAST((t) AS VARCHAR) {op} " in sql
 
 
 @pytest.fixture
