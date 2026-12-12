@@ -19,6 +19,8 @@
 import { DatasourceType } from '@superset-ui/core';
 import { dndSortByControl } from '../../src/shared-controls/dndControls';
 import {
+  getSelectedMetricLabels,
+  getSemanticSortMetricErrors,
   semanticSortMetricError,
   semanticSortMetricNote,
   sortBySelectedMetrics,
@@ -210,4 +212,23 @@ test('a table with raw columns and no query mode counts as raw records', () => {
   );
 
   expect(props.externalValidationErrors).toEqual([]);
+});
+
+test('without named controls, the default metric controls are read', () => {
+  const formData = {
+    metrics: ['orders'],
+    metric: 'revenue',
+    percent_metrics: ['large_orders'],
+    groupby: ['customer'],
+  };
+
+  expect(getSelectedMetricLabels(formData)).toEqual([
+    'orders',
+    'revenue',
+    'large_orders',
+  ]);
+  expect(getSemanticSortMetricErrors('revenue', formData)).toEqual([]);
+  expect(getSemanticSortMetricErrors('profit', formData)).toEqual([
+    semanticSortMetricError(),
+  ]);
 });
