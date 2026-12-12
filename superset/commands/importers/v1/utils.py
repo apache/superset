@@ -455,6 +455,13 @@ def load_configs(
                         else value
                         for path, value in file_secrets.items()
                     }
+                    # YAML can parse the field into a list, mapping or number,
+                    # which json.loads rejects with a TypeError; report it as a
+                    # validation failure instead.
+                    if not isinstance(config["masked_encrypted_extra"], str):
+                        raise ValidationError(
+                            {"masked_encrypted_extra": ["Must be a JSON string."]}
+                        )
                     temp_dict = json.loads(config["masked_encrypted_extra"])
                     temp_dict = json.set_masked_fields(temp_dict, normalized_secrets)
                     config["masked_encrypted_extra"] = json.dumps(temp_dict)
