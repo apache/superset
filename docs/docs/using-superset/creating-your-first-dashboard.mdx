@@ -481,6 +481,50 @@ Copying or emailing a permalink through the dashboard Share menu while fallback
 is active shares the default view and displays a warning toast. Tab and heading
 anchor links and the embedded permalink API do not display that warning.
 
+### Filtering a dashboard from the URL
+
+Add an `f` parameter to a dashboard URL to open it with filters applied. The value is a
+[Rison](https://github.com/Nanonid/rison) object that maps column names to values:
+
+| Filter | `f=` value |
+| ------ | ---------- |
+| Equal to a value | `(country:USA)` |
+| One of several values | `(country:!(USA,Canada))` |
+| Several columns (all must match) | `(country:USA,year:2024)` |
+| Greater than, at least, less than, at most | `(revenue:(gt:1000))`, `(gte:...)`, `(lt:...)`, `(lte:...)` |
+| Between two values (inclusive) | `(year:(between:!(2020,2024)))` |
+| SQL `LIKE` pattern (write `%` as `%25`) | `(name:(like:'Acme%25'))` |
+| Not equal, not one of | `(NOT:(status:archived))`, `(NOT:(status:!(archived,deleted)))` |
+| Either of two values for one column | `(OR:!((country:USA),(country:Canada)))` |
+
+For example:
+
+```
+https://superset.example.com/superset/dashboard/sales/?f=(country:!(USA,Canada),year:(between:!(2020,2024)))
+```
+
+Strings that contain spaces or Rison punctuation go in single quotes, for example
+`(region:'North America')`. Browsers and other tools may percent-encode the value; Superset
+decodes it and rewrites the address bar to the readable form.
+
+Each entry is matched to a native filter on the dashboard by column name (ignoring case and
+surrounding spaces):
+
+- **When a native filter targets that column**, the entry becomes that filter's value and the
+  filter bar shows it as selected. The entry is then removed from the URL, since the dashboard's
+  usual filter state carries it from there. Use a value or list for a select filter,
+  `between` for a range filter.
+- **When no native filter targets that column**, the condition still applies to every chart
+  on the dashboard, and the filter bar lists it in a **URL Filters** section. Remove an entry
+  there to drop it from the charts and from the URL.
+
+`OR` is only kept when every branch is an equality on the same column, which turns it into a
+list. `NOT` covers equality, lists, comparisons and `like`, but not `between`. Conditions that
+can't be applied are ignored.
+
+As with other shared links, filters applied from the URL are not saved as the viewer's own
+filter selections unless the viewer then changes a filter.
+
 ### Mark a Dashboard as Favorite
 
 You can mark a dashboard as a favorite by clicking on the star icon next to the title of your dashboard. This makes it easier to find it in the list of dashboards or on the home page.
