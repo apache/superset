@@ -990,48 +990,36 @@ BAD_EXTRA_FIELDS = [
 ]
 
 
-@pytest.mark.parametrize("extra", [extra for extra, _field in BAD_EXTRA_FIELDS])
-def test_put_dataset_stores_a_bad_policy_with_the_flag_off(
-    dataset_for_put: Any,
-    client: Any,
-    full_api_access: None,
-    mocker: MockerFixture,
-    extra: str,
-) -> None:
-    set_limits(mocker, False, None)
-
-    response = client.put(
-        f"/api/v1/dataset/{dataset_for_put.id}", json={"extra": extra}
-    )
-
-    assert response.status_code == 200
-    db.session.refresh(dataset_for_put)
-    assert dataset_for_put.extra == extra
-
-
+@pytest.mark.parametrize("enabled", [True, False], ids=["flag-on", "flag-off"])
 @pytest.mark.parametrize(("extra", "field"), BAD_EXTRA_FIELDS)
-def test_put_dataset_rejects_bad_time_range_limits(
+def test_put_dataset_bad_time_range_limits(
     dataset_for_put: Any,
     client: Any,
     full_api_access: None,
     mocker: MockerFixture,
+    enabled: bool,
     extra: str,
     field: str | None,
 ) -> None:
+    """Refused with the flag on, stored as sent with it off."""
     from superset.daos.dataset import DatasetDAO
 
-    set_limits(mocker, True, None)
-
-    update = mocker.patch.object(DatasetDAO, "update")
+    set_limits(mocker, enabled, None)
+    update = mocker.patch.object(DatasetDAO, "update", wraps=DatasetDAO.update)
 
     response = client.put(
         f"/api/v1/dataset/{dataset_for_put.id}", json={"extra": extra}
     )
 
-    assert response.status_code == 422
-    key = "extra.time_range_limits" + (f".{field}" if field else "")
-    assert list(response.json["message"]) == [key]
-    update.assert_not_called()
+    if enabled:
+        assert response.status_code == 422
+        key = "extra.time_range_limits" + (f".{field}" if field else "")
+        assert list(response.json["message"]) == [key]
+        update.assert_not_called()
+    else:
+        assert response.status_code == 200
+        db.session.refresh(dataset_for_put)
+        assert dataset_for_put.extra == extra
 
 
 @pytest.mark.parametrize(
@@ -1095,43 +1083,27 @@ def test_put_dataset_with_a_unit_denylisted_after_the_save(
     assert response.status_code == 200
     mocker.patch.dict(current_app.config, {"TIME_GRAIN_DENYLIST": ["P1W"]})
 
-    for body in ({"extra": stored}, {"description": "new", "extra": stored}):
+    unit_error = {
+        "extra.time_range_limits.max_span.time_grain": [
+            "max_span.time_grain: Time grain P1W is not available. Select a "
+            "supported unit."
+        ]
+    }
+    changed = limits(max_span={"quantity": 8, "time_grain": "P1W"})
+    # With the flag off, the denylisted unit is stored, changed or not.
+    for body in (
+        {"extra": stored},
+        {"description": "new", "extra": stored},
+        {"extra": changed},
+    ):
         response = client.put(f"/api/v1/dataset/{dataset_for_put.id}", json=body)
-        if not limits_flag:
-            # with the flag off, an unchanged stored unit is kept.
+        if limits_flag:
+            assert response.status_code == 422
+            assert response.json["message"] == unit_error
+        else:
             assert response.status_code == 200
-            continue
-        assert response.status_code == 422
-        assert response.json["message"] == {
-            "extra.time_range_limits.max_span.time_grain": [
-                "max_span.time_grain: Time grain P1W is not available. Select a "
-                "supported unit."
-            ]
-        }
-
-    if not limits_flag:
-        changed = limits(max_span={"quantity": 8, "time_grain": "P1W"})
-        response = client.put(
-            f"/api/v1/dataset/{dataset_for_put.id}", json={"extra": changed}
-        )
-        assert response.status_code == 200
-        db.session.refresh(dataset_for_put)
-        assert dataset_for_put.extra == changed
-
-    else:
-        changed = limits(max_span={"quantity": 8, "time_grain": "P1W"})
-        response = client.put(
-            f"/api/v1/dataset/{dataset_for_put.id}", json={"extra": changed}
-        )
-        assert response.status_code == 422
-        assert response.json["message"] == {
-            "extra.time_range_limits.max_span.time_grain": [
-                "max_span.time_grain: Time grain P1W is not available. Select a "
-                "supported unit."
-            ]
-        }
-        db.session.refresh(dataset_for_put)
-        assert dataset_for_put.extra == stored
+    db.session.refresh(dataset_for_put)
+    assert dataset_for_put.extra == (stored if limits_flag else changed)
 
     for replaced in (
         limits(max_span=None),
@@ -1166,6 +1138,9 @@ def limits_of(
 
 
 DEMO_GLOBAL = limits_of((12, "P1W"), (12, "P1M"), (3, "P1M"))
+# With P1W denylisted, each of these globals is unusable.
+BAD_GLOBALS = [{}, limits_of(None, (0, "P1D"), (0, "P1D")), limits_of((12, "P1W"))]
+BAD_GLOBAL_IDS = ["empty", "zero-zero", "denylisted"]
 
 
 def set_limits(mocker: MockerFixture, enabled: bool, global_policy: Any) -> None:
@@ -1217,20 +1192,17 @@ def test_put_dataset_must_be_stricter_than_the_global(
     assert put(client, saved_dataset, saved).status_code == 200
     assert stored_policy(saved_dataset) == saved
 
-    response = put(client, saved_dataset, limits_of((13, "P1W")))
-    assert response.status_code == 422
-    assert response.json == {"message": {f"{EXTRA}.max_span.quantity": [SPAN_TOO_LONG]}}
-    assert stored_policy(saved_dataset) == saved
-
-    response = put(client, saved_dataset, limits_of((3, "P1M")))
-    assert response.status_code == 422
-    assert response.json == {"message": {f"{EXTRA}.max_span.quantity": [SPAN_TOO_LONG]}}
-    assert stored_policy(saved_dataset) == saved
-
-    response = put(client, saved_dataset, limits_of((2017, "PT1H")))
-    assert response.status_code == 422
-    assert response.json == {"message": {f"{EXTRA}.max_span.quantity": [SPAN_TOO_LONG]}}
-    assert stored_policy(saved_dataset) == saved
+    for looser in (
+        limits_of((13, "P1W")),
+        limits_of((3, "P1M")),
+        limits_of((2017, "PT1H")),
+    ):
+        response = put(client, saved_dataset, looser)
+        assert response.status_code == 422
+        assert response.json == {
+            "message": {f"{EXTRA}.max_span.quantity": [SPAN_TOO_LONG]}
+        }
+        assert stored_policy(saved_dataset) == saved
 
     other_unit = limits_of((2, "P1M"))
     assert put(client, saved_dataset, other_unit).status_code == 200
@@ -1280,11 +1252,7 @@ def test_put_dataset_flag_off_accepts_looser_values(
         assert stored_policy(saved_dataset) == bad
 
 
-@pytest.mark.parametrize(
-    "global_policy",
-    [{}, limits_of(None, (0, "P1D"), (0, "P1D")), limits_of((12, "P1W"))],
-    ids=["empty", "zero-zero", "denylisted"],
-)
+@pytest.mark.parametrize("global_policy", BAD_GLOBALS, ids=BAD_GLOBAL_IDS)
 def test_put_dataset_bad_global_is_a_503(
     saved_dataset: Any,
     client: Any,
@@ -1314,11 +1282,7 @@ def test_put_dataset_bad_global_is_a_503(
     assert stored_policy(saved_dataset) == limits
 
 
-@pytest.mark.parametrize(
-    "global_policy",
-    [{}, limits_of(None, (0, "P1D"), (0, "P1D")), limits_of((12, "P1W"))],
-    ids=["empty", "zero-zero", "denylisted"],
-)
+@pytest.mark.parametrize("global_policy", BAD_GLOBALS, ids=BAD_GLOBAL_IDS)
 def test_bad_global_only_blocks_a_changed_policy(
     saved_dataset: Any,
     client: Any,
