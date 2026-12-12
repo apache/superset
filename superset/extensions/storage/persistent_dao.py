@@ -389,6 +389,9 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
     * Global scope      — user_fk=None, resource_type=None
     * User scope        — user_fk=<id>, resource_type=None
     * Resource scope    — resource_type + resource_uuid set
+
+    `server_only` splits each scope in two: regular rows, the only ones the
+    REST API sees, and server-only rows written by backend code.
     """
 
     base_filter = ExtensionStorageFilter

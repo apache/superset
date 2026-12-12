@@ -40,11 +40,14 @@ class ExtensionStorage(CoreExtensionStorageEntry, AuditMixinNullable, Model):
     """Generic persistent key-value storage for extensions (Tier 3).
 
     Each row is identified by (extension_id, user_fk, resource_type,
-    resource_uuid, key):
+    resource_uuid, key, server_only):
 
     * Global scope      — user_fk IS NULL, resource_type IS NULL
     * User scope        — user_fk set, resource_type IS NULL
     * Resource scope    — resource_type + resource_uuid set (user_fk optional)
+
+    Rows with server_only set form a separate scope that the REST API
+    never sees.
 
     The payload is stored as raw bytes (value) alongside the identifier of
     the codec used to encode it (codec), so the same bytes can be decoded

@@ -347,7 +347,7 @@ secret = ctx.storage.persistent.get('totp_secret', server_only=True)
 ctx.storage.persistent.remove('totp_secret', server_only=True)
 ```
 
-`server_only` is part of the entry's scope, like the user: a server-only entry and a regular entry under the same key are two separate entries. The REST API only ever works with regular entries, so it never lists, reads, changes or deletes a server-only one, and it can't tell whether one exists. A `set()` through the REST API on the same key just writes the regular entry.
+`server_only` is part of the entry's scope, like the user: a server-only entry and a regular entry under the same key are two separate entries. The REST API only ever works with regular entries, so it never lists, reads, changes or deletes a server-only one, and it can't tell whether a given server-only entry exists. Server-only entries still count toward the extension-wide quota that a REST write can run into. A `set()` through the REST API on the same key just writes the regular entry.
 
 Backend code reaches the server-only entry by passing `server_only=True` to `get()` and `remove()`, in `PersistentSetOptions` for `set()` and in `PersistentListOptions` for `list()`. Without it, these calls work with the regular entry, which the user can change through the REST API. With it, a value the user wrote that way is never returned in place of the server-only one. `ExtensionStorageDAO` sees both kinds, with the `server_only` column telling them apart.
 

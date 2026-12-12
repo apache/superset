@@ -130,13 +130,15 @@ def test_rest_api_regular_key_unchanged(app: Flask, db_session: Session) -> None
 
 def test_rest_api_hides_shared_server_only_key(app: Flask, db_session: Session) -> None:
     """`?shared=true` gets the same treatment."""
+    shared = {"shared": "true"}
     with app.app_context():
         ExtensionStorageDAO.set(EXT, "cfg", b'"x"', user_fk=None, server_only=True)
-        body, _ = _call(app, "GET", "/cfg", query_string={"shared": "true"})
+        body, _ = _call(app, "GET", "", query_string=shared)
+        assert body["count"] == 0
+        body, _ = _call(app, "GET", "/cfg", query_string=shared)
         assert body["result"] is None
-        _, status = _call(
-            app, "PUT", "/cfg", query_string={"shared": "true"}, json={"value": 1}
-        )
+        assert _call(app, "DELETE", "/cfg", query_string=shared)[1] == 200
+        _, status = _call(app, "PUT", "/cfg", query_string=shared, json={"value": 1})
         assert status == 200
         row = _row("cfg", user_fk=None, server_only=True)
         assert row is not None
