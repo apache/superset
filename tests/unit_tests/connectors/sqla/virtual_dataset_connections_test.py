@@ -4612,14 +4612,25 @@ def test_annotation_discovered_schema_preserves_inner_rls_during_outage(
             cache_values={},
         )
     )
-    mocker.patch.object(
-        processor, "_annotation_source_datasource", return_value=virtual
+    chart = MagicMock(cache_timeout=None, resolved_datasource=virtual)
+    chart.get_query_context.return_value = None
+    mocker.patch(
+        "superset.common.query_context_processor.ChartDAO.find_by_id",
+        return_value=chart,
+    )
+    mocker.patch(
+        "superset.common.query_context_processor.security_manager"
+        ".can_access_datasource",
+        return_value=True,
     )
     online = []
     for tenant in (1, 2):
         rule.clause = f"col1 = {tenant}"
         context = processor._annotation_cache_context(query)
-        assert context["source_inner_rls"] == {"7": [PHYSICAL_RLS_KEYS[tenant]]}
+        assert context is not None
+        assert context["source_scope"][0]["data_key"]["inner_rls"] == [
+            PHYSICAL_RLS_KEYS[tenant]
+        ]
         online.append(context)
     assert online[0] != online[1]
     with virtual.database.get_sqla_engine() as engine:
