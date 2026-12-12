@@ -163,6 +163,7 @@ from superset.utils.core import (
     write_zip_entry,
 )
 from superset.utils.decorators import transaction
+from superset.utils.error_sanitization import sanitize_error_message
 from superset.utils.oauth2 import decode_oauth2_state
 from superset.utils.ssh_tunnel import mask_password_info
 from superset.views.base_api import (
@@ -1323,7 +1324,9 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                 table_name,
                 exc_info=True,
             )
-            return self.response_422(error_msg_from_exception(ex))
+            return self.response_422(
+                sanitize_error_message(error_msg_from_exception(ex), 422)
+            )
 
         return self.response(200, **payload)
 
