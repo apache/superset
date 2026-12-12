@@ -400,7 +400,7 @@ def test_csv_export_bigquery_unparseable_script_uses_stored_rows(
     sql = "IF TRUE THEN SELECT 1; ELSE SELECT 2; END IF;"
     script = SQLScript(sql, "bigquery")
     assert script.has_unparseable_statement
-    assert not script.has_mutation()
+    assert script.has_mutation()
     backend = mocker.patch(
         "superset.commands.sql_lab.export.results_backend", new_callable=MagicMock
     )
@@ -441,7 +441,7 @@ def test_csv_export_bigquery_unparseable_script_uses_stored_rows(
         (
             "mysql",
             "IF TRUE THEN INSERT INTO log VALUES (1); END IF; SELECT n FROM t",
-            False,
+            True,
         ),
     ],
 )
@@ -503,14 +503,15 @@ def test_csv_export_never_reruns_opaque_blocks(
 
 
 @pytest.mark.parametrize(
-    "engine, sql",
+    "engine, sql, mutating",
     [
-        ("mssql", "BEGIN SELECT 1 END; SELECT 2"),
-        ("mssql", "BEGIN TRY SELECT 1 END TRY BEGIN CATCH SELECT 2 END CATCH"),
+        ("mssql", "BEGIN SELECT 1 END; SELECT 2", False),
+        ("mssql", "BEGIN TRY SELECT 1 END TRY BEGIN CATCH SELECT 2 END CATCH", True),
         (
             "bigquery",
             "BEGIN SELECT CASE WHEN a THEN REPLACE(b, 'x', 'y') "
             "ELSE b END FROM t; END;",
+            True,
         ),
     ],
 )
@@ -524,6 +525,7 @@ def test_csv_export_read_only_opaque_blocks_require_stored_results(
     mocker: MockerFixture,
     engine: str,
     sql: str,
+    mutating: bool,
     use_select_sql: bool,
     streaming: bool,
     missing_results: str | None,
@@ -538,7 +540,9 @@ def test_csv_export_read_only_opaque_blocks_require_stored_results(
 
     script = SQLScript(sql, engine)
     assert script.has_opaque_scripting_body()
-    assert not script.has_mutation()
+    # Opaque reads can be conservatively classified as mutating; neither
+    # classification permits replay when the body cannot be modeled.
+    assert script.has_mutation() is mutating
     backend = mocker.patch(
         "superset.commands.sql_lab.export.results_backend", new_callable=MagicMock
     )

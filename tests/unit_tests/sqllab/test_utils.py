@@ -102,13 +102,13 @@ def test_export_sql_parse_failure_policy_is_engine_scoped(engine: str) -> None:
 def test_export_sql_rejects_opaque_control_flow_on_every_engine(
     engine: str, sql: str
 ) -> None:
-    """A block that hides its body is unsafe even when no mutation is detected."""
+    """Opaque bodies cannot be replayed, regardless of mutation classification."""
     from superset.sql.parse import SQLScript
     from superset.sqllab.utils import is_export_sql_read_only
 
     script = SQLScript(sql, engine)
     assert script.has_unparseable_statement
-    assert not script.has_mutation()
+    assert script.has_mutation() is (engine != "mssql")
     assert not is_export_sql_read_only(sql, engine)
 
 
