@@ -796,10 +796,15 @@ def test_validate_engine_params_change_requires_new_credentials(
         ),
     }
     command = ValidateDatabaseParametersCommand(properties)
-    with pytest.raises(InvalidParametersError):
+    with pytest.raises(InvalidParametersError) as excinfo:
         command.run()
 
     DatabaseDAO.build_db_for_connection_test.assert_not_called()
+    # No connection was attempted, so the client can ask for the password
+    # instead of reporting a failed connection.
+    (error,) = excinfo.value.errors
+    assert error.extra is not None
+    assert error.extra["password_required"] is True
 
 
 def test_validate_ssh_tunnel_host_change_requires_new_credentials(

@@ -31,7 +31,7 @@ import {
   act,
   createStore,
 } from 'spec/helpers/testing-library';
-import { getExtensionsRegistry } from '@superset-ui/core';
+import { getExtensionsRegistry, JsonObject } from '@superset-ui/core';
 import { extendedDayjs } from '@superset-ui/core/utils/dates';
 import reducerIndex from 'spec/helpers/reducerIndex';
 import setupCodeOverrides from 'src/setup/setupCodeOverrides';
@@ -906,6 +906,168 @@ test('a connection-wide error on blur shows its reason over field messages', asy
   }
 });
 
+/** Fill the PostgreSQL dynamic form and wait for Connect to enable. */
+const fillPostgresForm = async () => {
+  await userEvent.click(
+    await screen.findByRole('button', { name: /postgresql/i }),
+  );
+  expect(await screen.findByText(/step 2 of 3/i)).toBeInTheDocument();
+  for (const [name, value] of Object.entries({
+    host: 'db.example.com',
+    port: '5432',
+    database: 'analytics',
+    username: 'postgres',
+    password: 'wrong',
+  })) {
+    // eslint-disable-next-line no-await-in-loop
+    await userEvent.type(
+      document.querySelector<HTMLInputElement>(`input[name="${name}"]`)!,
+      value,
+    );
+  }
+  const connect = screen.getByTestId('btn-submit-connection');
+  await userEvent.click(document.body);
+  await waitFor(() => expect(connect).toBeEnabled());
+  return connect;
+};
+
+test('a wrong password on Connect shows its reason in the form and allows a retry', async () => {
+  const resourceHook = jest.spyOn(hooks, 'useSingleViewResource');
+  const previousImplementation = resourceHook.getMockImplementation()!;
+  resourceHook.mockImplementation(realUseSingleViewResource);
+  const store = createStore({}, reducerIndex);
+  try {
+    render(<DatabaseModal {...dbProps} />, { store });
+    const connect = await fillPostgresForm();
+    // ``PostgresEngineSpec.extract_errors`` maps a rejected password onto
+    // the credential fields.
+    fetchMock.modifyRoute('validate-params', {
+      response: {
+        status: 422,
+        body: {
+          errors: [
+            {
+              message:
+                'The password provided for username "postgres" is incorrect.',
+              error_type: 'CONNECTION_INVALID_PASSWORD_ERROR',
+              level: 'error',
+              extra: {
+                invalid: ['username', 'password'],
+                engine_name: 'PostgreSQL',
+                issue_codes: [{ code: 1013, message: 'Issue 1013' }],
+              },
+            },
+          ],
+        },
+      },
+    });
+    await userEvent.click(connect);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Couldn\'t connect to PostgreSQL: The password provided for username "postgres" is incorrect.',
+    );
+    expect(toastTexts(store)).toEqual([]);
+    expect(connect).toBeEnabled();
+
+    // Fixing the password retires the failure, field messages included, and
+    // Connect stays available for the retry.
+    await userEvent.type(
+      document.querySelector<HTMLInputElement>('input[name="password"]')!,
+      'x',
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByText(
+        'The password provided for username "postgres" is incorrect.',
+      ),
+    ).not.toBeInTheDocument();
+    expect(connect).toBeEnabled();
+  } finally {
+    resourceHook.mockImplementation(previousImplementation);
+  }
+});
+
+test('missing required fields on Connect keep Connect disabled', async () => {
+  const resourceHook = jest.spyOn(hooks, 'useSingleViewResource');
+  const previousImplementation = resourceHook.getMockImplementation()!;
+  resourceHook.mockImplementation(realUseSingleViewResource);
+  try {
+    render(<DatabaseModal {...dbProps} />, { useRedux: true });
+    const connect = await fillPostgresForm();
+    fetchMock.modifyRoute('validate-params', {
+      response: {
+        status: 422,
+        body: {
+          errors: [
+            {
+              message: 'One or more parameters are missing: host',
+              error_type: 'CONNECTION_MISSING_PARAMETERS_ERROR',
+              level: 'warning',
+              extra: {
+                missing: ['host'],
+                issue_codes: [{ code: 1018, message: 'Issue 1018' }],
+              },
+            },
+          ],
+        },
+      },
+    });
+    await userEvent.click(connect);
+
+    await waitFor(() => expect(connect).toBeDisabled());
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  } finally {
+    resourceHook.mockImplementation(previousImplementation);
+  }
+});
+
+test('a failed Test connection shows the driver message without SQLAlchemy wrapper text', async () => {
+  const resourceHook = jest.spyOn(hooks, 'useSingleViewResource');
+  const previousImplementation = resourceHook.getMockImplementation()!;
+  resourceHook.mockImplementation(realUseSingleViewResource);
+  const driverMessage =
+    'connection to server at "127.0.0.1", port 15433 failed: server does ' +
+    'not support SSL, but SSL was required';
+  // What ``TestConnectionDatabaseCommand`` reports for ``sslmode=require``
+  // against a server without SSL: the driver text wrapped in a DBAPIError.
+  fetchMock.post('glob:*/api/v1/database/test_connection/', {
+    status: 400,
+    body: {
+      errors: [
+        {
+          ...genericEngineError,
+          message: `(builtins.NoneType) None\n[SQL: ${driverMessage}\n]\n(Background on this error at: https://sqlalche.me/e/20/dbapi)`,
+        },
+      ],
+    },
+  });
+  try {
+    setup();
+    await userEvent.click(
+      await screen.findByRole('button', { name: /postgresql/i }),
+    );
+    await userEvent.click(await screen.findByTestId('sqla-connect-btn'));
+    fireEvent.change(await screen.findByTestId('sqlalchemy-uri-input'), {
+      target: {
+        value:
+          'postgresql://postgres:secret@127.0.0.1:15433/postgres?sslmode=require',
+      },
+    });
+    await userEvent.click(
+      screen.getByRole('button', { name: /test connection/i }),
+    );
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(
+      `Couldn't connect to PostgreSQL: ${driverMessage}`,
+    );
+  } finally {
+    resourceHook.mockImplementation(previousImplementation);
+  }
+});
+
 test('SSH switch and tunnel fields follow the display name', async () => {
   setup();
   await userEvent.click(
@@ -1121,6 +1283,110 @@ test('edit saved from Advanced shows a connect failure on the Basic tab', async 
       'aria-selected',
       'true',
     );
+  } finally {
+    resourceHook.mockImplementation(previousImplementation);
+  }
+});
+
+/** Open saved connection 10 for editing with ``validate-params`` failing. */
+const editWithValidationFailure = async (error: JsonObject) => {
+  fetchMock.get('glob:*/api/v1/database/10/connection', {
+    result: {
+      id: 10,
+      database_name: 'Existing connection',
+      backend: 'postgresql',
+      configuration_method: ConfigurationMethod.DynamicForm,
+      parameters: {
+        host: 'localhost',
+        port: 5432,
+        database: 'postgres',
+        username: 'testdb',
+      },
+      parameters_schema: {
+        properties: { host: { type: 'string' } },
+      },
+    },
+  });
+  fetchMock.modifyRoute('validate-params', {
+    response: { status: 422, body: { errors: [error] } },
+  });
+  const store = createStore({}, reducerIndex);
+  render(<DatabaseModal {...dbProps} databaseId={10} />, { store });
+  expect(
+    await screen.findByDisplayValue('Existing connection'),
+  ).toBeInTheDocument();
+  return store;
+};
+
+test('edit saved from Advanced scrolls the connect failure into view on the Basic tab', async () => {
+  const resourceHook = jest.spyOn(hooks, 'useSingleViewResource');
+  const previousImplementation = resourceHook.getMockImplementation()!;
+  resourceHook.mockImplementation(realUseSingleViewResource);
+  const originalScroll = Element.prototype.scrollIntoView;
+  // Scrolling a hidden tab pane does nothing in a browser, so record which
+  // tab was showing when each element asked to be scrolled into view.
+  const scrolls: { element: Element; basicShown: boolean }[] = [];
+  Element.prototype.scrollIntoView = function recordScroll(this: Element) {
+    scrolls.push({
+      element: this,
+      basicShown:
+        screen
+          .queryByRole('tab', { name: /basic/i })
+          ?.getAttribute('aria-selected') === 'true',
+    });
+  };
+  try {
+    await editWithValidationFailure(genericEngineError);
+    await userEvent.click(screen.getByRole('tab', { name: /advanced/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByRole('alert');
+    // Saving again from Advanced fails the same way. The alert is already
+    // rendered (in the hidden Basic pane), so it must not rely on mounting
+    // to bring itself into view.
+    await userEvent.click(screen.getByRole('tab', { name: /advanced/i }));
+    scrolls.length = 0;
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const alert = await screen.findByRole('alert');
+    await waitFor(() =>
+      expect(
+        scrolls.some(
+          ({ element, basicShown }) => basicShown && element.contains(alert),
+        ),
+      ).toBe(true),
+    );
+  } finally {
+    Element.prototype.scrollIntoView = originalScroll;
+    resourceHook.mockImplementation(previousImplementation);
+  }
+});
+
+test('edit that would reuse the stored password asks for it instead of reporting a failed connection', async () => {
+  const resourceHook = jest.spyOn(hooks, 'useSingleViewResource');
+  const previousImplementation = resourceHook.getMockImplementation()!;
+  resourceHook.mockImplementation(realUseSingleViewResource);
+  const reason =
+    'Testing this connection would change its effective destination ' +
+    '(engine parameters or SSH tunnel endpoint) while reusing the stored ' +
+    'password. Provide the real password to test a connection whose ' +
+    'destination has changed.';
+  try {
+    const store = await editWithValidationFailure({
+      message: reason,
+      error_type: 'GENERIC_DB_ENGINE_ERROR',
+      level: 'error',
+      extra: {
+        password_required: true,
+        issue_codes: [{ code: 1002, message: 'Issue 1002' }],
+      },
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(
+      'Re-enter the password to test this connection',
+    );
+    expect(alert).toHaveTextContent(reason);
+    expect(alert).not.toHaveTextContent("Couldn't connect");
+    expect(toastTexts(store)).toEqual([]);
   } finally {
     resourceHook.mockImplementation(previousImplementation);
   }

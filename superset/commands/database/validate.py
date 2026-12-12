@@ -181,6 +181,9 @@ class ValidateDatabaseParametersCommand(BaseCommand):
                             ),
                             error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
                             level=ErrorLevel.ERROR,
+                            # Nothing was tried, so the client asks for the
+                            # password rather than reporting a failed attempt.
+                            extra={"password_required": True},
                         )
                     ]
                 )

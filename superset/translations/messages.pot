@@ -12251,6 +12251,9 @@ msgstr ""
 msgid "Re-enter the access token when changing the connection destination."
 msgstr ""
 
+msgid "Re-enter the password to test this connection"
+msgstr ""
+
 msgid "Re-export the assets from a compatible Superset version, then retry with the new file."
 msgstr ""
 

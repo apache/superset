@@ -109,7 +109,7 @@ import ModalHeader, { DOCUMENTATION_LINK } from './ModalHeader';
 import SSHTunnelForm from './SSHTunnelForm';
 import SSHTunnelSwitch from './SSHTunnelSwitch';
 import NetworkAccessNote from './NetworkAccessNote';
-import { normalizeMetadataCacheTimeouts, revealOnMount } from './utils';
+import { driverMessage, normalizeMetadataCacheTimeouts } from './utils';
 
 const extensionsRegistry = getExtensionsRegistry();
 
@@ -700,19 +700,14 @@ export function dbReducer(
 
 const DEFAULT_TAB_KEY = TABS_KEYS.BASIC;
 
-// ``error_type`` and ``description`` describe a failure of the connection as a
-// whole (shown in the form's alert); retrying it needs no field change.
-const CONNECTION_ERROR_KEYS = ['error_type', 'description'];
+// ``error_type`` marks a failed connection attempt (shown in the form's
+// alert). The server only tries to connect once the values pass validation,
+// so any field messages that come with it (e.g. a wrong password) say what to
+// check, not what blocks a retry, and editing any value retires all of them.
 const hasBlockingValidationErrors = (errors: JsonObject | null) =>
-  Object.keys(errors || {}).some(key => !CONNECTION_ERROR_KEYS.includes(key));
+  !errors?.error_type && !isEmpty(errors);
 const withoutConnectionError = (errors: JsonObject | null) =>
-  errors?.error_type
-    ? Object.fromEntries(
-        Object.entries(errors).filter(
-          ([key]) => !CONNECTION_ERROR_KEYS.includes(key),
-        ),
-      )
-    : errors;
+  errors?.error_type ? null : errors;
 
 const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   addDangerToast,
@@ -1760,6 +1755,18 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     }
   }, [availableDbs]);
 
+  // Bring the connection alert into view each time a failure is reported or
+  // its tab is shown: saving from Advanced switches to Basic, where the alert
+  // may already be rendered, or sit below the visible part of a long form.
+  // The next frame lets the tab pane finish showing (it animates in).
+  const errorAlertRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() =>
+      errorAlertRef.current?.scrollIntoView?.({ block: 'nearest' }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [validationErrors, dbErrors, tabKey]);
+
   // This forces the modal to scroll until the importing filename is in view
   useEffect(() => {
     if (importingModal) {
@@ -2074,9 +2081,26 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     }
     if (alertErrors.length) {
       const name = dbModel.name || db?.database_name;
-      const reason = alertErrors[0] || validationErrors?.description || '';
+      const rawReason = alertErrors[0] || validationErrors?.description || '';
+      const reason =
+        typeof rawReason === 'string' ? driverMessage(rawReason) : rawReason;
+      // The server refused to reuse the stored password, so nothing was tried.
+      if (isEmpty(dbErrors) && validationErrors?.password_required) {
+        return (
+          <ErrorAlertContainer ref={errorAlertRef}>
+            <Alert
+              type="error"
+              role="alert"
+              showIcon
+              closable={false}
+              message={t('Re-enter the password to test this connection')}
+              description={reason}
+            />
+          </ErrorAlertContainer>
+        );
+      }
       return (
-        <ErrorAlertContainer ref={revealOnMount}>
+        <ErrorAlertContainer ref={errorAlertRef}>
           <Alert
             type="error"
             role="alert"

@@ -67,8 +67,12 @@ export function normalizeMetadataCacheTimeouts<
 }
 
 /**
- * Ref callback that scrolls an element into view when it mounts, so an error
- * rendered at the end of a long form isn't left below the fold.
+ * The driver's own words from a SQLAlchemy ``DBAPIError`` message: drops the
+ * ``(builtins.NoneType) None [SQL: …]`` wrapper a failed connection test adds
+ * and the trailing ``(Background on this error at: …)`` link.
  */
-export const revealOnMount = (element: HTMLElement | null) =>
-  element?.scrollIntoView?.({ block: 'nearest' });
+export const driverMessage = (message: string) =>
+  message
+    .replace(/\s*\(Background on this error at: [^)]*\)\s*$/, '')
+    .replace(/^\(builtins\.NoneType\) None\s*\[SQL: ([\s\S]*?)\s*\]\s*$/, '$1')
+    .trim();

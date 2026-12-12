@@ -1021,6 +1021,20 @@ const transformDB = (db: Partial<DatabaseObject> | null) => {
   return db;
 };
 
+// Types an engine spec reports after trying to connect, as opposed to
+// parameter validation (missing or malformed values) before any attempt.
+const CONNECTION_FAILURE_TYPES = new Set([
+  'CONNECTION_INVALID_USERNAME_ERROR',
+  'CONNECTION_INVALID_PASSWORD_ERROR',
+  'CONNECTION_INVALID_HOSTNAME_ERROR',
+  'CONNECTION_PORT_CLOSED_ERROR',
+  'CONNECTION_HOST_DOWN_ERROR',
+  'CONNECTION_ACCESS_DENIED_ERROR',
+  'CONNECTION_UNKNOWN_DATABASE_ERROR',
+  'CONNECTION_DATABASE_PERMISSIONS_ERROR',
+  'CONNECTION_DATABASE_TIMEOUT',
+]);
+
 export function useDatabaseValidation() {
   const [validationErrors, setValidationErrors] = useState<JsonObject | null>(
     null,
@@ -1121,10 +1135,18 @@ export function useDatabaseValidation() {
 
                 // An error that names no field (e.g. a driver's
                 // ``GENERIC_DB_ENGINE_ERROR``) is about the connection as a
-                // whole. Keep its type and reason so the modal can show them.
-                if (!extra?.invalid && !extra?.missing && !acc.error_type) {
+                // whole, and so is a failed attempt that blames some fields
+                // (e.g. a wrong password). Keep its type and reason so the
+                // modal can show them.
+                const failedConnection =
+                  CONNECTION_FAILURE_TYPES.has(err2.error_type) ||
+                  (!extra?.invalid && !extra?.missing);
+                if (failedConnection && !acc.error_type) {
                   acc.error_type = err2.error_type;
                   acc.description = message || extra?.issue_codes?.[0]?.message;
+                  // No connection was tried: the stored password can't be
+                  // reused for a changed destination.
+                  if (extra?.password_required) acc.password_required = true;
                 }
 
                 return acc;
