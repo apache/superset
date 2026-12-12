@@ -27,16 +27,14 @@ import {
   SequentialScheme,
 } from '@superset-ui/core';
 
-describe('index', () => {
-  test('exports modules', () => {
-    [
-      BRAND_COLOR,
-      CategoricalColorNamespace,
-      CategoricalColorScale,
-      CategoricalScheme,
-      getCategoricalSchemeRegistry,
-      getSequentialSchemeRegistry,
-      SequentialScheme,
-    ].forEach(x => expect(x).toBeDefined());
-  });
+test('index exports modules', () => {
+  [
+    BRAND_COLOR,
+    CategoricalColorNamespace,
+    CategoricalColorScale,
+    CategoricalScheme,
+    getCategoricalSchemeRegistry,
+    getSequentialSchemeRegistry,
+    SequentialScheme,
+  ].forEach(x => expect(x).toBeDefined());
 });

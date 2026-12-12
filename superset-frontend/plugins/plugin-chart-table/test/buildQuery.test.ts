@@ -577,655 +577,637 @@ test('does not mark a semantic SQL expression as a declared column reference', (
   expect(query.columns?.[0]).not.toHaveProperty('isColumnReference');
 });
 
-describe('plugin-chart-table', () => {
-  describe('buildQuery', () => {
-    test('should add post-processing and ignore duplicate metrics', () => {
-      const [query] = buildQueryCached({
-        ...basicFormData,
-        query_mode: QueryMode.Aggregate,
-        metrics: ['aaa', 'aaa'],
-        percent_metrics: ['bbb', 'bbb'],
-      }).queries;
-      expect(query.metrics).toEqual(['aaa', 'bbb']);
-      expect(query.post_processing).toEqual([
-        {
-          operation: 'contribution',
-          options: {
-            columns: ['bbb'],
-            rename_columns: ['%bbb'],
-          },
-        },
-      ]);
-    });
-
-    test('should not add metrics in raw records mode', () => {
-      const [query] = buildQueryCached({
-        ...basicFormData,
-        query_mode: QueryMode.Raw,
-        columns: ['a'],
-        metrics: ['aaa', 'aaa'],
-        percent_metrics: ['bbb', 'bbb'],
-      }).queries;
-      expect(query.metrics).toBeUndefined();
-      expect(query.post_processing).toEqual([]);
-    });
-
-    test('should not add post-processing when there is no percent metric', () => {
-      const [query] = buildQueryCached({
-        ...basicFormData,
-        query_mode: QueryMode.Aggregate,
-        metrics: ['aaa'],
-        percent_metrics: [],
-      }).queries;
-      expect(query.metrics).toEqual(['aaa']);
-      expect(query.post_processing).toEqual([]);
-    });
-
-    test('should not add post-processing in raw records mode', () => {
-      const [query] = buildQueryCached({
-        ...basicFormData,
-        query_mode: QueryMode.Raw,
-        metrics: ['aaa'],
-        columns: ['rawcol'],
-        percent_metrics: ['ccc'],
-      }).queries;
-      expect(query.metrics).toBeUndefined();
-      expect(query.columns).toEqual(['rawcol']);
-      expect(query.post_processing).toEqual([]);
-    });
-
-    test.each([
-      { orderDesc: true, expectedAscending: false },
-      { orderDesc: false, expectedAscending: true },
-    ])(
-      'orders by the sort-by metric in aggregate mode when order_desc is $orderDesc',
-      ({ orderDesc, expectedAscending }) => {
-        const [query] = buildQueryCached({
-          ...basicFormData,
-          query_mode: QueryMode.Aggregate,
-          groupby: ['col1'],
-          metrics: ['first_metric', 'sort_metric'],
-          timeseries_limit_metric: 'sort_metric',
-          order_desc: orderDesc,
-        }).queries;
-        expect(query.orderby).toEqual([['sort_metric', expectedAscending]]);
+test('plugin-chart-table buildQuery should add post-processing and ignore duplicate metrics', () => {
+  const [query] = buildQueryCached({
+    ...basicFormData,
+    query_mode: QueryMode.Aggregate,
+    metrics: ['aaa', 'aaa'],
+    percent_metrics: ['bbb', 'bbb'],
+  }).queries;
+  expect(query.metrics).toEqual(['aaa', 'bbb']);
+  expect(query.post_processing).toEqual([
+    {
+      operation: 'contribution',
+      options: {
+        columns: ['bbb'],
+        rename_columns: ['%bbb'],
       },
-    );
+    },
+  ]);
+});
 
-    test('orders by the first metric descending in aggregate mode without a sort-by metric', () => {
-      const [query] = buildQueryCached({
-        ...basicFormData,
-        query_mode: QueryMode.Aggregate,
-        groupby: ['col1'],
-        metrics: ['first_metric', 'second_metric'],
-        order_desc: false,
-      }).queries;
-      expect(query.orderby).toEqual([['first_metric', false]]);
-    });
+test('plugin-chart-table buildQuery should not add metrics in raw records mode', () => {
+  const [query] = buildQueryCached({
+    ...basicFormData,
+    query_mode: QueryMode.Raw,
+    columns: ['a'],
+    metrics: ['aaa', 'aaa'],
+    percent_metrics: ['bbb', 'bbb'],
+  }).queries;
+  expect(query.metrics).toBeUndefined();
+  expect(query.post_processing).toEqual([]);
+});
 
-    test('maps order_by_cols to orderby in raw records mode', () => {
-      const [query] = buildQueryCached({
-        ...basicFormData,
-        query_mode: QueryMode.Raw,
-        columns: ['col1', 'col2'],
-        order_by_cols: ['["col1", true]', '["col2", false]'],
-      }).queries;
-      expect(query.orderby).toEqual([
-        ['col1', true],
-        ['col2', false],
-      ]);
-    });
-    test('should prefer extra_form_data.time_grain_sqla over formData.time_grain_sqla', () => {
-      const [query] = buildQueryCached({
-        ...basicFormData,
-        groupby: ['col1'],
-        query_mode: QueryMode.Aggregate,
-        time_grain_sqla: TimeGranularity.MONTH,
-        extra_form_data: { time_grain_sqla: TimeGranularity.QUARTER },
-        temporal_columns_lookup: { col1: true },
-      }).queries;
-      expect(query.columns?.[0]).toEqual({
-        timeGrain: TimeGranularity.QUARTER,
-        columnType: 'BASE_AXIS',
-        sqlExpression: 'col1',
-        label: 'col1',
-        expressionType: 'SQL',
-        isColumnReference: true,
-      });
-    });
-    test('should fallback to formData.time_grain_sqla if extra_form_data.time_grain_sqla is not set', () => {
-      const [query] = buildQueryCached({
-        ...basicFormData,
-        time_grain_sqla: TimeGranularity.MONTH,
-        groupby: ['col1'],
-        query_mode: QueryMode.Aggregate,
-        temporal_columns_lookup: { col1: true },
-      }).queries;
-      expect(query.columns?.[0]).toEqual({
-        timeGrain: TimeGranularity.MONTH,
-        columnType: 'BASE_AXIS',
-        sqlExpression: 'col1',
-        label: 'col1',
-        expressionType: 'SQL',
-        isColumnReference: true,
-      });
-    });
-    test('should retain percent-metric post-processing on the summary (show_totals) query', () => {
-      // #37627: the summary row dropped post_processing, so percent-metric
-      // columns came back empty. The totals query must recompute them.
-      const { queries } = buildQueryCached({
-        ...basicFormData,
-        query_mode: QueryMode.Aggregate,
-        metrics: ['count'],
-        percent_metrics: ['sum_sales'],
-        show_totals: true,
-      });
-      // Main query carries the contribution op for the percent metric ...
-      expect(queries[0].post_processing).toEqual([
-        expect.objectContaining({ operation: 'contribution' }),
-      ]);
-      // ... and so must the summary query (queries[1]).
-      expect(queries[1].post_processing).toEqual(queries[0].post_processing);
-    });
-    test('should include time_grain_sqla in extras if temporal colum is used and keep the rest', () => {
-      const { queries } = buildQueryCached({
-        ...extraQueryFormData,
-        temporal_columns_lookup: { col1: true },
-      });
-      // Extras in regular query
-      expect(queries[0].extras?.time_grain_sqla).toEqual(TimeGranularity.MONTH);
-      expect(queries[0].extras?.where).toEqual("(status IN ('In Process'))");
-      // Extras in summary query
-      expect(queries[1].extras?.time_grain_sqla).toEqual(TimeGranularity.MONTH);
-      expect(queries[1].extras?.where).toEqual("(status IN ('In Process'))");
-    });
+test('plugin-chart-table buildQuery should not add post-processing when there is no percent metric', () => {
+  const [query] = buildQueryCached({
+    ...basicFormData,
+    query_mode: QueryMode.Aggregate,
+    metrics: ['aaa'],
+    percent_metrics: [],
+  }).queries;
+  expect(query.metrics).toEqual(['aaa']);
+  expect(query.post_processing).toEqual([]);
+});
 
-    describe('Percent Metric Calculation Modes', () => {
-      const baseFormDataWithPercents: TableChartFormData = {
-        ...basicFormData,
-        query_mode: QueryMode.Aggregate,
-        metrics: ['count'],
-        percent_metrics: ['sum_sales'],
-        groupby: ['category'],
-      };
+test('plugin-chart-table buildQuery should not add post-processing in raw records mode', () => {
+  const [query] = buildQueryCached({
+    ...basicFormData,
+    query_mode: QueryMode.Raw,
+    metrics: ['aaa'],
+    columns: ['rawcol'],
+    percent_metrics: ['ccc'],
+  }).queries;
+  expect(query.metrics).toBeUndefined();
+  expect(query.columns).toEqual(['rawcol']);
+  expect(query.post_processing).toEqual([]);
+});
 
-      test('should default to row_limit mode with single query', () => {
-        const { queries } = buildQueryCached(baseFormDataWithPercents);
+test.each([
+  { orderDesc: true, expectedAscending: false },
+  { orderDesc: false, expectedAscending: true },
+])(
+  'plugin-chart-table buildQuery orders by the sort-by metric in aggregate mode when order_desc is $orderDesc',
+  ({ orderDesc, expectedAscending }) => {
+    const [query] = buildQueryCached({
+      ...basicFormData,
+      query_mode: QueryMode.Aggregate,
+      groupby: ['col1'],
+      metrics: ['first_metric', 'sort_metric'],
+      timeseries_limit_metric: 'sort_metric',
+      order_desc: orderDesc,
+    }).queries;
+    expect(query.orderby).toEqual([['sort_metric', expectedAscending]]);
+  },
+);
 
-        expect(queries).toHaveLength(1);
-        expect(queries[0].metrics).toEqual(['count', 'sum_sales']);
-        expect(queries[0].post_processing).toEqual([
-          {
-            operation: 'contribution',
-            options: {
-              columns: ['sum_sales'],
-              rename_columns: ['%sum_sales'],
-            },
-          },
-        ]);
-      });
+test('plugin-chart-table buildQuery orders by the first metric descending in aggregate mode without a sort-by metric', () => {
+  const [query] = buildQueryCached({
+    ...basicFormData,
+    query_mode: QueryMode.Aggregate,
+    groupby: ['col1'],
+    metrics: ['first_metric', 'second_metric'],
+    order_desc: false,
+  }).queries;
+  expect(query.orderby).toEqual([['first_metric', false]]);
+});
 
-      test('should create extra query in all_records mode', () => {
-        const formData = {
-          ...baseFormDataWithPercents,
-          percent_metric_calculation: 'all_records',
-        };
+test('plugin-chart-table buildQuery maps order_by_cols to orderby in raw records mode', () => {
+  const [query] = buildQueryCached({
+    ...basicFormData,
+    query_mode: QueryMode.Raw,
+    columns: ['col1', 'col2'],
+    order_by_cols: ['["col1", true]', '["col2", false]'],
+  }).queries;
+  expect(query.orderby).toEqual([
+    ['col1', true],
+    ['col2', false],
+  ]);
+});
+test('plugin-chart-table buildQuery should prefer extra_form_data.time_grain_sqla over formData.time_grain_sqla', () => {
+  const [query] = buildQueryCached({
+    ...basicFormData,
+    groupby: ['col1'],
+    query_mode: QueryMode.Aggregate,
+    time_grain_sqla: TimeGranularity.MONTH,
+    extra_form_data: { time_grain_sqla: TimeGranularity.QUARTER },
+    temporal_columns_lookup: { col1: true },
+  }).queries;
+  expect(query.columns?.[0]).toEqual({
+    timeGrain: TimeGranularity.QUARTER,
+    columnType: 'BASE_AXIS',
+    sqlExpression: 'col1',
+    label: 'col1',
+    expressionType: 'SQL',
+    isColumnReference: true,
+  });
+});
+test('plugin-chart-table buildQuery should fallback to formData.time_grain_sqla if extra_form_data.time_grain_sqla is not set', () => {
+  const [query] = buildQueryCached({
+    ...basicFormData,
+    time_grain_sqla: TimeGranularity.MONTH,
+    groupby: ['col1'],
+    query_mode: QueryMode.Aggregate,
+    temporal_columns_lookup: { col1: true },
+  }).queries;
+  expect(query.columns?.[0]).toEqual({
+    timeGrain: TimeGranularity.MONTH,
+    columnType: 'BASE_AXIS',
+    sqlExpression: 'col1',
+    label: 'col1',
+    expressionType: 'SQL',
+    isColumnReference: true,
+  });
+});
+test('plugin-chart-table buildQuery should retain percent-metric post-processing on the summary (show_totals) query', () => {
+  // #37627: the summary row dropped post_processing, so percent-metric
+  // columns came back empty. The totals query must recompute them.
+  const { queries } = buildQueryCached({
+    ...basicFormData,
+    query_mode: QueryMode.Aggregate,
+    metrics: ['count'],
+    percent_metrics: ['sum_sales'],
+    show_totals: true,
+  });
+  // Main query carries the contribution op for the percent metric ...
+  expect(queries[0].post_processing).toEqual([
+    expect.objectContaining({ operation: 'contribution' }),
+  ]);
+  // ... and so must the summary query (queries[1]).
+  expect(queries[1].post_processing).toEqual(queries[0].post_processing);
+});
+test('plugin-chart-table buildQuery should include time_grain_sqla in extras if temporal colum is used and keep the rest', () => {
+  const { queries } = buildQueryCached({
+    ...extraQueryFormData,
+    temporal_columns_lookup: { col1: true },
+  });
+  // Extras in regular query
+  expect(queries[0].extras?.time_grain_sqla).toEqual(TimeGranularity.MONTH);
+  expect(queries[0].extras?.where).toEqual("(status IN ('In Process'))");
+  // Extras in summary query
+  expect(queries[1].extras?.time_grain_sqla).toEqual(TimeGranularity.MONTH);
+  expect(queries[1].extras?.where).toEqual("(status IN ('In Process'))");
+});
 
-        const { queries } = buildQueryCached(formData);
+const baseFormDataWithPercents: TableChartFormData = {
+  ...basicFormData,
+  query_mode: QueryMode.Aggregate,
+  metrics: ['count'],
+  percent_metrics: ['sum_sales'],
+  groupby: ['category'],
+};
 
-        expect(queries).toHaveLength(2);
+test('plugin-chart-table buildQuery Percent Metric Calculation Modes should default to row_limit mode with single query', () => {
+  const { queries } = buildQueryCached(baseFormDataWithPercents);
 
-        expect(queries[0].post_processing).toEqual([
-          {
-            operation: 'contribution',
-            options: {
-              columns: ['sum_sales'],
-              rename_columns: ['%sum_sales'],
-            },
-          },
-        ]);
+  expect(queries).toHaveLength(1);
+  expect(queries[0].metrics).toEqual(['count', 'sum_sales']);
+  expect(queries[0].post_processing).toEqual([
+    {
+      operation: 'contribution',
+      options: {
+        columns: ['sum_sales'],
+        rename_columns: ['%sum_sales'],
+      },
+    },
+  ]);
+});
 
-        expect(queries[1]).toMatchObject({
-          columns: [],
-          metrics: ['sum_sales'],
-          post_processing: [],
-          row_limit: 0,
-          row_offset: 0,
-          orderby: [],
-          is_timeseries: false,
-        });
-      });
+test('plugin-chart-table buildQuery Percent Metric Calculation Modes should create extra query in all_records mode', () => {
+  const formData = {
+    ...baseFormDataWithPercents,
+    percent_metric_calculation: 'all_records',
+  };
 
-      test('should work with show_totals in all_records mode', () => {
-        const formData = {
-          ...baseFormDataWithPercents,
-          percent_metric_calculation: 'all_records',
-          show_totals: true,
-        };
+  const { queries } = buildQueryCached(formData);
 
-        const { queries } = buildQueryCached(formData);
+  expect(queries).toHaveLength(2);
 
-        expect(queries).toHaveLength(3);
-        expect(queries[1].metrics).toEqual(['sum_sales']);
-        expect(queries[2].metrics).toEqual(['count', 'sum_sales']);
-      });
+  expect(queries[0].post_processing).toEqual([
+    {
+      operation: 'contribution',
+      options: {
+        columns: ['sum_sales'],
+        rename_columns: ['%sum_sales'],
+      },
+    },
+  ]);
 
-      test('should handle empty percent_metrics in all_records mode', () => {
-        const formData = {
-          ...basicFormData,
-          query_mode: QueryMode.Aggregate,
-          metrics: ['count'],
-          percent_metrics: [],
-          percent_metric_calculation: 'all_records',
-          groupby: ['category'],
-        };
+  expect(queries[1]).toMatchObject({
+    columns: [],
+    metrics: ['sum_sales'],
+    post_processing: [],
+    row_limit: 0,
+    row_offset: 0,
+    orderby: [],
+    is_timeseries: false,
+  });
+});
 
-        const { queries } = buildQueryCached(formData);
+test('plugin-chart-table buildQuery Percent Metric Calculation Modes should work with show_totals in all_records mode', () => {
+  const formData = {
+    ...baseFormDataWithPercents,
+    percent_metric_calculation: 'all_records',
+    show_totals: true,
+  };
 
-        expect(queries).toHaveLength(1);
-        expect(queries[0].post_processing).toEqual([]);
-      });
+  const { queries } = buildQueryCached(formData);
 
-      test('should reapply contribution op to totals query in row_limit mode', () => {
-        // Regression test for #37627: with a percent metric and Show Summary
-        // (show_totals) enabled, the totals query must rename percent-metric
-        // columns (`metric` -> `%metric`) so the footer can look them up.
-        // Otherwise the totals row renders 0.000%.
-        const formData = {
-          ...baseFormDataWithPercents,
-          show_totals: true,
-        };
+  expect(queries).toHaveLength(3);
+  expect(queries[1].metrics).toEqual(['sum_sales']);
+  expect(queries[2].metrics).toEqual(['count', 'sum_sales']);
+});
 
-        const { queries } = buildQueryCached(formData);
+test('plugin-chart-table buildQuery Percent Metric Calculation Modes should handle empty percent_metrics in all_records mode', () => {
+  const formData = {
+    ...basicFormData,
+    query_mode: QueryMode.Aggregate,
+    metrics: ['count'],
+    percent_metrics: [],
+    percent_metric_calculation: 'all_records',
+    groupby: ['category'],
+  };
 
-        // row_limit mode + show_totals -> [main, totals].
-        expect(queries).toHaveLength(2);
+  const { queries } = buildQueryCached(formData);
 
-        const contributionRule = {
-          operation: 'contribution',
-          options: {
-            columns: ['sum_sales'],
-            rename_columns: ['%sum_sales'],
-          },
-        };
+  expect(queries).toHaveLength(1);
+  expect(queries[0].post_processing).toEqual([]);
+});
 
-        expect(queries[1]).toMatchObject({
-          columns: [],
-          post_processing: [contributionRule],
-        });
-      });
+test('plugin-chart-table buildQuery Percent Metric Calculation Modes should reapply contribution op to totals query in row_limit mode', () => {
+  // Regression test for #37627: with a percent metric and Show Summary
+  // (show_totals) enabled, the totals query must rename percent-metric
+  // columns (`metric` -> `%metric`) so the footer can look them up.
+  // Otherwise the totals row renders 0.000%.
+  const formData = {
+    ...baseFormDataWithPercents,
+    show_totals: true,
+  };
 
-      test('should omit time-comparison op from totals post_processing', () => {
-        // The totals query must reuse ONLY the contribution rule; the
-        // time-comparison operator from the main query must not run against
-        // the single-row totals query.
-        const formData = {
-          ...baseFormDataWithPercents,
-          show_totals: true,
-          time_compare: ['1 year ago'],
-          comparison_type: 'values',
-        };
+  const { queries } = buildQueryCached(formData);
 
-        const { queries } = buildQueryCached(formData);
+  // row_limit mode + show_totals -> [main, totals].
+  expect(queries).toHaveLength(2);
 
-        // row_limit mode + show_totals -> [main, totals].
-        expect(queries).toHaveLength(2);
+  const contributionRule = {
+    operation: 'contribution',
+    options: {
+      columns: ['sum_sales'],
+      rename_columns: ['%sum_sales'],
+    },
+  };
 
-        const [, totalsQuery] = queries;
+  expect(queries[1]).toMatchObject({
+    columns: [],
+    post_processing: [contributionRule],
+  });
+});
 
-        // Exactly one op (contribution) — the time-comparison operator from the
-        // main query must not be carried over to the single-row totals query.
-        expect(totalsQuery.post_processing).toHaveLength(1);
-        expect(totalsQuery.post_processing?.[0]).toMatchObject({
-          operation: 'contribution',
-        });
-        // The reused rule matches the main query's contribution rule verbatim.
-        expect(totalsQuery.post_processing?.[0]).toEqual(
-          queries[0].post_processing?.find(
-            op => op?.operation === 'contribution',
-          ),
-        );
-      });
+test('plugin-chart-table buildQuery Percent Metric Calculation Modes should omit time-comparison op from totals post_processing', () => {
+  // The totals query must reuse ONLY the contribution rule; the
+  // time-comparison operator from the main query must not run against
+  // the single-row totals query.
+  const formData = {
+    ...baseFormDataWithPercents,
+    show_totals: true,
+    time_compare: ['1 year ago'],
+    comparison_type: 'values',
+  };
 
-      test('should leave totals post_processing empty without percent metrics', () => {
-        const formData = {
-          ...basicFormData,
-          query_mode: QueryMode.Aggregate,
-          metrics: ['count'],
-          percent_metrics: [],
-          groupby: ['category'],
-          show_totals: true,
-        };
+  const { queries } = buildQueryCached(formData);
 
-        const { queries } = buildQueryCached(formData);
+  // row_limit mode + show_totals -> [main, totals].
+  expect(queries).toHaveLength(2);
 
-        expect(queries).toHaveLength(2);
-        expect(queries[1].post_processing).toEqual([]);
-      });
-    });
+  const [, totalsQuery] = queries;
 
-    describe('Totals Aggregation', () => {
-      const simpleMetric = {
-        expressionType: 'SIMPLE' as const,
-        column: { column_name: 'sales' },
-        aggregate: 'SUM' as const,
-        label: 'sum_sales',
-      };
+  // Exactly one op (contribution) — the time-comparison operator from the
+  // main query must not be carried over to the single-row totals query.
+  expect(totalsQuery.post_processing).toHaveLength(1);
+  expect(totalsQuery.post_processing?.[0]).toMatchObject({
+    operation: 'contribution',
+  });
+  // The reused rule matches the main query's contribution rule verbatim.
+  expect(totalsQuery.post_processing?.[0]).toEqual(
+    queries[0].post_processing?.find(op => op?.operation === 'contribution'),
+  );
+});
 
-      test("defaults to each metric's own aggregate", () => {
-        const { queries } = buildQueryCached({
-          ...basicFormData,
-          query_mode: QueryMode.Aggregate,
-          metrics: [simpleMetric],
-          groupby: ['category'],
-          show_totals: true,
-        });
+test('plugin-chart-table buildQuery Percent Metric Calculation Modes should leave totals post_processing empty without percent metrics', () => {
+  const formData = {
+    ...basicFormData,
+    query_mode: QueryMode.Aggregate,
+    metrics: ['count'],
+    percent_metrics: [],
+    groupby: ['category'],
+    show_totals: true,
+  };
 
-        expect(queries).toHaveLength(2);
-        expect(queries[1].metrics).toEqual([simpleMetric]);
-      });
+  const { queries } = buildQueryCached(formData);
 
-      test('keeps COUNT_DISTINCT in the summary row by default', () => {
-        // Overriding this to SUM sums the counted column instead of counting
-        // it, which is meaningless on a numeric id and is rejected outright by
-        // the database on a non-numeric one (e.g. a uuid).
-        const countDistinctMetric = {
-          expressionType: 'SIMPLE' as const,
-          column: { column_name: 'contract_id' },
-          aggregate: 'COUNT_DISTINCT' as const,
-          label: 'contracts',
-        };
-        const { queries } = buildQueryCached({
-          ...basicFormData,
-          query_mode: QueryMode.Aggregate,
-          metrics: [countDistinctMetric],
-          groupby: ['category'],
-          show_totals: true,
-        });
+  expect(queries).toHaveLength(2);
+  expect(queries[1].post_processing).toEqual([]);
+});
 
-        expect(queries[1].metrics).toEqual([countDistinctMetric]);
-      });
+const simpleMetric = {
+  expressionType: 'SIMPLE' as const,
+  column: { column_name: 'sales' },
+  aggregate: 'SUM' as const,
+  label: 'sum_sales',
+};
 
-      test('overrides simple metric aggregate with totals_aggregate for the summary query only', () => {
-        const { queries } = buildQueryCached({
-          ...basicFormData,
-          query_mode: QueryMode.Aggregate,
-          metrics: [simpleMetric],
-          groupby: ['category'],
-          show_totals: true,
-          totals_aggregate: 'AVG',
-        });
+test("plugin-chart-table buildQuery Totals Aggregation defaults to each metric's own aggregate", () => {
+  const { queries } = buildQueryCached({
+    ...basicFormData,
+    query_mode: QueryMode.Aggregate,
+    metrics: [simpleMetric],
+    groupby: ['category'],
+    show_totals: true,
+  });
 
-        expect(queries).toHaveLength(2);
-        // Main query keeps the metric's own aggregation.
-        expect(queries[0].metrics).toEqual([simpleMetric]);
-        // Summary query uses the chosen totals aggregate instead.
-        expect(queries[1].metrics).toEqual([
-          { ...simpleMetric, aggregate: 'AVG' },
-        ]);
-      });
+  expect(queries).toHaveLength(2);
+  expect(queries[1].metrics).toEqual([simpleMetric]);
+});
 
-      test('leaves custom SQL and saved metrics untouched in the summary query', () => {
-        const sqlMetric = {
-          expressionType: 'SQL' as const,
-          sqlExpression: 'COUNT(DISTINCT user_id)',
-          label: 'unique_users',
-        };
-        const { queries } = buildQueryCached({
-          ...basicFormData,
-          query_mode: QueryMode.Aggregate,
-          metrics: [simpleMetric, sqlMetric, 'saved_metric'],
-          groupby: ['category'],
-          show_totals: true,
-          totals_aggregate: 'AVG',
-        });
+test('plugin-chart-table buildQuery Totals Aggregation keeps COUNT_DISTINCT in the summary row by default', () => {
+  // Overriding this to SUM sums the counted column instead of counting
+  // it, which is meaningless on a numeric id and is rejected outright by
+  // the database on a non-numeric one (e.g. a uuid).
+  const countDistinctMetric = {
+    expressionType: 'SIMPLE' as const,
+    column: { column_name: 'contract_id' },
+    aggregate: 'COUNT_DISTINCT' as const,
+    label: 'contracts',
+  };
+  const { queries } = buildQueryCached({
+    ...basicFormData,
+    query_mode: QueryMode.Aggregate,
+    metrics: [countDistinctMetric],
+    groupby: ['category'],
+    show_totals: true,
+  });
 
-        expect(queries[1].metrics).toEqual([
-          { ...simpleMetric, aggregate: 'AVG' },
-          sqlMetric,
-          'saved_metric',
-        ]);
-      });
-    });
+  expect(queries[1].metrics).toEqual([countDistinctMetric]);
+});
 
-    describe('Testing for server pagination with search filter', () => {
-      const baseFormDataWithServerPagination: TableChartFormData = {
-        ...basicFormData,
-        query_mode: QueryMode.Aggregate,
-        metrics: ['count'],
-        server_pagination: true,
-        search_filter: 'A',
-        groupby: ['category'],
-      };
+test('plugin-chart-table buildQuery Totals Aggregation overrides simple metric aggregate with totals_aggregate for the summary query only', () => {
+  const { queries } = buildQueryCached({
+    ...basicFormData,
+    query_mode: QueryMode.Aggregate,
+    metrics: [simpleMetric],
+    groupby: ['category'],
+    show_totals: true,
+    totals_aggregate: 'AVG',
+  });
 
-      const ownState = {
-        searchText: 'A',
-        searchColumn: 'category',
-      };
+  expect(queries).toHaveLength(2);
+  // Main query keeps the metric's own aggregation.
+  expect(queries[0].metrics).toEqual([simpleMetric]);
+  // Summary query uses the chosen totals aggregate instead.
+  expect(queries[1].metrics).toEqual([{ ...simpleMetric, aggregate: 'AVG' }]);
+});
 
-      test('includes search filter in query payload when server pagination is enabled', () => {
-        const { queries } = buildQueryCached(baseFormDataWithServerPagination, {
-          ownState,
-        });
+test('plugin-chart-table buildQuery Totals Aggregation leaves custom SQL and saved metrics untouched in the summary query', () => {
+  const sqlMetric = {
+    expressionType: 'SQL' as const,
+    sqlExpression: 'COUNT(DISTINCT user_id)',
+    label: 'unique_users',
+  };
+  const { queries } = buildQueryCached({
+    ...basicFormData,
+    query_mode: QueryMode.Aggregate,
+    metrics: [simpleMetric, sqlMetric, 'saved_metric'],
+    groupby: ['category'],
+    show_totals: true,
+    totals_aggregate: 'AVG',
+  });
 
-        expect(queries[0].filters).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              col: `${ownState.searchColumn}`,
-              op: 'ILIKE',
-              val: `${ownState.searchText}%`,
-            }),
-          ]),
-        );
-      });
+  expect(queries[1].metrics).toEqual([
+    { ...simpleMetric, aggregate: 'AVG' },
+    sqlMetric,
+    'saved_metric',
+  ]);
+});
 
-      test('does not include search filter when not provided', () => {
-        const { queries } = buildQueryCached(
-          {
-            ...baseFormDataWithServerPagination,
-            server_pagination: false,
-          },
-          { ownState },
-        );
+const baseFormDataWithServerPagination: TableChartFormData = {
+  ...basicFormData,
+  query_mode: QueryMode.Aggregate,
+  metrics: ['count'],
+  server_pagination: true,
+  search_filter: 'A',
+  groupby: ['category'],
+};
 
-        expect(queries[0].filters?.some(f => f.op === 'ILIKE')).toBeFalsy();
-      });
+const ownState = {
+  searchText: 'A',
+  searchColumn: 'category',
+};
 
-      test('uses user row limit when it is lower than server page size', () => {
-        const { queries } = buildQueryCached(
-          {
-            ...baseFormDataWithServerPagination,
-            row_limit: 10,
-            server_page_length: 20,
-            slice_id: 101,
-          },
-          {
-            ownState: {
-              currentPage: 0,
-              pageSize: 20,
-            },
-          },
-        );
+test('plugin-chart-table buildQuery Testing for server pagination with search filter includes search filter in query payload when server pagination is enabled', () => {
+  const { queries } = buildQueryCached(baseFormDataWithServerPagination, {
+    ownState,
+  });
 
-        expect(queries[0]).toMatchObject({
-          row_limit: 10,
-          row_offset: 0,
-        });
-      });
+  expect(queries[0].filters).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        col: `${ownState.searchColumn}`,
+        op: 'ILIKE',
+        val: `${ownState.searchText}%`,
+      }),
+    ]),
+  );
+});
 
-      test('limits server page size by remaining rows inside user row limit', () => {
-        const { queries } = buildQueryCached(
-          {
-            ...baseFormDataWithServerPagination,
-            row_limit: 120,
-            server_page_length: 50,
-            slice_id: 102,
-          },
-          {
-            ownState: {
-              currentPage: 2,
-              pageSize: 50,
-              sortBy: [{ key: 'category', desc: true }],
-            },
-          },
-        );
+test('plugin-chart-table buildQuery Testing for server pagination with search filter does not include search filter when not provided', () => {
+  const { queries } = buildQueryCached(
+    {
+      ...baseFormDataWithServerPagination,
+      server_pagination: false,
+    },
+    { ownState },
+  );
 
-        expect(queries[0]).toMatchObject({
-          orderby: [['category', false]],
-          row_limit: 20,
-          row_offset: 100,
-        });
-        expect(queries[1]).toMatchObject({
-          is_rowcount: true,
-          row_limit: 120,
-          row_offset: 0,
-        });
-      });
+  expect(queries[0].filters?.some(f => f.op === 'ILIKE')).toBeFalsy();
+});
 
-      test('clamps pages beyond the row limit instead of emitting row_limit: 0', () => {
-        const { queries } = buildQueryCached(
-          {
-            ...baseFormDataWithServerPagination,
-            row_limit: 120,
-            server_page_length: 50,
-            slice_id: 103,
-          },
-          {
-            ownState: {
-              // Page 5 is well past the cap; offset would be 250 > 120, which
-              // previously made row_limit collapse to 0 ("no limit").
-              currentPage: 5,
-              pageSize: 50,
-            },
-          },
-        );
+test('plugin-chart-table buildQuery Testing for server pagination with search filter uses user row limit when it is lower than server page size', () => {
+  const { queries } = buildQueryCached(
+    {
+      ...baseFormDataWithServerPagination,
+      row_limit: 10,
+      server_page_length: 20,
+      slice_id: 101,
+    },
+    {
+      ownState: {
+        currentPage: 0,
+        pageSize: 20,
+      },
+    },
+  );
 
-        expect(queries[0].row_limit).not.toBe(0);
-        expect(queries[0]).toMatchObject({
-          row_limit: 20,
-          row_offset: 100,
-        });
-      });
+  expect(queries[0]).toMatchObject({
+    row_limit: 10,
+    row_offset: 0,
+  });
+});
 
-      test('restores the full first-page row limit after a filter change reset', () => {
-        // Uncached export lets us seed cachedChanges directly; the default
-        // export overrides extras with its own closure.
-        const { queries } = buildQueryUncached(
-          {
-            ...baseFormDataWithServerPagination,
-            row_limit: 120,
-            server_page_length: 50,
-            slice_id: 104,
-          },
-          {
-            // User was on the capped last page (row_limit would be 20)...
-            ownState: {
-              currentPage: 2,
-              pageSize: 50,
-            },
-            // ...then an external filter changed, so the cached filters differ
-            // from the current ones and pagination resets to page 0.
-            extras: {
-              cachedChanges: {
-                104: [{ col: 'category', op: '==', val: 'previous' }],
-              },
-            },
-          },
-        );
+test('plugin-chart-table buildQuery Testing for server pagination with search filter limits server page size by remaining rows inside user row limit', () => {
+  const { queries } = buildQueryCached(
+    {
+      ...baseFormDataWithServerPagination,
+      row_limit: 120,
+      server_page_length: 50,
+      slice_id: 102,
+    },
+    {
+      ownState: {
+        currentPage: 2,
+        pageSize: 50,
+        sortBy: [{ key: 'category', desc: true }],
+      },
+    },
+  );
 
-        expect(queries[0].row_limit).not.toBe(0);
-        expect(queries[0]).toMatchObject({
-          row_limit: 50,
-          row_offset: 0,
-        });
-      });
+  expect(queries[0]).toMatchObject({
+    orderby: [['category', false]],
+    row_limit: 20,
+    row_offset: 100,
+  });
+  expect(queries[1]).toMatchObject({
+    is_rowcount: true,
+    row_limit: 120,
+    row_offset: 0,
+  });
+});
 
-      test('persists the user page size, not the capped limit, on filter reset', () => {
-        const setDataMask = jest.fn();
-        buildQueryUncached(
-          {
-            ...baseFormDataWithServerPagination,
-            row_limit: 120,
-            server_page_length: 50,
-            slice_id: 106,
-          },
-          {
-            // On the capped last page, the per-request row_limit is 20.
-            ownState: {
-              currentPage: 2,
-              pageSize: 50,
-            },
-            extras: {
-              cachedChanges: {
-                106: [{ col: 'category', op: '==', val: 'previous' }],
-              },
-            },
-            hooks: { setDataMask, setCachedChanges: jest.fn() },
-          },
-        );
+test('plugin-chart-table buildQuery Testing for server pagination with search filter clamps pages beyond the row limit instead of emitting row_limit: 0', () => {
+  const { queries } = buildQueryCached(
+    {
+      ...baseFormDataWithServerPagination,
+      row_limit: 120,
+      server_page_length: 50,
+      slice_id: 103,
+    },
+    {
+      ownState: {
+        // Page 5 is well past the cap; offset would be 250 > 120, which
+        // previously made row_limit collapse to 0 ("no limit").
+        currentPage: 5,
+        pageSize: 50,
+      },
+    },
+  );
 
-        // The persisted page size must stay 50, not collapse to the capped 20.
-        expect(setDataMask).toHaveBeenCalledWith(
-          expect.objectContaining({
-            ownState: expect.objectContaining({
-              currentPage: 0,
-              pageSize: 50,
-            }),
-          }),
-        );
-      });
+  expect(queries[0].row_limit).not.toBe(0);
+  expect(queries[0]).toMatchObject({
+    row_limit: 20,
+    row_offset: 100,
+  });
+});
 
-      test('compares BigInt filter values without throwing', () => {
-        // Integers outside the safe range arrive as native BigInt values
-        // (json-bigint), e.g. from a cross filter on a large ID column.
-        const { queries } = buildQueryUncached(
-          {
-            ...baseFormDataWithServerPagination,
-            slice_id: 107,
-            extra_form_data: {
-              filters: [
-                { col: 'id', op: 'IN', val: [BigInt('9007199254740993')] },
-              ],
-            },
-          },
-          {
-            ownState: { currentPage: 2, pageSize: 50 },
-            extras: {
-              cachedChanges: {
-                107: [
-                  { col: 'id', op: 'IN', val: [BigInt('9007199254740995')] },
-                ],
-              },
-            },
-            hooks: { setDataMask: jest.fn(), setCachedChanges: jest.fn() },
-          },
-        );
+test('plugin-chart-table buildQuery Testing for server pagination with search filter restores the full first-page row limit after a filter change reset', () => {
+  // Uncached export lets us seed cachedChanges directly; the default
+  // export overrides extras with its own closure.
+  const { queries } = buildQueryUncached(
+    {
+      ...baseFormDataWithServerPagination,
+      row_limit: 120,
+      server_page_length: 50,
+      slice_id: 104,
+    },
+    {
+      // User was on the capped last page (row_limit would be 20)...
+      ownState: {
+        currentPage: 2,
+        pageSize: 50,
+      },
+      // ...then an external filter changed, so the cached filters differ
+      // from the current ones and pagination resets to page 0.
+      extras: {
+        cachedChanges: {
+          104: [{ col: 'category', op: '==', val: 'previous' }],
+        },
+      },
+    },
+  );
 
-        expect(queries[0]).toMatchObject({ row_offset: 0 });
-      });
+  expect(queries[0].row_limit).not.toBe(0);
+  expect(queries[0]).toMatchObject({
+    row_limit: 50,
+    row_offset: 0,
+  });
+});
 
-      test('falls back to the page size when no row limit is configured', () => {
-        const { queries } = buildQueryCached(
-          {
-            ...baseFormDataWithServerPagination,
-            row_limit: undefined,
-            server_page_length: 50,
-            slice_id: 105,
-          },
-          {
-            ownState: {
-              currentPage: 3,
-              pageSize: 50,
-            },
-          },
-        );
+test('plugin-chart-table buildQuery Testing for server pagination with search filter persists the user page size, not the capped limit, on filter reset', () => {
+  const setDataMask = jest.fn();
+  buildQueryUncached(
+    {
+      ...baseFormDataWithServerPagination,
+      row_limit: 120,
+      server_page_length: 50,
+      slice_id: 106,
+    },
+    {
+      // On the capped last page, the per-request row_limit is 20.
+      ownState: {
+        currentPage: 2,
+        pageSize: 50,
+      },
+      extras: {
+        cachedChanges: {
+          106: [{ col: 'category', op: '==', val: 'previous' }],
+        },
+      },
+      hooks: { setDataMask, setCachedChanges: jest.fn() },
+    },
+  );
 
-        expect(queries[0]).toMatchObject({
-          row_limit: 50,
-          row_offset: 150,
-        });
-      });
-    });
+  // The persisted page size must stay 50, not collapse to the capped 20.
+  expect(setDataMask).toHaveBeenCalledWith(
+    expect.objectContaining({
+      ownState: expect.objectContaining({
+        currentPage: 0,
+        pageSize: 50,
+      }),
+    }),
+  );
+});
+
+test('plugin-chart-table buildQuery Testing for server pagination with search filter compares BigInt filter values without throwing', () => {
+  // Integers outside the safe range arrive as native BigInt values
+  // (json-bigint), e.g. from a cross filter on a large ID column.
+  const { queries } = buildQueryUncached(
+    {
+      ...baseFormDataWithServerPagination,
+      slice_id: 107,
+      extra_form_data: {
+        filters: [{ col: 'id', op: 'IN', val: [BigInt('9007199254740993')] }],
+      },
+    },
+    {
+      ownState: { currentPage: 2, pageSize: 50 },
+      extras: {
+        cachedChanges: {
+          107: [{ col: 'id', op: 'IN', val: [BigInt('9007199254740995')] }],
+        },
+      },
+      hooks: { setDataMask: jest.fn(), setCachedChanges: jest.fn() },
+    },
+  );
+
+  expect(queries[0]).toMatchObject({ row_offset: 0 });
+});
+
+test('plugin-chart-table buildQuery Testing for server pagination with search filter falls back to the page size when no row limit is configured', () => {
+  const { queries } = buildQueryCached(
+    {
+      ...baseFormDataWithServerPagination,
+      row_limit: undefined,
+      server_page_length: 50,
+      slice_id: 105,
+    },
+    {
+      ownState: {
+        currentPage: 3,
+        pageSize: 50,
+      },
+    },
+  );
+
+  expect(queries[0]).toMatchObject({
+    row_limit: 50,
+    row_offset: 150,
   });
 });
 

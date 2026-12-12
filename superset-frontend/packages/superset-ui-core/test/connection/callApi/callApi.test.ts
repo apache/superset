@@ -52,144 +52,138 @@ const mockCachePayload = {
 };
 const mockErrorPayload = { status: 500, statusText: 'Internal error' };
 
-describe('callApi()', () => {
-  beforeAll(() => {
-    fetchMock.mockGlobal();
-    fetchMock.get(LOGIN_GLOB, { result: '1234' });
+beforeAll(() => {
+  fetchMock.mockGlobal();
+  fetchMock.get(LOGIN_GLOB, { result: '1234' });
+});
+
+beforeEach(() => {
+  fetchMock.get(mockGetUrl, mockGetPayload);
+  fetchMock.post(mockPostUrl, mockPostPayload);
+  fetchMock.put(mockPutUrl, mockPutPayload);
+  fetchMock.patch(mockPatchUrl, mockPatchPayload);
+  fetchMock.get(mockCacheUrl, mockCachePayload, { name: mockCacheUrl });
+  fetchMock.get(mockNotFound, { status: 404 });
+  fetchMock.get(mock503, { status: 503 });
+  fetchMock.get(mockErrorUrl, () => Promise.reject(mockErrorPayload));
+});
+
+afterEach(() => fetchMock.clearHistory().removeRoutes());
+
+test('callApi() request config calls the right url with the specified method', async () => {
+  expect.assertions(4);
+  await Promise.all([
+    callApi({ url: mockGetUrl, method: 'GET' }),
+    callApi({ url: mockPostUrl, method: 'POST' }),
+    callApi({ url: mockPutUrl, method: 'PUT' }),
+    callApi({ url: mockPatchUrl, method: 'PATCH' }),
+  ]);
+  expect(fetchMock.callHistory.calls(mockGetUrl)).toHaveLength(1);
+  expect(fetchMock.callHistory.calls(mockPostUrl)).toHaveLength(1);
+  expect(fetchMock.callHistory.calls(mockPutUrl)).toHaveLength(1);
+  expect(fetchMock.callHistory.calls(mockPatchUrl)).toHaveLength(1);
+});
+
+test('callApi() request config passes along mode, cache, credentials, headers, body, signal, and redirect parameters in the request', async () => {
+  expect.assertions(8);
+  const mockRequest: CallApi = {
+    url: mockGetUrl,
+    mode: 'cors',
+    cache: 'default',
+    credentials: 'include',
+    headers: {
+      custom: 'header',
+    },
+    redirect: 'follow',
+    signal: undefined,
+  };
+
+  await callApi(mockRequest);
+  const calls = fetchMock.callHistory.calls(mockGetUrl);
+  const fetchParams = calls[0].options as RequestInit;
+  expect(calls).toHaveLength(1);
+  expect(fetchParams.mode).toBe(mockRequest.mode);
+  expect(fetchParams.cache).toBe(mockRequest.cache);
+  expect(fetchParams.credentials).toBe(mockRequest.credentials);
+  expect(fetchParams.headers).toEqual(
+    expect.objectContaining(mockRequest.headers) as typeof fetchParams.headers,
+  );
+  expect(fetchParams.redirect).toBe(mockRequest.redirect);
+  expect(fetchParams.signal).toBe(mockRequest.signal);
+  expect(fetchParams.body).toBe(mockRequest.body);
+});
+
+test('callApi() POST requests encodes key,value pairs from postPayload', async () => {
+  expect.assertions(3);
+  const postPayload = { key: 'value', anotherKey: 1237 };
+
+  await callApi({ url: mockPostUrl, method: 'POST', postPayload });
+  const calls = fetchMock.callHistory.calls(mockPostUrl);
+  expect(calls).toHaveLength(1);
+
+  const fetchParams = calls[0].options as RequestInit;
+  const body = fetchParams.body as FormData;
+
+  Object.entries(postPayload).forEach(([key, value]) => {
+    expect(body.get(key)).toBe(JSON.stringify(value));
   });
+});
 
-  beforeEach(() => {
-    fetchMock.get(mockGetUrl, mockGetPayload);
-    fetchMock.post(mockPostUrl, mockPostPayload);
-    fetchMock.put(mockPutUrl, mockPutPayload);
-    fetchMock.patch(mockPatchUrl, mockPatchPayload);
-    fetchMock.get(mockCacheUrl, mockCachePayload, { name: mockCacheUrl });
-    fetchMock.get(mockNotFound, { status: 404 });
-    fetchMock.get(mock503, { status: 503 });
-    fetchMock.get(mockErrorUrl, () => Promise.reject(mockErrorPayload));
+// the reason for this is to omit strings like 'undefined' from making their way to the backend
+test('callApi() POST requests omits key,value pairs from postPayload that have undefined values (POST)', async () => {
+  expect.assertions(3);
+  const postPayload = { key: 'value', noValue: undefined };
+
+  await callApi({ url: mockPostUrl, method: 'POST', postPayload });
+  const calls = fetchMock.callHistory.calls(mockPostUrl);
+  expect(calls).toHaveLength(1);
+
+  const fetchParams = calls[0].options as RequestInit;
+  const body = fetchParams.body as FormData;
+  expect(body.get('key')).toBe(JSON.stringify(postPayload.key));
+  expect(body.get('noValue')).toBeNull();
+});
+
+test('callApi() POST requests respects the stringify flag in POST requests', async () => {
+  const postPayload = {
+    string: 'value',
+    number: 1237,
+    array: [1, 2, 3],
+    object: { a: 'a', 1: 1 },
+    null: null,
+    emptyString: '',
+  };
+
+  expect.assertions(1 + 3 * Object.keys(postPayload).length);
+
+  await Promise.all([
+    callApi({ url: mockPostUrl, method: 'POST', postPayload }),
+    callApi({
+      url: mockPostUrl,
+      method: 'POST',
+      postPayload,
+      stringify: false,
+    }),
+    callApi({ url: mockPostUrl, method: 'POST', jsonPayload: postPayload }),
+  ]);
+  const calls = fetchMock.callHistory.calls(mockPostUrl);
+  expect(calls).toHaveLength(3);
+
+  const stringified = (calls[0].options as RequestInit).body as FormData;
+  const unstringified = (calls[1].options as RequestInit).body as FormData;
+  const jsonRequestBody = JSON.parse(
+    (calls[2].options as RequestInit).body as string,
+  ) as JsonObject;
+
+  Object.entries(postPayload).forEach(([key, value]) => {
+    expect(stringified.get(key)).toBe(JSON.stringify(value));
+    expect(unstringified.get(key)).toBe(String(value));
+    expect(jsonRequestBody[key]).toEqual(value);
   });
+});
 
-  afterEach(() => fetchMock.clearHistory().removeRoutes());
-
-  describe('request config', () => {
-    test('calls the right url with the specified method', async () => {
-      expect.assertions(4);
-      await Promise.all([
-        callApi({ url: mockGetUrl, method: 'GET' }),
-        callApi({ url: mockPostUrl, method: 'POST' }),
-        callApi({ url: mockPutUrl, method: 'PUT' }),
-        callApi({ url: mockPatchUrl, method: 'PATCH' }),
-      ]);
-      expect(fetchMock.callHistory.calls(mockGetUrl)).toHaveLength(1);
-      expect(fetchMock.callHistory.calls(mockPostUrl)).toHaveLength(1);
-      expect(fetchMock.callHistory.calls(mockPutUrl)).toHaveLength(1);
-      expect(fetchMock.callHistory.calls(mockPatchUrl)).toHaveLength(1);
-    });
-
-    test('passes along mode, cache, credentials, headers, body, signal, and redirect parameters in the request', async () => {
-      expect.assertions(8);
-      const mockRequest: CallApi = {
-        url: mockGetUrl,
-        mode: 'cors',
-        cache: 'default',
-        credentials: 'include',
-        headers: {
-          custom: 'header',
-        },
-        redirect: 'follow',
-        signal: undefined,
-      };
-
-      await callApi(mockRequest);
-      const calls = fetchMock.callHistory.calls(mockGetUrl);
-      const fetchParams = calls[0].options as RequestInit;
-      expect(calls).toHaveLength(1);
-      expect(fetchParams.mode).toBe(mockRequest.mode);
-      expect(fetchParams.cache).toBe(mockRequest.cache);
-      expect(fetchParams.credentials).toBe(mockRequest.credentials);
-      expect(fetchParams.headers).toEqual(
-        expect.objectContaining(
-          mockRequest.headers,
-        ) as typeof fetchParams.headers,
-      );
-      expect(fetchParams.redirect).toBe(mockRequest.redirect);
-      expect(fetchParams.signal).toBe(mockRequest.signal);
-      expect(fetchParams.body).toBe(mockRequest.body);
-    });
-  });
-
-  describe('POST requests', () => {
-    test('encodes key,value pairs from postPayload', async () => {
-      expect.assertions(3);
-      const postPayload = { key: 'value', anotherKey: 1237 };
-
-      await callApi({ url: mockPostUrl, method: 'POST', postPayload });
-      const calls = fetchMock.callHistory.calls(mockPostUrl);
-      expect(calls).toHaveLength(1);
-
-      const fetchParams = calls[0].options as RequestInit;
-      const body = fetchParams.body as FormData;
-
-      Object.entries(postPayload).forEach(([key, value]) => {
-        expect(body.get(key)).toBe(JSON.stringify(value));
-      });
-    });
-
-    // the reason for this is to omit strings like 'undefined' from making their way to the backend
-    test('omits key,value pairs from postPayload that have undefined values (POST)', async () => {
-      expect.assertions(3);
-      const postPayload = { key: 'value', noValue: undefined };
-
-      await callApi({ url: mockPostUrl, method: 'POST', postPayload });
-      const calls = fetchMock.callHistory.calls(mockPostUrl);
-      expect(calls).toHaveLength(1);
-
-      const fetchParams = calls[0].options as RequestInit;
-      const body = fetchParams.body as FormData;
-      expect(body.get('key')).toBe(JSON.stringify(postPayload.key));
-      expect(body.get('noValue')).toBeNull();
-    });
-
-    test('respects the stringify flag in POST requests', async () => {
-      const postPayload = {
-        string: 'value',
-        number: 1237,
-        array: [1, 2, 3],
-        object: { a: 'a', 1: 1 },
-        null: null,
-        emptyString: '',
-      };
-
-      expect.assertions(1 + 3 * Object.keys(postPayload).length);
-
-      await Promise.all([
-        callApi({ url: mockPostUrl, method: 'POST', postPayload }),
-        callApi({
-          url: mockPostUrl,
-          method: 'POST',
-          postPayload,
-          stringify: false,
-        }),
-        callApi({ url: mockPostUrl, method: 'POST', jsonPayload: postPayload }),
-      ]);
-      const calls = fetchMock.callHistory.calls(mockPostUrl);
-      expect(calls).toHaveLength(3);
-
-      const stringified = (calls[0].options as RequestInit).body as FormData;
-      const unstringified = (calls[1].options as RequestInit).body as FormData;
-      const jsonRequestBody = JSON.parse(
-        (calls[2].options as RequestInit).body as string,
-      ) as JsonObject;
-
-      Object.entries(postPayload).forEach(([key, value]) => {
-        expect(stringified.get(key)).toBe(JSON.stringify(value));
-        expect(unstringified.get(key)).toBe(String(value));
-        expect(jsonRequestBody[key]).toEqual(value);
-      });
-    });
-
-    test('removes corrupt value when building formData with stringify = false', async () => {
-      /*
+test('callApi() POST requests removes corrupt value when building formData with stringify = false', async () => {
+  /*
         There has been a case when 'stringify' is false an object value on one of the
         attributes was missing a toString function making the cast to String() fail
         and causing entire method call to fail.  The new logic skips corrupt values that fail cast to String()
@@ -197,532 +191,584 @@ describe('callApi()', () => {
         instance.  This test case replicates a corrupt object missing the .toString method
         representing a real bug report.
       */
-      const postPayload = {
-        string: 'value',
-        number: 1237,
-        array: [1, 2, 3],
-        object: { a: 'a', 1: 1 },
-        null: null,
-        emptyString: '',
-        // corruptObject has no toString method and will fail cast to String()
-        corrupt: [corruptObject],
-      };
-      jest.spyOn(console, 'error').mockImplementation();
+  const postPayload = {
+    string: 'value',
+    number: 1237,
+    array: [1, 2, 3],
+    object: { a: 'a', 1: 1 },
+    null: null,
+    emptyString: '',
+    // corruptObject has no toString method and will fail cast to String()
+    corrupt: [corruptObject],
+  };
+  jest.spyOn(console, 'error').mockImplementation();
 
-      await callApi({
-        url: mockPostUrl,
-        method: 'POST',
-        postPayload,
-        stringify: false,
-      });
-
-      const calls = fetchMock.callHistory.calls(mockPostUrl);
-      expect(calls).toHaveLength(1);
-      const unstringified = (calls[0].options as RequestInit).body as FormData;
-      const hasCorruptKey = unstringified.has('corrupt');
-      expect(hasCorruptKey).toBeFalsy();
-      // When a corrupt attribute is encountered, a console.error call is made with info about the corrupt attribute
-      // eslint-disable-next-line no-console
-      expect(console.error).toHaveBeenCalledTimes(1);
-    });
+  await callApi({
+    url: mockPostUrl,
+    method: 'POST',
+    postPayload,
+    stringify: false,
   });
 
-  describe('PUT requests', () => {
-    test('encodes key,value pairs from postPayload', async () => {
-      expect.assertions(3);
-      const postPayload = { key: 'value', anotherKey: 1237 };
+  const calls = fetchMock.callHistory.calls(mockPostUrl);
+  expect(calls).toHaveLength(1);
+  const unstringified = (calls[0].options as RequestInit).body as FormData;
+  const hasCorruptKey = unstringified.has('corrupt');
+  expect(hasCorruptKey).toBeFalsy();
+  // When a corrupt attribute is encountered, a console.error call is made with info about the corrupt attribute
+  // eslint-disable-next-line no-console
+  expect(console.error).toHaveBeenCalledTimes(1);
+});
 
-      await callApi({ url: mockPutUrl, method: 'PUT', postPayload });
-      const calls = fetchMock.callHistory.calls(mockPutUrl);
-      expect(calls).toHaveLength(1);
+test('callApi() PUT requests encodes key,value pairs from postPayload', async () => {
+  expect.assertions(3);
+  const postPayload = { key: 'value', anotherKey: 1237 };
 
-      const fetchParams = calls[0].options as RequestInit;
-      const body = fetchParams.body as FormData;
+  await callApi({ url: mockPutUrl, method: 'PUT', postPayload });
+  const calls = fetchMock.callHistory.calls(mockPutUrl);
+  expect(calls).toHaveLength(1);
 
-      Object.entries(postPayload).forEach(([key, value]) => {
-        expect(body.get(key)).toBe(JSON.stringify(value));
-      });
-    });
+  const fetchParams = calls[0].options as RequestInit;
+  const body = fetchParams.body as FormData;
 
-    // the reason for this is to omit strings like 'undefined' from making their way to the backend
-    test('omits key,value pairs from postPayload that have undefined values (PUT)', async () => {
-      expect.assertions(3);
-      const postPayload = { key: 'value', noValue: undefined };
-
-      await callApi({ url: mockPutUrl, method: 'PUT', postPayload });
-      const calls = fetchMock.callHistory.calls(mockPutUrl);
-      expect(calls).toHaveLength(1);
-
-      const fetchParams = calls[0].options as RequestInit;
-      const body = fetchParams.body as FormData;
-      expect(body.get('key')).toBe(JSON.stringify(postPayload.key));
-      expect(body.get('noValue')).toBeNull();
-    });
-
-    test('respects the stringify flag in PUT requests', async () => {
-      const postPayload = {
-        string: 'value',
-        number: 1237,
-        array: [1, 2, 3],
-        object: { a: 'a', 1: 1 },
-        null: null,
-        emptyString: '',
-      };
-
-      expect.assertions(1 + 2 * Object.keys(postPayload).length);
-
-      await Promise.all([
-        callApi({ url: mockPutUrl, method: 'PUT', postPayload }),
-        callApi({
-          url: mockPutUrl,
-          method: 'PUT',
-          postPayload,
-          stringify: false,
-        }),
-      ]);
-      const calls = fetchMock.callHistory.calls(mockPutUrl);
-      expect(calls).toHaveLength(2);
-
-      const stringified = (calls[0].options as RequestInit).body as FormData;
-      const unstringified = (calls[1].options as RequestInit).body as FormData;
-
-      Object.entries(postPayload).forEach(([key, value]) => {
-        expect(stringified.get(key)).toBe(JSON.stringify(value));
-        expect(unstringified.get(key)).toBe(String(value));
-      });
-    });
+  Object.entries(postPayload).forEach(([key, value]) => {
+    expect(body.get(key)).toBe(JSON.stringify(value));
   });
+});
 
-  describe('PATCH requests', () => {
-    test('encodes key,value pairs from postPayload', async () => {
-      expect.assertions(3);
-      const postPayload = { key: 'value', anotherKey: 1237 };
+// the reason for this is to omit strings like 'undefined' from making their way to the backend
+test('callApi() PUT requests omits key,value pairs from postPayload that have undefined values (PUT)', async () => {
+  expect.assertions(3);
+  const postPayload = { key: 'value', noValue: undefined };
 
-      await callApi({ url: mockPatchUrl, method: 'PATCH', postPayload });
-      const calls = fetchMock.callHistory.calls(mockPatchUrl);
-      expect(calls).toHaveLength(1);
+  await callApi({ url: mockPutUrl, method: 'PUT', postPayload });
+  const calls = fetchMock.callHistory.calls(mockPutUrl);
+  expect(calls).toHaveLength(1);
 
-      const fetchParams = calls[0].options as RequestInit;
-      const body = fetchParams.body as FormData;
+  const fetchParams = calls[0].options as RequestInit;
+  const body = fetchParams.body as FormData;
+  expect(body.get('key')).toBe(JSON.stringify(postPayload.key));
+  expect(body.get('noValue')).toBeNull();
+});
 
-      Object.entries(postPayload).forEach(([key, value]) => {
-        expect(body.get(key)).toBe(JSON.stringify(value));
-      });
-    });
+test('callApi() PUT requests respects the stringify flag in PUT requests', async () => {
+  const postPayload = {
+    string: 'value',
+    number: 1237,
+    array: [1, 2, 3],
+    object: { a: 'a', 1: 1 },
+    null: null,
+    emptyString: '',
+  };
 
-    // the reason for this is to omit strings like 'undefined' from making their way to the backend
-    test('omits key,value pairs from postPayload that have undefined values (PATCH)', async () => {
-      expect.assertions(3);
-      const postPayload = { key: 'value', noValue: undefined };
+  expect.assertions(1 + 2 * Object.keys(postPayload).length);
 
-      await callApi({ url: mockPatchUrl, method: 'PATCH', postPayload });
-      const calls = fetchMock.callHistory.calls(mockPatchUrl);
-      expect(calls).toHaveLength(1);
+  await Promise.all([
+    callApi({ url: mockPutUrl, method: 'PUT', postPayload }),
+    callApi({
+      url: mockPutUrl,
+      method: 'PUT',
+      postPayload,
+      stringify: false,
+    }),
+  ]);
+  const calls = fetchMock.callHistory.calls(mockPutUrl);
+  expect(calls).toHaveLength(2);
 
-      const fetchParams = calls[0].options as RequestInit;
-      const body = fetchParams.body as FormData;
-      expect(body.get('key')).toBe(JSON.stringify(postPayload.key));
-      expect(body.get('noValue')).toBeNull();
-    });
+  const stringified = (calls[0].options as RequestInit).body as FormData;
+  const unstringified = (calls[1].options as RequestInit).body as FormData;
 
-    test('respects the stringify flag in PATCH requests', async () => {
-      const postPayload = {
-        string: 'value',
-        number: 1237,
-        array: [1, 2, 3],
-        object: { a: 'a', 1: 1 },
-        null: null,
-        emptyString: '',
-      };
-
-      expect.assertions(1 + 2 * Object.keys(postPayload).length);
-
-      await Promise.all([
-        callApi({ url: mockPatchUrl, method: 'PATCH', postPayload }),
-        callApi({
-          url: mockPatchUrl,
-          method: 'PATCH',
-          postPayload,
-          stringify: false,
-        }),
-      ]);
-      const calls = fetchMock.callHistory.calls(mockPatchUrl);
-      expect(calls).toHaveLength(2);
-
-      const stringified = (calls[0].options as RequestInit).body as FormData;
-      const unstringified = (calls[1].options as RequestInit).body as FormData;
-
-      Object.entries(postPayload).forEach(([key, value]) => {
-        expect(stringified.get(key)).toBe(JSON.stringify(value));
-        expect(unstringified.get(key)).toBe(String(value));
-      });
-    });
+  Object.entries(postPayload).forEach(([key, value]) => {
+    expect(stringified.get(key)).toBe(JSON.stringify(value));
+    expect(unstringified.get(key)).toBe(String(value));
   });
+});
 
-  describe('caching', () => {
-    let locationSpy: jest.SpyInstance;
-    let mockProtocol = 'https:';
+test('callApi() PATCH requests encodes key,value pairs from postPayload', async () => {
+  expect.assertions(3);
+  const postPayload = { key: 'value', anotherKey: 1237 };
 
-    beforeAll(() => {
-      locationSpy = jest.spyOn(window, 'location', 'get').mockReturnValue({
-        get protocol() {
-          return mockProtocol;
-        },
-        set protocol(v: string) {
-          mockProtocol = v;
-        },
-      } as Location);
-    });
+  await callApi({ url: mockPatchUrl, method: 'PATCH', postPayload });
+  const calls = fetchMock.callHistory.calls(mockPatchUrl);
+  expect(calls).toHaveLength(1);
 
-    afterAll(() => {
-      locationSpy.mockRestore();
-    });
+  const fetchParams = calls[0].options as RequestInit;
+  const body = fetchParams.body as FormData;
 
-    beforeEach(async () => {
-      mockProtocol = 'https:';
-      await caches.delete(constants.CACHE_KEY);
-    });
-
-    test('caches requests with ETags', async () => {
-      expect.assertions(2);
-      await callApi({ url: mockCacheUrl, method: 'GET' });
-      const calls = fetchMock.callHistory.calls(mockCacheUrl);
-      expect(calls).toHaveLength(1);
-      const supersetCache = await caches.open(constants.CACHE_KEY);
-      const cachedResponse = await supersetCache.match(mockCacheUrl);
-      expect(cachedResponse).toBeDefined();
-    });
-
-    test('will not use cache when running off an insecure connection', async () => {
-      expect.assertions(2);
-      window.location.protocol = 'http:';
-
-      await callApi({ url: mockCacheUrl, method: 'GET' });
-      const calls = fetchMock.callHistory.calls(mockCacheUrl);
-      expect(calls).toHaveLength(1);
-
-      const supersetCache = await caches.open(constants.CACHE_KEY);
-      const cachedResponse = await supersetCache.match(mockCacheUrl);
-      expect(cachedResponse).toBeUndefined();
-    });
-
-    test('works when the Cache API is disabled', async () => {
-      expect.assertions(5);
-      // eslint-disable-next-line no-import-assign
-      Object.defineProperty(constants, 'CACHE_AVAILABLE', { value: false });
-
-      const firstResponse = await callApi({ url: mockCacheUrl, method: 'GET' });
-      let calls = fetchMock.callHistory.calls(mockCacheUrl);
-      expect(calls).toHaveLength(1);
-      const firstBody = await firstResponse.text();
-      expect(firstBody).toEqual('BODY');
-
-      const secondResponse = await callApi({
-        url: mockCacheUrl,
-        method: 'GET',
-      });
-      calls = fetchMock.callHistory.calls(mockCacheUrl);
-      const fetchParams = calls[1].options as RequestInit;
-      expect(calls).toHaveLength(2);
-      // second call should not have If-None-Match header
-      expect(fetchParams.headers).toBeUndefined();
-      const secondBody = await secondResponse.text();
-      expect(secondBody).toEqual('BODY');
-
-      // eslint-disable-next-line no-import-assign
-      Object.defineProperty(constants, 'CACHE_AVAILABLE', { value: true });
-    });
-
-    test('sends known ETags in the If-None-Match header', async () => {
-      expect.assertions(3);
-      // first call sets the cache
-      await callApi({ url: mockCacheUrl, method: 'GET' });
-      let calls = fetchMock.callHistory.calls(mockCacheUrl);
-      expect(calls).toHaveLength(1);
-
-      // second call sends the Etag in the If-None-Match header
-      await callApi({ url: mockCacheUrl, method: 'GET' });
-      calls = fetchMock.callHistory.calls(mockCacheUrl);
-      const fetchParams = calls[1].options as RequestInit;
-      const headers = { 'if-none-match': 'etag' };
-      expect(calls).toHaveLength(2);
-      expect(fetchParams.headers).toEqual(
-        expect.objectContaining(headers) as typeof fetchParams.headers,
-      );
-    });
-
-    test('reuses cached responses on 304 status', async () => {
-      expect.assertions(3);
-      // first call sets the cache
-      await callApi({ url: mockCacheUrl, method: 'GET' });
-      expect(fetchMock.callHistory.calls(mockCacheUrl)).toHaveLength(1);
-      // second call reuses the cached payload on a 304
-      const mockCachedPayload = { status: 304 };
-      fetchMock.modifyRoute(mockCacheUrl, { response: mockCachedPayload });
-
-      const secondResponse = await callApi({
-        url: mockCacheUrl,
-        method: 'GET',
-      });
-      expect(fetchMock.callHistory.calls(mockCacheUrl)).toHaveLength(2);
-      const secondBody = await secondResponse.text();
-      expect(secondBody).toEqual('BODY');
-    });
-
-    test('does not keep responses marked no-store', async () => {
-      fetchMock.modifyRoute(mockCacheUrl, {
-        response: {
-          ...mockCachePayload,
-          headers: { Etag: 'etag', 'Cache-Control': 'no-store' },
-        },
-      });
-
-      await callApi({ url: mockCacheUrl, method: 'GET' });
-      await callApi({ url: mockCacheUrl, method: 'GET' });
-
-      const supersetCache = await caches.open(constants.CACHE_KEY);
-      expect(await supersetCache.match(mockCacheUrl)).toBeUndefined();
-      const [, secondCall] = fetchMock.callHistory.calls(mockCacheUrl);
-      expect(
-        (secondCall.options.headers as Record<string, string> | undefined)?.[
-          'if-none-match'
-        ],
-      ).toBeUndefined();
-    });
-
-    test('drops a kept copy when a 304 is marked no-store', async () => {
-      // a copy kept before the response was marked no-store
-      await callApi({ url: mockCacheUrl, method: 'GET' });
-      fetchMock.modifyRoute(mockCacheUrl, {
-        response: ({ options }) =>
-          (options.headers as Record<string, string> | undefined)?.[
-            'if-none-match'
-          ]
-            ? { status: 304, headers: { 'Cache-Control': 'no-store' } }
-            : {
-                status: 200,
-                body: 'FRESH',
-                headers: { Etag: 'etag', 'Cache-Control': 'no-store' },
-              },
-      });
-
-      const response = await callApi({ url: mockCacheUrl, method: 'GET' });
-
-      expect(await response.text()).toEqual('FRESH');
-      expect(fetchMock.callHistory.calls(mockCacheUrl)).toHaveLength(3);
-      const supersetCache = await caches.open(constants.CACHE_KEY);
-      expect(await supersetCache.match(mockCacheUrl)).toBeUndefined();
-    });
-
-    test('throws error when cache fails on 304', async () => {
-      expect.assertions(2);
-
-      // this should never happen, since a 304 is only returned if we have
-      // the cached response and sent the If-None-Match header
-      const mockUncachedUrl = 'glob:*/mock/uncached/url';
-      const mockCachedPayload = { status: 304 };
-      let error;
-      fetchMock.get(mockUncachedUrl, mockCachedPayload);
-
-      try {
-        await callApi({ url: mockUncachedUrl, method: 'GET' });
-      } catch (err) {
-        error = err;
-      } finally {
-        const calls = fetchMock.callHistory.calls(mockUncachedUrl);
-        expect(calls).toHaveLength(1);
-        expect((error as { message: string }).message).toEqual(
-          'Received 304 but no content is cached!',
-        );
-      }
-    });
-
-    test('returns original response if no Etag', async () => {
-      expect.assertions(3);
-      const url = mockGetUrl;
-      const response = await callApi({ url, method: 'GET' });
-      const calls = fetchMock.callHistory.calls(url);
-      expect(calls).toHaveLength(1);
-      expect(response.status).toEqual(200);
-      const body = await response.json();
-      expect(body as typeof mockGetPayload).toEqual(mockGetPayload);
-    });
-
-    test('returns original response if status not 304 or 200', async () => {
-      expect.assertions(2);
-      const url = mockNotFound;
-      const response = await callApi({ url, method: 'GET' });
-      const calls = fetchMock.callHistory.calls(url);
-      expect(calls).toHaveLength(1);
-      expect(response.status).toEqual(404);
-    });
+  Object.entries(postPayload).forEach(([key, value]) => {
+    expect(body.get(key)).toBe(JSON.stringify(value));
   });
+});
 
-  test('rejects after retrying thrice if the request throws', async () => {
-    expect.assertions(3);
-    let error;
-    try {
-      await callApi({
-        fetchRetryOptions: constants.DEFAULT_FETCH_RETRY_OPTIONS,
-        url: mockErrorUrl,
-        method: 'GET',
-      });
-    } catch (err) {
-      error = err;
-    } finally {
-      const err = error as { status: number; statusText: string };
-      expect(fetchMock.callHistory.calls(mockErrorUrl)).toHaveLength(4);
-      expect(err.status).toBe(mockErrorPayload.status);
-      expect(err.statusText).toBe(mockErrorPayload.statusText);
-    }
+// the reason for this is to omit strings like 'undefined' from making their way to the backend
+test('callApi() PATCH requests omits key,value pairs from postPayload that have undefined values (PATCH)', async () => {
+  expect.assertions(3);
+  const postPayload = { key: 'value', noValue: undefined };
+
+  await callApi({ url: mockPatchUrl, method: 'PATCH', postPayload });
+  const calls = fetchMock.callHistory.calls(mockPatchUrl);
+  expect(calls).toHaveLength(1);
+
+  const fetchParams = calls[0].options as RequestInit;
+  const body = fetchParams.body as FormData;
+  expect(body.get('key')).toBe(JSON.stringify(postPayload.key));
+  expect(body.get('noValue')).toBeNull();
+});
+
+test('callApi() PATCH requests respects the stringify flag in PATCH requests', async () => {
+  const postPayload = {
+    string: 'value',
+    number: 1237,
+    array: [1, 2, 3],
+    object: { a: 'a', 1: 1 },
+    null: null,
+    emptyString: '',
+  };
+
+  expect.assertions(1 + 2 * Object.keys(postPayload).length);
+
+  await Promise.all([
+    callApi({ url: mockPatchUrl, method: 'PATCH', postPayload }),
+    callApi({
+      url: mockPatchUrl,
+      method: 'PATCH',
+      postPayload,
+      stringify: false,
+    }),
+  ]);
+  const calls = fetchMock.callHistory.calls(mockPatchUrl);
+  expect(calls).toHaveLength(2);
+
+  const stringified = (calls[0].options as RequestInit).body as FormData;
+  const unstringified = (calls[1].options as RequestInit).body as FormData;
+
+  Object.entries(postPayload).forEach(([key, value]) => {
+    expect(stringified.get(key)).toBe(JSON.stringify(value));
+    expect(unstringified.get(key)).toBe(String(value));
   });
+});
 
-  test('rejects without retries if the config is set to 0 retries', async () => {
-    expect.assertions(3);
-    let error;
-    try {
-      await callApi({
-        fetchRetryOptions: { retries: 0 },
-        url: mockErrorUrl,
-        method: 'GET',
-      });
-    } catch (err) {
-      error = err as { status: number; statusText: string };
-    } finally {
-      expect(fetchMock.callHistory.calls(mockErrorUrl)).toHaveLength(1);
-      expect(error?.status).toBe(mockErrorPayload.status);
-      expect(error?.statusText).toBe(mockErrorPayload.statusText);
-    }
-  });
+let locationSpy: jest.SpyInstance;
+let mockProtocol = 'https:';
 
-  test('rejects after retrying thrice if the request returns a 503', async () => {
+const mockLocation = () => {
+  locationSpy = jest.spyOn(window, 'location', 'get').mockReturnValue({
+    get protocol() {
+      return mockProtocol;
+    },
+    set protocol(v: string) {
+      mockProtocol = v;
+    },
+  } as Location);
+};
+
+const restoreLocation = () => {
+  locationSpy.mockRestore();
+};
+
+const resetCacheState = async () => {
+  mockProtocol = 'https:';
+  await caches.delete(constants.CACHE_KEY);
+};
+
+test('callApi() caching caches requests with ETags', async () => {
+  mockLocation();
+  try {
+    await resetCacheState();
     expect.assertions(2);
-    const url = mock503;
-    const response = await callApi({
-      fetchRetryOptions: constants.DEFAULT_FETCH_RETRY_OPTIONS,
-      url,
+    await callApi({ url: mockCacheUrl, method: 'GET' });
+    const calls = fetchMock.callHistory.calls(mockCacheUrl);
+    expect(calls).toHaveLength(1);
+    const supersetCache = await caches.open(constants.CACHE_KEY);
+    const cachedResponse = await supersetCache.match(mockCacheUrl);
+    expect(cachedResponse).toBeDefined();
+  } finally {
+    restoreLocation();
+  }
+});
+
+test('callApi() caching will not use cache when running off an insecure connection', async () => {
+  mockLocation();
+  try {
+    await resetCacheState();
+    expect.assertions(2);
+    window.location.protocol = 'http:';
+
+    await callApi({ url: mockCacheUrl, method: 'GET' });
+    const calls = fetchMock.callHistory.calls(mockCacheUrl);
+    expect(calls).toHaveLength(1);
+
+    const supersetCache = await caches.open(constants.CACHE_KEY);
+    const cachedResponse = await supersetCache.match(mockCacheUrl);
+    expect(cachedResponse).toBeUndefined();
+  } finally {
+    restoreLocation();
+  }
+});
+
+test('callApi() caching works when the Cache API is disabled', async () => {
+  mockLocation();
+  try {
+    await resetCacheState();
+    expect.assertions(5);
+    // eslint-disable-next-line no-import-assign
+    Object.defineProperty(constants, 'CACHE_AVAILABLE', { value: false });
+
+    const firstResponse = await callApi({ url: mockCacheUrl, method: 'GET' });
+    let calls = fetchMock.callHistory.calls(mockCacheUrl);
+    expect(calls).toHaveLength(1);
+    const firstBody = await firstResponse.text();
+    expect(firstBody).toEqual('BODY');
+
+    const secondResponse = await callApi({
+      url: mockCacheUrl,
       method: 'GET',
     });
-    const calls = fetchMock.callHistory.calls(url);
-    expect(calls).toHaveLength(4);
-    expect(response.status).toEqual(503);
-  });
+    calls = fetchMock.callHistory.calls(mockCacheUrl);
+    const fetchParams = calls[1].options as RequestInit;
+    expect(calls).toHaveLength(2);
+    // second call should not have If-None-Match header
+    expect(fetchParams.headers).toBeUndefined();
+    const secondBody = await secondResponse.text();
+    expect(secondBody).toEqual('BODY');
 
-  test('invalid json for postPayload should thrown error', async () => {
-    expect.assertions(2);
-    let error;
-    try {
-      await callApi({
-        url: mockPostUrl,
-        method: 'POST',
-        postPayload: 'haha',
-      });
-    } catch (err) {
-      error = err;
-    } finally {
-      expect(error).toBeInstanceOf(Error);
-      expect(error.message).toEqual('Invalid payload:\n\nhaha');
-    }
-  });
+    // eslint-disable-next-line no-import-assign
+    Object.defineProperty(constants, 'CACHE_AVAILABLE', { value: true });
+  } finally {
+    restoreLocation();
+  }
+});
 
-  test('should accept search params object', async () => {
+test('callApi() caching sends known ETags in the If-None-Match header', async () => {
+  mockLocation();
+  try {
+    await resetCacheState();
     expect.assertions(3);
-    window.location.href = 'http://localhost';
-    fetchMock.get(`glob:*/get-search*`, { yes: 'ok' });
-    const response = await callApi({
-      url: '/get-search',
-      searchParams: {
-        abc: 1,
+    // first call sets the cache
+    await callApi({ url: mockCacheUrl, method: 'GET' });
+    let calls = fetchMock.callHistory.calls(mockCacheUrl);
+    expect(calls).toHaveLength(1);
+
+    // second call sends the Etag in the If-None-Match header
+    await callApi({ url: mockCacheUrl, method: 'GET' });
+    calls = fetchMock.callHistory.calls(mockCacheUrl);
+    const fetchParams = calls[1].options as RequestInit;
+    const headers = { 'if-none-match': 'etag' };
+    expect(calls).toHaveLength(2);
+    expect(fetchParams.headers).toEqual(
+      expect.objectContaining(headers) as typeof fetchParams.headers,
+    );
+  } finally {
+    restoreLocation();
+  }
+});
+
+test('callApi() caching reuses cached responses on 304 status', async () => {
+  mockLocation();
+  try {
+    await resetCacheState();
+    expect.assertions(3);
+    // first call sets the cache
+    await callApi({ url: mockCacheUrl, method: 'GET' });
+    expect(fetchMock.callHistory.calls(mockCacheUrl)).toHaveLength(1);
+    // second call reuses the cached payload on a 304
+    const mockCachedPayload = { status: 304 };
+    fetchMock.modifyRoute(mockCacheUrl, { response: mockCachedPayload });
+
+    const secondResponse = await callApi({
+      url: mockCacheUrl,
+      method: 'GET',
+    });
+    expect(fetchMock.callHistory.calls(mockCacheUrl)).toHaveLength(2);
+    const secondBody = await secondResponse.text();
+    expect(secondBody).toEqual('BODY');
+  } finally {
+    restoreLocation();
+  }
+});
+
+test('callApi() caching does not keep responses marked no-store', async () => {
+  mockLocation();
+  try {
+    await resetCacheState();
+    fetchMock.modifyRoute(mockCacheUrl, {
+      response: {
+        ...mockCachePayload,
+        headers: { Etag: 'etag', 'Cache-Control': 'no-store' },
       },
-      method: 'GET',
     });
-    const result = await response.json();
-    expect(response.status).toEqual(200);
-    expect(result).toEqual({ yes: 'ok' });
-    expect(fetchMock.callHistory.lastCall()?.url).toEqual(
-      `http://localhost/get-search?abc=1`,
-    );
-  });
 
-  test('should preserve existing query params when searchParams is empty', async () => {
-    window.location.href = 'http://localhost';
-    fetchMock.get(`glob:*/get-search*`, { yes: 'ok' });
-    const response = await callApi({
-      url: '/get-search?q=existing',
-      searchParams: {},
-      method: 'GET',
+    await callApi({ url: mockCacheUrl, method: 'GET' });
+    await callApi({ url: mockCacheUrl, method: 'GET' });
+
+    const supersetCache = await caches.open(constants.CACHE_KEY);
+    expect(await supersetCache.match(mockCacheUrl)).toBeUndefined();
+    const [, secondCall] = fetchMock.callHistory.calls(mockCacheUrl);
+    expect(
+      (secondCall.options.headers as Record<string, string> | undefined)?.[
+        'if-none-match'
+      ],
+    ).toBeUndefined();
+  } finally {
+    restoreLocation();
+  }
+});
+
+test('callApi() caching drops a kept copy when a 304 is marked no-store', async () => {
+  mockLocation();
+  try {
+    await resetCacheState();
+    // a copy kept before the response was marked no-store
+    await callApi({ url: mockCacheUrl, method: 'GET' });
+    fetchMock.modifyRoute(mockCacheUrl, {
+      response: ({ options }) =>
+        (options.headers as Record<string, string> | undefined)?.[
+          'if-none-match'
+        ]
+          ? { status: 304, headers: { 'Cache-Control': 'no-store' } }
+          : {
+              status: 200,
+              body: 'FRESH',
+              headers: { Etag: 'etag', 'Cache-Control': 'no-store' },
+            },
     });
-    const result = await response.json();
-    expect(result).toEqual({ yes: 'ok' });
-    expect(fetchMock.callHistory.lastCall()?.url).toEqual(
-      `http://localhost/get-search?q=existing`,
-    );
-  });
 
-  test('should accept URLSearchParams', async () => {
+    const response = await callApi({ url: mockCacheUrl, method: 'GET' });
+
+    expect(await response.text()).toEqual('FRESH');
+    expect(fetchMock.callHistory.calls(mockCacheUrl)).toHaveLength(3);
+    const supersetCache = await caches.open(constants.CACHE_KEY);
+    expect(await supersetCache.match(mockCacheUrl)).toBeUndefined();
+  } finally {
+    restoreLocation();
+  }
+});
+
+test('callApi() caching throws error when cache fails on 304', async () => {
+  mockLocation();
+  try {
+    await resetCacheState();
     expect.assertions(2);
-    window.location.href = 'http://localhost';
-    fetchMock.post(`glob:*/post-search*`, { yes: 'ok' });
-    await callApi({
-      url: '/post-search',
-      searchParams: new URLSearchParams({
-        abc: '1',
-      }),
-      method: 'POST',
-      jsonPayload: { request: 'ok' },
-    });
-    expect(fetchMock.callHistory.lastCall()?.url).toEqual(
-      `http://localhost/post-search?abc=1`,
-    );
-    expect(fetchMock.callHistory.lastCall()?.options).toEqual(
-      expect.objectContaining({
-        body: JSON.stringify({ request: 'ok' }),
-      }),
-    );
-  });
 
-  test('should throw when both payloads provided', async () => {
-    expect.assertions(1);
-    fetchMock.post('/post-both-payload', {});
-
+    // this should never happen, since a 304 is only returned if we have
+    // the cached response and sent the If-None-Match header
+    const mockUncachedUrl = 'glob:*/mock/uncached/url';
+    const mockCachedPayload = { status: 304 };
     let error;
+    fetchMock.get(mockUncachedUrl, mockCachedPayload);
+
     try {
-      await callApi({
-        url: '/post-both-payload',
-        method: 'POST',
-        postPayload: { a: 1 },
-        jsonPayload: '{}',
-      });
+      await callApi({ url: mockUncachedUrl, method: 'GET' });
     } catch (err) {
       error = err;
     } finally {
-      expect((error as Error).message).toContain(
-        'provide only one of jsonPayload or postPayload',
+      const calls = fetchMock.callHistory.calls(mockUncachedUrl);
+      expect(calls).toHaveLength(1);
+      expect((error as { message: string }).message).toEqual(
+        'Received 304 but no content is cached!',
       );
     }
-  });
+  } finally {
+    restoreLocation();
+  }
+});
 
-  test('should accept FormData as postPayload', async () => {
-    expect.assertions(1);
-    fetchMock.post('/post-formdata', {});
-    const payload = new FormData();
-    await callApi({
-      url: '/post-formdata',
-      method: 'POST',
-      postPayload: payload,
-    });
-    expect(fetchMock.callHistory.lastCall()?.options.body).toBe(payload);
-  });
+test('callApi() caching returns original response if no Etag', async () => {
+  mockLocation();
+  try {
+    await resetCacheState();
+    expect.assertions(3);
+    const url = mockGetUrl;
+    const response = await callApi({ url, method: 'GET' });
+    const calls = fetchMock.callHistory.calls(url);
+    expect(calls).toHaveLength(1);
+    expect(response.status).toEqual(200);
+    const body = await response.json();
+    expect(body as typeof mockGetPayload).toEqual(mockGetPayload);
+  } finally {
+    restoreLocation();
+  }
+});
 
-  test('should ignore "null" postPayload string', async () => {
-    expect.assertions(1);
-    fetchMock.post('/post-null-postpayload', {});
-    fetchMock.post('/post-formdata', {});
+test('callApi() caching returns original response if status not 304 or 200', async () => {
+  mockLocation();
+  try {
+    await resetCacheState();
+    expect.assertions(2);
+    const url = mockNotFound;
+    const response = await callApi({ url, method: 'GET' });
+    const calls = fetchMock.callHistory.calls(url);
+    expect(calls).toHaveLength(1);
+    expect(response.status).toEqual(404);
+  } finally {
+    restoreLocation();
+  }
+});
+
+test('callApi() rejects after retrying thrice if the request throws', async () => {
+  expect.assertions(3);
+  let error;
+  try {
     await callApi({
-      url: '/post-formdata',
-      method: 'POST',
-      postPayload: 'null',
+      fetchRetryOptions: constants.DEFAULT_FETCH_RETRY_OPTIONS,
+      url: mockErrorUrl,
+      method: 'GET',
     });
-    expect(fetchMock.callHistory.lastCall()?.options.body).toBeUndefined();
+  } catch (err) {
+    error = err;
+  } finally {
+    const err = error as { status: number; statusText: string };
+    expect(fetchMock.callHistory.calls(mockErrorUrl)).toHaveLength(4);
+    expect(err.status).toBe(mockErrorPayload.status);
+    expect(err.statusText).toBe(mockErrorPayload.statusText);
+  }
+});
+
+test('callApi() rejects without retries if the config is set to 0 retries', async () => {
+  expect.assertions(3);
+  let error;
+  try {
+    await callApi({
+      fetchRetryOptions: { retries: 0 },
+      url: mockErrorUrl,
+      method: 'GET',
+    });
+  } catch (err) {
+    error = err as { status: number; statusText: string };
+  } finally {
+    expect(fetchMock.callHistory.calls(mockErrorUrl)).toHaveLength(1);
+    expect(error?.status).toBe(mockErrorPayload.status);
+    expect(error?.statusText).toBe(mockErrorPayload.statusText);
+  }
+});
+
+test('callApi() rejects after retrying thrice if the request returns a 503', async () => {
+  expect.assertions(2);
+  const url = mock503;
+  const response = await callApi({
+    fetchRetryOptions: constants.DEFAULT_FETCH_RETRY_OPTIONS,
+    url,
+    method: 'GET',
   });
+  const calls = fetchMock.callHistory.calls(url);
+  expect(calls).toHaveLength(4);
+  expect(response.status).toEqual(503);
+});
+
+test('callApi() invalid json for postPayload should thrown error', async () => {
+  expect.assertions(2);
+  let error;
+  try {
+    await callApi({
+      url: mockPostUrl,
+      method: 'POST',
+      postPayload: 'haha',
+    });
+  } catch (err) {
+    error = err;
+  } finally {
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toEqual('Invalid payload:\n\nhaha');
+  }
+});
+
+test('callApi() should accept search params object', async () => {
+  expect.assertions(3);
+  window.location.href = 'http://localhost';
+  fetchMock.get(`glob:*/get-search*`, { yes: 'ok' });
+  const response = await callApi({
+    url: '/get-search',
+    searchParams: {
+      abc: 1,
+    },
+    method: 'GET',
+  });
+  const result = await response.json();
+  expect(response.status).toEqual(200);
+  expect(result).toEqual({ yes: 'ok' });
+  expect(fetchMock.callHistory.lastCall()?.url).toEqual(
+    `http://localhost/get-search?abc=1`,
+  );
+});
+
+test('callApi() should preserve existing query params when searchParams is empty', async () => {
+  window.location.href = 'http://localhost';
+  fetchMock.get(`glob:*/get-search*`, { yes: 'ok' });
+  const response = await callApi({
+    url: '/get-search?q=existing',
+    searchParams: {},
+    method: 'GET',
+  });
+  const result = await response.json();
+  expect(result).toEqual({ yes: 'ok' });
+  expect(fetchMock.callHistory.lastCall()?.url).toEqual(
+    `http://localhost/get-search?q=existing`,
+  );
+});
+
+test('callApi() should accept URLSearchParams', async () => {
+  expect.assertions(2);
+  window.location.href = 'http://localhost';
+  fetchMock.post(`glob:*/post-search*`, { yes: 'ok' });
+  await callApi({
+    url: '/post-search',
+    searchParams: new URLSearchParams({
+      abc: '1',
+    }),
+    method: 'POST',
+    jsonPayload: { request: 'ok' },
+  });
+  expect(fetchMock.callHistory.lastCall()?.url).toEqual(
+    `http://localhost/post-search?abc=1`,
+  );
+  expect(fetchMock.callHistory.lastCall()?.options).toEqual(
+    expect.objectContaining({
+      body: JSON.stringify({ request: 'ok' }),
+    }),
+  );
+});
+
+test('callApi() should throw when both payloads provided', async () => {
+  expect.assertions(1);
+  fetchMock.post('/post-both-payload', {});
+
+  let error;
+  try {
+    await callApi({
+      url: '/post-both-payload',
+      method: 'POST',
+      postPayload: { a: 1 },
+      jsonPayload: '{}',
+    });
+  } catch (err) {
+    error = err;
+  } finally {
+    expect((error as Error).message).toContain(
+      'provide only one of jsonPayload or postPayload',
+    );
+  }
+});
+
+test('callApi() should accept FormData as postPayload', async () => {
+  expect.assertions(1);
+  fetchMock.post('/post-formdata', {});
+  const payload = new FormData();
+  await callApi({
+    url: '/post-formdata',
+    method: 'POST',
+    postPayload: payload,
+  });
+  expect(fetchMock.callHistory.lastCall()?.options.body).toBe(payload);
+});
+
+test('callApi() should ignore "null" postPayload string', async () => {
+  expect.assertions(1);
+  fetchMock.post('/post-null-postpayload', {});
+  fetchMock.post('/post-formdata', {});
+  await callApi({
+    url: '/post-formdata',
+    method: 'POST',
+    postPayload: 'null',
+  });
+  expect(fetchMock.callHistory.lastCall()?.options.body).toBeUndefined();
 });

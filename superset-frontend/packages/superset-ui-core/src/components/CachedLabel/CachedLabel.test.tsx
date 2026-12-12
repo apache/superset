@@ -29,15 +29,13 @@ const defaultProps = {
 
 const setup = (props: CacheLabelProps) => <CachedLabel {...props} />;
 
-describe('CachedLabel', () => {
-  test('is valid', () => {
-    expect(isValidElement(<CachedLabel {...defaultProps} />)).toBe(true);
-  });
+test('CachedLabel is valid', () => {
+  expect(isValidElement(<CachedLabel {...defaultProps} />)).toBe(true);
+});
 
-  test('renders', () => {
-    render(setup(defaultProps));
+test('CachedLabel renders', () => {
+  render(setup(defaultProps));
 
-    const label = screen.getByText(/cached/i);
-    expect(label).toBeVisible();
-  });
+  const label = screen.getByText(/cached/i);
+  expect(label).toBeVisible();
 });

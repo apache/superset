@@ -200,440 +200,438 @@ function getCustomLegend(transformed: ReturnType<typeof transformProps>) {
   return (transformed as unknown as CustomLegendResult).customLegend;
 }
 
-describe('EchartsTimeseries transformProps', () => {
-  test('should transform chart props for viz', () => {
-    const chartProps = createTestChartProps({});
-    expect(transformProps(chartProps)).toEqual(
-      expect.objectContaining({
-        width: 800,
-        height: 600,
-        echartOptions: expect.objectContaining({
-          legend: expect.objectContaining({
-            data: ['San Francisco', 'New York'],
-          }),
-          series: expect.arrayContaining([
-            expect.objectContaining({
-              data: [
-                [BASE_TIMESTAMP, 1],
-                [BASE_TIMESTAMP + 300000000, 3],
-              ],
-              name: 'San Francisco',
-            }),
-            expect.objectContaining({
-              data: [
-                [BASE_TIMESTAMP, 2],
-                [BASE_TIMESTAMP + 300000000, 4],
-              ],
-              name: 'New York',
-            }),
-          ]),
+test('EchartsTimeseries transformProps should transform chart props for viz', () => {
+  const chartProps = createTestChartProps({});
+  expect(transformProps(chartProps)).toEqual(
+    expect.objectContaining({
+      width: 800,
+      height: 600,
+      echartOptions: expect.objectContaining({
+        legend: expect.objectContaining({
+          data: ['San Francisco', 'New York'],
         }),
-      }),
-    );
-  });
-
-  test('should transform chart props for horizontal viz', () => {
-    const chartProps = createTestChartProps({
-      formData: {
-        ...formData,
-        orientation: OrientationType.Horizontal,
-      },
-    });
-    expect(transformProps(chartProps)).toEqual(
-      expect.objectContaining({
-        width: 800,
-        height: 600,
-        echartOptions: expect.objectContaining({
-          legend: expect.objectContaining({
-            data: ['San Francisco', 'New York'],
+        series: expect.arrayContaining([
+          expect.objectContaining({
+            data: [
+              [BASE_TIMESTAMP, 1],
+              [BASE_TIMESTAMP + 300000000, 3],
+            ],
+            name: 'San Francisco',
           }),
-          series: expect.arrayContaining([
-            expect.objectContaining({
-              data: [
-                [1, BASE_TIMESTAMP],
-                [3, BASE_TIMESTAMP + 300000000],
-              ],
-              name: 'San Francisco',
-            }),
-            expect.objectContaining({
-              data: [
-                [2, BASE_TIMESTAMP],
-                [4, BASE_TIMESTAMP + 300000000],
-              ],
-              name: 'New York',
-            }),
-          ]),
-        }),
-      }),
-    );
-  });
-
-  test('should add a formula annotation to viz', () => {
-    const formula: FormulaAnnotationLayer = {
-      name: 'My Formula',
-      annotationType: AnnotationType.Formula,
-      value: 'x+1',
-      style: AnnotationStyle.Solid,
-      show: true,
-      showLabel: true,
-    };
-    const chartProps = createTestChartProps({
-      formData: {
-        ...formData,
-        annotationLayers: [formula],
-      },
-    });
-    expect(transformProps(chartProps)).toEqual(
-      expect.objectContaining({
-        width: 800,
-        height: 600,
-        echartOptions: expect.objectContaining({
-          legend: expect.objectContaining({
-            data: ['San Francisco', 'New York', 'My Formula'],
+          expect.objectContaining({
+            data: [
+              [BASE_TIMESTAMP, 2],
+              [BASE_TIMESTAMP + 300000000, 4],
+            ],
+            name: 'New York',
           }),
-          series: expect.arrayContaining([
-            expect.objectContaining({
-              data: [
-                [BASE_TIMESTAMP, 1],
-                [BASE_TIMESTAMP + 300000000, 3],
-              ],
-              name: 'San Francisco',
-            }),
-            expect.objectContaining({
-              data: [
-                [BASE_TIMESTAMP, 2],
-                [BASE_TIMESTAMP + 300000000, 4],
-              ],
-              name: 'New York',
-            }),
-            expect.objectContaining({
-              data: [
-                [BASE_TIMESTAMP, BASE_TIMESTAMP + 1],
-                [BASE_TIMESTAMP + 300000000, BASE_TIMESTAMP + 300000000 + 1],
-              ],
-              name: 'My Formula',
-            }),
-          ]),
-        }),
+        ]),
       }),
-    );
+    }),
+  );
+});
+
+test('EchartsTimeseries transformProps should transform chart props for horizontal viz', () => {
+  const chartProps = createTestChartProps({
+    formData: {
+      ...formData,
+      orientation: OrientationType.Horizontal,
+    },
   });
+  expect(transformProps(chartProps)).toEqual(
+    expect.objectContaining({
+      width: 800,
+      height: 600,
+      echartOptions: expect.objectContaining({
+        legend: expect.objectContaining({
+          data: ['San Francisco', 'New York'],
+        }),
+        series: expect.arrayContaining([
+          expect.objectContaining({
+            data: [
+              [1, BASE_TIMESTAMP],
+              [3, BASE_TIMESTAMP + 300000000],
+            ],
+            name: 'San Francisco',
+          }),
+          expect.objectContaining({
+            data: [
+              [2, BASE_TIMESTAMP],
+              [4, BASE_TIMESTAMP + 300000000],
+            ],
+            name: 'New York',
+          }),
+        ]),
+      }),
+    }),
+  );
+});
 
-  test('should add a formula annotation when X-axis column has dataset-level label', () => {
-    const formula: FormulaAnnotationLayer = {
-      name: 'My Formula',
-      annotationType: AnnotationType.Formula,
-      value: 'x*2',
-      style: AnnotationStyle.Solid,
-      show: true,
-      showLabel: true,
-    };
-    const timeColumnName = 'ds';
-    const timeColumnLabel = 'Time Label';
-    const testData = [
-      {
-        [timeColumnLabel]: new Date(BASE_TIMESTAMP).toISOString(),
-        'San Francisco': 1,
-        'New York': 2,
-      },
-      {
-        [timeColumnLabel]: new Date(BASE_TIMESTAMP + 300000000).toISOString(),
-        'San Francisco': 3,
-        'New York': 4,
-      },
-    ];
-    const chartProps = createTestChartProps({
-      formData: {
-        ...formData,
-        x_axis: timeColumnName,
-        granularity_sqla: timeColumnName,
-        annotationLayers: [formula],
-      },
-      queriesData: [createTestQueryData(testData)],
-      datasource: {
-        verboseMap: {
-          [timeColumnName]: timeColumnLabel,
-        },
-        columnFormats: {},
-        currencyFormats: {},
-      },
-    });
-    const result = transformProps(chartProps);
-    const formulaSeries = (
-      result.echartOptions.series as SeriesOption[] | undefined
-    )?.find((s: SeriesOption) => s.name === 'My Formula');
-    expect(formulaSeries).toBeDefined();
-    expect(formulaSeries?.data).toBeDefined();
-    expect(Array.isArray(formulaSeries?.data)).toBe(true);
-    const series = formulaSeries as SeriesOption;
-    const data = series.data as [number, number][];
-    expect(Array.isArray(data)).toBe(true);
-    expect(data.length).toBeGreaterThan(0);
-    const [firstDataPoint] = data;
-    expect(firstDataPoint).toBeDefined();
-    expect(firstDataPoint[1]).toBe(firstDataPoint[0] * 2);
+test('EchartsTimeseries transformProps should add a formula annotation to viz', () => {
+  const formula: FormulaAnnotationLayer = {
+    name: 'My Formula',
+    annotationType: AnnotationType.Formula,
+    value: 'x+1',
+    style: AnnotationStyle.Solid,
+    show: true,
+    showLabel: true,
+  };
+  const chartProps = createTestChartProps({
+    formData: {
+      ...formData,
+      annotationLayers: [formula],
+    },
   });
+  expect(transformProps(chartProps)).toEqual(
+    expect.objectContaining({
+      width: 800,
+      height: 600,
+      echartOptions: expect.objectContaining({
+        legend: expect.objectContaining({
+          data: ['San Francisco', 'New York', 'My Formula'],
+        }),
+        series: expect.arrayContaining([
+          expect.objectContaining({
+            data: [
+              [BASE_TIMESTAMP, 1],
+              [BASE_TIMESTAMP + 300000000, 3],
+            ],
+            name: 'San Francisco',
+          }),
+          expect.objectContaining({
+            data: [
+              [BASE_TIMESTAMP, 2],
+              [BASE_TIMESTAMP + 300000000, 4],
+            ],
+            name: 'New York',
+          }),
+          expect.objectContaining({
+            data: [
+              [BASE_TIMESTAMP, BASE_TIMESTAMP + 1],
+              [BASE_TIMESTAMP + 300000000, BASE_TIMESTAMP + 300000000 + 1],
+            ],
+            name: 'My Formula',
+          }),
+        ]),
+      }),
+    }),
+  );
+});
 
-  test('should add a formula annotation when X-axis column has dataset-level label and verboseMap is empty (backward compatibility)', () => {
-    const formula: FormulaAnnotationLayer = {
-      name: 'My Formula',
-      annotationType: AnnotationType.Formula,
-      value: 'x+1',
-      style: AnnotationStyle.Solid,
-      show: true,
-      showLabel: true,
-    };
-    const chartProps = createTestChartProps({
-      formData: {
-        ...formData,
-        annotationLayers: [formula],
+test('EchartsTimeseries transformProps should add a formula annotation when X-axis column has dataset-level label', () => {
+  const formula: FormulaAnnotationLayer = {
+    name: 'My Formula',
+    annotationType: AnnotationType.Formula,
+    value: 'x*2',
+    style: AnnotationStyle.Solid,
+    show: true,
+    showLabel: true,
+  };
+  const timeColumnName = 'ds';
+  const timeColumnLabel = 'Time Label';
+  const testData = [
+    {
+      [timeColumnLabel]: new Date(BASE_TIMESTAMP).toISOString(),
+      'San Francisco': 1,
+      'New York': 2,
+    },
+    {
+      [timeColumnLabel]: new Date(BASE_TIMESTAMP + 300000000).toISOString(),
+      'San Francisco': 3,
+      'New York': 4,
+    },
+  ];
+  const chartProps = createTestChartProps({
+    formData: {
+      ...formData,
+      x_axis: timeColumnName,
+      granularity_sqla: timeColumnName,
+      annotationLayers: [formula],
+    },
+    queriesData: [createTestQueryData(testData)],
+    datasource: {
+      verboseMap: {
+        [timeColumnName]: timeColumnLabel,
       },
-      datasource: {
-        verboseMap: {},
-        columnFormats: {},
-        currencyFormats: {},
-      },
-    });
-    const result = transformProps(chartProps);
-    const formulaSeries = (
-      result.echartOptions.series as SeriesOption[] | undefined
-    )?.find((s: SeriesOption) => s.name === 'My Formula');
-    expect(formulaSeries).toBeDefined();
-    expect(formulaSeries?.data).toBeDefined();
-    expect(Array.isArray(formulaSeries?.data)).toBe(true);
+      columnFormats: {},
+      currencyFormats: {},
+    },
   });
+  const result = transformProps(chartProps);
+  const formulaSeries = (
+    result.echartOptions.series as SeriesOption[] | undefined
+  )?.find((s: SeriesOption) => s.name === 'My Formula');
+  expect(formulaSeries).toBeDefined();
+  expect(formulaSeries?.data).toBeDefined();
+  expect(Array.isArray(formulaSeries?.data)).toBe(true);
+  const series = formulaSeries as SeriesOption;
+  const data = series.data as [number, number][];
+  expect(Array.isArray(data)).toBe(true);
+  expect(data.length).toBeGreaterThan(0);
+  const [firstDataPoint] = data;
+  expect(firstDataPoint).toBeDefined();
+  expect(firstDataPoint[1]).toBe(firstDataPoint[0] * 2);
+});
 
-  test('should add a formula annotation when X-axis column has dataset-level label in horizontal orientation', () => {
-    const formula: FormulaAnnotationLayer = {
-      name: 'My Formula',
-      annotationType: AnnotationType.Formula,
-      value: 'x*2',
-      style: AnnotationStyle.Solid,
-      show: true,
-      showLabel: true,
-    };
-    const timeColumnName = 'ds';
-    const timeColumnLabel = 'Time Label';
-    const testData = [
-      {
-        [timeColumnLabel]: new Date(BASE_TIMESTAMP).toISOString(),
-        'San Francisco': 1,
-        'New York': 2,
-      },
-      {
-        [timeColumnLabel]: new Date(BASE_TIMESTAMP + 300000000).toISOString(),
-        'San Francisco': 3,
-        'New York': 4,
-      },
-    ];
-    const chartProps = createTestChartProps({
-      formData: {
-        ...formData,
-        x_axis: timeColumnName,
-        granularity_sqla: timeColumnName,
-        orientation: OrientationType.Horizontal,
-        annotationLayers: [formula],
-      },
-      queriesData: [createTestQueryData(testData)],
-      datasource: {
-        verboseMap: {
-          [timeColumnName]: timeColumnLabel,
-        },
-        columnFormats: {},
-        currencyFormats: {},
-      },
-    });
-    const result = transformProps(chartProps);
-    const formulaSeries = (
-      result.echartOptions.series as SeriesOption[] | undefined
-    )?.find((s: SeriesOption) => s.name === 'My Formula');
-    expect(formulaSeries).toBeDefined();
-    const series = formulaSeries as SeriesOption;
-    const data = series.data as [number, number][];
-    const [firstDataPoint] = data;
-    expect(firstDataPoint).toBeDefined();
-    expect(firstDataPoint[0]).toBe(firstDataPoint[1] * 2);
+test('EchartsTimeseries transformProps should add a formula annotation when X-axis column has dataset-level label and verboseMap is empty (backward compatibility)', () => {
+  const formula: FormulaAnnotationLayer = {
+    name: 'My Formula',
+    annotationType: AnnotationType.Formula,
+    value: 'x+1',
+    style: AnnotationStyle.Solid,
+    show: true,
+    showLabel: true,
+  };
+  const chartProps = createTestChartProps({
+    formData: {
+      ...formData,
+      annotationLayers: [formula],
+    },
+    datasource: {
+      verboseMap: {},
+      columnFormats: {},
+      currencyFormats: {},
+    },
   });
+  const result = transformProps(chartProps);
+  const formulaSeries = (
+    result.echartOptions.series as SeriesOption[] | undefined
+  )?.find((s: SeriesOption) => s.name === 'My Formula');
+  expect(formulaSeries).toBeDefined();
+  expect(formulaSeries?.data).toBeDefined();
+  expect(Array.isArray(formulaSeries?.data)).toBe(true);
+});
 
-  test('should add an interval, event and timeseries annotation to viz', () => {
-    const event: EventAnnotationLayer = {
-      annotationType: AnnotationType.Event,
-      name: 'My Event',
-      show: true,
-      showLabel: true,
-      sourceType: AnnotationSourceType.Native,
-      style: AnnotationStyle.Solid,
-      value: 1,
-    };
+test('EchartsTimeseries transformProps should add a formula annotation when X-axis column has dataset-level label in horizontal orientation', () => {
+  const formula: FormulaAnnotationLayer = {
+    name: 'My Formula',
+    annotationType: AnnotationType.Formula,
+    value: 'x*2',
+    style: AnnotationStyle.Solid,
+    show: true,
+    showLabel: true,
+  };
+  const timeColumnName = 'ds';
+  const timeColumnLabel = 'Time Label';
+  const testData = [
+    {
+      [timeColumnLabel]: new Date(BASE_TIMESTAMP).toISOString(),
+      'San Francisco': 1,
+      'New York': 2,
+    },
+    {
+      [timeColumnLabel]: new Date(BASE_TIMESTAMP + 300000000).toISOString(),
+      'San Francisco': 3,
+      'New York': 4,
+    },
+  ];
+  const chartProps = createTestChartProps({
+    formData: {
+      ...formData,
+      x_axis: timeColumnName,
+      granularity_sqla: timeColumnName,
+      orientation: OrientationType.Horizontal,
+      annotationLayers: [formula],
+    },
+    queriesData: [createTestQueryData(testData)],
+    datasource: {
+      verboseMap: {
+        [timeColumnName]: timeColumnLabel,
+      },
+      columnFormats: {},
+      currencyFormats: {},
+    },
+  });
+  const result = transformProps(chartProps);
+  const formulaSeries = (
+    result.echartOptions.series as SeriesOption[] | undefined
+  )?.find((s: SeriesOption) => s.name === 'My Formula');
+  expect(formulaSeries).toBeDefined();
+  const series = formulaSeries as SeriesOption;
+  const data = series.data as [number, number][];
+  const [firstDataPoint] = data;
+  expect(firstDataPoint).toBeDefined();
+  expect(firstDataPoint[0]).toBe(firstDataPoint[1] * 2);
+});
 
-    const interval: IntervalAnnotationLayer = {
-      annotationType: AnnotationType.Interval,
-      name: 'My Interval',
-      show: true,
-      showLabel: true,
-      sourceType: AnnotationSourceType.Table,
-      titleColumn: '',
-      timeColumn: 'start',
-      intervalEndColumn: '',
-      descriptionColumns: [],
-      style: AnnotationStyle.Dashed,
-      value: 2,
-    };
+test('EchartsTimeseries transformProps should add an interval, event and timeseries annotation to viz', () => {
+  const event: EventAnnotationLayer = {
+    annotationType: AnnotationType.Event,
+    name: 'My Event',
+    show: true,
+    showLabel: true,
+    sourceType: AnnotationSourceType.Native,
+    style: AnnotationStyle.Solid,
+    value: 1,
+  };
 
-    const timeseries: TimeseriesAnnotationLayer = {
-      annotationType: AnnotationType.Timeseries,
-      name: 'My Timeseries',
-      show: true,
-      showLabel: true,
-      sourceType: AnnotationSourceType.Line,
-      style: AnnotationStyle.Solid,
-      titleColumn: '',
-      value: 3,
-    };
-    const annotationData = {
-      'My Event': {
-        columns: [
-          'start_dttm',
-          'end_dttm',
-          'short_descr',
-          'long_descr',
-          'json_metadata',
-        ],
-        records: [
-          {
-            start_dttm: 0,
-            end_dttm: 1000,
-            short_descr: '',
-            long_descr: '',
-            json_metadata: null,
-          },
-        ],
-      },
-      'My Interval': {
-        columns: ['start', 'end', 'title'],
-        records: [
-          {
-            start: 2000,
-            end: 3000,
-            title: 'My Title',
-          },
-        ],
-      },
-      'My Timeseries': {
-        records: [
-          { x: 10000, y: 11000 },
-          { x: 20000, y: 21000 },
-        ],
-      },
-    };
-    const chartProps = createTestChartProps({
-      formData: {
-        ...formData,
-        annotationLayers: [event, interval, timeseries],
-      },
-      annotationData,
-      queriesData: [
+  const interval: IntervalAnnotationLayer = {
+    annotationType: AnnotationType.Interval,
+    name: 'My Interval',
+    show: true,
+    showLabel: true,
+    sourceType: AnnotationSourceType.Table,
+    titleColumn: '',
+    timeColumn: 'start',
+    intervalEndColumn: '',
+    descriptionColumns: [],
+    style: AnnotationStyle.Dashed,
+    value: 2,
+  };
+
+  const timeseries: TimeseriesAnnotationLayer = {
+    annotationType: AnnotationType.Timeseries,
+    name: 'My Timeseries',
+    show: true,
+    showLabel: true,
+    sourceType: AnnotationSourceType.Line,
+    style: AnnotationStyle.Solid,
+    titleColumn: '',
+    value: 3,
+  };
+  const annotationData = {
+    'My Event': {
+      columns: [
+        'start_dttm',
+        'end_dttm',
+        'short_descr',
+        'long_descr',
+        'json_metadata',
+      ],
+      records: [
         {
-          ...(queriesData[0] as ChartDataResponseResult),
-          annotation_data: annotationData,
+          start_dttm: 0,
+          end_dttm: 1000,
+          short_descr: '',
+          long_descr: '',
+          json_metadata: null,
         },
       ],
-    });
-    expect(transformProps(chartProps)).toEqual(
-      expect.objectContaining({
-        echartOptions: expect.objectContaining({
-          legend: expect.objectContaining({
-            data: ['San Francisco', 'New York', 'My Timeseries'],
-          }),
-          series: expect.arrayContaining([
-            expect.objectContaining({
-              type: 'line',
-              id: 'My Timeseries',
-            }),
-            expect.objectContaining({
-              type: 'line',
-              id: 'Event - My Event',
-            }),
-            expect.objectContaining({
-              type: 'line',
-              id: 'Interval - My Interval',
-            }),
-          ]),
-        }),
-      }),
-    );
-  });
-
-  test('Should add a baseline series for stream graph', () => {
-    const streamQueriesDataTyped: ChartDataResponseResult[] = [
-      createTestQueryData(
-        createTestData(
-          [
-            {
-              'San Francisco': 120,
-              'New York': 220,
-              Boston: 150,
-              Miami: 270,
-              Denver: 800,
-            },
-            {
-              'San Francisco': 150,
-              'New York': 190,
-              Boston: 240,
-              Miami: 350,
-              Denver: 700,
-            },
-            {
-              'San Francisco': 130,
-              'New York': 300,
-              Boston: 250,
-              Miami: 410,
-              Denver: 650,
-            },
-            {
-              'San Francisco': 90,
-              'New York': 340,
-              Boston: 300,
-              Miami: 480,
-              Denver: 590,
-            },
-            {
-              'San Francisco': 260,
-              'New York': 200,
-              Boston: 420,
-              Miami: 490,
-              Denver: 760,
-            },
-            {
-              'San Francisco': 250,
-              'New York': 250,
-              Boston: 380,
-              Miami: 360,
-              Denver: 400,
-            },
-            {
-              'San Francisco': 160,
-              'New York': 210,
-              Boston: 330,
-              Miami: 440,
-              Denver: 580,
-            },
-          ],
-          { intervalMs: 1 },
-        ),
-      ),
-    ];
-    const streamFormData: Partial<EchartsTimeseriesFormData> = {
+    },
+    'My Interval': {
+      columns: ['start', 'end', 'title'],
+      records: [
+        {
+          start: 2000,
+          end: 3000,
+          title: 'My Title',
+        },
+      ],
+    },
+    'My Timeseries': {
+      records: [
+        { x: 10000, y: 11000 },
+        { x: 20000, y: 21000 },
+      ],
+    },
+  };
+  const chartProps = createTestChartProps({
+    formData: {
       ...formData,
-      stack: StackControlsValue.Stream,
-    };
-    const chartProps = createTestChartProps({
-      formData: streamFormData,
-      queriesData: streamQueriesDataTyped,
-    });
-    expect(
-      (transformProps(chartProps).echartOptions.series as any[])[0],
-    ).toEqual({
+      annotationLayers: [event, interval, timeseries],
+    },
+    annotationData,
+    queriesData: [
+      {
+        ...(queriesData[0] as ChartDataResponseResult),
+        annotation_data: annotationData,
+      },
+    ],
+  });
+  expect(transformProps(chartProps)).toEqual(
+    expect.objectContaining({
+      echartOptions: expect.objectContaining({
+        legend: expect.objectContaining({
+          data: ['San Francisco', 'New York', 'My Timeseries'],
+        }),
+        series: expect.arrayContaining([
+          expect.objectContaining({
+            type: 'line',
+            id: 'My Timeseries',
+          }),
+          expect.objectContaining({
+            type: 'line',
+            id: 'Event - My Event',
+          }),
+          expect.objectContaining({
+            type: 'line',
+            id: 'Interval - My Interval',
+          }),
+        ]),
+      }),
+    }),
+  );
+});
+
+test('EchartsTimeseries transformProps Should add a baseline series for stream graph', () => {
+  const streamQueriesDataTyped: ChartDataResponseResult[] = [
+    createTestQueryData(
+      createTestData(
+        [
+          {
+            'San Francisco': 120,
+            'New York': 220,
+            Boston: 150,
+            Miami: 270,
+            Denver: 800,
+          },
+          {
+            'San Francisco': 150,
+            'New York': 190,
+            Boston: 240,
+            Miami: 350,
+            Denver: 700,
+          },
+          {
+            'San Francisco': 130,
+            'New York': 300,
+            Boston: 250,
+            Miami: 410,
+            Denver: 650,
+          },
+          {
+            'San Francisco': 90,
+            'New York': 340,
+            Boston: 300,
+            Miami: 480,
+            Denver: 590,
+          },
+          {
+            'San Francisco': 260,
+            'New York': 200,
+            Boston: 420,
+            Miami: 490,
+            Denver: 760,
+          },
+          {
+            'San Francisco': 250,
+            'New York': 250,
+            Boston: 380,
+            Miami: 360,
+            Denver: 400,
+          },
+          {
+            'San Francisco': 160,
+            'New York': 210,
+            Boston: 330,
+            Miami: 440,
+            Denver: 580,
+          },
+        ],
+        { intervalMs: 1 },
+      ),
+    ),
+  ];
+  const streamFormData: Partial<EchartsTimeseriesFormData> = {
+    ...formData,
+    stack: StackControlsValue.Stream,
+  };
+  const chartProps = createTestChartProps({
+    formData: streamFormData,
+    queriesData: streamQueriesDataTyped,
+  });
+  expect((transformProps(chartProps).echartOptions.series as any[])[0]).toEqual(
+    {
       areaStyle: {
         opacity: 0,
       },
@@ -660,757 +658,758 @@ describe('EchartsTimeseries transformProps', () => {
         [BASE_TIMESTAMP + 5, -419.6402904402378],
         [BASE_TIMESTAMP + 6, -442.9833136960517],
       ],
-    });
+    },
+  );
+});
+
+// Regression for #36401: query results containing integers beyond
+// Number.MAX_SAFE_INTEGER are parsed as native BigInt (see
+// packages/superset-ui-core/src/connection/callApi/parseResponse.ts).
+// In Stream mode, per-datum values are not routed through the Expand
+// normalization, so a raw BigInt reaching getBaselineSeriesForStream's
+// `0.5 * delta` weighting throws before the baseline series can render.
+test('EchartsTimeseries transformProps does not throw computing a stream baseline series with a BigInt metric value', () => {
+  const streamQueriesDataTyped: ChartDataResponseResult[] = [
+    createTestQueryData([
+      {
+        __timestamp: BASE_TIMESTAMP,
+        'San Francisco': BigInt('9007199254740993'),
+        'New York': 220,
+      },
+      {
+        __timestamp: BASE_TIMESTAMP + 1,
+        'San Francisco': 150,
+        'New York': 190,
+      },
+    ]),
+  ];
+  const streamFormData: Partial<EchartsTimeseriesFormData> = {
+    ...formData,
+    stack: StackControlsValue.Stream,
+  };
+  const chartProps = createTestChartProps({
+    formData: streamFormData,
+    queriesData: streamQueriesDataTyped,
+  });
+  expect(() => transformProps(chartProps)).not.toThrow();
+});
+
+type seriesDataType = [Date, number];
+type labelFormatterType = (params: {
+  value: seriesDataType;
+  dataIndex: number;
+  seriesIndex: number;
+}) => string;
+type seriesType = {
+  label: { show: boolean; formatter: labelFormatterType };
+  data: seriesDataType[];
+  name: string;
+  stack?: string;
+};
+
+const seriesFormData: SqlaFormData = {
+  viz_type: 'my_viz',
+  colorScheme: 'bnbColors',
+  datasource: '3__table',
+  granularity_sqla: 'ds',
+  metric: 'sum__num',
+  groupby: ['foo', 'bar'],
+  showValue: true,
+  stack: true,
+  onlyTotal: false,
+  percentageThreshold: 50,
+};
+const seriesQueriesData: ChartDataResponseResult[] = [
+  createTestQueryData(
+    createTestData(
+      [
+        {
+          'San Francisco': 1,
+          'New York': 2,
+          Boston: 1,
+        },
+        {
+          'San Francisco': 3,
+          'New York': 4,
+          Boston: 1,
+        },
+        {
+          'San Francisco': 5,
+          'New York': 8,
+          Boston: 6,
+        },
+        {
+          'San Francisco': 2,
+          'New York': 7,
+          Boston: 2,
+        },
+      ],
+      { intervalMs: 300000000 },
+    ),
+  ),
+];
+
+const totalStackedValues = seriesQueriesData[0].data.reduce(
+  (totals, currentStack) => {
+    const total = Object.keys(currentStack).reduce((stackSum, key) => {
+      if (key === '__timestamp') return stackSum;
+      const val = currentStack[key as keyof typeof currentStack];
+      return stackSum + (typeof val === 'number' ? val : 0);
+    }, 0);
+    totals.push(total);
+    return totals;
+  },
+  [] as number[],
+);
+
+test('Does transformProps transform series correctly should show labels when showValue is true', () => {
+  const chartProps = createTestChartProps({
+    formData: seriesFormData,
+    queriesData: seriesQueriesData,
   });
 
-  // Regression for #36401: query results containing integers beyond
-  // Number.MAX_SAFE_INTEGER are parsed as native BigInt (see
-  // packages/superset-ui-core/src/connection/callApi/parseResponse.ts).
-  // In Stream mode, per-datum values are not routed through the Expand
-  // normalization, so a raw BigInt reaching getBaselineSeriesForStream's
-  // `0.5 * delta` weighting throws before the baseline series can render.
-  test('does not throw computing a stream baseline series with a BigInt metric value', () => {
-    const streamQueriesDataTyped: ChartDataResponseResult[] = [
-      createTestQueryData([
-        {
-          __timestamp: BASE_TIMESTAMP,
-          'San Francisco': BigInt('9007199254740993'),
-          'New York': 220,
-        },
-        {
-          __timestamp: BASE_TIMESTAMP + 1,
-          'San Francisco': 150,
-          'New York': 190,
-        },
-      ]),
-    ];
-    const streamFormData: Partial<EchartsTimeseriesFormData> = {
-      ...formData,
-      stack: StackControlsValue.Stream,
-    };
-    const chartProps = createTestChartProps({
-      formData: streamFormData,
-      queriesData: streamQueriesDataTyped,
-    });
-    expect(() => transformProps(chartProps)).not.toThrow();
+  const transformedSeries = transformProps(chartProps).echartOptions
+    .series as seriesType[];
+
+  transformedSeries.forEach(series => {
+    expect(series.label.show).toBe(true);
   });
 });
 
-describe('Does transformProps transform series correctly', () => {
-  type seriesDataType = [Date, number];
-  type labelFormatterType = (params: {
-    value: seriesDataType;
-    dataIndex: number;
-    seriesIndex: number;
-  }) => string;
-  type seriesType = {
-    label: { show: boolean; formatter: labelFormatterType };
-    data: seriesDataType[];
-    name: string;
-    stack?: string;
-  };
+test('Does transformProps transform series correctly should not show labels when showValue is false', () => {
+  const chartProps = createTestChartProps({
+    formData: { ...seriesFormData, showValue: false },
+    queriesData: seriesQueriesData,
+  });
 
-  const formData: SqlaFormData = {
+  const transformedSeries = transformProps(chartProps).echartOptions
+    .series as seriesType[];
+
+  transformedSeries.forEach(series => {
+    expect(series.label.show).toBe(false);
+  });
+});
+
+test('Does transformProps transform series correctly should respect labelPosition configuration', () => {
+  const chartProps = createTestChartProps({
+    formData: {
+      ...seriesFormData,
+      labelPosition: LabelPositionEnum.InsideBottom,
+    },
+    queriesData: seriesQueriesData,
+  });
+
+  const transformedSeries = transformProps(chartProps).echartOptions
+    .series as any[];
+
+  transformedSeries.forEach(series => {
+    expect(series.label.position).toBe('insideBottom');
+    expect(series.label.overflow).toBeUndefined();
+  });
+});
+
+test('Does transformProps transform series correctly should default to top when labelPosition is auto and orientation is vertical', () => {
+  const chartProps = createTestChartProps({
+    formData: {
+      ...seriesFormData,
+      labelPosition: 'auto',
+      orientation: OrientationType.Vertical,
+    },
+    queriesData: seriesQueriesData,
+  });
+
+  const transformedSeries = transformProps(chartProps).echartOptions
+    .series as any[];
+
+  transformedSeries.forEach(series => {
+    expect(series.label.position).toBe('top');
+    expect(series.label.overflow).toBeUndefined();
+  });
+});
+
+test('Does transformProps transform series correctly should default to right when labelPosition is auto and orientation is horizontal', () => {
+  const chartProps = createTestChartProps({
+    formData: {
+      ...seriesFormData,
+      labelPosition: 'auto',
+      orientation: OrientationType.Horizontal,
+    },
+    queriesData: seriesQueriesData,
+  });
+
+  const transformedSeries = transformProps(chartProps).echartOptions
+    .series as any[];
+
+  transformedSeries.forEach(series => {
+    expect(series.label.position).toBe('right');
+    expect(series.label.overflow).toBeUndefined();
+  });
+});
+
+test('Does transformProps transform series correctly should default to right when labelPosition is unset and orientation is horizontal', () => {
+  const chartProps = createTestChartProps({
+    formData: {
+      ...seriesFormData,
+      labelPosition: undefined,
+      orientation: OrientationType.Horizontal,
+    },
+    queriesData: seriesQueriesData,
+  });
+
+  const transformedSeries = transformProps(chartProps).echartOptions
+    .series as any[];
+
+  transformedSeries.forEach(series => {
+    expect(series.label.position).toBe('right');
+    expect(series.label.overflow).toBeUndefined();
+  });
+});
+
+test('Does transformProps transform series correctly should set overflow: truncate only for bar series', () => {
+  const barChartProps = createTestChartProps({
+    formData: {
+      ...seriesFormData,
+      seriesType: EchartsTimeseriesSeriesType.Bar,
+    },
+    queriesData: seriesQueriesData,
+  });
+  const lineChartProps = createTestChartProps({
+    formData: {
+      ...seriesFormData,
+      seriesType: EchartsTimeseriesSeriesType.Line,
+    },
+    queriesData: seriesQueriesData,
+  });
+
+  const barSeries = transformProps(barChartProps).echartOptions.series as any[];
+  const lineSeries = transformProps(lineChartProps).echartOptions
+    .series as any[];
+
+  barSeries.forEach(series => {
+    expect(series.label.overflow).toBe('truncate');
+  });
+  lineSeries.forEach(series => {
+    expect(series.label.overflow).toBeUndefined();
+  });
+});
+
+test('Does transformProps transform series correctly should respect labelPosition for negative values in unstacked bar charts', () => {
+  const negativeQueriesData = [
+    createTestQueryData(
+      createTestData(
+        [
+          {
+            'San Francisco': -1,
+            'New York': 2,
+          },
+        ],
+        { intervalMs: 300000000 },
+      ),
+    ),
+  ];
+
+  const chartProps = createTestChartProps({
+    formData: {
+      ...seriesFormData,
+      seriesType: EchartsTimeseriesSeriesType.Bar,
+      stack: false,
+      labelPosition: LabelPositionEnum.Inside,
+    },
+    queriesData: negativeQueriesData,
+  });
+
+  const transformedSeries = transformProps(chartProps).echartOptions
+    .series as any[];
+
+  expect(transformedSeries[0].data[0]).toEqual({
+    value: [expect.any(Number), -1],
+    label: {
+      position: 'inside',
+    },
+  });
+});
+
+test('Does transformProps transform series correctly should show only totals when onlyTotal is true', () => {
+  const chartProps = createTestChartProps({
+    formData: { ...seriesFormData, onlyTotal: true },
+    queriesData: seriesQueriesData,
+  });
+
+  const transformedSeries = transformProps(chartProps).echartOptions
+    .series as seriesType[];
+
+  const showValueIndexes: number[] = [];
+
+  transformedSeries.forEach((entry, seriesIndex) => {
+    const { data = [] } = entry;
+    (data as [Date, number][]).forEach((datum, dataIndex) => {
+      if (datum[1] !== null) {
+        showValueIndexes[dataIndex] = seriesIndex;
+      }
+    });
+  });
+
+  transformedSeries.forEach((series, seriesIndex) => {
+    expect(series.label.show).toBe(true);
+    series.data.forEach((value, dataIndex) => {
+      const params = {
+        value,
+        dataIndex,
+        seriesIndex,
+      };
+
+      let expectedLabel: string;
+
+      if (seriesIndex === showValueIndexes[dataIndex]) {
+        expectedLabel = String(totalStackedValues[dataIndex]);
+      } else {
+        expectedLabel = '';
+      }
+
+      expect(series.label.formatter(params)).toBe(expectedLabel);
+    });
+  });
+});
+
+test('Does transformProps transform series correctly should exclude a verbose-named sort-only metric from the stacked total (#42881)', () => {
+  // rebaseForecastDatum renames a data column to its verboseMap entry when
+  // one is configured, so extraMetricLabels (derived from raw metric
+  // labels) must be resolved through the same verboseMap to still match —
+  // otherwise the sort-only metric's value leaks back into the total.
+  const sortMetricVerboseMap = { sort_metric: 'Sort By Metric' };
+  const sortFormData: SqlaFormData = {
+    ...seriesFormData,
+    onlyTotal: true,
+    groupby: [],
+    metrics: ['San Francisco', 'New York', 'Boston'],
+    timeseries_limit_metric: 'sort_metric',
+    x_axis_sort: 'sort_metric',
+  };
+  const sortQueriesData: ChartDataResponseResult[] = [
+    createTestQueryData(
+      createTestData(
+        [
+          {
+            'San Francisco': 32,
+            'New York': 0,
+            Boston: 0,
+            'Sort By Metric': 2,
+          },
+        ],
+        { intervalMs: 300000000 },
+      ),
+    ),
+  ];
+  const chartProps = createTestChartProps({
+    formData: sortFormData,
+    queriesData: sortQueriesData,
+    datasource: { verboseMap: sortMetricVerboseMap },
+  });
+
+  const transformedSeries = transformProps(chartProps).echartOptions
+    .series as seriesType[];
+
+  const totalLabels = transformedSeries
+    .flatMap((series, seriesIndex) =>
+      series.data.map((value, dataIndex) =>
+        series.label.formatter({ value, dataIndex, seriesIndex }),
+      ),
+    )
+    .filter(label => label !== '');
+
+  expect(totalLabels).toEqual(['32']);
+});
+
+test('Does transformProps transform series correctly should show labels on values >= percentageThreshold if onlyTotal is false', () => {
+  const chartProps = createTestChartProps({
+    formData: seriesFormData,
+    queriesData: seriesQueriesData,
+  });
+
+  const transformedSeries = transformProps(chartProps).echartOptions
+    .series as seriesType[];
+
+  const expectedThresholds = totalStackedValues.map(
+    total => ((seriesFormData.percentageThreshold || 0) / 100) * total,
+  );
+
+  transformedSeries.forEach((series, seriesIndex) => {
+    expect(series.label.show).toBe(true);
+    series.data.forEach((value, dataIndex) => {
+      const params = {
+        value,
+        dataIndex,
+        seriesIndex,
+      };
+      const expectedLabel =
+        value[1] >= expectedThresholds[dataIndex] ? String(value[1]) : '';
+      expect(series.label.formatter(params)).toBe(expectedLabel);
+    });
+  });
+});
+
+test('Does transformProps transform series correctly should not apply percentage threshold when showValue is true and stack is false', () => {
+  const chartProps = createTestChartProps({
+    formData: { ...seriesFormData, stack: false },
+    queriesData: seriesQueriesData,
+  });
+
+  const transformedSeries = transformProps(chartProps).echartOptions
+    .series as seriesType[];
+
+  transformedSeries.forEach((series, seriesIndex) => {
+    expect(series.label.show).toBe(true);
+    series.data.forEach((value, dataIndex) => {
+      const params = {
+        value,
+        dataIndex,
+        seriesIndex,
+      };
+      const expectedLabel = String(value[1]);
+      expect(series.label.formatter(params)).toBe(expectedLabel);
+    });
+  });
+});
+
+test('Does transformProps transform series correctly should remove time shift labels from label_map', () => {
+  const chartProps = createTestChartProps({
+    formData: {
+      ...seriesFormData,
+      timeCompare: ['1 year ago'],
+    },
+    queriesData: [
+      createTestQueryData(seriesQueriesData[0].data as DataRecord[], {
+        label_map: {
+          '1 year ago, foo1, bar1': ['1 year ago', 'foo1', 'bar1'],
+          '1 year ago, foo2, bar2': ['1 year ago', 'foo2', 'bar2'],
+          'foo1, bar1': ['foo1', 'bar1'],
+          'foo2, bar2': ['foo2', 'bar2'],
+        },
+      }),
+    ],
+  });
+  const transformedProps = transformProps(chartProps);
+  expect(transformedProps.labelMap).toEqual({
+    '1 year ago, foo1, bar1': ['foo1', 'bar1'],
+    '1 year ago, foo2, bar2': ['foo2', 'bar2'],
+    'foo1, bar1': ['foo1', 'bar1'],
+    'foo2, bar2': ['foo2', 'bar2'],
+  });
+});
+
+test('Does transformProps transform series correctly should correctly assign stack and compute onlyTotal labels for multi-metric and multi-groupby charts with stackDimension', () => {
+  const multiMetricFormData: Partial<EchartsTimeseriesFormData> = {
     viz_type: 'my_viz',
     colorScheme: 'bnbColors',
     datasource: '3__table',
     granularity_sqla: 'ds',
-    metric: 'sum__num',
-    groupby: ['foo', 'bar'],
+    metrics: ['sales', 'profit'],
+    groupby: ['dept', 'region'],
+    stackDimension: 'region',
+    stack: StackControlsValue.Stack,
+    onlyTotal: true,
     showValue: true,
-    stack: true,
-    onlyTotal: false,
-    percentageThreshold: 50,
   };
-  const queriesData: ChartDataResponseResult[] = [
+
+  const multiMetricQueriesData: ChartDataResponseResult[] = [
     createTestQueryData(
-      createTestData(
-        [
-          {
-            'San Francisco': 1,
-            'New York': 2,
-            Boston: 1,
-          },
-          {
-            'San Francisco': 3,
-            'New York': 4,
-            Boston: 1,
-          },
-          {
-            'San Francisco': 5,
-            'New York': 8,
-            Boston: 6,
-          },
-          {
-            'San Francisco': 2,
-            'New York': 7,
-            Boston: 2,
-          },
+      [
+        {
+          __timestamp: BASE_TIMESTAMP,
+          'sales, HR, East': 10,
+          'profit, Sales, East': 20,
+          'sales, HR, West': 100,
+          'profit, Sales, West': 200,
+        },
+      ],
+      {
+        colnames: [
+          '__timestamp',
+          'sales, HR, East',
+          'profit, Sales, East',
+          'sales, HR, West',
+          'profit, Sales, West',
         ],
-        { intervalMs: 300000000 },
-      ),
+        coltypes: [
+          GenericDataType.Temporal,
+          GenericDataType.Numeric,
+          GenericDataType.Numeric,
+          GenericDataType.Numeric,
+          GenericDataType.Numeric,
+        ],
+        label_map: {
+          'sales, HR, East': ['sales', 'HR', 'East'],
+          'profit, Sales, East': ['profit', 'Sales', 'East'],
+          'sales, HR, West': ['sales', 'HR', 'West'],
+          'profit, Sales, West': ['profit', 'Sales', 'West'],
+        },
+      },
     ),
   ];
 
-  const totalStackedValues = queriesData[0].data.reduce(
-    (totals, currentStack) => {
-      const total = Object.keys(currentStack).reduce((stackSum, key) => {
-        if (key === '__timestamp') return stackSum;
-        const val = currentStack[key as keyof typeof currentStack];
-        return stackSum + (typeof val === 'number' ? val : 0);
-      }, 0);
-      totals.push(total);
-      return totals;
-    },
-    [] as number[],
-  );
-
-  test('should show labels when showValue is true', () => {
-    const chartProps = createTestChartProps({ formData, queriesData });
-
-    const transformedSeries = transformProps(chartProps).echartOptions
-      .series as seriesType[];
-
-    transformedSeries.forEach(series => {
-      expect(series.label.show).toBe(true);
-    });
+  const chartProps = createTestChartProps({
+    formData: multiMetricFormData,
+    queriesData: multiMetricQueriesData,
   });
 
-  test('should not show labels when showValue is false', () => {
-    const chartProps = createTestChartProps({
-      formData: { ...formData, showValue: false },
-      queriesData,
-    });
+  const transformedSeries = transformProps(chartProps).echartOptions
+    .series as seriesType[];
 
-    const transformedSeries = transformProps(chartProps).echartOptions
-      .series as seriesType[];
+  // Assert that each series has its stack property assigned to the stackDimension ('region')
+  // and NOT to the first groupby dimension ('dept')
+  const eastSeries = transformedSeries.filter(s => s.name?.includes('East'));
+  const westSeries = transformedSeries.filter(s => s.name?.includes('West'));
 
-    transformedSeries.forEach(series => {
-      expect(series.label.show).toBe(false);
-    });
+  expect(eastSeries).toHaveLength(2);
+  expect(westSeries).toHaveLength(2);
+
+  eastSeries.forEach(s => {
+    expect(s.stack).toBe('East');
+  });
+  westSeries.forEach(s => {
+    expect(s.stack).toBe('West');
   });
 
-  test('should respect labelPosition configuration', () => {
-    const chartProps = createTestChartProps({
-      formData: {
-        ...formData,
-        labelPosition: LabelPositionEnum.InsideBottom,
-      },
-      queriesData,
-    });
-
-    const transformedSeries = transformProps(chartProps).echartOptions
-      .series as any[];
-
-    transformedSeries.forEach(series => {
-      expect(series.label.position).toBe('insideBottom');
-      expect(series.label.overflow).toBeUndefined();
-    });
-  });
-
-  test('should default to top when labelPosition is auto and orientation is vertical', () => {
-    const chartProps = createTestChartProps({
-      formData: {
-        ...formData,
-        labelPosition: 'auto',
-        orientation: OrientationType.Vertical,
-      },
-      queriesData,
-    });
-
-    const transformedSeries = transformProps(chartProps).echartOptions
-      .series as any[];
-
-    transformedSeries.forEach(series => {
-      expect(series.label.position).toBe('top');
-      expect(series.label.overflow).toBeUndefined();
-    });
-  });
-
-  test('should default to right when labelPosition is auto and orientation is horizontal', () => {
-    const chartProps = createTestChartProps({
-      formData: {
-        ...formData,
-        labelPosition: 'auto',
-        orientation: OrientationType.Horizontal,
-      },
-      queriesData,
-    });
-
-    const transformedSeries = transformProps(chartProps).echartOptions
-      .series as any[];
-
-    transformedSeries.forEach(series => {
-      expect(series.label.position).toBe('right');
-      expect(series.label.overflow).toBeUndefined();
-    });
-  });
-
-  test('should default to right when labelPosition is unset and orientation is horizontal', () => {
-    const chartProps = createTestChartProps({
-      formData: {
-        ...formData,
-        labelPosition: undefined,
-        orientation: OrientationType.Horizontal,
-      },
-      queriesData,
-    });
-
-    const transformedSeries = transformProps(chartProps).echartOptions
-      .series as any[];
-
-    transformedSeries.forEach(series => {
-      expect(series.label.position).toBe('right');
-      expect(series.label.overflow).toBeUndefined();
-    });
-  });
-
-  test('should set overflow: truncate only for bar series', () => {
-    const barChartProps = createTestChartProps({
-      formData: {
-        ...formData,
-        seriesType: EchartsTimeseriesSeriesType.Bar,
-      },
-      queriesData,
-    });
-    const lineChartProps = createTestChartProps({
-      formData: {
-        ...formData,
-        seriesType: EchartsTimeseriesSeriesType.Line,
-      },
-      queriesData,
-    });
-
-    const barSeries = transformProps(barChartProps).echartOptions
-      .series as any[];
-    const lineSeries = transformProps(lineChartProps).echartOptions
-      .series as any[];
-
-    barSeries.forEach(series => {
-      expect(series.label.overflow).toBe('truncate');
-    });
-    lineSeries.forEach(series => {
-      expect(series.label.overflow).toBeUndefined();
-    });
-  });
-
-  test('should respect labelPosition for negative values in unstacked bar charts', () => {
-    const negativeQueriesData = [
-      createTestQueryData(
-        createTestData(
-          [
-            {
-              'San Francisco': -1,
-              'New York': 2,
-            },
-          ],
-          { intervalMs: 300000000 },
-        ),
-      ),
-    ];
-
-    const chartProps = createTestChartProps({
-      formData: {
-        ...formData,
-        seriesType: EchartsTimeseriesSeriesType.Bar,
-        stack: false,
-        labelPosition: LabelPositionEnum.Inside,
-      },
-      queriesData: negativeQueriesData,
-    });
-
-    const transformedSeries = transformProps(chartProps).echartOptions
-      .series as any[];
-
-    expect(transformedSeries[0].data[0]).toEqual({
-      value: [expect.any(Number), -1],
-      label: {
-        position: 'inside',
-      },
-    });
-  });
-
-  test('should show only totals when onlyTotal is true', () => {
-    const chartProps = createTestChartProps({
-      formData: { ...formData, onlyTotal: true },
-      queriesData,
-    });
-
-    const transformedSeries = transformProps(chartProps).echartOptions
-      .series as seriesType[];
-
-    const showValueIndexes: number[] = [];
-
-    transformedSeries.forEach((entry, seriesIndex) => {
-      const { data = [] } = entry;
-      (data as [Date, number][]).forEach((datum, dataIndex) => {
-        if (datum[1] !== null) {
-          showValueIndexes[dataIndex] = seriesIndex;
-        }
-      });
-    });
-
-    transformedSeries.forEach((series, seriesIndex) => {
-      expect(series.label.show).toBe(true);
-      series.data.forEach((value, dataIndex) => {
-        const params = {
-          value,
-          dataIndex,
-          seriesIndex,
-        };
-
-        let expectedLabel: string;
-
-        if (seriesIndex === showValueIndexes[dataIndex]) {
-          expectedLabel = String(totalStackedValues[dataIndex]);
-        } else {
-          expectedLabel = '';
-        }
-
-        expect(series.label.formatter(params)).toBe(expectedLabel);
-      });
-    });
-  });
-
-  test('should exclude a verbose-named sort-only metric from the stacked total (#42881)', () => {
-    // rebaseForecastDatum renames a data column to its verboseMap entry when
-    // one is configured, so extraMetricLabels (derived from raw metric
-    // labels) must be resolved through the same verboseMap to still match —
-    // otherwise the sort-only metric's value leaks back into the total.
-    const sortMetricVerboseMap = { sort_metric: 'Sort By Metric' };
-    const sortFormData: SqlaFormData = {
-      ...formData,
-      onlyTotal: true,
-      groupby: [],
-      metrics: ['San Francisco', 'New York', 'Boston'],
-      timeseries_limit_metric: 'sort_metric',
-      x_axis_sort: 'sort_metric',
-    };
-    const sortQueriesData: ChartDataResponseResult[] = [
-      createTestQueryData(
-        createTestData(
-          [
-            {
-              'San Francisco': 32,
-              'New York': 0,
-              Boston: 0,
-              'Sort By Metric': 2,
-            },
-          ],
-          { intervalMs: 300000000 },
-        ),
-      ),
-    ];
-    const chartProps = createTestChartProps({
-      formData: sortFormData,
-      queriesData: sortQueriesData,
-      datasource: { verboseMap: sortMetricVerboseMap },
-    });
-
-    const transformedSeries = transformProps(chartProps).echartOptions
-      .series as seriesType[];
-
-    const totalLabels = transformedSeries
-      .flatMap((series, seriesIndex) =>
-        series.data.map((value, dataIndex) =>
-          series.label.formatter({ value, dataIndex, seriesIndex }),
-        ),
-      )
-      .filter(label => label !== '');
-
-    expect(totalLabels).toEqual(['32']);
-  });
-
-  test('should show labels on values >= percentageThreshold if onlyTotal is false', () => {
-    const chartProps = createTestChartProps({ formData, queriesData });
-
-    const transformedSeries = transformProps(chartProps).echartOptions
-      .series as seriesType[];
-
-    const expectedThresholds = totalStackedValues.map(
-      total => ((formData.percentageThreshold || 0) / 100) * total,
-    );
-
-    transformedSeries.forEach((series, seriesIndex) => {
-      expect(series.label.show).toBe(true);
-      series.data.forEach((value, dataIndex) => {
-        const params = {
-          value,
-          dataIndex,
-          seriesIndex,
-        };
-        const expectedLabel =
-          value[1] >= expectedThresholds[dataIndex] ? String(value[1]) : '';
-        expect(series.label.formatter(params)).toBe(expectedLabel);
-      });
-    });
-  });
-
-  test('should not apply percentage threshold when showValue is true and stack is false', () => {
-    const chartProps = createTestChartProps({
-      formData: { ...formData, stack: false },
-      queriesData,
-    });
-
-    const transformedSeries = transformProps(chartProps).echartOptions
-      .series as seriesType[];
-
-    transformedSeries.forEach((series, seriesIndex) => {
-      expect(series.label.show).toBe(true);
-      series.data.forEach((value, dataIndex) => {
-        const params = {
-          value,
-          dataIndex,
-          seriesIndex,
-        };
-        const expectedLabel = String(value[1]);
-        expect(series.label.formatter(params)).toBe(expectedLabel);
-      });
-    });
-  });
-
-  test('should remove time shift labels from label_map', () => {
-    const chartProps = createTestChartProps({
-      formData: {
-        ...formData,
-        timeCompare: ['1 year ago'],
-      },
-      queriesData: [
-        createTestQueryData(queriesData[0].data as DataRecord[], {
-          label_map: {
-            '1 year ago, foo1, bar1': ['1 year ago', 'foo1', 'bar1'],
-            '1 year ago, foo2, bar2': ['1 year ago', 'foo2', 'bar2'],
-            'foo1, bar1': ['foo1', 'bar1'],
-            'foo2, bar2': ['foo2', 'bar2'],
-          },
-        }),
-      ],
-    });
-    const transformedProps = transformProps(chartProps);
-    expect(transformedProps.labelMap).toEqual({
-      '1 year ago, foo1, bar1': ['foo1', 'bar1'],
-      '1 year ago, foo2, bar2': ['foo2', 'bar2'],
-      'foo1, bar1': ['foo1', 'bar1'],
-      'foo2, bar2': ['foo2', 'bar2'],
-    });
-  });
-
-  test('should correctly assign stack and compute onlyTotal labels for multi-metric and multi-groupby charts with stackDimension', () => {
-    const multiMetricFormData: Partial<EchartsTimeseriesFormData> = {
-      viz_type: 'my_viz',
-      colorScheme: 'bnbColors',
-      datasource: '3__table',
-      granularity_sqla: 'ds',
-      metrics: ['sales', 'profit'],
-      groupby: ['dept', 'region'],
-      stackDimension: 'region',
-      stack: StackControlsValue.Stack,
-      onlyTotal: true,
-      showValue: true,
-    };
-
-    const multiMetricQueriesData: ChartDataResponseResult[] = [
-      createTestQueryData(
-        [
-          {
-            __timestamp: BASE_TIMESTAMP,
-            'sales, HR, East': 10,
-            'profit, Sales, East': 20,
-            'sales, HR, West': 100,
-            'profit, Sales, West': 200,
-          },
-        ],
-        {
-          colnames: [
-            '__timestamp',
-            'sales, HR, East',
-            'profit, Sales, East',
-            'sales, HR, West',
-            'profit, Sales, West',
-          ],
-          coltypes: [
-            GenericDataType.Temporal,
-            GenericDataType.Numeric,
-            GenericDataType.Numeric,
-            GenericDataType.Numeric,
-            GenericDataType.Numeric,
-          ],
-          label_map: {
-            'sales, HR, East': ['sales', 'HR', 'East'],
-            'profit, Sales, East': ['profit', 'Sales', 'East'],
-            'sales, HR, West': ['sales', 'HR', 'West'],
-            'profit, Sales, West': ['profit', 'Sales', 'West'],
-          },
-        },
-      ),
-    ];
-
-    const chartProps = createTestChartProps({
-      formData: multiMetricFormData,
-      queriesData: multiMetricQueriesData,
-    });
-
-    const transformedSeries = transformProps(chartProps).echartOptions
-      .series as seriesType[];
-
-    // Assert that each series has its stack property assigned to the stackDimension ('region')
-    // and NOT to the first groupby dimension ('dept')
-    const eastSeries = transformedSeries.filter(s => s.name?.includes('East'));
-    const westSeries = transformedSeries.filter(s => s.name?.includes('West'));
-
-    expect(eastSeries).toHaveLength(2);
-    expect(westSeries).toHaveLength(2);
-
-    eastSeries.forEach(s => {
-      expect(s.stack).toBe('East');
-    });
-    westSeries.forEach(s => {
-      expect(s.stack).toBe('West');
-    });
-
-    // Assert that each stack group's topmost series displays that group's total:
-    // East group total: 10 + 20 = 30
-    // West group total: 100 + 200 = 300
-    // If the multi-metric offset were missing, groups would be split by 'dept',
-    // producing totals 110 ('HR') and 220 ('Sales') instead of 30 and 300.
-    const eastLabels = eastSeries.map(s => {
-      const sIndex = transformedSeries.indexOf(s);
-      return s.label.formatter({
-        value: s.data[0],
-        dataIndex: 0,
-        seriesIndex: sIndex,
-      });
-    });
-    expect(eastLabels).toContain('30');
-    expect(eastLabels).toContain('');
-
-    const westLabels = westSeries.map(s => {
-      const sIndex = transformedSeries.indexOf(s);
-      return s.label.formatter({
-        value: s.data[0],
-        dataIndex: 0,
-        seriesIndex: sIndex,
-      });
-    });
-    expect(westLabels).toContain('300');
-    expect(westLabels).toContain('');
-  });
-
-  test('should fallback gracefully when stackDimension is stale (not in groupby)', () => {
-    const staleFormData: Partial<EchartsTimeseriesFormData> = {
-      viz_type: 'my_viz',
-      colorScheme: 'bnbColors',
-      datasource: '3__table',
-      granularity_sqla: 'ds',
-      metrics: ['sales', 'profit'],
-      groupby: ['dept'],
-      stackDimension: 'removed_dimension', // stale: not in groupby
-      stack: StackControlsValue.Stack,
-      onlyTotal: true,
-      showValue: true,
-    };
-
-    const staleQueriesData: ChartDataResponseResult[] = [
-      createTestQueryData(
-        [
-          {
-            __timestamp: BASE_TIMESTAMP,
-            'sales, HR': 10,
-            'profit, Sales': 20,
-          },
-        ],
-        {
-          colnames: ['__timestamp', 'sales, HR', 'profit, Sales'],
-          coltypes: [
-            GenericDataType.Temporal,
-            GenericDataType.Numeric,
-            GenericDataType.Numeric,
-          ],
-          label_map: {
-            'sales, HR': ['sales', 'HR'],
-            'profit, Sales': ['profit', 'Sales'],
-          },
-        },
-      ),
-    ];
-
-    const chartProps = createTestChartProps({
-      formData: staleFormData,
-      queriesData: staleQueriesData,
-    });
-
-    // Should not throw or mis-index into metrics label as stack
-    expect(() => transformProps(chartProps)).not.toThrow();
-  });
-
-  test('should safely handle dimension values matching prototype properties (__proto__, constructor)', () => {
-    const protoFormData: Partial<EchartsTimeseriesFormData> = {
-      viz_type: 'my_viz',
-      colorScheme: 'bnbColors',
-      datasource: '3__table',
-      granularity_sqla: 'ds',
-      metrics: ['sales', 'profit'],
-      groupby: ['category', 'region'],
-      stackDimension: 'category',
-      stack: StackControlsValue.Stack,
-      onlyTotal: true,
-      showValue: true,
-    };
-
-    const protoQueriesData: ChartDataResponseResult[] = [
-      createTestQueryData(
-        [
-          {
-            __timestamp: BASE_TIMESTAMP,
-            'sales, __proto__, East': 50,
-            'profit, constructor, East': 60,
-          },
-        ],
-        {
-          colnames: [
-            '__timestamp',
-            'sales, __proto__, East',
-            'profit, constructor, East',
-          ],
-          coltypes: [
-            GenericDataType.Temporal,
-            GenericDataType.Numeric,
-            GenericDataType.Numeric,
-          ],
-          label_map: {
-            'sales, __proto__, East': ['sales', '__proto__', 'East'],
-            'profit, constructor, East': ['profit', 'constructor', 'East'],
-          },
-        },
-      ),
-    ];
-
-    const chartProps = createTestChartProps({
-      formData: protoFormData,
-      queriesData: protoQueriesData,
-    });
-
-    const transformedSeries = transformProps(chartProps).echartOptions
-      .series as seriesType[];
-
-    expect(transformedSeries).toHaveLength(2);
-    const protoSeries = transformedSeries.find(s =>
-      s.name?.includes('__proto__'),
-    );
-    const ctorSeries = transformedSeries.find(s =>
-      s.name?.includes('constructor'),
-    );
-
-    expect(protoSeries).toBeDefined();
-    expect(ctorSeries).toBeDefined();
-
-    expect(protoSeries!.stack).toBe('__proto__');
-    expect(ctorSeries!.stack).toBe('constructor');
-
-    const protoLabel = protoSeries!.label.formatter({
-      value: protoSeries!.data[0],
+  // Assert that each stack group's topmost series displays that group's total:
+  // East group total: 10 + 20 = 30
+  // West group total: 100 + 200 = 300
+  // If the multi-metric offset were missing, groups would be split by 'dept',
+  // producing totals 110 ('HR') and 220 ('Sales') instead of 30 and 300.
+  const eastLabels = eastSeries.map(s => {
+    const sIndex = transformedSeries.indexOf(s);
+    return s.label.formatter({
+      value: s.data[0],
       dataIndex: 0,
-      seriesIndex: transformedSeries.indexOf(protoSeries!),
+      seriesIndex: sIndex,
     });
-    expect(protoLabel).toBe('50');
-
-    const ctorLabel = ctorSeries!.label.formatter({
-      value: ctorSeries!.data[0],
-      dataIndex: 0,
-      seriesIndex: transformedSeries.indexOf(ctorSeries!),
-    });
-    expect(ctorLabel).toBe('60');
   });
+  expect(eastLabels).toContain('30');
+  expect(eastLabels).toContain('');
+
+  const westLabels = westSeries.map(s => {
+    const sIndex = transformedSeries.indexOf(s);
+    return s.label.formatter({
+      value: s.data[0],
+      dataIndex: 0,
+      seriesIndex: sIndex,
+    });
+  });
+  expect(westLabels).toContain('300');
+  expect(westLabels).toContain('');
 });
 
-describe('legend sorting', () => {
-  const legendSortData: ChartDataResponseResult[] = [
+test('Does transformProps transform series correctly should fallback gracefully when stackDimension is stale (not in groupby)', () => {
+  const staleFormData: Partial<EchartsTimeseriesFormData> = {
+    viz_type: 'my_viz',
+    colorScheme: 'bnbColors',
+    datasource: '3__table',
+    granularity_sqla: 'ds',
+    metrics: ['sales', 'profit'],
+    groupby: ['dept'],
+    stackDimension: 'removed_dimension', // stale: not in groupby
+    stack: StackControlsValue.Stack,
+    onlyTotal: true,
+    showValue: true,
+  };
+
+  const staleQueriesData: ChartDataResponseResult[] = [
     createTestQueryData(
-      createTestData(
-        [
-          {
-            Milton: 40,
-            'San Francisco': 1,
-            'New York': 2,
-            Boston: 1,
-          },
-          {
-            Milton: 20,
-            'San Francisco': 3,
-            'New York': 4,
-            Boston: 1,
-          },
-          {
-            Milton: 60,
-            'San Francisco': 5,
-            'New York': 8,
-            Boston: 6,
-          },
-          {
-            Milton: 10,
-            'San Francisco': 2,
-            'New York': 7,
-            Boston: 2,
-          },
+      [
+        {
+          __timestamp: BASE_TIMESTAMP,
+          'sales, HR': 10,
+          'profit, Sales': 20,
+        },
+      ],
+      {
+        colnames: ['__timestamp', 'sales, HR', 'profit, Sales'],
+        coltypes: [
+          GenericDataType.Temporal,
+          GenericDataType.Numeric,
+          GenericDataType.Numeric,
         ],
-        { intervalMs: 300000000 },
-      ),
+        label_map: {
+          'sales, HR': ['sales', 'HR'],
+          'profit, Sales': ['profit', 'Sales'],
+        },
+      },
     ),
   ];
 
-  const getChartProps = (formDataOverrides: Partial<SqlaFormData>) =>
-    createTestChartProps({
-      formData: { ...formData, ...formDataOverrides },
-      queriesData: legendSortData,
-    });
-
-  test('sort legend by data', () => {
-    const chartProps = getChartProps({
-      legendSort: null,
-      sortSeriesType: 'min',
-      sortSeriesAscending: true,
-    });
-    const transformed = transformProps(chartProps);
-
-    expect((transformed.echartOptions.legend as any).data).toEqual([
-      'Boston',
-      'San Francisco',
-      'New York',
-      'Milton',
-    ]);
+  const chartProps = createTestChartProps({
+    formData: staleFormData,
+    queriesData: staleQueriesData,
   });
 
-  test('sort legend by label ascending', () => {
-    const chartProps = getChartProps({
-      legendSort: 'asc',
-      sortSeriesType: 'min',
-      sortSeriesAscending: true,
-    });
-    const transformed = transformProps(chartProps);
+  // Should not throw or mis-index into metrics label as stack
+  expect(() => transformProps(chartProps)).not.toThrow();
+});
 
-    expect((transformed.echartOptions.legend as any).data).toEqual([
-      'Boston',
-      'Milton',
-      'New York',
-      'San Francisco',
-    ]);
+test('Does transformProps transform series correctly should safely handle dimension values matching prototype properties (__proto__, constructor)', () => {
+  const protoFormData: Partial<EchartsTimeseriesFormData> = {
+    viz_type: 'my_viz',
+    colorScheme: 'bnbColors',
+    datasource: '3__table',
+    granularity_sqla: 'ds',
+    metrics: ['sales', 'profit'],
+    groupby: ['category', 'region'],
+    stackDimension: 'category',
+    stack: StackControlsValue.Stack,
+    onlyTotal: true,
+    showValue: true,
+  };
+
+  const protoQueriesData: ChartDataResponseResult[] = [
+    createTestQueryData(
+      [
+        {
+          __timestamp: BASE_TIMESTAMP,
+          'sales, __proto__, East': 50,
+          'profit, constructor, East': 60,
+        },
+      ],
+      {
+        colnames: [
+          '__timestamp',
+          'sales, __proto__, East',
+          'profit, constructor, East',
+        ],
+        coltypes: [
+          GenericDataType.Temporal,
+          GenericDataType.Numeric,
+          GenericDataType.Numeric,
+        ],
+        label_map: {
+          'sales, __proto__, East': ['sales', '__proto__', 'East'],
+          'profit, constructor, East': ['profit', 'constructor', 'East'],
+        },
+      },
+    ),
+  ];
+
+  const chartProps = createTestChartProps({
+    formData: protoFormData,
+    queriesData: protoQueriesData,
   });
 
-  test('sort legend by label descending', () => {
-    const chartProps = getChartProps({
-      legendSort: 'desc',
-      sortSeriesType: 'min',
-      sortSeriesAscending: true,
-    });
-    const transformed = transformProps(chartProps);
+  const transformedSeries = transformProps(chartProps).echartOptions
+    .series as seriesType[];
 
-    expect((transformed.echartOptions.legend as any).data).toEqual([
-      'San Francisco',
-      'New York',
-      'Milton',
-      'Boston',
-    ]);
+  expect(transformedSeries).toHaveLength(2);
+  const protoSeries = transformedSeries.find(s =>
+    s.name?.includes('__proto__'),
+  );
+  const ctorSeries = transformedSeries.find(s =>
+    s.name?.includes('constructor'),
+  );
+
+  expect(protoSeries).toBeDefined();
+  expect(ctorSeries).toBeDefined();
+
+  expect(protoSeries!.stack).toBe('__proto__');
+  expect(ctorSeries!.stack).toBe('constructor');
+
+  const protoLabel = protoSeries!.label.formatter({
+    value: protoSeries!.data[0],
+    dataIndex: 0,
+    seriesIndex: transformedSeries.indexOf(protoSeries!),
   });
+  expect(protoLabel).toBe('50');
+
+  const ctorLabel = ctorSeries!.label.formatter({
+    value: ctorSeries!.data[0],
+    dataIndex: 0,
+    seriesIndex: transformedSeries.indexOf(ctorSeries!),
+  });
+  expect(ctorLabel).toBe('60');
+});
+
+const legendSortData: ChartDataResponseResult[] = [
+  createTestQueryData(
+    createTestData(
+      [
+        {
+          Milton: 40,
+          'San Francisco': 1,
+          'New York': 2,
+          Boston: 1,
+        },
+        {
+          Milton: 20,
+          'San Francisco': 3,
+          'New York': 4,
+          Boston: 1,
+        },
+        {
+          Milton: 60,
+          'San Francisco': 5,
+          'New York': 8,
+          Boston: 6,
+        },
+        {
+          Milton: 10,
+          'San Francisco': 2,
+          'New York': 7,
+          Boston: 2,
+        },
+      ],
+      { intervalMs: 300000000 },
+    ),
+  ),
+];
+
+const getChartProps = (formDataOverrides: Partial<SqlaFormData>) =>
+  createTestChartProps({
+    formData: { ...formData, ...formDataOverrides },
+    queriesData: legendSortData,
+  });
+
+test('legend sorting sort legend by data', () => {
+  const chartProps = getChartProps({
+    legendSort: null,
+    sortSeriesType: 'min',
+    sortSeriesAscending: true,
+  });
+  const transformed = transformProps(chartProps);
+
+  expect((transformed.echartOptions.legend as any).data).toEqual([
+    'Boston',
+    'San Francisco',
+    'New York',
+    'Milton',
+  ]);
+});
+
+test('legend sorting sort legend by label ascending', () => {
+  const chartProps = getChartProps({
+    legendSort: 'asc',
+    sortSeriesType: 'min',
+    sortSeriesAscending: true,
+  });
+  const transformed = transformProps(chartProps);
+
+  expect((transformed.echartOptions.legend as any).data).toEqual([
+    'Boston',
+    'Milton',
+    'New York',
+    'San Francisco',
+  ]);
+});
+
+test('legend sorting sort legend by label descending', () => {
+  const chartProps = getChartProps({
+    legendSort: 'desc',
+    sortSeriesType: 'min',
+    sortSeriesAscending: true,
+  });
+  const transformed = transformProps(chartProps);
+
+  expect((transformed.echartOptions.legend as any).data).toEqual([
+    'San Francisco',
+    'New York',
+    'Milton',
+    'Boston',
+  ]);
 });
 
 test('honors an explicit List selection for zoomable top legends even when toolbox space reduces available width', () => {
@@ -3437,101 +3436,99 @@ test('should assign distinct dash patterns for multiple time offsets consistentl
   expect(symbol1).not.toEqual(symbol2);
 });
 
-describe('Tooltip with long labels', () => {
-  test('should use axisValue for tooltip when available (richTooltip)', () => {
-    const longLabelData: ChartDataResponseResult[] = [
-      createTestQueryData([
-        {
-          'This is a very long category name that would normally be truncated': 100,
-          __timestamp: 599616000000,
-        },
-        {
-          'Another extremely long category name for testing purposes': 200,
-          __timestamp: 599916000000,
-        },
-      ]),
-    ];
-
-    const chartProps = createTestChartProps({
-      formData: {
-        richTooltip: true,
-      },
-      queriesData: longLabelData,
-    });
-
-    const transformedProps = transformProps(chartProps);
-
-    // Get the tooltip formatter function
-    const tooltipFormatter = (transformedProps.echartOptions as any).tooltip
-      .formatter;
-
-    // Simulate params from ECharts with axisValue containing full label
-    // Use distinct values for axisValue and seriesName to verify axisValue is used
-    const mockParams = [
+test('Tooltip with long labels should use axisValue for tooltip when available (richTooltip)', () => {
+  const longLabelData: ChartDataResponseResult[] = [
+    createTestQueryData([
       {
-        axisValue:
-          'This is a very long category name that would normally be truncated',
-        value: [599616000000, 100],
-        seriesName: 'Some Series Name',
+        'This is a very long category name that would normally be truncated': 100,
+        __timestamp: 599616000000,
       },
-    ];
+      {
+        'Another extremely long category name for testing purposes': 200,
+        __timestamp: 599916000000,
+      },
+    ]),
+  ];
 
-    // Call the formatter and check it uses the full label from axisValue
-    const result = tooltipFormatter(mockParams);
-    expect(result).toContain(
-      'This is a very long category name that would normally be truncated',
-    );
+  const chartProps = createTestChartProps({
+    formData: {
+      richTooltip: true,
+    },
+    queriesData: longLabelData,
   });
 
-  test('should fallback to value when axisValue is not available', () => {
-    const chartProps = createTestChartProps({
-      formData: {
-        richTooltip: true,
-      },
-    });
+  const transformedProps = transformProps(chartProps);
 
-    const transformedProps = transformProps(chartProps);
+  // Get the tooltip formatter function
+  const tooltipFormatter = (transformedProps.echartOptions as any).tooltip
+    .formatter;
 
-    const tooltipFormatter = (transformedProps.echartOptions as any).tooltip
-      .formatter;
+  // Simulate params from ECharts with axisValue containing full label
+  // Use distinct values for axisValue and seriesName to verify axisValue is used
+  const mockParams = [
+    {
+      axisValue:
+        'This is a very long category name that would normally be truncated',
+      value: [599616000000, 100],
+      seriesName: 'Some Series Name',
+    },
+  ];
 
-    // Simulate params without axisValue
-    const mockParams = [
-      {
-        value: [599616000000, 1],
-        seriesName: 'San Francisco',
-      },
-    ];
+  // Call the formatter and check it uses the full label from axisValue
+  const result = tooltipFormatter(mockParams);
+  expect(result).toContain(
+    'This is a very long category name that would normally be truncated',
+  );
+});
 
-    // Should fall back to the x-value (value[xIndex]) and render it in the title
-    const result = tooltipFormatter(mockParams);
-    expect(typeof result).toBe('string');
-    expect(result).toContain('599616000000');
+test('Tooltip with long labels should fallback to value when axisValue is not available', () => {
+  const chartProps = createTestChartProps({
+    formData: {
+      richTooltip: true,
+    },
   });
 
-  test('should handle item tooltips correctly', () => {
-    const chartProps = createTestChartProps({
-      formData: {
-        richTooltip: false,
-      },
-    });
+  const transformedProps = transformProps(chartProps);
 
-    const transformedProps = transformProps(chartProps);
+  const tooltipFormatter = (transformedProps.echartOptions as any).tooltip
+    .formatter;
 
-    const tooltipFormatter = (transformedProps.echartOptions as any).tooltip
-      .formatter;
-
-    // For item tooltips, params is a single object
-    const mockParams = {
+  // Simulate params without axisValue
+  const mockParams = [
+    {
       value: [599616000000, 1],
       seriesName: 'San Francisco',
-    };
+    },
+  ];
 
-    // The item-tooltip x-value (value[xIndex]) should appear in the title
-    const result = tooltipFormatter(mockParams);
-    expect(typeof result).toBe('string');
-    expect(result).toContain('599616000000');
+  // Should fall back to the x-value (value[xIndex]) and render it in the title
+  const result = tooltipFormatter(mockParams);
+  expect(typeof result).toBe('string');
+  expect(result).toContain('599616000000');
+});
+
+test('Tooltip with long labels should handle item tooltips correctly', () => {
+  const chartProps = createTestChartProps({
+    formData: {
+      richTooltip: false,
+    },
   });
+
+  const transformedProps = transformProps(chartProps);
+
+  const tooltipFormatter = (transformedProps.echartOptions as any).tooltip
+    .formatter;
+
+  // For item tooltips, params is a single object
+  const mockParams = {
+    value: [599616000000, 1],
+    seriesName: 'San Francisco',
+  };
+
+  // The item-tooltip x-value (value[xIndex]) should appear in the title
+  const result = tooltipFormatter(mockParams);
+  expect(typeof result).toBe('string');
+  expect(result).toContain('599616000000');
 });
 
 test('tooltip time grain wiring: dashboard-level extraFormData time grain overrides the chart-level grain in the tooltip', () => {
@@ -3664,224 +3661,162 @@ test('honors the snake_case flag the compare-chart migration stores in params', 
     [BASE_TIMESTAMP + 300000000, 2],
   ]);
 });
-describe('EchartsTimeseries tooltip truncation', () => {
-  const longSeriesName = 'prod-us-east-1-service-checkout-latency-p99';
-  const color = '#1f77b4';
 
-  const buildTooltip = (
-    tooltipTruncation?: TooltipTruncationMode,
-    xValue: string | number = 599616000000,
-  ) => {
-    const chartProps = new ChartProps({
-      formData: {
-        colorScheme: 'bnbColors',
-        datasource: '3__table',
-        granularity_sqla: 'ds',
-        metric: 'sum__num',
-        groupby: ['foo'],
-        viz_type: 'my_viz',
-        ...(tooltipTruncation ? { tooltipTruncation } : {}),
-      } as SqlaFormData,
-      width: 800,
-      height: 600,
-      queriesData: [
-        {
-          data: [
-            { [longSeriesName]: 1, __timestamp: 599616000000 },
-            { [longSeriesName]: 3, __timestamp: 599916000000 },
-          ],
-        },
-      ],
-      theme: supersetTheme,
-    });
-    const { echartOptions } = transformProps(
-      chartProps as EchartsTimeseriesChartProps,
-    );
-    const { formatter } = echartOptions.tooltip as {
-      formatter: (params: unknown) => string;
-    };
-    return formatter([
+const longSeriesName = 'prod-us-east-1-service-checkout-latency-p99';
+const color = '#1f77b4';
+
+const buildTruncationTooltip = (
+  tooltipTruncation?: TooltipTruncationMode,
+  xValue: string | number = 599616000000,
+) => {
+  const chartProps = new ChartProps({
+    formData: {
+      colorScheme: 'bnbColors',
+      datasource: '3__table',
+      granularity_sqla: 'ds',
+      metric: 'sum__num',
+      groupby: ['foo'],
+      viz_type: 'my_viz',
+      ...(tooltipTruncation ? { tooltipTruncation } : {}),
+    } as SqlaFormData,
+    width: 800,
+    height: 600,
+    queriesData: [
       {
-        seriesId: longSeriesName,
-        seriesName: longSeriesName,
-        value: [xValue, 1],
-        color,
+        data: [
+          { [longSeriesName]: 1, __timestamp: 599616000000 },
+          { [longSeriesName]: 3, __timestamp: 599916000000 },
+        ],
       },
-    ]);
+    ],
+    theme: supersetTheme,
+  });
+  const { echartOptions } = transformProps(
+    chartProps as EchartsTimeseriesChartProps,
+  );
+  const { formatter } = echartOptions.tooltip as {
+    formatter: (params: unknown) => string;
   };
+  return formatter([
+    {
+      seriesId: longSeriesName,
+      seriesName: longSeriesName,
+      value: [xValue, 1],
+      color,
+    },
+  ]);
+};
 
-  test('applies the CSS cap and keeps full text by default', () => {
-    const html = buildTooltip();
-    expect(html).toContain(longSeriesName);
-    // sanitizeHtml normalizes spacing inside style attributes, so compare with
-    // whitespace stripped rather than hard-coding one version's formatting.
-    expect(html.replace(/\s/g, '')).toContain('max-width:300px');
-  });
+test('EchartsTimeseries tooltip truncation applies the CSS cap and keeps full text by default', () => {
+  const html = buildTruncationTooltip();
+  expect(html).toContain(longSeriesName);
+  // sanitizeHtml normalizes spacing inside style attributes, so compare with
+  // whitespace stripped rather than hard-coding one version's formatting.
+  expect(html.replace(/\s/g, '')).toContain('max-width:300px');
+});
 
-  test('removes the cap and keeps full text when off', () => {
-    const html = buildTooltip('off');
-    expect(html).not.toContain('max-width');
-    expect(html).toContain(longSeriesName);
-  });
+test('EchartsTimeseries tooltip truncation removes the cap and keeps full text when off', () => {
+  const html = buildTruncationTooltip('off');
+  expect(html).not.toContain('max-width');
+  expect(html).toContain(longSeriesName);
+});
 
-  test('drops the shared prefix when truncating from the start', () => {
-    const html = buildTooltip('start');
-    expect(html).not.toContain('prod-us-east');
-    expect(html).toContain('latency-p99');
-    expect(html.replace(/\s/g, '')).toContain('white-space:nowrap');
-  });
+test('EchartsTimeseries tooltip truncation drops the shared prefix when truncating from the start', () => {
+  const html = buildTruncationTooltip('start');
+  expect(html).not.toContain('prod-us-east');
+  expect(html).toContain('latency-p99');
+  expect(html.replace(/\s/g, '')).toContain('white-space:nowrap');
+});
 
-  test('keeps both ends when truncating the middle', () => {
-    const html = buildTooltip('middle');
-    expect(html).toContain('prod-us-east-1-servi…heckout-latency-p99');
-    expect(html).not.toContain(longSeriesName);
-  });
+test('EchartsTimeseries tooltip truncation keeps both ends when truncating the middle', () => {
+  const html = buildTruncationTooltip('middle');
+  expect(html).toContain('prod-us-east-1-servi…heckout-latency-p99');
+  expect(html).not.toContain(longSeriesName);
+});
 
-  test('keeps the series color marker in every mode', () => {
-    (['off', 'end', 'start', 'middle'] as const).forEach(mode => {
-      expect(buildTooltip(mode).replace(/\s/g, '')).toContain(
-        'style="color:#1f77b4;',
-      );
-    });
-  });
-
-  test('truncates a long non-temporal x-axis title', () => {
-    const longCategory = 'prod-us-east-1-service-checkout-cohort-2026';
-    const html = buildTooltip('start', longCategory);
-    expect(html).not.toContain(longCategory);
-    expect(html).toContain('cohort-2026');
-  });
-
-  test('leaves a long title alone in the default mode', () => {
-    const longCategory = 'prod-us-east-1-service-checkout-cohort-2026';
-    expect(buildTooltip(undefined, longCategory)).toContain(longCategory);
+test('EchartsTimeseries tooltip truncation keeps the series color marker in every mode', () => {
+  (['off', 'end', 'start', 'middle'] as const).forEach(mode => {
+    expect(buildTruncationTooltip(mode).replace(/\s/g, '')).toContain(
+      'style="color:#1f77b4;',
+    );
   });
 });
 
-describe('weekly x-axis tick alignment', () => {
-  // 13 Monday-aligned weekly buckets, the shape produced by a dataset that is
-  // pre-aggregated to weeks.
-  const WEEK_MS = 7 * 24 * 3600 * 1000;
-  const MONDAYS = Array.from(
-    { length: 13 },
-    (_, i) => Date.UTC(2026, 3, 6) + i * WEEK_MS,
-  );
+test('EchartsTimeseries tooltip truncation truncates a long non-temporal x-axis title', () => {
+  const longCategory = 'prod-us-east-1-service-checkout-cohort-2026';
+  const html = buildTruncationTooltip('start', longCategory);
+  expect(html).not.toContain(longCategory);
+  expect(html).toContain('cohort-2026');
+});
 
-  const weeklyChartProps = (
-    formDataOverrides: Partial<EchartsTimeseriesFormData> = {},
-    annotationData?: AnnotationData,
-  ) =>
-    createTestChartProps({
-      annotationData,
+test('EchartsTimeseries tooltip truncation leaves a long title alone in the default mode', () => {
+  const longCategory = 'prod-us-east-1-service-checkout-cohort-2026';
+  expect(buildTruncationTooltip(undefined, longCategory)).toContain(
+    longCategory,
+  );
+});
+
+// 13 Monday-aligned weekly buckets, the shape produced by a dataset that is
+// pre-aggregated to weeks.
+const WEEK_MS = 7 * 24 * 3600 * 1000;
+const MONDAYS = Array.from(
+  { length: 13 },
+  (_, i) => Date.UTC(2026, 3, 6) + i * WEEK_MS,
+);
+
+const weeklyChartProps = (
+  formDataOverrides: Partial<EchartsTimeseriesFormData> = {},
+  annotationData?: AnnotationData,
+) =>
+  createTestChartProps({
+    annotationData,
+    formData: {
+      granularity_sqla: 'ds',
+      timeGrainSqla: TimeGranularity.WEEK_STARTING_MONDAY,
+      xAxisTimeFormat: '%m-%d',
+      ...formDataOverrides,
+    },
+    queriesData: [
+      createTestQueryData(
+        MONDAYS.map((__timestamp, i) => ({ __timestamp, sales: 100 + i })),
+        {
+          colnames: ['__timestamp', 'sales'],
+          coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+          // transformProps reads annotations off the query, not chartProps.
+          ...(annotationData && { annotation_data: annotationData }),
+        },
+      ),
+    ],
+  });
+
+test('weekly x-axis tick alignment pins ticks, labels and gridlines to the weekly buckets', () => {
+  const { xAxis } = transformProps(weeklyChartProps()).echartOptions as any;
+
+  expect(xAxis.type).toBe(AxisType.Time);
+  expect(xAxis.axisLabel.customValues).toEqual(MONDAYS);
+  // Gridlines follow axisTick.customValues, so splitLine needs no own copy.
+  expect(xAxis.axisTick.customValues).toEqual(MONDAYS);
+  expect(xAxis.splitLine).toBeUndefined();
+});
+
+const manyMondaysChartProps = (overrides: Record<string, unknown> = {}) => {
+  const manyMondays = Array.from(
+    { length: 261 },
+    (_, i) => Date.UTC(2021, 0, 4) + i * WEEK_MS,
+  );
+  return {
+    manyMondays,
+    chartProps: createTestChartProps({
       formData: {
         granularity_sqla: 'ds',
         timeGrainSqla: TimeGranularity.WEEK_STARTING_MONDAY,
         xAxisTimeFormat: '%m-%d',
-        ...formDataOverrides,
+        ...overrides,
       },
       queriesData: [
         createTestQueryData(
-          MONDAYS.map((__timestamp, i) => ({ __timestamp, sales: 100 + i })),
-          {
-            colnames: ['__timestamp', 'sales'],
-            coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
-            // transformProps reads annotations off the query, not chartProps.
-            ...(annotationData && { annotation_data: annotationData }),
-          },
-        ),
-      ],
-    });
-
-  test('pins ticks, labels and gridlines to the weekly buckets', () => {
-    const { xAxis } = transformProps(weeklyChartProps()).echartOptions as any;
-
-    expect(xAxis.type).toBe(AxisType.Time);
-    expect(xAxis.axisLabel.customValues).toEqual(MONDAYS);
-    // Gridlines follow axisTick.customValues, so splitLine needs no own copy.
-    expect(xAxis.axisTick.customValues).toEqual(MONDAYS);
-    expect(xAxis.splitLine).toBeUndefined();
-  });
-
-  const manyMondaysChartProps = (overrides: Record<string, unknown> = {}) => {
-    const manyMondays = Array.from(
-      { length: 261 },
-      (_, i) => Date.UTC(2021, 0, 4) + i * WEEK_MS,
-    );
-    return {
-      manyMondays,
-      chartProps: createTestChartProps({
-        formData: {
-          granularity_sqla: 'ds',
-          timeGrainSqla: TimeGranularity.WEEK_STARTING_MONDAY,
-          xAxisTimeFormat: '%m-%d',
-          ...overrides,
-        },
-        queriesData: [
-          createTestQueryData(
-            manyMondays.map((__timestamp, i) => ({
-              __timestamp,
-              sales: 100 + i,
-            })),
-            {
-              colnames: ['__timestamp', 'sales'],
-              coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
-            },
-          ),
-        ],
-      }),
-    };
-  };
-
-  test('caps both axisTick and axisLabel customValues on a non-zoomable axis', () => {
-    // customValues never recomputes, so on a non-zoomable axis (no dataZoom
-    // to reach hidden buckets) axisLabel is capped to the same subset as
-    // axisTick: a label surviving hideOverlap thinning then always lands on
-    // a real tick and gridline rather than a capped-away bucket.
-    const { manyMondays, chartProps } = manyMondaysChartProps();
-    const { xAxis, toolbox } = transformProps(chartProps).echartOptions as any;
-
-    expect(xAxis.axisTick.customValues.length).toBeLessThan(manyMondays.length);
-    expect(xAxis.axisLabel.customValues).toEqual(xAxis.axisTick.customValues);
-    // a hidden toolbox would still filter series data through its dataZoom
-    expect(toolbox).toBeUndefined();
-  });
-
-  test('keeps the full bucket set for axisLabel on a zoomable axis', () => {
-    // A capped, uncapped label set would freeze the visible labels to the
-    // pre-zoom subset since customValues never recomputes on dataZoom, so a
-    // zoomable axis keeps the full set for axisLabel and lets hideOverlap
-    // thin it dynamically; only axisTick (no such thinning) stays capped.
-    const { manyMondays, chartProps } = manyMondaysChartProps({
-      zoomable: true,
-    });
-    const { xAxis } = transformProps(chartProps).echartOptions as any;
-
-    expect(xAxis.axisTick.customValues.length).toBeLessThan(manyMondays.length);
-    expect(xAxis.axisLabel.customValues).toEqual(manyMondays);
-  });
-
-  test('keeps the showMaxLabel override at 0° rotation on pinned axes', () => {
-    // hideOverlap stays on for pinned ticks (they label every bucket), but
-    // showMaxLabel still shields the boundary label's immediate neighbour
-    // so the last bucket isn't silently dropped (#39899).
-    const { xAxis } = transformProps(weeklyChartProps()).echartOptions as any;
-
-    expect(xAxis.axisLabel.showMaxLabel).toBe(true);
-    expect(xAxis.axisLabel.hideOverlap).toBe(true);
-  });
-
-  test('pins ticks when the bucket column holds ISO date strings', () => {
-    // A dataset can arrive with __timestamp serialized as an ISO string
-    // rather than a Date/epoch-ms value.
-    const chartProps = createTestChartProps({
-      formData: {
-        granularity_sqla: 'ds',
-        timeGrainSqla: TimeGranularity.WEEK_STARTING_MONDAY,
-      },
-      queriesData: [
-        createTestQueryData(
-          MONDAYS.map((__timestamp, i) => ({
-            __timestamp: new Date(__timestamp).toISOString(),
+          manyMondays.map((__timestamp, i) => ({
+            __timestamp,
             sales: 100 + i,
           })),
           {
@@ -3890,274 +3825,331 @@ describe('weekly x-axis tick alignment', () => {
           },
         ),
       ],
-    });
-    const { xAxis } = transformProps(chartProps).echartOptions as any;
-
-    expect(xAxis.axisLabel.customValues).toEqual(MONDAYS);
-  });
-
-  test('keeps label thinning on when the labels are rotated', () => {
-    // Rotation normally turns hideOverlap off, but pinned ticks put a label on
-    // every bucket, so without thinning a multi-year range draws hundreds.
-    const { xAxis } = transformProps(
-      weeklyChartProps({ xAxisLabelRotation: 45 }),
-    ).echartOptions as any;
-
-    expect(xAxis.axisLabel.customValues).toEqual(MONDAYS);
-    expect(xAxis.axisLabel.hideOverlap).toBe(true);
-  });
-
-  test('leaves rotation thinning alone when the ticks are not pinned', () => {
-    const { xAxis } = transformProps(
-      weeklyChartProps({
-        timeGrainSqla: TimeGranularity.MONTH,
-        xAxisLabelRotation: 45,
-      }),
-    ).echartOptions as any;
-
-    expect(xAxis.axisLabel.customValues).toBeUndefined();
-    expect(xAxis.axisLabel.hideOverlap).toBe(false);
-  });
-
-  const timeseriesLayer = (show: boolean) =>
-    ({
-      name: 'my annotation',
-      annotationType: AnnotationType.Timeseries,
-      sourceType: AnnotationSourceType.Line,
-      style: AnnotationStyle.Solid,
-      show,
-      value: 1,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    }) as any;
-
-  // The annotation's own timestamps run a year past the last bucket.
-  const annotationRecords = {
-    'my annotation': {
-      records: [
-        { ds: MONDAYS[0], y: 1 },
-        { ds: MONDAYS[12] + 52 * WEEK_MS, y: 2 },
-      ],
-    },
+    }),
   };
+};
 
-  test('does not pin ticks when a timeseries annotation widens the axis', () => {
-    // A Time axis takes no min/max, so it stretches to cover the annotation
-    // while ECharts clips pinned ticks to the extent — that span would be bare.
-    const { xAxis } = transformProps(
-      weeklyChartProps(
-        { annotationLayers: [timeseriesLayer(true)] },
-        annotationRecords,
+test('weekly x-axis tick alignment caps both axisTick and axisLabel customValues on a non-zoomable axis', () => {
+  // customValues never recomputes, so on a non-zoomable axis (no dataZoom
+  // to reach hidden buckets) axisLabel is capped to the same subset as
+  // axisTick: a label surviving hideOverlap thinning then always lands on
+  // a real tick and gridline rather than a capped-away bucket.
+  const { manyMondays, chartProps } = manyMondaysChartProps();
+  const { xAxis, toolbox } = transformProps(chartProps).echartOptions as any;
+
+  expect(xAxis.axisTick.customValues.length).toBeLessThan(manyMondays.length);
+  expect(xAxis.axisLabel.customValues).toEqual(xAxis.axisTick.customValues);
+  // a hidden toolbox would still filter series data through its dataZoom
+  expect(toolbox).toBeUndefined();
+});
+
+test('weekly x-axis tick alignment keeps the full bucket set for axisLabel on a zoomable axis', () => {
+  // A capped, uncapped label set would freeze the visible labels to the
+  // pre-zoom subset since customValues never recomputes on dataZoom, so a
+  // zoomable axis keeps the full set for axisLabel and lets hideOverlap
+  // thin it dynamically; only axisTick (no such thinning) stays capped.
+  const { manyMondays, chartProps } = manyMondaysChartProps({
+    zoomable: true,
+  });
+  const { xAxis } = transformProps(chartProps).echartOptions as any;
+
+  expect(xAxis.axisTick.customValues.length).toBeLessThan(manyMondays.length);
+  expect(xAxis.axisLabel.customValues).toEqual(manyMondays);
+});
+
+test('weekly x-axis tick alignment keeps the showMaxLabel override at 0° rotation on pinned axes', () => {
+  // hideOverlap stays on for pinned ticks (they label every bucket), but
+  // showMaxLabel still shields the boundary label's immediate neighbour
+  // so the last bucket isn't silently dropped (#39899).
+  const { xAxis } = transformProps(weeklyChartProps()).echartOptions as any;
+
+  expect(xAxis.axisLabel.showMaxLabel).toBe(true);
+  expect(xAxis.axisLabel.hideOverlap).toBe(true);
+});
+
+test('weekly x-axis tick alignment pins ticks when the bucket column holds ISO date strings', () => {
+  // A dataset can arrive with __timestamp serialized as an ISO string
+  // rather than a Date/epoch-ms value.
+  const chartProps = createTestChartProps({
+    formData: {
+      granularity_sqla: 'ds',
+      timeGrainSqla: TimeGranularity.WEEK_STARTING_MONDAY,
+    },
+    queriesData: [
+      createTestQueryData(
+        MONDAYS.map((__timestamp, i) => ({
+          __timestamp: new Date(__timestamp).toISOString(),
+          sales: 100 + i,
+        })),
+        {
+          colnames: ['__timestamp', 'sales'],
+          coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+        },
       ),
-    ).echartOptions as any;
+    ],
+  });
+  const { xAxis } = transformProps(chartProps).echartOptions as any;
+
+  expect(xAxis.axisLabel.customValues).toEqual(MONDAYS);
+});
+
+test('weekly x-axis tick alignment keeps label thinning on when the labels are rotated', () => {
+  // Rotation normally turns hideOverlap off, but pinned ticks put a label on
+  // every bucket, so without thinning a multi-year range draws hundreds.
+  const { xAxis } = transformProps(weeklyChartProps({ xAxisLabelRotation: 45 }))
+    .echartOptions as any;
+
+  expect(xAxis.axisLabel.customValues).toEqual(MONDAYS);
+  expect(xAxis.axisLabel.hideOverlap).toBe(true);
+});
+
+test('weekly x-axis tick alignment leaves rotation thinning alone when the ticks are not pinned', () => {
+  const { xAxis } = transformProps(
+    weeklyChartProps({
+      timeGrainSqla: TimeGranularity.MONTH,
+      xAxisLabelRotation: 45,
+    }),
+  ).echartOptions as any;
+
+  expect(xAxis.axisLabel.customValues).toBeUndefined();
+  expect(xAxis.axisLabel.hideOverlap).toBe(false);
+});
+
+const timeseriesLayer = (show: boolean) =>
+  ({
+    name: 'my annotation',
+    annotationType: AnnotationType.Timeseries,
+    sourceType: AnnotationSourceType.Line,
+    style: AnnotationStyle.Solid,
+    show,
+    value: 1,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  }) as any;
+
+// The annotation's own timestamps run a year past the last bucket.
+const annotationRecords = {
+  'my annotation': {
+    records: [
+      { ds: MONDAYS[0], y: 1 },
+      { ds: MONDAYS[12] + 52 * WEEK_MS, y: 2 },
+    ],
+  },
+};
+
+test('weekly x-axis tick alignment does not pin ticks when a timeseries annotation widens the axis', () => {
+  // A Time axis takes no min/max, so it stretches to cover the annotation
+  // while ECharts clips pinned ticks to the extent — that span would be bare.
+  const { xAxis } = transformProps(
+    weeklyChartProps(
+      { annotationLayers: [timeseriesLayer(true)] },
+      annotationRecords,
+    ),
+  ).echartOptions as any;
+
+  expect(xAxis.axisLabel.customValues).toBeUndefined();
+  expect(xAxis.axisTick?.customValues).toBeUndefined();
+});
+
+test('weekly x-axis tick alignment still pins ticks for a hidden timeseries annotation', () => {
+  const { xAxis } = transformProps(
+    weeklyChartProps(
+      { annotationLayers: [timeseriesLayer(false)] },
+      annotationRecords,
+    ),
+  ).echartOptions as any;
+
+  expect(xAxis.axisLabel.customValues).toEqual(MONDAYS);
+});
+
+test.each([
+  TimeGranularity.WEEK,
+  TimeGranularity.WEEK_STARTING_SUNDAY,
+  TimeGranularity.WEEK_STARTING_MONDAY,
+  TimeGranularity.WEEK_ENDING_SATURDAY,
+  TimeGranularity.WEEK_ENDING_SUNDAY,
+])('weekly x-axis tick alignment applies to the %s grain', grain => {
+  const { xAxis } = transformProps(weeklyChartProps({ timeGrainSqla: grain }))
+    .echartOptions as any;
+
+  expect(xAxis.axisLabel.customValues).toEqual(MONDAYS);
+});
+
+test('weekly x-axis tick alignment a dashboard time-grain override drives the alignment', () => {
+  const { xAxis } = transformProps(
+    weeklyChartProps({
+      timeGrainSqla: TimeGranularity.DAY,
+      extraFormData: { time_grain_sqla: TimeGranularity.WEEK },
+    }),
+  ).echartOptions as any;
+
+  expect(xAxis.axisLabel.customValues).toEqual(MONDAYS);
+});
+
+test('weekly x-axis tick alignment deduplicates and sorts the bucket timestamps', () => {
+  // A grouped query repeats each bucket once per series, and the rows are
+  // not necessarily ordered.
+  const chartProps = createTestChartProps({
+    formData: {
+      granularity_sqla: 'ds',
+      timeGrainSqla: TimeGranularity.WEEK,
+      groupby: ['region'],
+    },
+    queriesData: [
+      createTestQueryData(
+        [
+          { __timestamp: MONDAYS[1], region: 'b', sales: 2 },
+          { __timestamp: MONDAYS[0], region: 'a', sales: 1 },
+          { __timestamp: MONDAYS[1], region: 'a', sales: 3 },
+          { __timestamp: MONDAYS[0], region: 'b', sales: 4 },
+        ],
+        {
+          colnames: ['__timestamp', 'region', 'sales'],
+          coltypes: [
+            GenericDataType.Temporal,
+            GenericDataType.String,
+            GenericDataType.Numeric,
+          ],
+        },
+      ),
+    ],
+  });
+  const { xAxis } = transformProps(chartProps).echartOptions as any;
+
+  expect(xAxis.axisLabel.customValues).toEqual([MONDAYS[0], MONDAYS[1]]);
+});
+
+test('weekly x-axis tick alignment leaves grains ECharts places correctly untouched', () => {
+  (
+    [
+      TimeGranularity.DAY,
+      TimeGranularity.MONTH,
+      TimeGranularity.QUARTER,
+      TimeGranularity.YEAR,
+      undefined,
+    ] as const
+  ).forEach(grain => {
+    const { xAxis } = transformProps(weeklyChartProps({ timeGrainSqla: grain }))
+      .echartOptions as any;
 
     expect(xAxis.axisLabel.customValues).toBeUndefined();
     expect(xAxis.axisTick?.customValues).toBeUndefined();
   });
-
-  test('still pins ticks for a hidden timeseries annotation', () => {
-    const { xAxis } = transformProps(
-      weeklyChartProps(
-        { annotationLayers: [timeseriesLayer(false)] },
-        annotationRecords,
-      ),
-    ).echartOptions as any;
-
-    expect(xAxis.axisLabel.customValues).toEqual(MONDAYS);
-  });
-
-  test.each([
-    TimeGranularity.WEEK,
-    TimeGranularity.WEEK_STARTING_SUNDAY,
-    TimeGranularity.WEEK_STARTING_MONDAY,
-    TimeGranularity.WEEK_ENDING_SATURDAY,
-    TimeGranularity.WEEK_ENDING_SUNDAY,
-  ])('applies to the %s grain', grain => {
-    const { xAxis } = transformProps(weeklyChartProps({ timeGrainSqla: grain }))
-      .echartOptions as any;
-
-    expect(xAxis.axisLabel.customValues).toEqual(MONDAYS);
-  });
-
-  test('a dashboard time-grain override drives the alignment', () => {
-    const { xAxis } = transformProps(
-      weeklyChartProps({
-        timeGrainSqla: TimeGranularity.DAY,
-        extraFormData: { time_grain_sqla: TimeGranularity.WEEK },
-      }),
-    ).echartOptions as any;
-
-    expect(xAxis.axisLabel.customValues).toEqual(MONDAYS);
-  });
-
-  test('deduplicates and sorts the bucket timestamps', () => {
-    // A grouped query repeats each bucket once per series, and the rows are
-    // not necessarily ordered.
-    const chartProps = createTestChartProps({
-      formData: {
-        granularity_sqla: 'ds',
-        timeGrainSqla: TimeGranularity.WEEK,
-        groupby: ['region'],
-      },
-      queriesData: [
-        createTestQueryData(
-          [
-            { __timestamp: MONDAYS[1], region: 'b', sales: 2 },
-            { __timestamp: MONDAYS[0], region: 'a', sales: 1 },
-            { __timestamp: MONDAYS[1], region: 'a', sales: 3 },
-            { __timestamp: MONDAYS[0], region: 'b', sales: 4 },
-          ],
-          {
-            colnames: ['__timestamp', 'region', 'sales'],
-            coltypes: [
-              GenericDataType.Temporal,
-              GenericDataType.String,
-              GenericDataType.Numeric,
-            ],
-          },
-        ),
-      ],
-    });
-    const { xAxis } = transformProps(chartProps).echartOptions as any;
-
-    expect(xAxis.axisLabel.customValues).toEqual([MONDAYS[0], MONDAYS[1]]);
-  });
-
-  test('leaves grains ECharts places correctly untouched', () => {
-    (
-      [
-        TimeGranularity.DAY,
-        TimeGranularity.MONTH,
-        TimeGranularity.QUARTER,
-        TimeGranularity.YEAR,
-        undefined,
-      ] as const
-    ).forEach(grain => {
-      const { xAxis } = transformProps(
-        weeklyChartProps({ timeGrainSqla: grain }),
-      ).echartOptions as any;
-
-      expect(xAxis.axisLabel.customValues).toBeUndefined();
-      expect(xAxis.axisTick?.customValues).toBeUndefined();
-    });
-  });
-
-  test('leaves a categorical x-axis untouched', () => {
-    const { xAxis } = transformProps(
-      weeklyChartProps({ xAxisForceCategorical: true }),
-    ).echartOptions as any;
-
-    expect(xAxis.type).toBe(AxisType.Category);
-    expect(xAxis.axisLabel.customValues).toBeUndefined();
-  });
 });
 
-describe('tooltip for metrics whose labels end in forecast suffixes', () => {
-  const marker = '<span style="background-color:#1f77b4;"></span>';
-  const seriesIds = ['ci__yhat', 'ci__yhat_lower', 'ci__yhat_upper'];
-  const values = [1.5, 0.5, 2.0];
+test('weekly x-axis tick alignment leaves a categorical x-axis untouched', () => {
+  const { xAxis } = transformProps(
+    weeklyChartProps({ xAxisForceCategorical: true }),
+  ).echartOptions as any;
 
-  // Metrics can be labelled `ci__yhat*` with no forecast enabled and no plain
-  // observation series. Every series then collapses onto the same
-  // forecast-stripped tooltip key, so no raw series id matches itself.
-  const buildTooltip = (tooltipSortByMetric = false) => {
-    const chartProps = createTestChartProps({
-      formData: {
-        x_axis: 'dt',
-        metrics: seriesIds,
-        groupby: [],
-        richTooltip: true,
-        tooltipSortByMetric,
-      } as Partial<EchartsTimeseriesFormData>,
-      queriesData: [
-        createTestQueryData([
-          {
-            dt: 599616000000,
-            ci__yhat: 1.5,
-            ci__yhat_lower: 0.5,
-            ci__yhat_upper: 2.5,
-          },
-        ]),
-      ],
-    });
-    const tooltipFormatter = (transformProps(chartProps).echartOptions as any)
-      .tooltip.formatter;
-    return tooltipFormatter(
-      seriesIds.map((id, i) => ({
-        seriesId: id,
-        seriesName: id,
-        value: [599616000000, values[i]],
-        data: [599616000000, values[i]],
-        marker,
-      })),
-    );
-  };
+  expect(xAxis.type).toBe(AxisType.Category);
+  expect(xAxis.axisLabel.customValues).toBeUndefined();
+});
 
-  test('renders the collapsed series rather than falling back to "No data"', () => {
-    const html = buildTooltip();
-    expect(html).not.toContain('No data');
-    expect(html).toContain('>ci<');
-    expect(html).toContain('ŷ = 1.5 (0.5, 2.5)');
+const marker = '<span style="background-color:#1f77b4;"></span>';
+const seriesIds = ['ci__yhat', 'ci__yhat_lower', 'ci__yhat_upper'];
+const values = [1.5, 0.5, 2.0];
+
+// Metrics can be labelled `ci__yhat*` with no forecast enabled and no plain
+// observation series. Every series then collapses onto the same
+// forecast-stripped tooltip key, so no raw series id matches itself.
+const buildForecastTooltip = (tooltipSortByMetric = false) => {
+  const chartProps = createTestChartProps({
+    formData: {
+      x_axis: 'dt',
+      metrics: seriesIds,
+      groupby: [],
+      richTooltip: true,
+      tooltipSortByMetric,
+    } as Partial<EchartsTimeseriesFormData>,
+    queriesData: [
+      createTestQueryData([
+        {
+          dt: 599616000000,
+          ci__yhat: 1.5,
+          ci__yhat_lower: 0.5,
+          ci__yhat_upper: 2.5,
+        },
+      ]),
+    ],
   });
+  const tooltipFormatter = (transformProps(chartProps).echartOptions as any)
+    .tooltip.formatter;
+  return tooltipFormatter(
+    seriesIds.map((id, i) => ({
+      seriesId: id,
+      seriesName: id,
+      value: [599616000000, values[i]],
+      data: [599616000000, values[i]],
+      marker,
+    })),
+  );
+};
 
-  test('renders a single row rather than one per forecast suffix', () => {
-    const html = buildTooltip();
-    expect(html.match(/<tr/g)).toHaveLength(1);
-    expect(html).toContain('>ci<');
+test('tooltip for metrics whose labels end in forecast suffixes renders the collapsed series rather than falling back to "No data"', () => {
+  const html = buildForecastTooltip();
+  expect(html).not.toContain('No data');
+  expect(html).toContain('>ci<');
+  expect(html).toContain('ŷ = 1.5 (0.5, 2.5)');
+});
+
+test('tooltip for metrics whose labels end in forecast suffixes renders a single row rather than one per forecast suffix', () => {
+  const html = buildForecastTooltip();
+  expect(html.match(/<tr/g)).toHaveLength(1);
+  expect(html).toContain('>ci<');
+});
+
+test('tooltip for metrics whose labels end in forecast suffixes still renders the row when the tooltip is sorted by metric', () => {
+  const html = buildForecastTooltip(true);
+  expect(html).not.toContain('No data');
+  expect(html).toContain('>ci<');
+});
+
+test('tooltip for metrics whose labels end in forecast suffixes sorts a clamped series by its source value in the tooltip', () => {
+  const chartProps = createTestChartProps({
+    formData: {
+      ...formData,
+      metrics: ['Series A', 'Series B', 'Series C'],
+      groupby: [],
+      richTooltip: true,
+      tooltipSortByMetric: true,
+      truncateYAxis: true,
+      yAxisBounds: [0, 10],
+    } as Partial<EchartsTimeseriesFormData>,
+    queriesData: [
+      createTestQueryData(
+        createTestData([{ 'Series A': 5, 'Series B': 33.2, 'Series C': 10 }]),
+      ),
+    ],
   });
+  const tooltipFormatter = (transformProps(chartProps).echartOptions as any)
+    .tooltip.formatter;
+  const html = tooltipFormatter([
+    {
+      seriesId: 'Series A',
+      seriesName: 'Series A',
+      value: [BASE_TIMESTAMP, 5],
+      data: [BASE_TIMESTAMP, 5],
+      marker,
+    },
+    {
+      seriesId: 'Series B',
+      seriesName: 'Series B',
+      value: [BASE_TIMESTAMP, 10],
+      data: { value: [BASE_TIMESTAMP, 10], originalValue: 33.2 },
+      marker,
+    },
+    {
+      seriesId: 'Series C',
+      seriesName: 'Series C',
+      value: [BASE_TIMESTAMP, 10],
+      data: [BASE_TIMESTAMP, 10],
+      marker,
+    },
+  ]);
 
-  test('still renders the row when the tooltip is sorted by metric', () => {
-    const html = buildTooltip(true);
-    expect(html).not.toContain('No data');
-    expect(html).toContain('>ci<');
-  });
-
-  test('sorts a clamped series by its source value in the tooltip', () => {
-    const chartProps = createTestChartProps({
-      formData: {
-        ...formData,
-        metrics: ['Series A', 'Series B', 'Series C'],
-        groupby: [],
-        richTooltip: true,
-        tooltipSortByMetric: true,
-        truncateYAxis: true,
-        yAxisBounds: [0, 10],
-      } as Partial<EchartsTimeseriesFormData>,
-      queriesData: [
-        createTestQueryData(
-          createTestData([{ 'Series A': 5, 'Series B': 33.2, 'Series C': 10 }]),
-        ),
-      ],
-    });
-    const tooltipFormatter = (transformProps(chartProps).echartOptions as any)
-      .tooltip.formatter;
-    const html = tooltipFormatter([
-      {
-        seriesId: 'Series A',
-        seriesName: 'Series A',
-        value: [BASE_TIMESTAMP, 5],
-        data: [BASE_TIMESTAMP, 5],
-        marker,
-      },
-      {
-        seriesId: 'Series B',
-        seriesName: 'Series B',
-        value: [BASE_TIMESTAMP, 10],
-        data: { value: [BASE_TIMESTAMP, 10], originalValue: 33.2 },
-        marker,
-      },
-      {
-        seriesId: 'Series C',
-        seriesName: 'Series C',
-        value: [BASE_TIMESTAMP, 10],
-        data: [BASE_TIMESTAMP, 10],
-        marker,
-      },
-    ]);
-
-    expect(html.indexOf('Series B')).toBeLessThan(html.indexOf('Series C'));
-    expect(html.indexOf('Series C')).toBeLessThan(html.indexOf('Series A'));
-    expect(html).toContain('33.2');
-  });
+  expect(html.indexOf('Series B')).toBeLessThan(html.indexOf('Series C'));
+  expect(html.indexOf('Series C')).toBeLessThan(html.indexOf('Series A'));
+  expect(html).toContain('33.2');
 });
 
 test('shows gridlines and axis ticks by default', () => {
@@ -4374,167 +4366,165 @@ test('boundary label alignment is dropped when the orientation moves the time ax
   expect(horizontal.axisLabel.showMaxLabel).toBe(true);
 });
 
-describe('xAxisLabelInterval string "0" is converted to number 0', () => {
-  const monthData = [
-    { __timestamp: Date.UTC(2003, 4, 1), sales: 100 },
-    { __timestamp: Date.UTC(2003, 5, 1), sales: 200 },
-  ];
+const monthData = [
+  { __timestamp: Date.UTC(2003, 4, 1), sales: 100 },
+  { __timestamp: Date.UTC(2003, 5, 1), sales: 200 },
+];
 
-  test('converts string "0" to number 0 so ECharts shows all labels', () => {
-    const result = transformProps(
-      createTestChartProps({
-        formData: {
-          granularity_sqla: 'ds',
-          timeGrainSqla: TimeGranularity.MONTH,
-          xAxisTimeFormat: 'smart_date',
-          seriesType: EchartsTimeseriesSeriesType.Line,
-          xAxisLabelInterval: '0',
-        },
-        queriesData: [
-          createTestQueryData(monthData, {
-            colnames: ['__timestamp', 'sales'],
-            coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
-          }),
-        ],
-      }),
-    ).echartOptions;
-
-    const xAxisRaw = (result.xAxis as any).axisLabel;
-    expect(xAxisRaw.interval).toBe(0);
-    // "All" must also disable hideOverlap, otherwise ECharts still drops
-    // crowded labels even after interval is numeric 0.
-    expect(xAxisRaw.hideOverlap).toBe(false);
-  });
-
-  test('passes "auto" through unchanged', () => {
-    const result = transformProps(
-      createTestChartProps({
-        formData: {
-          granularity_sqla: 'ds',
-          timeGrainSqla: TimeGranularity.MONTH,
-          xAxisTimeFormat: 'smart_date',
-          seriesType: EchartsTimeseriesSeriesType.Line,
-          xAxisLabelInterval: 'auto',
-        },
-        queriesData: [
-          createTestQueryData(monthData, {
-            colnames: ['__timestamp', 'sales'],
-            coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
-          }),
-        ],
-      }),
-    ).echartOptions;
-
-    const xAxisRaw = (result.xAxis as any).axisLabel;
-    expect(xAxisRaw.interval).toBe('auto');
-  });
-
-  test('passes numeric interval unchanged', () => {
-    const result = transformProps(
-      createTestChartProps({
-        formData: {
-          granularity_sqla: 'ds',
-          timeGrainSqla: TimeGranularity.MONTH,
-          xAxisTimeFormat: 'smart_date',
-          seriesType: EchartsTimeseriesSeriesType.Line,
-          xAxisLabelInterval: 3,
-        },
-        queriesData: [
-          createTestQueryData(monthData, {
-            colnames: ['__timestamp', 'sales'],
-            coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
-          }),
-        ],
-      }),
-    ).echartOptions;
-
-    const xAxisRaw = (result.xAxis as any).axisLabel;
-    expect(xAxisRaw.interval).toBe(3);
-  });
-
-  test('shows every label for closely spaced points when interval is "0", bypassing the spacing formatter too', () => {
-    // hideOverlap alone isn't enough: on a pinned weekly/monthly axis
-    // (resolvedTimeGrain + 0° rotation), labels also go through a spacing
-    // formatter that blanks ones close enough to visually collide (#39899).
-    // "All" has to bypass that too, or it silently keeps thinning despite
-    // interval/hideOverlap both saying "show everything". A 2-point fixture
-    // can't exercise this: there's nothing close enough to collide.
-    const dailyData = Array.from({ length: 30 }, (_, i) => ({
-      __timestamp: Date.UTC(2003, 0, i + 1),
-      sales: i,
-    }));
-    const build = (xAxisLabelInterval: string | number | undefined) =>
-      transformProps(
-        createTestChartProps({
-          formData: {
-            granularity_sqla: 'ds',
-            timeGrainSqla: TimeGranularity.DAY,
-            xAxisTimeFormat: '%Y-%m-%d',
-            seriesType: EchartsTimeseriesSeriesType.Bar,
-            xAxisLabelInterval,
-          },
-          width: 300,
-          queriesData: [
-            createTestQueryData(dailyData, {
-              colnames: ['__timestamp', 'sales'],
-              coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
-            }),
-          ],
+test('xAxisLabelInterval string "0" is converted to number 0 converts string "0" to number 0 so ECharts shows all labels', () => {
+  const result = transformProps(
+    createTestChartProps({
+      formData: {
+        granularity_sqla: 'ds',
+        timeGrainSqla: TimeGranularity.MONTH,
+        xAxisTimeFormat: 'smart_date',
+        seriesType: EchartsTimeseriesSeriesType.Line,
+        xAxisLabelInterval: '0',
+      },
+      queriesData: [
+        createTestQueryData(monthData, {
+          colnames: ['__timestamp', 'sales'],
+          coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
         }),
-      ).echartOptions;
+      ],
+    }),
+  ).echartOptions;
 
-    const formatAll = (echartOptions: ReturnType<typeof build>) => {
-      const { formatter } = (echartOptions.xAxis as any).axisLabel;
-      return dailyData.map(({ __timestamp }) => formatter(__timestamp));
-    };
+  const xAxisRaw = (result.xAxis as any).axisLabel;
+  expect(xAxisRaw.interval).toBe(0);
+  // "All" must also disable hideOverlap, otherwise ECharts still drops
+  // crowded labels even after interval is numeric 0.
+  expect(xAxisRaw.hideOverlap).toBe(false);
+});
 
-    // Sanity check: at this width, 30 daily labels do collide under the
-    // default interval, so the spacing formatter blanks some of them.
-    const defaultLabels = formatAll(build(undefined));
-    expect(defaultLabels.filter(label => label === '')).not.toHaveLength(0);
+test('xAxisLabelInterval string "0" is converted to number 0 passes "auto" through unchanged', () => {
+  const result = transformProps(
+    createTestChartProps({
+      formData: {
+        granularity_sqla: 'ds',
+        timeGrainSqla: TimeGranularity.MONTH,
+        xAxisTimeFormat: 'smart_date',
+        seriesType: EchartsTimeseriesSeriesType.Line,
+        xAxisLabelInterval: 'auto',
+      },
+      queriesData: [
+        createTestQueryData(monthData, {
+          colnames: ['__timestamp', 'sales'],
+          coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+        }),
+      ],
+    }),
+  ).echartOptions;
 
-    const allLabels = formatAll(build('0'));
-    expect(allLabels.filter(label => label === '')).toHaveLength(0);
-  });
+  const xAxisRaw = (result.xAxis as any).axisLabel;
+  expect(xAxisRaw.interval).toBe('auto');
+});
 
-  test('uncaps axisTick to match axisLabel on a pinned weekly axis when interval is "0"', () => {
-    // Gridlines/ticks follow axisTick.customValues, which normally stays
-    // capped (at most 60 marks) even when axisLabel goes uncapped, so a
-    // label surviving thinning still lands on a real tick. "All" wants every
-    // label to show, so a capped tick set would leave labels beyond the cap
-    // without a matching gridline, defeating the point.
-    const WEEK_MS = 7 * 24 * 3600 * 1000;
-    const manyMondays = Array.from(
-      { length: 261 },
-      (_, i) => Date.UTC(2021, 0, 4) + i * WEEK_MS,
-    );
-    const result = transformProps(
+test('xAxisLabelInterval string "0" is converted to number 0 passes numeric interval unchanged', () => {
+  const result = transformProps(
+    createTestChartProps({
+      formData: {
+        granularity_sqla: 'ds',
+        timeGrainSqla: TimeGranularity.MONTH,
+        xAxisTimeFormat: 'smart_date',
+        seriesType: EchartsTimeseriesSeriesType.Line,
+        xAxisLabelInterval: 3,
+      },
+      queriesData: [
+        createTestQueryData(monthData, {
+          colnames: ['__timestamp', 'sales'],
+          coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+        }),
+      ],
+    }),
+  ).echartOptions;
+
+  const xAxisRaw = (result.xAxis as any).axisLabel;
+  expect(xAxisRaw.interval).toBe(3);
+});
+
+test('xAxisLabelInterval string "0" is converted to number 0 shows every label for closely spaced points when interval is "0", bypassing the spacing formatter too', () => {
+  // hideOverlap alone isn't enough: on a pinned weekly/monthly axis
+  // (resolvedTimeGrain + 0° rotation), labels also go through a spacing
+  // formatter that blanks ones close enough to visually collide (#39899).
+  // "All" has to bypass that too, or it silently keeps thinning despite
+  // interval/hideOverlap both saying "show everything". A 2-point fixture
+  // can't exercise this: there's nothing close enough to collide.
+  const dailyData = Array.from({ length: 30 }, (_, i) => ({
+    __timestamp: Date.UTC(2003, 0, i + 1),
+    sales: i,
+  }));
+  const build = (xAxisLabelInterval: string | number | undefined) =>
+    transformProps(
       createTestChartProps({
         formData: {
           granularity_sqla: 'ds',
-          timeGrainSqla: TimeGranularity.WEEK_STARTING_MONDAY,
-          xAxisTimeFormat: '%m-%d',
-          xAxisLabelInterval: '0',
+          timeGrainSqla: TimeGranularity.DAY,
+          xAxisTimeFormat: '%Y-%m-%d',
+          seriesType: EchartsTimeseriesSeriesType.Bar,
+          xAxisLabelInterval,
         },
+        width: 300,
         queriesData: [
-          createTestQueryData(
-            manyMondays.map((__timestamp, i) => ({
-              __timestamp,
-              sales: 100 + i,
-            })),
-            {
-              colnames: ['__timestamp', 'sales'],
-              coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
-            },
-          ),
+          createTestQueryData(dailyData, {
+            colnames: ['__timestamp', 'sales'],
+            coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+          }),
         ],
       }),
     ).echartOptions;
 
-    const { xAxis } = result as any;
-    expect(xAxis.axisLabel.customValues).toEqual(manyMondays);
-    expect(xAxis.axisTick.customValues).toEqual(manyMondays);
-  });
+  const formatAll = (echartOptions: ReturnType<typeof build>) => {
+    const { formatter } = (echartOptions.xAxis as any).axisLabel;
+    return dailyData.map(({ __timestamp }) => formatter(__timestamp));
+  };
+
+  // Sanity check: at this width, 30 daily labels do collide under the
+  // default interval, so the spacing formatter blanks some of them.
+  const defaultLabels = formatAll(build(undefined));
+  expect(defaultLabels.filter(label => label === '')).not.toHaveLength(0);
+
+  const allLabels = formatAll(build('0'));
+  expect(allLabels.filter(label => label === '')).toHaveLength(0);
+});
+
+test('xAxisLabelInterval string "0" is converted to number 0 uncaps axisTick to match axisLabel on a pinned weekly axis when interval is "0"', () => {
+  // Gridlines/ticks follow axisTick.customValues, which normally stays
+  // capped (at most 60 marks) even when axisLabel goes uncapped, so a
+  // label surviving thinning still lands on a real tick. "All" wants every
+  // label to show, so a capped tick set would leave labels beyond the cap
+  // without a matching gridline, defeating the point.
+  const WEEK_MS = 7 * 24 * 3600 * 1000;
+  const manyMondays = Array.from(
+    { length: 261 },
+    (_, i) => Date.UTC(2021, 0, 4) + i * WEEK_MS,
+  );
+  const result = transformProps(
+    createTestChartProps({
+      formData: {
+        granularity_sqla: 'ds',
+        timeGrainSqla: TimeGranularity.WEEK_STARTING_MONDAY,
+        xAxisTimeFormat: '%m-%d',
+        xAxisLabelInterval: '0',
+      },
+      queriesData: [
+        createTestQueryData(
+          manyMondays.map((__timestamp, i) => ({
+            __timestamp,
+            sales: 100 + i,
+          })),
+          {
+            colnames: ['__timestamp', 'sales'],
+            coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+          },
+        ),
+      ],
+    }),
+  ).echartOptions;
+
+  const { xAxis } = result as any;
+  expect(xAxis.axisLabel.customValues).toEqual(manyMondays);
+  expect(xAxis.axisTick.customValues).toEqual(manyMondays);
 });
 
 test('tooltip formats each series with its own metric format instead of the default formatter', () => {
@@ -5229,256 +5219,251 @@ test('tooltip keeps the metric format on a Difference time comparison', () => {
 });
 
 // See docs/decisions/echarts-category-axis-ordering.md.
-describe('natural sort of a category x-axis (#35853)', () => {
-  function categoryChartProps(
-    records: { dim: string; metric: number }[],
-    formDataOverrides: Partial<EchartsTimeseriesFormData> = {},
-  ) {
-    return createTestChartProps({
-      formData: {
-        metrics: ['metric'],
-        groupby: [],
-        x_axis: 'dim',
-        ...formDataOverrides,
-      },
-      queriesData: [
-        createTestQueryData(records, {
-          colnames: ['dim', 'metric'],
-          coltypes: [GenericDataType.String, GenericDataType.Numeric],
-        }),
-      ],
-    });
-  }
 
-  test('reorders numeric-like string dimension values numerically, not lexicographically', () => {
-    const chartProps = categoryChartProps([
-      { dim: '10', metric: 4 },
-      { dim: '2', metric: 2 },
+function categoryChartProps(
+  records: { dim: string; metric: number }[],
+  formDataOverrides: Partial<EchartsTimeseriesFormData> = {},
+) {
+  return createTestChartProps({
+    formData: {
+      metrics: ['metric'],
+      groupby: [],
+      x_axis: 'dim',
+      ...formDataOverrides,
+    },
+    queriesData: [
+      createTestQueryData(records, {
+        colnames: ['dim', 'metric'],
+        coltypes: [GenericDataType.String, GenericDataType.Numeric],
+      }),
+    ],
+  });
+}
+
+test('natural sort of a category x-axis (#35853) reorders numeric-like string dimension values numerically, not lexicographically', () => {
+  const chartProps = categoryChartProps([
+    { dim: '10', metric: 4 },
+    { dim: '2', metric: 2 },
+    { dim: '1', metric: 1 },
+  ]);
+
+  const { echartOptions } = transformProps(chartProps);
+  const series = echartOptions.series as SeriesOption[];
+  const data = series[0].data as [string, number][];
+
+  expect(data.map(row => row[0])).toEqual(['1', '2', '10']);
+  expect(data.map(row => row[1])).toEqual([1, 2, 4]);
+});
+
+test('natural sort of a category x-axis (#35853) still sorts when colorByPrimaryAxis wraps points as {value, itemStyle} objects', () => {
+  const chartProps = categoryChartProps(
+    [
+      { dim: '202410', metric: 4 },
+      { dim: '202401', metric: 1 },
+      { dim: '202402', metric: 2 },
+    ],
+    { colorByPrimaryAxis: true },
+  );
+
+  const { echartOptions } = transformProps(chartProps);
+  const series = echartOptions.series as SeriesOption[];
+  const data = series[0].data as { value: [string, number] }[];
+
+  expect(data.map(row => row.value[0])).toEqual(['202401', '202402', '202410']);
+});
+
+test('natural sort of a category x-axis (#35853) keeps distinct dimension values distinct beyond Number.MAX_SAFE_INTEGER', () => {
+  // These two strings convert to the same Number.
+  const chartProps = categoryChartProps([
+    { dim: '9007199254740993', metric: 2 },
+    { dim: '9007199254740992', metric: 1 },
+  ]);
+
+  const { echartOptions } = transformProps(chartProps);
+  const series = echartOptions.series as SeriesOption[];
+  const data = series[0].data as [string, number][];
+
+  expect(data.map(row => row[0])).toEqual([
+    '9007199254740992',
+    '9007199254740993',
+  ]);
+});
+
+function sortedDims(dims: string[]): string[] {
+  const chartProps = categoryChartProps(
+    dims.map((dim, i) => ({ dim, metric: i })),
+  );
+  const { echartOptions } = transformProps(chartProps);
+  const series = echartOptions.series as SeriesOption[];
+  return (series[0].data as [string, number][]).map(row => row[0]);
+}
+
+test('natural sort of a category x-axis (#35853) sorts decimal dimension values numerically (numeric mode)', () => {
+  expect(sortedDims(['10.25', '2', '1.5'])).toEqual(['1.5', '2', '10.25']);
+});
+
+test('natural sort of a category x-axis (#35853) sorts an empty category before numeric categories', () => {
+  // Number('') is zero, which would place the empty label after -1.5.
+  expect(sortedDims(['0', '', '-1.5'])).toEqual(['', '-1.5', '0']);
+});
+
+test('natural sort of a category x-axis (#35853) sorts negative integer dimension values numerically', () => {
+  expect(sortedDims(['-1', '-2', '-10'])).toEqual(['-10', '-2', '-1']);
+});
+
+test('natural sort of a category x-axis (#35853) sorts negative decimal dimension values numerically (numeric mode)', () => {
+  expect(sortedDims(['2', '-1.5', '-3'])).toEqual(['-3', '-1.5', '2']);
+});
+
+test('natural sort of a category x-axis (#35853) sorts a column mixing signs, integers and decimals numerically', () => {
+  expect(sortedDims(['10', '-2.5', '0.75', '-10', '3'])).toEqual([
+    '-10',
+    '-2.5',
+    '0.75',
+    '3',
+    '10',
+  ]);
+});
+
+test('natural sort of a category x-axis (#35853) falls back to lexicographic order when a decimal column has a non-numeric value', () => {
+  expect(sortedDims(['2', 'n/a', '10.5'])).toEqual(['10.5', '2', 'n/a']);
+});
+
+test('natural sort of a category x-axis (#35853) does not reorder a temporal x-axis', () => {
+  const ts1 = 1745784000000;
+  const ts2 = 1745870400000;
+  const chartProps = createTestChartProps({
+    formData: {
+      metrics: ['metric'],
+      granularity_sqla: 'ds',
+      x_axis: '__timestamp',
+    },
+    queriesData: [
+      createTestQueryData(
+        [
+          { __timestamp: ts2, metric: 20 },
+          { __timestamp: ts1, metric: 10 },
+        ],
+        {
+          colnames: ['__timestamp', 'metric'],
+          coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+        },
+      ),
+    ],
+  });
+
+  const { echartOptions } = transformProps(chartProps);
+  const series = echartOptions.series as SeriesOption[];
+  const data = series[0].data as [number, number][];
+
+  expect(data.map(row => row[0])).toEqual([ts2, ts1]);
+});
+
+test('natural sort of a category x-axis (#35853) does not reorder a Bar series category axis', () => {
+  const chartProps = categoryChartProps(
+    [
+      { dim: '202410', metric: 4 },
+      { dim: '202401', metric: 1 },
+      { dim: '202402', metric: 2 },
+    ],
+    { seriesType: EchartsTimeseriesSeriesType.Bar },
+  );
+
+  const { echartOptions } = transformProps(chartProps);
+  const series = echartOptions.series as SeriesOption[];
+  const data = series[0].data as [string, number][];
+
+  expect(data.map(row => row[0])).toEqual(['202410', '202401', '202402']);
+});
+
+test('natural sort of a category x-axis (#35853) keeps a consistent (lexicographic) order across a column mixing numeric-like and non-numeric strings', () => {
+  // Mixing numeric and text comparisons by pair can create a cycle.
+  // 2 precedes 10 numerically, while 10 precedes 15x and 15x precedes 2 as text.
+  const expected = ['10', '15x', '2'];
+  expect(sortedDims(['2', '15x', '10'])).toEqual(expected);
+  expect(sortedDims(['15x', '10', '2'])).toEqual(expected);
+});
+
+test('natural sort of a category x-axis (#35853) computes the percent-change baseline from the sorted, on-screen order', () => {
+  // The first query row arrives last on screen and must not set the baseline.
+  const chartProps = categoryChartProps(
+    [
+      { dim: '202410', metric: 4 },
+      { dim: '202401', metric: 1 },
+      { dim: '202402', metric: 2 },
+    ],
+    {
+      rebasePercentChange: true,
+    } as unknown as Partial<EchartsTimeseriesFormData>,
+  );
+
+  const { echartOptions } = transformProps(chartProps);
+  const series = echartOptions.series as SeriesOption[];
+  const data = series[0].data as [string, number][];
+
+  expect(data.map(row => row[0])).toEqual(['202401', '202402', '202410']);
+  expect(data.map(row => row[1])).toEqual([0, 1, 3]);
+});
+
+test('natural sort of a category x-axis (#35853) skips the natural sort when a cumulative/rolling operator is active', () => {
+  const chartProps = categoryChartProps(
+    [
       { dim: '1', metric: 1 },
-    ]);
+      { dim: '10', metric: 2 },
+      { dim: '2', metric: 3 },
+    ],
+    {
+      rolling_type: 'cumsum',
+    } as unknown as Partial<EchartsTimeseriesFormData>,
+  );
 
-    const { echartOptions } = transformProps(chartProps);
-    const series = echartOptions.series as SeriesOption[];
-    const data = series[0].data as [string, number][];
+  const { echartOptions } = transformProps(chartProps);
+  const series = echartOptions.series as SeriesOption[];
+  const data = series[0].data as [string, number][];
 
-    expect(data.map(row => row[0])).toEqual(['1', '2', '10']);
-    expect(data.map(row => row[1])).toEqual([1, 2, 4]);
-  });
+  expect(data.map(row => row[0])).toEqual(['1', '10', '2']);
+});
 
-  test('still sorts when colorByPrimaryAxis wraps points as {value, itemStyle} objects', () => {
-    const chartProps = categoryChartProps(
-      [
-        { dim: '202410', metric: 4 },
-        { dim: '202401', metric: 1 },
-        { dim: '202402', metric: 2 },
-      ],
-      { colorByPrimaryAxis: true },
-    );
+test('natural sort of a category x-axis (#35853) skips the natural sort when x_axis_sort already orders categories by a metric', () => {
+  // Simulate the backend returning rows ordered by metric.
+  const chartProps = categoryChartProps(
+    [
+      { dim: '202402', metric: 1 },
+      { dim: '202401', metric: 5 },
+      { dim: '202410', metric: 10 },
+    ],
+    {
+      xAxisSort: 'metric',
+      xAxisSortAsc: true,
+    } as unknown as Partial<EchartsTimeseriesFormData>,
+  );
 
-    const { echartOptions } = transformProps(chartProps);
-    const series = echartOptions.series as SeriesOption[];
-    const data = series[0].data as { value: [string, number] }[];
+  const { echartOptions } = transformProps(chartProps);
+  const series = echartOptions.series as SeriesOption[];
+  const data = series[0].data as [string, number][];
 
-    expect(data.map(row => row.value[0])).toEqual([
-      '202401',
-      '202402',
-      '202410',
-    ]);
-  });
+  expect(data.map(row => row[0])).toEqual(['202402', '202401', '202410']);
+});
 
-  test('keeps distinct dimension values distinct beyond Number.MAX_SAFE_INTEGER', () => {
-    // These two strings convert to the same Number.
-    const chartProps = categoryChartProps([
-      { dim: '9007199254740993', metric: 2 },
-      { dim: '9007199254740992', metric: 1 },
-    ]);
+test('natural sort of a category x-axis (#35853) skips the natural sort when x_axis_sort explicitly orders the x-axis column itself, descending', () => {
+  // Simulate the backend returning rows ordered by category descending.
+  const chartProps = categoryChartProps(
+    [
+      { dim: '202410', metric: 3 },
+      { dim: '202402', metric: 2 },
+      { dim: '202401', metric: 1 },
+    ],
+    {
+      xAxisSort: 'dim',
+      xAxisSortAsc: false,
+    } as unknown as Partial<EchartsTimeseriesFormData>,
+  );
 
-    const { echartOptions } = transformProps(chartProps);
-    const series = echartOptions.series as SeriesOption[];
-    const data = series[0].data as [string, number][];
+  const { echartOptions } = transformProps(chartProps);
+  const series = echartOptions.series as SeriesOption[];
+  const data = series[0].data as [string, number][];
 
-    expect(data.map(row => row[0])).toEqual([
-      '9007199254740992',
-      '9007199254740993',
-    ]);
-  });
-
-  function sortedDims(dims: string[]): string[] {
-    const chartProps = categoryChartProps(
-      dims.map((dim, i) => ({ dim, metric: i })),
-    );
-    const { echartOptions } = transformProps(chartProps);
-    const series = echartOptions.series as SeriesOption[];
-    return (series[0].data as [string, number][]).map(row => row[0]);
-  }
-
-  test('sorts decimal dimension values numerically (numeric mode)', () => {
-    expect(sortedDims(['10.25', '2', '1.5'])).toEqual(['1.5', '2', '10.25']);
-  });
-
-  test('sorts an empty category before numeric categories', () => {
-    // Number('') is zero, which would place the empty label after -1.5.
-    expect(sortedDims(['0', '', '-1.5'])).toEqual(['', '-1.5', '0']);
-  });
-
-  test('sorts negative integer dimension values numerically', () => {
-    expect(sortedDims(['-1', '-2', '-10'])).toEqual(['-10', '-2', '-1']);
-  });
-
-  test('sorts negative decimal dimension values numerically (numeric mode)', () => {
-    expect(sortedDims(['2', '-1.5', '-3'])).toEqual(['-3', '-1.5', '2']);
-  });
-
-  test('sorts a column mixing signs, integers and decimals numerically', () => {
-    expect(sortedDims(['10', '-2.5', '0.75', '-10', '3'])).toEqual([
-      '-10',
-      '-2.5',
-      '0.75',
-      '3',
-      '10',
-    ]);
-  });
-
-  test('falls back to lexicographic order when a decimal column has a non-numeric value', () => {
-    expect(sortedDims(['2', 'n/a', '10.5'])).toEqual(['10.5', '2', 'n/a']);
-  });
-
-  test('does not reorder a temporal x-axis', () => {
-    const ts1 = 1745784000000;
-    const ts2 = 1745870400000;
-    const chartProps = createTestChartProps({
-      formData: {
-        metrics: ['metric'],
-        granularity_sqla: 'ds',
-        x_axis: '__timestamp',
-      },
-      queriesData: [
-        createTestQueryData(
-          [
-            { __timestamp: ts2, metric: 20 },
-            { __timestamp: ts1, metric: 10 },
-          ],
-          {
-            colnames: ['__timestamp', 'metric'],
-            coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
-          },
-        ),
-      ],
-    });
-
-    const { echartOptions } = transformProps(chartProps);
-    const series = echartOptions.series as SeriesOption[];
-    const data = series[0].data as [number, number][];
-
-    expect(data.map(row => row[0])).toEqual([ts2, ts1]);
-  });
-
-  test('does not reorder a Bar series category axis', () => {
-    const chartProps = categoryChartProps(
-      [
-        { dim: '202410', metric: 4 },
-        { dim: '202401', metric: 1 },
-        { dim: '202402', metric: 2 },
-      ],
-      { seriesType: EchartsTimeseriesSeriesType.Bar },
-    );
-
-    const { echartOptions } = transformProps(chartProps);
-    const series = echartOptions.series as SeriesOption[];
-    const data = series[0].data as [string, number][];
-
-    expect(data.map(row => row[0])).toEqual(['202410', '202401', '202402']);
-  });
-
-  test('keeps a consistent (lexicographic) order across a column mixing numeric-like and non-numeric strings', () => {
-    // Mixing numeric and text comparisons by pair can create a cycle.
-    // 2 precedes 10 numerically, while 10 precedes 15x and 15x precedes 2 as text.
-    const expected = ['10', '15x', '2'];
-    expect(sortedDims(['2', '15x', '10'])).toEqual(expected);
-    expect(sortedDims(['15x', '10', '2'])).toEqual(expected);
-  });
-
-  test('computes the percent-change baseline from the sorted, on-screen order', () => {
-    // The first query row arrives last on screen and must not set the baseline.
-    const chartProps = categoryChartProps(
-      [
-        { dim: '202410', metric: 4 },
-        { dim: '202401', metric: 1 },
-        { dim: '202402', metric: 2 },
-      ],
-      {
-        rebasePercentChange: true,
-      } as unknown as Partial<EchartsTimeseriesFormData>,
-    );
-
-    const { echartOptions } = transformProps(chartProps);
-    const series = echartOptions.series as SeriesOption[];
-    const data = series[0].data as [string, number][];
-
-    expect(data.map(row => row[0])).toEqual(['202401', '202402', '202410']);
-    expect(data.map(row => row[1])).toEqual([0, 1, 3]);
-  });
-
-  test('skips the natural sort when a cumulative/rolling operator is active', () => {
-    const chartProps = categoryChartProps(
-      [
-        { dim: '1', metric: 1 },
-        { dim: '10', metric: 2 },
-        { dim: '2', metric: 3 },
-      ],
-      {
-        rolling_type: 'cumsum',
-      } as unknown as Partial<EchartsTimeseriesFormData>,
-    );
-
-    const { echartOptions } = transformProps(chartProps);
-    const series = echartOptions.series as SeriesOption[];
-    const data = series[0].data as [string, number][];
-
-    expect(data.map(row => row[0])).toEqual(['1', '10', '2']);
-  });
-
-  test('skips the natural sort when x_axis_sort already orders categories by a metric', () => {
-    // Simulate the backend returning rows ordered by metric.
-    const chartProps = categoryChartProps(
-      [
-        { dim: '202402', metric: 1 },
-        { dim: '202401', metric: 5 },
-        { dim: '202410', metric: 10 },
-      ],
-      {
-        xAxisSort: 'metric',
-        xAxisSortAsc: true,
-      } as unknown as Partial<EchartsTimeseriesFormData>,
-    );
-
-    const { echartOptions } = transformProps(chartProps);
-    const series = echartOptions.series as SeriesOption[];
-    const data = series[0].data as [string, number][];
-
-    expect(data.map(row => row[0])).toEqual(['202402', '202401', '202410']);
-  });
-
-  test('skips the natural sort when x_axis_sort explicitly orders the x-axis column itself, descending', () => {
-    // Simulate the backend returning rows ordered by category descending.
-    const chartProps = categoryChartProps(
-      [
-        { dim: '202410', metric: 3 },
-        { dim: '202402', metric: 2 },
-        { dim: '202401', metric: 1 },
-      ],
-      {
-        xAxisSort: 'dim',
-        xAxisSortAsc: false,
-      } as unknown as Partial<EchartsTimeseriesFormData>,
-    );
-
-    const { echartOptions } = transformProps(chartProps);
-    const series = echartOptions.series as SeriesOption[];
-    const data = series[0].data as [string, number][];
-
-    expect(data.map(row => row[0])).toEqual(['202410', '202402', '202401']);
-  });
+  expect(data.map(row => row[0])).toEqual(['202410', '202402', '202401']);
 });
 
 test('uses authorized chart display labels in timeseries legends and tooltips', () => {
@@ -6211,70 +6196,68 @@ test('applies metric verbose names safely to dimension values matching prototype
   ]);
 });
 
-describe('stack total labels with forecast confidence bands', () => {
-  const rows = [
-    {
-      __timestamp: BASE_TIMESTAMP,
-      a: 1,
-      a__yhat: null,
-      a__yhat_lower: 0.5,
-      a__yhat_upper: 1.5,
-      b: 2,
-    },
-    {
-      __timestamp: BASE_TIMESTAMP + 300000000,
-      a: 3,
-      a__yhat: null,
-      a__yhat_lower: 2.5,
-      a__yhat_upper: 3.5,
-      b: 4,
-    },
-  ];
+const rows = [
+  {
+    __timestamp: BASE_TIMESTAMP,
+    a: 1,
+    a__yhat: null,
+    a__yhat_lower: 0.5,
+    a__yhat_upper: 1.5,
+    b: 2,
+  },
+  {
+    __timestamp: BASE_TIMESTAMP + 300000000,
+    a: 3,
+    a__yhat: null,
+    a__yhat_lower: 2.5,
+    a__yhat_upper: 3.5,
+    b: 4,
+  },
+];
 
-  const totalLabels = (formData: Partial<EchartsTimeseriesFormData>) => {
-    const chartProps = createTestChartProps({
-      formData: {
-        x_axis: '__timestamp',
-        metrics: ['a', 'b'],
-        groupby: [],
-        stack: StackControlsValue.Stack,
-        showValue: true,
-        onlyTotal: true,
-        ...formData,
-      } as Partial<EchartsTimeseriesFormData>,
-      queriesData: [createTestQueryData(rows)],
-    });
-    const series = transformProps(chartProps).echartOptions.series as {
-      id?: string;
-      label?: { formatter?: (params: unknown) => string };
-      data: unknown[];
-    }[];
-    // ECharts passes each series' position in the rendered series array.
-    return rows.map((_, dataIndex) =>
-      series
-        .map((entry, seriesIndex) => ({
-          id: entry.id,
-          label: entry.label?.formatter?.({
-            value: entry.data[dataIndex],
-            dataIndex,
-            seriesIndex,
-          }),
-        }))
-        .filter(({ label }) => label !== '' && label !== undefined),
-    );
-  };
-
-  test('puts the stack total on the topmost series, not on one shifted by the dropped bands', () => {
-    expect(totalLabels({})).toEqual([
-      [{ id: 'a', label: '3' }],
-      [{ id: 'a', label: '7' }],
-    ]);
+const totalLabels = (formData: Partial<EchartsTimeseriesFormData>) => {
+  const chartProps = createTestChartProps({
+    formData: {
+      x_axis: '__timestamp',
+      metrics: ['a', 'b'],
+      groupby: [],
+      stack: StackControlsValue.Stack,
+      showValue: true,
+      onlyTotal: true,
+      ...formData,
+    } as Partial<EchartsTimeseriesFormData>,
+    queriesData: [createTestQueryData(rows)],
   });
+  const series = transformProps(chartProps).echartOptions.series as {
+    id?: string;
+    label?: { formatter?: (params: unknown) => string };
+    data: unknown[];
+  }[];
+  // ECharts passes each series' position in the rendered series array.
+  return rows.map((_, dataIndex) =>
+    series
+      .map((entry, seriesIndex) => ({
+        id: entry.id,
+        label: entry.label?.formatter?.({
+          value: entry.data[dataIndex],
+          dataIndex,
+          seriesIndex,
+        }),
+      }))
+      .filter(({ label }) => label !== '' && label !== undefined),
+  );
+};
 
-  test('keeps the total when the stacked chart is also an area', () => {
-    expect(totalLabels({ area: true })).toEqual([
-      [{ id: 'a', label: '3' }],
-      [{ id: 'a', label: '7' }],
-    ]);
-  });
+test('stack total labels with forecast confidence bands puts the stack total on the topmost series, not on one shifted by the dropped bands', () => {
+  expect(totalLabels({})).toEqual([
+    [{ id: 'a', label: '3' }],
+    [{ id: 'a', label: '7' }],
+  ]);
+});
+
+test('stack total labels with forecast confidence bands keeps the total when the stacked chart is also an area', () => {
+  expect(totalLabels({ area: true })).toEqual([
+    [{ id: 'a', label: '3' }],
+    [{ id: 'a', label: '7' }],
+  ]);
 });

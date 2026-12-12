@@ -24,61 +24,59 @@ import { DEFAULT_TITLE_FORM_DATA } from '../../src/constants';
 import buildQuery from '../../src/BoxPlot/buildQuery';
 import { BoxPlotQueryFormData } from '../../src/BoxPlot/types';
 
-describe('BoxPlot buildQuery', () => {
-  const formData: BoxPlotQueryFormData = {
-    ...DEFAULT_TITLE_FORM_DATA,
-    columns: [],
-    datasource: '5__table',
-    granularity_sqla: 'ds',
-    groupby: ['bar'],
-    metrics: ['foo'],
-    time_grain_sqla: 'P1Y',
-    viz_type: 'my_chart',
-    whiskerOptions: 'Tukey',
-    yAxisFormat: 'SMART_NUMBER',
-  };
+const formData: BoxPlotQueryFormData = {
+  ...DEFAULT_TITLE_FORM_DATA,
+  columns: [],
+  datasource: '5__table',
+  granularity_sqla: 'ds',
+  groupby: ['bar'],
+  metrics: ['foo'],
+  time_grain_sqla: 'P1Y',
+  viz_type: 'my_chart',
+  whiskerOptions: 'Tukey',
+  yAxisFormat: 'SMART_NUMBER',
+};
 
-  test('should build timeseries when series columns is empty', () => {
-    const queryContext = buildQuery(formData);
-    const [query] = queryContext.queries;
-    expect(query.metrics).toEqual(['foo']);
-    expect(query.columns).toEqual(['ds', 'bar']);
-    expect(query.series_columns).toEqual(['bar']);
-    const [rule] = query.post_processing || [];
-    expect(isPostProcessingBoxplot(rule)).toEqual(true);
-    expect((rule as PostProcessingBoxplot)?.options?.groupby).toEqual(['bar']);
-  });
+test('BoxPlot buildQuery should build timeseries when series columns is empty', () => {
+  const queryContext = buildQuery(formData);
+  const [query] = queryContext.queries;
+  expect(query.metrics).toEqual(['foo']);
+  expect(query.columns).toEqual(['ds', 'bar']);
+  expect(query.series_columns).toEqual(['bar']);
+  const [rule] = query.post_processing || [];
+  expect(isPostProcessingBoxplot(rule)).toEqual(true);
+  expect((rule as PostProcessingBoxplot)?.options?.groupby).toEqual(['bar']);
+});
 
-  test('should build non-timeseries query object when columns is defined', () => {
-    const queryContext = buildQuery({ ...formData, columns: ['qwerty'] });
-    const [query] = queryContext.queries;
-    expect(query.metrics).toEqual(['foo']);
-    expect(query.columns).toEqual(['qwerty', 'bar']);
-    expect(query.series_columns).toEqual(['bar']);
-    const [rule] = query.post_processing || [];
-    expect(isPostProcessingBoxplot(rule)).toEqual(true);
-    expect((rule as PostProcessingBoxplot)?.options?.groupby).toEqual(['bar']);
-  });
+test('BoxPlot buildQuery should build non-timeseries query object when columns is defined', () => {
+  const queryContext = buildQuery({ ...formData, columns: ['qwerty'] });
+  const [query] = queryContext.queries;
+  expect(query.metrics).toEqual(['foo']);
+  expect(query.columns).toEqual(['qwerty', 'bar']);
+  expect(query.series_columns).toEqual(['bar']);
+  const [rule] = query.post_processing || [];
+  expect(isPostProcessingBoxplot(rule)).toEqual(true);
+  expect((rule as PostProcessingBoxplot)?.options?.groupby).toEqual(['bar']);
+});
 
-  test('omits a saved semantic limit when there are no series columns', () => {
-    const [semanticQuery] = buildQuery({
-      ...formData,
-      datasource: '5__semantic_view',
-      granularity_sqla: undefined,
-      groupby: [],
-      series_limit: 2,
-    }).queries;
-    const [sqlQuery] = buildQuery({
-      ...formData,
-      granularity_sqla: undefined,
-      groupby: [],
-      series_limit: 2,
-    }).queries;
+test('BoxPlot buildQuery omits a saved semantic limit when there are no series columns', () => {
+  const [semanticQuery] = buildQuery({
+    ...formData,
+    datasource: '5__semantic_view',
+    granularity_sqla: undefined,
+    groupby: [],
+    series_limit: 2,
+  }).queries;
+  const [sqlQuery] = buildQuery({
+    ...formData,
+    granularity_sqla: undefined,
+    groupby: [],
+    series_limit: 2,
+  }).queries;
 
-    expect(semanticQuery.series_columns).toEqual([]);
-    expect(semanticQuery.series_limit).toBe(0);
-    expect(sqlQuery.series_limit).toBe(2);
-  });
+  expect(semanticQuery.series_columns).toEqual([]);
+  expect(semanticQuery.series_limit).toBe(0);
+  expect(sqlQuery.series_limit).toBe(2);
 });
 
 test('Box Plot query forwards raw violin settings as numeric density options', () => {

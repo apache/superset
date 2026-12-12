@@ -26,8 +26,7 @@ import { CartodiagramPlugin } from '../src';
  * treated correctly (e.g. formData from plugin controls
  * properly transform the data and/or any resulting props).
  */
-describe('CartodiagramPlugin', () => {
-  test('exists', () => {
-    expect(CartodiagramPlugin).toBeDefined();
-  });
+
+test('CartodiagramPlugin exists', () => {
+  expect(CartodiagramPlugin).toBeDefined();
 });

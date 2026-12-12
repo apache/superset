@@ -20,21 +20,19 @@ import { render, screen } from '@superset-ui/core/spec';
 import '@testing-library/jest-dom';
 import { Breadcrumb } from '.';
 
-describe('Breadcrumb Component', () => {
-  test('renders breadcrumb items correctly', () => {
-    render(
-      <Breadcrumb>
-        <Breadcrumb.Item>Home</Breadcrumb.Item>
-        <Breadcrumb.Item>Library</Breadcrumb.Item>
-        <Breadcrumb.Item>Data</Breadcrumb.Item>
-      </Breadcrumb>,
-    );
+test('Breadcrumb Component renders breadcrumb items correctly', () => {
+  render(
+    <Breadcrumb>
+      <Breadcrumb.Item>Home</Breadcrumb.Item>
+      <Breadcrumb.Item>Library</Breadcrumb.Item>
+      <Breadcrumb.Item>Data</Breadcrumb.Item>
+    </Breadcrumb>,
+  );
 
-    expect(screen.getByText('Home')).toBeInTheDocument();
-    expect(screen.getByText('Library')).toBeInTheDocument();
-    expect(screen.getByText('Data')).toBeInTheDocument();
+  expect(screen.getByText('Home')).toBeInTheDocument();
+  expect(screen.getByText('Library')).toBeInTheDocument();
+  expect(screen.getByText('Data')).toBeInTheDocument();
 
-    const separators = screen.getAllByText('/');
-    expect(separators.length).toBe(2);
-  });
+  const separators = screen.getAllByText('/');
+  expect(separators.length).toBe(2);
 });

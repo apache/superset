@@ -652,252 +652,346 @@ test('extractSeries fills stacked null gaps from the sorted neighbors, not the q
   ]);
 });
 
-describe('extractSeries', () => {
-  test('should generate a valid ECharts timeseries series object', () => {
-    const data = [
+test('extractSeries should generate a valid ECharts timeseries series object', () => {
+  const data = [
+    {
+      __timestamp: '2000-01-01',
+      Hulk: null,
+      abc: 2,
+    },
+    {
+      __timestamp: '2000-02-01',
+      Hulk: 2,
+      abc: 10,
+    },
+    {
+      __timestamp: '2000-03-01',
+      Hulk: 1,
+      abc: 5,
+    },
+  ];
+  const totalStackedValues = [2, 12, 6];
+  expect(extractSeries(data, { totalStackedValues })).toEqual([
+    [
       {
-        __timestamp: '2000-01-01',
-        Hulk: null,
-        abc: 2,
-      },
-      {
-        __timestamp: '2000-02-01',
-        Hulk: 2,
-        abc: 10,
-      },
-      {
-        __timestamp: '2000-03-01',
-        Hulk: 1,
-        abc: 5,
-      },
-    ];
-    const totalStackedValues = [2, 12, 6];
-    expect(extractSeries(data, { totalStackedValues })).toEqual([
-      [
-        {
-          id: 'Hulk',
-          name: 'Hulk',
-          data: [
-            ['2000-01-01', null],
-            ['2000-02-01', 2],
-            ['2000-03-01', 1],
-          ],
-        },
-        {
-          id: 'abc',
-          name: 'abc',
-          data: [
-            ['2000-01-01', 2],
-            ['2000-02-01', 10],
-            ['2000-03-01', 5],
-          ],
-        },
-      ],
-      totalStackedValues,
-      1,
-    ]);
-  });
-
-  // Regression for #36401: query results containing integers beyond
-  // Number.MAX_SAFE_INTEGER are parsed as native BigInt (see
-  // packages/superset-ui-core/src/connection/callApi/parseResponse.ts).
-  // In "Expand" (100%/contribution) stacking mode, the raw datum value is
-  // divided by the row's total, which throws if the datum is still a
-  // BigInt at that point even though the total itself is a Number.
-  test('normalizes a BigInt datum value before dividing in Expand stack mode', () => {
-    const data = [
-      {
-        __timestamp: '2000-01-01',
-        metric_a: BigInt('9007199254740993'),
-        metric_b: 10,
-      },
-    ];
-    const totalStackedValues = [9007199254740993 + 10];
-
-    expect(() =>
-      extractSeries(data, {
-        totalStackedValues,
-        stack: StackControlsValue.Expand,
-      }),
-    ).not.toThrow();
-
-    const [series] = extractSeries(data, {
-      totalStackedValues,
-      stack: StackControlsValue.Expand,
-    });
-    const metricA = series.find(s => s.id === 'metric_a');
-    const expandedValue = (
-      metricA?.data as [string, number][] | undefined
-    )?.[0]?.[1];
-    expect(expandedValue).toBeCloseTo(9007199254740993 / totalStackedValues[0]);
-  });
-
-  // Regression for #36401: the default series sort (SortSeriesType.Sum)
-  // calls lodash's sumBy across all rows for a given series name. If one
-  // row's metric value was parsed as BigInt and another row's value for
-  // the same series is a Number, summing them throws before extractSeries
-  // ever reaches the Expand-mode conversion.
-  test('sorts series by sum without throwing when rows mix BigInt and Number values for the same series', () => {
-    const data = [
-      {
-        __timestamp: '2000-01-01',
-        a: BigInt('9007199254740993'),
-      },
-      {
-        __timestamp: '2000-02-01',
-        a: 5,
-      },
-    ];
-
-    expect(() =>
-      extractSeries(data, { sortSeriesType: SortSeriesType.Sum }),
-    ).not.toThrow();
-
-    const [series] = extractSeries(data, {
-      sortSeriesType: SortSeriesType.Sum,
-    });
-    expect(series).toEqual([
-      {
-        id: 'a',
-        name: 'a',
+        id: 'Hulk',
+        name: 'Hulk',
         data: [
-          ['2000-01-01', 9007199254740992],
-          ['2000-02-01', 5],
+          ['2000-01-01', null],
+          ['2000-02-01', 2],
+          ['2000-03-01', 1],
         ],
       },
-    ]);
-  });
+      {
+        id: 'abc',
+        name: 'abc',
+        data: [
+          ['2000-01-01', 2],
+          ['2000-02-01', 10],
+          ['2000-03-01', 5],
+        ],
+      },
+    ],
+    totalStackedValues,
+    1,
+  ]);
+});
 
-  test('should remove rows that have a null x-value', () => {
-    const data = [
-      {
-        x: 1,
-        Hulk: null,
-        abc: 2,
-      },
-      {
-        x: null,
-        Hulk: 2,
-        abc: 10,
-      },
-      {
-        x: 2,
-        Hulk: 1,
-        abc: 5,
-      },
-    ];
-    const totalStackedValues = [3, 12, 8];
-    expect(
-      extractSeries(data, {
-        totalStackedValues,
-        xAxis: 'x',
-        removeNulls: true,
-      }),
-    ).toEqual([
-      [
-        {
-          id: 'Hulk',
-          name: 'Hulk',
-          data: [[2, 1]],
-        },
-        {
-          id: 'abc',
-          name: 'abc',
-          data: [
-            [1, 2],
-            [2, 5],
-          ],
-        },
-      ],
+// Regression for #36401: query results containing integers beyond
+// Number.MAX_SAFE_INTEGER are parsed as native BigInt (see
+// packages/superset-ui-core/src/connection/callApi/parseResponse.ts).
+// In "Expand" (100%/contribution) stacking mode, the raw datum value is
+// divided by the row's total, which throws if the datum is still a
+// BigInt at that point even though the total itself is a Number.
+test('extractSeries normalizes a BigInt datum value before dividing in Expand stack mode', () => {
+  const data = [
+    {
+      __timestamp: '2000-01-01',
+      metric_a: BigInt('9007199254740993'),
+      metric_b: 10,
+    },
+  ];
+  const totalStackedValues = [9007199254740993 + 10];
+
+  expect(() =>
+    extractSeries(data, {
       totalStackedValues,
-      1,
-    ]);
-  });
+      stack: StackControlsValue.Expand,
+    }),
+  ).not.toThrow();
 
-  test('should convert NULL x-values to NULL_STRING for categorical axis', () => {
-    const data = [
-      {
-        browser: 'Firefox',
-        count: 5,
-      },
-      {
-        browser: null,
-        count: 10,
-      },
-      {
-        browser: 'Chrome',
-        count: 8,
-      },
-    ];
-    expect(
-      extractSeries(data, {
-        xAxis: 'browser',
-        xAxisType: AxisType.Category,
-      }),
-    ).toEqual([
-      [
-        {
-          id: 'count',
-          name: 'count',
-          data: [
-            ['Firefox', 5],
-            [NULL_STRING, 10],
-            ['Chrome', 8],
-          ],
-        },
+  const [series] = extractSeries(data, {
+    totalStackedValues,
+    stack: StackControlsValue.Expand,
+  });
+  const metricA = series.find(s => s.id === 'metric_a');
+  const expandedValue = (
+    metricA?.data as [string, number][] | undefined
+  )?.[0]?.[1];
+  expect(expandedValue).toBeCloseTo(9007199254740993 / totalStackedValues[0]);
+});
+
+// Regression for #36401: the default series sort (SortSeriesType.Sum)
+// calls lodash's sumBy across all rows for a given series name. If one
+// row's metric value was parsed as BigInt and another row's value for
+// the same series is a Number, summing them throws before extractSeries
+// ever reaches the Expand-mode conversion.
+test('extractSeries sorts series by sum without throwing when rows mix BigInt and Number values for the same series', () => {
+  const data = [
+    {
+      __timestamp: '2000-01-01',
+      a: BigInt('9007199254740993'),
+    },
+    {
+      __timestamp: '2000-02-01',
+      a: 5,
+    },
+  ];
+
+  expect(() =>
+    extractSeries(data, { sortSeriesType: SortSeriesType.Sum }),
+  ).not.toThrow();
+
+  const [series] = extractSeries(data, {
+    sortSeriesType: SortSeriesType.Sum,
+  });
+  expect(series).toEqual([
+    {
+      id: 'a',
+      name: 'a',
+      data: [
+        ['2000-01-01', 9007199254740992],
+        ['2000-02-01', 5],
       ],
-      [],
-      5,
-    ]);
-  });
+    },
+  ]);
+});
 
-  test('should do missing value imputation', () => {
-    const data = [
+test('extractSeries should remove rows that have a null x-value', () => {
+  const data = [
+    {
+      x: 1,
+      Hulk: null,
+      abc: 2,
+    },
+    {
+      x: null,
+      Hulk: 2,
+      abc: 10,
+    },
+    {
+      x: 2,
+      Hulk: 1,
+      abc: 5,
+    },
+  ];
+  const totalStackedValues = [3, 12, 8];
+  expect(
+    extractSeries(data, {
+      totalStackedValues,
+      xAxis: 'x',
+      removeNulls: true,
+    }),
+  ).toEqual([
+    [
       {
-        __timestamp: '2000-01-01',
-        abc: null,
+        id: 'Hulk',
+        name: 'Hulk',
+        data: [[2, 1]],
       },
       {
-        __timestamp: '2000-02-01',
-        abc: null,
+        id: 'abc',
+        name: 'abc',
+        data: [
+          [1, 2],
+          [2, 5],
+        ],
       },
+    ],
+    totalStackedValues,
+    1,
+  ]);
+});
+
+test('extractSeries should convert NULL x-values to NULL_STRING for categorical axis', () => {
+  const data = [
+    {
+      browser: 'Firefox',
+      count: 5,
+    },
+    {
+      browser: null,
+      count: 10,
+    },
+    {
+      browser: 'Chrome',
+      count: 8,
+    },
+  ];
+  expect(
+    extractSeries(data, {
+      xAxis: 'browser',
+      xAxisType: AxisType.Category,
+    }),
+  ).toEqual([
+    [
       {
-        __timestamp: '2000-03-01',
-        abc: 1,
+        id: 'count',
+        name: 'count',
+        data: [
+          ['Firefox', 5],
+          [NULL_STRING, 10],
+          ['Chrome', 8],
+        ],
       },
+    ],
+    [],
+    5,
+  ]);
+});
+
+test('extractSeries should do missing value imputation', () => {
+  const data = [
+    {
+      __timestamp: '2000-01-01',
+      abc: null,
+    },
+    {
+      __timestamp: '2000-02-01',
+      abc: null,
+    },
+    {
+      __timestamp: '2000-03-01',
+      abc: 1,
+    },
+    {
+      __timestamp: '2000-04-01',
+      abc: null,
+    },
+    {
+      __timestamp: '2000-05-01',
+      abc: null,
+    },
+    {
+      __timestamp: '2000-06-01',
+      abc: null,
+    },
+    {
+      __timestamp: '2000-07-01',
+      abc: 2,
+    },
+    {
+      __timestamp: '2000-08-01',
+      abc: 3,
+    },
+    {
+      __timestamp: '2000-09-01',
+      abc: null,
+    },
+    {
+      __timestamp: '2000-10-01',
+      abc: null,
+    },
+  ];
+  const totalStackedValues = [0, 0, 1, 0, 0, 0, 2, 3, 0, 0];
+  expect(
+    extractSeries(data, { totalStackedValues, fillNeighborValue: 0 }),
+  ).toEqual([
+    [
       {
-        __timestamp: '2000-04-01',
-        abc: null,
+        id: 'abc',
+        name: 'abc',
+        data: [
+          ['2000-01-01', null],
+          ['2000-02-01', 0],
+          ['2000-03-01', 1],
+          ['2000-04-01', 0],
+          ['2000-05-01', null],
+          ['2000-06-01', 0],
+          ['2000-07-01', 2],
+          ['2000-08-01', 3],
+          ['2000-09-01', 0],
+          ['2000-10-01', null],
+        ],
       },
-      {
-        __timestamp: '2000-05-01',
-        abc: null,
-      },
-      {
-        __timestamp: '2000-06-01',
-        abc: null,
-      },
-      {
-        __timestamp: '2000-07-01',
-        abc: 2,
-      },
-      {
-        __timestamp: '2000-08-01',
-        abc: 3,
-      },
-      {
-        __timestamp: '2000-09-01',
-        abc: null,
-      },
-      {
-        __timestamp: '2000-10-01',
-        abc: null,
-      },
-    ];
-    const totalStackedValues = [0, 0, 1, 0, 0, 0, 2, 3, 0, 0];
-    expect(
-      extractSeries(data, { totalStackedValues, fillNeighborValue: 0 }),
-    ).toEqual([
+    ],
+    totalStackedValues,
+    1,
+  ]);
+});
+
+test('extractGroupbyLabel should join together multiple groupby labels', () => {
+  expect(
+    extractGroupbyLabel({
+      datum: { a: 'abc', b: 'qwerty' },
+      groupby: ['a', 'b'],
+    }),
+  ).toEqual('abc, qwerty');
+});
+
+test('extractGroupbyLabel should handle a single groupby', () => {
+  expect(
+    extractGroupbyLabel({ datum: { xyz: 'qqq' }, groupby: ['xyz'] }),
+  ).toEqual('qqq');
+});
+
+test('extractGroupbyLabel should handle mixed types', () => {
+  expect(
+    extractGroupbyLabel({
+      datum: { strcol: 'abc', intcol: 123, floatcol: 0.123, boolcol: true },
+      groupby: ['strcol', 'intcol', 'floatcol', 'boolcol'],
+    }),
+  ).toEqual('abc, 123, 0.123, true');
+});
+
+test('extractGroupbyLabel should handle null and undefined groupby', () => {
+  expect(
+    extractGroupbyLabel({
+      datum: { strcol: 'abc', intcol: 123, floatcol: 0.123, boolcol: true },
+      groupby: null,
+    }),
+  ).toEqual('');
+  expect(extractGroupbyLabel({})).toEqual('');
+});
+
+test('extractDataTotalValues sums numeric metric values across a stacked datum', () => {
+  const { totalStackedValues, thresholdValues } = extractDataTotalValues(
+    [{ __timestamp: '2000-01-01', metric_a: 10, metric_b: 20 }],
+    { stack: true, percentageThreshold: 50, xAxisCol: '__timestamp' },
+  );
+  expect(totalStackedValues).toEqual([30]);
+  expect(thresholdValues).toEqual([15]);
+});
+
+// Regression for #36401: query results containing integers beyond
+// Number.MAX_SAFE_INTEGER are parsed as native BigInt (see
+// packages/superset-ui-core/src/connection/callApi/parseResponse.ts).
+// Summing a BigInt datum value against the Number accumulator here
+// throws instead of producing a stacked total.
+test('extractDataTotalValues sums a stacked datum containing a BigInt metric value without throwing', () => {
+  const data: DataRecord[] = [
+    {
+      __timestamp: '2000-01-01',
+      metric_a: 10,
+      metric_b: BigInt('9007199254740993'),
+    },
+  ];
+  const { totalStackedValues, thresholdValues } = extractDataTotalValues(data, {
+    stack: true,
+    percentageThreshold: 50,
+    xAxisCol: '__timestamp',
+  });
+  // BigInt('9007199254740993') exceeds Number.MAX_SAFE_INTEGER, so
+  // converting it to a Number loses precision (rounds to
+  // 9007199254740992). The assertions reflect that expected,
+  // best-effort numeric representation rather than exact BigInt math.
+  expect(totalStackedValues).toEqual([9007199254741002]);
+  expect(thresholdValues).toEqual([4503599627370501]);
+});
+
+test('extractShowValueIndexes should return the latest index for stack', () => {
+  expect(
+    extractShowValueIndexes(
       [
         {
           id: 'abc',
@@ -911,301 +1005,138 @@ describe('extractSeries', () => {
             ['2000-06-01', 0],
             ['2000-07-01', 2],
             ['2000-08-01', 3],
-            ['2000-09-01', 0],
+            ['2000-09-01', null],
+            ['2000-10-01', null],
+          ],
+        },
+        {
+          id: 'def',
+          name: 'def',
+          data: [
+            ['2000-01-01', null],
+            ['2000-02-01', 0],
+            ['2000-03-01', null],
+            ['2000-04-01', 0],
+            ['2000-05-01', null],
+            ['2000-06-01', 0],
+            ['2000-07-01', 2],
+            ['2000-08-01', 3],
+            ['2000-09-01', null],
+            ['2000-10-01', 0],
+          ],
+        },
+        {
+          id: 'def',
+          name: 'def',
+          data: [
+            ['2000-01-01', null],
+            ['2000-02-01', null],
+            ['2000-03-01', null],
+            ['2000-04-01', null],
+            ['2000-05-01', null],
+            ['2000-06-01', 3],
+            ['2000-07-01', null],
+            ['2000-08-01', null],
+            ['2000-09-01', null],
             ['2000-10-01', null],
           ],
         },
       ],
-      totalStackedValues,
-      1,
-    ]);
+      { stack: true, onlyTotal: false, isHorizontal: false },
+    ),
+  ).toEqual({
+    __default__: [undefined, 1, 0, 1, undefined, 2, 1, 1, undefined, 1],
   });
 });
 
-describe('extractGroupbyLabel', () => {
-  test('should join together multiple groupby labels', () => {
-    expect(
-      extractGroupbyLabel({
-        datum: { a: 'abc', b: 'qwerty' },
-        groupby: ['a', 'b'],
-      }),
-    ).toEqual('abc, qwerty');
-  });
-
-  test('should handle a single groupby', () => {
-    expect(
-      extractGroupbyLabel({ datum: { xyz: 'qqq' }, groupby: ['xyz'] }),
-    ).toEqual('qqq');
-  });
-
-  test('should handle mixed types', () => {
-    expect(
-      extractGroupbyLabel({
-        datum: { strcol: 'abc', intcol: 123, floatcol: 0.123, boolcol: true },
-        groupby: ['strcol', 'intcol', 'floatcol', 'boolcol'],
-      }),
-    ).toEqual('abc, 123, 0.123, true');
-  });
-
-  test('should handle null and undefined groupby', () => {
-    expect(
-      extractGroupbyLabel({
-        datum: { strcol: 'abc', intcol: 123, floatcol: 0.123, boolcol: true },
-        groupby: null,
-      }),
-    ).toEqual('');
-    expect(extractGroupbyLabel({})).toEqual('');
-  });
-});
-
-describe('extractDataTotalValues', () => {
-  test('sums numeric metric values across a stacked datum', () => {
-    const { totalStackedValues, thresholdValues } = extractDataTotalValues(
-      [{ __timestamp: '2000-01-01', metric_a: 10, metric_b: 20 }],
-      { stack: true, percentageThreshold: 50, xAxisCol: '__timestamp' },
-    );
-    expect(totalStackedValues).toEqual([30]);
-    expect(thresholdValues).toEqual([15]);
-  });
-
-  // Regression for #36401: query results containing integers beyond
-  // Number.MAX_SAFE_INTEGER are parsed as native BigInt (see
-  // packages/superset-ui-core/src/connection/callApi/parseResponse.ts).
-  // Summing a BigInt datum value against the Number accumulator here
-  // throws instead of producing a stacked total.
-  test('sums a stacked datum containing a BigInt metric value without throwing', () => {
-    const data: DataRecord[] = [
-      {
-        __timestamp: '2000-01-01',
-        metric_a: 10,
-        metric_b: BigInt('9007199254740993'),
-      },
-    ];
-    const { totalStackedValues, thresholdValues } = extractDataTotalValues(
-      data,
-      {
-        stack: true,
-        percentageThreshold: 50,
-        xAxisCol: '__timestamp',
-      },
-    );
-    // BigInt('9007199254740993') exceeds Number.MAX_SAFE_INTEGER, so
-    // converting it to a Number loses precision (rounds to
-    // 9007199254740992). The assertions reflect that expected,
-    // best-effort numeric representation rather than exact BigInt math.
-    expect(totalStackedValues).toEqual([9007199254741002]);
-    expect(thresholdValues).toEqual([4503599627370501]);
-  });
-});
-
-describe('extractShowValueIndexes', () => {
-  test('should return the latest index for stack', () => {
-    expect(
-      extractShowValueIndexes(
-        [
-          {
-            id: 'abc',
-            name: 'abc',
-            data: [
-              ['2000-01-01', null],
-              ['2000-02-01', 0],
-              ['2000-03-01', 1],
-              ['2000-04-01', 0],
-              ['2000-05-01', null],
-              ['2000-06-01', 0],
-              ['2000-07-01', 2],
-              ['2000-08-01', 3],
-              ['2000-09-01', null],
-              ['2000-10-01', null],
-            ],
-          },
-          {
-            id: 'def',
-            name: 'def',
-            data: [
-              ['2000-01-01', null],
-              ['2000-02-01', 0],
-              ['2000-03-01', null],
-              ['2000-04-01', 0],
-              ['2000-05-01', null],
-              ['2000-06-01', 0],
-              ['2000-07-01', 2],
-              ['2000-08-01', 3],
-              ['2000-09-01', null],
-              ['2000-10-01', 0],
-            ],
-          },
-          {
-            id: 'def',
-            name: 'def',
-            data: [
-              ['2000-01-01', null],
-              ['2000-02-01', null],
-              ['2000-03-01', null],
-              ['2000-04-01', null],
-              ['2000-05-01', null],
-              ['2000-06-01', 3],
-              ['2000-07-01', null],
-              ['2000-08-01', null],
-              ['2000-09-01', null],
-              ['2000-10-01', null],
-            ],
-          },
-        ],
-        { stack: true, onlyTotal: false, isHorizontal: false },
-      ),
-    ).toEqual({
-      __default__: [undefined, 1, 0, 1, undefined, 2, 1, 1, undefined, 1],
-    });
-  });
-
-  test('should handle the negative numbers for total only', () => {
-    expect(
-      extractShowValueIndexes(
-        [
-          {
-            id: 'abc',
-            name: 'abc',
-            data: [
-              ['2000-01-01', null],
-              ['2000-02-01', 0],
-              ['2000-03-01', -1],
-              ['2000-04-01', 0],
-              ['2000-05-01', null],
-              ['2000-06-01', 0],
-              ['2000-07-01', -2],
-              ['2000-08-01', -3],
-              ['2000-09-01', null],
-              ['2000-10-01', null],
-            ],
-          },
-          {
-            id: 'def',
-            name: 'def',
-            data: [
-              ['2000-01-01', null],
-              ['2000-02-01', 0],
-              ['2000-03-01', null],
-              ['2000-04-01', 0],
-              ['2000-05-01', null],
-              ['2000-06-01', 0],
-              ['2000-07-01', 2],
-              ['2000-08-01', -3],
-              ['2000-09-01', null],
-              ['2000-10-01', 0],
-            ],
-          },
-          {
-            id: 'def',
-            name: 'def',
-            data: [
-              ['2000-01-01', null],
-              ['2000-02-01', 0],
-              ['2000-03-01', null],
-              ['2000-04-01', 1],
-              ['2000-05-01', null],
-              ['2000-06-01', 0],
-              ['2000-07-01', -2],
-              ['2000-08-01', 3],
-              ['2000-09-01', null],
-              ['2000-10-01', 0],
-            ],
-          },
-        ],
-        { stack: true, onlyTotal: true, isHorizontal: false },
-      ),
-    ).toEqual({
-      __default__: [undefined, 1, 0, 2, undefined, 1, 1, 2, undefined, 1],
-    });
-  });
-
-  test('should track topmost series independently per stack group (stackDimension)', () => {
-    // Simulates 2 stack groups: 'groupA' (series indices 0, 1) and 'groupB' (series index 2).
-    // With onlyTotal, each group's topmost positive series should be flagged independently.
-    expect(
-      extractShowValueIndexes(
-        [
-          {
-            id: 'A-cat1',
-            name: 'A-cat1',
-            data: [
-              ['Jan', 10],
-              ['Feb', 5],
-            ],
-          },
-          {
-            id: 'A-cat2',
-            name: 'A-cat2',
-            data: [
-              ['Jan', 20],
-              ['Feb', 15],
-            ],
-          },
-          {
-            id: 'B-cat1',
-            name: 'B-cat1',
-            data: [
-              ['Jan', 30],
-              ['Feb', 25],
-            ],
-          },
-        ],
-        {
-          stack: true,
-          onlyTotal: true,
-          isHorizontal: false,
-          seriesStackIds: ['groupA', 'groupA', 'groupB'],
-        },
-      ),
-    ).toEqual({
-      groupA: [1, 1], // series index 1 is top of groupA for both data points
-      groupB: [2, 2], // series index 2 is top of groupB for both data points
-    });
-  });
-
-  test('should shift the indexes by the series rendered before them', () => {
-    expect(
-      extractShowValueIndexes(
-        [
-          {
-            id: 'abc',
-            name: 'abc',
-            data: [
-              ['Jan', 10],
-              ['Feb', null],
-            ],
-          },
-          {
-            id: 'def',
-            name: 'def',
-            data: [
-              ['Jan', 20],
-              ['Feb', null],
-            ],
-          },
-        ],
-        { stack: true, onlyTotal: true, seriesIndexOffset: 3 },
-      ),
-    ).toEqual({ __default__: [4, undefined] });
-  });
-
-  test('should safely handle stack groups with prototype property names like __proto__ or constructor', () => {
-    const result = extractShowValueIndexes(
+test('extractShowValueIndexes should handle the negative numbers for total only', () => {
+  expect(
+    extractShowValueIndexes(
       [
         {
-          id: 'proto-series',
-          name: 'proto-series',
+          id: 'abc',
+          name: 'abc',
           data: [
-            ['Jan', 10],
-            ['Feb', 20],
+            ['2000-01-01', null],
+            ['2000-02-01', 0],
+            ['2000-03-01', -1],
+            ['2000-04-01', 0],
+            ['2000-05-01', null],
+            ['2000-06-01', 0],
+            ['2000-07-01', -2],
+            ['2000-08-01', -3],
+            ['2000-09-01', null],
+            ['2000-10-01', null],
           ],
         },
         {
-          id: 'ctor-series',
-          name: 'ctor-series',
+          id: 'def',
+          name: 'def',
+          data: [
+            ['2000-01-01', null],
+            ['2000-02-01', 0],
+            ['2000-03-01', null],
+            ['2000-04-01', 0],
+            ['2000-05-01', null],
+            ['2000-06-01', 0],
+            ['2000-07-01', 2],
+            ['2000-08-01', -3],
+            ['2000-09-01', null],
+            ['2000-10-01', 0],
+          ],
+        },
+        {
+          id: 'def',
+          name: 'def',
+          data: [
+            ['2000-01-01', null],
+            ['2000-02-01', 0],
+            ['2000-03-01', null],
+            ['2000-04-01', 1],
+            ['2000-05-01', null],
+            ['2000-06-01', 0],
+            ['2000-07-01', -2],
+            ['2000-08-01', 3],
+            ['2000-09-01', null],
+            ['2000-10-01', 0],
+          ],
+        },
+      ],
+      { stack: true, onlyTotal: true, isHorizontal: false },
+    ),
+  ).toEqual({
+    __default__: [undefined, 1, 0, 2, undefined, 1, 1, 2, undefined, 1],
+  });
+});
+
+test('extractShowValueIndexes should track topmost series independently per stack group (stackDimension)', () => {
+  // Simulates 2 stack groups: 'groupA' (series indices 0, 1) and 'groupB' (series index 2).
+  // With onlyTotal, each group's topmost positive series should be flagged independently.
+  expect(
+    extractShowValueIndexes(
+      [
+        {
+          id: 'A-cat1',
+          name: 'A-cat1',
+          data: [
+            ['Jan', 10],
+            ['Feb', 5],
+          ],
+        },
+        {
+          id: 'A-cat2',
+          name: 'A-cat2',
+          data: [
+            ['Jan', 20],
+            ['Feb', 15],
+          ],
+        },
+        {
+          id: 'B-cat1',
+          name: 'B-cat1',
           data: [
             ['Jan', 30],
-            ['Feb', 40],
+            ['Feb', 25],
           ],
         },
       ],
@@ -1213,68 +1144,122 @@ describe('extractShowValueIndexes', () => {
         stack: true,
         onlyTotal: true,
         isHorizontal: false,
-        seriesStackIds: ['__proto__', 'constructor'],
+        seriesStackIds: ['groupA', 'groupA', 'groupB'],
       },
-    );
-
-    expect(Object.prototype.hasOwnProperty.call(result, '__proto__')).toBe(
-      true,
-    );
-    expect(Object.prototype.hasOwnProperty.call(result, 'constructor')).toBe(
-      true,
-    );
-    expect(Object.getOwnPropertyDescriptor(result, '__proto__')?.value).toEqual(
-      [0, 0],
-    );
-    expect(result['constructor']).toEqual([1, 1]);
+    ),
+  ).toEqual({
+    groupA: [1, 1], // series index 1 is top of groupA for both data points
+    groupB: [2, 2], // series index 2 is top of groupB for both data points
   });
 });
 
-describe('formatSeriesName', () => {
-  const numberFormatter = getNumberFormatter();
-  const timeFormatter = getTimeFormatter();
-  test('should handle missing values properly', () => {
-    expect(formatSeriesName(undefined)).toEqual('<NULL>');
-    expect(formatSeriesName(null)).toEqual('<NULL>');
-  });
+test('extractShowValueIndexes should shift the indexes by the series rendered before them', () => {
+  expect(
+    extractShowValueIndexes(
+      [
+        {
+          id: 'abc',
+          name: 'abc',
+          data: [
+            ['Jan', 10],
+            ['Feb', null],
+          ],
+        },
+        {
+          id: 'def',
+          name: 'def',
+          data: [
+            ['Jan', 20],
+            ['Feb', null],
+          ],
+        },
+      ],
+      { stack: true, onlyTotal: true, seriesIndexOffset: 3 },
+    ),
+  ).toEqual({ __default__: [4, undefined] });
+});
 
-  test('should handle string values properly', () => {
-    expect(formatSeriesName('abc XYZ!')).toEqual('abc XYZ!');
-  });
+test('extractShowValueIndexes should safely handle stack groups with prototype property names like __proto__ or constructor', () => {
+  const result = extractShowValueIndexes(
+    [
+      {
+        id: 'proto-series',
+        name: 'proto-series',
+        data: [
+          ['Jan', 10],
+          ['Feb', 20],
+        ],
+      },
+      {
+        id: 'ctor-series',
+        name: 'ctor-series',
+        data: [
+          ['Jan', 30],
+          ['Feb', 40],
+        ],
+      },
+    ],
+    {
+      stack: true,
+      onlyTotal: true,
+      isHorizontal: false,
+      seriesStackIds: ['__proto__', 'constructor'],
+    },
+  );
 
-  test('should handle boolean values properly', () => {
-    expect(formatSeriesName(true)).toEqual('true');
-  });
+  expect(Object.prototype.hasOwnProperty.call(result, '__proto__')).toBe(true);
+  expect(Object.prototype.hasOwnProperty.call(result, 'constructor')).toBe(
+    true,
+  );
+  expect(Object.getOwnPropertyDescriptor(result, '__proto__')?.value).toEqual([
+    0, 0,
+  ]);
+  expect(result['constructor']).toEqual([1, 1]);
+});
 
-  test('should use default formatting for numeric values without formatter', () => {
-    expect(formatSeriesName(12345678.9)).toEqual('12345678.9');
-  });
+const numberFormatter = getNumberFormatter();
+const timeFormatter = getTimeFormatter();
+test('formatSeriesName should handle missing values properly', () => {
+  expect(formatSeriesName(undefined)).toEqual('<NULL>');
+  expect(formatSeriesName(null)).toEqual('<NULL>');
+});
 
-  test('should use numberFormatter for numeric values when formatter is provided', () => {
-    expect(formatSeriesName(12345678.9, { numberFormatter })).toEqual('12.3M');
-  });
+test('formatSeriesName should handle string values properly', () => {
+  expect(formatSeriesName('abc XYZ!')).toEqual('abc XYZ!');
+});
 
-  test('should use default formatting for date values without formatter', () => {
-    expect(formatSeriesName(new Date('2020-09-11'))).toEqual(
-      '2020-09-11T00:00:00.000Z',
-    );
-  });
+test('formatSeriesName should handle boolean values properly', () => {
+  expect(formatSeriesName(true)).toEqual('true');
+});
 
-  test('should use timeFormatter for date values when formatter is provided', () => {
-    expect(formatSeriesName(new Date('2020-09-11'), { timeFormatter })).toEqual(
-      '2020-09-11 00:00:00',
-    );
-  });
+test('formatSeriesName should use default formatting for numeric values without formatter', () => {
+  expect(formatSeriesName(12345678.9)).toEqual('12345678.9');
+});
 
-  test('should normalize non-UTC string based timestamp', () => {
-    const annualTimeFormatter = getTimeFormatter('%Y');
-    expect(
-      formatSeriesName('1995-01-01 00:00:00.000000', {
-        timeFormatter: annualTimeFormatter,
-        coltype: GenericDataType.Temporal,
-      }),
-    ).toEqual('1995');
-  });
+test('formatSeriesName should use numberFormatter for numeric values when formatter is provided', () => {
+  expect(formatSeriesName(12345678.9, { numberFormatter })).toEqual('12.3M');
+});
+
+test('formatSeriesName should use default formatting for date values without formatter', () => {
+  expect(formatSeriesName(new Date('2020-09-11'))).toEqual(
+    '2020-09-11T00:00:00.000Z',
+  );
+});
+
+test('formatSeriesName should use timeFormatter for date values when formatter is provided', () => {
+  expect(formatSeriesName(new Date('2020-09-11'), { timeFormatter })).toEqual(
+    '2020-09-11 00:00:00',
+  );
+});
+
+test('formatSeriesName should normalize non-UTC string based timestamp', () => {
+  const annualTimeFormatter = getTimeFormatter('%Y');
+  expect(
+    formatSeriesName('1995-01-01 00:00:00.000000', {
+      timeFormatter: annualTimeFormatter,
+      coltype: GenericDataType.Temporal,
+    }),
+  ).toEqual('1995');
 });
 
 test('getLegendScrollDataIndex clamps saved scroll position to legend length', () => {
@@ -1283,167 +1268,157 @@ test('getLegendScrollDataIndex clamps saved scroll position to legend length', (
   expect(getLegendScrollDataIndex(2, 0)).toBe(0);
 });
 
-describe('getLegendProps', () => {
-  test('should return the correct props for scroll type with top orientation without zoom', () => {
-    expect(
-      getLegendProps(
-        LegendType.Scroll,
-        LegendOrientation.Top,
-        true,
-        theme,
-        true,
-        false,
-      ),
-    ).toEqual({
-      show: true,
-      top: 0,
-      right: 0,
-      orient: 'horizontal',
-      type: 'scroll',
-      ...expectedScrollThemeProps,
-    });
+test('getLegendProps should return the correct props for scroll type with top orientation without zoom', () => {
+  expect(
+    getLegendProps(
+      LegendType.Scroll,
+      LegendOrientation.Top,
+      true,
+      theme,
+      true,
+      false,
+    ),
+  ).toEqual({
+    show: true,
+    top: 0,
+    right: 0,
+    orient: 'horizontal',
+    type: 'scroll',
+    ...expectedScrollThemeProps,
   });
+});
 
-  test('should return the correct props for scroll type with top orientation with zoom', () => {
-    expect(
-      getLegendProps(
-        LegendType.Scroll,
-        LegendOrientation.Top,
-        true,
-        theme,
-        true,
-        true,
-      ),
-    ).toEqual({
-      show: true,
-      top: 0,
-      right: 90,
-      orient: 'horizontal',
-      type: 'scroll',
-      ...expectedScrollThemeProps,
-    });
-  });
-
-  // #37286: a top-oriented legend shares the top-right corner with the
-  // zoomable toolbox, whose dataZoom icons reach ~67px in from the chart's
-  // right edge. Reserving less than that overlays the legend's All/Inv
-  // selector buttons on the zoom controls.
-  test('should reserve enough width to keep the legend selector clear of the zoomable toolbox', () => {
-    const { right } = getLegendProps(
+test('getLegendProps should return the correct props for scroll type with top orientation with zoom', () => {
+  expect(
+    getLegendProps(
       LegendType.Scroll,
       LegendOrientation.Top,
       true,
       theme,
       true,
       true,
-    );
-    const TOOLBOX_ICONS_RIGHT_FOOTPRINT = 67;
-    const SAFETY_MARGIN = 15;
-    expect(right).toBeGreaterThan(
-      TOOLBOX_ICONS_RIGHT_FOOTPRINT + SAFETY_MARGIN,
-    );
+    ),
+  ).toEqual({
+    show: true,
+    top: 0,
+    right: 90,
+    orient: 'horizontal',
+    type: 'scroll',
+    ...expectedScrollThemeProps,
   });
+});
 
-  test('should return the correct props for plain type with left orientation', () => {
-    expect(
-      getLegendProps(
-        LegendType.Plain,
-        LegendOrientation.Left,
-        true,
-        theme,
-        true,
-      ),
-    ).toEqual({
-      show: true,
-      left: 0,
-      orient: 'vertical',
-      type: 'plain',
-      ...expectedThemeProps,
-    });
+// #37286: a top-oriented legend shares the top-right corner with the
+// zoomable toolbox, whose dataZoom icons reach ~67px in from the chart's
+// right edge. Reserving less than that overlays the legend's All/Inv
+// selector buttons on the zoom controls.
+test('getLegendProps should reserve enough width to keep the legend selector clear of the zoomable toolbox', () => {
+  const { right } = getLegendProps(
+    LegendType.Scroll,
+    LegendOrientation.Top,
+    true,
+    theme,
+    true,
+    true,
+  );
+  const TOOLBOX_ICONS_RIGHT_FOOTPRINT = 67;
+  const SAFETY_MARGIN = 15;
+  expect(right).toBeGreaterThan(TOOLBOX_ICONS_RIGHT_FOOTPRINT + SAFETY_MARGIN);
+});
+
+test('getLegendProps should return the correct props for plain type with left orientation', () => {
+  expect(
+    getLegendProps(LegendType.Plain, LegendOrientation.Left, true, theme, true),
+  ).toEqual({
+    show: true,
+    left: 0,
+    orient: 'vertical',
+    type: 'plain',
+    ...expectedThemeProps,
   });
+});
 
-  test('should return the correct props for plain type with right orientation without zoom', () => {
-    expect(
-      getLegendProps(
-        LegendType.Plain,
-        LegendOrientation.Right,
-        false,
-        theme,
-        true,
-        false,
-      ),
-    ).toEqual({
-      show: false,
-      right: 0,
-      top: 0,
-      orient: 'vertical',
-      type: 'plain',
-      ...expectedThemeProps,
-    });
-  });
-
-  test('should return the correct props for plain type with right orientation with zoom', () => {
-    expect(
-      getLegendProps(
-        LegendType.Plain,
-        LegendOrientation.Right,
-        false,
-        theme,
-        true,
-        true,
-      ),
-    ).toEqual({
-      show: false,
-      right: 0,
-      top: 30,
-      orient: 'vertical',
-      type: 'plain',
-      ...expectedThemeProps,
-    });
-  });
-
-  test('should return the correct props for plain type with bottom orientation', () => {
-    expect(
-      getLegendProps(
-        LegendType.Plain,
-        LegendOrientation.Bottom,
-        false,
-        theme,
-        true,
-      ),
-    ).toEqual({
-      show: false,
-      bottom: 0,
-      right: 0,
-      orient: 'horizontal',
-      type: 'plain',
-      ...expectedThemeProps,
-    });
-  });
-
-  test('should return the correct props for plain type with top orientation', () => {
-    expect(
-      getLegendProps(LegendType.Plain, LegendOrientation.Top, false, theme),
-    ).toEqual({
-      show: false,
-      top: 0,
-      right: 0,
-      orient: 'horizontal',
-      type: 'plain',
-      ...expectedThemeProps,
-    });
-  });
-
-  test('omits All and Inv buttons when showSelectorLegend is false', () => {
-    const legend = getLegendProps(
+test('getLegendProps should return the correct props for plain type with right orientation without zoom', () => {
+  expect(
+    getLegendProps(
       LegendType.Plain,
-      LegendOrientation.Top,
-      true,
-      theme,
+      LegendOrientation.Right,
       false,
-    );
-    expect(legend.selector).toBe(false);
+      theme,
+      true,
+      false,
+    ),
+  ).toEqual({
+    show: false,
+    right: 0,
+    top: 0,
+    orient: 'vertical',
+    type: 'plain',
+    ...expectedThemeProps,
   });
+});
+
+test('getLegendProps should return the correct props for plain type with right orientation with zoom', () => {
+  expect(
+    getLegendProps(
+      LegendType.Plain,
+      LegendOrientation.Right,
+      false,
+      theme,
+      true,
+      true,
+    ),
+  ).toEqual({
+    show: false,
+    right: 0,
+    top: 30,
+    orient: 'vertical',
+    type: 'plain',
+    ...expectedThemeProps,
+  });
+});
+
+test('getLegendProps should return the correct props for plain type with bottom orientation', () => {
+  expect(
+    getLegendProps(
+      LegendType.Plain,
+      LegendOrientation.Bottom,
+      false,
+      theme,
+      true,
+    ),
+  ).toEqual({
+    show: false,
+    bottom: 0,
+    right: 0,
+    orient: 'horizontal',
+    type: 'plain',
+    ...expectedThemeProps,
+  });
+});
+
+test('getLegendProps should return the correct props for plain type with top orientation', () => {
+  expect(
+    getLegendProps(LegendType.Plain, LegendOrientation.Top, false, theme),
+  ).toEqual({
+    show: false,
+    top: 0,
+    right: 0,
+    orient: 'horizontal',
+    type: 'plain',
+    ...expectedThemeProps,
+  });
+});
+
+test('getLegendProps omits All and Inv buttons when showSelectorLegend is false', () => {
+  const legend = getLegendProps(
+    LegendType.Plain,
+    LegendOrientation.Top,
+    true,
+    theme,
+    false,
+  );
+  expect(legend.selector).toBe(false);
 });
 
 test('getLegendLayoutResult keeps plain horizontal legends when they fit within two rows', () => {
@@ -1806,152 +1781,144 @@ test('resolveLegendLayout returns both raw and effective legend layout values', 
   });
 });
 
-describe('getChartPadding', () => {
-  test('should handle top default', () => {
-    expect(getChartPadding(true, LegendOrientation.Top)).toEqual({
-      bottom: 0,
-      left: 0,
-      right: 0,
-      top: defaultLegendPadding[LegendOrientation.Top],
-    });
+test('getChartPadding should handle top default', () => {
+  expect(getChartPadding(true, LegendOrientation.Top)).toEqual({
+    bottom: 0,
+    left: 0,
+    right: 0,
+    top: defaultLegendPadding[LegendOrientation.Top],
   });
+});
 
-  test('should handle left default', () => {
-    expect(getChartPadding(true, LegendOrientation.Left)).toEqual({
-      bottom: 0,
-      left: defaultLegendPadding[LegendOrientation.Left],
-      right: 0,
-      top: 0,
-    });
+test('getChartPadding should handle left default', () => {
+  expect(getChartPadding(true, LegendOrientation.Left)).toEqual({
+    bottom: 0,
+    left: defaultLegendPadding[LegendOrientation.Left],
+    right: 0,
+    top: 0,
   });
+});
 
-  test('should return the default padding when show is false', () => {
-    expect(
-      getChartPadding(false, LegendOrientation.Left, 100, {
-        top: 10,
-        bottom: 20,
-        left: 30,
-        right: 40,
-      }),
-    ).toEqual({
+test('getChartPadding should return the default padding when show is false', () => {
+  expect(
+    getChartPadding(false, LegendOrientation.Left, 100, {
+      top: 10,
       bottom: 20,
       left: 30,
       right: 40,
-      top: 10,
-    });
-  });
-
-  test('should return the correct padding for left orientation', () => {
-    expect(getChartPadding(true, LegendOrientation.Left, 100)).toEqual({
-      bottom: 0,
-      left: 100,
-      right: 0,
-      top: 0,
-    });
-    expect(
-      getChartPadding(true, LegendOrientation.Left, 100, undefined, true),
-    ).toEqual({
-      bottom: 100,
-      left: 0,
-      right: 0,
-      top: 0,
-    });
-  });
-
-  test('should return the correct padding for right orientation', () => {
-    expect(getChartPadding(true, LegendOrientation.Right, 50)).toEqual({
-      bottom: 0,
-      left: 0,
-      right: 50,
-      top: 0,
-    });
-    expect(
-      getChartPadding(true, LegendOrientation.Right, 50, undefined, true),
-    ).toEqual({
-      bottom: 0,
-      left: 0,
-      right: 50,
-      top: 0,
-    });
-  });
-
-  test('should return the correct padding for top orientation', () => {
-    expect(getChartPadding(true, LegendOrientation.Top, 20)).toEqual({
-      bottom: 0,
-      left: 0,
-      right: 0,
-      top: 20,
-    });
-    expect(
-      getChartPadding(true, LegendOrientation.Top, 20, undefined, true),
-    ).toEqual({
-      bottom: 0,
-      left: 0,
-      right: 0,
-      top: 20,
-    });
-  });
-
-  test('should return the correct padding for bottom orientation', () => {
-    expect(getChartPadding(true, LegendOrientation.Bottom, 10)).toEqual({
-      bottom: 10,
-      left: 0,
-      right: 0,
-      top: 0,
-    });
-    expect(
-      getChartPadding(true, LegendOrientation.Bottom, 10, undefined, true),
-    ).toEqual({
-      bottom: 0,
-      left: 10,
-      right: 0,
-      top: 0,
-    });
+    }),
+  ).toEqual({
+    bottom: 20,
+    left: 30,
+    right: 40,
+    top: 10,
   });
 });
 
-describe('dedupSeries', () => {
-  test('should deduplicate ids in series', () => {
-    expect(
-      dedupSeries([
-        {
-          id: 'foo',
-        },
-        {
-          id: 'bar',
-        },
-        {
-          id: 'foo',
-        },
-        {
-          id: 'foo',
-        },
-      ]),
-    ).toEqual([
-      { id: 'foo' },
-      { id: 'bar' },
-      { id: 'foo (1)' },
-      { id: 'foo (2)' },
-    ]);
+test('getChartPadding should return the correct padding for left orientation', () => {
+  expect(getChartPadding(true, LegendOrientation.Left, 100)).toEqual({
+    bottom: 0,
+    left: 100,
+    right: 0,
+    top: 0,
+  });
+  expect(
+    getChartPadding(true, LegendOrientation.Left, 100, undefined, true),
+  ).toEqual({
+    bottom: 100,
+    left: 0,
+    right: 0,
+    top: 0,
   });
 });
 
-describe('sanitizeHtml', () => {
-  test('should remove html tags from series name', () => {
-    expect(sanitizeHtml(NULL_STRING)).toEqual('&lt;NULL&gt;');
+test('getChartPadding should return the correct padding for right orientation', () => {
+  expect(getChartPadding(true, LegendOrientation.Right, 50)).toEqual({
+    bottom: 0,
+    left: 0,
+    right: 50,
+    top: 0,
+  });
+  expect(
+    getChartPadding(true, LegendOrientation.Right, 50, undefined, true),
+  ).toEqual({
+    bottom: 0,
+    left: 0,
+    right: 50,
+    top: 0,
   });
 });
 
-describe('getOverMaxHiddenFormatter', () => {
-  test('should hide value if greater than max', () => {
-    const formatter = getOverMaxHiddenFormatter({ max: 81000 });
-    expect(formatter.format(84500)).toEqual('');
+test('getChartPadding should return the correct padding for top orientation', () => {
+  expect(getChartPadding(true, LegendOrientation.Top, 20)).toEqual({
+    bottom: 0,
+    left: 0,
+    right: 0,
+    top: 20,
   });
-  test('should show value if less or equal than max', () => {
-    const formatter = getOverMaxHiddenFormatter({ max: 81000 });
-    expect(formatter.format(81000)).toEqual('81000');
-    expect(formatter.format(50000)).toEqual('50000');
+  expect(
+    getChartPadding(true, LegendOrientation.Top, 20, undefined, true),
+  ).toEqual({
+    bottom: 0,
+    left: 0,
+    right: 0,
+    top: 20,
   });
+});
+
+test('getChartPadding should return the correct padding for bottom orientation', () => {
+  expect(getChartPadding(true, LegendOrientation.Bottom, 10)).toEqual({
+    bottom: 10,
+    left: 0,
+    right: 0,
+    top: 0,
+  });
+  expect(
+    getChartPadding(true, LegendOrientation.Bottom, 10, undefined, true),
+  ).toEqual({
+    bottom: 0,
+    left: 10,
+    right: 0,
+    top: 0,
+  });
+});
+
+test('dedupSeries should deduplicate ids in series', () => {
+  expect(
+    dedupSeries([
+      {
+        id: 'foo',
+      },
+      {
+        id: 'bar',
+      },
+      {
+        id: 'foo',
+      },
+      {
+        id: 'foo',
+      },
+    ]),
+  ).toEqual([
+    { id: 'foo' },
+    { id: 'bar' },
+    { id: 'foo (1)' },
+    { id: 'foo (2)' },
+  ]);
+});
+
+test('sanitizeHtml should remove html tags from series name', () => {
+  expect(sanitizeHtml(NULL_STRING)).toEqual('&lt;NULL&gt;');
+});
+
+test('getOverMaxHiddenFormatter should hide value if greater than max', () => {
+  const formatter = getOverMaxHiddenFormatter({ max: 81000 });
+  expect(formatter.format(84500)).toEqual('');
+});
+test('getOverMaxHiddenFormatter should show value if less or equal than max', () => {
+  const formatter = getOverMaxHiddenFormatter({ max: 81000 });
+  expect(formatter.format(81000)).toEqual('81000');
+  expect(formatter.format(50000)).toEqual('50000');
 });
 
 test('calculateLowerLogTick', () => {
@@ -2022,146 +1989,142 @@ test('getAxisType does not coerce Numeric x-axis to Time regardless of values', 
   );
 });
 
-describe('getTemporalTickValues', () => {
-  const xAxisLabel = '__timestamp';
+const xAxisLabel = '__timestamp';
 
-  test('returns undefined for a non-time axis', () => {
-    const data: DataRecord[] = [{ [xAxisLabel]: 1712361600000 }];
-    expect(
-      getTemporalTickValues(
-        data,
-        xAxisLabel,
-        AxisType.Category,
-        TimeGranularity.WEEK,
-      ),
-    ).toBeUndefined();
-  });
-
-  test('returns undefined when there is no time grain', () => {
-    const data: DataRecord[] = [{ [xAxisLabel]: 1712361600000 }];
-    expect(
-      getTemporalTickValues(data, xAxisLabel, AxisType.Time, undefined),
-    ).toBeUndefined();
-  });
-
-  test('returns undefined for a non-weekly time grain', () => {
-    const data: DataRecord[] = [{ [xAxisLabel]: 1712361600000 }];
-    expect(
-      getTemporalTickValues(
-        data,
-        xAxisLabel,
-        AxisType.Time,
-        TimeGranularity.MONTH,
-      ),
-    ).toBeUndefined();
-  });
-
-  test('returns sorted, de-duplicated bucket timestamps for numbers and Dates', () => {
-    const t0 = Date.UTC(2026, 3, 6);
-    const t1 = Date.UTC(2026, 3, 13);
-    const data: DataRecord[] = [
-      { [xAxisLabel]: t1 },
-      { [xAxisLabel]: new Date(t0) },
-      { [xAxisLabel]: t0 }, // duplicate of the Date row above
-    ];
-    expect(
-      getTemporalTickValues(
-        data,
-        xAxisLabel,
-        AxisType.Time,
-        TimeGranularity.WEEK,
-      ),
-    ).toEqual([t0, t1]);
-  });
-
-  test('parses a zoned ISO string as the instant it names', () => {
-    const data: DataRecord[] = [{ [xAxisLabel]: '2026-04-06T00:00:00.000Z' }];
-    expect(
-      getTemporalTickValues(
-        data,
-        xAxisLabel,
-        AxisType.Time,
-        TimeGranularity.WEEK,
-      ),
-    ).toEqual([Date.UTC(2026, 3, 6)]);
-  });
-
-  test('parses a zone-less datetime string as local time, matching ECharts', () => {
-    const data: DataRecord[] = [{ [xAxisLabel]: '2026-04-06T00:00:00' }];
-    expect(
-      getTemporalTickValues(
-        data,
-        xAxisLabel,
-        AxisType.Time,
-        TimeGranularity.WEEK,
-      ),
-    ).toEqual([new Date(2026, 3, 6, 0, 0, 0).getTime()]);
-  });
-
-  test('parses a bare date string as local midnight, matching ECharts rather than native Date', () => {
-    // `new Date('2026-04-06')` is UTC, but ECharts parses it as local time.
-    // jest.config.js fixes the test TZ to America/New_York, so they disagree.
-    const data: DataRecord[] = [{ [xAxisLabel]: '2026-04-06' }];
-    const localMidnight = new Date(2026, 3, 6).getTime();
-    expect(localMidnight).not.toEqual(new Date('2026-04-06').getTime());
-    expect(
-      getTemporalTickValues(
-        data,
-        xAxisLabel,
-        AxisType.Time,
-        TimeGranularity.WEEK,
-      ),
-    ).toEqual([localMidnight]);
-  });
-
-  test('drops unparseable or nullish values and returns undefined when none remain', () => {
-    const data: DataRecord[] = [
-      { [xAxisLabel]: 'not-a-date' },
-      { [xAxisLabel]: null },
-    ];
-    expect(
-      getTemporalTickValues(
-        data,
-        xAxisLabel,
-        AxisType.Time,
-        TimeGranularity.WEEK,
-      ),
-    ).toBeUndefined();
-  });
+test('getTemporalTickValues returns undefined for a non-time axis', () => {
+  const data: DataRecord[] = [{ [xAxisLabel]: 1712361600000 }];
+  expect(
+    getTemporalTickValues(
+      data,
+      xAxisLabel,
+      AxisType.Category,
+      TimeGranularity.WEEK,
+    ),
+  ).toBeUndefined();
 });
 
-describe('capTickMarks', () => {
-  test('returns values unchanged when within the cap', () => {
-    const values = [1, 2, 3];
-    expect(capTickMarks(values, 60)).toEqual(values);
-  });
+test('getTemporalTickValues returns undefined when there is no time grain', () => {
+  const data: DataRecord[] = [{ [xAxisLabel]: 1712361600000 }];
+  expect(
+    getTemporalTickValues(data, xAxisLabel, AxisType.Time, undefined),
+  ).toBeUndefined();
+});
 
-  test('downsamples to every step-th value when the last value already lands on the step', () => {
-    const values = Array.from({ length: 261 }, (_, i) => i);
-    // step = ceil(261 / 60) = 5, and 260 is already a multiple of 5, so
-    // nothing needs to be appended for the last bucket.
-    expect(capTickMarks(values, 60)).toEqual(
-      Array.from({ length: 53 }, (_, i) => i * 5),
-    );
-  });
+test('getTemporalTickValues returns undefined for a non-weekly time grain', () => {
+  const data: DataRecord[] = [{ [xAxisLabel]: 1712361600000 }];
+  expect(
+    getTemporalTickValues(
+      data,
+      xAxisLabel,
+      AxisType.Time,
+      TimeGranularity.MONTH,
+    ),
+  ).toBeUndefined();
+});
 
-  test('appends the last value when it does not land on the step', () => {
-    const values = Array.from({ length: 262 }, (_, i) => i);
-    // step = ceil(262 / 60) = 5, stepping lands on 0..260, and the true last
-    // value (261) is appended on top since it isn't a multiple of 5.
-    expect(capTickMarks(values, 60)).toEqual([
-      ...Array.from({ length: 53 }, (_, i) => i * 5),
-      261,
-    ]);
-  });
+test('getTemporalTickValues returns sorted, de-duplicated bucket timestamps for numbers and Dates', () => {
+  const t0 = Date.UTC(2026, 3, 6);
+  const t1 = Date.UTC(2026, 3, 13);
+  const data: DataRecord[] = [
+    { [xAxisLabel]: t1 },
+    { [xAxisLabel]: new Date(t0) },
+    { [xAxisLabel]: t0 }, // duplicate of the Date row above
+  ];
+  expect(
+    getTemporalTickValues(
+      data,
+      xAxisLabel,
+      AxisType.Time,
+      TimeGranularity.WEEK,
+    ),
+  ).toEqual([t0, t1]);
+});
 
-  test('maxTicks is not a hard bound once the last value has to be appended', () => {
-    const values = Array.from({ length: 300 }, (_, i) => i);
-    // step = ceil(300 / 60) = 5, which already lands on 60 stepped values
-    // (0..295) plus the appended last value (299), totaling 61 — one over
-    // maxTicks. Keeping the true last bucket wins over a hard cap.
-    expect(capTickMarks(values, 60)).toHaveLength(61);
-  });
+test('getTemporalTickValues parses a zoned ISO string as the instant it names', () => {
+  const data: DataRecord[] = [{ [xAxisLabel]: '2026-04-06T00:00:00.000Z' }];
+  expect(
+    getTemporalTickValues(
+      data,
+      xAxisLabel,
+      AxisType.Time,
+      TimeGranularity.WEEK,
+    ),
+  ).toEqual([Date.UTC(2026, 3, 6)]);
+});
+
+test('getTemporalTickValues parses a zone-less datetime string as local time, matching ECharts', () => {
+  const data: DataRecord[] = [{ [xAxisLabel]: '2026-04-06T00:00:00' }];
+  expect(
+    getTemporalTickValues(
+      data,
+      xAxisLabel,
+      AxisType.Time,
+      TimeGranularity.WEEK,
+    ),
+  ).toEqual([new Date(2026, 3, 6, 0, 0, 0).getTime()]);
+});
+
+test('getTemporalTickValues parses a bare date string as local midnight, matching ECharts rather than native Date', () => {
+  // `new Date('2026-04-06')` is UTC, but ECharts parses it as local time.
+  // jest.config.js fixes the test TZ to America/New_York, so they disagree.
+  const data: DataRecord[] = [{ [xAxisLabel]: '2026-04-06' }];
+  const localMidnight = new Date(2026, 3, 6).getTime();
+  expect(localMidnight).not.toEqual(new Date('2026-04-06').getTime());
+  expect(
+    getTemporalTickValues(
+      data,
+      xAxisLabel,
+      AxisType.Time,
+      TimeGranularity.WEEK,
+    ),
+  ).toEqual([localMidnight]);
+});
+
+test('getTemporalTickValues drops unparseable or nullish values and returns undefined when none remain', () => {
+  const data: DataRecord[] = [
+    { [xAxisLabel]: 'not-a-date' },
+    { [xAxisLabel]: null },
+  ];
+  expect(
+    getTemporalTickValues(
+      data,
+      xAxisLabel,
+      AxisType.Time,
+      TimeGranularity.WEEK,
+    ),
+  ).toBeUndefined();
+});
+
+test('capTickMarks returns values unchanged when within the cap', () => {
+  const values = [1, 2, 3];
+  expect(capTickMarks(values, 60)).toEqual(values);
+});
+
+test('capTickMarks downsamples to every step-th value when the last value already lands on the step', () => {
+  const values = Array.from({ length: 261 }, (_, i) => i);
+  // step = ceil(261 / 60) = 5, and 260 is already a multiple of 5, so
+  // nothing needs to be appended for the last bucket.
+  expect(capTickMarks(values, 60)).toEqual(
+    Array.from({ length: 53 }, (_, i) => i * 5),
+  );
+});
+
+test('capTickMarks appends the last value when it does not land on the step', () => {
+  const values = Array.from({ length: 262 }, (_, i) => i);
+  // step = ceil(262 / 60) = 5, stepping lands on 0..260, and the true last
+  // value (261) is appended on top since it isn't a multiple of 5.
+  expect(capTickMarks(values, 60)).toEqual([
+    ...Array.from({ length: 53 }, (_, i) => i * 5),
+    261,
+  ]);
+});
+
+test('capTickMarks maxTicks is not a hard bound once the last value has to be appended', () => {
+  const values = Array.from({ length: 300 }, (_, i) => i);
+  // step = ceil(300 / 60) = 5, which already lands on 60 stepped values
+  // (0..295) plus the appended last value (299), totaling 61 — one over
+  // maxTicks. Keeping the true last bucket wins over a hard cap.
+  expect(capTickMarks(values, 60)).toHaveLength(61);
 });
 
 test('getMinAndMaxFromBounds returns empty object when not truncating', () => {
@@ -2272,34 +2235,32 @@ test('getMinAndMaxFromBounds returns automatic lower bound when truncating', () 
   });
 });
 
-describe('getTimeCompareStackId', () => {
-  test('returns the defaultId when timeCompare is empty', () => {
-    const result = getTimeCompareStackId('default', []);
-    expect(result).toEqual('default');
-  });
+test('getTimeCompareStackId returns the defaultId when timeCompare is empty', () => {
+  const result = getTimeCompareStackId('default', []);
+  expect(result).toEqual('default');
+});
 
-  test('returns the defaultId when no value in timeCompare is included in name', () => {
-    const result = getTimeCompareStackId(
-      'default',
-      ['compare1', 'compare2'],
-      'test__name',
-    );
-    expect(result).toEqual('default');
-  });
+test('getTimeCompareStackId returns the defaultId when no value in timeCompare is included in name', () => {
+  const result = getTimeCompareStackId(
+    'default',
+    ['compare1', 'compare2'],
+    'test__name',
+  );
+  expect(result).toEqual('default');
+});
 
-  test('returns the first value in timeCompare that is included in name', () => {
-    const result = getTimeCompareStackId(
-      'default',
-      ['compare1', 'compare2'],
-      'test__compare1',
-    );
-    expect(result).toEqual('compare1');
-  });
+test('getTimeCompareStackId returns the first value in timeCompare that is included in name', () => {
+  const result = getTimeCompareStackId(
+    'default',
+    ['compare1', 'compare2'],
+    'test__compare1',
+  );
+  expect(result).toEqual('compare1');
+});
 
-  test('handles name being a number', () => {
-    const result = getTimeCompareStackId('default', ['123', '456'], 123);
-    expect(result).toEqual('123');
-  });
+test('getTimeCompareStackId handles name being a number', () => {
+  const result = getTimeCompareStackId('default', ['123', '456'], 123);
+  expect(result).toEqual('123');
 });
 
 const forecastValue = [
@@ -2387,27 +2348,22 @@ test('getAreaScaledSymbolSize handles degenerate extents and bad values', () => 
   );
 });
 
-describe('measureTextWidth caching', () => {
-  // jsdom does not implement canvas measurement, so stub document.createElement
-  // to hand back a fake 2d context whose measureText call count/args we can
-  // assert on -- that's the only way to observe a cache hit vs. a recompute.
-  let measureText: jest.Mock;
-  let createElementSpy: jest.SpyInstance;
+// jsdom does not implement canvas measurement, so stub document.createElement
+// to hand back a fake 2d context whose measureText call count/args we can
+// assert on -- that's the only way to observe a cache hit vs. a recompute.
+const stubCanvasMeasureText = () => {
+  const measureText = jest.fn((text: string) => ({ width: text.length * 7 }));
+  const createElementSpy = jest
+    .spyOn(document, 'createElement')
+    .mockImplementation(
+      () => ({ getContext: () => ({ font: '', measureText }) }) as never,
+    );
+  return { measureText, restore: () => createElementSpy.mockRestore() };
+};
 
-  beforeEach(() => {
-    measureText = jest.fn((text: string) => ({ width: text.length * 7 }));
-    createElementSpy = jest
-      .spyOn(document, 'createElement')
-      .mockImplementation(
-        () => ({ getContext: () => ({ font: '', measureText }) }) as never,
-      );
-  });
-
-  afterEach(() => {
-    createElementSpy.mockRestore();
-  });
-
-  test('caches by [fontFamily, fontSizeSM, text] and skips remeasuring on a hit', () => {
+test('measureTextWidth caching caches by [fontFamily, fontSizeSM, text] and skips remeasuring on a hit', () => {
+  const { measureText, restore } = stubCanvasMeasureText();
+  try {
     expect(measureTextWidth('Category A', theme)).toBe(70);
     expect(measureTextWidth('Category A', theme)).toBe(70);
     expect(measureText).toHaveBeenCalledTimes(1);
@@ -2415,9 +2371,14 @@ describe('measureTextWidth caching', () => {
     // A different theme is a different cache key, so it does remeasure.
     measureTextWidth('Category A', { ...theme, fontSizeSM: 20 });
     expect(measureText).toHaveBeenCalledTimes(2);
-  });
+  } finally {
+    restore();
+  }
+});
 
-  test('evicts the least-recently-used entry once the cache is full', () => {
+test('measureTextWidth caching evicts the least-recently-used entry once the cache is full', () => {
+  const { measureText, restore } = stubCanvasMeasureText();
+  try {
     // Fill the cache (2000 entries) then measure one more distinct label --
     // whichever key gets evicted must be remeasured on its next lookup.
     for (let i = 0; i < 2000; i += 1) {
@@ -2435,76 +2396,90 @@ describe('measureTextWidth caching', () => {
     // A more recently used entry is still cached.
     measureTextWidth('label-1999', theme);
     expect(measureText).toHaveBeenCalledTimes(2);
-  });
+  } finally {
+    restore();
+  }
 });
 
-describe('measureTextInkWidth', () => {
-  let getContext: jest.SpyInstance;
-
-  afterEach(() => {
-    getContext.mockRestore();
-  });
-
-  test('uses the ink extent when it exceeds the advance width', () => {
-    getContext = jest
-      .spyOn(HTMLCanvasElement.prototype, 'getContext')
-      .mockReturnValue({
-        measureText: () => ({
-          width: 10,
-          actualBoundingBoxLeft: 5,
-          actualBoundingBoxRight: 45,
-        }),
-      } as never);
+test('measureTextInkWidth uses the ink extent when it exceeds the advance width', () => {
+  const getContext = jest
+    .spyOn(HTMLCanvasElement.prototype, 'getContext')
+    .mockReturnValue({
+      measureText: () => ({
+        width: 10,
+        actualBoundingBoxLeft: 5,
+        actualBoundingBoxRight: 45,
+      }),
+    } as never);
+  try {
     expect(measureTextInkWidth('label', theme)).toBe(50);
-  });
+  } finally {
+    getContext.mockRestore();
+  }
+});
 
-  test('keeps the advance width when it exceeds the ink extent', () => {
-    getContext = jest
-      .spyOn(HTMLCanvasElement.prototype, 'getContext')
-      .mockReturnValue({
-        measureText: () => ({
-          width: 30,
-          actualBoundingBoxLeft: 0,
-          actualBoundingBoxRight: 20,
-        }),
-      } as never);
+test('measureTextInkWidth keeps the advance width when it exceeds the ink extent', () => {
+  const getContext = jest
+    .spyOn(HTMLCanvasElement.prototype, 'getContext')
+    .mockReturnValue({
+      measureText: () => ({
+        width: 30,
+        actualBoundingBoxLeft: 0,
+        actualBoundingBoxRight: 20,
+      }),
+    } as never);
+  try {
     expect(measureTextInkWidth('label', theme)).toBe(30);
-  });
+  } finally {
+    getContext.mockRestore();
+  }
+});
 
-  test('falls back to the advance width when bounding-box metrics are absent', () => {
-    getContext = jest
-      .spyOn(HTMLCanvasElement.prototype, 'getContext')
-      .mockReturnValue({ measureText: () => ({ width: 42 }) } as never);
+test('measureTextInkWidth falls back to the advance width when bounding-box metrics are absent', () => {
+  const getContext = jest
+    .spyOn(HTMLCanvasElement.prototype, 'getContext')
+    .mockReturnValue({ measureText: () => ({ width: 42 }) } as never);
+  try {
     const width = measureTextInkWidth('label', theme);
     expect(width).not.toBeNaN();
     expect(width).toBe(42);
-  });
+  } finally {
+    getContext.mockRestore();
+  }
+});
 
-  test('falls back to an approximate width when canvas is unavailable', () => {
-    getContext = jest
-      .spyOn(HTMLCanvasElement.prototype, 'getContext')
-      .mockReturnValue(null);
+test('measureTextInkWidth falls back to an approximate width when canvas is unavailable', () => {
+  const getContext = jest
+    .spyOn(HTMLCanvasElement.prototype, 'getContext')
+    .mockReturnValue(null);
+  try {
     expect(measureTextInkWidth('label', theme)).toBeCloseTo(
       'label'.length * theme.fontSizeSM * 0.62,
     );
-  });
+  } finally {
+    getContext.mockRestore();
+  }
+});
 
-  test('measures with the theme small font', () => {
-    let capturedFont = '';
-    getContext = jest
-      .spyOn(HTMLCanvasElement.prototype, 'getContext')
-      .mockReturnValue({
-        set font(value: string) {
-          capturedFont = value;
-        },
-        get font() {
-          return capturedFont;
-        },
-        measureText: () => ({ width: 1 }),
-      } as never);
+test('measureTextInkWidth measures with the theme small font', () => {
+  let capturedFont = '';
+  const getContext = jest
+    .spyOn(HTMLCanvasElement.prototype, 'getContext')
+    .mockReturnValue({
+      set font(value: string) {
+        capturedFont = value;
+      },
+      get font() {
+        return capturedFont;
+      },
+      measureText: () => ({ width: 1 }),
+    } as never);
+  try {
     measureTextInkWidth('label', theme);
     expect(capturedFont).toBe(`${theme.fontSizeSM}px ${theme.fontFamily}`);
-  });
+  } finally {
+    getContext.mockRestore();
+  }
 });
 
 test('sortRows by axis value is case-sensitive', () => {

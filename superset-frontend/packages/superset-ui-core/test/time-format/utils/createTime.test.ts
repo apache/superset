@@ -19,38 +19,35 @@
 
 import createTime from '../../../src/time-format/utils/createTime';
 
-describe('createTime(mode, year, month, date, hours, minutes, seconds, milliseconds)', () => {
-  describe('mode', () => {
-    test('creates UTC time when mode==="utc"', () => {
-      const time = createTime('utc', 2020, 5, 15);
-      expect(time.getUTCFullYear()).toEqual(2020);
-      expect(time.getUTCMonth()).toEqual(5);
-      expect(time.getUTCDate()).toEqual(15);
-    });
-    test('creates local time when mode==="local"', () => {
-      const time = createTime('local', 2020, 5, 15);
-      expect(time.getFullYear()).toEqual(2020);
-      expect(time.getMonth()).toEqual(5);
-      expect(time.getDate()).toEqual(15);
-    });
-  });
-  test('sets all the date parts', () => {
-    const time = createTime('local', 2020, 5, 15, 1, 2, 3, 4);
-    expect(time.getFullYear()).toEqual(2020);
-    expect(time.getMonth()).toEqual(5);
-    expect(time.getDate()).toEqual(15);
-    expect(time.getHours()).toEqual(1);
-    expect(time.getMinutes()).toEqual(2);
-    expect(time.getSeconds()).toEqual(3);
-    expect(time.getMilliseconds()).toEqual(4);
-  });
-  test('sets default values for date parts', () => {
-    const time = createTime('utc', 2020);
-    expect(time.getUTCMonth()).toEqual(0);
-    expect(time.getUTCDate()).toEqual(1);
-    expect(time.getUTCHours()).toEqual(0);
-    expect(time.getUTCMinutes()).toEqual(0);
-    expect(time.getUTCSeconds()).toEqual(0);
-    expect(time.getUTCMilliseconds()).toEqual(0);
-  });
+test('createTime(mode, year, month, date, hours, minutes, seconds, milliseconds) mode creates UTC time when mode==="utc"', () => {
+  const time = createTime('utc', 2020, 5, 15);
+  expect(time.getUTCFullYear()).toEqual(2020);
+  expect(time.getUTCMonth()).toEqual(5);
+  expect(time.getUTCDate()).toEqual(15);
+});
+test('createTime(mode, year, month, date, hours, minutes, seconds, milliseconds) mode creates local time when mode==="local"', () => {
+  const time = createTime('local', 2020, 5, 15);
+  expect(time.getFullYear()).toEqual(2020);
+  expect(time.getMonth()).toEqual(5);
+  expect(time.getDate()).toEqual(15);
+});
+
+test('createTime(mode, year, month, date, hours, minutes, seconds, milliseconds) sets all the date parts', () => {
+  const time = createTime('local', 2020, 5, 15, 1, 2, 3, 4);
+  expect(time.getFullYear()).toEqual(2020);
+  expect(time.getMonth()).toEqual(5);
+  expect(time.getDate()).toEqual(15);
+  expect(time.getHours()).toEqual(1);
+  expect(time.getMinutes()).toEqual(2);
+  expect(time.getSeconds()).toEqual(3);
+  expect(time.getMilliseconds()).toEqual(4);
+});
+test('createTime(mode, year, month, date, hours, minutes, seconds, milliseconds) sets default values for date parts', () => {
+  const time = createTime('utc', 2020);
+  expect(time.getUTCMonth()).toEqual(0);
+  expect(time.getUTCDate()).toEqual(1);
+  expect(time.getUTCHours()).toEqual(0);
+  expect(time.getUTCMinutes()).toEqual(0);
+  expect(time.getUTCSeconds()).toEqual(0);
+  expect(time.getUTCMilliseconds()).toEqual(0);
 });
