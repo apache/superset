@@ -47,10 +47,11 @@ export interface PluginFilterSelectCustomizeProps {
   creatable: boolean;
   multiSelect: boolean;
   defaultToFirstItem: boolean;
+  autoSelectSingleValue?: boolean;
   searchAllOptions: boolean;
   sortAscending?: boolean;
   sortMetric?: string;
-  operatorType?: SelectFilterOperatorType;
+  operatorType?: SelectFilterOperatorType | null;
 }
 
 export type PluginFilterSelectQueryFormData = QueryFormData &
@@ -87,6 +88,7 @@ export const DEFAULT_FORM_DATA: PluginFilterSelectCustomizeProps = {
   enableEmptyFilter: false,
   inverseSelection: false,
   defaultToFirstItem: false,
+  autoSelectSingleValue: false,
   creatable: true,
   multiSelect: true,
   searchAllOptions: false,

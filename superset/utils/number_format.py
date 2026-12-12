@@ -395,7 +395,8 @@ def format_smart_number(value: float, signed: bool = False) -> str:
 
     The notation is chosen by magnitude: SI prefixes (with ``G`` shown as ``B``)
     for ``abs(value) >= 1000``, two decimals down to ``1``, four decimals down to
-    ``0.001``, a micro (``µ``) suffix down to ``1e-6``, and SI prefixes again
+    ``0.001`` (and for values that would round to ``1000µ``), a micro (``µ``)
+    suffix down to ``1e-6``, and SI prefixes again
     below that. When ``signed`` is set, positive values are prefixed with ``+``.
     Mirrors ``number-format/factories/createSmartNumberFormatter.ts``.
 
@@ -409,7 +410,7 @@ def format_smart_number(value: float, signed: bool = False) -> str:
             body = format_si(value, 3, trim=True, billions=True)
         elif absolute >= 1:
             body = trim_trailing_zeros(format(quantize_half_up(value, 2), ".2f"))
-        elif absolute >= 0.001:
+        elif absolute >= 0.001 or round_to_significant(absolute * 1000000, 3) >= 1000:
             body = trim_trailing_zeros(format(quantize_half_up(value, 4), ".4f"))
         elif absolute > 0.000001:
             body = format_si(value * 1000000, 3, trim=True) + "µ"

@@ -821,9 +821,9 @@ class BaseSupersetModelRestApi(BaseSupersetApiMixin, ModelRestApi):
         client-supplied negative page (e.g. ``q=(page:-1)``) flows straight
         into the query and Postgres raises
         ``InvalidRowCountInResultOffsetClause`` ("OFFSET must not be
-        negative"), surfacing as an unhandled 500
-        (SUPERSET-PYTHON-1CKR) instead of a 400. Overriding here covers
-        every endpoint that calls ``_handle_page_args``/``_sanitize_page_args``
+        negative"), surfacing as an unhandled 500 instead of a 400.
+        Overriding here covers every endpoint that calls
+        ``_handle_page_args``/``_sanitize_page_args``
         (``get_list``, ``related``, ``distinct``) for all REST API
         subclasses, not just charts.
         """
