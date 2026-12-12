@@ -32,7 +32,12 @@ export default function needScrollBar({
   scrollBarSize: number;
   innerWidth: number;
 }): [boolean, boolean] {
-  const hasVerticalScroll = innerHeight > height;
+  // A horizontal scrollbar takes `scrollBarSize` of the container's height,
+  // so content that fits vertically on its own can still overflow once the
+  // horizontal scrollbar is drawn.
+  const hasVerticalScroll =
+    innerHeight > height ||
+    (innerWidth > width && innerHeight + scrollBarSize > height);
   const hasHorizontalScroll =
     innerWidth > width - (hasVerticalScroll ? scrollBarSize : 0);
   return [hasVerticalScroll, hasHorizontalScroll];
