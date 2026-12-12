@@ -44,6 +44,7 @@ import {
   ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -981,6 +982,15 @@ export interface CanvasGridSurfaceProps {
   labelOf?: (nodeId: string) => string;
   /** Each changed widget's change in the draft, for its mark. */
   marks?: Record<string, DraftChange['kind']>;
+  /**
+   * Says which child, if any, shares this grid's container's top-right
+   * corner -- the one `stepsAside` steps clear of the container's handles.
+   * Only this grid knows: the answer turns on the `chromeAbove` its
+   * container's renderer asked for, which the grid that draws that container
+   * has not been told. Reported, not acted on here, for the same reason the
+   * extent is: the container's mark is drawn by a different grid.
+   */
+  onCornerChild?: (parentId: string, childId: string | undefined) => void;
   onPlace: (
     nodeId: string,
     placement: GridPlacement,
@@ -1028,6 +1038,7 @@ export default function CanvasGridSurface({
   parentId,
   isContainer = () => false,
   labelOf = nodeId => nodeId,
+  onCornerChild,
   onPlace,
   onSwap,
   onMove,
@@ -1789,6 +1800,21 @@ export default function CanvasGridSurface({
     setExtent(parentId, needed + chromeRows);
     return () => setExtent(parentId, undefined);
   }, [setExtent, parentId, needed, chromeRows]);
+
+  // Geometry only, never what anything is marked with: whoever reads this
+  // decides what to do about the marks, and a corner that moved with them
+  // would answer differently each time one was dropped.
+  const cornerChild = childIds.find(childId =>
+    stepsAside(depth, placements[childId], columns, chromeAbove),
+  );
+  // Before the browser paints, unlike the extent above: what reads this
+  // decides whether a mark is drawn, and a frame drawn before the answer
+  // arrived is the duplicate label this reports in order to prevent.
+  useLayoutEffect(() => {
+    if (onCornerChild === undefined) return undefined;
+    onCornerChild(parentId, cornerChild);
+    return () => onCornerChild(parentId, undefined);
+  }, [onCornerChild, parentId, cornerChild]);
 
   return (
     <Grid

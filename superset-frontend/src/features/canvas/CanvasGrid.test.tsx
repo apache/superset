@@ -1410,6 +1410,146 @@ test('a canvas at rest shows the marks of its containers too', () => {
   ).toBeNull();
 });
 
+/**
+ * A chrome-less container holding one widget that fills its first row and
+ * reaches its last column -- the shape a filter bar holding a single filter
+ * takes, and the one place a container's mark and its child's are drawn in
+ * the same corner.
+ */
+const cornerContainer = (
+  changes: DraftChange[],
+  childColSpan = 24,
+  title?: string,
+): CanvasDefinitionResult => {
+  const placements = {
+    bar: { col: 1, row: 1, colSpan: 24, rowSpan: 1 },
+    field: { col: 1, row: 1, colSpan: childColSpan, rowSpan: 1 },
+  };
+  return {
+    version: 1,
+    revision: 1,
+    definition: {
+      version: 1,
+      root: {
+        layout: { columns: 24, gap: 16, rowUnit: 40 },
+        children: ['bar'],
+      },
+      nodes: {
+        bar: {
+          widgetType: 'group',
+          schemaVersion: 1,
+          props: title === undefined ? {} : { title },
+          layout: {},
+          children: ['field'],
+        },
+        field: {
+          widgetType: 'test.chart',
+          schemaVersion: 1,
+          props: {},
+          layout: {},
+        },
+      },
+      interactions: { filters: {}, crossFilters: {}, customizations: {} },
+      settings,
+    },
+    filterScopes: {},
+    crossFilterScopes: {},
+    customizationScopes: {},
+    eventScopes: {},
+    placements,
+    layouts: placements,
+    childOrder: { root: ['bar'], bar: ['field'] },
+    widgetTypes: { bar: 'group', field: 'test.chart' },
+    gridColumns: { bar: 24 },
+    layoutConstraints: {},
+    canEdit: true,
+    changes,
+  };
+};
+
+test('a container whose corner a marked widget took wears no mark of its own', () => {
+  // Two marks in one corner read as one widget wearing two labels, and the
+  // widget's own handles -- stepped aside only far enough to clear the
+  // container's -- paint over the container's mark the moment it is hovered.
+  // The innermost wins the shared spot, as its handles already do.
+  const { container } = renderGrid(
+    emptyScopeValues(),
+    jest.fn(),
+    cornerContainer([
+      { kind: 'new', nodeId: 'bar', by: 'ai' },
+      { kind: 'new', nodeId: 'field', by: 'ai' },
+    ]),
+    jest.fn(),
+    true,
+  );
+
+  expect(screen.getAllByTestId('canvas-widget-mark')).toHaveLength(1);
+  expect(markOf(container, 'field')).toHaveTextContent('New');
+  expect(markOf(container, 'bar')).toBeUndefined();
+});
+
+test('a container keeps its mark when the marked widget is clear of its corner', () => {
+  // Nothing is shared, so nothing is given up: a widget that stops short of
+  // the container's last column wears its mark in its own corner.
+  const { container } = renderGrid(
+    emptyScopeValues(),
+    jest.fn(),
+    cornerContainer(
+      [
+        { kind: 'new', nodeId: 'bar', by: 'ai' },
+        { kind: 'new', nodeId: 'field', by: 'ai' },
+      ],
+      6,
+    ),
+    jest.fn(),
+    true,
+  );
+
+  expect(screen.getAllByTestId('canvas-widget-mark')).toHaveLength(2);
+  expect(markOf(container, 'bar')).toHaveTextContent('New');
+  expect(markOf(container, 'field')).toHaveTextContent('New');
+});
+
+test('a container whose chrome lifts its mark clear of the corner keeps it', () => {
+  // A title takes the strip the container's mark sits in, a row above its
+  // first child's box, so the two were never in one corner and there is
+  // nothing to give up. The grid inside the container is the only thing that
+  // knows its renderer drew that strip.
+  const { container } = renderGrid(
+    emptyScopeValues(),
+    jest.fn(),
+    cornerContainer(
+      [
+        { kind: 'new', nodeId: 'bar', by: 'ai' },
+        { kind: 'new', nodeId: 'field', by: 'ai' },
+      ],
+      24,
+      'Revenue',
+    ),
+    jest.fn(),
+    true,
+  );
+
+  expect(screen.getAllByTestId('canvas-widget-mark')).toHaveLength(2);
+  expect(markOf(container, 'bar')).toHaveTextContent('New');
+  expect(markOf(container, 'field')).toHaveTextContent('New');
+});
+
+test('a container whose corner holds an unmarked widget keeps its mark', () => {
+  // The duplicate is what is dropped, not the container's news: with only
+  // the container changed there is one mark to show and it stays.
+  const { container } = renderGrid(
+    emptyScopeValues(),
+    jest.fn(),
+    cornerContainer([{ kind: 'moved', nodeId: 'bar', by: 'user' }]),
+    jest.fn(),
+    true,
+  );
+
+  expect(screen.getAllByTestId('canvas-widget-mark')).toHaveLength(1);
+  expect(markOf(container, 'bar')).toHaveTextContent('Moved');
+});
+
 test("an extension's own group is marked like the built-in one", () => {
   // It replaces the built-in renderer and knows nothing of the mark, which
   // is why the mark is never handed to a renderer to draw.
