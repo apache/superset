@@ -22,7 +22,8 @@ import re
 import time
 from contextlib import nullcontext
 from datetime import timedelta
-from typing import Any, cast, ClassVar, Sequence, TYPE_CHECKING
+from functools import partial
+from typing import Any, Callable, cast, ClassVar, Sequence, TYPE_CHECKING
 
 import pandas as pd
 import pyarrow as pa
@@ -115,6 +116,8 @@ from superset.utils.timing_metrics import (
 )
 
 if TYPE_CHECKING:
+    from sqlalchemy.engine import Engine
+
     from superset.common.query_context import QueryContext
     from superset.common.query_object import QueryObject
     from superset.daos.datasource import Datasource
@@ -630,11 +633,12 @@ class QueryContextProcessor:
         annotation_force_query: bool,
         force_cached: bool | None,
         data_acquisition_ns: int | None,
+        live_cache_key: Callable[[str], str | None] | None = None,
     ) -> tuple[dict[str, Any], int | None]:
         """
         Resolve annotation data under its own cache entry, marking ``cache`` as
         failed on a validation error and folding the time into the data
-        acquisition total.
+        acquisition total unless the payload came from the cache.
         """
         annotation_data: dict[str, Any] = {}
         if (
@@ -643,6 +647,7 @@ class QueryContextProcessor:
             and cache.status != QueryStatus.FAILED
         ):
             annotation_start_ns = time.perf_counter_ns()
+            served_from_cache: list[bool] = []
             try:
                 with timed("chart_data.query.annotations"):
                     annotation_data = self._get_annotation_data_cached(
@@ -652,6 +657,8 @@ class QueryContextProcessor:
                         force_cached=force_cached,
                         timeout=self.get_cache_timeout(),
                         datasource_uid=self._qc_datasource.uid,
+                        live_cache_key=live_cache_key,
+                        served_from_cache=served_from_cache,
                     )
             except SemanticResultCompletenessError:
                 raise
@@ -660,11 +667,40 @@ class QueryContextProcessor:
                 cache.status = QueryStatus.FAILED
             finally:
                 # Annotation work is part of data acquisition, summed with the
-                # dataframe time when both ran.
-                data_acquisition_ns = (data_acquisition_ns or 0) + max(
-                    0, time.perf_counter_ns() - annotation_start_ns
-                )
+                # dataframe time when both ran. A payload read from the cache
+                # queried no datasource, so a full cache hit keeps reporting
+                # no acquisition time (and so its cache age).
+                if not served_from_cache:
+                    data_acquisition_ns = (data_acquisition_ns or 0) + max(
+                        0, time.perf_counter_ns() - annotation_start_ns
+                    )
         return annotation_data, data_acquisition_ns
+
+    @staticmethod
+    def _schema_moved(schema_reads: list[tuple[Engine, str]]) -> bool:
+        """
+        Whether execution discovered a default schema other than the one a
+        cold worker borrowed while computing its cache keys.
+        """
+        return any(
+            engine.dialect.default_schema_name is not None
+            and engine.dialect.default_schema_name != shared_schema
+            for engine, shared_schema in schema_reads
+        )
+
+    def _live_annotation_key(
+        self,
+        query_obj: QueryObject,
+        schema_reads: list[tuple[Engine, str]],
+        cache_key: str,
+    ) -> str | None:
+        """
+        The key to store annotation records under after a live fetch: bound to
+        the live RLS, as the dataframe entry is, when the schema moved.
+        """
+        if self._schema_moved(schema_reads):
+            return self.annotation_cache_key(query_obj)
+        return cache_key
 
     def _get_df_payload_result(
         self,
@@ -799,15 +835,10 @@ class QueryContextProcessor:
                 phases["data_acquisition_ns"] = data_acquisition_ns
 
             if cache.status != QueryStatus.FAILED:
-                # Execution can discover a different schema than a cold worker
-                # borrowed for its key. Bind the stored rows to the live RLS.
+                # Bind the stored rows to the live RLS.
                 cache_key = (
                     cast(str, self.query_cache_key(query_obj))
-                    if any(
-                        engine.dialect.default_schema_name is not None
-                        and engine.dialect.default_schema_name != shared_schema
-                        for engine, shared_schema in schema_reads
-                    )
+                    if self._schema_moved(schema_reads)
                     else cache_key
                 )
                 cache.set_query_result(
@@ -835,6 +866,7 @@ class QueryContextProcessor:
             annotation_force_query=annotation_force_query,
             force_cached=force_cached,
             data_acquisition_ns=data_acquisition_ns,
+            live_cache_key=partial(self._live_annotation_key, query_obj, schema_reads),
         )
 
         payload_assembly_start_ns = time.perf_counter_ns()
@@ -1344,10 +1376,18 @@ class QueryContextProcessor:
         force_cached: bool | None,
         timeout: int | None,
         datasource_uid: str | None,
+        live_cache_key: Callable[[str], str | None] | None = None,
+        served_from_cache: list[bool] | None = None,
     ) -> dict[str, Any]:
         """
         Fetch this query's annotation-layer payload, cached under its own
         (user/RLS-scoped) entry, separate from the shared dataframe cache.
+
+        :param live_cache_key: called with ``cache_key`` after a live fetch;
+            returns the key to store the payload under once execution has
+            settled its schema, or ``None`` to skip storing it
+        :param served_from_cache: ``True`` is appended to it when the payload
+            is read from the cache
 
         A ``None`` ``cache_key`` means some layer's access scope could not be
         resolved (see :meth:`_annotation_source_scope`), so there is no key
@@ -1371,6 +1411,8 @@ class QueryContextProcessor:
                 cached_value = None
             if cached_value is not None:
                 current_app.config["STATS_LOGGER"].incr("loading_from_cache")
+                if served_from_cache is not None:
+                    served_from_cache.append(True)
                 return cached_value.get("annotation_data", {})
 
         if force_cached:
@@ -1381,6 +1423,11 @@ class QueryContextProcessor:
             raise CacheLoadError("Error loading annotation data from cache")
 
         annotation_data = self.get_annotation_data(query_obj)
+        if live_cache_key is not None:
+            live_key = live_cache_key(cache_key)
+            if live_key is None:
+                return annotation_data
+            cache_key = live_key
         persisted = set_and_log_cache(
             cache_manager.data_cache,
             cache_key,

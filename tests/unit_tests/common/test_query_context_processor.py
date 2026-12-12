@@ -5323,6 +5323,74 @@ def test_get_df_payload_result_sums_dataframe_and_annotation_acquisition() -> No
     assert result.timing.data_acquisition_ns == 50
 
 
+def test_get_df_payload_result_full_cache_hit_reports_no_acquisition() -> None:
+    """When both the dataframe and the annotation entry come from the cache,
+    no datasource was queried, so ``data_acquisition_ns`` stays ``None`` and
+    the response reports the cache age instead of a query time."""
+    processor, query_obj, cache = _annotated_payload_fixture()
+    with (
+        patch("superset.common.query_context_processor.cache_manager") as cm,
+        patch.object(processor, "get_annotation_data") as mock_live,
+    ):
+        cm.data_cache.get.return_value = {"annotation_data": {"cached": 1}}
+        result = _run_annotated_payload(processor, query_obj, cache)
+    mock_live.assert_not_called()
+    assert result.payload["annotation_data"] == {"cached": 1}
+    assert result.timing.data_acquisition_ns is None
+
+
+def test_get_df_payload_result_rekeys_annotations_after_schema_discovery() -> None:
+    """When the live annotation fetch discovers a default schema other than the
+    one borrowed for its key, the annotation entry and its force marker are
+    written under the key recomputed for the live schema, as the dataframe
+    entry is."""
+    from contextlib import contextmanager
+
+    processor, query_obj, cache = _annotated_payload_fixture()
+    engine = MagicMock()
+    engine.dialect.default_schema_name = None
+
+    @contextmanager
+    def schema_reads() -> Iterator[list[Any]]:
+        yield [(engine, "shared")]
+
+    def fetch_live(_: Any) -> dict[str, Any]:
+        engine.dialect.default_schema_name = "live"
+        return {"live": 1}
+
+    with (
+        patch(
+            "superset.common.query_context_processor.track_default_schema_cache_reads",
+            schema_reads,
+        ),
+        patch(
+            "superset.common.query_context_processor.QueryCacheManager"
+        ) as mock_cache_manager,
+        patch("superset.common.query_context_processor.cache_manager") as cm,
+        patch(
+            "superset.common.query_context_processor.set_and_log_cache",
+            return_value=True,
+        ) as mock_set,
+        patch.object(query_obj, "validate", return_value=None),
+        patch.object(processor, "query_cache_key", return_value="df-key"),
+        patch.object(
+            processor,
+            "annotation_cache_key",
+            side_effect=["ann-key-borrowed", "ann-key-live"],
+        ),
+        patch.object(processor, "get_cache_timeout", return_value=3600),
+        patch.object(processor, "get_annotation_data", side_effect=fetch_live),
+        patch.object(processor, "_mark_force_executed") as mock_mark,
+    ):
+        mock_cache_manager.get.return_value = cache
+        cm.data_cache.get.return_value = None
+        result = processor.get_df_payload_result(query_obj, force_cached=False)
+
+    assert result.payload["annotation_data"] == {"live": 1}
+    assert mock_set.call_args.args[1] == "ann-key-live"
+    assert mock_mark.call_args.args[1] == "ann-key-live"
+
+
 @pytest.mark.parametrize("persisted", [True, False])
 def test_get_annotation_data_cached_marks_nonce_only_when_persisted(
     processor: QueryContextProcessor, persisted: bool
