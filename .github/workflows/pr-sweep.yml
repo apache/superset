@@ -1,0 +1,184 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+name: "PR Sweep"
+
+# Sets the `lint-check` and `check-hold-label` commit statuses on open PRs
+# from a schedule, instead of one or two runs per PR event. Each tick looks at
+# the open PRs updated since the last successful sweep (all open PRs in the
+# first tick of each hour, or on a dispatch with `all`), and for each:
+# - writes `lint-check` from the title (same regex as pr-lint.yml);
+# - gives a head commit without wiki labels a full wiki pass (roster and path
+#   labels, review requests), like wiki-labeler.yml;
+# - writes `check-hold-label` from the labels, with the same descriptions and
+#   marker as wiki-labeler.yml.
+# A status is only written when it differs from the one on the commit.
+#
+# It runs from the default branch with this file's token and never checks out
+# or runs PR code, so fork PRs need no workflow approval. Statuses and labels
+# written with GITHUB_TOKEN start no other workflows.
+#
+# Rollout, so no PR is ever left without a required status:
+# 1. Shadow mode (PR_SWEEP_WRITE in the first step is 'false'): computes
+#    everything and lists in the job summary what it would write. pr-lint.yml,
+#    wiki-labeler-trigger.yml and wiki-labeler.yml keep setting both statuses.
+# 2. Write mode: both this and the event workflows write the same contexts
+#    with the same results. Dispatch once with `all` to cover every open PR.
+# 3. A follow-up removes pr-lint.yml, wiki-labeler-trigger.yml and the
+#    workflow_run part of wiki-labeler.yml.
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      all:
+        description: "Sweep every open PR, not only those updated since the last sweep"
+        type: boolean
+        default: false
+      write:
+        description: "Write statuses and labels for this run even in shadow mode"
+        type: boolean
+        default: false
+
+# One sweep at a time; GitHub keeps at most one pending, so ticks never pile up.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sweep:
+    name: pr-sweep
+    if: github.repository == 'apache/superset'
+    permissions:
+      actions: read # to find when the last successful sweep started
+      contents: read
+      issues: write # to add roster labels, and to create a label on first use
+      pull-requests: write # to add path labels and request reviews
+      statuses: write # to set lint-check and check-hold-label
+    runs-on: ubuntu-slim
+    steps:
+    - name: Pick shadow or write mode
+      id: mode
+      env:
+        # 'true' turns on writes for scheduled runs (rollout step 2).
+        PR_SWEEP_WRITE: "false"
+        WRITE_INPUT: ${{ inputs.write && 'true' || 'false' }}
+      run: |
+        if [ "$PR_SWEEP_WRITE" = true ] || [ "$WRITE_INPUT" = true ]; then
+          echo "write=yes" >> "$GITHUB_OUTPUT"
+        else
+          echo "write=no" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Check out the sweep and wiki label scripts
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        sparse-checkout: .github
+        sparse-checkout-cone-mode: false
+
+    - name: Find the PRs and set lint-check
+      id: plan
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        ALL: ${{ inputs.all && 'yes' || 'no' }}
+        WRITE: ${{ steps.mode.outputs.write }}
+      with:
+        script: |
+          const sweep = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/pr-sweep.js`);
+          const hourly = context.eventName === 'schedule' && new Date().getUTCMinutes() < 10;
+          await sweep.planStep({ github, context, core }, {
+            write: process.env.WRITE === 'yes',
+            all: process.env.ALL === 'yes' || hourly,
+          });
+
+    # https://github.com/apache/superset/wiki/Label-Rosters
+    - name: Label PRs whose author is on a wiki roster
+      if: ${{ !cancelled() && steps.mode.outputs.write == 'yes' && steps.plan.outputs.full != '' }}
+      continue-on-error: true
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        PRS: ${{ steps.plan.outputs.prs }}
+      with:
+        script: |
+          const sweep = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/pr-sweep.js`);
+          await sweep.rosterStep({ github, context, core }, JSON.parse(process.env.PRS));
+
+    # https://github.com/apache/superset/wiki/Audit-Hold-Paths
+    # Fails if the page cannot be read: these labels gate merges.
+    - name: Read the path rules from the wiki
+      id: paths
+      if: ${{ !cancelled() && steps.mode.outputs.write == 'yes' && (steps.plan.outputs.full != '' || steps.plan.outputs.review != '') }}
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      with:
+        script: |
+          const wiki = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/wiki-labels.js`);
+          await wiki.writePathConfig({ context, core }, { required: ['holds'] });
+
+    - name: Apply the wiki path labels
+      id: holds
+      if: ${{ !cancelled() && steps.mode.outputs.write == 'yes' && steps.plan.outputs.full != '' && steps.paths.outcome == 'success' }}
+      uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+      with:
+        configuration-path: ${{ steps.paths.outputs.config }}
+        pr-number: ${{ steps.plan.outputs.full }}
+        sync-labels: true
+
+    - name: Request reviews from the reviewers named on the wiki
+      if: ${{ !cancelled() && steps.mode.outputs.write == 'yes' && steps.plan.outputs.review != '' && steps.paths.outcome == 'success' }}
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        PATH_REVIEWERS: ${{ steps.paths.outputs.reviewers }}
+        REVIEW: ${{ steps.plan.outputs.review }}
+      with:
+        script: |
+          const sweep = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/pr-sweep.js`);
+          const numbers = process.env.REVIEW.split('\n').filter(Boolean).map(Number);
+          await sweep.reviewStep({ github, context, core }, numbers, process.env.PATH_REVIEWERS);
+
+    # The informational path labels in .github/labeler.yml. These never gate
+    # a merge, so a failure here only warns.
+    - name: Apply the repository path labels
+      if: ${{ !cancelled() && steps.mode.outputs.write == 'yes' && steps.plan.outputs.full != '' }}
+      continue-on-error: true
+      uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+      with:
+        configuration-path: .github/labeler.yml
+        pr-number: ${{ steps.plan.outputs.full }}
+        sync-labels: true
+
+    # A PR that needed a full pass counts as labeled only if the wiki path
+    # labels were applied; otherwise its status fails closed, without the
+    # marker, and the next tick tries again.
+    - name: Set check-hold-label
+      if: ${{ !cancelled() && steps.plan.outputs.prs != '' }}
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        PRS: ${{ steps.plan.outputs.prs }}
+        LABELER_OK: ${{ (steps.mode.outputs.write != 'yes' || steps.holds.outcome == 'success') && 'yes' || 'no' }}
+        WRITE: ${{ steps.mode.outputs.write }}
+      with:
+        script: |
+          const sweep = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/pr-sweep.js`);
+          await sweep.holdStep({ github, context, core }, {
+            prs: JSON.parse(process.env.PRS),
+            labelerOk: process.env.LABELER_OK === 'yes',
+            write: process.env.WRITE === 'yes',
+          });
