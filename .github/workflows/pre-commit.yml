@@ -250,7 +250,10 @@ jobs:
           CHANGED_FILES: ${{ steps.changed_files.outputs.files }}
         run: |
           set +e  # Don't exit immediately on failure
-          export SKIP=type-checking-frontend
+          # zizmor: the zizmor-action job in github-action-validator.yml is
+          # the CI gate for workflow security findings (uploaded to code
+          # scanning); the pre-commit hook stays for local use.
+          export SKIP=type-checking-frontend,zizmor
 
           case "${MODE}" in
             all)
