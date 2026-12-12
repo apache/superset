@@ -1477,6 +1477,7 @@ class DatabricksNativeEngineSpec(DatabricksDynamicBaseEngineSpec):
         database: Database,
         catalog: str | None = None,
         schema: str | None = None,
+        uri: URL | None = None,  # pylint: disable=unused-argument
     ) -> list[str]:
         prequeries = []
         if catalog:

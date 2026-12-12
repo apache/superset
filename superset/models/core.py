@@ -1091,6 +1091,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                         database=self,
                         catalog=catalog,
                         schema=schema,
+                        uri=make_url_safe(sqlalchemy_uri),
                     )
                     # Prequeries attach a per-call ``connect`` listener below
                     # (and remove it on exit). SQLAlchemy's listener collection

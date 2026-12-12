@@ -2561,6 +2561,20 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             }:
                 return True
 
+        # DuckDB session statements: `DISCONNECT`/`CONNECT` re-point the session
+        # (on a quack connection, `DISCONNECT` moves it off the remote server
+        # onto the local in-process DuckDB), and `SET`/`RESET` change session
+        # settings. Gated on the dialect so other engines' `SET` keeps its
+        # classification.
+        if self._dialect == Dialects.DUCKDB and (
+            isinstance(self._parsed, (exp.Disconnect, exp.ConnectTo, exp.Set))
+            or (
+                isinstance(self._parsed, exp.Command)
+                and self._parsed.name.upper().partition(" ")[0] == "RESET"
+            )
+        ):
+            return True
+
         # `SELECT ... INTO new_table FROM ...` parses as `exp.Select` with an
         # `into` arg (Postgres-style CTAS variant). It creates a new table and
         # therefore mutates schema. Only treat it as mutating for dialects where

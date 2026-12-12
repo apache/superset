@@ -1434,6 +1434,7 @@ def test_get_sqla_engine_registers_prequery_event_listener(
         database=database,
         catalog="my_catalog",
         schema="my_schema",
+        uri=make_url("postgresql://"),
     )
     event_listen.assert_called_once_with(mock_engine, "connect", mocker.ANY)
 
