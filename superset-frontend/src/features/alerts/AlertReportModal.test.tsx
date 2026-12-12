@@ -38,10 +38,12 @@ import {
 import reducerIndex from 'spec/helpers/reducerIndex';
 import {
   CHECK_ROUTE,
+  checkedRange,
   checkLimit,
   checkRequestOf,
   checkResult,
   spanFailure,
+  spanLimits,
   unboundedFailure,
   type CheckAnswer,
   type CheckRequest,
@@ -5449,100 +5451,36 @@ const LIMITED_CHECK_ANSWERS: {
     line: 'Admin limit: up to 365 days.',
     answer: {
       limits: {
-        today_span: YEAR_SPAN,
-        use_last: {
-          value: 'DATEADD(DATETIME("today"), -365, day) : today',
-          label: '365 days',
-        },
+        ...spanLimits(YEAR_SPAN),
         line_parts: 'up to 365 days',
       },
       ranges: {
-        [TWO_YEARS]: {
-          since: '2024-11-23T00:00:00',
-          until: '2026-11-23T00:00:00',
-          failures: [spanFailure(YEAR_SPAN, '730 days', '2025-11-23T00:00:00')],
-        },
-        'Current day': {
-          since: '2026-11-23T00:00:00',
-          until: '2026-11-24T00:00:00',
-        },
-        'Current month': {
-          since: '2026-11-01T00:00:00',
-          until: '2026-12-01T00:00:00',
-        },
-        'Current quarter': {
-          since: '2026-10-01T00:00:00',
-          until: '2027-01-01T00:00:00',
-        },
-        'Current week': {
-          since: '2026-11-23T00:00:00',
-          until: '2026-11-30T00:00:00',
-        },
-        'Current year': {
-          since: '2026-01-01T00:00:00',
-          until: '2027-01-01T00:00:00',
-        },
-        'Last day': {
-          since: '2026-11-22T00:00:00',
-          until: '2026-11-23T00:00:00',
-        },
-        'Last month': {
-          since: '2026-10-23T00:00:00',
-          until: '2026-11-23T00:00:00',
-        },
-        'Last quarter': {
-          since: '2026-08-23T00:00:00',
-          until: '2026-11-23T00:00:00',
-        },
-        'Last week': {
-          since: '2026-11-16T00:00:00',
-          until: '2026-11-23T00:00:00',
-        },
-        'Last year': {
-          since: '2025-11-23T00:00:00',
-          until: '2026-11-23T00:00:00',
-        },
-        'No filter': {
-          since: null,
-          until: null,
-          failures: [
-            unboundedFailure(
-              'Choose a start and an end date. Time range limits are on.',
-            ),
-          ],
-        },
-        'month to date': {
-          since: '2026-11-01T00:00:00',
-          until: '2026-11-24T00:00:00',
-        },
-        'previous calendar month': {
-          since: '2026-10-01T00:00:00',
-          until: '2026-11-01T00:00:00',
-        },
-        'previous calendar quarter': {
-          since: '2026-07-01T00:00:00',
-          until: '2026-10-01T00:00:00',
-        },
-        'previous calendar week': {
-          since: '2026-11-16T00:00:00',
-          until: '2026-11-23T00:00:00',
-        },
-        'previous calendar year': {
-          since: '2025-01-01T00:00:00',
-          until: '2026-01-01T00:00:00',
-        },
-        'quarter to date': {
-          since: '2026-10-01T00:00:00',
-          until: '2026-11-24T00:00:00',
-        },
-        'week to date': {
-          since: '2026-11-23T00:00:00',
-          until: '2026-11-24T00:00:00',
-        },
-        'year to date': {
-          since: '2026-01-01T00:00:00',
-          until: '2026-11-24T00:00:00',
-        },
+        [TWO_YEARS]: checkedRange('2024-11-23', '2026-11-23', [
+          spanFailure(YEAR_SPAN, '730 days', '2025-11-23'),
+        ]),
+        'Current day': checkedRange('2026-11-23', '2026-11-24'),
+        'Current month': checkedRange('2026-11-01', '2026-12-01'),
+        'Current quarter': checkedRange('2026-10-01', '2027-01-01'),
+        'Current week': checkedRange('2026-11-23', '2026-11-30'),
+        'Current year': checkedRange('2026-01-01', '2027-01-01'),
+        'Last day': checkedRange('2026-11-22', '2026-11-23'),
+        'Last month': checkedRange('2026-10-23', '2026-11-23'),
+        'Last quarter': checkedRange('2026-08-23', '2026-11-23'),
+        'Last week': checkedRange('2026-11-16', '2026-11-23'),
+        'Last year': checkedRange('2025-11-23', '2026-11-23'),
+        'No filter': checkedRange(null, null, [
+          unboundedFailure(
+            'Choose a start and an end date. Time range limits are on.',
+          ),
+        ]),
+        'month to date': checkedRange('2026-11-01', '2026-11-24'),
+        'previous calendar month': checkedRange('2026-10-01', '2026-11-01'),
+        'previous calendar quarter': checkedRange('2026-07-01', '2026-10-01'),
+        'previous calendar week': checkedRange('2026-11-16', '2026-11-23'),
+        'previous calendar year': checkedRange('2025-01-01', '2026-01-01'),
+        'quarter to date': checkedRange('2026-10-01', '2026-11-24'),
+        'week to date': checkedRange('2026-11-23', '2026-11-24'),
+        'year to date': checkedRange('2026-01-01', '2026-11-24'),
       },
     },
   },
@@ -5556,21 +5494,13 @@ const LIMITED_CHECK_ANSWERS: {
     line: 'Limit on this dataset: up to 30 days.',
     answer: {
       limits: {
-        today_span: THIRTY_DAYS,
-        use_last: {
-          value: 'DATEADD(DATETIME("today"), -30, day) : today',
-          label: '30 days',
-        },
+        ...spanLimits(THIRTY_DAYS),
         line_parts: 'up to 30 days',
       },
       ranges: {
-        'Last month': {
-          since: '2026-10-23T00:00:00',
-          until: '2026-11-23T00:00:00',
-          failures: [
-            spanFailure(THIRTY_DAYS, '31 days', '2026-10-24T00:00:00'),
-          ],
-        },
+        'Last month': checkedRange('2026-10-23', '2026-11-23', [
+          spanFailure(THIRTY_DAYS, '31 days', '2026-10-24'),
+        ]),
       },
     },
   },
@@ -5584,19 +5514,13 @@ const LIMITED_CHECK_ANSWERS: {
     line: 'Limit on this dataset: up to 7 days.',
     answer: {
       limits: {
-        today_span: SEVEN_DAYS,
-        use_last: {
-          value: 'DATEADD(DATETIME("today"), -7, day) : today',
-          label: '7 days',
-        },
+        ...spanLimits(SEVEN_DAYS),
         line_parts: 'up to 7 days',
       },
       ranges: {
-        'Last month': {
-          since: '2026-10-23T00:00:00',
-          until: '2026-11-23T00:00:00',
-          failures: [spanFailure(SEVEN_DAYS, '31 days', '2026-11-16T00:00:00')],
-        },
+        'Last month': checkedRange('2026-10-23', '2026-11-23', [
+          spanFailure(SEVEN_DAYS, '31 days', '2026-11-16'),
+        ]),
       },
     },
   },

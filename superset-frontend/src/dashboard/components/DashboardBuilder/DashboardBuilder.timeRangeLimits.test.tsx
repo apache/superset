@@ -46,13 +46,16 @@ import mockState from 'spec/fixtures/mockState';
 import chartQueries, { sliceId } from 'spec/fixtures/mockChartQueries';
 import {
   checkBound,
+  checkedRange,
   checkedTimeRanges,
   checkLimit,
   judged,
+  limitText,
   lookBackFailure,
   lookForwardFailure,
   mockNamedTimeRangeCheck,
   spanFailure,
+  spanLimits,
   unboundedFailure,
   type CheckAnswer,
   type CheckRequest,
@@ -218,7 +221,7 @@ const NO_LIMIT_FILTER = unboundedFailure(
 const SPAN_90 = checkLimit('dashboard', 90, 'P1D', '90 days');
 const LOOK_BACK_30 = checkLimit('dashboard', 30, 'P1D', '30 days');
 const EARLIEST_30_DAYS = checkBound(
-  '2026-09-30T00:00:00',
+  '2026-09-30',
   'Sep 30, 2026 (30 days ago)',
   'Before the earliest start allowed (Sep 30, 2026)',
 );
@@ -230,26 +233,16 @@ const ALERT_ANSWERS: [Record<string, unknown>, CheckAnswer][] = [
     SPAN_90_DAYS,
     {
       limits: {
-        today_span: SPAN_90,
-        use_last: { value: LAST_90_DAYS, label: '90 days' },
-        line_parts: 'up to 90 days',
-        line: 'Limit on this dashboard: up to 90 days.',
+        ...spanLimits(SPAN_90),
+        ...limitText('Limit on this dashboard', 'up to 90 days'),
       },
       ranges: {
-        'Last week': {
-          since: '2026-10-23T00:00:00',
-          until: '2026-10-30T00:00:00',
-        },
-        'Last year': {
-          since: '2025-10-30T00:00:00',
-          until: '2026-10-30T00:00:00',
-          failures: [spanFailure(SPAN_90, '365 days', '2026-08-01T00:00:00')],
-        },
-        'No filter': { since: null, until: null, failures: [NO_LIMIT_FILTER] },
-        [LAST_90_DAYS]: {
-          since: '2026-08-01T00:00:00',
-          until: '2026-10-30T00:00:00',
-        },
+        'Last week': checkedRange('2026-10-23', '2026-10-30'),
+        'Last year': checkedRange('2025-10-30', '2026-10-30', [
+          spanFailure(SPAN_90, '365 days', '2026-08-01'),
+        ]),
+        'No filter': checkedRange(null, null, [NO_LIMIT_FILTER]),
+        [LAST_90_DAYS]: checkedRange('2026-08-01', '2026-10-30'),
       },
     },
   ],
@@ -258,35 +251,28 @@ const ALERT_ANSWERS: [Record<string, unknown>, CheckAnswer][] = [
     {
       limits: {
         earliest_start: EARLIEST_30_DAYS,
-        today_span: SPAN_90,
-        use_last: { value: LAST_90_DAYS, label: '90 days' },
-        line_parts: 'up to 90 days, within the last 30 days',
-        line: 'Limit on this dashboard: up to 90 days, within the last 30 days.',
+        ...spanLimits(SPAN_90),
+        ...limitText(
+          'Limit on this dashboard',
+          'up to 90 days, within the last 30 days',
+        ),
       },
       ranges: {
-        'Last year': {
-          since: '2025-10-30T00:00:00',
-          until: '2026-10-30T00:00:00',
-          failures: [
-            spanFailure(SPAN_90, '365 days', '2026-08-01T00:00:00'),
-            lookBackFailure(
-              LOOK_BACK_30,
-              'Sep 30, 2026 (30 days ago)',
-              '2026-09-30T00:00:00',
-            ),
-          ],
-        },
-        [LAST_90_DAYS]: {
-          since: '2026-08-01T00:00:00',
-          until: '2026-10-30T00:00:00',
-          failures: [
-            lookBackFailure(
-              LOOK_BACK_30,
-              'Sep 30, 2026 (30 days ago)',
-              '2026-09-30T00:00:00',
-            ),
-          ],
-        },
+        'Last year': checkedRange('2025-10-30', '2026-10-30', [
+          spanFailure(SPAN_90, '365 days', '2026-08-01'),
+          lookBackFailure(
+            LOOK_BACK_30,
+            'Sep 30, 2026 (30 days ago)',
+            '2026-09-30',
+          ),
+        ]),
+        [LAST_90_DAYS]: checkedRange('2026-08-01', '2026-10-30', [
+          lookBackFailure(
+            LOOK_BACK_30,
+            'Sep 30, 2026 (30 days ago)',
+            '2026-09-30',
+          ),
+        ]),
       },
     },
   ],
@@ -294,24 +280,19 @@ const ALERT_ANSWERS: [Record<string, unknown>, CheckAnswer][] = [
     { ...NO_RULES, max_look_forward: { quantity: 0, time_grain: 'P1D' } },
     {
       limits: {
-        latest_end: checkBound('2026-10-31T00:00:00', 'today', 'After today', {
+        latest_end: checkBound('2026-10-31', 'today', 'After today', {
           zero: true,
         }),
-        line_parts: 'no future dates',
-        line: 'Limit on this dashboard: no future dates.',
+        ...limitText('Limit on this dashboard', 'no future dates'),
       },
       ranges: {
-        'Next week': {
-          since: '2026-10-30T00:00:00',
-          until: '2026-11-06T00:00:00',
-          failures: [
-            lookForwardFailure(
-              checkLimit('dashboard', 0, 'P1D', '0 days'),
-              'today',
-              '2026-10-31T00:00:00',
-            ),
-          ],
-        },
+        'Next week': checkedRange('2026-10-30', '2026-11-06', [
+          lookForwardFailure(
+            checkLimit('dashboard', 0, 'P1D', '0 days'),
+            'today',
+            '2026-10-31',
+          ),
+        ]),
       },
     },
   ],
@@ -320,26 +301,21 @@ const ALERT_ANSWERS: [Record<string, unknown>, CheckAnswer][] = [
     {
       limits: {
         earliest_start: checkBound(
-          '2026-10-30T00:00:00',
+          '2026-10-30',
           'today',
           'Before the earliest start allowed (Oct 30, 2026)',
           { zero: true },
         ),
-        line_parts: 'from today',
-        line: 'Limit on this dashboard: from today.',
+        ...limitText('Limit on this dashboard', 'from today'),
       },
       ranges: {
-        'Last year': {
-          since: '2025-10-30T00:00:00',
-          until: '2026-10-30T00:00:00',
-          failures: [
-            lookBackFailure(
-              checkLimit('dashboard', 0, 'P1D', '0 days'),
-              'today',
-              '2026-10-30T00:00:00',
-            ),
-          ],
-        },
+        'Last year': checkedRange('2025-10-30', '2026-10-30', [
+          lookBackFailure(
+            checkLimit('dashboard', 0, 'P1D', '0 days'),
+            'today',
+            '2026-10-30',
+          ),
+        ]),
       },
     },
   ],
@@ -353,21 +329,16 @@ const ALERT_ANSWERS: [Record<string, unknown>, CheckAnswer][] = [
           'Before the earliest start allowed (Oct 30, 2026 12:00)',
           { subDay: true, zero: true },
         ),
-        line_parts: 'from now',
-        line: 'Limit on this dashboard: from now.',
+        ...limitText('Limit on this dashboard', 'from now'),
       },
       ranges: {
-        'Last year': {
-          since: '2025-10-30T00:00:00',
-          until: '2026-10-30T00:00:00',
-          failures: [
-            lookBackFailure(
-              checkLimit('dashboard', 0, 'PT1H', '0 hours', true),
-              'now',
-              '2026-10-30T12:00:00',
-            ),
-          ],
-        },
+        'Last year': checkedRange('2025-10-30', '2026-10-30', [
+          lookBackFailure(
+            checkLimit('dashboard', 0, 'PT1H', '0 hours', true),
+            'now',
+            '2026-10-30T12:00:00',
+          ),
+        ]),
       },
     },
   ],
@@ -376,22 +347,17 @@ const ALERT_ANSWERS: [Record<string, unknown>, CheckAnswer][] = [
     {
       limits: {
         earliest_start: EARLIEST_30_DAYS,
-        line_parts: 'within the last 30 days',
-        line: 'Limit on this dashboard: within the last 30 days.',
+        ...limitText('Limit on this dashboard', 'within the last 30 days'),
       },
       ranges: {
-        'Last year': {
-          since: '2025-10-30T00:00:00',
-          until: '2026-10-30T00:00:00',
-          failures: [
-            lookBackFailure(
-              LOOK_BACK_30,
-              'Sep 30, 2026 (30 days ago)',
-              '2026-09-30T00:00:00',
-            ),
-          ],
-        },
-        'No filter': { since: null, until: null, failures: [NO_LIMIT_FILTER] },
+        'Last year': checkedRange('2025-10-30', '2026-10-30', [
+          lookBackFailure(
+            LOOK_BACK_30,
+            'Sep 30, 2026 (30 days ago)',
+            '2026-09-30',
+          ),
+        ]),
+        'No filter': checkedRange(null, null, [NO_LIMIT_FILTER]),
       },
     },
   ],
@@ -401,22 +367,12 @@ const ALERT_ANSWERS: [Record<string, unknown>, CheckAnswer][] = [
       limits: {
         today_span: checkLimit('dashboard', 400, 'P1D', '400 days'),
         use_last: { value: LAST_400_DAYS, label: '400 days' },
-        line_parts: 'up to 400 days',
-        line: 'Limit on this dashboard: up to 400 days.',
+        ...limitText('Limit on this dashboard', 'up to 400 days'),
       },
       ranges: {
-        'Last week': {
-          since: '2026-10-23T00:00:00',
-          until: '2026-10-30T00:00:00',
-        },
-        'Last year': {
-          since: '2025-10-30T00:00:00',
-          until: '2026-10-30T00:00:00',
-        },
-        [LAST_400_DAYS]: {
-          since: '2025-09-25T00:00:00',
-          until: '2026-10-30T00:00:00',
-        },
+        'Last week': checkedRange('2026-10-23', '2026-10-30'),
+        'Last year': checkedRange('2025-10-30', '2026-10-30'),
+        [LAST_400_DAYS]: checkedRange('2025-09-25', '2026-10-30'),
       },
     },
   ],

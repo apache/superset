@@ -27,9 +27,11 @@ import {
 } from 'spec/helpers/testing-library';
 import reducerIndex from 'spec/helpers/reducerIndex';
 import {
+  checkedRange,
   checkLimit,
   mockNamedTimeRangeCheck,
   spanFailure,
+  spanLimits,
   type CheckAnswer,
 } from 'spec/helpers/timeRangeCheck';
 import { removeChart } from 'src/components/Chart/chartAction';
@@ -151,74 +153,39 @@ const LIMITS_SPAN_90 = {
 const SERVER_SPAN = checkLimit('dashboard', 90, 'P1D', '90 days');
 const CUSTOM_WEEK = '2026-10-23T00:00:00 : 2026-10-30T00:00:00';
 const TIME_SERVER: CheckAnswer['ranges'] = {
-  'Last day': { since: '2026-10-29T00:00:00', until: '2026-10-30T00:00:00' },
-  'Last week': { since: '2026-10-23T00:00:00', until: '2026-10-30T00:00:00' },
-  'Last month': { since: '2026-09-30T00:00:00', until: '2026-10-30T00:00:00' },
-  'Last quarter': {
-    since: '2026-07-30T00:00:00',
-    until: '2026-10-30T00:00:00',
-    failures: [spanFailure(SERVER_SPAN, '92 days', '2026-08-01T00:00:00')],
-  },
-  'Last year': {
-    since: '2025-10-30T00:00:00',
-    until: '2026-10-30T00:00:00',
-    failures: [spanFailure(SERVER_SPAN, '365 days', '2026-08-01T00:00:00')],
-  },
-  'previous calendar week': {
-    since: '2026-10-19T00:00:00',
-    until: '2026-10-26T00:00:00',
-  },
-  'previous calendar month': {
-    since: '2026-09-01T00:00:00',
-    until: '2026-10-01T00:00:00',
-  },
-  'previous calendar quarter': {
-    since: '2026-07-01T00:00:00',
-    until: '2026-10-01T00:00:00',
-    failures: [spanFailure(SERVER_SPAN, '92 days', '2026-07-03T00:00:00')],
-  },
-  'previous calendar year': {
-    since: '2025-01-01T00:00:00',
-    until: '2026-01-01T00:00:00',
-    failures: [spanFailure(SERVER_SPAN, '365 days', '2025-10-03T00:00:00')],
-  },
-  'Current day': { since: '2026-10-30T00:00:00', until: '2026-10-31T00:00:00' },
-  'Current week': {
-    since: '2026-10-26T00:00:00',
-    until: '2026-11-02T00:00:00',
-  },
-  'week to date': {
-    since: '2026-10-26T00:00:00',
-    until: '2026-10-31T00:00:00',
-  },
-  'Current month': {
-    since: '2026-10-01T00:00:00',
-    until: '2026-11-01T00:00:00',
-  },
-  'month to date': {
-    since: '2026-10-01T00:00:00',
-    until: '2026-10-31T00:00:00',
-  },
-  'Current quarter': {
-    since: '2026-10-01T00:00:00',
-    until: '2027-01-01T00:00:00',
-    failures: [spanFailure(SERVER_SPAN, '92 days', '2026-10-03T00:00:00')],
-  },
-  'quarter to date': {
-    since: '2026-10-01T00:00:00',
-    until: '2026-10-31T00:00:00',
-  },
-  'Current year': {
-    since: '2026-01-01T00:00:00',
-    until: '2027-01-01T00:00:00',
-    failures: [spanFailure(SERVER_SPAN, '365 days', '2026-10-03T00:00:00')],
-  },
-  'year to date': {
-    since: '2026-01-01T00:00:00',
-    until: '2026-10-31T00:00:00',
-    failures: [spanFailure(SERVER_SPAN, '303 days', '2026-08-02T00:00:00')],
-  },
-  [CUSTOM_WEEK]: { since: '2026-10-23T00:00:00', until: '2026-10-30T00:00:00' },
+  'Last day': checkedRange('2026-10-29', '2026-10-30'),
+  'Last week': checkedRange('2026-10-23', '2026-10-30'),
+  'Last month': checkedRange('2026-09-30', '2026-10-30'),
+  'Last quarter': checkedRange('2026-07-30', '2026-10-30', [
+    spanFailure(SERVER_SPAN, '92 days', '2026-08-01'),
+  ]),
+  'Last year': checkedRange('2025-10-30', '2026-10-30', [
+    spanFailure(SERVER_SPAN, '365 days', '2026-08-01'),
+  ]),
+  'previous calendar week': checkedRange('2026-10-19', '2026-10-26'),
+  'previous calendar month': checkedRange('2026-09-01', '2026-10-01'),
+  'previous calendar quarter': checkedRange('2026-07-01', '2026-10-01', [
+    spanFailure(SERVER_SPAN, '92 days', '2026-07-03'),
+  ]),
+  'previous calendar year': checkedRange('2025-01-01', '2026-01-01', [
+    spanFailure(SERVER_SPAN, '365 days', '2025-10-03'),
+  ]),
+  'Current day': checkedRange('2026-10-30', '2026-10-31'),
+  'Current week': checkedRange('2026-10-26', '2026-11-02'),
+  'week to date': checkedRange('2026-10-26', '2026-10-31'),
+  'Current month': checkedRange('2026-10-01', '2026-11-01'),
+  'month to date': checkedRange('2026-10-01', '2026-10-31'),
+  'Current quarter': checkedRange('2026-10-01', '2027-01-01', [
+    spanFailure(SERVER_SPAN, '92 days', '2026-10-03'),
+  ]),
+  'quarter to date': checkedRange('2026-10-01', '2026-10-31'),
+  'Current year': checkedRange('2026-01-01', '2027-01-01', [
+    spanFailure(SERVER_SPAN, '365 days', '2026-10-03'),
+  ]),
+  'year to date': checkedRange('2026-01-01', '2026-10-31', [
+    spanFailure(SERVER_SPAN, '303 days', '2026-08-02'),
+  ]),
+  [CUSTOM_WEEK]: checkedRange('2026-10-23', '2026-10-30'),
 };
 
 // The extension point for the bar's date control: picks a value at once.
@@ -287,11 +254,7 @@ function setupLimits() {
   fetchMock.removeRoute('time-range');
   mockNamedTimeRangeCheck('time-range', request => ({
     limits: {
-      today_span: SERVER_SPAN,
-      use_last: {
-        value: 'DATEADD(DATETIME("today"), -90, day) : today',
-        label: '90 days',
-      },
+      ...spanLimits(SERVER_SPAN),
       line_parts: 'up to 90 days',
       line: request.on_dashboard
         ? 'Limit on this dashboard: up to 90 days'
