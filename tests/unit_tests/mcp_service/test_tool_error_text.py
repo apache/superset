@@ -469,11 +469,20 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
     (
         "dashboard/tool/manage_dashboard_markdown.py",
         "manage_dashboard_markdown",
-        "_ComponentOperationError",
+        "(_ComponentOperationError, ComponentPlacementError)",
         2,
     ): (
-        "tool-internal exception raised with text built from component ids and "
-        "tab names"
+        "tool-internal validation messages built from component ids, tab names "
+        "and layout coordinates; no database or driver exception text"
+    ),
+    (
+        "dashboard/tool/move_dashboard_component.py",
+        "move_dashboard_component",
+        "ComponentPlacementError",
+        2,
+    ): (
+        "placement validation messages built from component ids, tab names "
+        "and layout coordinates; no database or driver exception text"
     ),
     (
         "dashboard/tool/manage_native_filters.py",

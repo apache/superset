@@ -108,7 +108,8 @@ TOOL_BUDGETS = {
     # Includes bounded dropdown discovery/proposal schemas: 4,926 bytes,
     # with an explicit 5,000-byte budget for the full snapshot guidance.
     "get_dashboard_info": 5_000,
-    "get_dashboard_layout": 1_600,
+    # Includes component page bounds and offsets.
+    "get_dashboard_layout": 2_000,
     "get_database_info": 1_400,
     # Progressive discovery adds bounded summary/member request fields (2,935 bytes).
     "get_dataset_info": 3_100,
@@ -155,7 +156,9 @@ TOOL_BUDGETS = {
     "list_users": 2_900,
     "list_widgets": 3_000,
     "manage_dashboard_certification": 1_900,
-    "manage_dashboard_markdown": 7_000,
+    # Including shared placement: 7,201 bytes total, plus standard headroom.
+    "manage_dashboard_markdown": 7_400,
+    "move_dashboard_component": 3_000,
     "manage_dashboard_owners": 2_200,
     "manage_dashboard_roles": 1_900,
     # Includes filter-bar dividers, select-filter default values, time-column

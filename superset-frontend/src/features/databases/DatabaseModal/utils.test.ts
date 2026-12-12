@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import { normalizeMetadataCacheTimeouts } from './utils';
+import { driverMessage, normalizeMetadataCacheTimeouts } from './utils';
 
 test('converts numeric string timeouts to integers', () => {
   const result = normalizeMetadataCacheTimeouts(
@@ -60,4 +60,41 @@ test('returns the input unchanged when there is nothing to normalize', () => {
   expect(normalizeMetadataCacheTimeouts('[]')).toBe('[]');
   expect(normalizeMetadataCacheTimeouts('')).toBe('');
   expect(normalizeMetadataCacheTimeouts(undefined)).toBeUndefined();
+});
+
+const sslRequired =
+  'connection to server at "127.0.0.1", port 15433 failed: server does ' +
+  'not support SSL, but SSL was required';
+
+test('driverMessage drops the DBAPIError wrapper around a failed connection test', () => {
+  expect(
+    driverMessage(
+      `(builtins.NoneType) None\n[SQL: ${sslRequired}\n]\n(Background on this error at: https://sqlalche.me/e/20/dbapi)`,
+    ),
+  ).toBe(sslRequired);
+});
+
+test('driverMessage keeps a bracket inside the driver message', () => {
+  expect(
+    driverMessage('(builtins.NoneType) None\n[SQL: bad option [x]\n]'),
+  ).toBe('bad option [x]');
+});
+
+test('driverMessage drops only the background link from other messages', () => {
+  expect(
+    driverMessage(
+      `${sslRequired}\n(Background on this error at: https://sqlalche.me/e/20/e3q8)`,
+    ),
+  ).toBe(sslRequired);
+});
+
+test('driverMessage leaves plain messages alone', () => {
+  expect(driverMessage(sslRequired)).toBe(sslRequired);
+});
+
+test('driverMessage stays fast on long runs of whitespace', () => {
+  const started = Date.now();
+  driverMessage(`(builtins.NoneType) None [SQL: x${' '.repeat(100000)}y`);
+  driverMessage(`${' '.repeat(100000)}x(Background on this error at: x`);
+  expect(Date.now() - started).toBeLessThan(500);
 });

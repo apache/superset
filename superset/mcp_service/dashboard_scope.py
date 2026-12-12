@@ -1408,6 +1408,7 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         "list_widgets",
         "manage_dashboard_certification",
         "manage_dashboard_markdown",
+        "move_dashboard_component",
         "manage_dashboard_owners",
         "manage_dashboard_roles",
         "manage_native_filters",

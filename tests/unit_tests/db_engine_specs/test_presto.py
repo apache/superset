@@ -1595,3 +1595,15 @@ def test_encrypted_extra_hints_oauth2_client_secret() -> None:
             "expired": None,
         }
     ]
+
+
+def test_alias_unnamed_projections() -> None:
+    """
+    Presto shares Trino's ``_col<N>`` naming, so it gets the same alias rewrite.
+    """
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+
+    sql = "SELECT regionkey, count(*) FROM nation GROUP BY regionkey"
+    assert PrestoEngineSpec.alias_unnamed_projections(sql) == (
+        "SELECT regionkey, count(*) AS _col1 FROM nation GROUP BY regionkey"
+    )
