@@ -411,9 +411,9 @@ jobs:
             snapshot="$(mktemp -d)/docker-build-extra-flags.sh"
             cp scripts/docker-build-extra-flags.sh "$snapshot"
             release_tree="$(mktemp -d)"
-            printf 'ARG PY_VER=3.11-slim-bookworm\n' >"$release_tree/Dockerfile"
+            printf 'ARG PY_VER=3.11-slim-trixie\n' >"$release_tree/Dockerfile"
             flags="$(cd "$release_tree" && bash "$snapshot" superset "" release)"
-            if ! grep -Fq -- "--build-arg PY_VER=3.11-slim-bookworm" <<<"$flags"; then
+            if ! grep -Fq -- "--build-arg PY_VER=3.11-slim-trixie" <<<"$flags"; then
               echo "::error::release build ignored the checked-out Dockerfile's PY_VER (flags: $flags)"
               exit 1
             fi
@@ -460,11 +460,11 @@ jobs:
             assert_cache_ref "$preset" "$expected_cache"
             assert_no_cache_push_for_validation "$preset"
           done
-          assert_effective_py_ver py311 "3.11-slim-bookworm"
-          assert_cache_ref py311 "3.11-slim-bookworm"
+          assert_effective_py_ver py311 "3.11-slim-trixie"
+          assert_cache_ref py311 "3.11-slim-trixie"
           assert_no_cache_push_for_validation py311
-          assert_effective_py_ver py312 "3.12-slim-bookworm"
-          assert_cache_ref py312 "3.12-slim-bookworm"
+          assert_effective_py_ver py312 "3.12-slim-trixie"
+          assert_cache_ref py312 "3.12-slim-trixie"
           assert_no_cache_push_for_validation py312
           assert_master_tag superset master
           assert_master_tag dev master-dev
@@ -474,12 +474,12 @@ jobs:
           assert_cache_push_for_master superset "3.12-slim-trixie"
           assert_cache_push_for_master dev "3.12-slim-trixie-dev"
           assert_cache_push_for_master lean "3.12-slim-trixie-lean"
-          assert_cache_push_for_master py311 "3.11-slim-bookworm"
-          assert_cache_push_for_master py312 "3.12-slim-bookworm"
+          assert_cache_push_for_master py311 "3.11-slim-trixie"
+          assert_cache_push_for_master py312 "3.12-slim-trixie"
           assert_platform_cache_refs superset linux/amd64 "3.12-slim-trixie"
           assert_platform_cache_refs superset linux/arm64 "3.12-slim-trixie-arm64"
           assert_platform_cache_refs dev linux/arm64 "3.12-slim-trixie-dev-arm64"
-          assert_platform_cache_refs py312 linux/arm64 "3.12-slim-bookworm-arm64"
+          assert_platform_cache_refs py312 linux/arm64 "3.12-slim-trixie-arm64"
           assert_platform_master_tag superset linux/amd64 master
           assert_platform_master_tag superset linux/arm64 master-arm
           assert_platform_master_tag dev linux/amd64 master-dev

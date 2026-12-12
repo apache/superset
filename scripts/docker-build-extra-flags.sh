@@ -68,10 +68,10 @@ if [ -n "$IMAGE_TAG" ]; then
 fi
 case "$BUILD_PRESET" in
   py311)
-    CACHE_REF="apache/superset-cache:3.11-slim-bookworm"
+    CACHE_REF="apache/superset-cache:3.11-slim-trixie"
     ;;
   py312)
-    CACHE_REF="apache/superset-cache:3.12-slim-bookworm"
+    CACHE_REF="apache/superset-cache:3.12-slim-trixie"
     ;;
   *)
     CACHE_REF="apache/superset-cache:${DEFAULT_PY_TAG}"
