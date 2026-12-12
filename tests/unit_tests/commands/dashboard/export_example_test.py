@@ -38,6 +38,7 @@ from superset.commands.dashboard.export_example import (
 from superset.common.db_query_status import QueryStatus
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
+from superset.utils import json
 
 
 def test_sanitize_filename_basic():
@@ -425,10 +426,10 @@ def test_export_dataset_data_skips_on_failed_query(patched_db: MagicMock) -> Non
     assert export_dataset_data(dataset) is None
 
 
-def _make_definition_dataset(table_name: str) -> MagicMock:
+def _make_definition_dataset(dataset_id: int, table_name: str) -> MagicMock:
     """A dataset mock populated enough for export_dataset_yaml to serialize."""
     dataset = MagicMock()
-    dataset.id = abs(hash(table_name)) % 100000
+    dataset.id = dataset_id
     dataset.uuid = uuid4()
     dataset.table_name = table_name
     dataset.main_dttm_col = None
@@ -490,9 +491,9 @@ def test_export_example_command_omits_definitions_without_access() -> None:
     an accessible dataset and its chart are still exported. This mirrors the
     per-dataset access check #40976 applied to the exported sample data.
     """
-    accessible_a = _make_definition_dataset("accessible_a")
-    accessible_b = _make_definition_dataset("accessible_b")
-    restricted_ds = _make_definition_dataset("restricted_table")
+    accessible_a = _make_definition_dataset(10, "accessible_a")
+    accessible_b = _make_definition_dataset(11, "accessible_b")
+    restricted_ds = _make_definition_dataset(12, "restricted_table")
     restricted_ds.raise_for_access.side_effect = SupersetSecurityException(
         SupersetError(
             message="denied",
@@ -505,6 +506,49 @@ def test_export_example_command_omits_definitions_without_access() -> None:
     chart_b = _make_definition_chart(2, "Accessible Chart B", accessible_b)
     restricted_chart = _make_definition_chart(3, "Restricted Chart", restricted_ds)
     dashboard = _make_definition_dashboard([chart_a, chart_b, restricted_chart])
+    dashboard.position = {
+        "ROOT_ID": {"id": "ROOT_ID", "type": "ROOT", "children": ["GRID_ID"]},
+        "GRID_ID": {"id": "GRID_ID", "type": "GRID", "children": ["ROW-1"]},
+        "ROW-1": {
+            "id": "ROW-1",
+            "type": "ROW",
+            "children": ["CHART-a", "CHART-r"],
+        },
+        "CHART-a": {
+            "id": "CHART-a",
+            "type": "CHART",
+            "children": [],
+            "meta": {"chartId": 1, "sliceName": "Accessible Chart A"},
+        },
+        "CHART-r": {
+            "id": "CHART-r",
+            "type": "CHART",
+            "children": [],
+            "meta": {"chartId": 3, "sliceName": "Restricted Chart"},
+        },
+    }
+    dashboard.json_metadata = json.dumps(
+        {
+            "native_filter_configuration": [
+                {
+                    "id": "NATIVE_FILTER-ok",
+                    "targets": [{"datasetId": 10, "column": {"name": "x"}}],
+                    "chartsInScope": [1, 2, 3],
+                    "scope": {"rootPath": ["ROOT_ID"], "excluded": [3]},
+                },
+                {
+                    "id": "NATIVE_FILTER-restricted",
+                    "targets": [{"datasetId": 12, "column": {"name": "y"}}],
+                    "chartsInScope": [1, 2, 3],
+                },
+            ],
+            "chart_configuration": {
+                "1": {"id": 1, "crossFilters": {"chartsInScope": [2, 3]}},
+                "3": {"id": 3, "crossFilters": {"chartsInScope": [1, 2]}},
+            },
+            "global_chart_configuration": {"chartsInScope": [1, 2, 3]},
+        }
+    )
 
     with (
         patch("superset.commands.dashboard.export_example.DashboardDAO") as mock_dao,
@@ -529,8 +573,27 @@ def test_export_example_command_omits_definitions_without_access() -> None:
     assert "charts/Restricted_Chart.yaml" not in files
     # No parquet data file is emitted for the omitted dataset either.
     assert not any("restricted" in name for name in files)
-    # The dashboard definition itself is still exported.
-    assert "dashboard.yaml" in files
+    # The dashboard definition is still exported, without references to the
+    # omitted chart or dataset.
+    dashboard_yaml = files["dashboard.yaml"]().decode()
+    assert "Restricted Chart" not in dashboard_yaml
+    exported = yaml.safe_load(dashboard_yaml)
+    assert "CHART-r" not in exported["position"]
+    assert exported["position"]["ROW-1"]["children"] == ["CHART-a"]
+    assert exported["position"]["CHART-a"]["meta"]["uuid"] == str(chart_a.uuid)
+    metadata = exported["metadata"]
+    native_filters = metadata["native_filter_configuration"]
+    assert [f["id"] for f in native_filters] == ["NATIVE_FILTER-ok"]
+    assert native_filters[0]["chartsInScope"] == [str(chart_a.uuid), str(chart_b.uuid)]
+    assert native_filters[0]["scope"]["excluded"] == []
+    assert list(metadata["chart_configuration"]) == [str(chart_a.uuid)]
+    assert metadata["chart_configuration"][str(chart_a.uuid)]["crossFilters"][
+        "chartsInScope"
+    ] == [str(chart_b.uuid)]
+    assert metadata["global_chart_configuration"]["chartsInScope"] == [
+        str(chart_a.uuid),
+        str(chart_b.uuid),
+    ]
 
 
 def test_export_example_command_exports_all_definitions_with_full_access() -> None:
@@ -538,8 +601,8 @@ def test_export_example_command_exports_all_definitions_with_full_access() -> No
     When the requester can access every member dataset, every dataset and chart
     definition is exported (behavior is unchanged for a fully entitled user).
     """
-    ds_one = _make_definition_dataset("table_one")
-    ds_two = _make_definition_dataset("table_two")
+    ds_one = _make_definition_dataset(10, "table_one")
+    ds_two = _make_definition_dataset(11, "table_two")
     # Both datasets grant access (MagicMock.raise_for_access returns normally).
     chart_one = _make_definition_chart(1, "Chart One", ds_one)
     chart_two = _make_definition_chart(2, "Chart Two", ds_two)
