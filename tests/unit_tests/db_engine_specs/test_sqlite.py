@@ -217,6 +217,72 @@ def test_time_grain_expressions(dttm: str, grain: str, expected: str) -> None:  
 
 
 @pytest.mark.parametrize(
+    "pdf,ts,grain,expected",
+    [
+        # Pre-1970 epoch_ms values: integer division truncates toward
+        # zero, so -1/1000 == 0 bucketed 1969-12-31 23:59:59.999 into
+        # 1970-01-01. The conversion must floor instead.
+        ("epoch_ms", -1, TimeGrain.SECOND, "1969-12-31 23:59:59"),
+        ("epoch_ms", -1500, TimeGrain.SECOND, "1969-12-31 23:59:58"),
+        # REAL values: SQLite's ``%`` truncates its operands to INTEGER,
+        # so a remainder-based floor would land these one second early.
+        ("epoch_ms", -999.9, TimeGrain.SECOND, "1969-12-31 23:59:59"),
+        ("epoch_ms", -1500.9, TimeGrain.SECOND, "1969-12-31 23:59:58"),
+        ("epoch_ms", -0.5, TimeGrain.SECOND, "1969-12-31 23:59:59"),
+        ("epoch_ms", -1, TimeGrain.DAY, "1969-12-31 00:00:00"),
+        ("epoch_ms", 1704067207900, TimeGrain.SECOND, "2024-01-01 00:00:07"),
+        ("epoch_us", -1, TimeGrain.SECOND, "1969-12-31 23:59:59"),
+        ("epoch_us", -1500000, TimeGrain.SECOND, "1969-12-31 23:59:58"),
+        ("epoch_us", -1, TimeGrain.DAY, "1969-12-31 00:00:00"),
+        ("epoch_ms", None, TimeGrain.SECOND, None),
+        # Exact-second and zero values are unchanged by flooring.
+        ("epoch_ms", -1000, TimeGrain.SECOND, "1969-12-31 23:59:59"),
+        ("epoch_ms", 0, TimeGrain.SECOND, "1970-01-01 00:00:00"),
+        ("epoch_ms", 1500, TimeGrain.SECOND, "1970-01-01 00:00:01"),
+        # The last second of a minute/hour/day must stay in that
+        # minute/hour/day at coarser grains, not roll into the next.
+        ("epoch_ms", -1, TimeGrain.MINUTE, "1969-12-31 23:59:00"),
+        ("epoch_ms", -1, TimeGrain.HOUR, "1969-12-31 23:00:00"),
+        ("epoch_ms", -59999, TimeGrain.MINUTE, "1969-12-31 23:59:00"),
+        ("epoch_ms", -86399999, TimeGrain.DAY, "1969-12-31 00:00:00"),
+        ("epoch_ms", -1, TimeGrain.WEEK, "1969-12-28 00:00:00"),
+        ("epoch_ms", -1, TimeGrain.MONTH, "1969-12-01 00:00:00"),
+        # Far pre-1970 values floor the same way.
+        ("epoch_ms", -2208988800001, TimeGrain.SECOND, "1899-12-31 23:59:59"),
+        ("epoch_ms", -2208988800001, TimeGrain.DAY, "1899-12-31 00:00:00"),
+        # Microsecond values inside the last ~40 microseconds before
+        # the epoch, where a fractional unixepoch value loses the
+        # instant to Julian-day double precision.
+        ("epoch_us", -40, TimeGrain.SECOND, "1969-12-31 23:59:59"),
+        ("epoch_us", -999999, TimeGrain.SECOND, "1969-12-31 23:59:59"),
+        ("epoch_us", -1000000, TimeGrain.SECOND, "1969-12-31 23:59:59"),
+        ("epoch_us", -86399999999, TimeGrain.DAY, "1969-12-31 00:00:00"),
+        ("epoch_us", None, TimeGrain.DAY, None),
+    ],
+)
+def test_epoch_subsecond_pdf_time_grain(
+    pdf: str, ts: Optional[int], grain: str, expected: Optional[str]
+) -> None:
+    """epoch_ms/epoch_us conversion floors negative (pre-1970) values."""
+    from sqlalchemy import column
+
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE t (ts INTEGER)"))
+        connection.execute(text("INSERT INTO t VALUES (:ts)"), {"ts": ts})
+
+    expression = SqliteEngineSpec.get_timestamp_expr(
+        col=column("ts"), pdf=pdf, time_grain=grain
+    )
+    sql = f"SELECT {expression} FROM t"  # noqa: S608
+    with engine.connect() as connection:
+        result = connection.execute(text(sql)).scalar()
+    assert result == expected
+
+
+@pytest.mark.parametrize(
     "year,expected",
     [
         (2013, "2013-01-01 00:00:00"),
