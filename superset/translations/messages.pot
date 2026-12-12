@@ -2014,6 +2014,12 @@ msgstr ""
 msgid "Already at this version"
 msgstr ""
 
+msgid "Already enrolled."
+msgstr ""
+
+msgid "Already enrolled. Disable it first."
+msgstr ""
+
 msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
 msgstr ""
 
@@ -2723,6 +2729,9 @@ msgstr ""
 msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
 msgstr ""
 
+msgid "Ask for a code from an authenticator app at every sign-in."
+msgstr ""
+
 msgid "Ask the chat to add widgets to it."
 msgstr ""
 
@@ -2751,6 +2760,9 @@ msgid "August"
 msgstr ""
 
 msgid "Authentication method"
+msgstr ""
+
+msgid "Authenticator app"
 msgstr ""
 
 msgid "Authorization Request URI"
@@ -6101,6 +6113,9 @@ msgstr ""
 msgid "Directional"
 msgstr ""
 
+msgid "Disable"
+msgstr ""
+
 msgid "Disable SQL Lab data preview queries"
 msgstr ""
 
@@ -6796,6 +6811,10 @@ msgstr ""
 msgid "Enable server side pagination of results (experimental feature)"
 msgstr ""
 
+#, python-format
+msgid "Enabled. %s recovery codes left."
+msgstr ""
+
 msgid "Enables rendering of icons for GeoJSON points"
 msgstr ""
 
@@ -6862,6 +6881,9 @@ msgstr ""
 msgid "Enter Primary Credentials"
 msgstr ""
 
+msgid "Enter a code."
+msgstr ""
+
 msgid "Enter a name for this sheet"
 msgstr ""
 
@@ -6899,6 +6921,9 @@ msgid "Enter report name"
 msgstr ""
 
 msgid "Enter stored epoch partition keys, not timestamps"
+msgstr ""
+
+msgid "Enter the code from your authenticator app, or a recovery code"
 msgstr ""
 
 msgid "Enter the email address of your account and we will send you a link to reset your password."
@@ -8878,6 +8903,9 @@ msgstr ""
 msgid "Invalid options for %(rolling_type)s: %(options)s"
 msgstr ""
 
+msgid "Invalid or expired code."
+msgstr ""
+
 msgid "Invalid permalink key"
 msgstr ""
 
@@ -10850,6 +10878,9 @@ msgid "Not currently mapped to the partition column."
 msgstr ""
 
 msgid "Not defined"
+msgstr ""
+
+msgid "Not enrolled."
 msgstr ""
 
 msgid "Not equal to (≠)"
@@ -13305,6 +13336,9 @@ msgstr ""
 msgid "Save the dataset to preview this mapping. The preview runs against the saved columns, and this mapping uses one that has not been saved yet."
 msgstr ""
 
+msgid "Save these recovery codes now. Each works once, and they are not shown again."
+msgstr ""
+
 msgid "Save this API key securely"
 msgstr ""
 
@@ -13357,6 +13391,9 @@ msgid "Scale factor applied to metric-driven line widths"
 msgstr ""
 
 msgid "Scale only"
+msgstr ""
+
+msgid "Scan this code with your authenticator app, or enter the key by hand."
 msgstr ""
 
 msgid "Scatter"
@@ -14184,6 +14221,9 @@ msgid "Set the automatic refresh frequency for this dashboard."
 msgstr ""
 
 msgid "Set the automatic refresh frequency for this dashboard. The dashboard will reload its data at the specified interval."
+msgstr ""
+
+msgid "Set up"
 msgstr ""
 
 msgid "Set up an email report"
@@ -16555,6 +16595,9 @@ msgstr ""
 msgid "Themes could not be deleted."
 msgstr ""
 
+msgid "Then enter the code the app shows."
+msgstr ""
+
 msgid "There are associated alerts or reports"
 msgstr ""
 
@@ -17636,6 +17679,9 @@ msgid "To request access, reach out to the chart owner: %s."
 msgid_plural "To request access, reach out to the chart owners: %s."
 msgstr[0] ""
 msgstr[1] ""
+
+msgid "To turn it off, enter a code from your app or a recovery code."
+msgstr ""
 
 msgid "Toggle to show/hide the \"All/Invert\" buttons in the legend."
 msgstr ""
