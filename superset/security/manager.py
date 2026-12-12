@@ -2607,6 +2607,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
     }
 
     ADMIN_ONLY_VIEW_MENUS = {
+        "SandboxedWidget",
         "Access Requests",
         "Action Logs",
         "Extensions",
@@ -4250,6 +4251,10 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         self.add_permission_view_menu("can_drill", "Dashboard")
         self.add_permission_view_menu("can_tag", "Chart")
         self.add_permission_view_menu("can_tag", "Dashboard")
+        from superset.widgets.sandbox import sandbox_enabled
+
+        if sandbox_enabled():
+            self.add_permission_view_menu("can_write", "SandboxedWidget")
         # FAB registers ApiKeyApi when FAB_API_KEY_ENABLED=True, using
         # @permission_name("revoke") for the DELETE endpoint. Create it
         # explicitly here so sync_role_definitions assigns it to Admin even

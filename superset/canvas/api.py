@@ -24,7 +24,7 @@ from functools import wraps
 from typing import Any
 from uuid import UUID
 
-from flask import request, Response
+from flask import render_template, request, Response
 from flask_appbuilder.api import expose, protect, rison as parse_rison, safe
 from flask_appbuilder.hooks import before_request
 from flask_appbuilder.models.sqla.interface import SQLAInterface
@@ -92,7 +92,12 @@ from superset.commands.canvas.update import UpdateCanvasCommand
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
 from superset.daos.canvas import CanvasDAO
 from superset.exceptions import SupersetSecurityException
-from superset.extensions import event_logger, security_manager, stats_logger_manager
+from superset.extensions import (
+    event_logger,
+    security_manager,
+    stats_logger_manager,
+    talisman,
+)
 from superset.models.canvas import Canvas
 from superset.subjects.filters import FilterRelatedSubjects, subject_type_filter
 from superset.utils import json
@@ -105,12 +110,14 @@ from superset.versioning.api_helpers import (
 from superset.versioning.etag import set_version_etag_by_uuid
 from superset.versioning.schemas import VersionListItemSchema
 from superset.views.base_api import (
+    BaseSupersetApi,
     BaseSupersetModelRestApi,
     RelatedFieldFilter,
     statsd_metrics,
     validate_feature_flags,
 )
 from superset.views.filters import BaseFilterRelatedUsers, FilterRelatedUsers
+from superset.widgets.sandbox import sandbox_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -324,6 +331,63 @@ def _get_canvas(id_or_uuid: str) -> Canvas:
     if canvas is None:
         raise CanvasNotFoundError()
     return canvas
+
+
+class CanvasSandboxRestApi(BaseSupersetApi):
+    # FAB wraps methods with before_request hooks without preserving the
+    # Talisman options. Keep the sandbox policy on its own unwrapped view.
+    resource_name = "canvas"
+    allow_browser_login = True
+    class_permission_name = "Canvas"
+    method_permission_name = {"get_sandbox": "read"}
+    include_route_methods = {"get_sandbox"}
+    openapi_spec_tag = "Canvases"
+
+    @expose("/<id_or_uuid>/sandbox", methods=("GET",))
+    @talisman(content_security_policy=None, frame_options="SAMEORIGIN")
+    @protect()
+    @safe
+    @statsd_metrics
+    def get_sandbox(self, id_or_uuid: str) -> Response:
+        """Serve the isolated bridge shell. Only the parent receives widget props.
+        ---
+        get:
+          summary: Get the Canvas HTML sandbox
+          parameters:
+          - in: path
+            name: id_or_uuid
+            required: true
+            schema:
+              type: string
+          responses:
+            200:
+              description: Sandboxed HTML bridge document
+            404:
+              $ref: '#/components/responses/404'
+        """
+        if not sandbox_enabled() or CanvasDAO.find_by_id_or_uuid(id_or_uuid) is None:
+            return self.response_404()
+        capabilities = {
+            "export_csv": security_manager.can_access("can_csv", "Superset"),
+            "view_query": security_manager.can_access("can_view_query", "Dashboard"),
+            "drill_to_detail": security_manager.can_access("can_drill", "Dashboard"),
+        }
+        return Response(
+            render_template("superset/widget_sandbox.html", capabilities=capabilities),
+            mimetype="text/html",
+            headers={
+                "Content-Security-Policy": (
+                    "sandbox allow-scripts; default-src 'none'; base-uri 'none'; "
+                    "script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                    "img-src data: blob:; font-src data:; connect-src 'none'; "
+                    "form-action 'none'; frame-ancestors 'self'"
+                ),
+                "Cache-Control": "private, no-store",
+                "Referrer-Policy": "no-referrer",
+                "X-Content-Type-Options": "nosniff",
+                "X-Frame-Options": "SAMEORIGIN",
+            },
+        )
 
 
 class CanvasRestApi(BaseSupersetModelRestApi):
@@ -1159,6 +1223,12 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                 schema:
                   type: object
                   properties:
+                    binding:
+                      type: string
+                      description: Name of a stored sandboxed HTML binding
+                    widget_id:
+                      type: string
+                      description: Expected widget UUID for a named binding
                     runtime_filters:
                       type: array
                       items:
@@ -1233,7 +1303,13 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             return self.response_400(message="Invalid version UUID")
         try:
             data = GetPlacementDataCommand(
-                id_or_uuid, placement_id, body.runtime_filters, token, version
+                id_or_uuid,
+                placement_id,
+                body.runtime_filters,
+                token,
+                version,
+                binding_name=body.binding,
+                widget_id=body.widget_id,
             ).run()
         except CanvasQueryFailedError as ex:
             # A failing widget query otherwise leaves no backend trace at all.
@@ -1252,7 +1328,11 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             "coltypes": data.coltypes,
         }
         # Classic charts gate "View query" on the same permission.
-        if data.query and security_manager.can_access("can_view_query", "Dashboard"):
+        if (
+            body.binding is None
+            and data.query
+            and security_manager.can_access("can_view_query", "Dashboard")
+        ):
             dataset["query"] = data.query
             dataset["language"] = data.language
         return Response(
@@ -1271,9 +1351,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
     @validate_feature_flags(["VERSION_HISTORY"])
     @statsd_metrics
     @event_logger.log_this_with_context(
-        action=lambda self, *args, **kwargs: (
-            f"{self.__class__.__name__}.list_versions"
-        ),
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.list_versions",
         log_to_statsd=False,
     )
     def list_versions(self, uuid_str: str) -> Response:

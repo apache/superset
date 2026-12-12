@@ -47,6 +47,41 @@ export interface FilterValue {
   value: unknown;
 }
 
+/** Public API inside a sandboxed HTML page, exposed as window.supersetWidget. */
+export interface WidgetBridgeV1 {
+  data(binding: string): Promise<{
+    columns: { name: string; type: string }[];
+    rows: unknown[][];
+    rowCount: number;
+  }>;
+  context(): {
+    locale: string;
+    theme: {
+      colorText: string;
+      colorBgContainer: string;
+      colorPrimary: string;
+    };
+    /** Display hints only. The server authorizes every data request. */
+    capabilities: Record<
+      'export_csv' | 'view_query' | 'drill_to_detail',
+      boolean
+    >;
+  };
+  filters: {
+    subscribe(callback: (filters: WidgetFilter[]) => void): () => void;
+    publish(value: WidgetFilter | null): Promise<void>;
+  };
+  ui: {
+    resize(height: number): Promise<void>;
+    openInternal(path: string): Promise<void>;
+  };
+}
+
+export type WidgetFilter = { datasetId: number; column: string } & (
+  | { values: string[] }
+  | { timeRange: string }
+);
+
 /** The props the canvas passes to a widget renderer. */
 export interface CanvasWidgetProps {
   canvasId: number;

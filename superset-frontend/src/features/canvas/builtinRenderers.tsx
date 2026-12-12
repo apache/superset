@@ -22,6 +22,8 @@ import { t } from '@apache-superset/core/translation';
 import { css, styled } from '@apache-superset/core/theme';
 import { SafeMarkdown, Tabs, Typography } from '@superset-ui/core/components';
 import { registerWidgetRenderer } from 'src/core';
+import { FeatureFlag, isFeatureEnabled } from '@superset-ui/core';
+import SandboxedHtmlRenderer from './SandboxedHtmlRenderer';
 import EchartsRenderer from './echarts/EchartsRenderer';
 import type { DataBinding } from './echarts/chartData';
 import { renderTemplate } from './markdownTemplate';
@@ -232,6 +234,12 @@ let registered = false;
 export function registerBuiltinRenderers(): void {
   if (registered) return;
   registered = true;
+  if (
+    isFeatureEnabled(FeatureFlag.Canvas) &&
+    isFeatureEnabled(FeatureFlag.SandboxedWidgets)
+  ) {
+    registerWidgetRenderer('superset.sandboxed_html', SandboxedHtmlRenderer);
+  }
   Object.entries(BUILTIN_RENDERERS).forEach(([widgetType, component]) =>
     registerWidgetRenderer(widgetType, component),
   );

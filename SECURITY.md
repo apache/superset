@@ -104,6 +104,12 @@ Canvases (behind the `CANVAS` feature flag) follow the dashboard model. Admins, 
 
 Reading a canvas also grants reading the definitions of the widgets it places, as reading a dashboard does for its charts. The grant is scoped to that canvas: a widget is not readable through a canvas that does not place it, and the grant does not extend to editing the widget, which requires editorship of the widget itself. It never covers data: querying a placed widget still requires access to its datasource. A bug that discloses a widget definition through a canvas that does not place it, or widget data without datasource access, is in scope.
 
+#### Experimental sandboxed HTML widgets
+
+With both `CANVAS` and `SANDBOXED_WIDGETS` enabled, creating or modifying HTML requires `can_write` on `SandboxedWidget` in addition to the usual authoring checks. Grant this only to trusted authors. The host renders the document in an opaque-origin iframe and resolves named bindings through the placement's chart-data pipeline as the viewer. A page cannot supply a query through the bridge. Capability hints convey no permissions. Draft tokens stay with the host.
+
+The iframe restricts access to Superset and blocks subresource requests by default. It cannot guarantee that arbitrary JavaScript keeps data confidential. A page can navigate its own frame, imitate a login screen or consume browser resources. Review source and bindings before publication, including changes to widgets shared by other canvases. Keep the feature off where authors cannot be trusted with data shown to viewers.
+
 ### Vulnerability Scope
 
 The test for whether a finding is in scope is a single question:

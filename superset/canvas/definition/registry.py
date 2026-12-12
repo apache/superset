@@ -33,8 +33,11 @@ WidgetTypes = Mapping[str, type[Widget]]
 
 def get_widget_types() -> WidgetTypes:
     from superset.widgets.registry import registry
+    from superset.widgets.sandbox import sandbox_enabled, SANDBOX_TYPE
 
-    return registry
+    if sandbox_enabled():
+        return registry
+    return {key: cls for key, cls in registry.items() if key != SANDBOX_TYPE}
 
 
 _resolver: WidgetResolver | None = None

@@ -74,6 +74,7 @@ from superset.extensions import cache_manager
 from superset.models.canvas import Canvas
 from superset.utils import json
 from superset.utils.core import get_user_id
+from superset.widgets.sandbox import sandbox_enabled
 
 KEY_PREFIX = "canvas_draft:"
 # How long a draft write may hold the draft's lock before it lapses.
@@ -397,6 +398,10 @@ def draft_payload(draft: CanvasDraft, resolved: bool = True) -> dict[str, Any]:
         "canEdit": security_manager.can_access("can_write", "Canvas"),
     }
     if resolved:
+        if sandbox_enabled():
+            payload["canWriteSandbox"] = security_manager.can_access(
+                "can_write", "SandboxedWidget"
+            )
         resolver = draft.resolver()
         payload.update(resolve_scopes(draft.definition, resolver=resolver))
         payload.update(render_context(draft.definition, resolver=resolver))

@@ -50,9 +50,11 @@ from superset.widgets.controls import (
     GroupControls,
     MarkdownControls,
     MetricTileControls,
+    SandboxedHtmlControls,
     TabControls,
     TabsControls,
 )
+from superset.widgets.sandbox import SANDBOX_TYPE
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
@@ -144,6 +146,22 @@ def _upgrade_binding_filters(props: dict[str, Any]) -> dict[str, Any]:
 # ``dataBinding.filters`` took any dict at version 1.
 BINDING_SCHEMA_VERSION = 2
 BINDING_MIGRATORS = {1: _upgrade_binding_filters}
+
+
+@widget(
+    widget_type=SANDBOX_TYPE,
+    name="Sandboxed HTML",
+    description=(
+        "Use declarative widgets first. For a custom page, supply self-contained "
+        "HTML, an accessible description and named bindings. No network requests. "
+        "Read rows with window.supersetWidget.data(name). Requires can_write on "
+        "SandboxedWidget."
+    ),
+)
+class SandboxedHtml(Widget):
+    controls_class = SandboxedHtmlControls
+    behavior = WidgetBehavior(filterable=True, filter=True)
+    ui = WidgetUi(default_size=(12, 8))
 
 
 @widget(

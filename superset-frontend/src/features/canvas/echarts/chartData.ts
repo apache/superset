@@ -211,9 +211,11 @@ export async function fetchPlacementData({
   versionUuid,
   filters,
   grained,
+  namedBinding,
 }: {
   canvasId: number;
   placementId: string;
+  namedBinding?: { widgetId: string; name: string };
   draftToken?: string;
   /** Read the placement as this version saved it. */
   versionUuid?: string;
@@ -230,7 +232,13 @@ export async function fetchPlacementData({
       placementId,
     )}/data`,
     headers,
-    jsonPayload: { runtime_filters: filters },
+    jsonPayload: {
+      runtime_filters: filters,
+      ...(namedBinding && {
+        binding: namedBinding.name,
+        widget_id: namedBinding.widgetId,
+      }),
+    },
   });
   const dataset = json?.result?.datasets?.[0];
   const coltypes = dataset?.coltypes ?? {};

@@ -26,6 +26,7 @@ import { useToasts } from 'src/components/MessageToasts/withToasts';
 import CanvasGrid, { EventValues, ScopeValues } from './CanvasGrid';
 import DraftBanner from './DraftBanner';
 import CanvasToolbar from './CanvasToolbar';
+import SandboxedHtmlEditor from './SandboxedHtmlEditor';
 import { useDraftActions } from './useDraftActions';
 import { useDraftHistory } from './useDraftHistory';
 import { usePublishActiveCanvas } from './useActiveCanvas';
@@ -201,7 +202,27 @@ export default function CanvasBody({
       history={history}
       actions={actions}
       starting={starting}
-    />
+    >
+      {editable && draftToken && result.canWriteSandbox && (
+        <SandboxedHtmlEditor
+          key={draftToken}
+          draftToken={draftToken}
+          selectedId={selection.selectedId}
+          result={result}
+          disabled={
+            layout.saving ||
+            history.busy ||
+            Boolean(history.settling) ||
+            actions.busy ||
+            layout.revision !== result.revision
+          }
+          onSaved={revision => {
+            layout.adopt(revision);
+            reload();
+          }}
+        />
+      )}
+    </CanvasToolbar>
   );
   return (
     <CanvasSelectionContext.Provider value={selection}>

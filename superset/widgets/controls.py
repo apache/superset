@@ -32,6 +32,7 @@ from __future__ import annotations
 import re
 from typing import Annotated, Any, ClassVar, Literal
 
+from flask import current_app
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -45,6 +46,8 @@ from pydantic import (
     ValidatorFunctionWrapHandler,
 )
 from superset_core.widgets import MetricControl
+
+from superset.widgets.sandbox import BINDING_NAME
 
 FilterScalar = str | int | float | bool
 
@@ -338,6 +341,39 @@ class DataBinding(MetricControl):
                     for error in ex.errors(include_url=False)
                 ],
             ) from None
+
+
+class SandboxedHtmlControls(BaseModel):
+    """A self-contained page and the only bindings it may request by name."""
+
+    source: str = Field(
+        min_length=1,
+        description="Self-contained HTML using window.supersetWidget.data(name).",
+    )
+    description: str = Field(min_length=1, max_length=1024, pattern=r"\S")
+    bindings: dict[Annotated[str, Field(pattern=BINDING_NAME)], DataBinding] = Field(
+        default_factory=dict,
+        max_length=16,
+        description="Named chart bindings keyed by ASCII identifiers.",
+    )
+    emits: list[Literal["filter"]] = Field(default_factory=list, max_length=1)
+
+    @field_validator("bindings")
+    @classmethod
+    def bounded_bindings(
+        cls, bindings: dict[str, DataBinding]
+    ) -> dict[str, DataBinding]:
+        if any(binding.row_limit > 10000 for binding in bindings.values()):
+            raise ValueError("Sandboxed bindings may request at most 10000 rows")
+        return bindings
+
+    @field_validator("source")
+    @classmethod
+    def bounded_document(cls, source: str) -> str:
+        limit = current_app.config["SANDBOXED_WIDGET_MAX_SOURCE_BYTES"]
+        if not source.strip() or len(source.encode("utf-8")) > limit:
+            raise ValueError(f"Expected nonempty HTML of at most {limit} UTF-8 bytes")
+        return source
 
 
 class MetricTileControls(BaseModel):

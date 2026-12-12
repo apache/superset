@@ -32,6 +32,7 @@ from superset.canvas.definition.ops import (
     AppliedOperation,
     apply_operations,
     checked_props,
+    entity_props,
     FieldGroup,
     named_touches,
     OperationError,
@@ -67,6 +68,7 @@ from superset.utils import json
 from superset.utils.core import get_user_id
 from superset.utils.decorators import on_error, transaction
 from superset.widgets.models import Widget
+from superset.widgets.sandbox import SANDBOX_TYPE
 
 logger = logging.getLogger(__name__)
 
@@ -342,7 +344,16 @@ def checked_widgets(pending: dict[str, StoredWidget]) -> dict[str, StoredWidget]
                     "widget_type",
                     {"/widgetType": [f"unknown widget {stored.widget_type!r}"]},
                 )
-            props = checked_props(widget, stored.props, stored.schema_version)
+            if stored.widget_type == SANDBOX_TYPE:
+                # A draft may outlive its author's dataset grants.
+                props, _ = entity_props(
+                    stored.widget_type,
+                    stored.props,
+                    stored.schema_version,
+                    widget_types,
+                )
+            else:
+                props = checked_props(widget, stored.props, stored.schema_version)
         except WidgetContentError as ex:
             issues += [
                 Issue(pointer("widgets", widget_id) + path, message)

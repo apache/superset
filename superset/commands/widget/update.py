@@ -36,6 +36,7 @@ from superset.daos.widget import WidgetDAO
 from superset.exceptions import SupersetSecurityException
 from superset.utils.decorators import on_error, transaction
 from superset.widgets.models import Widget
+from superset.widgets.sandbox import require_sandbox_author, SANDBOX_TYPE
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +95,12 @@ class UpdateWidgetCommand(UpdateMixin, BaseCommand):
             and self._expected_revision != self._model.revision
         ):
             raise WidgetRevisionConflictError(self._model.revision)
+
+        if self._model.widget_type == SANDBOX_TYPE:
+            try:
+                require_sandbox_author()
+            except ValueError as ex:
+                raise WidgetForbiddenError() from ex
 
         exceptions: list[ValidationError] = []
         compute_subjects(self._model, self._properties, exceptions)
