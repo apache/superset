@@ -18,6 +18,7 @@
  */
 
 import {
+  CSSProperties,
   ReactNode,
   MouseEvent,
   useState,
@@ -123,6 +124,7 @@ interface TableRendererProps {
     filters?: Record<string, string>,
   ) => void;
   allowRenderHtml?: boolean;
+  rowLabelMaxWidth?: number;
   defaultRowExpansionDepth?: number;
   defaultColExpansionDepth?: number;
   leadingMetricAxis?: MetricsLayoutEnum;
@@ -147,6 +149,7 @@ interface PivotSettings {
   grandTotalCallback: ((e: MouseEvent) => void) | null;
   namesMapping: Record<string, string>;
   allowRenderHtml?: boolean;
+  rowLabelMaxWidth?: number;
   visibleRowKeys?: string[][];
   visibleColKeys?: string[][];
   maxRowVisible?: number;
@@ -310,6 +313,7 @@ function displayHeaderCell(
   value: unknown,
   namesMapping: Record<string, string>,
   allowRenderHtml?: boolean,
+  maxWidth?: number,
 ): ReactNode {
   const name = namesMapping[String(value)] || value;
   const parsedLabel = parseLabel(name);
@@ -317,6 +321,22 @@ function displayHeaderCell(
     allowRenderHtml && typeof parsedLabel === 'string'
       ? safeHtmlSpan(parsedLabel)
       : parsedLabel;
+  const hasMaxWidth = typeof maxWidth === 'number' && maxWidth > 0;
+  const truncationStyle: CSSProperties | undefined = hasMaxWidth
+    ? {
+        display: 'inline-block',
+        maxWidth: `${maxWidth}px`,
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        whiteSpace: 'nowrap',
+        verticalAlign: 'bottom',
+      }
+    : undefined;
+  const titleText =
+    hasMaxWidth &&
+    (typeof parsedLabel === 'string' || typeof parsedLabel === 'number')
+      ? String(parsedLabel)
+      : undefined;
   return needToggle ? (
     <span className="toggle-wrapper">
       <button
@@ -326,7 +346,17 @@ function displayHeaderCell(
       >
         {ArrowIcon}
       </button>
-      <span className="toggle-val">{labelContent}</span>
+      <span className="toggle-val" style={truncationStyle} title={titleText}>
+        {labelContent}
+      </span>
+    </span>
+  ) : hasMaxWidth ? (
+    <span
+      className="pvtRowLabelText"
+      style={truncationStyle}
+      title={titleText}
+    >
+      {labelContent}
     </span>
   ) : (
     labelContent
@@ -488,6 +518,7 @@ export function TableRenderer(props: TableRendererProps) {
     namesMapping: namesMappingProp,
     onContextMenu,
     allowRenderHtml,
+    rowLabelMaxWidth,
     defaultRowExpansionDepth = 0,
     defaultColExpansionDepth = 0,
     leadingMetricAxis,
@@ -1068,6 +1099,7 @@ export function TableRenderer(props: TableRendererProps) {
     colAttrSpans: calcAttrSpans(visibleColKeys, colAttrs.length),
     visibleRowCount: visibleRowKeys.length + (colTotals ? 1 : 0),
     allowRenderHtml,
+    rowLabelMaxWidth,
     ...basePivotSettings,
   };
 
@@ -1522,6 +1554,7 @@ export function TableRenderer(props: TableRendererProps) {
         rowTotalCallbacks,
         namesMapping,
         allowRenderHtml: settingsAllowRenderHtml,
+        rowLabelMaxWidth: settingsRowLabelMaxWidth,
         visibleRowCount,
       } = settings;
 
@@ -1622,6 +1655,7 @@ export function TableRenderer(props: TableRendererProps) {
                 headerCellFormattedValue,
                 namesMapping,
                 settingsAllowRenderHtml,
+                settingsRowLabelMaxWidth,
               )}
             </th>
           );

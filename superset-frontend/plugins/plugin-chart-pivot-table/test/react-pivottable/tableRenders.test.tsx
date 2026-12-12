@@ -1996,3 +1996,54 @@ test.each([
     expect(rowLabels()).toEqual(['second', 'first']);
   },
 );
+
+test('does not truncate row header labels when rowLabelMaxWidth is omitted', () => {
+  const props = buildDefaultProps({
+    rows: ['color'],
+    cols: ['shape'],
+    vals: ['value'],
+    aggregateFunction: 'Sum',
+    data: [{ color: 'very_long_row_label_without_truncation', shape: 'circle', value: 10 }],
+  });
+  const { container } = renderWithTheme(<TableRenderer {...props} />);
+  const rowHeader = container.querySelector('th.pvtRowLabel');
+  expect(rowHeader).toBeInTheDocument();
+  expect(rowHeader?.querySelector('.pvtRowLabelText')).toBeNull();
+});
+
+test('truncates plain and subtotal-toggle row labels when rowLabelMaxWidth is set', () => {
+  const longGroup = 'extremely_long_category_name_that_should_truncate';
+  const longLeaf = 'extremely_long_subcategory_name_that_should_truncate';
+  const props = buildDefaultProps({
+    rows: ['category', 'subcategory'],
+    cols: ['shape'],
+    vals: ['value'],
+    aggregateFunction: 'Sum',
+    tableOptions: { rowSubTotals: true },
+    data: [{ category: longGroup, subcategory: longLeaf, shape: 'circle', value: 10 }],
+  });
+  const { container } = renderWithTheme(
+    <TableRenderer {...props} rowLabelMaxWidth={120} />,
+  );
+
+  const toggleVal = container.querySelector('th.pvtRowLabel .toggle-val');
+  expect(toggleVal).toBeInTheDocument();
+  expect(toggleVal).toHaveAttribute('title', longGroup);
+  expect(toggleVal).toHaveStyle({
+    maxWidth: '120px',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  });
+  expect(container.querySelector('th.pvtRowLabel button.toggle')).toBeInTheDocument();
+
+  const leafLabel = container.querySelector('th.pvtRowLabel .pvtRowLabelText');
+  expect(leafLabel).toBeInTheDocument();
+  expect(leafLabel).toHaveAttribute('title', longLeaf);
+  expect(leafLabel).toHaveStyle({
+    maxWidth: '120px',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  });
+});

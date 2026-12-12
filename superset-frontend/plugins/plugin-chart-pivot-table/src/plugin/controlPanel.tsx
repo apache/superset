@@ -634,6 +634,22 @@ const config: ControlPanelConfig = {
             },
           },
         ],
+        [
+          {
+            name: 'row_label_max_width',
+            config: {
+              type: 'TextControl',
+              label: t('Row label max width (px)'),
+              renderTrigger: true,
+              isInt: true,
+              clearable: true,
+              placeholder: t('No limit'),
+              description: t(
+                'Optional maximum width in pixels for row header labels. Long labels will be truncated with an ellipsis and shown in a tooltip on hover.',
+              ),
+            },
+          },
+        ],
       ],
     },
   ],
