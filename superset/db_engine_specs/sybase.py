@@ -33,7 +33,6 @@ class SybaseEngineSpec(MssqlEngineSpec):
 
     engine = "sybase"
     engine_name = "SAP Sybase"
-    engine_aliases = {"sybase_sqlany"}  # Support SQL Anywhere dialect too
 
     # SAP ASE's `quoted_identifier` session option defaults to OFF, in which
     # case double-quoted strings are parsed as string literals rather than
@@ -68,4 +67,34 @@ class SybaseEngineSpec(MssqlEngineSpec):
         },
         "notes": "Requires SAP ASE ODBC driver installed and configured as a DSN.",
         "docs_url": "https://help.sap.com/docs/SAP_ASE",
+    }
+
+
+class SQLAnywhereEngineSpec(SybaseEngineSpec):
+    """Keep SQL Anywhere on generic SQL parsing rather than ASE T-SQL rules."""
+
+    engine = "sybase_sqlany"
+    engine_name = "SAP SQL Anywhere"
+
+    metadata = {
+        "description": (
+            "SAP SQL Anywhere is a relational database for embedded applications."
+        ),
+        "logo": "sybase.png",
+        "homepage_url": "https://www.sap.com/products/technology-platform/sql-anywhere.html",
+        "categories": [
+            DatabaseCategory.TRADITIONAL_RDBMS,
+            DatabaseCategory.PROPRIETARY,
+        ],
+        "pypi_packages": ["pyodbc"],
+        "connection_string": "sybase_sqlany+pyodbc://{username}:{password}@{dsn}",
+        "parameters": {
+            "username": "Database username",
+            "password": "Database password",
+            "dsn": "ODBC Data Source Name configured for SQL Anywhere",
+        },
+        "notes": (
+            "Requires a SQL Anywhere SQLAlchemy dialect and SQL Anywhere ODBC driver."
+        ),
+        "docs_url": "https://help.sap.com/docs/SAP_SQL_Anywhere",
     }

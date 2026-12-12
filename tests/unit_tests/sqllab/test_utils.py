@@ -92,7 +92,6 @@ def test_export_sql_parse_failure_policy_is_engine_scoped(engine: str) -> None:
 @pytest.mark.parametrize(
     "engine, sql",
     [
-        ("mssql", "BEGIN INSERT INTO log VALUES (1) END; SELECT n FROM t"),
         ("mssql", "BEGIN SELECT 1 END; SELECT 2"),
         ("mysql", "IF TRUE THEN SELECT 1; ELSE INSERT INTO t VALUES (1); END IF;"),
         ("postgresql", "IF TRUE THEN SELECT 1; ELSE INSERT INTO t VALUES (1); END IF;"),
@@ -103,13 +102,13 @@ def test_export_sql_parse_failure_policy_is_engine_scoped(engine: str) -> None:
 def test_export_sql_rejects_opaque_control_flow_on_every_engine(
     engine: str, sql: str
 ) -> None:
-    """A block that hides its body is unsafe even when no mutation is detected."""
+    """Opaque bodies cannot be replayed, regardless of mutation classification."""
     from superset.sql.parse import SQLScript
     from superset.sqllab.utils import is_export_sql_read_only
 
     script = SQLScript(sql, engine)
     assert script.has_unparseable_statement
-    assert not script.has_mutation()
+    assert script.has_mutation() is (engine != "mssql")
     assert not is_export_sql_read_only(sql, engine)
 
 
@@ -132,6 +131,39 @@ def test_export_sql_allows_fully_parsed_read_only_blocks() -> None:
     from superset.sqllab.utils import is_export_sql_read_only
 
     assert is_export_sql_read_only("IF 1=1 SELECT 1 ELSE SELECT 2", "mssql")
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        ("FETCH NEXT FROM c INTO @v", True),
+        ("OPEN c", True),
+        ("CLOSE c", True),
+        ("DEALLOCATE c", True),
+        ("DECLARE c CURSOR FOR SELECT a FROM t", True),
+        ("GO\nDELETE\nFROM t", False),
+        ("FETCH NEXT FROM c INTO @v SELECT 1 INTO new_t", False),
+        ("OPEN c; DELETE FROM t", False),
+        ("SET NOCOUNT ON SELECT move conversation FROM t", True),
+        ("SET NOCOUNT ON SELECT rename object FROM t", True),
+        ("BEGIN SELECT move conversation FROM t END", False),
+        ("BEGIN SELECT rename object FROM t END", False),
+        ("BEGIN MOVE CONVERSATION @h TO @g END", False),
+        ("BEGIN RENAME OBJECT t TO u END", False),
+        ("SET LOCK_TIMEOUT 5 DISABLE TRIGGER ALL ON t", False),
+        ("SET NOCOUNT ON SELECT 1 RECEIVE * FROM q", False),
+        ("SET NOCOUNT ON SELECT 1 MOVE CONVERSATION @h TO @g", False),
+        ("SET NOCOUNT ON SELECT 1 RENAME OBJECT t TO u", False),
+    ],
+)
+def test_export_sql_tsql_cursor_and_batch_classification(
+    engine: str, sql: str, expected: bool
+) -> None:
+    """Export uses the shared cursor exemptions without allowing adjacent writes."""
+    from superset.sqllab.utils import is_export_sql_read_only
+
+    assert is_export_sql_read_only(sql, engine) is expected
 
 
 def test_render_and_authorize_sql_checks_the_text_it_returns() -> None:

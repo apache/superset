@@ -41,6 +41,7 @@ from sqlglot.dialects.dialect import (
 )
 from sqlglot.dialects.mysql import MySQL
 from sqlglot.dialects.singlestore import SingleStore
+from sqlglot.dialects.tsql import TSQL
 from sqlglot.errors import OptimizeError, ParseError, SqlglotError
 from sqlglot.generator import Generator
 from sqlglot.optimizer.pushdown_predicates import (
@@ -63,6 +64,7 @@ from superset.sql.dialects import (
     OpenSearch,
     Pinot,
     StarRocks,
+    Sybase,
     Vertica,
 )
 
@@ -138,6 +140,12 @@ class _BigQueryScriptTokenizer(BigQuery.Tokenizer):
                 if at_statement_start:
                     yield token
                 at_statement_start = False
+
+
+class _TSQLBatchTokenizer(TSQL.Tokenizer):
+    """Tokenize command bodies instead of folding them into one string token."""
+
+    COMMANDS: set[TokenType] = set()
 
 
 def _check_script_length(script: str, engine: str | None) -> None:
@@ -238,6 +246,8 @@ SQLGLOT_DIALECTS = {
     "sqlite": Dialects.SQLITE,
     "starrocks": StarRocks,
     "superset": Dialects.SQLITE,
+    # SAP ASE (Sybase) speaks Transact-SQL; its engine spec extends the MSSQL one
+    "sybase": Sybase,
     # "taosws": ???
     "teradatasql": Dialects.TERADATA,
     "trino": Dialects.TRINO,
@@ -297,6 +307,7 @@ NILADIC_FUNCTION_KEYWORDS: dict[Any, dict[str, set[str]]] = {
         "CURRENT_ROLE": {"CURRENT_USER"},
     },
     Dialects.TSQL: {"USER": {"USER_NAME"}},
+    Sybase: {"USER": {"USER_NAME"}},
 }
 
 
@@ -1662,6 +1673,16 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # MySQL LOAD DATA INFILE ingests server files into a table;
             # PostgreSQL LOAD '/path/lib.so' dlopens a shared library.
             "LOAD",
+            # ClickHouse statements without a structured node. SYSTEM covers the
+            # server administration family (SHUTDOWN, KILL, RELOAD, DROP ... CACHE,
+            # STOP/START MERGES, FLUSH LOGS, ...), none of which reads data.
+            # OPTIMIZE merges a table's parts (also MySQL OPTIMIZE TABLE and
+            # Databricks OPTIMIZE, which rewrite the table), ATTACH brings a
+            # table or database into scope and EXCHANGE swaps two tables.
+            "SYSTEM",
+            "OPTIMIZE",
+            "ATTACH",
+            "EXCHANGE",
             # MySQL REPLACE INTO is destructive DML and RENAME TABLE is DDL;
             # both fall back to an opaque exp.Command with these heads (no
             # structured node), and neither has a read-only form.
@@ -1711,33 +1732,6 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
     # recursing once per level and exhausting the stack; past it the text is
     # left as found, which keeps it visible to the gates rather than removed.
     _MAX_LITERAL_NESTING = 32
-
-    # Command-fallback heads that are only mutating on dialects where the
-    # structured form (`exp.Set`) is reserved for benign session variables,
-    # so the opaque-Command fallback is reached exclusively by the dangerous
-    # forms. On PostgreSQL that's SET ROLE / SET SESSION AUTHORIZATION /
-    # RESET ROLE (`SET search_path = ...` parses as exp.Set and never reaches
-    # here). On StarRocks (and MySQL, which shares the same parser) it's SET
-    # PASSWORD FOR .../SET ROLE/SET DEFAULT ROLE/SET DEFAULT STORAGE VOLUME
-    # -- every ordinary `SET var = value` there also parses as exp.Set, so
-    # widening this dialect-by-dialect is safe: it only ever matches forms
-    # sqlglot couldn't model as a session variable in the first place.
-    _SET_RESET_COMMAND_NAMES: frozenset[str] = frozenset(
-        {
-            "SET",
-            "RESET",  # RESET ROLE / RESET ALL reverts SET; same class as SET
-        }
-    )
-    _SET_RESET_MUTATING_DIALECTS: frozenset[Dialects] = frozenset(
-        {
-            Dialects.POSTGRES,
-            Dialects.STARROCKS,
-            # MySQL shares StarRocks' parser: ordinary `SET var = value` parses
-            # as exp.Set, so the opaque-Command fallback is reached only by the
-            # dangerous forms (SET PASSWORD FOR .../SET ROLE).
-            Dialects.MYSQL,
-        }
-    )
 
     # Dialects where `SELECT ... INTO target` is CTAS (creates a table, and so
     # mutates schema). Elsewhere the same syntax assigns into a variable and is
@@ -2041,8 +2035,22 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         """
         _check_script_length(script, engine)
         dialect = SQLGLOT_DIALECTS.get(engine)
-        try:
+
+        def parse_with(dialect: DialectType) -> list[exp.Expression | None]:
+            """Reject dangling aliases that SQLGlot otherwise silently drops."""
             statements = sqlglot.parse(script, dialect=dialect)
+            tokens = Dialect.get_or_raise(dialect).tokenize(script)
+            for index, token in enumerate(tokens):
+                if token.token_type == TokenType.ALIAS and (
+                    index + 1 == len(tokens)
+                    or tokens[index + 1].token_type
+                    in {TokenType.SEMICOLON, TokenType.R_PAREN, TokenType.COMMA}
+                ):
+                    raise ParseError("Expected an alias after AS")
+            return statements
+
+        try:
+            statements = parse_with(dialect)
         except sqlglot.errors.ParseError as ex:
             # If parsing fails with base dialect (or no dialect for unknown engines)
             # and the script contains backticks, retry with MySQL dialect which
@@ -2054,7 +2062,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                     engine,
                 )
                 try:
-                    statements = sqlglot.parse(script, dialect=Dialects.MYSQL)
+                    statements = parse_with(Dialects.MYSQL)
                 except Exception:  # pylint: disable=broad-except
                     # If MySQL dialect also fails (including bare, unmodeled
                     # exceptions that escape sqlglot), raise the original error
@@ -2473,6 +2481,343 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             )
         )
 
+    # Transact-SQL reserved words that only ever appear in statements that write
+    # data, change schema or permissions, or administer the server. Being
+    # reserved, none of them can be an unquoted identifier or alias, so finding
+    # one outside a literal or quoted name means the batch runs such a statement.
+    # SAP ASE does not reserve BACKUP, DENY, RESTORE or UPDATETEXT; there an
+    # unquoted column with one of those names is classified as a write, which
+    # errs toward blocking.
+    _TSQL_MUTATING_KEYWORDS: frozenset[str] = frozenset(
+        {
+            # ADD SIGNATURE, ADD COUNTERSIGNATURE, ADD SENSITIVITY CLASSIFICATION
+            "ADD",
+            "ALTER",
+            "BACKUP",
+            "CHECKPOINT",
+            "COMMIT",
+            "CREATE",
+            "DBCC",
+            "DELETE",
+            "DENY",
+            "DISK",
+            "DROP",
+            "DUMP",
+            "EXEC",
+            "EXECUTE",
+            "GRANT",
+            "INSERT",
+            "KILL",
+            "LOAD",
+            "MERGE",
+            "RECONFIGURE",
+            "RESTORE",
+            "REVOKE",
+            "SETUSER",
+            "SHUTDOWN",
+            "TRUNCATE",
+            "UPDATE",
+            "UPDATETEXT",
+            "WRITETEXT",
+        }
+    )
+
+    # Writes whose leading word is not reserved, so it can also be a name.
+    # Distinguish statement syntax from columns and aliases even without `;`.
+    _TSQL_MUTATING_PHRASES: tuple[tuple[str, ...], ...] = (
+        ("DISABLE", "TRIGGER"),
+        ("ENABLE", "TRIGGER"),
+        # Service Broker: sending a message, opening or ending a conversation
+        # and receiving (which removes messages from the queue) all write.
+        ("SEND", "ON", "CONVERSATION"),
+        ("BEGIN", "DIALOG"),
+        ("BEGIN", "CONVERSATION", "TIMER"),
+        ("END", "CONVERSATION", "@"),
+        ("MOVE", "CONVERSATION"),
+        ("RECEIVE", "TOP"),
+        ("RECEIVE", "*", "FROM"),
+        # Azure Synapse and Fabric bulk load and rename.
+        ("COPY", "INTO"),
+        ("RENAME", "OBJECT"),
+        ("RENAME", "DATABASE"),
+    )
+
+    # Tokens whose text is a literal or a quoted name rather than a keyword.
+    _LITERAL_TOKEN_TYPES: frozenset[TokenType] = frozenset(
+        {
+            TokenType.STRING,
+            TokenType.NATIONAL_STRING,
+            TokenType.RAW_STRING,
+            TokenType.HEREDOC_STRING,
+            TokenType.UNICODE_STRING,
+            TokenType.BIT_STRING,
+            TokenType.HEX_STRING,
+            TokenType.BYTE_STRING,
+            TokenType.IDENTIFIER,
+        }
+    )
+
+    def _is_tsql_cursor_operation(self, parsed: exp.Expression | None = None) -> bool:
+        """Recognize cursor management misparsed as an alias, not a procedure call."""
+        # sqlglot models OPEN/CLOSE/DEALLOCATE <cursor> as an alias. These only
+        # manage a result set; a qualified or quoted procedure with the same
+        # name must still take the bare-procedure path.
+        parsed = parsed if parsed is not None else self._parsed
+        head = parsed.this
+        return (
+            isinstance(parsed, exp.Alias)
+            and isinstance(head, exp.Column)
+            and len(head.parts) == 1
+            and not head.this.quoted
+            and head.name.upper() in {"OPEN", "CLOSE", "DEALLOCATE"}
+        )
+
+    def _has_mutating_tsql_batch(self) -> bool:
+        """
+        Check a Transact-SQL statement for writes the AST does not show.
+
+        Transact-SQL needs no terminator between the statements of a batch, so
+        one parsed statement can carry several. sqlglot reads the extra ones in
+        ways that hide them: as the text of an opaque command
+        (``SET NOCOUNT ON DELETE FROM t``, ``BEGIN DELETE FROM t END``), or as an
+        implicit alias (``IF 1 = 1 DELETE FROM t`` parses ``DELETE`` as the alias
+        of the condition). The text sent to the server is scanned instead, since
+        every one of those forms keeps the reserved keyword that starts the
+        write.
+
+        A statement that is only a name, optionally followed by arguments
+        (``dbo.p``, ``p 'x'``), runs that stored procedure when it opens a batch,
+        and Superset sends each statement as its own batch. sqlglot reads it as
+        a column reference, so it is treated like ``EXEC``.
+
+        :return: True if the statement runs a write the AST does not model
+        """
+        if self._dialect not in {Dialects.TSQL, Sybase}:
+            return False
+        if (
+            isinstance(self._parsed, (exp.Condition, exp.Alias))
+            and not self._is_tsql_cursor_operation()
+        ):
+            return True
+
+        tokens = _TSQLBatchTokenizer().tokenize(self.format(comments=False))
+        # Multi-word keywords such as `UPDATE STATISTICS` are one token. Literals
+        # and quoted names get no word, so they never match a keyword.
+        words = [
+            token.text.split(maxsplit=1)[0].upper()
+            if token.text and token.token_type not in self._LITERAL_TOKEN_TYPES
+            else ""
+            for token in tokens
+        ]
+        fetching = False
+        for index, word in enumerate(words):
+            if not word:
+                continue
+            previous = tokens[index - 1] if index else None
+            # `t.update`, `@update` and `#update` are names, not keywords.
+            if previous and previous.token_type in {
+                TokenType.DOT,
+                TokenType.PARAMETER,
+                TokenType.HASH,
+            }:
+                continue
+            if word in {"SELECT", "FETCH"}:
+                fetching = word == "FETCH"
+            # FETCH ... INTO @variable assigns a scalar, not a table. A later
+            # SELECT must restore the table-INTO check even in the same opaque
+            # batch. Retain Sybase's variable-INTO policy for SELECT as well.
+            creates_table = word == "INTO" and not (
+                (fetching or self._dialect == Sybase)
+                and words[index + 1 : index + 2] == ["@"]
+            )
+            if creates_table or self._starts_tsql_mutating_phrase(words, index):
+                return True
+            if word not in self._TSQL_MUTATING_KEYWORDS:
+                continue
+            following = tokens[index + 1] if index + 1 < len(tokens) else None
+            # `FOR UPDATE` declares an updatable cursor or takes update locks,
+            # and `MERGE JOIN` / `MERGE UNION` are join and union hints.
+            if (word == "UPDATE" and previous and previous.text.upper() == "FOR") or (
+                word == "MERGE"
+                and following
+                and following.text.upper() in {"JOIN", "UNION"}
+            ):
+                continue
+            return True
+        return False
+
+    @classmethod
+    def _starts_tsql_mutating_phrase(cls, words: list[str], index: int) -> bool:
+        """
+        Check whether a write with an unreserved leading word starts at a token.
+
+        T-SQL permits another statement without a terminator. Match phrases
+        throughout the batch, using their arguments to disambiguate unreserved
+        column/alias pairs such as ``SELECT move conversation FROM t``. Only a
+        bare ``RECEIVE`` still needs an explicit statement boundary: unlike
+        ``RECEIVE * FROM`` or ``RECEIVE TOP``, its column-list form can also be
+        an expression with an alias.
+
+        :param words: The upper-cased first word of each token, empty for
+            literals and quoted names
+        :param index: The position of the candidate leading word
+        :return: True if a write that starts with an unreserved word starts here
+        """
+        before = words[max(index - 3, 0) : index]
+        at_statement_start = (
+            not before
+            or before[-1] in {";", "BEGIN"}
+            or before[-2:] in (["BEGIN", "TRY"], ["BEGIN", "CATCH"], ["WAITFOR", "("])
+            or (len(before) == 3 and before[0] == "SET" and before[-1] in {"ON", "OFF"})
+        )
+        if at_statement_start and words[index] == "RECEIVE":
+            return True
+        for phrase in cls._TSQL_MUTATING_PHRASES:
+            if words[index : index + len(phrase)] != list(phrase):
+                continue
+            if at_statement_start:
+                return True
+            if phrase == ("SEND", "ON", "CONVERSATION"):
+                # A JOIN alias can precede ON conversation[.column]. A SEND
+                # instead takes a handle (a variable/literal or a handle list).
+                argument = index + len(phrase)
+                if words[argument : argument + 1] == ["("]:
+                    argument += 1
+                return words[argument : argument + 1] in (["@"], [""])
+            if phrase == ("MOVE", "CONVERSATION"):
+                return words[index + 2 : index + 3] == ["@"]
+            if phrase[0] in {"DISABLE", "ENABLE", "RENAME"}:
+                # A column and implicit alias end here. A write instead has
+                # a target name (possibly qualified/quoted, or a trigger list)
+                # followed by ON or TO. Do not scan past unrelated SQL clauses.
+                end = index + 3
+                separators = {"."} if phrase[0] == "RENAME" else {".", ","}
+                while end + 1 < len(words) and words[end] in separators:
+                    end += 2
+                keyword = "TO" if phrase[0] == "RENAME" else "ON"
+                return words[end : end + 1] == [keyword]
+            return True
+        return False
+
+    def _is_classified_read_only_command(self, command: exp.Command) -> bool:  # noqa: C901
+        """Recognize complete read syntax, never infer safety from missing writes."""
+        sql = command.sql(dialect=self._dialect, comments=False).strip()
+
+        def is_read(body: str, engine: str | None = None) -> bool:
+            """Require a nonempty, fully classified body."""
+            try:
+                script = SQLScript(body, engine or self.engine)
+                return bool(script.statements) and not script.has_mutation()
+            except (SupersetParseError, RecursionError):
+                return False
+
+        # PostgreSQL SHOW accepts one setting name (or ALL), not arbitrary SQL.
+        if self._dialect == Dialects.POSTGRES and re.fullmatch(
+            r"SHOW\s+[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*",
+            sql,
+            re.IGNORECASE,
+        ):
+            return True
+
+        # Recognize complete metadata forms, not arbitrary SHOW tails. A
+        # reparsed exp.Show can itself silently omit an incomplete FROM clause.
+        # Do not transfer this exemption to ASE, where SHOW is unclassified.
+        metadata_dialects = {
+            None,
+            Dialects.DIALECT,
+            Dialects.BIGQUERY,
+            Dialects.HIVE,
+            Dialects.PRESTO,
+            Dialects.TRINO,
+        }
+        metadata_identifier = (
+            r'(?:[A-Za-z_][A-Za-z_0-9]*|`(?:[^`]|``)+`|"(?:[^"]|"")+")'
+        )
+        metadata_target = rf"{metadata_identifier}(?:\.{metadata_identifier})*"
+        if self._dialect in metadata_dialects and re.fullmatch(
+            rf"SHOW\s+(?:CATALOGS|SCHEMAS|DATABASES|"
+            rf"TABLES(?:\s+(?:FROM|IN)\s+{metadata_target})?|"
+            rf"CREATE\s+TABLE\s+{metadata_target}|"
+            rf"(?:COLUMNS|FIELDS|INDEX|INDEXES|KEYS)\s+(?:FROM|IN)\s+{metadata_target})",
+            sql,
+            re.I,
+        ):
+            return True
+
+        if match := re.fullmatch(r"EXPLAIN\s+(SELECT\b.*)", sql, re.I | re.S):
+            return is_read(match[1])
+
+        if self._dialect in {None, Dialects.DIALECT, Dialects.HIVE, Dialects.PRESTO}:
+            if re.fullmatch(
+                r"SHOW\s+LOCKS\s+[A-Za-z_][A-Za-z_0-9]*\s+EXTENDED", sql, re.I
+            ):
+                return True
+            if match := re.fullmatch(
+                r"SET\s+hivevar:([A-Za-z_][A-Za-z_0-9]*\s*=.+)", sql, re.I | re.S
+            ):
+                return is_read(f"SET {match[1]}", "base")
+
+        if self._dialect == StarRocks and (
+            match := re.fullmatch(
+                r"TRANSLATE\s+(TRINO|PRESTO|HIVE|SPARK)\s+(SELECT\b.+)",
+                sql,
+                re.I | re.S,
+            )
+        ):
+            return is_read(match[2], match[1].lower())
+
+        if self._dialect not in {Dialects.TSQL, Sybase}:
+            return False
+
+        # These exceptions consume the complete syntax. Unknown suffixes must
+        # themselves parse as complete reads; the keyword scan is not a parser.
+        identifier = r"(?:[A-Za-z_][A-Za-z_0-9]*|\[(?:[^\]]|\]\])+\])"
+        variable = r"@[A-Za-z_][A-Za-z_0-9]*"
+        cursor = rf"(?:{identifier}|{variable})"
+        lifecycle = rf"(?:OPEN|CLOSE|DEALLOCATE)\s+{cursor}"
+        if re.fullmatch(rf"{lifecycle}(?:\s+{lifecycle})*", sql, re.I):
+            return True
+        if match := re.fullmatch(r"BEGIN\s+(.+)\s+END", sql, re.I | re.S):
+            body = match[1]
+            if re.fullmatch(rf"{lifecycle}(?:\s+{lifecycle})*", body, re.I):
+                return True
+            return is_read(body)
+        if match := re.fullmatch(
+            r"SET\s+NOCOUNT\s+(?:ON|OFF)\s+(.+)", sql, re.I | re.S
+        ):
+            return is_read(match[1])
+        if match := re.fullmatch(
+            rf"FETCH\s+(?:(?:NEXT|PRIOR|FIRST|LAST|(?:ABSOLUTE|RELATIVE)\s+[+-]?\d+)\s+)?"
+            rf"FROM\s+{cursor}\s+INTO\s+{variable}(?:\s*,\s*{variable})*"
+            r"(?:\s+(SELECT\b.*))?",
+            sql,
+            re.I | re.S,
+        ):
+            return match[1] is None or is_read(match[1])
+        if match := re.fullmatch(
+            rf"DECLARE\s+{identifier}\s+CURSOR\s+FOR\s+(SELECT\b.+)",
+            sql,
+            re.I | re.S,
+        ):
+            body = re.sub(
+                rf"\s+FOR\s+UPDATE\s+OF\s+{identifier}(?:\s*,\s*{identifier})*$",
+                "",
+                match[1],
+                flags=re.I,
+            )
+            return is_read(body)
+        if match := re.fullmatch(r"PRINT\s+(.+)", sql, re.I | re.S):
+            try:
+                expression = SQLStatement(f"SELECT {match[1]}", self.engine)
+                return (
+                    expression.is_bare_select_expression()
+                    and not isinstance(expression._parsed.expressions[0], exp.Alias)
+                    and not expression.is_mutating()
+                )
+            except SupersetParseError:
+                return False
+        return False
+
     def is_mutating(self) -> bool:  # noqa: C901
         """
         Check if the statement mutates data (DDL/DML).
@@ -2536,6 +2881,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # from a file. Structured as its own node, so the exp.Command
             # fallback below never sees it.
             exp.LoadData,
+            # UNDROP (Snowflake) restores a dropped table, schema or database.
+            exp.Undrop,
+            # EXPORT DATA (BigQuery) writes query results to external storage.
+            exp.Export,
         )
 
         if self._parsed.find(*mutating_nodes):
@@ -2543,6 +2892,29 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
         if self._has_mutating_bigquery_script_body():
             return True
+
+        if self._has_mutating_tsql_batch():
+            return True
+
+        # A standalone expression is not a classified SQL statement. Check
+        # every control-flow body as well, without recursively rewalking trees.
+        statement_nodes = [self._parsed]
+        for block in self._parsed.find_all(exp.Block):
+            if not block.expressions or any(
+                not isinstance(child, exp.Expression) for child in block.expressions
+            ):
+                return True
+            statement_nodes.extend(block.expressions)
+        if any(
+            isinstance(node, (exp.Condition, exp.Alias))
+            and not (
+                self._dialect in {Dialects.TSQL, Sybase}
+                and self._is_tsql_cursor_operation(node)
+            )
+            for node in statement_nodes
+        ):
+            return True
+
         # DuckDB `PRAGMA import_database('<dir>')` replays the CREATE/INSERT
         # scripts written by `EXPORT DATABASE`, writing those tables into the
         # current database. `PRAGMA copy_database(src, dst)` likewise copies the
@@ -2609,31 +2981,24 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         ):
             return True
 
-        # Statements that sqlglot cannot model parse as an opaque
-        # `exp.Command`. The `.name` attribute on `exp.Command` preserves
-        # the source-case of the head keyword (so `create extension ...`
-        # would yield `'create'`), which means the lookups must be
-        # case-insensitive. This also covers the dialects (Oracle, MS SQL)
-        # where `ALTER` itself is parsed as a command, not an expression.
-        if isinstance(self._parsed, exp.Command):
-            command_name = self._parsed.name.upper()
-
-            # Newer sqlglot releases fold multi-word heads into ``name``
-            # (e.g. ``ADD SQLBLACKLIST``), so match on the leading keyword.
-            if command_name.partition(" ")[0] in self._MUTATING_COMMAND_NAMES:
+        # An opaque command has no classified body. Absence of a known write
+        # token is not proof of a read, including inside structured control flow.
+        for command in self._parsed.find_all(exp.Command):
+            if command is self._parsed:
+                inner = self._classify_explain_analyze_body(SQLStatement.is_mutating)
+                if inner is not None:
+                    if inner:
+                        return True
+                    continue
+            if not self._is_classified_read_only_command(command):
                 return True
 
-            if (
-                self._dialect in self._SET_RESET_MUTATING_DIALECTS
-                and command_name in self._SET_RESET_COMMAND_NAMES
-            ):
-                return True
-
-            # Anything wrapped in `EXPLAIN ANALYZE` runs for real, so the
-            # inner statement decides.
-            inner = self._classify_explain_analyze_body(SQLStatement.is_mutating)
-            if inner is not None:
-                return inner
+        # SQLGlot accepts incomplete SELECT/SET trees, including inside
+        # subqueries and control-flow branches, without raising a parse error.
+        if any(
+            not node.expressions for node in self._parsed.find_all(exp.Select, exp.Set)
+        ):
+            return True
 
         return False
 
@@ -3250,7 +3615,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # SQL Server derived tables reject unnamed or duplicate output
             # columns, including names hidden behind stars. Preserve the SQL
             # restriction and let the executor cap returned rows instead.
-            if self._dialect == Dialects.TSQL:
+            if self._dialect in {Dialects.TSQL, Sybase}:
                 return
 
             # PERCENT, WITH TIES and expressions aren't fixed row counts. Keep
@@ -4191,7 +4556,6 @@ class SQLScript:
         """
         return any(statement.is_mutating() for statement in self.statements) or bool(
             self._opaque_bigquery_source
-            and SQLStatement._bigquery_body_has_mutation(self._opaque_bigquery_source)
         )
 
     def get_client_file_transfer_commands(self) -> list[str]:

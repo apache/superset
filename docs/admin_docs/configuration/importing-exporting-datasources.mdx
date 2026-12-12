@@ -83,6 +83,15 @@ The optional username flag **-u** sets the user used for the datasource import. 
 superset import_datasources -p <path / filename> -u 'admin'
 ```
 
+## Loading Example Virtual Datasets into SAP ASE
+
+When example virtual dataset SQL is transpiled from generic SQL or PostgreSQL
+to SAP ASE (`sybase`), date-time `TIMESTAMP` types become `DATETIME`. ASE-native
+`TIMESTAMP` types are preserved as binary row versions, not date-time values.
+The destination's `DATETIME` range and precision apply; see the
+[SAP ASE date and time datatype reference](https://help.sap.com/docs/SAP_ASE/2df920cd5b1644e5a065d55b637d5e92/aabaebedbc2b1014a67f88963b21ce20.html).
+SQL Anywhere (`sybase_sqlany`) does not use this ASE mapping.
+
 ## Renaming a Database During Import
 
 When an overwrite import changes an existing database's name, its dataset and chart

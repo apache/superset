@@ -61,6 +61,25 @@ Beyond the base `sql_lab` role, two additional SQL Lab permissions must be expli
 
 Grant these in **Security → List Roles** by adding the permissions to the relevant role.
 
+For Microsoft SQL Server and SAP ASE statements supported by the SQL parser,
+read-only classification allows cursor result-set management (`DECLARE CURSOR`, `OPEN`, `FETCH ... INTO @variable`,
+`CLOSE`, and `DEALLOCATE`). These operations do not modify user tables or schema;
+an updatable cursor declaration does not itself execute an update. Writes nested
+in a batch or control-flow block, and `SELECT ... INTO` a table or temporary table,
+are classified as mutations, including writes after statements without semicolon
+terminators. Unreserved column names with implicit aliases, such as
+`SELECT move conversation FROM t` and `SELECT rename object FROM t`, remain
+read-only inside supported batches, as do table aliases in joins such as
+`SELECT * FROM a JOIN b AS send ON conversation.id = b.id`. Use database-level
+permissions to enforce read-only access in addition to Superset's SQL classification.
+
+With **Allow DML** disabled, an unclassified statement is blocked even when no
+known write keyword is found. This includes unknown commands, incomplete queries,
+and opaque scripting bodies that cannot be fully classified. In particular,
+BigQuery opaque control-flow scripts remain blocked even if a token scan finds
+no writes. Recognized metadata reads, supported cursor operations, and fully
+parsed date-time expressions remain read-only.
+
 ### Public
 
 The **Public** role is the most restrictive built-in role, designed specifically for anonymous/unauthenticated
@@ -487,6 +506,10 @@ cannot modify or delete the asset.
 ### SQL Execution Security Considerations
 
 Apache Superset includes features designed to provide safeguards when interacting with connected databases, such as the `DISALLOWED_SQL_FUNCTIONS` configuration setting. This aims to prevent the execution of potentially harmful database functions or system variables directly from Superset interfaces like SQL Lab.
+
+For SQL Server (`mssql`) and SAP ASE (`sybase`), these checks recognize bare `USER`
+as both `USER` and `USER_NAME`. Quoted or table-qualified `user` column references
+are not treated as function calls.
 
 However, it is crucial to understand the following:
 
