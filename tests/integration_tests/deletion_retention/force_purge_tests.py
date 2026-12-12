@@ -89,8 +89,8 @@ class TestForcePurge(DeletionRetentionTestBase):
 
     def test_force_purge_dataset_detaches_chart(self) -> None:
         """Force-purging a dataset referenced by a live chart succeeds, keeps
-        the chart with its datasource id and permission fields cleared
-        (sc-119912), and records the affected chart in the audit entry."""
+        the chart with its datasource id and permission fields cleared,
+        and records the affected chart in the audit entry."""
         chart = self.make_chart("dep", dataset=self.dataset)
         chart_id, chart_uuid = chart.id, str(chart.uuid)
         ds_id, ds_uuid = self.dataset.id, str(self.dataset.uuid)

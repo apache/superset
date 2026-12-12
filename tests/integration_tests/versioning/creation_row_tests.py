@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""sc-120488: the activity stream renders the starting version as its
+"""The activity stream renders the starting version as its
 oldest row — a synthetic ``__creation__`` record derived from the op=0
 shadow row, labelled by ``creation_kind`` (pre_tracking / created /
 imported)."""
@@ -281,7 +281,7 @@ class TestActivityCreationRow(SupersetTestCase):
             self._cleanup(slc)
 
     def test_pruned_baseline_omits_the_row_cleanly(self) -> None:
-        """Retention pruned the op=0 row (sc-115615 baseline expiry): no
+        """Retention pruned the op=0 row (baseline expiry): no
         synthetic row — the timeline just starts at the oldest survivor."""
         slc: Slice = self._make_chart("sc120488_pruned")
         records: list[dict[str, Any]]

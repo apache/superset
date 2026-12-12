@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Unit tests for ``superset.versioning.activity`` pure helpers (sc-107283).
+"""Unit tests for ``superset.versioning.activity`` pure helpers.
 
 No app context, no DB, no Flask. Covers the helpers that can be exercised
 in isolation: window intersection, scope resolution branching, entity-
@@ -926,8 +926,7 @@ def test_summary_without_entity_name_drops_colon() -> None:
 
 
 def test_changed_by_returns_none_when_no_user_attached() -> None:
-    """Saves from CLI/Celery/import have no Flask user (sc-103156 §Session
-    2026-05-18 clarification)."""
+    """Saves from CLI/Celery/import have no Flask user."""
     assert _changed_by_dict({"changed_by_id": None}) is None
 
 
@@ -952,7 +951,7 @@ def test_changed_by_projects_only_display_fields() -> None:
 def test_impact_for_record_dashboard_path_dataset_related_uses_charts() -> None:
     """The only path/related shape that carries impact: ``Dashboard`` →
     ``SqlaTable``. Count and names both come from the pre-batched lookup
-    (sc-119775: the tooltip needs the names, not just the count)."""
+    (the tooltip needs the names, not just the count)."""
     record = {"entity_kind": "dataset", "entity_id": 5, "transaction_id": 100}
     charts: list[ChartRef] = [
         {"id": 11, "name": "Alpha"},
@@ -1038,7 +1037,7 @@ def test_impact_for_record_caps_affected_charts_but_not_the_count() -> None:
 def test_related_record_impact_payload_carries_affected_charts() -> None:
     """End-to-end through record decoration: a dashboard-path dataset
     record's wire ``impact`` carries the affected chart names alongside
-    the count (sc-119775 — the rollup tooltip's data source)."""
+    the count (the rollup tooltip's data source)."""
     record = {
         "entity_kind": "dataset",
         "entity_id": 5,
@@ -1198,7 +1197,7 @@ def test_parser_error_is_a_value_error() -> None:
 
 def test_metric_prefix_matches_versioning_namespace_convention() -> None:
     """T050: cross-coupling sanity. The activity-view's instrumentation
-    prefix (``superset.activity_view.*``) must be a sibling of sc-103156's
+    prefix (``superset.activity_view.*``) must be a sibling of the versioning feature's
     eventual ``superset.versioning.*`` namespace, not nested under
     a different root. Both endpoint families belong to the versioning
     feature; their metrics should be discoverable from one Grafana
@@ -1213,7 +1212,7 @@ def test_metric_prefix_matches_versioning_namespace_convention() -> None:
     assert _METRIC_PREFIX == "superset.activity_view", (
         f"Activity-view metrics prefix changed from "
         f"'superset.activity_view' to {_METRIC_PREFIX!r}. If this was "
-        "intentional, update sc-103156's FR-027 instrumentation to "
+        "intentional, update the versioning instrumentation to "
         "match the new convention OR document the new naming in plan §D-17."
     )
     # Sibling-namespace check: starts with the versioning-feature root.
@@ -1368,7 +1367,7 @@ def test_record_matches_falsy_values_and_json_form() -> None:
 
 def test_record_matches_searches_author_name() -> None:
     """The q filter also matches the change author's display name from the
-    projected ``changed_by`` DTO (sc-119374: author-scoped search returned
+    projected ``changed_by`` DTO (author-scoped search returned
     "No actions found" because the author was absent from the haystack)."""
     from superset.versioning.activity.orchestrator import _record_matches
 
@@ -1453,7 +1452,7 @@ def test_build_summary_meta_headline_branches() -> None:
 
 
 def test_attachment_windows_closes_at_detach() -> None:
-    """sc-119770: a chart removed from a dashboard is bounded at the detach
+    """A chart removed from a dashboard is bounded at the detach
     transaction, not left open-ended. Continuum never closes an association
     shadow row's end_transaction_id, so the detach boundary is the DELETE
     row's transaction id — an INSERT at t1 paired with a DELETE at t3 yields
@@ -1541,7 +1540,7 @@ def _slice_row(
 
 
 def test_collect_attached_charts_excludes_chart_removed_before_target() -> None:
-    """sc-119907: a chart attached@1 and removed@5 must NOT be collected for a
+    """A chart attached@1 and removed@5 must NOT be collected for a
     dataset rollup at target_tx=10. Its attachment window [1, 5) does not
     contain 10, even though its (never-closed) association shadow row would
     pass a naive end_transaction_id validity filter."""
@@ -1589,11 +1588,11 @@ def test_collect_attached_charts_ignores_slice_never_on_dashboard() -> None:
     assert _collect_attached_charts_at(attach_windows, slice_rows, {100: [3]}) == {}
 
 
-# ---- batch_chart_impacts bind-variable floor (sc-119907) -----------------
+# ---- batch_chart_impacts bind-variable floor -----------------
 
 
 def test_batch_chart_impacts_stays_under_sqlite_bind_floor(app_context: None) -> None:
-    """sc-119907: a wide dashboard (many member charts AND many requested
+    """A wide dashboard (many member charts AND many requested
     datasets) must not build a slice-scan statement that exceeds SQLite's 999
     bind-variable floor. The member-id IN is chunked; the requested-dataset IN
     is dropped to Python-side filtering when it would not co-bind under the

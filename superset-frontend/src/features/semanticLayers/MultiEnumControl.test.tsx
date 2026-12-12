@@ -111,7 +111,7 @@ test('treats non-array data as an empty selection without crashing', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Large-catalog regression tests (sc-107832). The wrapped Select virtualizes
+// Large-catalog regression tests. The wrapped Select virtualizes
 // its dropdown above 20 options, so interactions go through search-then-click
 // or prop-driven values — never option-DOM counting.
 // ---------------------------------------------------------------------------

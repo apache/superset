@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""update_chart rebinding a chart to a semantic view via view_id (sc-120959)."""
+"""update_chart rebinding a chart to a semantic view via view_id."""
 
 import importlib
 from types import ModuleType

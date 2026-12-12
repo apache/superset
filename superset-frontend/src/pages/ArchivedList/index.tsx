@@ -640,7 +640,7 @@ function ArchivedListBody({
 }
 
 /**
- * Archive (Recently-Archived) view (sc-111760): find and restore soft-deleted
+ * Archive (Recently-Archived) view: find and restore soft-deleted
  * charts, dashboards, and datasets — one type at a time via the Type selector.
  */
 function ArchivedList({ addDangerToast, addSuccessToast }: ToastProps) {

@@ -129,7 +129,7 @@ def test_connection_drop_with_no_code_is_not_missing_table() -> None:
 
 
 # ---------------------------------------------------------------------------
-# is_lock_contention_error (sc-120050)
+# is_lock_contention_error
 # ---------------------------------------------------------------------------
 
 
@@ -246,7 +246,7 @@ def test_lock_phrase_in_sql_or_parameters_is_not_contention(
 ) -> None:
     """A contention phrase in the SQL or bound parameters is not evidence.
 
-    sc-120050 review (Richard Fogaça): ``str(DBAPIError)`` appends the
+    ``str(DBAPIError)`` appends the
     statement and its parameters, so classifying on the wrapper turned an
     unrelated failure — a chart named "deadlock analysis" — into a 409
     telling the client to retry a request that can never succeed.

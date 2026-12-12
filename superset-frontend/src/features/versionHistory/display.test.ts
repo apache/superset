@@ -296,7 +296,7 @@ test('groupHeadline uses the save date for charts', () => {
   expect(groupHeadline(group())).toBe('Dec 5, 2025, 12:18 PM');
 });
 
-// Dashboards share the chart headline model (sc-107283 guide, 2026-06-12):
+// Dashboards share the chart headline model:
 // the save's date/time heads the group and descriptive per-change rows render
 // beneath it — no entity-specific "Filters"/"Edit mode" category headline.
 test('groupHeadline heads dashboard saves with the save date', () => {

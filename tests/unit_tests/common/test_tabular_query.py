@@ -497,7 +497,7 @@ def _resolved_get_table_query_object(time_range: str) -> QueryObject:
 
 
 def test_get_table_cache_key_distinguishes_time_ranges() -> None:
-    """sc-120967: two semantic-view get_table calls with the same filters but
+    """Two semantic-view get_table calls with the same filters but
     different time ranges must not share a cache entry.
 
     Regression for the collision fixed on master by #43914 (412ab43712): the
@@ -513,7 +513,7 @@ def test_get_table_cache_key_distinguishes_time_ranges() -> None:
 
 def test_get_table_cache_key_collides_when_bounds_dropped() -> None:
     """Control: revert #43914's condition (drop the resolved bounds from the
-    key) and the two ranges collapse to one cache entry — the sc-120967 bug.
+    key) and the two ranges collapse to one cache entry — the original bug.
 
     With ``time_range`` unset and the temporal filter already removed, nulling
     ``from_dttm``/``to_dttm`` (what cache_key did before #43914) leaves the two

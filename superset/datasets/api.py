@@ -329,7 +329,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "changed_on_delta_humanized",
         "database.database_name",
         # Exposed so the Recently-Deleted view can sort archived datasets by
-        # deletion time (sc-111760).
+        # deletion time.
         "deleted_at",
     ]
     show_select_columns = [
@@ -539,7 +539,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "created_by",
         "changed_by",
         # Exposed so the Recently-Deleted view can filter archived datasets by a
-        # deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff) — sc-111760.
+        # deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff).
         "deleted_at",
         "uuid",
     ]

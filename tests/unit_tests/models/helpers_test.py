@@ -4648,8 +4648,6 @@ def test_adhoc_column_type_probe_survives_query_mutator_comments_on_clickhouse(
     adhoc_col: AdhocColumn,
 ) -> None:
     """
-    Regression test for SC-114843.
-
     clickhouse-connect 0.14.1 only backfills ``cursor.description`` for a
     zero-row result when the executed operation string starts with
     SELECT/WITH after stripping whitespace. SQL_QUERY_MUTATOR prepends
@@ -4705,7 +4703,7 @@ def test_adhoc_column_type_probe_raises_without_comment_safe_retry_hook(
     mocker: MockerFixture,
 ) -> None:
     """
-    Companion negative-control for SC-114843: confirms the failure mode this
+    Companion negative-control for the test above: confirms the failure mode this
     fix addresses. Without an engine-spec hook to retry with a comment-safe
     query, a comment-mutated zero-row probe against a clickhouse-connect-like
     driver raises ColumnNotFoundException, exactly as it did before this fix.
@@ -5607,7 +5605,7 @@ def test_get_sqla_query_dotted_struct_column_bigquery(
     session: Session,
 ) -> None:
     """
-    SC-111745: a BigQuery STRUCT field registered with a dotted ``column_name``
+    A BigQuery STRUCT field registered with a dotted ``column_name``
     (e.g. ``forecasts.original.total_cost``) must be quoted per-segment in the
     drill-to-detail / samples SELECT (e.g. ```forecasts`.`original`.`total_cost```),
     not collapsed into a single quoted identifier (```forecasts.original```),

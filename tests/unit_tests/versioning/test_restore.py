@@ -263,7 +263,7 @@ def test_born_after_proof_uses_earliest_transaction(
     ("rows", "target_tx", "expected", "case"),
     [
         # A surviving closed terminal DELETE proves absence
-        # UNCONDITIONALLY (ratified, sc-120012): retention cannot erase
+        # UNCONDITIONALLY (ratified): retention cannot erase
         # its closer without erasing the DELETE row itself (the pruner's
         # close-tx predicate), and purge never touches the live parent's
         # rows — so the missing closer is a purged foreign incarnation
@@ -306,7 +306,7 @@ def test_child_state_absence_and_refusal_rules(
     expected: bool,
     case: str,
 ) -> None:
-    """sc-120012 ratified semantics after the #44251 CI rounds: closed
+    """Ratified semantics after the #44251 CI rounds: closed
     terminal DELETEs are absence; expired non-DELETE intervals refuse."""
     assert _child_state_provable_at(rows, target_tx) is expected, case
 
@@ -319,7 +319,7 @@ def test_child_state_absence_and_refusal_rules(
         ([_Row(5, 20, _UPDATE)], 10, True, "closed row covers"),
         # [tx, end) includes a child changed in the target transaction.
         ([_Row(10, None, _UPDATE)], 10, True, "row created at target covers"),
-        # Headline sc-120012 case: the covering closed row was pruned and
+        # Headline case: the covering closed row was pruned and
         # its successor survives — contiguity hole → refuse.
         ([_Row(20, None, _UPDATE)], 10, False, "pruned cover, survivor update"),
         (
@@ -350,7 +350,7 @@ def test_child_state_absence_and_refusal_rules(
             True,
             "deleted before target, re-born after it",
         ),
-        # RATIFIED REVERSAL (sc-120012, after the #44251 CI rounds): a
+        # RATIFIED REVERSAL (after the #44251 CI rounds): a
         # surviving closed terminal DELETE is provable absence even when
         # its closer row is gone — retention cannot erase the closer
         # without erasing this DELETE row too (close-tx predicate), and
@@ -364,7 +364,7 @@ def test_child_state_absence_and_refusal_rules(
         # DOCUMENTED LIMITATION: an erased same-parent re-birth (8,15)
         # and its closing DELETE (15,20) look like a purged foreign
         # incarnation. The ratified rule accepts absence, not refusal.
-        # sc-120945 is the separate post-GA retention-policy follow-up.
+        # The retention policy itself is a separate post-GA follow-up.
         (
             [_Row(2, 5, _INSERT), _Row(5, 8, _DELETE), _Row(20, None, _INSERT)],
             10,
@@ -402,7 +402,7 @@ def test_child_state_absence_and_refusal_rules(
 def test_child_state_provable_case_algebra(
     rows: list[_Row], target_tx: int, expected: bool, case: str
 ) -> None:
-    """sc-120012 fail-closed algebra: covered / provably-absent pass,
+    """Fail-closed algebra: covered / provably-absent pass,
     every detectable pruning hole refuses."""
     assert _provable(rows, target_tx) is expected, case
 
@@ -553,7 +553,7 @@ def test_restore_endpoint_maps_pruned_history_to_422(app_context: None) -> None:
 def test_restore_endpoint_maps_missing_datasource_to_422(
     app_context: None, datasource_label: str, expected_message: str
 ) -> None:
-    """sc-123446: a chart snapshot whose datasource was permanently deleted
+    """A chart snapshot whose datasource was permanently deleted
     surfaces as a 422 whose message says so and what to do instead."""
     from superset.models.slice import Slice
     from superset.versioning.api_helpers import restore_version_endpoint

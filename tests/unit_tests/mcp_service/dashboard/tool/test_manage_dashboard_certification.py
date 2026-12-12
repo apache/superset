@@ -64,7 +64,7 @@ class TestManageDashboardCertification:
         field: str,
         value: str,
     ) -> None:
-        """sc-120051: certification changes on a managed dashboard are refused.
+        """Certification changes on a managed dashboard are refused.
 
         This tool writes by direct attribute assignment + commit rather
         than through a command, so no command-layer check can protect it —

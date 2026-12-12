@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""The chart-building tools take exactly one of dataset_id / view_id (sc-120959)."""
+"""The chart-building tools take exactly one of dataset_id / view_id."""
 
 from uuid import UUID
 

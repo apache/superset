@@ -19,7 +19,7 @@
 
 /**
  * The Recently-Archived view is reachable from Settings → Manage when the
- * SOFT_DELETE feature flag is enabled (sc-111760 T004).
+ * SOFT_DELETE feature flag is enabled.
  */
 import { test, expect } from '@playwright/test';
 import { skipUnlessFeatureEnabled } from '../../helpers/featureFlags';

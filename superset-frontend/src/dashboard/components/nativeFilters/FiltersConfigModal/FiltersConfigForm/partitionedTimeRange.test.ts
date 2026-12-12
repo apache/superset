@@ -44,7 +44,7 @@ test.each([
   ['no mapping', null],
   ['an inactive mapping', { ...live, active: false }],
   ['a transform the engine refused', { ...live, evaluable: false }],
-  // SC-130302: never probed, or the verdict expired. A broken transform in
+  // Never probed, or the verdict expired. A broken transform in
   // this state got the default, which scanned every partition anyway and
   // narrowed the value list to nothing.
   ['a transform nothing has confirmed', { ...live, evaluable: null }],

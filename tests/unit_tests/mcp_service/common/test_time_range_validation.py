@@ -232,7 +232,7 @@ class TestValidateTimeRangeBracketShorthand:
 
 class TestValidateTimeRangeRejectsSilentFailures:
     """Regression guard: values that silently produced a full-table match
-    (SC-114824) must now raise instead."""
+    must now raise instead."""
 
     @pytest.mark.parametrize(
         "value",

@@ -1402,7 +1402,7 @@ class TestRetentionBeatWarning:
 
 
 class TestSetDbDefaultIsolation:
-    """sc-120480: the isolation default must actually reach the engine."""
+    """The isolation default must actually reach the engine."""
 
     @staticmethod
     def _run_against(engine: Any, database_uri: str) -> None:

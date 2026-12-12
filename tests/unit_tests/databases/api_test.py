@@ -3889,7 +3889,7 @@ def test_turning_impersonation_off_is_refused_while_a_credential_is_stored(
     full_api_access: None,
 ) -> None:
     """
-    sc-130268: ``{"impersonate_user": false}`` alone used to be accepted, leaving
+    ``{"impersonate_user": false}`` alone used to be accepted, leaving
     the credential stored while every embedded viewer ran as the base account.
     """
     from superset.models.core import Database
@@ -3963,7 +3963,7 @@ def test_a_credential_is_refused_while_the_fallback_is_off(
     full_api_access: None,
 ) -> None:
     """
-    sc-130270: with the fallback off, a credential PUT on a non-impersonating
+    With the fallback off, a credential PUT on a non-impersonating
     connection used to be stored unchecked and go live when the flag came on.
     """
     from superset.models.core import Database
@@ -4038,7 +4038,7 @@ def test_a_credential_is_refused_on_a_blank_oauth2_client(
     full_api_access: None,
 ) -> None:
     """
-    sc-127897 step 6: a client block with an empty id and secret used to pass the
+    A client block with an empty id and secret used to pass the
     save check, and guests were then served through the fallback account.
     """
     from flask import current_app

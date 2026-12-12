@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""sc-120012: a dataset restore FAILS CLOSED when retention pruned needed
+"""A dataset restore FAILS CLOSED when retention pruned needed
 child (column/metric) shadow rows, instead of persisting an incomplete
 column set. Pruning is simulated the way ``_delete_for_transactions``
 does it: deleting the closed child shadow row directly."""
@@ -513,7 +513,7 @@ class TestRestoreFailsClosedOnPrunedChildHistory(SupersetTestCase):
     def test_documented_limitation_fully_pruned_deleted_child_fails_open(
         self,
     ) -> None:
-        """PINS A DOCUMENTED LIMITATION, NOT A REQUIREMENT (sc-120012).
+        """PINS A DOCUMENTED LIMITATION, NOT A REQUIREMENT.
 
         A column deleted after the target whose ENTIRE shadow chain —
         including its closing DELETE row — was pruned leaves no surviving

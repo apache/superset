@@ -5013,7 +5013,7 @@ def test_an_array_partition_column_is_refused_whatever_the_value(
 )
 def test_a_postgres_array_partition_column_is_refused(column_type: str) -> None:
     """
-    SC-128852. `PostgresEngineSpec` does not opt into multi-value columns, so it
+    `PostgresEngineSpec` does not opt into multi-value columns, so it
     resolves ``TEXT[]`` to ``STRING`` and the ``MULTI_VALUE`` check never fired:
     the preview said valid and ``region_keys = 'us'`` failed every chart with
     ``malformed array literal``. The declared type answers on its own.

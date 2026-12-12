@@ -7829,7 +7829,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 # identifier into a table-qualified form that no longer matches
                 # ``columns_by_name`` and is emitted via ``literal_column``
                 # as a single quoted name — breaking drill to detail / samples
-                # queries on nested columns (SC-111745).
+                # queries on nested columns.
                 # The guard fires for every registered physical column, not only
                 # dotted ones; that is intentional — for a plain name like ``id``
                 # the resolved column produces SQL identical to the fallback path.

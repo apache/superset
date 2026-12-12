@@ -70,7 +70,7 @@ def _validate_context(entity: MagicMock) -> Iterator[None]:
 def test_validate_refuses_externally_managed_entity(
     command_cls: type[BaseRestoreVersionCommand], app_context: None
 ) -> None:
-    """sc-115616: version restore is withheld server-side from externally
+    """Version restore is withheld server-side from externally
     managed entities — an otherwise-authorized editor must not be able to
     bypass the browser gate by calling the endpoint directly. Each concrete
     command raises its own ``forbidden_exc`` (mapped to HTTP 403)."""
@@ -129,7 +129,7 @@ def test_registry_lookup_error_maps_to_failed_exc(
     ``restore_version`` raises LookupError for a model missing from
     ``_RESTORE_RELATIONS``; without ``catches`` widened past the
     SQLAlchemyError default that surfaced as a raw 500 instead of the
-    intended fail-closed 422 (sc-115326).
+    intended fail-closed 422.
     """
     entity: MagicMock = MagicMock(id=123, is_managed_externally=False)
     lookup: LookupError = LookupError("No restore relations registered for 'Widget'")

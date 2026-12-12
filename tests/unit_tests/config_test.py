@@ -821,7 +821,7 @@ def test_config_fingerprint_handles_unreadable_source() -> None:
 def test_config_fingerprint_under_fips() -> None:
     """
     The fingerprint runs at import time, before any config is in effect, so an
-    MD5 call here aborts startup outright on a FIPS-enabled host (sc-134230).
+    MD5 call here aborts startup outright on a FIPS-enabled host.
     """
     from superset.config import _config_fingerprint
 

@@ -34,10 +34,9 @@ latency on dashboard-scope responses with many related entities
 for the same entity set — not "may the requester READ this?" but "may
 they EDIT it?" — so the activity decorator can withhold change detail
 (editor identity, field diffs) for related entities the requester can
-only read (sc-120470, extending the sc-120001 edit gate to related
-records). It batch-loads the live rows with ``editors`` eager-loaded
-and delegates the predicate itself to
-``security_manager.is_editor``: the guest deny, the admin grant and the
+only read (extending the edit gate to related records). It batch-loads
+the live rows with ``editors`` eager-loaded and delegates the predicate
+itself to ``security_manager.is_editor``: the guest deny, the admin grant and the
 subject-id rules live there and must not be duplicated here, where they
 would silently drift. Resolution failures and unwired kinds deny.
 

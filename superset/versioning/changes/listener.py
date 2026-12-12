@@ -117,8 +117,7 @@ ACTION_KINDS: frozenset[str] = frozenset(
 # is why it is not a member of ``ACTION_KINDS`` above. Consumers use it
 # to tell a pre-tracking baseline ("Original version") from a
 # tracking-on creation INSERT ("Created"): both are operation_type=0
-# shadow rows, and only the transaction's provenance distinguishes them
-# (sc-120488).
+# shadow rows, and only the transaction's provenance distinguishes them.
 ACTION_KIND_BASELINE: str = "baseline"
 
 # Internal provenance for a tracked INSERT, not a public activity action.

@@ -1183,16 +1183,16 @@ _CREDENTIALS = {"username": "embedded_svc", "password": "embedded_pw"}
 @pytest.mark.parametrize(
     "impersonate_user,client,global_client,credentials,expect_error",
     [
-        # sc-126624 case 4: impersonation off -> every viewer on the base account.
+        # Impersonation off -> every viewer on the base account.
         (False, _CLIENT, False, _CREDENTIALS, True),
-        # sc-126624 case 1: no OAuth2 client -> the credential never applies.
+        # No OAuth2 client -> the credential never applies.
         (True, None, False, _CREDENTIALS, True),
         (True, _CLIENT, False, _CREDENTIALS, False),
         # A deployment-wide client counts as OAuth2 on the connection.
         (True, None, True, _CREDENTIALS, False),
         # A cleared credential is "no credential", wherever it is saved.
         (False, None, False, {"username": "", "password": ""}, False),
-        # sc-127897: a blank client is no client, so impersonation alone can't
+        # A blank client is no client, so impersonation alone can't
         # make the credential apply.
         (True, {**_CLIENT, "id": "", "secret": ""}, False, _CREDENTIALS, True),
         (True, {**_CLIENT, "secret": "  "}, False, _CREDENTIALS, True),
@@ -1486,7 +1486,7 @@ def test_turning_impersonation_off_is_refused_while_a_credential_is_stored(
     mocker: MockerFixture,
 ) -> None:
     """
-    sc-130268: the API must refuse what the dialog refuses. An update that turns
+    The API must refuse what the dialog refuses. An update that turns
     impersonation off without resending Secure Extra keeps the stored credential
     attached, and every embedded viewer would then run as the base account.
     """
@@ -1674,7 +1674,7 @@ def test_a_new_credential_is_refused_while_the_fallback_is_off(
     mocker: MockerFixture, disabled_flag: str, credentials: dict[str, str]
 ) -> None:
     """
-    sc-130270: nothing validates a credential while the fallback is off, and one
+    Nothing validates a credential while the fallback is off, and one
     stored then goes live unchecked when the fallback is turned on.
     """
     from superset.databases.schemas import DatabasePostSchema
@@ -1776,7 +1776,7 @@ def test_a_stored_credential_is_left_alone_while_the_fallback_is_off(
     mocker: MockerFixture, payload: dict[str, Any]
 ) -> None:
     """
-    OEF-REG-07 (sc-125538): with the fallback off, the stored credential and the
+    With the fallback off, the stored credential and the
     edits around it keep working, so turning the fallback back on restores it.
     """
     from superset.databases.schemas import DatabasePutSchema

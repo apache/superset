@@ -2369,7 +2369,7 @@ class TestQueryDatasetTimeRangeValidation:
     """QueryDatasetRequest.time_range rejects values get_since_until()
     would otherwise silently resolve to an unbounded, full-table range.
 
-    See SC-114824: shared validator in
+    See the shared validator in
     superset.mcp_service.common.time_range_validation. Complements
     TestQueryDatasetBracketShorthandNormalization above, which only
     covers the eight recognized bracket tokens -- this class covers the

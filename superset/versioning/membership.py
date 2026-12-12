@@ -25,7 +25,7 @@ validity filter would re-include a chart removed before the queried tx.
 
 This lives in a neutral module — not the activity read-path module
 (``activity/queries.py``) — so the restore write path and the impact rollup
-depend on it here rather than reaching up into the read path (sc-119907).
+depend on it here rather than reaching up into the read path.
 """
 
 from __future__ import annotations
@@ -67,7 +67,7 @@ def chart_attachment_windows_for_dashboard(
     # whose read-path modules (scope.py) import chart_attachment_windows_for_dashboard
     # back from here — a module-top import created a circular import that only
     # surfaced at runtime, when a restore imported this module for the first
-    # time (sc-119907).
+    # time.
     from sqlalchemy_continuum import version_class
 
     from superset.models.dashboard import Dashboard

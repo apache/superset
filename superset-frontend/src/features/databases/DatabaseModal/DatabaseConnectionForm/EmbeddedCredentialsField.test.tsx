@@ -574,7 +574,7 @@ test.each([
   ['a blank client secret', { id: 'client-id', secret: '   ' }],
   ['a blank client id', { id: '', secret: 'XXXXXXXXXX' }],
 ])('is inactive when the stored OAuth2 client has %s', (_, client) => {
-  // sc-127897: a blank client is no client, matching the server's save check.
+  // A blank client is no client, matching the server's save check.
   const props = {
     ...defaultProps,
     db: {

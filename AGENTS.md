@@ -145,6 +145,7 @@ superset/
 ### Code Comments
 - **Avoid time-specific language** - Don't use words like "now", "currently", "today" in code comments as they become outdated
 - **Write timeless comments** - Comments should remain accurate regardless of when they're read
+- **No internal ticket references in code** - Don't put IDs from trackers outside this repo (internal ticket numbers, error-monitoring issue IDs, etc.) in code, comments, tests or docs. If context is needed, link an apache/superset issue or PR (`#12345`) or describe the problem in plain words. Mentioning them in PR descriptions or issues is fine. A pre-commit hook enforces the common patterns.
 - **Architecture decisions** - See the [decision index](docs/decisions/README.md). For durable design choices, state the invariant next to the code and link directly to its decision record.
 
 ## Documentation Requirements
@@ -328,8 +329,8 @@ prek run oxlint-frontend   # Frontend linting
 **LLM Note**: This codebase is actively modernizing toward full TypeScript and type safety. Always run `prek run` to validate changes. Follow the ongoing refactors section to avoid deprecated patterns.
 
 ## Active Technologies
-- TypeScript (React 17-style functional components, Node 26 toolchain); Python 3.11+ + Redux chart store (`state.charts`), `@superset-ui/core/components` (`CodeSyntaxHighlighter`, `Loading`), `@apache-superset/core` (translation, theme, `Alert`), `src/components` `CopyToClipboard`; backend `QueryObjectValidationError` + `_get_query` result-type handler (sc-104912-semantic-view-show-sql)
-- N/A — no persisted change; displays data already carried on the chart-data response (sc-104912-semantic-view-show-sql)
+- TypeScript (React 17-style functional components, Node 26 toolchain); Python 3.11+ + Redux chart store (`state.charts`), `@superset-ui/core/components` (`CodeSyntaxHighlighter`, `Loading`), `@apache-superset/core` (translation, theme, `Alert`), `src/components` `CopyToClipboard`; backend `QueryObjectValidationError` + `_get_query` result-type handler (semantic-view-show-sql)
+- N/A — no persisted change; displays data already carried on the chart-data response (semantic-view-show-sql)
 
 ## Recent Changes
-- sc-104912-semantic-view-show-sql: Added TypeScript (React 17-style functional components, Node 24 toolchain); Python 3.11+ + Redux chart store (`state.charts`), `@superset-ui/core/components` (`CodeSyntaxHighlighter`, `Loading`), `@apache-superset/core` (translation, theme, `Alert`), `src/components` `CopyToClipboard`; backend `QueryObjectValidationError` + `_get_query` result-type handler
+- semantic-view-show-sql: Added TypeScript (React 17-style functional components, Node 24 toolchain); Python 3.11+ + Redux chart store (`state.charts`), `@superset-ui/core/components` (`CodeSyntaxHighlighter`, `Loading`), `@apache-superset/core` (translation, theme, `Alert`), `src/components` `CopyToClipboard`; backend `QueryObjectValidationError` + `_get_query` result-type handler
