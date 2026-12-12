@@ -108,3 +108,63 @@ github:
         required_approving_review_count: 1
 
       required_signatures: false
+
+  # Repository rulesets, unlike classic branch protection, can be read without
+  # admin rights, so tools that audit the repository (OpenSSF / LFX Insights,
+  # OSPS-AC-03) can see that master is protected. This mirrors the classic
+  # `protected_branches.master` rules above, which can be removed once this
+  # ruleset is confirmed active; GitHub applies both in the meantime.
+  #
+  # Raw payload syntax, so repository and organization admins (ASF Infra) can
+  # bypass it, e.g. to merge a fix for a broken required check. That matches
+  # the classic rule, which isn't enforced for admins.
+  #
+  # Keep required_status_checks in sync with `protected_branches.master` until
+  # that entry is removed. integration_id is left out because asfyaml sends it
+  # to the API as a string, which GitHub rejects.
+  rulesets:
+    - name: "Protect master"
+      target: branch
+      enforcement: active
+      conditions:
+        ref_name:
+          include:
+            - "~DEFAULT_BRANCH"
+          exclude: []
+      bypass_actors:
+        - actor_id: 5 # Repository admin role
+          actor_type: RepositoryRole
+          bypass_mode: always
+        - actor_id: 1
+          actor_type: OrganizationAdmin
+          bypass_mode: always
+      rules:
+        - type: deletion
+        - type: non_fast_forward
+        - type: pull_request
+          parameters:
+            dismiss_stale_reviews_on_push: false
+            require_code_owner_review: true
+            require_last_push_approval: false
+            required_approving_review_count: 1
+            required_review_thread_resolution: false
+        - type: required_status_checks
+          parameters:
+            strict_required_status_checks_policy: false
+            required_status_checks:
+              - context: lint-check
+              - context: babel-extract
+              - context: check-hold-label
+              - context: dependency-review
+              - context: enforce-single-migration-head
+              - context: frontend-build
+              - context: playwright-tests-required
+              - context: pre-commit (current)
+              - context: test-mysql
+              - context: test-postgres-required
+              - context: test-postgres-hive
+              - context: test-postgres-presto
+              - context: test-sqlite
+              - context: unit-tests-required
+              - context: frontend-tests-required
+              - context: asf-allowlist-check-required
