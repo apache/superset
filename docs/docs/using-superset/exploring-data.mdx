@@ -581,8 +581,11 @@ With a dataset timezone set:
 - `DATE` columns are not converted, since a date has no time of day: a filter on
   a `DATE` column keeps the selected days and values are shown as stored.
 
-An unknown timezone name is ignored, and the dataset falls back to its **Hours
-offset**, if one is set.
+An unknown timezone name is ignored, and filters and displayed timestamps fall
+back to the dataset's **Hours offset**, if one is set. The fallback is partial,
+though: the offset is not applied in SQL before grouping, so charts with a time
+grain bucket the data in UTC and only shift the bucket labels. Double-check the
+name against the IANA list if buckets look off by a few hours.
 
 ### Drill By Categories in Mixed Charts
 
