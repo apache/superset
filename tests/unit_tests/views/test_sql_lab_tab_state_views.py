@@ -413,7 +413,7 @@ def test_unexpected_errors_are_logged_not_returned(
     args, form = _endpoint_call_args(view_cls, method_name, tab_state, schema_row)
 
     mocker.patch("superset.views.sql_lab.views.get_user_id", return_value=owner_id)
-    if view_cls is TabStateView and method_name == "get":
+    if view_cls is TabStateView and method_name in {"get", "put", "delete_query"}:
         mocker.patch(
             "superset.views.sql_lab.views._get_tab_user_id",
             side_effect=RuntimeError(
