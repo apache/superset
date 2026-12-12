@@ -87,6 +87,7 @@ from superset.semantic_layers.execution import (
     configured_namespace,
     metadata_namespace,
     SemanticBindingMemo,
+    user_cache_partition,
 )
 from superset.semantic_layers.mapper import get_results
 from superset.semantic_layers.registry import registry
@@ -924,6 +925,8 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
             and not query_obj.get("series_limit_metric")
         ):
             keys.append("semantic-series-rank-first-metric-v1")
+        if (partition := user_cache_partition()) is not None:
+            keys.append(partition)
         return keys
 
     @property
