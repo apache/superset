@@ -1071,6 +1071,58 @@ When `CACHE_REDIS_URL` is set, the MCP server uses a Redis-backed EventStore for
 
 `MCP_STATELESS_HTTP` (default `True`) controls whether requests get a fresh, ephemeral transport per HTTP round trip or a transport that stays alive for the session's lifetime. The default suits multi-pod deployments because it doesn't require session affinity -- any pod can handle any request. Its tradeoff: a client disconnecting mid-tool-call can crash not just its own session but other concurrent sessions on the same worker. Setting it to `False` avoids that, but it requires session-affinity (sticky session) routing on `Mcp-Session-Id` at the mesh/ingress layer, since a session's follow-up requests must land on the same pod that created it. See [`MCP_STATELESS_HTTP`](#core) below.
 
+### Helm Chart
+
+The [Superset Helm chart](https://github.com/apache/superset/tree/master/helm/superset)
+can deploy the MCP server as its own Deployment and Service next to the web
+server. It is off by default. Turn it on with `supersetMcp.enabled`, and choose how
+to expose it:
+
+```yaml
+# values.yaml
+supersetMcp:
+  enabled: true
+  replicaCount: 2
+  # Route /mcp on the chart's shared Ingress to the MCP service
+  ingress:
+    enabled: true
+    path: /mcp
+  # Or, when using the Gateway API (httproute.enabled at the top level):
+  # httproute:
+  #   enabled: true
+  #   path: /mcp
+
+configOverrides:
+  mcp: |
+    MCP_SERVICE_URL = "https://superset.example.com"
+    MCP_STORE_CONFIG = {
+        "enabled": True,
+        # REDIS_HOST and REDIS_PORT come from the chart's env secret
+        "CACHE_REDIS_URL": f"redis://{env('REDIS_HOST')}:{env('REDIS_PORT')}/0",
+    }
+```
+
+- The pods run `superset mcp run` on port `5008` (`supersetMcp.service.port`)
+  behind a `ClusterIP` Service named after the chart's full name with an `-mcp`
+  suffix (for example `my-release-superset-mcp`).
+- `supersetMcp.ingress.enabled` adds a `/mcp` path (`supersetMcp.ingress.path`) to
+  the chart's Ingress, and only takes effect when the top-level `ingress.enabled`
+  is on. `supersetMcp.httproute.enabled` does the same for the chart's HTTPRoute
+  (top-level `httproute.enabled`). With neither, the MCP server is only reachable
+  inside the cluster.
+- Startup, liveness and readiness probes call the server's `/health` endpoint,
+  which answers without authentication.
+- The MCP pods mount the same generated `superset_config.py` as the web pods, so
+  MCP settings go in `configOverrides` (as above) alongside the rest of your
+  configuration, including the [authentication](#authentication) settings.
+- With more than one replica, the Redis session store described under
+  [Multi-Pod (Kubernetes)](#multi-pod-kubernetes) applies.
+- The server needs the `fastmcp` package. If your image doesn't include it,
+  install `apache-superset[fastmcp]` in a custom image.
+
+The chart README lists every `supersetMcp.*` value, including resources, pod
+disruption budget, init containers and scheduling options.
+
 ---
 
 ## Configuration Reference
