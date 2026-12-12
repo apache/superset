@@ -99,6 +99,7 @@ from superset.mcp_service.worker import (
     run_in_metadata_thread,
     run_in_transport_thread,
 )
+from superset.utils.log import redact_request_payload
 
 logger = logging.getLogger(__name__)
 _mcp_call_id_var: ContextVar[str | None] = ContextVar("mcp_call_id", default=None)
@@ -528,47 +529,6 @@ def _is_user_error_for_reporting(error: Exception) -> bool:
     return _is_user_error(error)
 
 
-_SENSITIVE_PARAM_KEYS = frozenset(
-    {
-        "password",
-        "token",
-        "api_key",
-        "secret",
-        "credentials",
-        "authorization",
-        "cookie",
-        "draft_token",
-    }
-)
-
-
-def _sanitize_value(value: Any) -> Any:
-    """Apply ``_sanitize_params`` recursively to any dict/list container."""
-    if isinstance(value, dict):
-        return _sanitize_params(value)
-    if isinstance(value, list):
-        return [_sanitize_value(item) for item in value]
-    return value
-
-
-def _sanitize_params(params: dict[str, Any]) -> dict[str, Any]:
-    """Remove sensitive fields from params before logging.
-
-    Recurses into nested containers, including lists of lists, so sensitive
-    keys are redacted no matter which wrapper they arrive under
-    (``arguments``, ``request``, etc.).
-    """
-    if not isinstance(params, dict):
-        return params
-    result: dict[str, Any] = {}
-    for k, v in params.items():
-        if k.lower() in _SENSITIVE_PARAM_KEYS:
-            result[k] = "[REDACTED]"
-        else:
-            result[k] = _sanitize_value(v)
-    return result
-
-
 class LoggingMiddleware(Middleware):
     """
     Middleware that logs every MCP message (request and response) using the
@@ -803,7 +763,7 @@ class LoggingMiddleware(Middleware):
             "mcp_call_id": mcp_call_id,
             "tool": tool_name,
             "agent_id": agent_id,
-            "params": _sanitize_params(params),
+            "params": redact_request_payload(params),
             "method": method,
             "dashboard_id": dashboard_id,
             "slice_id": slice_id,
@@ -874,7 +834,9 @@ class LoggingMiddleware(Middleware):
         except Exception as log_error:  # noqa: BLE001
             # A failing event logger or app-context setup must not mask the
             # tool result or prevent metrics and structured logs below.
-            logger.warning("Failed to log mcp_tool_call event: %s", log_error)
+            logger.warning(
+                "Failed to log mcp_tool_call event: %s", type(log_error).__name__
+            )
         extra_parts = []
         if mcp_tool is not None:
             extra_parts.append(f"mcp_tool={mcp_tool}")
@@ -1073,7 +1035,9 @@ class LoggingMiddleware(Middleware):
                     start_time=start_time,
                 )
             except Exception as log_error:  # noqa: BLE001
-                logger.warning("Failed to log mcp_tool_call event: %s", log_error)
+                logger.warning(
+                    "Failed to log mcp_tool_call event: %s", type(log_error).__name__
+                )
             try:
                 await self._emit_call_metrics(
                     context,
@@ -1122,7 +1086,9 @@ class LoggingMiddleware(Middleware):
                     params=params,
                 )
             except Exception as log_error:  # noqa: BLE001
-                logger.warning("Failed to log mcp_message event: %s", log_error)
+                logger.warning(
+                    "Failed to log mcp_message event: %s", type(log_error).__name__
+                )
 
     @staticmethod
     def _log_message(
@@ -1148,7 +1114,7 @@ class LoggingMiddleware(Middleware):
                     curated_payload={
                         "tool": getattr(context.message, "name", None),
                         "agent_id": agent_id,
-                        "params": _sanitize_params(params),
+                        "params": redact_request_payload(params),
                         "method": context.method,
                         "dashboard_id": dashboard_id,
                         "slice_id": slice_id,
@@ -1156,7 +1122,9 @@ class LoggingMiddleware(Middleware):
                     },
                 )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log mcp_message event: %s", log_error)
+            logger.warning(
+                "Failed to log mcp_message event: %s", type(log_error).__name__
+            )
         logger.info(
             "MCP message: tool=%s, agent_id=%s, user_id=%s, method=%s",
             getattr(context.message, "name", None),
@@ -1502,7 +1470,7 @@ class GlobalErrorHandlerMiddleware(Middleware):
                 },
             )
         except Exception as log_error:
-            logger.warning("Failed to log error event: %s", log_error)
+            logger.warning("Failed to log error event: %s", type(log_error).__name__)
 
         # No stats emission here: this handler re-raises every failure as
         # ToolError, which the outer LoggingMiddleware catches and counts
@@ -1826,7 +1794,9 @@ class ResponseSizeGuardMiddleware(Middleware):
                 },
             )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log truncation event: %s", log_error)
+            logger.warning(
+                "Failed to log truncation event: %s", type(log_error).__name__
+            )
 
         if isinstance(truncated, dict):
             truncated["_response_truncated"] = True
@@ -1913,7 +1883,9 @@ class ResponseSizeGuardMiddleware(Middleware):
                 },
             )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log truncation event: %s", log_error)
+            logger.warning(
+                "Failed to log truncation event: %s", type(log_error).__name__
+            )
 
         if extracted is not None and isinstance(truncated, dict):
             return self._rewrap_as_tool_result(truncated, response)
@@ -1992,7 +1964,9 @@ class ResponseSizeGuardMiddleware(Middleware):
                 },
             )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log truncation event: %s", log_error)
+            logger.warning(
+                "Failed to log truncation event: %s", type(log_error).__name__
+            )
 
         if extracted is not None and isinstance(truncated, dict):
             return self._rewrap_as_tool_result(truncated, response)
@@ -2057,7 +2031,9 @@ class ResponseSizeGuardMiddleware(Middleware):
                 },
             )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log truncation event: %s", log_error)
+            logger.warning(
+                "Failed to log truncation event: %s", type(log_error).__name__
+            )
 
         # Rewrap whenever the tool returned a ToolResult, including the case
         # where its payload could not be parsed: returning a bare dict there
@@ -2279,11 +2255,13 @@ class ResponseSizeGuardMiddleware(Middleware):
                     "tool": tool_name,
                     "actual_bytes": actual_bytes,
                     "max_bytes": self.max_bytes,
-                    "params": _sanitize_params(params),
+                    "params": redact_request_payload(params),
                 },
             )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log size exceeded event: %s", log_error)
+            logger.warning(
+                "Failed to log size exceeded event: %s", type(log_error).__name__
+            )
 
         raise ToolError(
             format_size_limit_error(
@@ -2428,7 +2406,10 @@ class ResponseSizeGuardMiddleware(Middleware):
                         },
                     )
                 except Exception as log_error:  # noqa: BLE001
-                    logger.warning("Failed to log size exceeded event: %s", log_error)
+                    logger.warning(
+                        "Failed to log size exceeded event: %s",
+                        type(log_error).__name__,
+                    )
                 raise ToolError(
                     f"PNG preview is {actual_bytes} bytes, exceeding the "
                     f"{self.png_max_bytes}-byte limit. Request smaller width and "

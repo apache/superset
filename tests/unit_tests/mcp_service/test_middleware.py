@@ -48,7 +48,6 @@ from superset.mcp_service.mcp_config import MCP_RESPONSE_SIZE_CONFIG
 from superset.mcp_service.middleware import (
     _is_user_error,
     _sanitize_error_for_logging,
-    _sanitize_params,
     create_response_size_guard_middleware,
     GlobalErrorHandlerMiddleware,
     LoggingMiddleware,
@@ -67,7 +66,7 @@ from superset.mcp_service.utils.tool_errors import (
 )
 from superset.mcp_service.utils.validation import validation_message
 from superset.utils import json as utils_json
-from superset.utils.log import DBEventLogger
+from superset.utils.log import DBEventLogger, redact_request_payload, REDACTION_MASK
 
 
 @pytest.mark.asyncio
@@ -2437,38 +2436,38 @@ class TestGlobalErrorHandlerLogLevels:
         )
 
 
-class TestSanitizeParams:
-    """Tests for _sanitize_params's recursion into nested containers."""
+class TestRedactToolParams:
+    """Tests for the shared redaction applied to MCP tool params."""
 
     def test_redacts_top_level_sensitive_key(self) -> None:
-        result = _sanitize_params({"password": "hunter2", "name": "alice"})
-        assert result["password"] == "[REDACTED]"  # noqa: S105
+        result = redact_request_payload({"password": "hunter2", "name": "alice"})
+        assert result["password"] == REDACTION_MASK
         assert result["name"] == "alice"
 
     def test_redacts_sensitive_key_nested_under_arguments(self) -> None:
-        result = _sanitize_params({"arguments": {"password": "hunter2"}})
-        assert result["arguments"]["password"] == "[REDACTED]"  # noqa: S105
+        result = redact_request_payload({"arguments": {"password": "hunter2"}})
+        assert result["arguments"]["password"] == REDACTION_MASK
 
     def test_redacts_sensitive_key_nested_under_request(self) -> None:
         """Any nested dict wrapper is redacted, not just the literal
         'arguments' key -- Pydantic-request tools wrap params under 'request'."""
-        result = _sanitize_params({"request": {"password": "hunter2"}})
-        assert result["request"]["password"] == "[REDACTED]"  # noqa: S105
+        result = redact_request_payload({"request": {"password": "hunter2"}})
+        assert result["request"]["password"] == REDACTION_MASK
 
     def test_redacts_sensitive_key_inside_list_of_dicts(self) -> None:
-        result = _sanitize_params({"items": [{"token": "abc123"}, {"name": "x"}]})
-        assert result["items"][0]["token"] == "[REDACTED]"  # noqa: S105
+        result = redact_request_payload({"items": [{"token": "abc123"}, {"name": "x"}]})
+        assert result["items"][0]["token"] == REDACTION_MASK
         assert result["items"][1]["name"] == "x"
 
     def test_redacts_sensitive_key_inside_nested_list_of_lists(self) -> None:
         """A list nested inside another list must still be recursed into,
         not copied unchanged -- otherwise a sensitive key inside it would
         reach the audit log unredacted."""
-        result = _sanitize_params({"items": [[{"password": "hunter2"}]]})
-        assert result["items"][0][0]["password"] == "[REDACTED]"  # noqa: S105
+        result = redact_request_payload({"items": [[{"password": "hunter2"}]]})
+        assert result["items"][0][0]["password"] == REDACTION_MASK
 
     def test_non_dict_passthrough(self) -> None:
-        assert _sanitize_params("not-a-dict") == "not-a-dict"  # type: ignore[arg-type]
+        assert redact_request_payload("not-a-dict") == "not-a-dict"
 
     @pytest.mark.asyncio
     async def test_event_logger_includes_severity(self) -> None:
