@@ -28,6 +28,7 @@ from unittest.mock import patch
 import pytest
 from flask import current_app
 from flask_appbuilder.security.sqla.models import Role, User
+from sqlalchemy import update as sa_update
 
 from superset import db
 from superset.daos.user import UserDAO, UserDeletionBlockedError
@@ -286,6 +287,20 @@ def test_an_inactive_admin_can_be_deleted_when_no_active_admin_is_left(
     inactive_admin_id = inactive_admin.id
     _delete(inactive_admin)
     assert db.session.get(User, inactive_admin_id) is None
+
+
+def test_an_admin_reactivated_after_loading_is_checked_as_active(
+    after_each: None,  # noqa: F811
+) -> None:
+    admin = _make_user("admin", _admin_role(), active=False)
+    # Another transaction reactivates the account after it was loaded here.
+    db.session.execute(
+        sa_update(User).where(User.id == admin.id).values(active=True),
+        execution_options={"synchronize_session": False},
+    )
+    assert admin.active is False
+    with pytest.raises(UserDeletionBlockedError, match="administrator"):
+        _delete(admin)
 
 
 def test_deleting_the_last_active_admin_with_an_inactive_one_is_refused(

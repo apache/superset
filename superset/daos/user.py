@@ -174,7 +174,15 @@ class UserDAO(BaseDAO[User]):
                         setting=setting,
                     )
                 )
-        if not user.active:
+        if not user.active and not (
+            # The loaded value may be stale. Re-read it with the row locked for
+            # the rest of the transaction, so the account cannot be
+            # reactivated between this check and the delete.
+            db.session.query(User.active)
+            .filter(User.id == user.id)
+            .with_for_update()
+            .scalar()
+        ):
             # Deleting an inactive user does not change how many active
             # administrators there are.
             return
