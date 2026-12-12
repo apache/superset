@@ -40,6 +40,17 @@ from superset.datasets.schemas import (
         "epoch_us",
         "%Y-%m-%dT%H:%M:%S.%f",
         "%Y%m%d",
+        "%Y-%m-%d %H:%M:%S%z",
+        "%G-W%V-%u",
+        # Non-ISO formats, which engines such as PostgreSQL parse
+        # (``TO_TIMESTAMP``) and pandas reads back with the same pattern.
+        "%d%m%Y",
+        "%d/%m/%Y",
+        "%m/%d/%Y",
+        "%d-%m-%Y %H:%M",
+        "%Y/%m/%dT%H:%M:%S.%f",
+        "%d-%b-%Y",
+        "%I:%M %p",
     ],
 )
 def test_validate_python_date_format(payload) -> None:
@@ -49,8 +60,16 @@ def test_validate_python_date_format(payload) -> None:
 @pytest.mark.parametrize(
     "payload",
     [
-        "%d%m%Y",
-        "%Y/%m/%dT%H:%M:%S.%f",
+        "epoch_ns",
+        "not a format",
+        "abc",
+        "%Q",
+        "%Y%%",
+        "%Y%Y",
+        "%Y-%m-%d'",
+        '%Y-%m-%d"',
+        "%Y-%m-%d\\",
+        "%Y-%m-%d; x",
     ],
 )
 def test_validate_python_date_format_raises(payload) -> None:
@@ -367,6 +386,35 @@ def test_import_v1_column_schema_validates_date_formats() -> None:
 
     with pytest.raises(ValidationError):
         schema.load({"column_name": "ds", "datetime_format": "not a format'"})
+
+
+def test_import_v1_column_schema_accepts_non_iso_date_format() -> None:
+    """A non-ISO ``python_date_format`` (``%d/%m/%Y``) loads on import, so a
+    dataset exported with one can be imported again."""
+    from superset.datasets.schemas import ImportV1ColumnSchema
+
+    loaded = ImportV1ColumnSchema().load(
+        {"column_name": "ds", "python_date_format": "%d/%m/%Y", "is_dttm": True}
+    )
+    assert loaded["python_date_format"] == "%d/%m/%Y"
+
+
+def test_dataset_put_schema_accepts_non_iso_date_format() -> None:
+    """The dataset edit (PUT) schema accepts a non-ISO ``python_date_format``
+    and still rejects a value that isn't a format."""
+    from superset.datasets.schemas import DatasetPutSchema
+    from superset.exceptions import SupersetMarshmallowValidationError
+
+    schema = DatasetPutSchema()
+    loaded = schema.load(
+        {"columns": [{"column_name": "ds", "python_date_format": "%d/%m/%Y"}]}
+    )
+    assert loaded["columns"][0]["python_date_format"] == "%d/%m/%Y"
+
+    with pytest.raises(SupersetMarshmallowValidationError):
+        schema.load(
+            {"columns": [{"column_name": "ds", "python_date_format": "%d/%m/%Y'"}]}
+        )
 
 
 def test_dataset_put_schema_accepts_certification_metadata() -> None:

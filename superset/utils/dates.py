@@ -19,8 +19,77 @@ from datetime import datetime, timedelta, timezone, tzinfo
 
 import pandas as pd
 import pytz
+from dateutil.parser import isoparse
+
+from superset.constants import EPOCH_FORMATS
 
 EPOCH = datetime(1970, 1, 1)
+
+#: ``strftime`` directives a ``python_date_format`` may use: each one renders to
+#: digits, letters or a sign, and reads back with ``strptime``.
+PYTHON_DATE_FORMAT_DIRECTIVES = frozenset("aAbBdfGHIjmMpSuVyYz")
+
+#: Characters allowed between directives. The format is rendered into SQL string
+#: literals when filtering a temporal string column, so quotes, backslashes,
+#: ``%%`` and other punctuation stay out.
+PYTHON_DATE_FORMAT_SEPARATORS = frozenset(" -/:.,_+")
+
+# Fixed probe date with a two-digit day, month and hour above 12, so every
+# directive renders to its widest form.
+_PYTHON_DATE_FORMAT_PROBE = datetime(2024, 12, 31, 23, 59, 58, 123456, timezone.utc)
+
+
+def _is_iso_python_date_format(fmt: str) -> bool:
+    """Whether ``fmt`` renders an ISO 8601 timestamp."""
+    try:
+        isoparse(datetime.now().strftime(fmt))
+    except ValueError:
+        return False
+    return True
+
+
+def is_valid_python_date_format(fmt: str) -> bool:
+    """
+    Whether ``fmt`` is an acceptable ``python_date_format`` for a column.
+
+    Accepted values:
+
+    - an epoch marker from ``EPOCH_FORMATS`` (``epoch_s``, ``epoch_ms``, ...);
+    - a ``strftime`` format made of the directives in
+      ``PYTHON_DATE_FORMAT_DIRECTIVES``, with ASCII letters, digits and the
+      characters in ``PYTHON_DATE_FORMAT_SEPARATORS`` between them, that reads
+      back with ``strptime`` (e.g. ``%d/%m/%Y``, ``%Y%m%d``,
+      ``%Y-%m-%dT%H:%M:%S.%f``);
+    - any format that renders an ISO 8601 timestamp, the rule before non-ISO
+      formats were allowed, so values accepted then are still accepted.
+    """
+    if fmt in EPOCH_FORMATS:
+        return True
+
+    has_directive = False
+    i = 0
+    while i < len(fmt):
+        char = fmt[i]
+        if char == "%":
+            if fmt[i + 1 : i + 2] not in PYTHON_DATE_FORMAT_DIRECTIVES:
+                return _is_iso_python_date_format(fmt)
+            has_directive = True
+            i += 2
+        elif (char.isascii() and char.isalnum()) or (
+            char in PYTHON_DATE_FORMAT_SEPARATORS
+        ):
+            i += 1
+        else:
+            return _is_iso_python_date_format(fmt)
+
+    if not has_directive:
+        return False
+
+    try:
+        datetime.strptime(_PYTHON_DATE_FORMAT_PROBE.strftime(fmt), fmt)
+    except (ValueError, re.error):
+        return False
+    return True
 
 
 def is_date_only_format(fmt: str | None) -> bool:

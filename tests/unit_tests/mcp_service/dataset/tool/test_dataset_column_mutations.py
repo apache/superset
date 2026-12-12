@@ -190,6 +190,10 @@ def test_rejects_invalid_python_date_format() -> None:
         {**request_for(CREATE), "python_date_format": "epoch_ms"}
     )
     assert request.python_date_format == "epoch_ms"
+    request = CreateDatasetColumnRequest.model_validate(
+        {**request_for(CREATE), "python_date_format": "%d/%m/%Y"}
+    )
+    assert request.python_date_format == "%d/%m/%Y"
 
 
 def test_update_requires_a_property() -> None:

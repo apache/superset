@@ -1011,3 +1011,65 @@ def test_get_dataset_is_not_stored_by_browsers(
 
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_put_dataset_accepts_non_iso_python_date_format(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """
+    Dataset API: a column's ``python_date_format`` can be set to a non-ISO
+    format such as ``%d/%m/%Y``, and a value that isn't a format is still
+    rejected.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.core import Database
+
+    mocker.patch.object(security_manager, "is_admin", return_value=True)
+
+    SqlaTable.metadata.create_all(db.session.get_bind())
+    dataset = SqlaTable(
+        table_name="test_put_non_iso_date_format",
+        database=Database(database_name="date_format_db", sqlalchemy_uri="sqlite://"),
+        columns=[TableColumn(column_name="ds", type="VARCHAR(10)")],
+    )
+    db.session.add(dataset)
+    db.session.flush()
+    column_id = dataset.columns[0].id
+
+    response = client.put(
+        f"/api/v1/dataset/{dataset.id}",
+        json={
+            "columns": [
+                {
+                    "id": column_id,
+                    "column_name": "ds",
+                    "is_dttm": True,
+                    "python_date_format": "%d/%m/%Y",
+                }
+            ]
+        },
+    )
+    assert response.status_code == 200, response.json
+    db.session.expire_all()
+    stored = db.session.get(TableColumn, column_id)
+    assert stored.python_date_format == "%d/%m/%Y"
+
+    response = client.put(
+        f"/api/v1/dataset/{dataset.id}",
+        json={
+            "columns": [
+                {
+                    "id": column_id,
+                    "column_name": "ds",
+                    "python_date_format": "%d/%m/%Y'",
+                }
+            ]
+        },
+    )
+    assert response.status_code == 422
+    assert response.json["errors"][0]["extra"]["messages"] == {
+        "columns": {"0": {"python_date_format": ["Invalid date/timestamp format"]}}
+    }

@@ -1127,12 +1127,12 @@ class DatasetColumnProperties(OmittedMeansUnchanged):
     @field_validator("python_date_format")
     @classmethod
     def python_date_format_must_be_valid(cls, value: str | None) -> str | None:
-        from superset.daos.dataset import DatasetDAO
+        from superset.utils.dates import is_valid_python_date_format
 
-        if value is not None and not DatasetDAO.validate_python_date_format(value):
+        if value is not None and not is_valid_python_date_format(value):
             raise ValueError(
-                "Invalid python_date_format: must be a strftime format that "
-                "produces an ISO 8601 timestamp, or 'epoch_s' / 'epoch_ms'"
+                "Invalid python_date_format: must be a strftime format such as "
+                "'%Y-%m-%d' or '%d/%m/%Y', or 'epoch_s' / 'epoch_ms' / 'epoch_us'"
             )
         return value
 
