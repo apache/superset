@@ -25,21 +25,6 @@ const baseFormData: QueryFormData = {
   viz_type: 'deck_vector_tile',
 };
 
-const CONSTANT_COLUMN = {
-  expressionType: 'SQL',
-  sqlExpression: '1',
-  label: 'one',
-};
-
-test('requests a single constant row', () => {
-  const queryContext = buildQuery(baseFormData);
-
-  expect(queryContext.datasource).toEqual({ id: 1, type: 'table' });
-  expect(queryContext.queries).toHaveLength(1);
-
-  const [query] = queryContext.queries;
-  expect(query.columns).toEqual([CONSTANT_COLUMN]);
-  expect(query.metrics).toEqual([]);
-  expect(query.row_limit).toBe(1);
-  expect(query.is_timeseries).toBe(false);
+test('issues no query of its own', () => {
+  expect(buildQuery(baseFormData).queries).toEqual([]);
 });

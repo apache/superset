@@ -33,6 +33,7 @@ const metadata = new ChartMetadata({
   thumbnail,
   thumbnailDark,
   tags: [t('deckGL'), t('2D')],
+  enableNoResults: false,
 });
 
 export default class VectorTileChartPlugin extends ChartPlugin {

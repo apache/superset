@@ -20,18 +20,9 @@
 import { buildQueryContext, QueryFormData } from '@superset-ui/core';
 
 /**
- * Map data comes from the tile server, but Superset runs a query for every
- * chart, so request the cheapest valid one: a constant from a single row.
+ * Map data comes from the tile server, so the chart sends no query of its
+ * own, like the multi-layer chart.
  */
 export default function buildQuery(formData: QueryFormData) {
-  return buildQueryContext(formData, baseQueryObject => [
-    {
-      ...baseQueryObject,
-      columns: [{ expressionType: 'SQL', sqlExpression: '1', label: 'one' }],
-      metrics: [],
-      groupby: [],
-      row_limit: 1,
-      is_timeseries: false,
-    },
-  ]);
+  return buildQueryContext(formData, () => []);
 }
