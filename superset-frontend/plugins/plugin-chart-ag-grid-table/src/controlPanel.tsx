@@ -48,10 +48,12 @@ import {
   getHeaderGroupsControlProps,
   getTimeComparisonColumnKeys,
   getKnownColumnConfigKeys,
+  semanticViewOrderByChoices,
 } from '@superset-ui/chart-controls';
 import { t } from '@apache-superset/core/translation';
 import {
   ComparisonType,
+  DatasourceType,
   ensureIsArray,
   isAdhocColumn,
   isPhysicalColumn,
@@ -204,6 +206,7 @@ const allColumnsControl: typeof sharedControls.groupby = {
   }),
   visibility: isRawMode,
   resetOnHide: false,
+  rerender: ['order_by_cols'],
 };
 
 /**
@@ -454,11 +457,20 @@ const config: ControlPanelConfig = {
               description: t('Order results by selected columns'),
               multi: true,
               default: [],
-              mapStateToProps: ({ datasource }) => ({
-                choices: datasource?.hasOwnProperty('order_by_choices')
-                  ? (datasource as Dataset)?.order_by_choices
-                  : datasource?.columns || [],
-              }),
+              mapStateToProps: ({ datasource, controls }) => {
+                if (datasource?.type === DatasourceType.SemanticView) {
+                  return {
+                    choices: semanticViewOrderByChoices(
+                      controls?.all_columns?.value,
+                    ),
+                  };
+                }
+                return {
+                  choices: datasource?.hasOwnProperty('order_by_choices')
+                    ? (datasource as Dataset)?.order_by_choices
+                    : datasource?.columns || [],
+                };
+              },
               visibility: isRawMode,
               resetOnHide: false,
             },

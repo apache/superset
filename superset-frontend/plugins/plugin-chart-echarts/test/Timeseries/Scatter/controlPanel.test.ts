@@ -16,7 +16,17 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ControlPanelsContainerProps } from '@superset-ui/chart-controls/types';
+import {
+  ControlPanelsContainerProps,
+  ControlPanelState,
+  ControlSetItem,
+  ControlState,
+} from '@superset-ui/chart-controls/types';
+import {
+  expandControlConfig,
+  sharedControls,
+} from '@superset-ui/chart-controls';
+import { DatasourceType } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import controlPanel from '../../../src/Timeseries/Regular/Scatter/controlPanel';
 import { getControl, mockControls } from '../helpers';
@@ -160,4 +170,42 @@ test('fixed marker size control should hide when a size metric is set', () => {
   expect(
     markerSizeControl.config.visibility(mockSizeControls('size_metric')),
   ).toBe(false);
+});
+
+test('Sort by may name the dot-size metric on a semantic view', () => {
+  // The dot-size metric is queried too, so sorting by it is a valid query.
+  const sortBy = controlPanel.controlPanelSections
+    .flatMap(section => section?.controlSetRows ?? [])
+    .flat()
+    .map(item => expandControlConfig(item as ControlSetItem, sharedControls))
+    .find(
+      item =>
+        !!item &&
+        typeof item === 'object' &&
+        'name' in item &&
+        item.name === 'timeseries_limit_metric',
+    ) as { config: Record<string, any> };
+  const state = {
+    datasource: {
+      id: 7,
+      type: DatasourceType.SemanticView,
+      columns: [],
+      metrics: [
+        { metric_name: 'm1', expression: 'm1' },
+        { metric_name: 'm2', expression: 'm2' },
+        { metric_name: 'm3', expression: 'm3' },
+      ],
+    },
+    form_data: { metrics: ['m1'], size: 'm2' },
+    controls: {},
+  } as unknown as ControlPanelState;
+  const props = sortBy.config.mapStateToProps(state, {
+    ...sortBy.config,
+    value: 'm2',
+  } as ControlState);
+
+  expect(
+    props.savedMetrics.map((m: { metric_name: string }) => m.metric_name),
+  ).toEqual(['m1', 'm2']);
+  expect(props.externalValidationErrors).toEqual([]);
 });

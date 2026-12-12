@@ -36,6 +36,14 @@ import {
   FilterOption,
 } from '..';
 import {
+  DEFAULT_SELECTED_METRIC_CONTROLS,
+  getSelectedMetricLabels,
+  getSemanticSortMetricErrors,
+  isSortRestrictedToChartMetrics,
+  semanticSortMetricNote,
+  sortBySelectedMetrics,
+} from '../utils/semanticViewSortMetrics';
+import {
   temporalColumnMixin,
   datePickerInAdhocFilterMixin,
   xAxisMixin,
@@ -229,17 +237,45 @@ export const dndSortByControl: SharedControlConfig<
   type: 'DndMetricSelect',
   label: t('Sort query by'),
   default: null,
-  description: t(
-    'Orders the query result that generates the source data for this chart. ' +
-      'If a series or row limit is reached, this determines what data are truncated. ' +
-      'If undefined, defaults to the first metric (where appropriate).',
-  ),
-  mapStateToProps: ({ datasource }) => ({
-    columns: datasource?.columns || [],
-    savedMetrics: defineSavedMetrics(datasource),
-    datasource,
-    datasourceType: datasource?.type,
-  }),
+  description: ({ datasource }, controlState) => {
+    const description = t(
+      'Orders the query result that generates the source data for this chart. ' +
+        'If a series or row limit is reached, this determines what data are truncated. ' +
+        'If undefined, defaults to the first metric (where appropriate).',
+    );
+    return isSortRestrictedToChartMetrics(datasource, controlState)
+      ? `${description} ${semanticSortMetricNote()}`
+      : description;
+  },
+  // Charts whose metrics live in other controls override this (Bubble, Mixed
+  // Timeseries query B, ...).
+  ...sortBySelectedMetrics(DEFAULT_SELECTED_METRIC_CONTROLS),
+  mapStateToProps: ({ datasource, form_data }, controlState) => {
+    const savedMetrics = defineSavedMetrics(datasource);
+    const props = {
+      columns: datasource?.columns || [],
+      savedMetrics,
+      datasource,
+      datasourceType: datasource?.type,
+    };
+    if (!isSortRestrictedToChartMetrics(datasource, controlState)) {
+      return props;
+    }
+    const sources =
+      controlState?.selectedMetricControls ?? DEFAULT_SELECTED_METRIC_CONTROLS;
+    const selected = getSelectedMetricLabels(form_data, sources);
+    return {
+      ...props,
+      savedMetrics: savedMetrics.filter(metric =>
+        selected.includes(metric.metric_name),
+      ),
+      externalValidationErrors: getSemanticSortMetricErrors(
+        controlState?.value,
+        form_data,
+        sources,
+      ),
+    };
+  },
 };
 
 export const dndSizeControl: typeof dndAdhocMetricControl = {

@@ -38,6 +38,7 @@ import {
   ControlPanelsContainerProps,
   getTemporalColumns,
   sharedControls,
+  sortByAnyMetric,
   DEFAULT_TIME_FORMAT,
 } from '@superset-ui/chart-controls';
 import { DEFAULT_FORM_DATA } from './types';
@@ -103,7 +104,14 @@ const config: ControlPanelConfig = {
         ['metrics'],
         ['adhoc_filters'],
         ['series_limit'],
-        ['series_limit_metric'],
+        [
+          {
+            // Ranks which series to keep; it does not sort rows, so semantic
+            // views keep offering every metric here.
+            name: 'series_limit_metric',
+            override: sortByAnyMetric(),
+          },
+        ],
         ['row_limit'],
         [
           {
