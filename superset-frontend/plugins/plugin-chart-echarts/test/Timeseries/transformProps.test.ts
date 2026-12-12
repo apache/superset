@@ -37,6 +37,7 @@ import {
   SMART_DATE_ID,
   TimeseriesAnnotationLayer,
   ChartDataResponseResult,
+  CategoricalColorNamespace,
   TimeGranularity,
   TooltipTruncationMode,
 } from '@superset-ui/core';
@@ -2689,8 +2690,16 @@ test('clamps series values to the yAxis max instead of dropping out-of-range poi
 
   // The point that was 1000 should be present (not dropped) and clamped to
   // the configured yAxis max of 10, rather than disappearing entirely.
+  // The source number is kept beside the plotted coordinate so labels and
+  // tooltips do not present the bound as the data.
   expect(data).toHaveLength(7);
-  expect(data[4][1]).toBe(10);
+  expect(Array.isArray(data[0])).toBe(true);
+  const clampedPoint = data[4] as unknown as {
+    value: [number, number];
+    originalValue: number;
+  };
+  expect(clampedPoint.value[1]).toBe(10);
+  expect(clampedPoint.originalValue).toBe(1000);
 });
 
 test('clamps series values to the yAxis min when a value falls below it', () => {
@@ -2721,7 +2730,12 @@ test('clamps series values to the yAxis min when a value falls below it', () => 
   const data = seriesA!.data as [number, number][];
 
   expect(data).toHaveLength(3);
-  expect(data[0][1]).toBe(0);
+  const clampedPoint = data[0] as unknown as {
+    value: [number, number];
+    originalValue: number;
+  };
+  expect(clampedPoint.value[1]).toBe(0);
+  expect(clampedPoint.originalValue).toBe(-1000);
 });
 
 test('clamps series values to the yAxis bounds when colorByPrimaryAxis wraps points in objects (#27449)', () => {
@@ -2757,6 +2771,10 @@ test('clamps series values to the yAxis bounds when colorByPrimaryAxis wraps poi
   // instead of being skipped and left for ECharts to drop.
   expect(data).toHaveLength(3);
   expect(data[1].value[1]).toBe(10);
+  expect(
+    (data[1] as { value: [number, number]; originalValue?: number })
+      .originalValue,
+  ).toBe(1000);
 });
 
 test('does not clamp a timeseries annotation series to the Y axis bounds (#27449)', () => {
@@ -2841,7 +2859,12 @@ test('clamps series values at the correct tuple index for horizontal bar charts 
   // In horizontal orientation the value sits at tuple index 0 (the axes are
   // swapped), so the clamp must target that index rather than index 1.
   expect(data).toHaveLength(3);
-  expect(data[1][0]).toBe(16000);
+  const clampedPoint = data[1] as unknown as {
+    value: [number, number];
+    originalValue: number;
+  };
+  expect(clampedPoint.value[0]).toBe(16000);
+  expect(clampedPoint.originalValue).toBe(20000);
 });
 
 test('legend is visible on tall charts when enabled by the user', () => {
@@ -4086,6 +4109,54 @@ describe('tooltip for metrics whose labels end in forecast suffixes', () => {
     const html = buildTooltip(true);
     expect(html).not.toContain('No data');
     expect(html).toContain('>ci<');
+  });
+
+  test('sorts a clamped series by its source value in the tooltip', () => {
+    const chartProps = createTestChartProps({
+      formData: {
+        ...formData,
+        metrics: ['Series A', 'Series B', 'Series C'],
+        groupby: [],
+        richTooltip: true,
+        tooltipSortByMetric: true,
+        truncateYAxis: true,
+        yAxisBounds: [0, 10],
+      } as Partial<EchartsTimeseriesFormData>,
+      queriesData: [
+        createTestQueryData(
+          createTestData([{ 'Series A': 5, 'Series B': 33.2, 'Series C': 10 }]),
+        ),
+      ],
+    });
+    const tooltipFormatter = (transformProps(chartProps).echartOptions as any)
+      .tooltip.formatter;
+    const html = tooltipFormatter([
+      {
+        seriesId: 'Series A',
+        seriesName: 'Series A',
+        value: [BASE_TIMESTAMP, 5],
+        data: [BASE_TIMESTAMP, 5],
+        marker,
+      },
+      {
+        seriesId: 'Series B',
+        seriesName: 'Series B',
+        value: [BASE_TIMESTAMP, 10],
+        data: { value: [BASE_TIMESTAMP, 10], originalValue: 33.2 },
+        marker,
+      },
+      {
+        seriesId: 'Series C',
+        seriesName: 'Series C',
+        value: [BASE_TIMESTAMP, 10],
+        data: [BASE_TIMESTAMP, 10],
+        marker,
+      },
+    ]);
+
+    expect(html.indexOf('Series B')).toBeLessThan(html.indexOf('Series C'));
+    expect(html.indexOf('Series C')).toBeLessThan(html.indexOf('Series A'));
+    expect(html).toContain('33.2');
   });
 });
 
@@ -5752,6 +5823,393 @@ test.each([0, 30])(
     ]);
   },
 );
+
+type VerboseNameTestSeries = {
+  id?: string;
+  name?: string;
+  stack?: string;
+  itemStyle?: { color?: string };
+  data: [number, number][];
+  label: {
+    formatter: (params: {
+      value: [number, number];
+      dataIndex: number;
+      seriesIndex: number;
+      seriesName?: string;
+    }) => string;
+  };
+};
+
+const verboseNameQueriesData: ChartDataResponseResult[] = [
+  createTestQueryData(
+    [
+      {
+        __timestamp: BASE_TIMESTAMP,
+        'sum__sales, PS4': 50,
+        'sum__sales, Xbox': 40,
+        'count, PS4': 6,
+        'count, Xbox': 4,
+      },
+    ],
+    {
+      colnames: [
+        '__timestamp',
+        'sum__sales, PS4',
+        'sum__sales, Xbox',
+        'count, PS4',
+        'count, Xbox',
+      ],
+      coltypes: [
+        GenericDataType.Temporal,
+        GenericDataType.Numeric,
+        GenericDataType.Numeric,
+        GenericDataType.Numeric,
+        GenericDataType.Numeric,
+      ],
+      label_map: {
+        'sum__sales, PS4': ['sum__sales', 'PS4'],
+        'sum__sales, Xbox': ['sum__sales', 'Xbox'],
+        'count, PS4': ['count', 'PS4'],
+        'count, Xbox': ['count', 'Xbox'],
+      },
+    },
+  ),
+];
+
+test('shows the metric verbose name in series names with several metrics and a groupby', () => {
+  const chartProps = createTestChartProps({
+    formData: {
+      metrics: ['sum__sales', 'count'],
+      groupby: ['platform'],
+      richTooltip: true,
+    },
+    queriesData: verboseNameQueriesData,
+    datasource: {
+      verboseMap: { sum__sales: 'NA Sales' },
+      columnFormats: { sum__sales: '.2%' },
+    },
+  });
+
+  const { echartOptions, labelMap, legendData } = transformProps(chartProps);
+  const series = echartOptions.series as VerboseNameTestSeries[];
+  // series are ordered by value, so compare the names sorted
+  const expectedNames = [
+    'NA Sales, PS4',
+    'NA Sales, Xbox',
+    'count, PS4',
+    'count, Xbox',
+  ].sort();
+
+  expect(series.map(s => s.name).sort()).toEqual(expectedNames);
+  expect(series.map(s => s.id).sort()).toEqual(expectedNames);
+  expect([...(legendData ?? [])].sort()).toEqual(expectedNames);
+  // cross-filters and drill-by resolve the clicked (rendered) series name
+  expect(labelMap['NA Sales, PS4']).toEqual(['sum__sales', 'PS4']);
+  expect(labelMap['count, Xbox']).toEqual(['count', 'Xbox']);
+
+  // the tooltip shows the verbose name and keeps the metric's own format
+  const { tooltip } = echartOptions as unknown as TooltipFormatterOptions;
+  const tooltipHtml = tooltip.formatter([
+    {
+      seriesId: 'NA Sales, PS4',
+      seriesName: 'NA Sales, PS4',
+      value: [BASE_TIMESTAMP, 0.5],
+    },
+    {
+      seriesId: 'count, PS4',
+      seriesName: 'count, PS4',
+      value: [BASE_TIMESTAMP, 6],
+    },
+  ]);
+  expect(tooltipHtml).toContain('NA Sales, PS4');
+  expect(tooltipHtml).toContain('50.00%');
+  expect(tooltipHtml).not.toContain('sum__sales');
+});
+
+test('keeps the label color saved under the raw series name when a metric gains a verbose name', () => {
+  const namespace = CategoricalColorNamespace.getNamespace();
+  // a dashboard label color saved before the metric had a verbose name
+  namespace.setColor('sum__sales, PS4', '#123456');
+  try {
+    const series = transformProps(
+      createTestChartProps({
+        formData: { metrics: ['sum__sales', 'count'], groupby: ['platform'] },
+        queriesData: verboseNameQueriesData,
+        datasource: { verboseMap: { sum__sales: 'NA Sales' } },
+      }),
+    ).echartOptions.series as VerboseNameTestSeries[];
+
+    expect(series.find(s => s.name === 'NA Sales, PS4')?.itemStyle?.color).toBe(
+      '#123456',
+    );
+    expect(
+      series.find(s => s.name === 'NA Sales, Xbox')?.itemStyle?.color,
+    ).not.toBe('#123456');
+  } finally {
+    namespace.resetColors();
+  }
+});
+
+test('keeps the raw name of a series whose verbose display name is already taken', () => {
+  // `sum__sales` and `sum__revenue` share a verbose name, and `count` is
+  // given the raw label of `sum__sales`
+  const chartProps = createTestChartProps({
+    formData: {
+      metrics: ['sum__sales', 'sum__revenue', 'count'],
+      groupby: ['platform'],
+    },
+    queriesData: [
+      createTestQueryData(
+        [
+          {
+            __timestamp: BASE_TIMESTAMP,
+            'sum__sales, PS4': 50,
+            'sum__revenue, PS4': 70,
+            'count, PS4': 6,
+          },
+        ],
+        {
+          label_map: {
+            'sum__sales, PS4': ['sum__sales', 'PS4'],
+            'sum__revenue, PS4': ['sum__revenue', 'PS4'],
+            'count, PS4': ['count', 'PS4'],
+          },
+        },
+      ),
+    ],
+    datasource: {
+      verboseMap: {
+        sum__sales: 'Sales',
+        sum__revenue: 'Sales',
+        count: 'sum__sales',
+      },
+    },
+  });
+
+  const { echartOptions, labelMap, legendData } = transformProps(chartProps);
+  const series = echartOptions.series as VerboseNameTestSeries[];
+  const names = series.map(s => s.name);
+
+  // every series keeps a distinct name
+  expect(new Set(names).size).toBe(3);
+  expect([...(legendData ?? [])].sort()).toEqual([...names].sort());
+  // the first claimant of `Sales, PS4` gets it, the other keeps its raw name
+  expect(names.filter(name => name === 'Sales, PS4')).toHaveLength(1);
+  const [renamedKey] = labelMap['Sales, PS4'];
+  const otherKey = renamedKey === 'sum__sales' ? 'sum__revenue' : 'sum__sales';
+  expect(names).toContain(`${otherKey}, PS4`);
+  // `count` would take the raw name of a sum__sales series, so it stays raw
+  expect(names).toContain('count, PS4');
+  // each rendered name resolves to its own series tuple
+  names.forEach(name => {
+    const [metric] = labelMap[name!];
+    const value = series.find(s => s.name === name)?.data[0][1];
+    expect(value).toBe({ sum__sales: 50, sum__revenue: 70, count: 6 }[metric]);
+  });
+});
+
+test('counts a visible series renamed by a metric verbose name in the stacked total', () => {
+  // legendState is keyed by the rendered (verbose) series names
+  const chartProps = {
+    ...createTestChartProps({
+      formData: {
+        metrics: ['sum__sales', 'count'],
+        groupby: ['platform'],
+        stack: StackControlsValue.Stack,
+        onlyTotal: true,
+        showValue: true,
+      },
+      queriesData: verboseNameQueriesData,
+      datasource: { verboseMap: { sum__sales: 'NA Sales' } },
+    }),
+    legendState: {
+      'NA Sales, PS4': true,
+      'NA Sales, Xbox': false,
+      'count, PS4': true,
+      'count, Xbox': false,
+    },
+  };
+
+  const series = transformProps(chartProps).echartOptions
+    .series as VerboseNameTestSeries[];
+  const labels = series.map((s, seriesIndex) =>
+    s.label.formatter({
+      value: s.data[0],
+      dataIndex: 0,
+      seriesIndex,
+      seriesName: s.name,
+    }),
+  );
+
+  // 50 (NA Sales, PS4) + 6 (count, PS4); the hidden Xbox series are excluded
+  expect(labels.filter(Boolean)).toEqual(['56']);
+});
+
+test('ignores legend state saved under the raw name once a metric gains a verbose name', () => {
+  // the legend state predates the verbose name, so it is keyed by the raw
+  // series names; the legend draws the renamed series as selected
+  const chartProps = {
+    ...createTestChartProps({
+      formData: {
+        metrics: ['sum__sales', 'count'],
+        groupby: ['platform'],
+        stack: StackControlsValue.Stack,
+        onlyTotal: true,
+        showValue: true,
+      },
+      queriesData: verboseNameQueriesData,
+      datasource: { verboseMap: { sum__sales: 'NA Sales' } },
+    }),
+    legendState: {
+      'sum__sales, PS4': false,
+      'sum__sales, Xbox': false,
+      'count, PS4': true,
+      'count, Xbox': false,
+    },
+  };
+
+  const { echartOptions } = transformProps(chartProps);
+  const series = echartOptions.series as VerboseNameTestSeries[];
+  const labels = series.map((s, seriesIndex) =>
+    s.label.formatter({
+      value: s.data[0],
+      dataIndex: 0,
+      seriesIndex,
+      seriesName: s.name,
+    }),
+  );
+
+  // 50 (NA Sales, PS4) + 40 (NA Sales, Xbox) + 6 (count, PS4): the stale
+  // raw-name entries no longer hide the NA Sales series from the total
+  expect(labels.filter(Boolean)).toEqual(['96']);
+  // and the legend draws them selected
+  const legend = echartOptions.legend as {
+    selected?: Record<string, boolean>;
+  };
+  expect(legend.selected?.['NA Sales, PS4']).not.toBe(false);
+  expect(legend.selected?.['NA Sales, Xbox']).not.toBe(false);
+});
+
+test('shows the metric verbose name on multi-metric time comparison series', () => {
+  // ported from #37229
+  const chartProps = createTestChartProps({
+    formData: {
+      metrics: ['sum__money', 'testing_count'],
+      timeCompare: ['1 day ago', '1 week ago'],
+      comparisonType: ComparisonType.Values,
+    },
+    queriesData: [
+      createTestQueryData(
+        [
+          {
+            __timestamp: BASE_TIMESTAMP,
+            sum__money: 101,
+            'sum__money, 1 day ago': 90,
+            'sum__money, 1 week ago': 80,
+            testing_count: 1,
+            'testing_count, 1 day ago': 2,
+            'testing_count, 1 week ago': 3,
+          },
+        ],
+        {
+          label_map: {
+            sum__money: ['sum__money'],
+            'sum__money, 1 day ago': ['sum__money', '1 day ago'],
+            'sum__money, 1 week ago': ['sum__money', '1 week ago'],
+            testing_count: ['testing_count'],
+            'testing_count, 1 day ago': ['testing_count', '1 day ago'],
+            'testing_count, 1 week ago': ['testing_count', '1 week ago'],
+          },
+        },
+      ),
+    ],
+    datasource: { verboseMap: { testing_count: 'Testing count' } },
+  });
+
+  const { legendData } = transformProps(chartProps);
+
+  expect([...(legendData ?? [])].sort()).toEqual(
+    [
+      'sum__money',
+      'sum__money, 1 day ago',
+      'sum__money, 1 week ago',
+      'Testing count',
+      'Testing count, 1 day ago',
+      'Testing count, 1 week ago',
+    ].sort(),
+  );
+});
+
+test('leaves a dimension tuple alone when its first value reads like a metric with a verbose name', () => {
+  // a single metric truncated from its columns: the label-map tuple carries
+  // only the dimension values, the first of which happens to equal a metric
+  const chartProps = createTestChartProps({
+    formData: {
+      metrics: ['sum__sales'],
+      groupby: ['product', 'platform'],
+    },
+    queriesData: [
+      createTestQueryData(
+        [{ __timestamp: BASE_TIMESTAMP, 'sum__sales, PS4': 50 }],
+        { label_map: { 'sum__sales, PS4': ['sum__sales', 'PS4'] } },
+      ),
+    ],
+    datasource: { verboseMap: { sum__sales: 'NA Sales' } },
+  });
+
+  const { legendData } = transformProps(chartProps);
+
+  expect(legendData).toEqual(['sum__sales, PS4']);
+});
+
+test('applies metric verbose names safely to dimension values matching prototype properties', () => {
+  const chartProps = createTestChartProps({
+    formData: {
+      metrics: ['sales', 'constructor'],
+      groupby: ['category', 'region'],
+      stackDimension: 'category',
+      stack: StackControlsValue.Stack,
+    },
+    queriesData: [
+      createTestQueryData(
+        [
+          {
+            __timestamp: BASE_TIMESTAMP,
+            'sales, __proto__, East': 50,
+            'constructor, constructor, East': 60,
+          },
+        ],
+        {
+          label_map: {
+            'sales, __proto__, East': ['sales', '__proto__', 'East'],
+            'constructor, constructor, East': [
+              'constructor',
+              'constructor',
+              'East',
+            ],
+          },
+        },
+      ),
+    ],
+    // `constructor` has no verbose name, so it must not pick up
+    // Object.prototype.constructor from a plain-object lookup
+    datasource: { verboseMap: { sales: 'Total Sales' } },
+  });
+
+  const { echartOptions, labelMap } = transformProps(chartProps);
+  const series = echartOptions.series as VerboseNameTestSeries[];
+
+  expect(series.map(s => s.name)).toEqual([
+    'Total Sales, __proto__, East',
+    'constructor, constructor, East',
+  ]);
+  expect(series.map(s => s.stack)).toEqual(['__proto__', 'constructor']);
+  expect(labelMap['Total Sales, __proto__, East']).toEqual([
+    'sales',
+    '__proto__',
+    'East',
+  ]);
+});
 
 describe('stack total labels with forecast confidence bands', () => {
   const rows = [
