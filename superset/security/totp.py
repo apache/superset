@@ -124,8 +124,7 @@ def check_code(user_id: int, code: str) -> bool:
     code = _normalize(code)
     # Pinned to the row read: a reset and re-enrollment meanwhile is a new row.
     query = db.session.query(UserTotp).filter(UserTotp.id == record.id)
-    step = match_step(str(record.secret), code)
-    if step is not None:
+    if (step := match_step(str(record.secret), code)) is not None:
         updated = query.filter(UserTotp.last_step < step).update(
             {"last_step": step}, synchronize_session=False
         )
