@@ -35,7 +35,7 @@ from superset.commands.chart.data.get_data_command import ChartDataCommand
 from superset.commands.chart.exceptions import ChartDataQueryFailedError
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.extensions import cache_manager, db, security_manager
-from superset.models.core import Database, FavStar, FavStarClassName
+from superset.models.core import Database, FavStar, FavStarClassName, Log
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.models.sql_lab import SavedQuery
@@ -78,6 +78,7 @@ from tests.integration_tests.fixtures.importexport import (
     database_config,
     dataset_config,
 )
+from tests.integration_tests.fixtures.query_context import get_query_context
 from tests.integration_tests.fixtures.tags import (
     create_custom_tags,  # noqa: F401
     get_filter_params,
@@ -512,6 +513,76 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         self.login(username="alpha2", password="password")  # noqa: S106
         uri = f"api/v1/chart/{chart.id}"
         rv = self.delete_assert_metric(uri, "delete")
+        assert rv.status_code == 403
+        db.session.delete(chart)
+        db.session.delete(user_alpha1)
+        db.session.delete(user_alpha2)
+        db.session.commit()
+
+    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
+    def test_cache_usage(self):
+        """
+        Chart API: Test cache usage counts a chart's renders, miss then hit
+        """
+        admin = self.get_user("admin")
+        table = self.get_table(name="birth_names")
+        chart = self.insert_chart("cache usage", [admin.id], table.id)
+        db.session.query(Log).filter(Log.slice_id == chart.id).delete()
+        db.session.commit()
+        cache_manager.cache.delete(f"chart_cache_usage_{chart.id}")
+        self.login(ADMIN_USERNAME)
+        # The client names the chart in the query string, see chartAction.ts
+        data_uri = f'api/v1/chart/data?form_data={{"slice_id": {chart.id}}}'
+        payload = get_query_context("birth_names")
+        for force in (True, False):
+            rv = self.client.post(data_uri, json={**payload, "force": force})
+            assert rv.status_code == 200
+
+        rv = self.get_assert_metric(
+            f"api/v1/chart/{chart.id}/cache_usage/", "cache_usage"
+        )
+
+        assert rv.status_code == 200
+        usage = json.loads(rv.data.decode("utf-8"))["result"]
+        assert (usage["loads"], usage["cache_hits"], usage["cache_misses"]) == (
+            2,
+            1,
+            1,
+        )
+        assert usage["hit_rate"] == 0.5
+        assert usage["median_query_ms"] == usage["p90_query_ms"]
+        assert usage["sampled"] is False
+        cache_manager.cache.delete(f"chart_cache_usage_{chart.id}")
+        db.session.query(Log).filter(Log.slice_id == chart.id).delete()
+        db.session.delete(chart)
+        db.session.commit()
+
+    def test_cache_usage_not_found(self):
+        """
+        Chart API: Test cache usage of a chart that does not exist
+        """
+        self.login(ADMIN_USERNAME)
+        max_id = db.session.query(func.max(Slice.id)).scalar() or 0
+        rv = self.get_assert_metric(
+            f"api/v1/chart/{max_id + 1}/cache_usage/", "cache_usage"
+        )
+        assert rv.status_code == 404
+
+    def test_cache_usage_not_owned(self):
+        """
+        Chart API: Test cache usage is forbidden for a chart the user cannot edit
+        """
+        user_alpha1 = self.create_user(
+            "alpha1", "password", "Alpha", email="alpha1@superset.org"
+        )
+        user_alpha2 = self.create_user(
+            "alpha2", "password", "Alpha", email="alpha2@superset.org"
+        )
+        chart = self.insert_chart("title", [user_alpha1.id], 1)
+        self.login(username="alpha2", password="password")  # noqa: S106
+        rv = self.get_assert_metric(
+            f"api/v1/chart/{chart.id}/cache_usage/", "cache_usage"
+        )
         assert rv.status_code == 403
         db.session.delete(chart)
         db.session.delete(user_alpha1)

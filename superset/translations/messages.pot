@@ -123,6 +123,33 @@ msgstr ""
 msgid "!= (Is not equal)"
 msgstr ""
 
+msgid "Based on the latest 10,000 requests only."
+msgstr ""
+
+#, python-format
+msgid "Could not load usage data: %s"
+msgstr ""
+
+msgid "Event logging to the database is disabled"
+msgstr ""
+
+#, python-format
+msgid "Last 7 days: %s, %s from cache."
+msgstr ""
+
+msgid "No chart loads in the last 7 days"
+msgstr ""
+
+#, python-format
+msgid "Queries that missed the cache took %s median, %s p90."
+msgstr ""
+
+msgid "Show last 7 days usage"
+msgstr ""
+
+msgid "Usage data is not available: event logging to the database is disabled"
+msgstr ""
+
 #, python-format
 msgid "\"%s\" is now the system dark theme"
 msgstr ""
