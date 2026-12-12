@@ -152,7 +152,19 @@ def test_convert_dttm(
         # Temporal
         ("DATE", types.Date, None, GenericDataType.TEMPORAL, True),
         ("TIMESTAMP", types.TIMESTAMP, None, GenericDataType.TEMPORAL, True),
-        ("TIME", types.Time, None, GenericDataType.TEMPORAL, True),
+        (
+            "TIMESTAMP WITH TIME ZONE",
+            types.TIMESTAMP,
+            None,
+            GenericDataType.TEMPORAL,
+            True,
+        ),
+        ("TIMESTAMPTZ", types.TIMESTAMP, None, GenericDataType.TEMPORAL, True),
+        # Time of day only: no date part, so not usable as a time column
+        ("TIME", types.Time, None, GenericDataType.STRING, False),
+        ("TIME WITHOUT TIME ZONE", types.Time, None, GenericDataType.STRING, False),
+        ("TIME WITH TIME ZONE", types.Time, None, GenericDataType.STRING, False),
+        ("TIMETZ", types.Time, None, GenericDataType.STRING, False),
         # Boolean
         ("BOOLEAN", types.Boolean, None, GenericDataType.BOOLEAN, False),
         # Interval (mapped to NUMERIC for chart rendering)
