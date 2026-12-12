@@ -727,3 +727,79 @@ class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
 ```
 
 See [Semantic Layers Extension Point](./extension-points/semantic-layers.md) for implementation details.
+
+### Authentication: second factor
+
+Extensions can add a second sign-in factor, such as an authenticator app (TOTP) or an emailed one-time code. After the user's password, OAuth, LDAP, SAML or REMOTE_USER sign-in succeeds, Superset asks every registered factor what it requires of the user. If one answers `VERIFY`, the user is not signed in yet: the browser goes to `/login/second-factor/`, and the sign-in completes only when the factor accepts a code.
+
+```python
+from superset_core.authentication import (
+    FactorPrompt,
+    FactorRequirement,
+    SecondFactor,
+)
+from superset_core.authentication.decorators import second_factor
+
+
+@second_factor(id="totp", name="Authenticator app")
+class TotpFactor(SecondFactor):
+    enroll_page = "/extensions/pages/totp-settings"
+
+    def requirement(self, user_id: int) -> FactorRequirement:
+        return FactorRequirement.VERIFY if is_enrolled(user_id) else FactorRequirement.ENROLL
+
+    def prompt(self, user_id: int) -> FactorPrompt:
+        return FactorPrompt(label="Enter the 6-digit code from your app")
+
+    def begin(self, user_id: int) -> None:
+        pass  # an emailed code would be sent here, with can_resend=True
+
+    def verify(self, user_id: int, code: str) -> bool:
+        return check_code(user_id, code)
+```
+
+The contract:
+
+- Superset creates one instance per class and calls every method as the pending user (`g.user`), inside the extension's context, so user-scoped storage works. The user is not signed in during these calls.
+- `requirement` returns `NONE`, `VERIFY` or `ENROLL` (or their string values). `ENROLL` alone does not hold the sign-in, and any other value refuses it.
+- `begin` runs when the sign-in becomes pending, and again on "send a new code" if the prompt sets `can_resend`. Superset allows three resends per pending sign-in, 30 seconds apart, and sends at most ten codes per user in 15 minutes, counting the first code of each sign-in.
+- `verify` returns whether the code is valid. Superset allows five attempts per pending sign-in, expires it after five minutes, and voids its unused attempts once a code passes. Ten invalid codes in 15 minutes, across sign-ins, lock the user's sign-in until the current 15-minute window ends, and thirty in a UTC day lock it until that day ends (00:00 UTC); the lock is written to the audit log as `UserSecondFactorLocked`. Replay protection of the code itself is the provider's job.
+- If any method raises, the sign-in is refused.
+- `enroll_page` is the path where a signed-in user enrolls. When a member of an enforced role answers `ENROLL`, the refusal message names it.
+
+A code the provider checks outside sign-in, such as before disabling the factor, can count against the same per-user limit and lock:
+
+```python
+from superset_core.authentication.limits import check_failure_limit
+
+passed = check_failure_limit(g.user.id, lambda: disable_factor(code))
+if passed is None:
+    ...  # locked: too many invalid codes
+elif not passed:
+    ...  # invalid code, counted
+```
+
+The failure is counted before the check runs and given back only when the check returns `True`; anything else, or an exception, stays counted and is written to the audit log as `UserSecondFactorFailed`. Treat any result other than `True` as a refusal. Counting commits the current database transaction, so call it before staging other writes; what a failed check staged is rolled back. Import it from `superset_core.authentication.limits`, where Superset installs it at startup.
+
+Storage: the generic extension storage REST API lets a signed-in user read and change their own user-scoped keys. Keep factor secrets in server-only values (`PersistentSetOptions(server_only=True)` on set, `get(key, server_only=True)` on read) once they are available; see the server-only storage values PR, [#47420](https://github.com/apache/superset/pull/47420).
+
+Which sign-in paths are covered:
+
+| Path | Second factor |
+|---|---|
+| Browser sign-in (database, LDAP, OAuth, SAML, REMOTE_USER) | Required |
+| JWT `POST /api/v1/security/login` | Required: answered with `401` and `second_factor_required: true`, with no tokens |
+| API keys | Not asked: a key is created inside a verified session |
+| Guest tokens (embedded dashboards) | Not asked |
+| MCP service | Not asked: the identity provider owns MFA |
+| Reports, alerts and other machine logins | Not asked |
+
+Operator notes:
+
+- Upgrade every Superset process before installing a factor extension. A process without the second-factor hooks signs users in without asking for the factor.
+- If a factor's extension fails to load, its users sign in without it; Superset logs a warning at startup when any extension fails. Listing their roles in `AUTH_SECOND_FACTOR_REQUIRED_ROLES` makes those sign-ins fail instead.
+- The factor is asked at sign-in only. Browser sessions and JWT refresh tokens issued before a factor was installed or enrolled stay valid until they expire, and `POST /api/v1/security/refresh` keeps issuing access tokens without the factor. Shorten Flask's `PERMANENT_SESSION_LIFETIME` and Flask-JWT-Extended's `JWT_REFRESH_TOKEN_EXPIRES` if every user has to pass the factor sooner.
+- The audit log records a held sign-in as `UserPrimaryAuthSucceeded`, and `UserLoggedIn` once the factor passes. The user's login count and last login time are updated by Flask-AppBuilder at the primary sign-in, before the factor, and are left that way.
+- List the roles that must use a second factor in `AUTH_SECOND_FACTOR_REQUIRED_ROLES`. A member of a listed role is refused sign-in when no installed factor can verify them, so a missing or broken extension cannot silently drop the factor. A member who has not enrolled yet is refused too, with a message naming the factor's `enroll_page`: extension pages load only for a signed-in user, so there is no enrollment-only sign-in. List a role once its members have enrolled. For a later member, an administrator enrolls them; if the factor needs the user signed in to enroll, verify who they are before letting them sign in without the listed role.
+- Give service accounts API keys, or a role that is not listed.
+- Factors that keep secrets in encrypted extension storage rely on the encrypted-field engine. Prefer `SQLALCHEMY_ENCRYPTED_FIELD_ENGINE = "aes-gcm"`, which authenticates the ciphertext.

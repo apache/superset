@@ -2910,13 +2910,19 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
     def on_user_login(self, user: Any) -> None:
         # pylint: disable=import-outside-toplevel
+        from superset.security.second_factor import on_primary_login
         from superset.security.session_invalidation import stamp_login_time
 
         # Record the authentication time so outstanding sessions can be
         # invalidated when the account is later disabled.
         stamp_login_time()
+        # Hold the login if a second factor is required. A held sign-in logs
+        # UserLoggedIn once the factor passes. FAB has already counted it in
+        # login_count/last_login (update_user_auth_stat runs before this hook),
+        # so those stay a count of primary sign-ins.
+        held = on_primary_login(user)
         _log_audit_event(
-            "UserLoggedIn",
+            "UserPrimaryAuthSucceeded" if held else "UserLoggedIn",
             {"username": user.username, "user_id": user.id},
         )
 

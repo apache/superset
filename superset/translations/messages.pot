@@ -1167,6 +1167,9 @@ msgstr ""
 msgid "A new chart will be created."
 msgstr ""
 
+msgid "A new code has been sent."
+msgstr ""
+
 msgid "A new dashboard will be created."
 msgstr ""
 
@@ -1235,6 +1238,9 @@ msgid "A rule with this name already exists."
 msgstr ""
 
 msgid "A saved query with this name already exists"
+msgstr ""
+
+msgid "A second sign-in factor is required."
 msgstr ""
 
 msgid "A semantic layer cannot be deleted while it contains semantic views. Its semantic views could not be listed."
@@ -11813,6 +11819,9 @@ msgstr ""
 msgid "Please enter a valid email address"
 msgstr ""
 
+msgid "Please enter the code"
+msgstr ""
+
 msgid "Please enter valid text. Spaces alone are not permitted."
 msgstr ""
 
@@ -14128,6 +14137,9 @@ msgstr ""
 msgid "Send Failed Reports"
 msgstr ""
 
+msgid "Send a new code"
+msgstr ""
+
 msgid "Send as CSV"
 msgstr ""
 
@@ -14581,10 +14593,16 @@ msgstr ""
 msgid "Sign in"
 msgstr ""
 
+msgid "Sign in again."
+msgstr ""
+
 msgid "Sign in with"
 msgstr ""
 
 msgid "Sign in with your new password."
+msgstr ""
+
+msgid "Sign-in is unavailable right now. Try again later or contact an administrator."
 msgstr ""
 
 msgid "Significance Level"
@@ -15686,6 +15704,9 @@ msgid ""
 "The classic. Great for showing how much of a company each investor gets, what demographics follow your blog, or what portion of the budget goes to the military industrial complex.\n"
 "\n"
 "        Pie charts can be difficult to interpret precisely. If clarity of relative proportion is important, consider using a bar or other chart type instead."
+msgstr ""
+
+msgid "The code is not valid."
 msgstr ""
 
 msgid "The color for points and clusters in RGB"
@@ -17177,6 +17198,9 @@ msgstr ""
 msgid "This export was requested on %(when)s UTC."
 msgstr ""
 
+msgid "This factor cannot resend."
+msgstr ""
+
 msgid "This feature is experimental and may change or have limitations"
 msgstr ""
 
@@ -17700,7 +17724,16 @@ msgstr ""
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many attempts. Sign in again."
+msgstr ""
+
+msgid "Too many codes were sent. Try again later."
+msgstr ""
+
 msgid "Too many custom time presets"
+msgstr ""
+
+msgid "Too many invalid codes. Try again later."
 msgstr ""
 
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -18180,6 +18213,9 @@ msgstr ""
 msgid "Unknown error"
 msgstr ""
 
+msgid "Unknown factor."
+msgstr ""
+
 msgid "Unknown input format"
 msgstr ""
 
@@ -18620,6 +18656,12 @@ msgstr ""
 msgid "Values selected in other filters will affect the filter options to only show relevant values"
 msgstr ""
 
+msgid "Verify"
+msgstr ""
+
+msgid "Verify your sign-in"
+msgstr ""
+
 msgid "Version"
 msgstr ""
 
@@ -18790,6 +18832,9 @@ msgstr ""
 
 #. do-not-translate
 msgid "WMS"
+msgstr ""
+
+msgid "Wait a moment before asking for another code."
 msgstr ""
 
 msgid "Waiting for first refresh"
@@ -19744,7 +19789,20 @@ msgstr ""
 msgid "Your role does not have access to the profile page needed to change your password. Contact an administrator."
 msgstr ""
 
+#, python-format
+msgid "Your role requires a second sign-in factor and you are not enrolled. Ask an administrator to enroll you at %(page)s."
+msgstr ""
+
+msgid "Your role requires a second sign-in factor and you are not enrolled. Ask an administrator to enroll you."
+msgstr ""
+
+msgid "Your role requires a second sign-in factor, but none is available. Contact an administrator."
+msgstr ""
+
 msgid "Your session has ended. Please sign in again."
+msgstr ""
+
+msgid "Your sign-in has expired. Sign in again."
 msgstr ""
 
 msgid "Your user information"
