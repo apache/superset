@@ -158,6 +158,16 @@ assists people when migrating to a new version.
   during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory
   for reconfiguration.
 
+- [47041](https://github.com/apache/superset/pull/47041): Columns of type `TIME` (time of
+  day with no date part, including `TIME WITH TIME ZONE`) are no longer classified as
+  temporal. New datasets and newly synced columns of that type are not marked
+  "Is temporal" and are not offered as time columns, since a date range filter on them
+  can never match. Existing dataset columns keep their stored `is_dttm` flag, so a
+  `TIME` column already marked temporal stays that way until it is unchecked in the
+  dataset editor. Query-time behavior changes for existing `TIME` columns too, since it
+  follows the column type rather than the stored flag: a custom SQL x-axis on a `TIME`
+  expression no longer gets a time grain. LIKE/ILIKE filters still cast them to a string.
+  `TIMESTAMP`, `DATETIME` and `DATE` columns are unaffected.
 - [47004](https://github.com/apache/superset/pull/47004): SQL Lab, the query cost
   estimate and MCP `execute_sql` always pass the `rendered_sql` keyword to
   `security_manager.raise_for_access`. Custom security managers that override
