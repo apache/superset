@@ -2455,6 +2455,9 @@ msgstr ""
 msgid "Another save is in progress for this dataset. Retry the same request."
 msgstr ""
 
+msgid "Another tab at this level already uses this URL name."
+msgstr ""
+
 msgid "Ant Design Theme Editor"
 msgstr ""
 
@@ -4621,6 +4624,10 @@ msgstr ""
 msgid "Copied"
 msgstr ""
 
+#, python-format
+msgid "Copied link to the \"%s\" tab"
+msgstr ""
+
 msgid "Copied to clipboard!"
 msgstr ""
 
@@ -4649,6 +4656,12 @@ msgid "Copy code to clipboard"
 msgstr ""
 
 msgid "Copy column name"
+msgstr ""
+
+msgid "Copy link to this tab"
+msgstr ""
+
+msgid "Copy link with current filters"
 msgstr ""
 
 #, python-format
@@ -7404,6 +7417,9 @@ msgstr ""
 msgid "Extensions are not enabled on this server"
 msgstr ""
 
+msgid "Extensions failed to load: %s"
+msgstr ""
+
 msgid "Extent"
 msgstr ""
 
@@ -8246,6 +8262,9 @@ msgid "Group remaining as \"Others\""
 msgstr ""
 
 msgid "Group remaining as \"Others\" cannot be calculated for this metric on a semantic view. Turn it off, or choose a sum, count, minimum, or maximum metric."
+msgstr ""
+
+msgid "Group remaining as \"Others\" is not supported on this semantic view. Turn it off to continue."
 msgstr ""
 
 msgid "Groupable columns"
@@ -9519,6 +9538,10 @@ msgid "Linked to %(parent)s by"
 msgstr ""
 
 msgid "Linked to parent by"
+msgstr ""
+
+#, python-format
+msgid "Links to this tab use ?active_tabs=%s"
 msgstr ""
 
 msgid "List"
@@ -12559,6 +12582,9 @@ msgstr ""
 msgid "Renamed to “%s”"
 msgstr ""
 
+msgid "Renaming the tab keeps its URL name. Links that use a previous URL name keep working."
+msgstr ""
+
 msgid "Render HTML"
 msgstr ""
 
@@ -13168,6 +13194,9 @@ msgid "SEP"
 msgstr ""
 
 msgid "SQL"
+msgstr ""
+
+msgid "SQL Editor"
 msgstr ""
 
 msgid "SQL Lab"
@@ -14689,6 +14718,9 @@ msgstr ""
 msgid "Some existing alerts/reports conflict with the new configuration. Please update them first."
 msgstr ""
 
+msgid "Some extensions failed to load: %s"
+msgstr ""
+
 msgid "Some features require a larger screen. Try viewing dashboards for the best mobile experience."
 msgstr ""
 
@@ -15288,6 +15320,9 @@ msgstr ""
 
 #, python-format
 msgid "Tab schema is invalid, caused by: %(error)s"
+msgstr ""
+
+msgid "Tab settings"
 msgstr ""
 
 msgid "Tab title"
@@ -16379,6 +16414,12 @@ msgid "The submitted payload has the incorrect format."
 msgstr ""
 
 msgid "The submitted payload has the incorrect schema."
+msgstr ""
+
+msgid "The tab in this link no longer exists, so the dashboard opened on its first tab."
+msgstr ""
+
+msgid "The tab in this link no longer exists, so the dashboard opened on the closest available tab."
 msgstr ""
 
 #, python-format
@@ -17982,6 +18023,9 @@ msgstr ""
 msgid "URL Slug"
 msgstr ""
 
+msgid "URL name"
+msgstr ""
+
 msgid "URL parameters"
 msgstr ""
 
@@ -18417,6 +18461,10 @@ msgstr ""
 msgid "Use instance default"
 msgstr ""
 
+#, python-format
+msgid "Use lowercase letters, numbers and single hyphens, up to %s characters."
+msgstr ""
+
 msgid "Use metric definition"
 msgstr ""
 
@@ -18429,6 +18477,10 @@ msgstr ""
 msgid "Use scheme colors"
 msgstr ""
 
+#, python-format
+msgid "Use suggested slug: %s"
+msgstr ""
+
 msgid "Use the Advanced Analytics options below"
 msgstr ""
 
@@ -18439,6 +18491,9 @@ msgid "Use this section if you want to query atomic rows"
 msgstr ""
 
 msgid "Use this to define a static color for all circles"
+msgstr ""
+
+msgid "Use whole seconds in Workers Analytics Engine timestamp filters."
 msgstr ""
 
 msgid "Used internally to identify the plugin. Should be set to the package name from the pluginʼs package.json"
