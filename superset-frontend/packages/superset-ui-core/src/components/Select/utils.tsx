@@ -151,7 +151,7 @@ export function hasOption(
  * its string form, as in the selection the Select renders.
  */
 const findOptionByStrictValue = (
-  value: RawValue,
+  value: RawValue | null,
   options: unknown,
 ): CustomLabeledValue | undefined => {
   for (const option of ensureIsArray(options)) {
@@ -171,25 +171,30 @@ const findOptionByStrictValue = (
 
 /**
  * Plain-text label of the selected value of a single-mode Select, used to
- * announce the selection in its accessible name. The label is taken from the
- * value itself when it is a labeled value, otherwise from the option with the
- * same value (nested options of grouped lists included). A value without a
- * matching option is shown as itself. Labels that are not plain strings, such
- * as React nodes, are not announced.
+ * announce the selection in its accessible name. It follows the text the
+ * Select renders: the label of the value when it is a labeled value, else the
+ * label of the option with the same value (nested options of grouped lists
+ * included), else the value itself. A null value is shown only when an option
+ * with a null value has a label. Labels that are not plain strings, such as
+ * React nodes, are not announced.
  */
 export function getSelectedLabel(
   value: SelectValue,
   options?: V | CustomLabeledValue | (V | CustomLabeledValue)[],
 ): string | undefined {
-  if (value === undefined || value === null || Array.isArray(value)) {
+  if (value === undefined || Array.isArray(value)) {
     return undefined;
   }
-  let label: unknown;
-  if (isLabeledValue(value)) {
-    ({ label } = value);
-  } else {
-    const option = findOptionByStrictValue(value, options);
-    label = option ? option.label : String(value);
+  const rawValue = isLabeledValue(value) ? value.value : value;
+  if (rawValue === undefined) {
+    return undefined;
+  }
+  let label: unknown = isLabeledValue(value) ? value.label : undefined;
+  if (label === undefined) {
+    label = findOptionByStrictValue(rawValue, options)?.label;
+  }
+  if (label === undefined || label === null) {
+    label = rawValue === null ? undefined : String(rawValue);
   }
   return typeof label === 'string' && label !== '' ? label : undefined;
 }

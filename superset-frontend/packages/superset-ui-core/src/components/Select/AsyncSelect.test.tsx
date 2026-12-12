@@ -2763,3 +2763,53 @@ test.each([
     ).toBeInTheDocument();
   },
 );
+
+test.each([
+  [
+    'a labeled value without a label',
+    { value: 2, label: undefined },
+    [{ value: 2, label: 'Two' }],
+    'Two',
+  ],
+  ['an option without a label', 7, [{ value: 7 }], '7'],
+  [
+    'an option whose value is null',
+    null,
+    [{ value: null, label: '<NULL>' }],
+    '<NULL>',
+  ],
+])(
+  'announces the displayed text for %s',
+  async (_description, value, data, text) => {
+    render(
+      <AsyncSelect
+        ariaLabel="Choice"
+        labelInValue={false}
+        lazyLoading={false}
+        options={async () => ({ data, totalCount: data.length })}
+        value={value as never}
+      />,
+    );
+    expect(
+      await screen.findByRole('combobox', { name: `Choice: ${text}` }),
+    ).toBeInTheDocument();
+  },
+);
+
+test('uses the name alone for a null value without a null option', async () => {
+  render(
+    <AsyncSelect
+      ariaLabel="Choice"
+      labelInValue={false}
+      lazyLoading={false}
+      options={async () => ({
+        data: [{ value: 1, label: 'One' }],
+        totalCount: 1,
+      })}
+      value={null as never}
+    />,
+  );
+  expect(
+    await screen.findByRole('combobox', { name: 'Choice' }),
+  ).toBeInTheDocument();
+});

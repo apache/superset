@@ -185,6 +185,11 @@ test('Renders control with dashboard id and dashboard color scheme', () => {
   expect(
     screen.getByLabelText(/^Select color scheme/, { selector: 'input' }),
   ).toBeDisabled();
+  expect(
+    screen.getByRole('combobox', {
+      name: 'Select color scheme: Dashboard scheme',
+    }),
+  ).toBeInTheDocument();
 });
 
 test('should show tooltip on hover when text overflows', async () => {

@@ -80,6 +80,8 @@ const DASHBOARD_ALERT = t(
         Edit the color scheme in the dashboard properties.`,
 );
 
+const DASHBOARD_SCHEME_LABEL = t('Dashboard scheme');
+
 const DASHBOARD_CONTEXT_ALERT = t(
   `You are viewing this chart in a dashboard context with labels shared across multiple charts.
         The color scheme selection is disabled.`,
@@ -176,6 +178,9 @@ const ColorSchemeControl = ({
   // The option labels are rich nodes, so the selected scheme is named in
   // plain text for the accessible name.
   const currentSchemeLabel = useMemo(() => {
+    if (currentScheme === 'dashboard') {
+      return DASHBOARD_SCHEME_LABEL;
+    }
     const schemesObject = typeof schemes === 'function' ? schemes() : schemes;
     return currentScheme ? schemesObject?.[currentScheme]?.label : undefined;
   }, [currentScheme, schemes]);
@@ -187,7 +192,7 @@ const ColorSchemeControl = ({
           value: 'dashboard',
           label: (
             <Tooltip title={DASHBOARD_CONTEXT_TOOLTIP}>
-              {t('Dashboard scheme')}
+              {DASHBOARD_SCHEME_LABEL}
             </Tooltip>
           ),
         },

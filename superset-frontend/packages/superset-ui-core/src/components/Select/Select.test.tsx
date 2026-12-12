@@ -2331,6 +2331,76 @@ test.each([
   },
 );
 
+test('announces the label of the matching option for a labeled value without a label', () => {
+  render(
+    <Select
+      {...defaultProps}
+      options={[{ value: 2, label: 'Two' }]}
+      value={{ value: 2, label: undefined }}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', { name: `${ARIA_LABEL}: Two` }),
+  ).toBeInTheDocument();
+});
+
+test('announces the value of a labeled value whose label is null', () => {
+  render(
+    <Select
+      {...defaultProps}
+      options={[{ value: 3, label: 'Three' }]}
+      value={{ value: 3, label: null }}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', { name: `${ARIA_LABEL}: 3` }),
+  ).toBeInTheDocument();
+});
+
+test('announces the value shown for an option without a label', () => {
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      options={[{ value: 7 }]}
+      value={7}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', { name: `${ARIA_LABEL}: 7` }),
+  ).toBeInTheDocument();
+});
+
+test('announces the label of an option whose value is null', () => {
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      options={[NULL_OPTION, ...OPTIONS]}
+      value={null as unknown as number}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', {
+      name: `${ARIA_LABEL}: ${NULL_OPTION.label}`,
+    }),
+  ).toBeInTheDocument();
+});
+
+test('uses the name alone for a null value without a null option', () => {
+  render(
+    <Select
+      {...defaultProps}
+      labelInValue={false}
+      options={OPTIONS}
+      value={null as unknown as number}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', { name: ARIA_LABEL }),
+  ).toBeInTheDocument();
+});
+
 test('uses the name alone as the accessible name when nothing is selected', () => {
   render(<Select {...defaultProps} labelInValue={false} value={undefined} />);
   expect(

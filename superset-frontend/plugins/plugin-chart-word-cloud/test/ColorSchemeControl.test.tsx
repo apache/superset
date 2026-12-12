@@ -77,6 +77,15 @@ test('announces the selected color scheme in the accessible name', () => {
   registry.clear();
 });
 
+test('announces the dashboard scheme when the dashboard locks the control', () => {
+  setup({ dashboardId: 1, hasDashboardColorScheme: true });
+  expect(
+    screen.getByRole('combobox', {
+      name: 'Select color scheme: Dashboard scheme',
+    }),
+  ).toBeInTheDocument();
+});
+
 test('calls onChange when value changes', async () => {
   const onChange = jest.fn();
   const { getCategoricalSchemeRegistry } = require('@superset-ui/core');
