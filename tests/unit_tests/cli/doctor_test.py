@@ -16,10 +16,12 @@
 # under the License.
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
 from click.testing import CliRunner, Result
+from flask import current_app
 from pytest_mock import MockerFixture
 
 from superset.cli.doctor import doctor
@@ -84,7 +86,37 @@ def test_check_option_reaches_runner(mocker: MockerFixture) -> None:
     )
 
     assert result.exit_code == 0, result.output
-    run.assert_called_once_with(("async-queries", "cache-backends"))
+    run.assert_called_once_with(
+        ("async-queries", "cache-backends"),
+        write=False,
+        verbose=False,
+        checks=mocker.ANY,
+    )
+
+
+def test_write_option_reaches_runner(mocker: MockerFixture) -> None:
+    result, run = _invoke(mocker, [], "--write")
+
+    assert result.exit_code == 0, result.output
+    run.assert_called_once_with((), write=True, verbose=False, checks=mocker.ANY)
+
+
+def test_verbose_option_prints_details(mocker: MockerFixture) -> None:
+    results = [
+        CheckResult(
+            INFO,
+            "Two charts.",
+            check="cache-timeouts",
+            area="Cache",
+            details=("chart 1: Sales", "chart 2: Costs"),
+        )
+    ]
+    result, run = _invoke(mocker, results, "-v")
+
+    assert result.exit_code == 0, result.output
+    run.assert_called_once_with((), write=False, verbose=True, checks=mocker.ANY)
+    lines = result.output.splitlines()
+    assert lines[2:4] == [" " * 24 + "- chart 1: Sales", " " * 24 + "- chart 2: Costs"]
 
 
 def test_unknown_check_is_a_usage_error(mocker: MockerFixture) -> None:
@@ -92,6 +124,35 @@ def test_unknown_check_is_a_usage_error(mocker: MockerFixture) -> None:
 
     assert result.exit_code == 2
     run.assert_not_called()
+
+
+def test_extra_check_registered_and_listed_runs_end_to_end(
+    mocker: MockerFixture,
+) -> None:
+    """A module that registers its check and is also listed in the config."""
+    mine = checks.Check("mine", "Mine", lambda: [CheckResult(OK, "mine ok")])
+    mocker.patch.object(checks, "CHECKS", {"mine": mine})
+    mocker.patch.dict(current_app.config, {"DOCTOR_EXTRA_CHECKS": [mine]})
+
+    result = CliRunner().invoke(doctor, ["--check", "mine"])
+
+    assert result.exit_code == 0, result.output
+    assert "mine ok" in result.output
+
+
+@pytest.mark.parametrize(
+    "error", [ImportError("No module named 'vpn'"), SyntaxError("bad (vpn.py, line 3)")]
+)
+def test_extra_check_that_cannot_be_imported_is_a_usage_error(
+    mocker: MockerFixture, error: Exception
+) -> None:
+    mocker.patch.dict(current_app.config, {"DOCTOR_EXTRA_CHECKS": ["vpn.check"]})
+    mocker.patch.object(checks, "import_string", side_effect=error)
+
+    result = CliRunner().invoke(doctor, [])
+
+    assert result.exit_code == 2
+    assert str(error) in result.output
 
 
 def test_failing_check_is_redacted_end_to_end(mocker: MockerFixture) -> None:
@@ -102,7 +163,9 @@ def test_failing_check_is_redacted_end_to_end(mocker: MockerFixture) -> None:
             "Error connecting to redis://admin:p@ss/w0rd@redis:6379/0?password=t0ken"
         )
 
-    mocker.patch.object(checks, "CHECKS", [checks.Check("broken", "Cache", broken)])
+    mocker.patch.object(
+        checks, "CHECKS", {"broken": checks.Check("broken", "Cache", broken)}
+    )
     result = CliRunner().invoke(doctor, [])
 
     assert result.exit_code == 1
@@ -116,5 +179,7 @@ def test_real_run_against_test_app() -> None:
 
     # The test app's NullCache data cache warns but does not fail.
     assert result.exit_code == 0, result.output
-    assert "warn  cache-backends   DATA_CACHE_CONFIG uses NullCache." in result.output
+    assert re.search(
+        r"warn  cache-backends +DATA_CACHE_CONFIG uses NullCache\.", result.output
+    )
     assert {"Cache", "Async"} <= set(result.output.splitlines())
