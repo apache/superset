@@ -15,10 +15,12 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import pytest
 from sqlalchemy.engine.url import make_url
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm.session import Session
 
-from superset.databases.utils import make_url_safe
+from superset.databases.utils import is_connection_failure, make_url_safe
 
 
 def test_make_url_safe_string(session: Session) -> None:
@@ -38,3 +40,19 @@ def test_make_url_safe_url(session: Session) -> None:
     uri = make_url("postgresql+psycopg2://superset:***@127.0.0.1:5432/superset")
     uri_safe = make_url_safe(uri)
     assert uri_safe == uri
+
+
+@pytest.mark.parametrize(
+    ("orig", "expected"),
+    [
+        (Exception("could not connect to server: Connection refused"), True),
+        (Exception('FATAL: password authentication failed for user "x"'), True),
+        (Exception(1054, "Unknown column"), False),
+        (Exception("no such column: foo"), False),
+    ],
+)
+def test_is_connection_failure(orig: Exception, expected: bool) -> None:
+    """
+    Only genuine connection failures are classified as such, not query errors.
+    """
+    assert is_connection_failure(OperationalError("stmt", None, orig)) is expected

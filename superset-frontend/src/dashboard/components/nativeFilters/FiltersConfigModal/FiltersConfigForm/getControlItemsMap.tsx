@@ -28,6 +28,7 @@ import {
 import { t } from '@apache-superset/core/translation';
 import {
   Filter,
+  ensureIsArray,
   ChartCustomization,
   DatasourceType,
   getChartControlPanelRegistry,
@@ -181,6 +182,25 @@ export default function getControlItemsMap({
         filterToEdit?.controlValues?.[controlItem.name] ??
         customizationToEdit?.controlValues?.[controlItem.name] ??
         controlItem?.config?.default;
+      // A control can be greyed out while one of the controls it names in
+      // `disabledByControls` is checked in the form.
+      const disablingControls: string[] =
+        controlItem.config.disabledByControls ?? [];
+      const isDisabledByControls = disablingControls.some(
+        name =>
+          formFilter?.controlValues?.[name] ??
+          filterToEdit?.controlValues?.[name],
+      );
+      const isControlDisabled =
+        (controlItem.config.affectsDataMask && disabled) ||
+        isDisabledByControls;
+      const tooltipTitle = isDisabledByControls
+        ? typeof controlItem.config.disabledTooltip === 'function'
+          ? controlItem.config.disabledTooltip()
+          : controlItem.config.disabledTooltip
+        : controlItem.config.affectsDataMask &&
+          disabled &&
+          t('Populate "Default value" to enable this control');
       const element = (
         <>
           <CleanFormItem
@@ -190,15 +210,7 @@ export default function getControlItemsMap({
               controlItem?.config?.requiredFirst && filterToEdit?.requiredFirst
             }
           />
-          <Tooltip
-            key={controlItem.name}
-            placement="left"
-            title={
-              controlItem.config.affectsDataMask &&
-              disabled &&
-              t('Populate "Default value" to enable this control')
-            }
-          >
+          <Tooltip key={controlItem.name} placement="left" title={tooltipTitle}>
             {/* Wrap in span so antd Tooltip can attach a ref without
                 relying on findDOMNode (deprecated in React 18+). */}
             <span>
@@ -211,7 +223,7 @@ export default function getControlItemsMap({
                 colon={false}
               >
                 <Checkbox
-                  disabled={controlItem.config.affectsDataMask && disabled}
+                  disabled={isControlDisabled}
                   onChange={({ target: { checked } }) => {
                     if (controlItem.config.requiredFirst) {
                       setNativeFilterFieldValues(form, filterId, {
@@ -219,6 +231,23 @@ export default function getControlItemsMap({
                           ...formFilter?.requiredFirst,
                           [controlItem.name]: checked,
                         },
+                      });
+                    }
+                    const defaultDataMask =
+                      form.getFieldValue([
+                        'filters',
+                        filterId,
+                        'defaultDataMask',
+                      ]) ??
+                      formFilter?.defaultDataMask ??
+                      filterToEdit?.defaultDataMask;
+                    if (
+                      controlItem.name === 'autoSelectSingleValue' &&
+                      checked &&
+                      !ensureIsArray(defaultDataMask?.filterState?.value).length
+                    ) {
+                      setNativeFilterFieldValues(form, filterId, {
+                        defaultDataMask: { filterState: {}, extraFormData: {} },
                       });
                     }
                     if (controlItem.config.resetConfig) {

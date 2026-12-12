@@ -802,10 +802,6 @@ export default function transformProps(
   // spacing check below (which blanks labels that would otherwise visually
   // collide) has to be bypassed too, not just ECharts' own hideOverlap.
   const showAllLabels = xAxisLabelInterval === '0';
-  // The domain is only read on a Time axis (the spacing formatter, the
-  // padded-extent floor and the zoom labels), and the scan coerces every
-  // record's x value, so keep it behind the Time check instead of walking the
-  // data on every render of a category axis.
   const xAxisDomain: [number | undefined, number | undefined] =
     xAxisType === AxisType.Time
       ? getXAxisDomain(
@@ -824,12 +820,6 @@ export default function transformProps(
     width - 2 * TIMESERIES_CONSTANTS.gridOffsetLeft,
     0,
   );
-  // ECharts pads a time axis beyond the data extent, and a tick on that
-  // padding can carry sub-second noise that drops smart_date to its
-  // millisecond tier ('.943ms', #44698). Floor only ticks outside the data
-  // domain — the padding — so genuine sub-second data keeps its precision.
-  // The forced boundary labels sit on that padded extent, so the boundary
-  // formatter needs the same floor as the regular tick formatter.
   const paddedExtentFormatter =
     xAxisType === AxisType.Time
       ? createPaddedExtentFloorFormatter(xAxisFormatter, ...xAxisDomain)
