@@ -24,7 +24,7 @@ When scheduling an alert or report, you can choose the format used to deliver th
 - **XLSX (Excel)** – chart data attached as a `.xlsx` file. Available for charts only. Data from more than one query is sent as a ZIP archive in the same way; webhook deliveries always use `.xlsx`.
 - **Text** – chart data embedded directly in the email or Slack message body. Available only for charts using a text-based visualization type (e.g. Table, Pivot Table, Paired t-test).
 
-For Table and Pivot Table charts, **Text** applies the chart's number and currency formatting, so the values match what users see in Explore. **CSV** and **XLSX** attachments keep the raw numeric values and column types, with no chart number or currency formatting applied, which suits downstream analysis.
+For Table and Pivot Table charts, **Text** applies the chart's number and currency formatting, so the values match what users see in Explore. **CSV** and **XLSX** attachments keep numeric values and column types, with no chart number or currency formatting applied, which suits downstream analysis. A Pivot Table's attachments hold its pivoted cells, so when **Show values as** is set to a percentage mode (or the aggregation is one of the "as Fraction of" functions), those cells are fractions rather than the source metric values.
 
 Dashboard reports and alerts are limited to the PDF and PNG formats; the CSV, XLSX, and Text options are only available when scheduling a report or alert for an individual chart.
 
