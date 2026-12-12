@@ -1046,3 +1046,50 @@ test('compatibility updates stored grain choices without erasing an invalid save
   expect(failed.controls.time_grain_sqla.value).toBe('P1D');
   expect(failed.controls.time_grain_sqla.clearable).toBe(true);
 });
+
+test.each([
+  ['orders', 0],
+  ['revenue', 1],
+] as const)(
+  'Table query-mode round trip restores Sort by validation for %s',
+  (sortMetric, errorCount) => {
+    const initial = sortByState(DatasourceType.SemanticView, {
+      query_mode: 'aggregate',
+      metrics: ['orders'],
+      percent_metrics: [],
+      timeseries_limit_metric: sortMetric,
+    });
+    const raw = exploreReducer(
+      initial,
+      setControlValue('query_mode', 'raw') as Parameters<
+        typeof exploreReducer
+      >[1],
+    );
+    expect(raw.controls.timeseries_limit_metric.validationErrors).toEqual([]);
+    const stashed = exploreReducer(
+      raw,
+      setStashFormData(true, ['metrics', 'percent_metrics']) as Parameters<
+        typeof exploreReducer
+      >[1],
+    );
+    expect(stashed.form_data.metrics).toBeUndefined();
+    const aggregate = exploreReducer(
+      stashed,
+      setControlValue('query_mode', 'aggregate') as Parameters<
+        typeof exploreReducer
+      >[1],
+    );
+    const restored = exploreReducer(
+      aggregate,
+      setStashFormData(false, ['metrics', 'percent_metrics']) as Parameters<
+        typeof exploreReducer
+      >[1],
+    );
+    expect(restored.form_data.metrics).toEqual(['orders']);
+    expect(restored.form_data.timeseries_limit_metric).toBe(sortMetric);
+    expect(restored.controls.timeseries_limit_metric.value).toBe(sortMetric);
+    expect(
+      restored.controls.timeseries_limit_metric.validationErrors,
+    ).toHaveLength(errorCount);
+  },
+);

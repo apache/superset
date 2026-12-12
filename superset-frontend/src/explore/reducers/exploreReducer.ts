@@ -542,6 +542,8 @@ export default function exploreReducer(
             const overWrittenState = {
               ...state,
               form_data: {
+                // Query-mode validation precedes restoration of stashed fields.
+                ...(controlName === 'query_mode' ? state.hiddenFormData : {}),
                 ...state.form_data,
                 [controlName]: value,
                 ...clearedSortValues,

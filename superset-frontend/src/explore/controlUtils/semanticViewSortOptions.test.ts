@@ -34,6 +34,13 @@ import mixedControlPanel from '../../../plugins/plugin-chart-echarts/src/MixedTi
 import parallelControlPanel from '../../../plugins/plugin-chart-parallel-coordinates/src/controlPanel';
 import tableControlPanel from '../../../plugins/plugin-chart-table/src/controlPanel';
 
+import linePanel from '../../../plugins/plugin-chart-echarts/src/Timeseries/Regular/Line/controlPanel';
+import barPanel from '../../../plugins/plugin-chart-echarts/src/Timeseries/Regular/Bar/controlPanel';
+import areaPanel from '../../../plugins/plugin-chart-echarts/src/Timeseries/Area/controlPanel';
+import stepPanel from '../../../plugins/plugin-chart-echarts/src/Timeseries/Step/controlPanel';
+import smoothPanel from '../../../plugins/plugin-chart-echarts/src/Timeseries/Regular/SmoothLine/controlPanel';
+import scatterPanel from '../../../plugins/plugin-chart-echarts/src/Timeseries/Regular/Scatter/controlPanel';
+
 const metrics = ['m1', 'm2', 'm3', 'm4'].map(metric_name => ({
   metric_name,
   expression: metric_name,
@@ -63,6 +70,7 @@ function mapState(
   type: DatasourceType,
   formData: Record<string, unknown>,
   controls: Record<string, unknown> = {},
+  value: string | null = null,
 ) {
   const state = {
     datasource: datasourceOf(type),
@@ -71,7 +79,7 @@ function mapState(
   } as unknown as ControlPanelState;
   return config.mapStateToProps!(state, {
     ...config,
-    value: null,
+    value,
   } as unknown as ControlState);
 }
 
@@ -188,4 +196,30 @@ test.each([
   expect(controlConfig(panel, 'all_columns').rerender).toContain(
     'order_by_cols',
   );
+});
+
+test.each([
+  ['Line', linePanel],
+  ['Bar', barPanel],
+  ['Area', areaPanel],
+  ['Step', stepPanel],
+  ['Smooth line', smoothPanel],
+  ['Scatter', scatterPanel],
+] as const)('%s Sort by accepts a queried tooltip-only metric', (_, panel) => {
+  const config = controlConfig(panel, 'timeseries_limit_metric');
+  const formData = { metrics: ['m1'], tooltip_metrics: ['m2'] };
+  const props = mapState(
+    config,
+    DatasourceType.SemanticView,
+    formData,
+    {},
+    'm2',
+  );
+  expect(offered(props)).toEqual(['m1', 'm2']);
+  expect(props.externalValidationErrors).toEqual([]);
+  expect(config.validationDependencies).toContain('tooltip_metrics');
+  expect(
+    mapState(config, DatasourceType.SemanticView, formData, {}, 'm3')
+      .externalValidationErrors,
+  ).toHaveLength(1);
 });
