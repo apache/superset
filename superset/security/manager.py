@@ -2668,6 +2668,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         "can_set_embedded",
         "can_warm_up_cache",
         "can_export_as_example",
+        "all_dashboards_view",
     }
 
     READ_ONLY_PERMISSION = {
@@ -2688,6 +2689,8 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         "muldelete",
         "all_database_access",
         "all_datasource_access",
+        "all_published_dashboards_view",
+        "all_charts_view",
     }
 
     OBJECT_SPEC_PERMISSIONS = {
@@ -3246,6 +3249,33 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         :returns: Whether the user can access all the databases
         """
         return self.can_access("all_database_access", "all_database_access")
+
+    def can_view_all_published_dashboards(self) -> bool:
+        """
+        Return True if the user can view all published dashboards, False otherwise.
+
+        :returns: Whether the user can view all published dashboards
+        """
+        return self.can_access(
+            "all_published_dashboards_view", "all_published_dashboards_view"
+        )
+
+    def can_view_all_dashboards(self) -> bool:
+        """
+        Return True if the user can view all dashboards, including drafts,
+        False otherwise.
+
+        :returns: Whether the user can view all dashboards
+        """
+        return self.can_access("all_dashboards_view", "all_dashboards_view")
+
+    def can_view_all_charts(self) -> bool:
+        """
+        Return True if the user can access all the charts, False otherwise.
+
+        :returns: Whether the user can access all the charts
+        """
+        return self.can_access("all_charts_view", "all_charts_view")
 
     def can_access_database(self, database: "Database") -> bool:
         """
@@ -4233,6 +4263,11 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
         self.add_permission_view_menu("all_datasource_access", "all_datasource_access")
         self.add_permission_view_menu("all_database_access", "all_database_access")
+        self.add_permission_view_menu(
+            "all_published_dashboards_view", "all_published_dashboards_view"
+        )
+        self.add_permission_view_menu("all_dashboards_view", "all_dashboards_view")
+        self.add_permission_view_menu("all_charts_view", "all_charts_view")
         self.add_permission_view_menu("all_query_access", "all_query_access")
         self.add_permission_view_menu(
             REALTIME_NOTIFICATION_PERMISSION,
@@ -7065,7 +7100,12 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     self.get_dashboard_access_error_object(dashboard)
                 )
 
-            if self.is_admin() or self.is_editor(dashboard):
+            if (
+                self.is_admin()
+                or self.is_editor(dashboard)
+                or self.can_view_all_dashboards()
+                or (dashboard.published and self.can_view_all_published_dashboards())
+            ):
                 return
 
             if dashboard.viewers:
@@ -7118,6 +7158,9 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
         if chart:
             if self.is_admin() or self.is_editor(chart):
+                return
+
+            if self.can_view_all_charts() and not self.is_guest_user():
                 return
 
             if chart.viewers:

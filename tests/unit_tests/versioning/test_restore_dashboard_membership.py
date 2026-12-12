@@ -143,6 +143,7 @@ def test_restore_checks_archived_dataset_charts_against_the_dataset(
     with (
         patch.object(security_manager, "is_admin", return_value=False),
         patch.object(security_manager, "is_editor", return_value=False),
+        patch.object(security_manager, "can_view_all_charts", return_value=False),
         patch.object(security_manager, "can_access_datasource", can_access_datasource),
     ):
         skipped: list[int] = _restore(dashboard, [member_id, archived_id])
@@ -180,6 +181,7 @@ def test_restore_skips_archived_dataset_chart_without_dataset_access(
     with (
         patch.object(security_manager, "is_admin", return_value=False),
         patch.object(security_manager, "is_editor", return_value=False),
+        patch.object(security_manager, "can_view_all_charts", return_value=False),
         patch.object(security_manager, "can_access_datasource", return_value=False),
     ):
         skipped: list[int] = _restore(dashboard, [archived_id])

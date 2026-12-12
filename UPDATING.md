@@ -312,6 +312,29 @@ assists people when migrating to a new version.
   `MACHINE_AUTH_PROVIDER_CLASS` that overrides `get_auth_cookies` is no longer
   consulted for guest users; a `WEBDRIVER_AUTH_FUNC` override still applies to them.
 
+- Two new permissions give a user the same access as a listed viewer on
+  dashboards and charts, without data access. Both are granted to Alpha by
+  default:
+  - `all_published_dashboards_view`: see every published dashboard. The user
+    still sees an unpublished (draft) dashboard only if they are one of its
+    editors.
+  - `all_charts_view`: see every chart.
+
+  A user holding them can do what a listed viewer can, and no more (for
+  example, they can add or remove a tag on a single dashboard or chart through
+  the API, and if they open a chart that has no query context in Explore, one
+  is generated and stored). Neither permission grants data access either:
+  querying a chart still requires access to its dataset, which Alpha already
+  has through `all_datasource_access`.
+
+  **This changes what Alpha users can see.** Previously, adding viewers to a
+  dashboard or chart hid it from any Alpha user who wasn't on that viewer list.
+  Now Alpha users see every published dashboard and every chart, whether or not
+  it has a viewer list. `superset init` rebuilds the built-in Alpha role, so
+  removing these permissions from it won't survive an upgrade. To keep the old
+  behavior, give those users a custom role (a copy of Alpha) without
+  `all_published_dashboards_view` and `all_charts_view` instead.
+
 - The MCP service verifies the Redis server certificate and hostname for
   `rediss://` URLs in `MCP_STORE_CONFIG["CACHE_REDIS_URL"]`. Previously
   verification was disabled. Deployments whose Redis uses a certificate from a
