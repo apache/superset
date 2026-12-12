@@ -78,6 +78,12 @@ export const NO_CHECK_LIMITS: CheckedLimits = {
   line: '',
 };
 
+/** `value`, a date at midnight when only its day is given. */
+export const atMidnight = <T extends string | null>(value: T): T =>
+  (value !== null && /^\d{4}-\d{2}-\d{2}$/.test(value)
+    ? `${value}T00:00:00`
+    : value) as T;
+
 export const checkLimit = (
   source: CheckLimit['source'],
   quantity: number,
@@ -98,7 +104,7 @@ export const checkBound = (
   dayReason: string,
   { subDay = false, zero = false } = {},
 ): CheckBound => ({
-  value,
+  value: atMidnight(value),
   sub_day: subDay,
   zero,
   text,
@@ -114,7 +120,7 @@ export const spanFailure = (
   rule: 'max_span',
   field: 'range',
   limit,
-  bound,
+  bound: atMidnight(bound),
   length_text: lengthText,
   message: `Range can't be longer than ${limit.text}. This one is ${lengthText}.`,
 });
@@ -128,7 +134,7 @@ export const lookBackFailure = (
   rule: 'max_look_back',
   field: 'start',
   limit,
-  bound,
+  bound: atMidnight(bound),
   length_text: null,
   message: `Start can't be earlier than ${date}.`,
 });
@@ -142,7 +148,7 @@ export const lookForwardFailure = (
   rule: 'max_look_forward',
   field: 'end',
   limit,
-  bound,
+  bound: atMidnight(bound),
   length_text: null,
   message: `End can't be later than ${date}.`,
 });
@@ -177,6 +183,52 @@ export const offsetFailure = (
 ): CheckFailure => ({
   ...failure,
   message: `Time comparison "${offset}": ${failure.message}`,
+});
+
+/** A time range the server resolved to `since` and `until`, and its failures. */
+export const checkedRange = (
+  since: string | null,
+  until: string | null,
+  failures?: CheckFailure[],
+): CheckRange => ({
+  since: atMidnight(since),
+  until: atMidnight(until),
+  ...(failures && { failures }),
+});
+
+/** The ranges of `resolved` named in `failures`, each with its failures. */
+export const withFailures = (
+  resolved: CheckAnswer['ranges'],
+  failures: Record<string, CheckFailure[]>,
+): CheckAnswer['ranges'] =>
+  Object.fromEntries(
+    Object.entries(failures).map(([timeRange, list]) => [
+      timeRange,
+      { ...resolved[timeRange], failures: list },
+    ]),
+  );
+
+/** The limit line, from its level prefix and its rules in words. */
+export const limitText = (prefix: string, parts: string) => ({
+  line_parts: parts,
+  line: `${prefix}: ${parts}.`,
+});
+
+const USE_LAST_UNITS: Record<string, string> = {
+  P1D: 'day',
+  P1W: 'week',
+  P1M: 'month',
+  P3M: 'quarter',
+  P1Y: 'year',
+};
+
+/** The span of today and its "Use last" range, from a span rule. */
+export const spanLimits = (span: CheckLimit) => ({
+  today_span: span,
+  use_last: {
+    value: `DATEADD(DATETIME("today"), -${span.quantity}, ${USE_LAST_UNITS[span.time_grain]}) : today`,
+    label: span.text,
+  },
 });
 
 /** The body `/check/` answers `request` with, from `answer`. */

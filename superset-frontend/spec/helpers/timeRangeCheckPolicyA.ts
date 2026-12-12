@@ -18,10 +18,12 @@
  */
 import {
   checkBound,
+  checkedRange,
   checkLimit,
   lookBackFailure,
   lookForwardFailure,
   spanFailure,
+  spanLimits,
   unboundedFailure,
   type CheckAnswer,
 } from './timeRangeCheck';
@@ -53,109 +55,57 @@ export const POLICY_A_DASHBOARD_LINE = POLICY_A_LINE.slice(0, -1);
 
 export const POLICY_A_LIMITS = {
   earliest_start: checkBound(
-    '2024-04-30T00:00:00',
+    '2024-04-30',
     'Apr 30, 2024 (13 months ago)',
     'Before the earliest start allowed (Apr 30, 2024)',
   ),
-  latest_end: checkBound('2025-06-01T00:00:00', 'today', 'After today', {
+  latest_end: checkBound('2025-06-01', 'today', 'After today', {
     zero: true,
   }),
-  today_span: POLICY_A_SPAN,
-  use_last: {
-    value: 'DATEADD(DATETIME("today"), -3, month) : today',
-    label: '3 months',
-  },
+  ...spanLimits(POLICY_A_SPAN),
   line_parts: 'up to 3 months, within the last 13 months, no future dates',
 };
 
 export const POLICY_A_RANGES: CheckAnswer['ranges'] = {
-  'No filter': {
-    since: null,
-    until: null,
-    failures: [
-      unboundedFailure(
-        'Choose a start and an end date. Time range limits are on.',
-      ),
-    ],
-  },
-  'Last day': { since: '2025-05-30T00:00:00', until: '2025-05-31T00:00:00' },
-  'Last week': { since: '2025-05-24T00:00:00', until: '2025-05-31T00:00:00' },
-  'Last month': { since: '2025-04-30T00:00:00', until: '2025-05-31T00:00:00' },
-  'Last quarter': {
-    since: '2025-02-28T00:00:00',
-    until: '2025-05-31T00:00:00',
-  },
-  'Last year': {
-    since: '2024-05-31T00:00:00',
-    until: '2025-05-31T00:00:00',
-    failures: [spanFailure(POLICY_A_SPAN, '12 months', '2025-02-28T00:00:00')],
-  },
-  'previous calendar week': {
-    since: '2025-05-19T00:00:00',
-    until: '2025-05-26T00:00:00',
-  },
-  'previous calendar month': {
-    since: '2025-04-01T00:00:00',
-    until: '2025-05-01T00:00:00',
-  },
-  'previous calendar quarter': {
-    since: '2025-01-01T00:00:00',
-    until: '2025-04-01T00:00:00',
-  },
-  'previous calendar year': {
-    since: '2024-01-01T00:00:00',
-    until: '2025-01-01T00:00:00',
-    failures: [
-      spanFailure(POLICY_A_SPAN, '12 months', '2024-10-01T00:00:00'),
-      lookBackFailure(
-        POLICY_A_LOOK_BACK,
-        'Apr 30, 2024 (13 months ago)',
-        '2024-04-30T00:00:00',
-      ),
-    ],
-  },
-  'Current day': { since: '2025-05-31T00:00:00', until: '2025-06-01T00:00:00' },
-  'Current week': {
-    since: '2025-05-26T00:00:00',
-    until: '2025-06-02T00:00:00',
-    failures: [
-      lookForwardFailure(POLICY_A_LOOK_FORWARD, 'today', '2025-06-01T00:00:00'),
-    ],
-  },
-  'week to date': {
-    since: '2025-05-26T00:00:00',
-    until: '2025-06-01T00:00:00',
-  },
-  'Current month': {
-    since: '2025-05-01T00:00:00',
-    until: '2025-06-01T00:00:00',
-  },
-  'month to date': {
-    since: '2025-05-01T00:00:00',
-    until: '2025-06-01T00:00:00',
-  },
-  'Current quarter': {
-    since: '2025-04-01T00:00:00',
-    until: '2025-07-01T00:00:00',
-    failures: [
-      lookForwardFailure(POLICY_A_LOOK_FORWARD, 'today', '2025-06-01T00:00:00'),
-    ],
-  },
-  'quarter to date': {
-    since: '2025-04-01T00:00:00',
-    until: '2025-06-01T00:00:00',
-  },
-  'Current year': {
-    since: '2025-01-01T00:00:00',
-    until: '2026-01-01T00:00:00',
-    failures: [
-      spanFailure(POLICY_A_SPAN, '12 months', '2025-10-01T00:00:00'),
-      lookForwardFailure(POLICY_A_LOOK_FORWARD, 'today', '2025-06-01T00:00:00'),
-    ],
-  },
-  'year to date': {
-    since: '2025-01-01T00:00:00',
-    until: '2025-06-01T00:00:00',
-    failures: [spanFailure(POLICY_A_SPAN, '5 months', '2025-03-01T00:00:00')],
-  },
+  'No filter': checkedRange(null, null, [
+    unboundedFailure(
+      'Choose a start and an end date. Time range limits are on.',
+    ),
+  ]),
+  'Last day': checkedRange('2025-05-30', '2025-05-31'),
+  'Last week': checkedRange('2025-05-24', '2025-05-31'),
+  'Last month': checkedRange('2025-04-30', '2025-05-31'),
+  'Last quarter': checkedRange('2025-02-28', '2025-05-31'),
+  'Last year': checkedRange('2024-05-31', '2025-05-31', [
+    spanFailure(POLICY_A_SPAN, '12 months', '2025-02-28'),
+  ]),
+  'previous calendar week': checkedRange('2025-05-19', '2025-05-26'),
+  'previous calendar month': checkedRange('2025-04-01', '2025-05-01'),
+  'previous calendar quarter': checkedRange('2025-01-01', '2025-04-01'),
+  'previous calendar year': checkedRange('2024-01-01', '2025-01-01', [
+    spanFailure(POLICY_A_SPAN, '12 months', '2024-10-01'),
+    lookBackFailure(
+      POLICY_A_LOOK_BACK,
+      'Apr 30, 2024 (13 months ago)',
+      '2024-04-30',
+    ),
+  ]),
+  'Current day': checkedRange('2025-05-31', '2025-06-01'),
+  'Current week': checkedRange('2025-05-26', '2025-06-02', [
+    lookForwardFailure(POLICY_A_LOOK_FORWARD, 'today', '2025-06-01'),
+  ]),
+  'week to date': checkedRange('2025-05-26', '2025-06-01'),
+  'Current month': checkedRange('2025-05-01', '2025-06-01'),
+  'month to date': checkedRange('2025-05-01', '2025-06-01'),
+  'Current quarter': checkedRange('2025-04-01', '2025-07-01', [
+    lookForwardFailure(POLICY_A_LOOK_FORWARD, 'today', '2025-06-01'),
+  ]),
+  'quarter to date': checkedRange('2025-04-01', '2025-06-01'),
+  'Current year': checkedRange('2025-01-01', '2026-01-01', [
+    spanFailure(POLICY_A_SPAN, '12 months', '2025-10-01'),
+    lookForwardFailure(POLICY_A_LOOK_FORWARD, 'today', '2025-06-01'),
+  ]),
+  'year to date': checkedRange('2025-01-01', '2025-06-01', [
+    spanFailure(POLICY_A_SPAN, '5 months', '2025-03-01'),
+  ]),
 };

@@ -53,14 +53,18 @@ import { DateFilterControlProps } from '../types';
 import { DateFilterTestKey } from '../utils';
 import {
   checkBound,
+  checkedRange,
   checkedTimeRanges,
   checkLimit,
+  limitText,
   lookBackFailure,
   lookForwardFailure,
   mockTimeRangeCheck,
   noValidRangeFailure,
   spanFailure,
+  spanLimits,
   unboundedFailure,
+  withFailures,
   type CheckAnswer,
   type CheckRequest,
 } from 'spec/helpers/timeRangeCheck';
@@ -799,380 +803,168 @@ const LIMIT_GLOBAL_3_MONTHS = checkLimit('global', 3, 'P1M', '3 months');
  * list only the ranges the limits refuse.
  */
 const RESOLVED: CheckAnswer['ranges'] = {
-  'Last day': { since: '2025-05-30T00:00:00', until: '2025-05-31T00:00:00' },
-  'Last week': { since: '2025-05-24T00:00:00', until: '2025-05-31T00:00:00' },
-  'Last month': { since: '2025-04-30T00:00:00', until: '2025-05-31T00:00:00' },
-  'Last quarter': {
-    since: '2025-02-28T00:00:00',
-    until: '2025-05-31T00:00:00',
-  },
-  'Last year': { since: '2024-05-31T00:00:00', until: '2025-05-31T00:00:00' },
-  'previous calendar week': {
-    since: '2025-05-19T00:00:00',
-    until: '2025-05-26T00:00:00',
-  },
-  'previous calendar month': {
-    since: '2025-04-01T00:00:00',
-    until: '2025-05-01T00:00:00',
-  },
-  'previous calendar quarter': {
-    since: '2025-01-01T00:00:00',
-    until: '2025-04-01T00:00:00',
-  },
-  'previous calendar year': {
-    since: '2024-01-01T00:00:00',
-    until: '2025-01-01T00:00:00',
-  },
-  'Current day': { since: '2025-05-31T00:00:00', until: '2025-06-01T00:00:00' },
-  'Current week': {
-    since: '2025-05-26T00:00:00',
-    until: '2025-06-02T00:00:00',
-  },
-  'week to date': {
-    since: '2025-05-26T00:00:00',
-    until: '2025-06-01T00:00:00',
-  },
-  'Current month': {
-    since: '2025-05-01T00:00:00',
-    until: '2025-06-01T00:00:00',
-  },
-  'month to date': {
-    since: '2025-05-01T00:00:00',
-    until: '2025-06-01T00:00:00',
-  },
-  'Current quarter': {
-    since: '2025-04-01T00:00:00',
-    until: '2025-07-01T00:00:00',
-  },
-  'quarter to date': {
-    since: '2025-04-01T00:00:00',
-    until: '2025-06-01T00:00:00',
-  },
-  'Current year': {
-    since: '2025-01-01T00:00:00',
-    until: '2026-01-01T00:00:00',
-  },
-  'year to date': {
-    since: '2025-01-01T00:00:00',
-    until: '2025-06-01T00:00:00',
-  },
-  'No filter': { since: null, until: null },
-  '2025-01-01 : ': { since: '2025-01-01T00:00:00', until: null },
-  '2025-05-01 : 2025-05-01': {
-    since: '2025-05-01T00:00:00',
-    until: '2025-05-01T00:00:00',
-  },
-  '2025-05-01 : 2025-05-02': {
-    since: '2025-05-01T00:00:00',
-    until: '2025-05-02T00:00:00',
-  },
-  '2025-05-02 : 2025-05-02': {
-    since: '2025-05-02T00:00:00',
-    until: '2025-05-02T00:00:00',
-  },
-  '2025-01-01 : 2025-05-31': {
-    since: '2025-01-01T00:00:00',
-    until: '2025-05-31T00:00:00',
-  },
-  '2025-05-01 : 2025-06-02': {
-    since: '2025-05-01T00:00:00',
-    until: '2025-06-02T00:00:00',
-  },
-  '2025-05-01 : 2025-05-31': {
-    since: '2025-05-01T00:00:00',
-    until: '2025-05-31T00:00:00',
-  },
-  '2024-02-28 : 2024-05-31': {
-    since: '2024-02-28T00:00:00',
-    until: '2024-05-31T00:00:00',
-  },
-  ' : ': { since: null, until: null },
-  '2025-03-01 : 2025-05-31': {
-    since: '2025-03-01T00:00:00',
-    until: '2025-05-31T00:00:00',
-  },
-  '2025-04-01 : 2025-05-31': {
-    since: '2025-04-01T00:00:00',
-    until: '2025-05-31T00:00:00',
-  },
-  '2025-05-20 : 2025-05-25': {
-    since: '2025-05-20T00:00:00',
-    until: '2025-05-25T00:00:00',
-  },
-  '2025-03-01T00:00:00 : 2025-05-31T00:00:00': {
-    since: '2025-03-01T00:00:00',
-    until: '2025-05-31T00:00:00',
-  },
-  '2023-01-01 : 2025-05-31': {
-    since: '2023-01-01T00:00:00',
-    until: '2025-05-31T00:00:00',
-  },
-  '2025-03-01 : 2025-06-02': {
-    since: '2025-03-01T00:00:00',
-    until: '2025-06-02T00:00:00',
-  },
-  '2025-01-01T00:00:00 : 2025-05-31T00:00:00': {
-    since: '2025-01-01T00:00:00',
-    until: '2025-05-31T00:00:00',
-  },
-  '2025-01-01T00:00:00 : 2025-03-01T00:00:00': {
-    since: '2025-01-01T00:00:00',
-    until: '2025-03-01T00:00:00',
-  },
-  '2024-01-01 : 2025-05-31': {
-    since: '2024-01-01T00:00:00',
-    until: '2025-05-31T00:00:00',
-  },
-  '2025-05-02 : 2025-06-02': {
-    since: '2025-05-02T00:00:00',
-    until: '2025-06-02T00:00:00',
-  },
-  '2024-05-01T00:00:00 : 2024-07-31T00:00:00': {
-    since: '2024-05-01T00:00:00',
-    until: '2024-07-31T00:00:00',
-  },
-  '2025-03-01T00:00:00 : 2025-06-02T00:00:00': {
-    since: '2025-03-01T00:00:00',
-    until: '2025-06-02T00:00:00',
-  },
-  'DATEADD(DATETIME("2025-05-31T00:00:00"), -3, week) : 2025-05-31T00:00:00': {
-    since: '2025-05-10T00:00:00',
-    until: '2025-05-31T00:00:00',
-  },
-  '2025-05-01T00:00:00 : 2025-05-31T00:00:00': {
-    since: '2025-05-01T00:00:00',
-    until: '2025-05-31T00:00:00',
-  },
-  '2024-01-01T00:00:00 : 2025-05-31T00:00:00': {
-    since: '2024-01-01T00:00:00',
-    until: '2025-05-31T00:00:00',
-  },
-  '2024-05-01T00:00:00 : 2024-05-31T00:00:00': {
-    since: '2024-05-01T00:00:00',
-    until: '2024-05-31T00:00:00',
-  },
-  '2025-05-01T00:00:00 : 2026-05-31T00:00:00': {
-    since: '2025-05-01T00:00:00',
-    until: '2026-05-31T00:00:00',
-  },
-  '2026-05-01T00:00:00 : 2026-05-31T00:00:00': {
-    since: '2026-05-01T00:00:00',
-    until: '2026-05-31T00:00:00',
-  },
-  '2025-01-01T00:00:00 : 2025-03-17T00:00:00': {
-    since: '2025-01-01T00:00:00',
-    until: '2025-03-17T00:00:00',
-  },
-  '2025-01-01T00:00:00 : 2025-02-01T00:00:00': {
-    since: '2025-01-01T00:00:00',
-    until: '2025-02-01T00:00:00',
-  },
-  'Last 6 months': {
-    since: '2024-11-30T00:00:00',
-    until: '2025-05-31T00:00:00',
-  },
-  'Last 10 days': {
-    since: '2025-05-21T00:00:00',
-    until: '2025-05-31T00:00:00',
-  },
-  'Last 3 months': {
-    since: '2025-02-28T00:00:00',
-    until: '2025-05-31T00:00:00',
-  },
-  'Last 3 months : ': { since: '2025-02-28T00:00:00', until: null },
+  'Last day': checkedRange('2025-05-30', '2025-05-31'),
+  'Last week': checkedRange('2025-05-24', '2025-05-31'),
+  'Last month': checkedRange('2025-04-30', '2025-05-31'),
+  'Last quarter': checkedRange('2025-02-28', '2025-05-31'),
+  'Last year': checkedRange('2024-05-31', '2025-05-31'),
+  'previous calendar week': checkedRange('2025-05-19', '2025-05-26'),
+  'previous calendar month': checkedRange('2025-04-01', '2025-05-01'),
+  'previous calendar quarter': checkedRange('2025-01-01', '2025-04-01'),
+  'previous calendar year': checkedRange('2024-01-01', '2025-01-01'),
+  'Current day': checkedRange('2025-05-31', '2025-06-01'),
+  'Current week': checkedRange('2025-05-26', '2025-06-02'),
+  'week to date': checkedRange('2025-05-26', '2025-06-01'),
+  'Current month': checkedRange('2025-05-01', '2025-06-01'),
+  'month to date': checkedRange('2025-05-01', '2025-06-01'),
+  'Current quarter': checkedRange('2025-04-01', '2025-07-01'),
+  'quarter to date': checkedRange('2025-04-01', '2025-06-01'),
+  'Current year': checkedRange('2025-01-01', '2026-01-01'),
+  'year to date': checkedRange('2025-01-01', '2025-06-01'),
+  'No filter': checkedRange(null, null),
+  '2025-01-01 : ': checkedRange('2025-01-01', null),
+  '2025-05-01 : 2025-05-01': checkedRange('2025-05-01', '2025-05-01'),
+  '2025-05-01 : 2025-05-02': checkedRange('2025-05-01', '2025-05-02'),
+  '2025-05-02 : 2025-05-02': checkedRange('2025-05-02', '2025-05-02'),
+  '2025-01-01 : 2025-05-31': checkedRange('2025-01-01', '2025-05-31'),
+  '2025-05-01 : 2025-06-02': checkedRange('2025-05-01', '2025-06-02'),
+  '2025-05-01 : 2025-05-31': checkedRange('2025-05-01', '2025-05-31'),
+  '2024-02-28 : 2024-05-31': checkedRange('2024-02-28', '2024-05-31'),
+  ' : ': checkedRange(null, null),
+  '2025-03-01 : 2025-05-31': checkedRange('2025-03-01', '2025-05-31'),
+  '2025-04-01 : 2025-05-31': checkedRange('2025-04-01', '2025-05-31'),
+  '2025-05-20 : 2025-05-25': checkedRange('2025-05-20', '2025-05-25'),
+  '2025-03-01T00:00:00 : 2025-05-31T00:00:00': checkedRange(
+    '2025-03-01',
+    '2025-05-31',
+  ),
+  '2023-01-01 : 2025-05-31': checkedRange('2023-01-01', '2025-05-31'),
+  '2025-03-01 : 2025-06-02': checkedRange('2025-03-01', '2025-06-02'),
+  '2025-01-01T00:00:00 : 2025-05-31T00:00:00': checkedRange(
+    '2025-01-01',
+    '2025-05-31',
+  ),
+  '2025-01-01T00:00:00 : 2025-03-01T00:00:00': checkedRange(
+    '2025-01-01',
+    '2025-03-01',
+  ),
+  '2024-01-01 : 2025-05-31': checkedRange('2024-01-01', '2025-05-31'),
+  '2025-05-02 : 2025-06-02': checkedRange('2025-05-02', '2025-06-02'),
+  '2024-05-01T00:00:00 : 2024-07-31T00:00:00': checkedRange(
+    '2024-05-01',
+    '2024-07-31',
+  ),
+  '2025-03-01T00:00:00 : 2025-06-02T00:00:00': checkedRange(
+    '2025-03-01',
+    '2025-06-02',
+  ),
+  'DATEADD(DATETIME("2025-05-31T00:00:00"), -3, week) : 2025-05-31T00:00:00':
+    checkedRange('2025-05-10', '2025-05-31'),
+  '2025-05-01T00:00:00 : 2025-05-31T00:00:00': checkedRange(
+    '2025-05-01',
+    '2025-05-31',
+  ),
+  '2024-01-01T00:00:00 : 2025-05-31T00:00:00': checkedRange(
+    '2024-01-01',
+    '2025-05-31',
+  ),
+  '2024-05-01T00:00:00 : 2024-05-31T00:00:00': checkedRange(
+    '2024-05-01',
+    '2024-05-31',
+  ),
+  '2025-05-01T00:00:00 : 2026-05-31T00:00:00': checkedRange(
+    '2025-05-01',
+    '2026-05-31',
+  ),
+  '2026-05-01T00:00:00 : 2026-05-31T00:00:00': checkedRange(
+    '2026-05-01',
+    '2026-05-31',
+  ),
+  '2025-01-01T00:00:00 : 2025-03-17T00:00:00': checkedRange(
+    '2025-01-01',
+    '2025-03-17',
+  ),
+  '2025-01-01T00:00:00 : 2025-02-01T00:00:00': checkedRange(
+    '2025-01-01',
+    '2025-02-01',
+  ),
+  'Last 6 months': checkedRange('2024-11-30', '2025-05-31'),
+  'Last 10 days': checkedRange('2025-05-21', '2025-05-31'),
+  'Last 3 months': checkedRange('2025-02-28', '2025-05-31'),
+  'Last 3 months : ': checkedRange('2025-02-28', null),
 };
 
 const RESOLVED_2025_01_02: CheckAnswer['ranges'] = {
-  'Last day': { since: '2025-01-01T00:00:00', until: '2025-01-02T00:00:00' },
-  'Last week': { since: '2024-12-26T00:00:00', until: '2025-01-02T00:00:00' },
-  'Last month': { since: '2024-12-02T00:00:00', until: '2025-01-02T00:00:00' },
-  'Last quarter': {
-    since: '2024-10-02T00:00:00',
-    until: '2025-01-02T00:00:00',
-  },
-  'Last year': { since: '2024-01-02T00:00:00', until: '2025-01-02T00:00:00' },
-  'previous calendar week': {
-    since: '2024-12-23T00:00:00',
-    until: '2024-12-30T00:00:00',
-  },
-  'previous calendar month': {
-    since: '2024-12-01T00:00:00',
-    until: '2025-01-01T00:00:00',
-  },
-  'previous calendar quarter': {
-    since: '2024-10-01T00:00:00',
-    until: '2025-01-01T00:00:00',
-  },
-  'previous calendar year': {
-    since: '2024-01-01T00:00:00',
-    until: '2025-01-01T00:00:00',
-  },
-  'Current day': { since: '2025-01-02T00:00:00', until: '2025-01-03T00:00:00' },
-  'Current week': {
-    since: '2024-12-30T00:00:00',
-    until: '2025-01-06T00:00:00',
-  },
-  'week to date': {
-    since: '2024-12-30T00:00:00',
-    until: '2025-01-03T00:00:00',
-  },
-  'Current month': {
-    since: '2025-01-01T00:00:00',
-    until: '2025-02-01T00:00:00',
-  },
-  'month to date': {
-    since: '2025-01-01T00:00:00',
-    until: '2025-01-03T00:00:00',
-  },
-  'Current quarter': {
-    since: '2025-01-01T00:00:00',
-    until: '2025-04-01T00:00:00',
-  },
-  'quarter to date': {
-    since: '2025-01-01T00:00:00',
-    until: '2025-01-03T00:00:00',
-  },
-  'Current year': {
-    since: '2025-01-01T00:00:00',
-    until: '2026-01-01T00:00:00',
-  },
-  'year to date': {
-    since: '2025-01-01T00:00:00',
-    until: '2025-01-03T00:00:00',
-  },
-  'today : now': { since: '2025-01-02T00:00:00', until: '2025-01-02T01:00:00' },
-  '2025-01-01T00:00:00 : now': {
-    since: '2025-01-01T00:00:00',
-    until: '2025-01-02T01:00:00',
-  },
+  'Last day': checkedRange('2025-01-01', '2025-01-02'),
+  'Last week': checkedRange('2024-12-26', '2025-01-02'),
+  'Last month': checkedRange('2024-12-02', '2025-01-02'),
+  'Last quarter': checkedRange('2024-10-02', '2025-01-02'),
+  'Last year': checkedRange('2024-01-02', '2025-01-02'),
+  'previous calendar week': checkedRange('2024-12-23', '2024-12-30'),
+  'previous calendar month': checkedRange('2024-12-01', '2025-01-01'),
+  'previous calendar quarter': checkedRange('2024-10-01', '2025-01-01'),
+  'previous calendar year': checkedRange('2024-01-01', '2025-01-01'),
+  'Current day': checkedRange('2025-01-02', '2025-01-03'),
+  'Current week': checkedRange('2024-12-30', '2025-01-06'),
+  'week to date': checkedRange('2024-12-30', '2025-01-03'),
+  'Current month': checkedRange('2025-01-01', '2025-02-01'),
+  'month to date': checkedRange('2025-01-01', '2025-01-03'),
+  'Current quarter': checkedRange('2025-01-01', '2025-04-01'),
+  'quarter to date': checkedRange('2025-01-01', '2025-01-03'),
+  'Current year': checkedRange('2025-01-01', '2026-01-01'),
+  'year to date': checkedRange('2025-01-01', '2025-01-03'),
+  'today : now': checkedRange('2025-01-02', '2025-01-02T01:00:00'),
+  '2025-01-01T00:00:00 : now': checkedRange(
+    '2025-01-01',
+    '2025-01-02T01:00:00',
+  ),
 };
 
 const RESOLVED_2026_11_04: CheckAnswer['ranges'] = {
-  'Last day': { since: '2026-11-03T00:00:00', until: '2026-11-04T00:00:00' },
-  'Last week': { since: '2026-10-28T00:00:00', until: '2026-11-04T00:00:00' },
-  'Last month': { since: '2026-10-04T00:00:00', until: '2026-11-04T00:00:00' },
-  'Last quarter': {
-    since: '2026-08-04T00:00:00',
-    until: '2026-11-04T00:00:00',
-  },
-  'Last year': { since: '2025-11-04T00:00:00', until: '2026-11-04T00:00:00' },
-  'previous calendar week': {
-    since: '2026-10-26T00:00:00',
-    until: '2026-11-02T00:00:00',
-  },
-  'previous calendar month': {
-    since: '2026-10-01T00:00:00',
-    until: '2026-11-01T00:00:00',
-  },
-  'previous calendar quarter': {
-    since: '2026-07-01T00:00:00',
-    until: '2026-10-01T00:00:00',
-  },
-  'previous calendar year': {
-    since: '2025-01-01T00:00:00',
-    until: '2026-01-01T00:00:00',
-  },
-  'Current day': { since: '2026-11-04T00:00:00', until: '2026-11-05T00:00:00' },
-  'Current week': {
-    since: '2026-11-02T00:00:00',
-    until: '2026-11-09T00:00:00',
-  },
-  'week to date': {
-    since: '2026-11-02T00:00:00',
-    until: '2026-11-05T00:00:00',
-  },
-  'Current month': {
-    since: '2026-11-01T00:00:00',
-    until: '2026-12-01T00:00:00',
-  },
-  'month to date': {
-    since: '2026-11-01T00:00:00',
-    until: '2026-11-05T00:00:00',
-  },
-  'Current quarter': {
-    since: '2026-10-01T00:00:00',
-    until: '2027-01-01T00:00:00',
-  },
-  'quarter to date': {
-    since: '2026-10-01T00:00:00',
-    until: '2026-11-05T00:00:00',
-  },
-  'Current year': {
-    since: '2026-01-01T00:00:00',
-    until: '2027-01-01T00:00:00',
-  },
-  'year to date': {
-    since: '2026-01-01T00:00:00',
-    until: '2026-11-05T00:00:00',
-  },
-  '2026-10-21T00:00:00 : 2026-11-04T00:00:00': {
-    since: '2026-10-21T00:00:00',
-    until: '2026-11-04T00:00:00',
-  },
+  'Last day': checkedRange('2026-11-03', '2026-11-04'),
+  'Last week': checkedRange('2026-10-28', '2026-11-04'),
+  'Last month': checkedRange('2026-10-04', '2026-11-04'),
+  'Last quarter': checkedRange('2026-08-04', '2026-11-04'),
+  'Last year': checkedRange('2025-11-04', '2026-11-04'),
+  'previous calendar week': checkedRange('2026-10-26', '2026-11-02'),
+  'previous calendar month': checkedRange('2026-10-01', '2026-11-01'),
+  'previous calendar quarter': checkedRange('2026-07-01', '2026-10-01'),
+  'previous calendar year': checkedRange('2025-01-01', '2026-01-01'),
+  'Current day': checkedRange('2026-11-04', '2026-11-05'),
+  'Current week': checkedRange('2026-11-02', '2026-11-09'),
+  'week to date': checkedRange('2026-11-02', '2026-11-05'),
+  'Current month': checkedRange('2026-11-01', '2026-12-01'),
+  'month to date': checkedRange('2026-11-01', '2026-11-05'),
+  'Current quarter': checkedRange('2026-10-01', '2027-01-01'),
+  'quarter to date': checkedRange('2026-10-01', '2026-11-05'),
+  'Current year': checkedRange('2026-01-01', '2027-01-01'),
+  'year to date': checkedRange('2026-01-01', '2026-11-05'),
+  '2026-10-21T00:00:00 : 2026-11-04T00:00:00': checkedRange(
+    '2026-10-21',
+    '2026-11-04',
+  ),
 };
 
 const RESOLVED_2025_11_04: CheckAnswer['ranges'] = {
-  'Last day': { since: '2025-11-03T00:00:00', until: '2025-11-04T00:00:00' },
-  'Last week': { since: '2025-10-28T00:00:00', until: '2025-11-04T00:00:00' },
-  'Last month': { since: '2025-10-04T00:00:00', until: '2025-11-04T00:00:00' },
-  'Last quarter': {
-    since: '2025-08-04T00:00:00',
-    until: '2025-11-04T00:00:00',
-  },
-  'Last year': { since: '2024-11-04T00:00:00', until: '2025-11-04T00:00:00' },
-  'previous calendar week': {
-    since: '2025-10-27T00:00:00',
-    until: '2025-11-03T00:00:00',
-  },
-  'previous calendar month': {
-    since: '2025-10-01T00:00:00',
-    until: '2025-11-01T00:00:00',
-  },
-  'previous calendar quarter': {
-    since: '2025-07-01T00:00:00',
-    until: '2025-10-01T00:00:00',
-  },
-  'previous calendar year': {
-    since: '2024-01-01T00:00:00',
-    until: '2025-01-01T00:00:00',
-  },
-  'Current day': { since: '2025-11-04T00:00:00', until: '2025-11-05T00:00:00' },
-  'Current week': {
-    since: '2025-11-03T00:00:00',
-    until: '2025-11-10T00:00:00',
-  },
-  'week to date': {
-    since: '2025-11-03T00:00:00',
-    until: '2025-11-05T00:00:00',
-  },
-  'Current month': {
-    since: '2025-11-01T00:00:00',
-    until: '2025-12-01T00:00:00',
-  },
-  'month to date': {
-    since: '2025-11-01T00:00:00',
-    until: '2025-11-05T00:00:00',
-  },
-  'Current quarter': {
-    since: '2025-10-01T00:00:00',
-    until: '2026-01-01T00:00:00',
-  },
-  'quarter to date': {
-    since: '2025-10-01T00:00:00',
-    until: '2025-11-05T00:00:00',
-  },
-  'Current year': {
-    since: '2025-01-01T00:00:00',
-    until: '2026-01-01T00:00:00',
-  },
-  'year to date': {
-    since: '2025-01-01T00:00:00',
-    until: '2025-11-05T00:00:00',
-  },
-  'Last 3 months': {
-    since: '2025-08-04T00:00:00',
-    until: '2025-11-04T00:00:00',
-  },
+  'Last day': checkedRange('2025-11-03', '2025-11-04'),
+  'Last week': checkedRange('2025-10-28', '2025-11-04'),
+  'Last month': checkedRange('2025-10-04', '2025-11-04'),
+  'Last quarter': checkedRange('2025-08-04', '2025-11-04'),
+  'Last year': checkedRange('2024-11-04', '2025-11-04'),
+  'previous calendar week': checkedRange('2025-10-27', '2025-11-03'),
+  'previous calendar month': checkedRange('2025-10-01', '2025-11-01'),
+  'previous calendar quarter': checkedRange('2025-07-01', '2025-10-01'),
+  'previous calendar year': checkedRange('2024-01-01', '2025-01-01'),
+  'Current day': checkedRange('2025-11-04', '2025-11-05'),
+  'Current week': checkedRange('2025-11-03', '2025-11-10'),
+  'week to date': checkedRange('2025-11-03', '2025-11-05'),
+  'Current month': checkedRange('2025-11-01', '2025-12-01'),
+  'month to date': checkedRange('2025-11-01', '2025-11-05'),
+  'Current quarter': checkedRange('2025-10-01', '2026-01-01'),
+  'quarter to date': checkedRange('2025-10-01', '2025-11-05'),
+  'Current year': checkedRange('2025-01-01', '2026-01-01'),
+  'year to date': checkedRange('2025-01-01', '2025-11-05'),
+  'Last 3 months': checkedRange('2025-08-04', '2025-11-04'),
 };
 
 const DASHBOARD_A: CheckAnswer = {
@@ -1180,136 +972,61 @@ const DASHBOARD_A: CheckAnswer = {
   ranges: {
     ...RESOLVED,
     ...POLICY_A_RANGES,
-    '2025-01-01 : ': {
-      ...RESOLVED['2025-01-01 : '],
-      failures: [unboundedFailure('An end date is required.', 'end')],
-    },
-    '2025-01-01 : 2025-05-31': {
-      ...RESOLVED['2025-01-01 : 2025-05-31'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '5 months',
-          '2025-02-28T00:00:00',
-        ),
+    ...withFailures(RESOLVED, {
+      '2025-01-01 : ': [unboundedFailure('An end date is required.', 'end')],
+      '2025-01-01 : 2025-05-31': [
+        spanFailure(LIMIT_DASHBOARD_3_MONTHS, '5 months', '2025-02-28'),
       ],
-    },
-    '2025-05-01 : 2025-06-02': {
-      ...RESOLVED['2025-05-01 : 2025-06-02'],
-      failures: [
-        lookForwardFailure(
-          LIMIT_DASHBOARD_0_DAYS,
-          'today',
-          '2025-06-01T00:00:00',
-        ),
+      '2025-05-01 : 2025-06-02': [
+        lookForwardFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-06-01'),
       ],
-    },
-    '2024-02-28 : 2024-05-31': {
-      ...RESOLVED['2024-02-28 : 2024-05-31'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '4 months',
-          '2024-02-29T00:00:00',
-        ),
+      '2024-02-28 : 2024-05-31': [
+        spanFailure(LIMIT_DASHBOARD_3_MONTHS, '4 months', '2024-02-29'),
         lookBackFailure(
           LIMIT_DASHBOARD_13_MONTHS,
           'Apr 30, 2024 (13 months ago)',
-          '2024-04-30T00:00:00',
+          '2024-04-30',
         ),
       ],
-    },
-    ' : ': {
-      ...RESOLVED[' : '],
-      failures: [
+      ' : ': [
         unboundedFailure(
           'Choose a start and an end date. Time range limits are on.',
         ),
       ],
-    },
+      '2023-01-01 : 2025-05-31': [
+        spanFailure(LIMIT_DASHBOARD_3_MONTHS, '29 months', '2025-02-28'),
+        lookBackFailure(
+          LIMIT_DASHBOARD_13_MONTHS,
+          'Apr 30, 2024 (13 months ago)',
+          '2024-04-30',
+        ),
+      ],
+      '2025-03-01 : 2025-06-02': [
+        spanFailure(LIMIT_DASHBOARD_3_MONTHS, '4 months', '2025-03-02'),
+        lookForwardFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-06-01'),
+      ],
+      '2025-01-01T00:00:00 : 2025-05-31T00:00:00': [
+        spanFailure(LIMIT_DASHBOARD_3_MONTHS, '5 months', '2025-02-28'),
+      ],
+      '2024-01-01 : 2025-05-31': [
+        spanFailure(LIMIT_DASHBOARD_3_MONTHS, '17 months', '2025-02-28'),
+        lookBackFailure(
+          LIMIT_DASHBOARD_13_MONTHS,
+          'Apr 30, 2024 (13 months ago)',
+          '2024-04-30',
+        ),
+      ],
+      '2025-05-02 : 2025-06-02': [
+        lookForwardFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-06-01'),
+      ],
+      '2025-03-01T00:00:00 : 2025-06-02T00:00:00': [
+        spanFailure(LIMIT_DASHBOARD_3_MONTHS, '4 months', '2025-03-02'),
+        lookForwardFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-06-01'),
+      ],
+    }),
     '2025-06-01 : 2025-05-01': { error: START_AFTER_END },
     '2025-05-25 : 2025-05-20': { error: START_AFTER_END },
-    '2023-01-01 : 2025-05-31': {
-      ...RESOLVED['2023-01-01 : 2025-05-31'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '29 months',
-          '2025-02-28T00:00:00',
-        ),
-        lookBackFailure(
-          LIMIT_DASHBOARD_13_MONTHS,
-          'Apr 30, 2024 (13 months ago)',
-          '2024-04-30T00:00:00',
-        ),
-      ],
-    },
-    '2025-03-01 : 2025-06-02': {
-      ...RESOLVED['2025-03-01 : 2025-06-02'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '4 months',
-          '2025-03-02T00:00:00',
-        ),
-        lookForwardFailure(
-          LIMIT_DASHBOARD_0_DAYS,
-          'today',
-          '2025-06-01T00:00:00',
-        ),
-      ],
-    },
-    '2025-01-01T00:00:00 : 2025-05-31T00:00:00': {
-      ...RESOLVED['2025-01-01T00:00:00 : 2025-05-31T00:00:00'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '5 months',
-          '2025-02-28T00:00:00',
-        ),
-      ],
-    },
-    '2024-01-01 : 2025-05-31': {
-      ...RESOLVED['2024-01-01 : 2025-05-31'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '17 months',
-          '2025-02-28T00:00:00',
-        ),
-        lookBackFailure(
-          LIMIT_DASHBOARD_13_MONTHS,
-          'Apr 30, 2024 (13 months ago)',
-          '2024-04-30T00:00:00',
-        ),
-      ],
-    },
-    '2025-05-02 : 2025-06-02': {
-      ...RESOLVED['2025-05-02 : 2025-06-02'],
-      failures: [
-        lookForwardFailure(
-          LIMIT_DASHBOARD_0_DAYS,
-          'today',
-          '2025-06-01T00:00:00',
-        ),
-      ],
-    },
     '2024-05-01T00:00:00 : 2024-04-15T00:00:00': { error: START_AFTER_END },
-    '2025-03-01T00:00:00 : 2025-06-02T00:00:00': {
-      ...RESOLVED['2025-03-01T00:00:00 : 2025-06-02T00:00:00'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '4 months',
-          '2025-03-02T00:00:00',
-        ),
-        lookForwardFailure(
-          LIMIT_DASHBOARD_0_DAYS,
-          'today',
-          '2025-06-01T00:00:00',
-        ),
-      ],
-    },
   },
 };
 
@@ -1318,35 +1035,32 @@ const DASHBOARD_A_ON_DASHBOARD: CheckAnswer = {
   ranges: {
     ...RESOLVED,
     ...POLICY_A_RANGES,
-    '2025-01-01 : ': {
-      ...RESOLVED['2025-01-01 : '],
-      failures: [unboundedFailure('An end date is required.', 'end')],
-    },
+    ...withFailures(RESOLVED, {
+      '2025-01-01 : ': [unboundedFailure('An end date is required.', 'end')],
+    }),
   },
 };
 
 const DASHBOARD_BACK_0D_FORWARD_0D_AT_2025_01_02_0100: CheckAnswer = {
   limits: {
     earliest_start: checkBound(
-      '2025-01-02T00:00:00',
+      '2025-01-02',
       'today',
       'Before the earliest start allowed (Jan 2, 2025)',
       { zero: true },
     ),
-    latest_end: checkBound('2025-01-03T00:00:00', 'today', 'After today', {
+    latest_end: checkBound('2025-01-03', 'today', 'After today', {
       zero: true,
     }),
-    line_parts: 'from today, no future dates',
-    line: 'Limit on this dashboard: from today, no future dates.',
+    ...limitText('Limit on this dashboard', 'from today, no future dates'),
   },
   ranges: {
     ...RESOLVED_2025_01_02,
-    '2025-01-01T00:00:00 : now': {
-      ...RESOLVED_2025_01_02['2025-01-01T00:00:00 : now'],
-      failures: [
-        lookBackFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-01-02T00:00:00'),
+    ...withFailures(RESOLVED_2025_01_02, {
+      '2025-01-01T00:00:00 : now': [
+        lookBackFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-01-02'),
       ],
-    },
+    }),
   },
 };
 
@@ -1366,70 +1080,56 @@ const DASHBOARD_BACK_0H_FORWARD_0H: CheckAnswer = {
       subDay: true,
       zero: true,
     }),
-    line_parts: 'from now, up to now',
-    line: 'Limit on this dashboard: from now, up to now.',
+    ...limitText('Limit on this dashboard', 'from now, up to now'),
   },
   ranges: {
     ...RESOLVED,
-    '2025-05-01T00:00:00 : 2025-05-31T00:00:00': {
-      ...RESOLVED['2025-05-01T00:00:00 : 2025-05-31T00:00:00'],
-      failures: [NO_VALID_RANGE],
-    },
-    'Last week': {
-      ...RESOLVED['Last week'],
-      failures: [NO_VALID_RANGE],
-    },
-    '2025-05-01 : 2025-05-31': {
-      ...RESOLVED['2025-05-01 : 2025-05-31'],
-      failures: [NO_VALID_RANGE],
-    },
+    ...withFailures(RESOLVED, {
+      '2025-05-01T00:00:00 : 2025-05-31T00:00:00': [NO_VALID_RANGE],
+      'Last week': [NO_VALID_RANGE],
+      '2025-05-01 : 2025-05-31': [NO_VALID_RANGE],
+    }),
   },
 };
 
 const DASHBOARD_BACK_13M: CheckAnswer = {
   limits: {
     earliest_start: checkBound(
-      '2024-04-30T00:00:00',
+      '2024-04-30',
       'Apr 30, 2024 (13 months ago)',
       'Before the earliest start allowed (Apr 30, 2024)',
     ),
-    line_parts: 'within the last 13 months',
-    line: 'Limit on this dashboard: within the last 13 months.',
+    ...limitText('Limit on this dashboard', 'within the last 13 months'),
   },
   ranges: {
     ...RESOLVED,
-    '2024-01-01T00:00:00 : 2025-05-31T00:00:00': {
-      ...RESOLVED['2024-01-01T00:00:00 : 2025-05-31T00:00:00'],
-      failures: [
+    ...withFailures(RESOLVED, {
+      '2024-01-01T00:00:00 : 2025-05-31T00:00:00': [
         lookBackFailure(
           LIMIT_DASHBOARD_13_MONTHS,
           'Apr 30, 2024 (13 months ago)',
-          '2024-04-30T00:00:00',
+          '2024-04-30',
         ),
       ],
-    },
-    'previous calendar year': {
-      ...RESOLVED['previous calendar year'],
-      failures: [
+      'previous calendar year': [
         lookBackFailure(
           LIMIT_DASHBOARD_13_MONTHS,
           'Apr 30, 2024 (13 months ago)',
-          '2024-04-30T00:00:00',
+          '2024-04-30',
         ),
       ],
-    },
+    }),
   },
 };
 
 const DASHBOARD_BACK_2Y: CheckAnswer = {
   limits: {
     earliest_start: checkBound(
-      '2023-05-31T00:00:00',
+      '2023-05-31',
       'May 31, 2023 (2 years ago)',
       'Before the earliest start allowed (May 31, 2023)',
     ),
-    line_parts: 'within the last 2 years',
-    line: 'Limit on this dashboard: within the last 2 years.',
+    ...limitText('Limit on this dashboard', 'within the last 2 years'),
   },
   ranges: {
     ...RESOLVED,
@@ -1439,20 +1139,18 @@ const DASHBOARD_BACK_2Y: CheckAnswer = {
 const DASHBOARD_SPAN_1M_BACK_2M_FORWARD_0D_AT_2026_11_04: CheckAnswer = {
   limits: {
     earliest_start: checkBound(
-      '2026-09-04T00:00:00',
+      '2026-09-04',
       'Sep 4, 2026 (2 months ago)',
       'Before the earliest start allowed (Sep 4, 2026)',
     ),
-    latest_end: checkBound('2026-11-05T00:00:00', 'today', 'After today', {
+    latest_end: checkBound('2026-11-05', 'today', 'After today', {
       zero: true,
     }),
-    today_span: LIMIT_DASHBOARD_1_MONTH,
-    use_last: {
-      value: 'DATEADD(DATETIME("today"), -1, month) : today',
-      label: '1 month',
-    },
-    line_parts: 'up to 1 month, within the last 2 months, no future dates',
-    line: 'Limit on this dashboard: up to 1 month, within the last 2 months, no future dates.',
+    ...spanLimits(LIMIT_DASHBOARD_1_MONTH),
+    ...limitText(
+      'Limit on this dashboard',
+      'up to 1 month, within the last 2 months, no future dates',
+    ),
   },
   ranges: {
     ...RESOLVED_2026_11_04,
@@ -1469,135 +1167,79 @@ const DASHBOARD_SPAN_1Q: CheckAnswer = {
 
 const DASHBOARD_SPAN_3M: CheckAnswer = {
   limits: {
-    today_span: LIMIT_DASHBOARD_3_MONTHS,
-    use_last: {
-      value: 'DATEADD(DATETIME("today"), -3, month) : today',
-      label: '3 months',
-    },
-    line_parts: 'up to 3 months',
-    line: 'Limit on this dashboard: up to 3 months.',
+    ...spanLimits(LIMIT_DASHBOARD_3_MONTHS),
+    ...limitText('Limit on this dashboard', 'up to 3 months'),
   },
   ranges: {
     ...RESOLVED,
-    '2025-01-01T00:00:00 : 2025-05-31T00:00:00': {
-      ...RESOLVED['2025-01-01T00:00:00 : 2025-05-31T00:00:00'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '5 months',
-          '2025-02-28T00:00:00',
-        ),
+    ...withFailures(RESOLVED, {
+      '2025-01-01T00:00:00 : 2025-05-31T00:00:00': [
+        spanFailure(LIMIT_DASHBOARD_3_MONTHS, '5 months', '2025-02-28'),
       ],
-    },
-    'Last year': {
-      ...RESOLVED['Last year'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '12 months',
-          '2025-02-28T00:00:00',
-        ),
+      'Last year': [
+        spanFailure(LIMIT_DASHBOARD_3_MONTHS, '12 months', '2025-02-28'),
       ],
-    },
-    'previous calendar year': {
-      ...RESOLVED['previous calendar year'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '12 months',
-          '2024-10-01T00:00:00',
-        ),
+      'previous calendar year': [
+        spanFailure(LIMIT_DASHBOARD_3_MONTHS, '12 months', '2024-10-01'),
       ],
-    },
-    'Current year': {
-      ...RESOLVED['Current year'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '12 months',
-          '2025-10-01T00:00:00',
-        ),
+      'Current year': [
+        spanFailure(LIMIT_DASHBOARD_3_MONTHS, '12 months', '2025-10-01'),
       ],
-    },
-    'year to date': {
-      ...RESOLVED['year to date'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '5 months',
-          '2025-03-01T00:00:00',
-        ),
+      'year to date': [
+        spanFailure(LIMIT_DASHBOARD_3_MONTHS, '5 months', '2025-03-01'),
       ],
-    },
+    }),
   },
 };
 
 const DASHBOARD_SPAN_3M_BACK_2Y_FORWARD_2Y: CheckAnswer = {
   limits: {
     earliest_start: checkBound(
-      '2023-05-31T00:00:00',
+      '2023-05-31',
       'May 31, 2023 (2 years ago)',
       'Before the earliest start allowed (May 31, 2023)',
     ),
     latest_end: checkBound(
-      '2027-06-01T00:00:00',
+      '2027-06-01',
       'May 31, 2027 (2 years from now)',
       'After the latest end allowed (May 31, 2027)',
     ),
-    today_span: LIMIT_DASHBOARD_3_MONTHS,
-    use_last: {
-      value: 'DATEADD(DATETIME("today"), -3, month) : today',
-      label: '3 months',
-    },
-    line_parts: 'up to 3 months, within the last 2 years, up to 2 years ahead',
-    line: 'Limit on this dashboard: up to 3 months, within the last 2 years, up to 2 years ahead.',
+    ...spanLimits(LIMIT_DASHBOARD_3_MONTHS),
+    ...limitText(
+      'Limit on this dashboard',
+      'up to 3 months, within the last 2 years, up to 2 years ahead',
+    ),
   },
   ranges: {
     ...RESOLVED,
     '2025-05-01T00:00:00 : 2024-05-31T00:00:00': { error: START_AFTER_END },
-    '2025-05-01T00:00:00 : 2026-05-31T00:00:00': {
-      ...RESOLVED['2025-05-01T00:00:00 : 2026-05-31T00:00:00'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '13 months',
-          '2026-02-28T00:00:00',
-        ),
+    ...withFailures(RESOLVED, {
+      '2025-05-01T00:00:00 : 2026-05-31T00:00:00': [
+        spanFailure(LIMIT_DASHBOARD_3_MONTHS, '13 months', '2026-02-28'),
       ],
-    },
+    }),
   },
 };
 
 const DASHBOARD_SPAN_60D: CheckAnswer = {
   limits: {
-    today_span: LIMIT_DASHBOARD_60_DAYS,
-    use_last: {
-      value: 'DATEADD(DATETIME("today"), -60, day) : today',
-      label: '60 days',
-    },
-    line_parts: 'up to 60 days',
-    line: 'Limit on this dashboard: up to 60 days.',
+    ...spanLimits(LIMIT_DASHBOARD_60_DAYS),
+    ...limitText('Limit on this dashboard', 'up to 60 days'),
   },
   ranges: {
     ...RESOLVED,
-    '2025-01-01T00:00:00 : 2025-03-17T00:00:00': {
-      ...RESOLVED['2025-01-01T00:00:00 : 2025-03-17T00:00:00'],
-      failures: [
-        spanFailure(LIMIT_DASHBOARD_60_DAYS, '75 days', '2025-01-16T00:00:00'),
+    ...withFailures(RESOLVED, {
+      '2025-01-01T00:00:00 : 2025-03-17T00:00:00': [
+        spanFailure(LIMIT_DASHBOARD_60_DAYS, '75 days', '2025-01-16'),
       ],
-    },
+    }),
   },
 };
 
 const DASHBOARD_SPAN_90D: CheckAnswer = {
   limits: {
-    today_span: LIMIT_DASHBOARD_90_DAYS,
-    use_last: {
-      value: 'DATEADD(DATETIME("today"), -90, day) : today',
-      label: '90 days',
-    },
-    line_parts: 'up to 90 days',
-    line: 'Limit on this dashboard: up to 90 days.',
+    ...spanLimits(LIMIT_DASHBOARD_90_DAYS),
+    ...limitText('Limit on this dashboard', 'up to 90 days'),
   },
   ranges: {
     ...RESOLVED,
@@ -1612,66 +1254,35 @@ const DATASET_A: CheckAnswer = {
   },
   ranges: {
     ...RESOLVED,
-    '2025-01-01 : 2025-05-31': {
-      ...RESOLVED['2025-01-01 : 2025-05-31'],
-      failures: [
-        spanFailure(LIMIT_DATASET_3_MONTHS, '5 months', '2025-02-28T00:00:00'),
+    ...withFailures(RESOLVED, {
+      '2025-01-01 : 2025-05-31': [
+        spanFailure(LIMIT_DATASET_3_MONTHS, '5 months', '2025-02-28'),
       ],
-    },
-    'Last year': {
-      ...RESOLVED['Last year'],
-      failures: [
-        spanFailure(LIMIT_DATASET_3_MONTHS, '12 months', '2025-02-28T00:00:00'),
+      'Last year': [
+        spanFailure(LIMIT_DATASET_3_MONTHS, '12 months', '2025-02-28'),
       ],
-    },
-    'previous calendar year': {
-      ...RESOLVED['previous calendar year'],
-      failures: [
-        spanFailure(LIMIT_DATASET_3_MONTHS, '12 months', '2024-10-01T00:00:00'),
+      'previous calendar year': [
+        spanFailure(LIMIT_DATASET_3_MONTHS, '12 months', '2024-10-01'),
         lookBackFailure(
           LIMIT_DATASET_13_MONTHS,
           'Apr 30, 2024 (13 months ago)',
-          '2024-04-30T00:00:00',
+          '2024-04-30',
         ),
       ],
-    },
-    'Current week': {
-      ...RESOLVED['Current week'],
-      failures: [
-        lookForwardFailure(
-          LIMIT_DATASET_0_DAYS,
-          'today',
-          '2025-06-01T00:00:00',
-        ),
+      'Current week': [
+        lookForwardFailure(LIMIT_DATASET_0_DAYS, 'today', '2025-06-01'),
       ],
-    },
-    'Current quarter': {
-      ...RESOLVED['Current quarter'],
-      failures: [
-        lookForwardFailure(
-          LIMIT_DATASET_0_DAYS,
-          'today',
-          '2025-06-01T00:00:00',
-        ),
+      'Current quarter': [
+        lookForwardFailure(LIMIT_DATASET_0_DAYS, 'today', '2025-06-01'),
       ],
-    },
-    'Current year': {
-      ...RESOLVED['Current year'],
-      failures: [
-        spanFailure(LIMIT_DATASET_3_MONTHS, '12 months', '2025-10-01T00:00:00'),
-        lookForwardFailure(
-          LIMIT_DATASET_0_DAYS,
-          'today',
-          '2025-06-01T00:00:00',
-        ),
+      'Current year': [
+        spanFailure(LIMIT_DATASET_3_MONTHS, '12 months', '2025-10-01'),
+        lookForwardFailure(LIMIT_DATASET_0_DAYS, 'today', '2025-06-01'),
       ],
-    },
-    'year to date': {
-      ...RESOLVED['year to date'],
-      failures: [
-        spanFailure(LIMIT_DATASET_3_MONTHS, '5 months', '2025-03-01T00:00:00'),
+      'year to date': [
+        spanFailure(LIMIT_DATASET_3_MONTHS, '5 months', '2025-03-01'),
       ],
-    },
+    }),
   },
 };
 
@@ -1683,54 +1294,35 @@ const GLOBAL_A: CheckAnswer = {
   },
   ranges: {
     ...RESOLVED,
-    '2025-01-01 : 2025-05-31': {
-      ...RESOLVED['2025-01-01 : 2025-05-31'],
-      failures: [
-        spanFailure(LIMIT_GLOBAL_3_MONTHS, '5 months', '2025-02-28T00:00:00'),
+    ...withFailures(RESOLVED, {
+      '2025-01-01 : 2025-05-31': [
+        spanFailure(LIMIT_GLOBAL_3_MONTHS, '5 months', '2025-02-28'),
       ],
-    },
-    'Last year': {
-      ...RESOLVED['Last year'],
-      failures: [
-        spanFailure(LIMIT_GLOBAL_3_MONTHS, '12 months', '2025-02-28T00:00:00'),
+      'Last year': [
+        spanFailure(LIMIT_GLOBAL_3_MONTHS, '12 months', '2025-02-28'),
       ],
-    },
-    'previous calendar year': {
-      ...RESOLVED['previous calendar year'],
-      failures: [
-        spanFailure(LIMIT_GLOBAL_3_MONTHS, '12 months', '2024-10-01T00:00:00'),
+      'previous calendar year': [
+        spanFailure(LIMIT_GLOBAL_3_MONTHS, '12 months', '2024-10-01'),
         lookBackFailure(
           LIMIT_GLOBAL_13_MONTHS,
           'Apr 30, 2024 (13 months ago)',
-          '2024-04-30T00:00:00',
+          '2024-04-30',
         ),
       ],
-    },
-    'Current week': {
-      ...RESOLVED['Current week'],
-      failures: [
-        lookForwardFailure(LIMIT_GLOBAL_0_DAYS, 'today', '2025-06-01T00:00:00'),
+      'Current week': [
+        lookForwardFailure(LIMIT_GLOBAL_0_DAYS, 'today', '2025-06-01'),
       ],
-    },
-    'Current quarter': {
-      ...RESOLVED['Current quarter'],
-      failures: [
-        lookForwardFailure(LIMIT_GLOBAL_0_DAYS, 'today', '2025-06-01T00:00:00'),
+      'Current quarter': [
+        lookForwardFailure(LIMIT_GLOBAL_0_DAYS, 'today', '2025-06-01'),
       ],
-    },
-    'Current year': {
-      ...RESOLVED['Current year'],
-      failures: [
-        spanFailure(LIMIT_GLOBAL_3_MONTHS, '12 months', '2025-10-01T00:00:00'),
-        lookForwardFailure(LIMIT_GLOBAL_0_DAYS, 'today', '2025-06-01T00:00:00'),
+      'Current year': [
+        spanFailure(LIMIT_GLOBAL_3_MONTHS, '12 months', '2025-10-01'),
+        lookForwardFailure(LIMIT_GLOBAL_0_DAYS, 'today', '2025-06-01'),
       ],
-    },
-    'year to date': {
-      ...RESOLVED['year to date'],
-      failures: [
-        spanFailure(LIMIT_GLOBAL_3_MONTHS, '5 months', '2025-03-01T00:00:00'),
+      'year to date': [
+        spanFailure(LIMIT_GLOBAL_3_MONTHS, '5 months', '2025-03-01'),
       ],
-    },
+    }),
   },
 };
 
@@ -1742,86 +1334,51 @@ const GLOBAL_A_ON_DASHBOARD: CheckAnswer = {
   },
   ranges: {
     ...RESOLVED,
-    'Last year': {
-      ...RESOLVED['Last year'],
-      failures: [
-        spanFailure(LIMIT_GLOBAL_3_MONTHS, '12 months', '2025-02-28T00:00:00'),
+    ...withFailures(RESOLVED, {
+      'Last year': [
+        spanFailure(LIMIT_GLOBAL_3_MONTHS, '12 months', '2025-02-28'),
       ],
-    },
-    'previous calendar year': {
-      ...RESOLVED['previous calendar year'],
-      failures: [
-        spanFailure(LIMIT_GLOBAL_3_MONTHS, '12 months', '2024-10-01T00:00:00'),
+      'previous calendar year': [
+        spanFailure(LIMIT_GLOBAL_3_MONTHS, '12 months', '2024-10-01'),
         lookBackFailure(
           LIMIT_GLOBAL_13_MONTHS,
           'Apr 30, 2024 (13 months ago)',
-          '2024-04-30T00:00:00',
+          '2024-04-30',
         ),
       ],
-    },
-    'Current week': {
-      ...RESOLVED['Current week'],
-      failures: [
-        lookForwardFailure(LIMIT_GLOBAL_0_DAYS, 'today', '2025-06-01T00:00:00'),
+      'Current week': [
+        lookForwardFailure(LIMIT_GLOBAL_0_DAYS, 'today', '2025-06-01'),
       ],
-    },
-    'Current quarter': {
-      ...RESOLVED['Current quarter'],
-      failures: [
-        lookForwardFailure(LIMIT_GLOBAL_0_DAYS, 'today', '2025-06-01T00:00:00'),
+      'Current quarter': [
+        lookForwardFailure(LIMIT_GLOBAL_0_DAYS, 'today', '2025-06-01'),
       ],
-    },
-    'Current year': {
-      ...RESOLVED['Current year'],
-      failures: [
-        spanFailure(LIMIT_GLOBAL_3_MONTHS, '12 months', '2025-10-01T00:00:00'),
-        lookForwardFailure(LIMIT_GLOBAL_0_DAYS, 'today', '2025-06-01T00:00:00'),
+      'Current year': [
+        spanFailure(LIMIT_GLOBAL_3_MONTHS, '12 months', '2025-10-01'),
+        lookForwardFailure(LIMIT_GLOBAL_0_DAYS, 'today', '2025-06-01'),
       ],
-    },
-    'year to date': {
-      ...RESOLVED['year to date'],
-      failures: [
-        spanFailure(LIMIT_GLOBAL_3_MONTHS, '5 months', '2025-03-01T00:00:00'),
+      'year to date': [
+        spanFailure(LIMIT_GLOBAL_3_MONTHS, '5 months', '2025-03-01'),
       ],
-    },
-    'Last 6 months': {
-      ...RESOLVED['Last 6 months'],
-      failures: [
-        spanFailure(LIMIT_GLOBAL_3_MONTHS, '6 months', '2025-02-28T00:00:00'),
+      'Last 6 months': [
+        spanFailure(LIMIT_GLOBAL_3_MONTHS, '6 months', '2025-02-28'),
       ],
-    },
-    '2025-01-01 : ': {
-      ...RESOLVED['2025-01-01 : '],
-      failures: [unboundedFailure('An end date is required.', 'end')],
-    },
-    ' : ': {
-      ...RESOLVED[' : '],
-      failures: [
+      '2025-01-01 : ': [unboundedFailure('An end date is required.', 'end')],
+      ' : ': [
         unboundedFailure(
           'Choose a start and an end date. Time range limits are on.',
         ),
       ],
-    },
-    '2025-05-01 : 2025-06-02': {
-      ...RESOLVED['2025-05-01 : 2025-06-02'],
-      failures: [
-        lookForwardFailure(LIMIT_GLOBAL_0_DAYS, 'today', '2025-06-01T00:00:00'),
+      '2025-05-01 : 2025-06-02': [
+        lookForwardFailure(LIMIT_GLOBAL_0_DAYS, 'today', '2025-06-01'),
       ],
-    },
-    'Last 3 months : ': {
-      ...RESOLVED['Last 3 months : '],
-      failures: [unboundedFailure('An end date is required.', 'end')],
-    },
+      'Last 3 months : ': [unboundedFailure('An end date is required.', 'end')],
+    }),
   },
 };
 
 const GLOBAL_SPAN_3M_ON_DASHBOARD_AT_2025_11_04: CheckAnswer = {
   limits: {
-    today_span: LIMIT_GLOBAL_3_MONTHS,
-    use_last: {
-      value: 'DATEADD(DATETIME("today"), -3, month) : today',
-      label: '3 months',
-    },
+    ...spanLimits(LIMIT_GLOBAL_3_MONTHS),
     line_parts: 'up to 3 months',
     line: 'Limit on this dashboard: up to 3 months',
   },
@@ -1830,157 +1387,95 @@ const GLOBAL_SPAN_3M_ON_DASHBOARD_AT_2025_11_04: CheckAnswer = {
   },
 };
 
+const cannedFor = (
+  source: Source,
+  rules: Policy,
+  answer: CheckAnswer,
+  { onDashboard = false, clock: at = CLOCK } = {},
+): Canned => ({
+  levels: [{ source, policy: rules }],
+  onDashboard,
+  clock: at,
+  answer,
+});
+
 const CANNED: Canned[] = [
-  {
-    levels: [{ source: 'dashboard', policy: POLICY_A }],
-    onDashboard: false,
-    clock: CLOCK,
-    answer: DASHBOARD_A,
-  },
-  {
-    levels: [{ source: 'dashboard', policy: POLICY_A }],
+  cannedFor('dashboard', POLICY_A, DASHBOARD_A),
+  cannedFor('dashboard', POLICY_A, DASHBOARD_A_ON_DASHBOARD, {
     onDashboard: true,
-    clock: CLOCK,
-    answer: DASHBOARD_A_ON_DASHBOARD,
-  },
-  {
-    levels: [
-      {
-        source: 'dashboard',
-        policy: policy({
-          max_look_back: rule(0, 'P1D'),
-          max_look_forward: rule(0, 'P1D'),
-        }),
-      },
-    ],
-    onDashboard: false,
-    clock: '2025-01-02T01:00:00',
-    answer: DASHBOARD_BACK_0D_FORWARD_0D_AT_2025_01_02_0100,
-  },
-  {
-    levels: [
-      {
-        source: 'dashboard',
-        policy: policy({
-          max_look_back: rule(0, 'PT1H'),
-          max_look_forward: rule(0, 'PT1H'),
-        }),
-      },
-    ],
-    onDashboard: false,
-    clock: CLOCK,
-    answer: DASHBOARD_BACK_0H_FORWARD_0H,
-  },
-  {
-    levels: [
-      {
-        source: 'dashboard',
-        policy: policy({ max_look_back: rule(13, 'P1M') }),
-      },
-    ],
-    onDashboard: false,
-    clock: CLOCK,
-    answer: DASHBOARD_BACK_13M,
-  },
-  {
-    levels: [
-      {
-        source: 'dashboard',
-        policy: policy({ max_look_back: rule(2, 'P1Y') }),
-      },
-    ],
-    onDashboard: false,
-    clock: CLOCK,
-    answer: DASHBOARD_BACK_2Y,
-  },
-  {
-    levels: [
-      {
-        source: 'dashboard',
-        policy: policy({
-          max_span: rule(1, 'P1M'),
-          max_look_back: rule(2, 'P1M'),
-          max_look_forward: rule(0, 'P1D'),
-        }),
-      },
-    ],
-    onDashboard: false,
-    clock: '2026-11-04T14:30:00',
-    answer: DASHBOARD_SPAN_1M_BACK_2M_FORWARD_0D_AT_2026_11_04,
-  },
-  {
-    levels: [
-      { source: 'dashboard', policy: policy({ max_span: rule(1, 'P1Q') }) },
-    ],
-    onDashboard: false,
-    clock: CLOCK,
-    answer: DASHBOARD_SPAN_1Q,
-  },
-  {
-    levels: [
-      { source: 'dashboard', policy: policy({ max_span: rule(3, 'P1M') }) },
-    ],
-    onDashboard: false,
-    clock: CLOCK,
-    answer: DASHBOARD_SPAN_3M,
-  },
-  {
-    levels: [
-      {
-        source: 'dashboard',
-        policy: policy({
-          max_span: rule(3, 'P1M'),
-          max_look_back: rule(2, 'P1Y'),
-          max_look_forward: rule(2, 'P1Y'),
-        }),
-      },
-    ],
-    onDashboard: false,
-    clock: CLOCK,
-    answer: DASHBOARD_SPAN_3M_BACK_2Y_FORWARD_2Y,
-  },
-  {
-    levels: [
-      { source: 'dashboard', policy: policy({ max_span: rule(60, 'P1D') }) },
-    ],
-    onDashboard: false,
-    clock: CLOCK,
-    answer: DASHBOARD_SPAN_60D,
-  },
-  {
-    levels: [
-      { source: 'dashboard', policy: policy({ max_span: rule(90, 'P1D') }) },
-    ],
-    onDashboard: false,
-    clock: CLOCK,
-    answer: DASHBOARD_SPAN_90D,
-  },
-  {
-    levels: [{ source: 'dataset', policy: POLICY_A }],
-    onDashboard: false,
-    clock: CLOCK,
-    answer: DATASET_A,
-  },
-  {
-    levels: [{ source: 'global', policy: POLICY_A }],
-    onDashboard: false,
-    clock: CLOCK,
-    answer: GLOBAL_A,
-  },
-  {
-    levels: [{ source: 'global', policy: POLICY_A }],
-    onDashboard: true,
-    clock: CLOCK,
-    answer: GLOBAL_A_ON_DASHBOARD,
-  },
-  {
-    levels: [
-      { source: 'global', policy: policy({ max_span: rule(3, 'P1M') }) },
-    ],
-    onDashboard: true,
-    clock: '2025-11-04T14:30:00',
-    answer: GLOBAL_SPAN_3M_ON_DASHBOARD_AT_2025_11_04,
-  },
+  }),
+  cannedFor(
+    'dashboard',
+    policy({ max_look_back: rule(0, 'P1D'), max_look_forward: rule(0, 'P1D') }),
+    DASHBOARD_BACK_0D_FORWARD_0D_AT_2025_01_02_0100,
+    { clock: '2025-01-02T01:00:00' },
+  ),
+  cannedFor(
+    'dashboard',
+    policy({
+      max_look_back: rule(0, 'PT1H'),
+      max_look_forward: rule(0, 'PT1H'),
+    }),
+    DASHBOARD_BACK_0H_FORWARD_0H,
+  ),
+  cannedFor(
+    'dashboard',
+    policy({ max_look_back: rule(13, 'P1M') }),
+    DASHBOARD_BACK_13M,
+  ),
+  cannedFor(
+    'dashboard',
+    policy({ max_look_back: rule(2, 'P1Y') }),
+    DASHBOARD_BACK_2Y,
+  ),
+  cannedFor(
+    'dashboard',
+    policy({
+      max_span: rule(1, 'P1M'),
+      max_look_back: rule(2, 'P1M'),
+      max_look_forward: rule(0, 'P1D'),
+    }),
+    DASHBOARD_SPAN_1M_BACK_2M_FORWARD_0D_AT_2026_11_04,
+    { clock: '2026-11-04T14:30:00' },
+  ),
+  cannedFor(
+    'dashboard',
+    policy({ max_span: rule(1, 'P1Q') }),
+    DASHBOARD_SPAN_1Q,
+  ),
+  cannedFor(
+    'dashboard',
+    policy({ max_span: rule(3, 'P1M') }),
+    DASHBOARD_SPAN_3M,
+  ),
+  cannedFor(
+    'dashboard',
+    policy({
+      max_span: rule(3, 'P1M'),
+      max_look_back: rule(2, 'P1Y'),
+      max_look_forward: rule(2, 'P1Y'),
+    }),
+    DASHBOARD_SPAN_3M_BACK_2Y_FORWARD_2Y,
+  ),
+  cannedFor(
+    'dashboard',
+    policy({ max_span: rule(60, 'P1D') }),
+    DASHBOARD_SPAN_60D,
+  ),
+  cannedFor(
+    'dashboard',
+    policy({ max_span: rule(90, 'P1D') }),
+    DASHBOARD_SPAN_90D,
+  ),
+  cannedFor('dataset', POLICY_A, DATASET_A),
+  cannedFor('global', POLICY_A, GLOBAL_A),
+  cannedFor('global', POLICY_A, GLOBAL_A_ON_DASHBOARD, { onDashboard: true }),
+  cannedFor(
+    'global',
+    policy({ max_span: rule(3, 'P1M') }),
+    GLOBAL_SPAN_3M_ON_DASHBOARD_AT_2025_11_04,
+    { onDashboard: true, clock: '2025-11-04T14:30:00' },
+  ),
 ];
 
 let clock = CLOCK;
