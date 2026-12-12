@@ -57,7 +57,7 @@ function isInHiddenSubtree(el: HTMLElement) {
   return false;
 }
 
-function mockMeasurements(fullTableHeight = FULL_TABLE_HEIGHT) {
+function mockMeasurements(fullTableHeight = FULL_TABLE_HEIGHT, thWidth = 60) {
   jest
     .spyOn(HTMLElement.prototype, 'clientHeight', 'get')
     .mockImplementation(function mockClientHeight(this: HTMLElement) {
@@ -70,7 +70,8 @@ function mockMeasurements(fullTableHeight = FULL_TABLE_HEIGHT) {
   jest
     .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
     .mockImplementation(function mockRect(this: HTMLElement) {
-      const width = this.tagName === 'TH' && !isInHiddenSubtree(this) ? 60 : 0;
+      const width =
+        this.tagName === 'TH' && !isInHiddenSubtree(this) ? thWidth : 0;
       return {
         width,
         height: 0,
@@ -267,6 +268,32 @@ test('sticky table has a vertical scrollbar when its full height exceeds the ava
     const bodyDiv = root.children[1] as HTMLDivElement;
 
     expect(bodyDiv.style.scrollbarGutter).toBe('stable');
+    expect(root.style.height).toBe(`${MAX_HEIGHT}px`);
+  } finally {
+    jest.restoreAllMocks();
+  }
+});
+
+// With columns wider than `MAX_WIDTH`, the horizontal scrollbar takes its own
+// height out of the container, so a table that only just fits `MAX_HEIGHT`
+// still overflows vertically once that scrollbar is drawn.
+test('sticky table has a vertical scrollbar when a horizontal scrollbar pushes it past the available height', () => {
+  // Two columns at 200px each overflow the 300px-wide container.
+  mockMeasurements(MAX_HEIGHT, 200);
+
+  try {
+    const { container } = render(<StickyTableHarness />);
+
+    const root = container.querySelector(
+      '[data-test="sticky-root"] > div',
+    ) as HTMLDivElement;
+    const [headerDiv, bodyDiv, footerDiv] = Array.from(
+      root.children,
+    ) as HTMLDivElement[];
+
+    expect(bodyDiv.style.scrollbarGutter).toBe('stable');
+    expect(headerDiv.style.scrollbarGutter).toBe('stable');
+    expect(footerDiv.style.scrollbarGutter).toBe('stable');
     expect(root.style.height).toBe(`${MAX_HEIGHT}px`);
   } finally {
     jest.restoreAllMocks();
