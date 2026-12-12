@@ -106,7 +106,10 @@ import {
 } from 'src/explore/types';
 import { Slice } from 'src/types/Chart';
 import { User } from 'src/types/bootstrapTypes';
-import { selectIsChartVersionPreviewActive } from 'src/features/versionHistory/reducer';
+import {
+  selectIsChartVersionPreviewActive,
+  selectIsVersionHistoryPanelOpen,
+} from 'src/features/versionHistory/reducer';
 import ExploreChartPanel from '../ExploreChartPanel';
 import ConnectedControlPanelsContainer from '../ControlPanelsContainer';
 import SaveModal from '../SaveModal';
@@ -461,6 +464,13 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
   const isChartVersionPreviewActive = useSelector(
     selectIsChartVersionPreviewActive,
   );
+  const isVersionHistoryPanelOpen = useSelector(
+    selectIsVersionHistoryPanelOpen,
+  );
+  const isChartCoveredByVersionHistory =
+    isFeatureEnabled(FeatureFlag.VersionHistory) &&
+    isVersionHistoryPanelOpen &&
+    !isChartVersionPreviewActive;
 
   const { chartStatus, latestQueryFormData, queriesResponse } = props.chart;
   const { viz_type: vizType } = props.form_data;
@@ -1346,6 +1356,10 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
             'main-explore-content',
             isCollapsed ? 'col-sm-9' : 'col-sm-7',
           )}
+          data-test="explore-chart-version-history-gate"
+          // inert removes covered chart/results controls from Tab order and the
+          // accessibility tree while keeping visible header/control panes reachable
+          {...(isChartCoveredByVersionHistory ? { inert: '' } : {})}
         >
           {/* Inside the chart column, not above the row: above it this
               spans the data panel and the controls too, and pushes all
