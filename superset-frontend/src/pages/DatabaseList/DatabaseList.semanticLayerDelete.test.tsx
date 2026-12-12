@@ -718,7 +718,7 @@ test('a layer updated after Cancel refreshes the Connections list again', async 
     ).toBeGreaterThan(0),
   );
   await userEvent.click(await screen.findByTestId('Edit'));
-  const name = await screen.findByRole('textbox', { name: 'Display name' });
+  const name = await screen.findByRole('textbox', { name: 'Display Name' });
   await userEvent.clear(name);
   await userEvent.type(name, 'Updated Semantic Layer');
   const save = screen.getByRole('button', { name: 'Save' });

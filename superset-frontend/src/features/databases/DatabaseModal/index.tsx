@@ -109,7 +109,7 @@ import ModalHeader, { DOCUMENTATION_LINK } from './ModalHeader';
 import SSHTunnelForm from './SSHTunnelForm';
 import SSHTunnelSwitch from './SSHTunnelSwitch';
 import NetworkAccessNote from './NetworkAccessNote';
-import { normalizeMetadataCacheTimeouts, revealOnMount } from './utils';
+import { driverMessage, normalizeMetadataCacheTimeouts } from './utils';
 import useSemanticLayerConnect from '../../semanticLayers/useSemanticLayerConnect';
 import semanticLayerSteps from '../../semanticLayers/SemanticLayerSteps';
 import SemanticLayerPicker from '../../semanticLayers/SemanticLayerPicker';
@@ -759,6 +759,32 @@ export function dbReducer(
 
 const DEFAULT_TAB_KEY = TABS_KEYS.BASIC;
 
+// ``error_type``, ``description`` and ``credential_required`` describe a
+// failure of the connection as a whole (shown in the form's alert); retrying
+// it needs no field change. ``connection_failed`` marks a response with only
+// connection failures (no missing or malformed values): its field messages
+// (e.g. a wrong password) say what to check, not what blocks a retry, and
+// editing any value retires all of them.
+const CONNECTION_ERROR_KEYS = [
+  'error_type',
+  'description',
+  'credential_required',
+  'connection_failed',
+];
+const hasBlockingValidationErrors = (errors: JsonObject | null) =>
+  !errors?.connection_failed &&
+  Object.keys(errors || {}).some(key => !CONNECTION_ERROR_KEYS.includes(key));
+const withoutConnectionError = (errors: JsonObject | null) => {
+  if (errors?.connection_failed) return null;
+  return errors?.error_type
+    ? Object.fromEntries(
+        Object.entries(errors).filter(
+          ([key]) => !CONNECTION_ERROR_KEYS.includes(key),
+        ),
+      )
+    : errors;
+};
+
 const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
   const {
     addDangerToast,
@@ -985,7 +1011,11 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
         }
       : availableDbModel;
 
+  // Bumped whenever the form's result is reset, so a Test connection response
+  // that arrives after an edit or close is ignored.
+  const testConnectionRequestRef = useRef(0);
   const handleClearValidationErrors = useCallback(() => {
+    testConnectionRequestRef.current += 1;
     setValidationErrors(null);
     setHasValidated(false);
     lastValidatedDbSnapshotRef.current = null;
@@ -1016,15 +1046,23 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
           : undefined,
     };
     setTestInProgress(true);
+    const requestId = testConnectionRequestRef.current;
+    const isCurrent = () => requestId === testConnectionRequestRef.current;
     testDatabaseConnection(
       connection,
       (errorMsg: string) => {
         setTestInProgress(false);
-        addDangerToast(errorMsg);
+        if (!isCurrent()) return;
+        // Shown in the form, like a failed Connect, rather than as a toast.
+        setValidationErrors({
+          error_type: 'GENERIC_DB_ENGINE_ERROR',
+          description: errorMsg,
+        });
         setHasValidated(false);
       },
       (errorMsg: string) => {
         setTestInProgress(false);
+        if (!isCurrent()) return;
         addSuccessToast(errorMsg);
         setHasValidated(true);
       },
@@ -1051,8 +1089,10 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
       setDB({ type, payload } as DBReducerActionType);
       // A connection error describes the values as they were; editing clears it.
       clearError();
+      testConnectionRequestRef.current += 1;
+      setValidationErrors(errors => withoutConnectionError(errors));
     },
-    [clearError],
+    [clearError, setValidationErrors],
   );
 
   const handleParametersChange = useCallback(
@@ -1208,6 +1248,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
     let dbConfigExtraExtensionOnSaveError;
     setLoading(true);
     setHasValidated(false);
+    // An earlier failed attempt's alert must not stand in for this one's.
+    clearError();
     dbConfigExtraExtension
       ?.onSave(extraExtensionComponentState, db)
       .then(({ error }: { error: any }) => {
@@ -1254,11 +1296,22 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
         const extraError = isEmpty(errors)
           ? undefined
           : (errors as JsonObject).extra;
-        addDangerToast(
-          typeof extraError === 'string'
-            ? extraError
-            : t('Connection failed, please check your connection settings.'),
-        );
+        // A connection-wide failure shows its reason in the form's alert
+        // (on the Basic tab when tabbed). The step-3 finish screen has no
+        // alert, so it keeps the toast.
+        const alertIsShown = useTabLayout || !hasConnectedDb;
+        if ((errors as JsonObject | null)?.error_type && alertIsShown) {
+          setTabKey(TABS_KEYS.BASIC);
+        } else {
+          const reason = (errors as JsonObject | null)?.error_type
+            ? (errors as JsonObject).description
+            : extraError;
+          addDangerToast(
+            typeof reason === 'string' && reason
+              ? reason
+              : t('Connection failed, please check your connection settings.'),
+          );
+        }
         setLoading(false);
         return;
       }
@@ -1681,7 +1734,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
                 !!(
                   !hasValidated ||
                   isValidating ||
-                  (validationErrors && Object.keys(validationErrors).length > 0)
+                  hasBlockingValidationErrors(validationErrors)
                 )
               }
             >
@@ -1856,6 +1909,26 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
       setDatabaseModel(dbEngine);
     }
   }, [availableDbs]);
+
+  // Bring the connection alert into view each time a failure is reported,
+  // once its tab is showing: saving from Advanced switches to Basic, where the
+  // alert may already be rendered, or sit below the visible part of a long
+  // form. The next frame lets the tab pane finish showing (it animates in).
+  // Switching tabs by hand later leaves the scroll position alone.
+  const errorAlertRef = useRef<HTMLDivElement>(null);
+  const revealRequested = useRef(false);
+  useEffect(() => {
+    revealRequested.current = true;
+  }, [validationErrors, dbErrors]);
+  useEffect(() => {
+    if (!revealRequested.current) return undefined;
+    if (useTabLayout && tabKey !== TABS_KEYS.BASIC) return undefined;
+    const frame = requestAnimationFrame(() => {
+      revealRequested.current = false;
+      errorAlertRef.current?.scrollIntoView?.({ block: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [validationErrors, dbErrors, tabKey, useTabLayout]);
 
   // This forces the modal to scroll until the importing filename is in view
   useEffect(() => {
@@ -2164,19 +2237,40 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
           : typeof dbErrors === 'string'
             ? [dbErrors]
             : [];
-    } else if (
-      !isEmpty(validationErrors) &&
-      validationErrors?.error_type === 'GENERIC_DB_ENGINE_ERROR'
-    ) {
+    } else if (validationErrors?.error_type) {
       alertErrors = [
         validationErrors?.description || validationErrors?.message,
       ];
     }
     if (alertErrors.length) {
       const name = dbModel.name || db?.database_name;
-      const reason = alertErrors[0] || validationErrors?.description || '';
+      const rawReason = alertErrors[0] || validationErrors?.description || '';
+      const reason =
+        typeof rawReason === 'string' ? driverMessage(rawReason) : rawReason;
+      // The server refused to reuse a stored credential, so nothing was tried.
+      const credential = isEmpty(dbErrors)
+        ? validationErrors?.credential_required
+        : undefined;
+      if (credential) {
+        return (
+          <ErrorAlertContainer ref={errorAlertRef}>
+            <Alert
+              type="error"
+              role="alert"
+              showIcon
+              closable={false}
+              message={
+                credential === 'access_token'
+                  ? t('Re-enter the access token to test this connection')
+                  : t('Re-enter the password to test this connection')
+              }
+              description={reason}
+            />
+          </ErrorAlertContainer>
+        );
+      }
       return (
-        <ErrorAlertContainer ref={revealOnMount}>
+        <ErrorAlertContainer ref={errorAlertRef}>
           <Alert
             type="error"
             role="alert"
@@ -2558,7 +2652,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
                       }: {
                         target: HTMLInputElement;
                       }) => {
-                        setHasValidated(false);
+                        // also drops a failed Test connection's reason
+                        handleClearValidationErrors();
                         onChange(ActionType.InputChange, {
                           type: target.type,
                           name: target.name,
@@ -2584,7 +2679,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
                       <div css={(theme: SupersetTheme) => infoTooltip(theme)}>
                         <Button
                           buttonStyle="link"
-                          onClick={() =>
+                          onClick={() => {
+                            handleClearValidationErrors();
                             setDB({
                               type: ActionType.ConfigMethodChange,
                               payload: {
@@ -2596,8 +2692,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
                                 sqlalchemy_uri_placeholder:
                                   db?.sqlalchemy_uri_placeholder,
                               },
-                            })
-                          }
+                            });
+                          }}
                           css={theme => alchemyButtonLinkStyles(theme)}
                         >
                           {t(
@@ -2720,8 +2816,9 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
         </>
       ) : (
         <>
-          {/* Dynamic Form Step 1 */}
-          {!isLoading &&
+          {/* Keep step 2 mounted while saving so field mount effects do not
+              clear entered credentials or a failed connection's error. */}
+          {(!isLoading || (db && !hasConnectedDb)) &&
             !awaitingInitialType &&
             (!db ? (
               <SelectDatabaseStyles
@@ -2789,7 +2886,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
             ) : (
               <>
                 <ModalHeader
-                  isLoading={isLoading}
+                  isLoading={false}
                   isEditMode={isEditMode}
                   useSqlAlchemyForm={useSqlAlchemyForm}
                   hasConnectedDb={hasConnectedDb}

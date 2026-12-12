@@ -22,7 +22,12 @@ import {
   ControlStateMapping,
 } from '@superset-ui/chart-controls';
 import { OSM_TILE_STYLE_URL } from '@superset-ui/core/utils/mapStyles';
-import { fillColorPicker, mapProvider, maplibreStyle } from './Shared_DeckGL';
+import {
+  fillColorPicker,
+  mapProvider,
+  maplibreStyle,
+  tooltipContents,
+} from './Shared_DeckGL';
 import { COLOR_SCHEME_TYPES } from './utils';
 
 const setBootstrap = ({
@@ -209,4 +214,23 @@ test('fillColorPicker is hidden when color_scheme_type is linear_palette', () =>
   expect(
     fillColorPickerVisibility(makeControls(COLOR_SCHEME_TYPES.linear_palette)),
   ).toBe(false);
+});
+
+type TooltipContentsControlConfig = typeof tooltipContents.config & {
+  mapStateToProps: (state: ControlPanelState) => { selectedMetrics: unknown[] };
+};
+
+test('tooltip contents offers the Arc width metric', () => {
+  const widthMetric = {
+    expressionType: 'SIMPLE',
+    aggregate: 'SUM',
+    column: { column_name: 'passengers' },
+    label: 'SUM(passengers)',
+  };
+  const { selectedMetrics } = (
+    tooltipContents.config as TooltipContentsControlConfig
+  ).mapStateToProps({
+    form_data: { viz_type: 'deck_arc', width_metric: widthMetric },
+  } as unknown as ControlPanelState);
+  expect(selectedMetrics).toEqual([widthMetric]);
 });

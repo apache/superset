@@ -37,10 +37,11 @@ export interface SupersetTextConfig {
     };
     /**
      * Addresses to allow, keyed by a regular expression matched against the
-     * hostname (`default` otherwise). Separate addresses with " / ", commas or
-     * new lines; CIDR ranges are kept whole.
+     * hostname; the first matching pattern wins (`default` otherwise). Values
+     * accept strings or lists. Separate addresses with " / ", commas or new
+     * lines; CIDR ranges are kept whole.
      */
-    REGIONAL_IPS?: Record<string, string>;
+    REGIONAL_IPS?: Record<string, string | string[]>;
     [key: string]: unknown;
   };
   DB_CONNECTION_DOC_LINKS?: Record<string, string> & {

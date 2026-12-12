@@ -161,6 +161,10 @@ test('View query uses the dashboard slice when form data omits slice_id', async 
       useRouter: true,
       initialState: {
         ...mockState,
+        user: {
+          ...mockState.user,
+          roles: { Admin: [['can_view_query', 'Dashboard']] },
+        },
         charts: {
           0: {
             ...chart,
@@ -770,6 +774,23 @@ test('Should not show "View query"', async () => {
     Admin: [['invalid_permission', 'Dashboard']],
   });
   await openMenu();
+  expect(screen.queryByText('View query')).not.toBeInTheDocument();
+});
+
+test('Should not show "View query" to a user who can explore but lacks can_view_query', async () => {
+  const props = {
+    ...createProps(),
+    supersetCanExplore: true,
+  };
+  renderWrapper(props, {
+    Admin: [
+      ['can_explore', 'Superset'],
+      ['can_samples', 'Datasource'],
+    ],
+  });
+  await openMenu();
+  // "Edit chart" shows with can_explore, so the menu has rendered.
+  expect(screen.getByText('Edit chart')).toBeInTheDocument();
   expect(screen.queryByText('View query')).not.toBeInTheDocument();
 });
 

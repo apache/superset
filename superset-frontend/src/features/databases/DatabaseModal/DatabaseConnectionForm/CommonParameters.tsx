@@ -105,7 +105,7 @@ export const httpPath = ({
       validationMethods={{ onBlur: getValidation }}
       errorMessage={validationErrors?.http_path}
       placeholder={t('e.g. sql/protocolv1/o/12345')}
-      label={t('HTTP path')}
+      label={t('HTTP Path')}
       onChange={changeMethods.onExtraInputChange}
       hasTooltip
       tooltipText={t('Copy the HTTP path of your cluster.')}
@@ -151,7 +151,7 @@ export const defaultCatalogField = ({
     validationMethods={{ onBlur: getValidation }}
     errorMessage={validationErrors?.default_catalog}
     placeholder={t('e.g. hive_metastore')}
-    label={t('Default catalog')}
+    label={t('Default Catalog')}
     onChange={changeMethods.onParametersChange}
   />
 );
@@ -172,7 +172,7 @@ export const defaultSchemaField = ({
     validationMethods={{ onBlur: getValidation }}
     errorMessage={validationErrors?.default_schema}
     placeholder={t('e.g. default')}
-    label={t('Default schema')}
+    label={t('Default Schema')}
     onChange={changeMethods.onParametersChange}
   />
 );
@@ -193,7 +193,7 @@ export const httpPathField = ({
     validationMethods={{ onBlur: getValidation }}
     errorMessage={validationErrors?.http_path}
     placeholder={t('e.g. sql/protocolv1/o/12345')}
-    label={t('HTTP path')}
+    label={t('HTTP Path')}
     onChange={changeMethods.onParametersChange}
     hasTooltip
     tooltipText={t('Copy the HTTP path of your cluster.')}
@@ -315,7 +315,7 @@ export const displayField = ({
       validationMethods={{ onBlur: getValidation }}
       errorMessage={validationErrors?.database_name}
       placeholder=""
-      label={t('Display name')}
+      label={t('Display Name')}
       onChange={changeMethods.onChange}
     />
   </>
@@ -395,7 +395,7 @@ export const projectIdfield = ({
       validationMethods={{ onBlur: getValidation }}
       errorMessage={validationErrors?.project_id}
       placeholder={t('e.g. your-project-1234-a1')}
-      label={t('Project ID')}
+      label={t('Project Id')}
       onChange={changeMethods.onParametersChange}
     />
   </>

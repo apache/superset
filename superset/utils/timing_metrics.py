@@ -34,9 +34,9 @@ import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from time import perf_counter_ns
-from typing import Any, Callable, TypeVar
+from typing import Any, Callable, cast, TypeVar
 
-from flask import g, has_request_context
+from flask import current_app, g, has_request_context
 
 from superset.extensions import stats_logger_manager
 
@@ -65,18 +65,54 @@ def elapsed_ms(start_ns: int) -> float:
     return max(0, now_ns() - start_ns) / NANOSECONDS_PER_MILLISECOND
 
 
-def emit_timing(key: str, value_ms: float) -> None:
+def chart_tags(chart_id: int | None) -> dict[str, str] | None:
+    """
+    Tags for chart-level metric detail, or None.
+
+    Opt-in via ``STATS_LOGGER_CACHE_DETAIL`` and only for a logger that sets
+    ``supports_tags``; the built-in StatsD logger never gets tags, and the chart
+    id is never put into a metric name.
+    """
+    try:
+        if (
+            chart_id is not None
+            and current_app.config.get("STATS_LOGGER_CACHE_DETAIL")
+            and getattr(stats_logger_manager.instance, "supports_tags", False)
+        ):
+            return {"chart_id": str(chart_id)}
+    except Exception:  # pylint: disable=broad-except
+        logger.debug("Failed to resolve chart metric tags", exc_info=True)
+    return None
+
+
+def emit_timing(key: str, value_ms: float, tags: dict[str, str] | None = None) -> None:
     """Emit a timer in milliseconds, ignoring metrics-backend failures."""
     try:
-        stats_logger_manager.instance.timing(key, value_ms)
+        instance = stats_logger_manager.instance
+        if tags:
+            try:
+                # BaseStatsLogger has no ``tags``; only ``supports_tags`` loggers do.
+                cast(Any, instance).timing(key, value_ms, tags=tags)
+                return
+            except TypeError:
+                logger.debug("Stats logger rejected tags for %s", key, exc_info=True)
+        instance.timing(key, value_ms)
     except Exception:  # pylint: disable=broad-except
         logger.debug("Failed to emit timing metric %s", key, exc_info=True)
 
 
-def emit_incr(key: str) -> None:
+def emit_incr(key: str, tags: dict[str, str] | None = None) -> None:
     """Increment a counter, ignoring metrics-backend failures."""
     try:
-        stats_logger_manager.instance.incr(key)
+        instance = stats_logger_manager.instance
+        if tags:
+            try:
+                # BaseStatsLogger has no ``tags``; only ``supports_tags`` loggers do.
+                cast(Any, instance).incr(key, tags=tags)
+                return
+            except TypeError:
+                logger.debug("Stats logger rejected tags for %s", key, exc_info=True)
+        instance.incr(key)
     except Exception:  # pylint: disable=broad-except
         logger.debug("Failed to emit counter metric %s", key, exc_info=True)
 

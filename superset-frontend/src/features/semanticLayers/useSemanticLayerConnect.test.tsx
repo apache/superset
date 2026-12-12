@@ -584,7 +584,7 @@ test('editing the values clears the save error', async () => {
   (SupersetClient.put as jest.Mock).mockRejectedValueOnce(new Error('SECRET'));
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(await screen.findByRole('alert')).toBeInTheDocument();
-  fireEvent.change(screen.getByRole('textbox', { name: 'Display name' }), {
+  fireEvent.change(screen.getByRole('textbox', { name: 'Display Name' }), {
     target: { value: 'Renamed' },
   });
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -649,7 +649,7 @@ test('Reload metadata is disabled for unsaved configuration and name edits', asy
   expect(button).toBeDisabled();
   act(() => capturedOnChange?.({ data: { warehouse: 'wh0' }, errors: [] }));
   await waitFor(() => expect(button).toBeEnabled());
-  fireEvent.change(screen.getByRole('textbox', { name: 'Display name' }), {
+  fireEvent.change(screen.getByRole('textbox', { name: 'Display Name' }), {
     target: { value: 'Unsaved name' },
   });
   expect(button).toBeDisabled();
@@ -693,7 +693,7 @@ test('A pending clear prevents edits and a closed editor ignores its late respon
     'readonly',
   );
   expect(button).toBeDisabled();
-  expect(screen.getByRole('textbox', { name: 'Display name' })).toBeDisabled();
+  expect(screen.getByRole('textbox', { name: 'Display Name' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   rerender(<SemanticLayerSetup {...props} show={false} />);
   await act(async () => finish({ json: {} }));

@@ -57,15 +57,20 @@ const IpList = styled.ul`
 export const regionalIpAddresses = (
   hostname = window.location.hostname,
 ): string[] => {
-  const regionalIPs: Record<string, string> =
+  const regionalIPs: Record<string, string | string[]> =
     getConnectionAlert()?.REGIONAL_IPS || {};
-  let ipRange = regionalIPs.default || '';
+  // As in earlier releases, every key (``default`` included) is a hostname
+  // pattern and the last match wins, so existing configurations keep
+  // showing the same addresses.
+  let ipRange: string | string[] = regionalIPs.default ?? '';
   Object.entries(regionalIPs).forEach(([region, range]) => {
     if (hostname.match(new RegExp(region))) ipRange = range;
   });
   // Addresses are separated by " / ", commas or new lines; a bare "/" belongs
   // to a CIDR range such as 203.0.113.0/24.
-  return ipRange
+  return [ipRange]
+    .flat()
+    .join('\n')
     .split(/\s+\/\s+|[,\n]/)
     .map(ip => ip.trim())
     .filter(Boolean);
