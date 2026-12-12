@@ -1677,6 +1677,14 @@
             "nullable": true,
             "type": "array"
           },
+          "dimension_grains": {
+            "additionalProperties": {
+              "nullable": true,
+              "type": "string"
+            },
+            "description": "Explicit semantic dimension grains; null selects native.",
+            "type": "object"
+          },
           "having": {
             "description": "HAVING clause to be added to aggregate queries using AND operator.",
             "type": "string"
@@ -1732,8 +1740,9 @@
             "example": "country"
           },
           "grain": {
-            "description": "Optional time grain for temporal filters",
+            "description": "Optional time grain for temporal filters. Omit it to use the dimension's default; null compares the native value.",
             "example": "PT1M",
+            "nullable": true,
             "type": "string"
           },
           "isExtra": {
@@ -12976,6 +12985,9 @@
           "cache_timeout": {
             "nullable": true,
             "type": "integer"
+          },
+          "configuration": {
+            "type": "object"
           },
           "description": {
             "nullable": true,
@@ -29729,6 +29741,14 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "dimension_grains": {
+                    "additionalProperties": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "description": "Selected dimension names mapped to ISO durations; null explicitly requests native values.",
+                    "type": "object"
+                  },
                   "selected_dimensions": {
                     "items": {
                       "type": "string"
@@ -29767,6 +29787,13 @@
                             "type": "string"
                           },
                           "type": "array"
+                        },
+                        "dimension_support": {
+                          "additionalProperties": {
+                            "type": "object"
+                          },
+                          "description": "Per-dimension supported grains and omission defaults.",
+                          "type": "object"
                         }
                       },
                       "type": "object"
@@ -29789,6 +29816,9 @@
           },
           "404": {
             "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "description": "Saved semantic configuration needs field re-selection; includes error_type and recovery identifiers."
           }
         },
         "security": [
