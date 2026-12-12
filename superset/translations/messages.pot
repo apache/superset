@@ -34,6 +34,49 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
 
+msgid "Base chart title"
+msgstr ""
+
+msgid "Base title"
+msgstr ""
+
+msgid "Choose a filter or the base title"
+msgstr ""
+
+msgid "Configure chart title"
+msgstr ""
+
+msgid "Enter a title template."
+msgstr ""
+
+msgid "Example: {{chart_title}} - {{country}}"
+msgstr ""
+
+msgid "Insert token"
+msgstr ""
+
+msgid "No native filters affect this chart."
+msgstr ""
+
+msgid "Save the dashboard to persist these changes."
+msgstr ""
+
+msgid "The base title is shown when a referenced filter has no value or no longer affects this chart."
+msgstr ""
+
+msgid "Title template"
+msgstr ""
+
+#, python-format
+msgid "Update or remove invalid tokens: %s"
+msgstr ""
+
+msgid "Use a dynamic title"
+msgstr ""
+
+msgid "Use tokens in the format {{filter_name}}."
+msgstr ""
+
 #, python-format
 msgid ""
 "\n"
@@ -19790,6 +19833,9 @@ msgid "Zoom level"
 msgstr ""
 
 msgid "Zoom level of the map"
+msgstr ""
+
+msgid "[ untitled chart ]"
 msgstr ""
 
 msgid "[ untitled dashboard ]"

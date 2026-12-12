@@ -5291,6 +5291,9 @@ msgstr "ฐาน"
 msgid "Base background"
 msgstr ""
 
+msgid "Base chart title"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, es,
 # ja, lv, mi, ru, sk, uk]
 #, fuzzy
@@ -5326,6 +5329,9 @@ msgstr "รูปแบบแผนที่เลเยอร์ฐาน ด�
 #, fuzzy
 msgid "Base slope"
 msgstr "ความลาดชันฐาน"
+
+msgid "Base title"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, es,
 # fr, ja, lv, mi, ru, sk, uk]
@@ -7026,6 +7032,9 @@ msgstr "เลือกฐานข้อมูล..."
 msgid "Choose a delimiter"
 msgstr "เลือกตัวคั่น"
 
+msgid "Choose a filter or the base title"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
@@ -8320,6 +8329,9 @@ msgstr "กำหนดค่าการรีเฟรชแดชบอร์
 #, fuzzy
 msgid "Configure caching and performance settings"
 msgstr "กำหนดค่าการแคชและการตั้งค่าประสิทธิภาพ"
+
+msgid "Configure chart title"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -13030,6 +13042,9 @@ msgstr "ป้อนรหัสผ่านใหม่"
 msgid "Enter a part of the object name"
 msgstr "ป้อนส่วนหนึ่งของชื่อออบเจ็กต์"
 
+msgid "Enter a title template."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Enter a value transform before validating against data."
@@ -13497,6 +13512,9 @@ msgstr "ตัวอย่าง"
 #, fuzzy
 msgid "Example export does not support charts or filters using semantic views."
 msgstr "การส่งออกตัวอย่างไม่รองรับแผนภูมิหรือตัวกรองที่ใช้มุมมองเชิงความหมาย"
+
+msgid "Example: {{chart_title}} - {{country}}"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
@@ -16481,6 +16499,9 @@ msgstr "แทรก URL ของเลเยอร์"
 #, fuzzy
 msgid "Insert Layer title"
 msgstr "แทรกชื่อเลเยอร์"
+
+msgid "Insert token"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, lv, ru,
 # uk]
@@ -20271,6 +20292,9 @@ msgstr "ไม่พบผลลัพธ์ที่ตรงกัน"
 #, fuzzy
 msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr "ไม่มีตัวกรองที่เพิ่มเข้ามาในแดชบอร์ดนี้ในขณะนี้"
+
+msgid "No native filters affect this chart."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -25365,6 +25389,9 @@ msgstr "บันทึกหรือยกเลิกการเปลี่
 msgid "Save query"
 msgstr "บันทึกคำค้นหา"
 
+msgid "Save the dashboard to persist these changes."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Save the dataset before validating against data."
@@ -29952,6 +29979,11 @@ msgstr ""
 msgid "The background color of the charts."
 msgstr "สีพื้นหลังของแผนภูมิ"
 
+msgid ""
+"The base title is shown when a referenced filter has no value or no "
+"longer affects this chart."
+msgstr ""
+
 #, python-format
 msgid ""
 "The bundle is missing a %(asset_type)s required by an imported asset. Re-"
@@ -34140,6 +34172,9 @@ msgstr "จำเป็นต้องมีชื่อเรื่อง"
 msgid "Title or Slug"
 msgstr "ชื่อเรื่องหรือ Slug"
 
+msgid "Title template"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, ja, lv,
 # ru, sk, uk]
 #, fuzzy
@@ -35352,6 +35387,10 @@ msgstr "ตั้งค่าการรีเฟรชอัตโนมัต
 msgid "Update chart"
 msgstr "อัปเดตแผนภูมิ"
 
+#, python-format
+msgid "Update or remove invalid tokens: %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pt, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -35502,6 +35541,9 @@ msgstr ""
 "ใช้ไวยากรณ์ Handlebars เพื่อสร้างคำแนะนำเครื่องมือที่กำหนดเอง "
 "ตัวแปรที่ใช้ได้จะขึ้นอยู่กับการเลือกเนื้อหาคำแนะนำเครื่องมือของคุณด้านบน"
 
+msgid "Use a dynamic title"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -35637,6 +35679,9 @@ msgstr "ใช้ส่วนนี้หากคุณต้องการส
 #, fuzzy
 msgid "Use this to define a static color for all circles"
 msgstr "ใช้สิ่งนี้เพื่อกำหนดสีคงที่สำหรับทุกวงกลม"
+
+msgid "Use tokens in the format {{filter_name}}."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -38409,6 +38454,9 @@ msgstr "ระดับซูม"
 #, fuzzy
 msgid "Zoom level of the map"
 msgstr "ระดับซูมของแผนที่"
+
+msgid "[ untitled chart ]"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
