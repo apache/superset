@@ -1,6 +1,9 @@
 ---
 blank_issues_enabled: false
 contact_links:
+  - name: SIP (Superset Improvement Proposal)
+    url: https://github.com/apache/superset/discussions/new?category=stage-01-draft-sips
+    about: Propose a major change to Superset's code or process. SIPs live in GitHub Discussions; see SIP-0 for the process.
   - name: Feature Request
     url: https://github.com/apache/superset/discussions/new?category=ideas
     about: Propose a feature request to the Superset community
