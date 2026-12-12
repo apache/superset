@@ -20,15 +20,30 @@ import {
   CategoricalColorNamespace,
   CategoricalColorScale,
   ChartProps,
+  DataRecord,
   SqlaFormData,
   VizType,
 } from '@superset-ui/core';
+import type { GaugeSeriesOption } from 'echarts/charts';
+import type { GaugeDataItemOption } from 'echarts/types/src/chart/gauge/GaugeSeries';
 import { supersetTheme } from '@apache-superset/core/theme';
 import transformProps, {
   getIntervalBoundsAndColors,
 } from '../../src/Gauge/transformProps';
 import { FONT_SIZE_MULTIPLIERS, OFFSETS } from '../../src/Gauge/constants';
 import { EchartsGaugeChartProps } from '../../src/Gauge/types';
+
+type GaugeTestSeries = Omit<GaugeSeriesOption, 'radius' | 'data'> & {
+  radius: number;
+  data: GaugeDataItemOption[];
+};
+
+const extractFirstGaugeSeries = (
+  echartOptions: ReturnType<typeof transformProps>['echartOptions'],
+): GaugeTestSeries => {
+  const [series] = echartOptions.series as GaugeTestSeries[];
+  return series;
+};
 
 describe('Echarts Gauge transformProps', () => {
   const baseFormData: SqlaFormData = {
@@ -837,8 +852,8 @@ describe('Min/Max calculation and axis labels', () => {
       theme: supersetTheme,
     });
     const legacyResult = transformProps(legacyProps as EchartsGaugeChartProps);
-    const [legacySeries] = (legacyResult.echartOptions as any).series;
-    expect(legacySeries.axisLabel.show).toBe(true);
+    const legacySeries = extractFirstGaugeSeries(legacyResult.echartOptions);
+    expect(legacySeries.axisLabel?.show).toBe(true);
 
     const explicitFormData: SqlaFormData = {
       ...baseFormData,
@@ -856,8 +871,10 @@ describe('Min/Max calculation and axis labels', () => {
     const explicitResult = transformProps(
       explicitProps as EchartsGaugeChartProps,
     );
-    const [explicitSeries] = (explicitResult.echartOptions as any).series;
-    expect(explicitSeries.axisLabel.show).toBe(true);
+    const explicitSeries = extractFirstGaugeSeries(
+      explicitResult.echartOptions,
+    );
+    expect(explicitSeries.axisLabel?.show).toBe(true);
 
     const undefinedFormData: SqlaFormData = {
       ...baseFormData,
@@ -875,8 +892,10 @@ describe('Min/Max calculation and axis labels', () => {
     const undefinedResult = transformProps(
       undefinedProps as EchartsGaugeChartProps,
     );
-    const [undefinedSeries] = (undefinedResult.echartOptions as any).series;
-    expect(undefinedSeries.axisLabel.show).toBe(true);
+    const undefinedSeries = extractFirstGaugeSeries(
+      undefinedResult.echartOptions,
+    );
+    expect(undefinedSeries.axisLabel?.show).toBe(true);
   });
 
   test('sets axisLabel.show to false when showAxisLabel is false while keeping detail and title intact', () => {
@@ -903,12 +922,12 @@ describe('Min/Max calculation and axis labels', () => {
     });
 
     const result = transformProps(chartProps as EchartsGaugeChartProps);
-    const [series] = (result.echartOptions as any).series;
+    const series = extractFirstGaugeSeries(result.echartOptions);
 
-    expect(series.axisLabel.show).toBe(false);
+    expect(series.axisLabel?.show).toBe(false);
     expect(series.detail).toBeDefined();
-    expect(series.data[0].detail.show).not.toBe(false);
-    expect(series.data[0].title.show).not.toBe(false);
+    expect(series.data[0].detail?.show).not.toBe(false);
+    expect(series.data[0].title?.show).not.toBe(false);
     expect(series.data[0].name).toBe('year: 2024');
   });
 
@@ -932,10 +951,10 @@ describe('Min/Max calculation and axis labels', () => {
     });
 
     const result = transformProps(chartProps as EchartsGaugeChartProps);
-    const [series] = (result.echartOptions as any).series;
+    const series = extractFirstGaugeSeries(result.echartOptions);
 
-    expect(series.axisLabel.show).toBe(false);
-    expect(series.axisLine.lineStyle.color).toEqual([
+    expect(series.axisLabel?.show).toBe(false);
+    expect(series.axisLine?.lineStyle?.color).toEqual([
       [0.5, '#ff0000'],
       [1, '#00ff00'],
     ]);
@@ -983,7 +1002,7 @@ const getGaugeSeries = (
   }: {
     width?: number;
     height?: number;
-    queriesData?: Array<{ colnames: string[]; data: Record<string, any>[] }>;
+    queriesData?: Array<{ colnames: string[]; data: DataRecord[] }>;
   } = {},
 ) => {
   const chartProps = new ChartProps({
@@ -997,7 +1016,7 @@ const getGaugeSeries = (
     theme: supersetTheme,
   });
   const result = transformProps(chartProps as EchartsGaugeChartProps);
-  return (result.echartOptions as any).series[0];
+  return extractFirstGaugeSeries(result.echartOptions);
 };
 
 test('preserves the exact legacy radius when showAxisLabel is true, omitted, or null', () => {
@@ -1018,7 +1037,7 @@ test('preserves the exact legacy radius when showAxisLabel is true, omitted, or 
   expect(legacySeries.radius).toBeCloseTo(expectedLegacyRadius, 5);
   expect(explicitTrueSeries.radius).toBe(legacySeries.radius);
   expect(undefinedSeries.radius).toBe(legacySeries.radius);
-  expect(nullSeries.axisLabel.show).toBe(true);
+  expect(nullSeries.axisLabel?.show).toBe(true);
   expect(nullSeries.radius).toBe(legacySeries.radius);
 });
 
@@ -1114,7 +1133,7 @@ test('does not shrink outer radius by stacked axisLineWidth for multi-series ove
     },
   );
 
-  expect(multiSeries.axisLine.lineStyle.width).toBe(3 * fontSize);
+  expect(multiSeries.axisLine?.lineStyle?.width).toBe(3 * fontSize);
   expect(multiSeries.radius).toBe(singleSeries.radius);
   expect(multiSeries.radius).toBe(halfMinDimension - OFFSETS.ticksFromLine);
 });
