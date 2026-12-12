@@ -581,10 +581,7 @@ def _semantic_view_ranges(
     gives no entry: the mapper raises its own error before the provider runs.
     """
     # pylint: disable=import-outside-toplevel
-    from superset.semantic_layers.dimension_resolution import (
-        DimensionUsage,
-        resolve_dimensions,
-    )
+    from superset.semantic_layers.dimension_resolution import dimensions_by_name
     from superset.semantic_layers.exceptions import (
         discover_dimensions,
         DiscoveryTarget,
@@ -601,9 +598,8 @@ def _semantic_view_ranges(
     if not temporal:
         return []
     view = cast(SemanticView, datasource)
-    dimensions = resolve_dimensions(
-        discover_dimensions(lambda: view.implementation, DiscoveryTarget.of(view)),
-        usage=DimensionUsage.FILTER,
+    dimensions = dimensions_by_name(
+        discover_dimensions(lambda: view.implementation, DiscoveryTarget.of(view))
     )
     validated = cast(Any, query_object)
     axis = _get_time_axis_column(validated, dimensions)

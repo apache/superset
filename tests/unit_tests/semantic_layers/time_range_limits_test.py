@@ -34,6 +34,7 @@ from pytest_mock import MockerFixture
 from superset_core.semantic_layers.layer import SemanticLayer
 from superset_core.semantic_layers.types import (
     Dimension,
+    GrainDefault,
     Grains,
 )
 from superset_core.semantic_layers.view import SemanticView as SemanticViewABC
@@ -345,6 +346,47 @@ def test_a_filter_grain_widens_the_range_it_bounds(
     if status == 400:
         assert reason(response) == "MAX_SPAN_EXCEEDED"
         assert view.queries == []
+
+
+class GrainRequiredView(TimedOrdersView):
+    """``TimedOrdersView`` with a dimension that needs an explicit filter grain."""
+
+    def get_dimensions(self) -> set[Dimension]:
+        return {
+            *super().get_dimensions(),
+            Dimension(
+                "fiscal_period",
+                "fiscal_period",
+                pa.timestamp("us"),
+                grains=frozenset({Grains.MONTH}),
+                ungrained_filter=GrainDefault.REJECT,
+            ),
+        }
+
+
+@freeze_time(NOW)
+@pytest.mark.usefixtures("full_api_access", "flag_on", "look_back_30")
+@pytest.mark.parametrize(
+    "value,status,code",
+    [(RECENT, 200, None), (OLD, 400, "MAX_LOOK_BACK_EXCEEDED")],
+)
+def test_a_dimension_that_needs_a_filter_grain_does_not_stop_the_check(
+    client: FlaskClient,
+    stub_layer: type[SemanticLayer[Any, Any]],
+    mocker: MockerFixture,
+    value: str,
+    status: int,
+    code: str | None,
+) -> None:
+    view = GrainRequiredView()
+    serve(mocker, view)
+    response = client.post(
+        "/api/v1/chart/data",
+        json=body(columns=[X_AXIS], filters=[tr("order_date", value)]),
+    )
+    assert response.status_code == status, response.json
+    assert reason(response) == code
+    assert bool(view.queries) == (status == 200)
 
 
 @freeze_time(NOW)
