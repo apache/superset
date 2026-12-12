@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-11 16:33-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -347,6 +347,10 @@ msgstr ""
 
 #, python-format
 msgid "%s (copy from %s)"
+msgstr ""
+
+#, python-format
+msgid "%s (missing)"
 msgstr ""
 
 #, python-format
@@ -2543,10 +2547,10 @@ msgstr ""
 msgid "Apply filters"
 msgstr ""
 
-msgid "Apply or Discard the changes from \"Sync columns from source\" first."
+msgid "Apply metrics on"
 msgstr ""
 
-msgid "Apply metrics on"
+msgid "Apply or Discard the changes from \"Sync columns from source\" first."
 msgstr ""
 
 msgid "Apply the level 1 date range to this level's time column."
@@ -4791,6 +4795,9 @@ msgstr ""
 msgid "Couldn't load %s —"
 msgstr ""
 
+msgid "Couldn't validate the selected fields. Check the selection and try again."
+msgstr ""
+
 msgid "Couldn't validate this semantic view: it may not exist, or the semantic layer is unreachable."
 msgstr ""
 
@@ -6019,6 +6026,12 @@ msgstr ""
 msgid "Deselect the items you cannot modify and try again."
 msgstr ""
 
+msgid "Deselected series"
+msgstr ""
+
+msgid "Deselected series opacity"
+msgstr ""
+
 msgid "Design with"
 msgstr ""
 
@@ -6796,6 +6809,9 @@ msgstr ""
 msgid "Enable server side pagination of results (experimental feature)"
 msgstr ""
 
+msgid "Enable the Highlight button in the legend."
+msgstr ""
+
 msgid "Enables rendering of icons for GeoJSON points"
 msgstr ""
 
@@ -7251,6 +7267,9 @@ msgid "Expires on"
 msgstr ""
 
 msgid "Explicit formats validate all values against bundled boundaries. Supported countries: USA, Canada, Australia, Japan, UK. Unrecognized or ambiguous values fail rather than displaying blank regions."
+msgstr ""
+
+msgid "Explicit grain required"
 msgstr ""
 
 msgid "Explore"
@@ -8169,9 +8188,6 @@ msgstr ""
 msgid "Grace period"
 msgstr ""
 
-msgid "Grain"
-msgstr ""
-
 msgid "Graph Chart"
 msgstr ""
 
@@ -8349,6 +8365,9 @@ msgid "High price"
 msgstr ""
 
 msgid "Highest value for each period."
+msgstr ""
+
+msgid "Highlight"
 msgstr ""
 
 msgid "Histogram"
@@ -10419,10 +10438,19 @@ msgstr ""
 msgid "Named instances can't be entered as the host. Enter only the host and the port the instance listens on, or connect with a SQLAlchemy URI instead."
 msgstr ""
 
+msgid "Native"
+msgstr ""
+
+msgid "Native allowed"
+msgstr ""
+
 msgid "Native filter column is required"
 msgstr ""
 
 msgid "Native filter values has no values"
+msgstr ""
+
+msgid "Native grain"
 msgstr ""
 
 msgid "Need help? Learn how to connect your database"
@@ -10726,6 +10754,9 @@ msgstr ""
 
 #, python-format
 msgid "No semantic views were deleted because other assets depend on %s."
+msgstr ""
+
+msgid "No series available"
 msgstr ""
 
 msgid "No sort (original order)"
@@ -11036,6 +11067,9 @@ msgstr ""
 msgid "Older history exists but is beyond what can be shown here."
 msgstr ""
 
+msgid "Omitted grain"
+msgstr ""
+
 msgid "On Grace"
 msgstr ""
 
@@ -11164,6 +11198,9 @@ msgstr ""
 msgid "Opacity of bubbles, 0 means completely transparent, 1 means opaque"
 msgstr ""
 
+msgid "Opacity of deselected series."
+msgstr ""
+
 msgid "Opacity, expects values between 0 and 100"
 msgstr ""
 
@@ -11248,6 +11285,9 @@ msgid "Optional if your workgroup sets a result location."
 msgstr ""
 
 msgid "Optional metric drawn as a target tick on each row, using that row's own value, e.g. a per-region quota."
+msgstr ""
+
+msgid "Optional metric that scales each arc between the minimum and maximum width. Rows are grouped by start and end point, plus the dimension and tooltip columns."
 msgstr ""
 
 msgid "Optional metric used to scale the size of each dot. Dot areas are scaled linearly between the minimum and maximum dot size."
@@ -12220,6 +12260,13 @@ msgstr ""
 msgid "Re-pick fields for this chart"
 msgstr ""
 
+msgid "Re-select fields"
+msgstr ""
+
+#, python-format
+msgid "Re-select fields for %s"
+msgstr ""
+
 msgid "Read from the token's exp claim."
 msgstr ""
 
@@ -13089,6 +13136,9 @@ msgstr ""
 msgid "Run selection"
 msgstr ""
 
+msgid "Run the chart to load series"
+msgstr ""
+
 msgid "Running"
 msgstr ""
 
@@ -13282,6 +13332,9 @@ msgid "Save dashboard"
 msgstr ""
 
 msgid "Save dataset"
+msgstr ""
+
+msgid "Save fields"
 msgstr ""
 
 msgid "Save for this session"
@@ -13884,6 +13937,9 @@ msgstr ""
 msgid "Select semantic views"
 msgstr ""
 
+msgid "Select series"
+msgstr ""
+
 msgid "Select shape for computing values. \"FIXED\" sets all zoom levels to the same size. \"LINEAR\" increases sizes linearly based on specified slope. \"EXP\" increases sizes exponentially based on specified exponent"
 msgstr ""
 
@@ -13921,6 +13977,9 @@ msgid "Select the fixed color"
 msgstr ""
 
 msgid "Select the geojson column"
+msgstr ""
+
+msgid "Select the legend series to fade."
 msgstr ""
 
 msgid "Select the map tile provider. MapLibre is open-source and requires no API key. Mapbox requires MAPBOX_API_KEY to be configured in Superset."
@@ -13979,10 +14038,6 @@ msgstr ""
 msgid "Semantic colors"
 msgstr ""
 
-#, python-format
-msgid "Semantic dimension '%(name)s' has ambiguous variants for grain '%(grain)s'. Use one dimension per name and grain."
-msgstr ""
-
 msgid "Semantic layer"
 msgstr ""
 
@@ -14035,6 +14090,15 @@ msgid "Semantic view could not be updated."
 msgstr ""
 
 msgid "Semantic view does not exist"
+msgstr ""
+
+msgid "Semantic view fields could not be updated"
+msgstr ""
+
+msgid "Semantic view fields could not be updated. Please try again."
+msgstr ""
+
+msgid "Semantic view fields updated"
 msgstr ""
 
 msgid "Semantic view parameters are invalid."
@@ -14261,9 +14325,6 @@ msgid_plural "Show %s more changes"
 msgstr[0] ""
 msgstr[1] ""
 
-msgid "Show All/Invert buttons in legend"
-msgstr ""
-
 msgid "Show Bubbles"
 msgstr ""
 
@@ -14271,6 +14332,9 @@ msgid "Show CREATE VIEW statement"
 msgstr ""
 
 msgid "Show Dashboard"
+msgstr ""
+
+msgid "Show Highlight button in legend"
 msgstr ""
 
 msgid "Show Labels"
@@ -14361,6 +14425,9 @@ msgid "Show column summaries"
 msgstr ""
 
 msgid "Show columns subtotal"
+msgstr ""
+
+msgid "Show control buttons in legend"
 msgstr ""
 
 msgid "Show empty columns"
@@ -15126,6 +15193,9 @@ msgstr ""
 msgid "Supported databases"
 msgstr ""
 
+msgid "Supported grains"
+msgstr ""
+
 #, python-format
 msgid "Swap %s"
 msgstr ""
@@ -15790,15 +15860,11 @@ msgid "The default catalog that should be used for the connection."
 msgstr ""
 
 #, python-format
-msgid ""
-"The default datetime column \"%s\" is not a column of this dataset. "
-"Choose another default datetime column."
+msgid "The default datetime column \"%s\" is not a column of this dataset. Choose another default datetime column."
 msgstr ""
 
 #, python-format
-msgid ""
-"The default datetime column \"%s\" will be removed. Choose another "
-"default datetime column."
+msgid "The default datetime column \"%s\" will be removed. Choose another default datetime column."
 msgstr ""
 
 msgid "The default schema that should be used for the connection."
@@ -17216,6 +17282,9 @@ msgstr ""
 msgid "This may be triggered by:"
 msgstr ""
 
+msgid "This metric can only be filtered on whole time periods, such as whole days or months. Choose a time range that starts and ends on those period boundaries, for example a calendar range such as \"previous calendar month\" or \"previous calendar year\", or remove the time range. A filter with <= or > on a date or time must use >= and < on period starts instead, for example < 2024-02-01 rather than <= 2024-01-31."
+msgstr ""
+
 msgid "This metric is a count, but its D3 format is a percentage. Percent formats multiply the value by 100, which will make a raw count render as a misleadingly large number."
 msgstr ""
 
@@ -17323,6 +17392,9 @@ msgid "This semantic provider cannot apply the requested offset. Turn off pagina
 msgstr ""
 
 msgid "This semantic provider does not support this query. Remove unsupported filters or grouping and try again."
+msgstr ""
+
+msgid "This semantic view configuration version or its selected fields are no longer supported. Ask the semantic view's owner to open it, click Re-select fields and save."
 msgstr ""
 
 msgid "This semantic view does not support server pagination."
@@ -17625,7 +17697,7 @@ msgid_plural "To request access, reach out to the chart owners: %s."
 msgstr[0] ""
 msgstr[1] ""
 
-msgid "Toggle to show/hide the \"All/Invert\" buttons in the legend."
+msgid "Toggle to show/hide the All, Invert, and Highlight buttons in the legend."
 msgstr ""
 
 msgid "Token Request URI"
@@ -19106,6 +19178,15 @@ msgid "Widgets this draft changes were changed since; start a new draft."
 msgstr ""
 
 msgid "Width"
+msgstr ""
+
+msgid "Width metric"
+msgstr ""
+
+msgid "Width of the arc with the highest width metric value, in pixels."
+msgstr ""
+
+msgid "Width of the arc with the lowest width metric value, in pixels. Arcs with no value use this width."
 msgstr ""
 
 msgid "Width of the confidence interval. Should be between 0 and 1"

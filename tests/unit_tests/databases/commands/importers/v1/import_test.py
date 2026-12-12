@@ -597,7 +597,7 @@ def test_import_database_malformed_credentials_valueerror_during_backfill_is_non
     session: Session,
 ) -> None:
     """
-    Regression for SUPERSET-PYTHON-1D8J: a BigQuery database imported with a
+    Regression test: a BigQuery database imported with a
     malformed/truncated service-account private key raises a bare
     ``ValueError`` (eg "Unable to load PEM file ... MalformedFraming") straight
     out of the ``google-auth``/``cryptography`` stack when

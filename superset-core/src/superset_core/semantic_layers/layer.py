@@ -233,6 +233,23 @@ class SemanticLayer(ABC, Generic[ConfigT, SemanticViewT]):
         schema, used to restrict the semantic views returned.
         """
 
+    def prepare_view_configuration(
+        self, name: str, configuration: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Normalize a view configuration before validation and persistence.
+
+        The host calls this when a view is created, when its fields are
+        re-selected, and once per view when it lists the views a layer offers
+        (to tell already-added views apart). Return a new dictionary; the host
+        persists it as the view's configuration. Keep it pure, deterministic,
+        idempotent, cheap and stable across provider versions, and do not raise
+        on listing input: one raise fails the whole listing.
+
+        Stored-view reconstruction and import/export must not call this hook:
+        provider format migrations are explicit application-owned operations.
+        """
+        return configuration.copy()
+
     @abstractmethod
     def get_semantic_view(
         self,
