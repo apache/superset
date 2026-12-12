@@ -102,34 +102,44 @@ def _scan_possible(  # noqa: C901
     metric_columns: dict[str, frozenset[str]],
     hits: Hits,
     depth: int = 0,
+    shadow: bool = True,
 ) -> None:
     if depth > MAX_DEPTH:
         return
     if isinstance(value, str):
         lowered = value.lower()
-        if lowered in metric_columns:
-            for name in metric_columns[lowered]:
-                _add(hits, name, POSSIBLE)
-        elif lowered in wanted:
+        for name in metric_columns.get(lowered, ()):
+            _add(hits, name, POSSIBLE)
+        # A saved-metric name only shadows a same-named column where a
+        # metric is expected; elsewhere the string names the column.
+        if lowered in wanted and not (shadow and lowered in metric_columns):
             _add(hits, lowered, POSSIBLE)
         if value.startswith("["):
             try:
                 decoded = json.loads(value)
             except (ValueError, RecursionError):
                 return
-            _scan_possible(decoded, wanted, engine, metric_columns, hits, depth + 1)
+            _scan_possible(
+                decoded, wanted, engine, metric_columns, hits, depth + 1, shadow
+            )
     elif isinstance(value, list):
         for entry in value:
-            _scan_possible(entry, wanted, engine, metric_columns, hits, depth + 1)
+            _scan_possible(
+                entry, wanted, engine, metric_columns, hits, depth + 1, shadow
+            )
     elif isinstance(value, dict):
         if isinstance(sql := value.get("sqlExpression"), str):
-            for name in _expression_columns(sql, engine) & wanted:
+            for name in _expand(
+                _expression_columns(sql, engine), wanted, metric_columns
+            ):
                 _add(hits, name, POSSIBLE)
         for key, entry in value.items():
             if isinstance(key, str) and key.lower() in wanted:
                 _add(hits, key.lower(), POSSIBLE)
             if key not in VALUE_KEYS:
-                _scan_possible(entry, wanted, engine, metric_columns, hits, depth + 1)
+                _scan_possible(
+                    entry, wanted, engine, metric_columns, hits, depth + 1, shadow
+                )
 
 
 def scan_chart_params(
@@ -143,10 +153,18 @@ def scan_chart_params(
         _scan_exact(params.get(key), wanted, hits, key in COLUMN_PARAM_KEYS)
     for key, value in params.items():
         if key in SQL_PARAM_KEYS and isinstance(value, str):
-            for name in _expression_columns(value, engine) & wanted:
+            derived = metric_columns or {}
+            for name in _expand(_expression_columns(value, engine), wanted, derived):
                 _add(hits, name, POSSIBLE)
         elif key not in IGNORED_PARAM_KEYS:
-            _scan_possible(value, wanted, engine, metric_columns or {}, hits)
+            _scan_possible(
+                value,
+                wanted,
+                engine,
+                metric_columns or {},
+                hits,
+                shadow="metric" in key.lower(),
+            )
     return hits
 
 
@@ -174,6 +192,48 @@ def scan_dashboard_filters(
     return found
 
 
+def _expand(
+    names: frozenset[str], wanted: set[str], derived: dict[str, frozenset[str]]
+) -> set[str]:
+    """Wanted columns in ``names``, plus those behind derived names in it."""
+    found = set(names & wanted)
+    for name in names:
+        found |= derived.get(name, frozenset())
+    return found
+
+
+def _dataset_references(
+    dataset: SqlaTable, wanted: set[str], engine: str | None
+) -> tuple[
+    list[tuple[str, frozenset[str]]],
+    list[tuple[str, frozenset[str]]],
+    dict[str, frozenset[str]],
+]:
+    """Calculated columns and metrics referencing a wanted column.
+
+    Also returns the wanted columns behind each calculated column and metric
+    name, so a chart or metric using one of them by name is reported too.
+    """
+    derived: dict[str, frozenset[str]] = {}
+    calculated: list[tuple[str, frozenset[str]]] = []
+    for column in dataset.columns:
+        if column.expression and (
+            hit := _expression_columns(column.expression, engine) & wanted
+        ):
+            derived[column.column_name.lower()] = hit
+            calculated.append((column.column_name, hit))
+
+    metrics: list[tuple[str, frozenset[str]]] = []
+    metric_columns: dict[str, frozenset[str]] = {}
+    for metric in dataset.metrics:
+        names = _expression_columns(metric.expression or "", engine)
+        hit = frozenset(_expand(names, wanted, derived))
+        metric_columns[metric.metric_name.lower()] = hit
+        if hit:
+            metrics.append((metric.metric_name, hit))
+    return calculated, metrics, {**derived, **metric_columns}
+
+
 def find_column_usage(
     dataset: SqlaTable,
     columns: Iterable[str],
@@ -194,21 +254,16 @@ def find_column_usage(
         }
         return {**fields, "columns": matched}
 
-    metric_columns: dict[str, frozenset[str]] = {}
-    metrics: list[dict[str, Any]] = []
-    for metric in dataset.metrics:
-        hit = _expression_columns(metric.expression or "", engine) & wanted
-        metric_columns[metric.metric_name.lower()] = hit
-        if hit:
-            metrics.append(
-                entry(dict.fromkeys(hit, POSSIBLE), metric_name=metric.metric_name)
-            )
-
+    calculated_hits, metric_hits, metric_columns = _dataset_references(
+        dataset, wanted, engine
+    )
     calculated = [
-        entry(dict.fromkeys(hit, POSSIBLE), column_name=column.column_name)
-        for column in dataset.columns
-        if column.expression
-        and (hit := _expression_columns(column.expression, engine) & wanted)
+        entry(dict.fromkeys(hit, POSSIBLE), column_name=name)
+        for name, hit in calculated_hits
+    ]
+    metrics = [
+        entry(dict.fromkeys(hit, POSSIBLE), metric_name=name)
+        for name, hit in metric_hits
     ]
 
     chart_rows: list[dict[str, Any]] = []

@@ -190,3 +190,36 @@ def test_saved_metric_name_is_not_a_column_mention() -> None:
         {"metrics": ["count"]}, {"count"}, metric_columns={"count": frozenset()}
     )
     assert hits == {}
+
+
+def test_usage_through_calculated_column() -> None:
+    dataset: Any = SimpleNamespace(
+        id=1,
+        database=SimpleNamespace(backend="postgresql"),
+        metrics=[SimpleNamespace(metric_name="total", expression="SUM(double)")],
+        columns=[
+            SimpleNamespace(column_name="amount", expression=None),
+            SimpleNamespace(column_name="double", expression="amount * 2"),
+        ],
+    )
+    charts: Any = [
+        SimpleNamespace(id=10, slice_name="a", params='{"groupby": ["double"]}'),
+        SimpleNamespace(id=11, slice_name="b", params='{"metrics": ["total"]}'),
+        SimpleNamespace(
+            id=12,
+            slice_name="c",
+            params='{"metrics": [{"sqlExpression": "MAX(double)"}]}',
+        ),
+    ]
+    usage = find_column_usage(dataset, ["amount"], charts, [])
+    assert usage["metrics"] == [
+        {"metric_name": "total", "columns": {"amount": POSSIBLE}}
+    ]
+    assert [chart["id"] for chart in usage["charts"]] == [10, 11, 12]
+
+
+def test_metric_name_shadows_column_only_in_metric_params() -> None:
+    hits = scan_chart_params(
+        {"groupbyRows": ["count"]}, {"count"}, metric_columns={"count": frozenset()}
+    )
+    assert hits == {"count": POSSIBLE}
