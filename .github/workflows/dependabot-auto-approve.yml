@@ -11,12 +11,10 @@ name: Auto-approve Dependabot patch bumps
 # flipping that is a separate, repo-wide decision this workflow doesn't
 # make on its own. Branch protection also still requires 1 approving
 # review; this just means that review can already exist by the time a
-# human looks at the PR, for the (large majority of) ecosystems whose
-# files aren't matched by any CODEOWNERS pattern. One ecosystem - the npm
-# bump under .github/actions - matches the /.github/ CODEOWNERS entry, so
-# those PRs will still need a human owner's approval regardless of this
-# workflow; it posts a review there too, but that alone won't satisfy the
-# code-owner requirement.
+# human looks at the PR. One ecosystem - the npm bump under
+# .github/actions - matches the `hold:audit-gha` paths on the Audit Hold
+# Paths wiki page, so those PRs stay blocked by that hold label until a
+# human reviewer removes it, regardless of this workflow's review.
 on:
   pull_request:
     types: [opened, synchronize]

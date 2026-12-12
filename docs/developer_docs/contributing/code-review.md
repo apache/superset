@@ -62,7 +62,7 @@ git diff upstream/master
 
 #### Auto-Assignment
 
-GitHub will automatically request reviews based on CODEOWNERS file.
+CI requests reviews based on the paths a PR changes. The reviewers for each path-based label are listed on the project wiki (see [Automatically Applied Labels](./guidelines.md#automatically-applied-labels)), and a review is requested from them when the PR gets that label.
 
 #### Manual Assignment
 
