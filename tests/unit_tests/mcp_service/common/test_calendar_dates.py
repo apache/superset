@@ -152,7 +152,9 @@ def test_recorded_calendar_requests_replay_to_the_full_period(
     args: dict[str, Any], expected: tuple[datetime, datetime]
 ) -> None:
     # As recorded, the explicit range stops a day short of the period.
-    assert _bounds(GetTableRequest(**args).time_range)[1] < expected[1]
+    recorded_end = _bounds(GetTableRequest(**args).time_range)[1]
+    assert recorded_end is not None
+    assert recorded_end < expected[1]
 
     start, end = (part.strip() for part in args["time_range"].split(" : "))
     replay = {key: value for key, value in args.items() if key != "time_range"}

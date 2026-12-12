@@ -36,3 +36,16 @@ test('Arc buildQuery is timeseries only when time_grain_sqla is set', () => {
   }).queries;
   expect(query.is_timeseries).toBe(true);
 });
+
+test('Arc buildQuery adds the width metric when one is set', () => {
+  const [query] = buildQuery({
+    ...baseFormData,
+    width_metric: 'count',
+  }).queries;
+  expect(query.metrics).toEqual(['count']);
+});
+
+test('Arc buildQuery adds no metrics without a width metric', () => {
+  const [query] = buildQuery(baseFormData).queries;
+  expect(query.metrics ?? []).toEqual([]);
+});

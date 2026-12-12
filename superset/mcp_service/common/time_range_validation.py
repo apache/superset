@@ -37,7 +37,7 @@ from superset.utils.date_parser import get_since_until
 # An explicit "<start> : <end>" range excludes its end. These shared texts keep
 # tool descriptions consistent about that, and point callers asking for a
 # calendar period at the inclusive start_date/end_date fields where offered.
-EXPLICIT_RANGE_EXAMPLE = "'2024-01-01 : 2025-01-01' (end excluded: all of 2024)"
+EXPLICIT_RANGE_EXAMPLE = "'2024-01-01 : 2025-01-01' (end excluded)"
 START_DATE_DESCRIPTION = "First day to include (YYYY-MM-DD). Use with end_date."
 END_DATE_DESCRIPTION = (
     "Last day to include (YYYY-MM-DD): August 2025 is 2025-08-01 to 2025-08-31."

@@ -109,6 +109,10 @@ class DimensionInfo(BaseModel):
     is_dttm: bool = False
     groupby: bool = True
     filterable: bool = True
+    grains: list[str] | None = None
+    allows_default_grain: bool | None = None
+    omitted_grain: str | None = None
+    ungrained_filter: str | None = None
     source: Literal["builtin", "external"] = "builtin"
 
 
@@ -254,6 +258,15 @@ class GetTableFilter(BaseModel):
         description="Filter value. Use a list for 'IN'/'NOT IN' operators.",
     )
 
+    grain: str | None = Field(
+        default=None,
+        description=(
+            "Semantic-view ISO grain; null is native, omit for the default. "
+            "Compares whole buckets with ==, !=, IN, NOT IN; refused on ranges "
+            "(>, >=, <, <=, TEMPORAL_RANGE), which compare raw values."
+        ),
+    )
+
     @model_validator(mode="after")
     def _validate_temporal_range_val(self) -> "GetTableFilter":
         """Validate a filter comparator before it reaches the shared parser.
@@ -300,6 +313,13 @@ class GetTableRequest(BaseModel):
     dimensions: list[str] = Field(
         default_factory=list,
         description="Dimension or column names to group by.",
+    )
+    dimension_grains: dict[str, str | None] = Field(
+        default_factory=dict,
+        description=(
+            "Semantic-view ISO grains by selected dimension; null is native, "
+            "omitted keys use defaults."
+        ),
     )
     filters: list[GetTableFilter] = Field(
         default_factory=list,
@@ -442,6 +462,13 @@ class GetCompatibleDimensionsRequest(BaseModel):
         default_factory=list,
         description="Dimension names already selected.",
     )
+    dimension_grains: dict[str, str | None] = Field(
+        default_factory=dict,
+        description=(
+            "Explicit grains by selected dimension name; null means native, "
+            "omitted keys use the declared default. External semantic views only."
+        ),
+    )
     dataset_id: int | None = Field(
         default=None,
         description="Built-in dataset ID to query. Provide either this or view_id.",
@@ -475,6 +502,13 @@ class GetCompatibleMetricsRequest(BaseModel):
     selected_dimensions: list[str] = Field(
         default_factory=list,
         description="Dimension names already selected.",
+    )
+    dimension_grains: dict[str, str | None] = Field(
+        default_factory=dict,
+        description=(
+            "Explicit grains by selected dimension name; null means native, "
+            "omitted keys use the declared default. External semantic views only."
+        ),
     )
     dataset_id: int | None = Field(
         default=None,

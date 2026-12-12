@@ -24,6 +24,28 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Chart-data responses (`/api/v1/chart/data`, `/datasource/samples`,
+  `POST /api/v1/datasource/<type>/<id>/query` and the legacy `/api/v1/query/`)
+  include the generated SQL under `query` only when the requesting role has
+  the `can view query on Dashboard` permission. This was previously enforced
+  for embedded guest tokens only; it now applies to every role, including
+  Public. Admin, Alpha and Gamma hold the permission by default, as does a
+  Public role copied from Gamma through `PUBLIC_ROLE_LIKE = "Gamma"`, so they
+  see no change. Custom roles, and a Public role assembled by hand with
+  `PUBLIC_ROLE_LIKE` unset, that lack the permission receive chart data
+  without the SQL, and "View query" in Explore comes back empty for them
+  ("Run in SQL Lab" reports that no SQL query was found). To keep the
+  previous behavior for such a role, grant it `can view query on Dashboard`.
+- The built-in Public role (`PUBLIC_ROLE_LIKE = "Public"`) does not carry
+  `can view query on Dashboard`, so anonymous viewers no longer receive the
+  generated SQL. Granting the permission to that role by hand does not last:
+  `superset init` resets the built-in Public role to its defaults and removes
+  it. To keep the SQL for anonymous viewers, create a custom role with the
+  Public role's permissions plus `can view query on Dashboard` and set
+  `PUBLIC_ROLE_LIKE` to that role's name. `superset init` then copies the
+  custom role onto Public (keeping dataset grants already on Public) instead
+  of resetting it; permissions added to the built-in Public defaults in later
+  releases need to be added to the custom role by hand.
 - Changing a chart's datasource with `PUT /api/v1/chart/<id>` without supplying
   `query_context` clears its saved query context. Send a context for the new
   datasource in the same request, or re-save the chart in Explore before using
@@ -46,6 +68,57 @@ assists people when migrating to a new version.
   dashboard as YAML can no longer export it as an example. Run `superset init`
   to create the permission, and grant it to additional roles if needed.
 
+- Semantic-layer providers may now refuse a grained query they cannot answer
+  exactly instead of approximating it: for example an equality or membership
+  filter the backend cannot compare by bucket, a time range that does not start
+  and end on the metric's period boundaries (`UNALIGNED_TIME_RANGE`), or a grain
+  the provider no longer offers. Charts saved on such a query show an error and
+  must be edited. Each refusal the provider returns while running a chart
+  query is logged at WARNING as
+  `Semantic query rejected: code=<code> view=<name> provider=<type>`, with no
+  filter values, so operators can list them by code.
+- The semantic provider SDK replaces per-grain `Dimension` variants with one
+  catalog dimension declaring `grains` and explicit omission defaults. Query
+  operands use composed `DimensionSelection(dimension, grain)` values, including
+  filters, order/group limits, value lookups and compatibility inputs. This is a
+  breaking SDK contract: every provider, including one whose catalog declares no
+  grains, must be rebuilt against the new SDK and upgraded together with the
+  host, and providers must require the first `apache-superset-core` release
+  after 0.2.0 (see
+  `superset-core/CHANGELOG.md`). A provider that saved per-grain field IDs in a
+  semantic view's configuration must refuse or convert them; for example, a view
+  saved with a curated list of per-grain fields must be re-saved (edit and
+  re-select fields), while views with no field list keep working. Semantic
+  result caches rebuild on first use with no action. Range filters, such as
+  dashboard time ranges, compare raw values even on a field that offers only
+  grains.
+- Semantic-layer API changes for API and MCP clients:
+  - `GET /api/v1/semantic_view/<pk>/structure` no longer returns
+    `dimensions[].grain` (one entry per grain variant). Each dimension appears
+    once with its support fields (`grains`, `allows_default_grain`,
+    `omitted_grain`, `ungrained_filter`), and the response adds `time_grains`.
+    A view whose saved configuration no longer loads returns HTTP 422 with
+    `error_type` `SemanticViewConfigurationError`.
+  - `POST /api/v1/datasource/<type>/<id>/compatible` accepts
+    `dimension_grains` and, for semantic views, returns `dimension_support`.
+  - Chart data requests accept `extras.dimension_grains` (dimension name to
+    grain, or null for the native value). A filter's `grain` may be null to
+    compare the native value; omitting it uses the dimension's default.
+  - Semantic-view column metadata (`columns[].extra`) replaces `grain` with
+    `grains` and `allows_default_grain`.
+  - The MCP `get_table` tool refuses a grain on a filter whose operator is `>`,
+    `>=`, `<`, `<=` or `TEMPORAL_RANGE`, because range filters compare raw
+    values; use an equality or membership filter on the grained value, or drop
+    the grain.
+- Semantic-view charts now check each query against the provider's
+  `get_compatible_dimensions` answer for the chart's metrics and dimensions. A
+  chart that groups, orders or filters on a view dimension missing from that
+  answer is refused (HTTP 400) instead of being passed to the provider; edit the
+  chart. Dashboard column filters and cross-filters on such a dimension are
+  skipped for that chart and shown with an **Incompatible** indicator, as for
+  dashboard filters on fields absent from the view. A dashboard time range on
+  such a time column still refuses the chart, because the time-range indicator
+  cannot show it as incompatible.
 - [46163](https://github.com/apache/superset/pull/46163): Deleting a user who has
   created or changed anything no longer fails with a foreign key error, from the
   Users API and from the legacy `/users/delete/<pk>` view alike. Their personal
