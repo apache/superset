@@ -735,14 +735,61 @@ The resolved value must match a `username` in the Superset `ab_user` table.
 
 #### Scoped access
 
-Require specific scopes in the JWT to limit what MCP operations a token can perform:
+Require specific scopes in the JWT for a token to be accepted at all:
 
 ```python
 # superset_config.py
-MCP_REQUIRED_SCOPES = ["mcp:read", "mcp:write"]
+MCP_REQUIRED_SCOPES = ["superset:read"]
 ```
 
-Only tokens that include **all** required scopes are accepted.
+Only tokens that include **all** required scopes are accepted. Every scope on an accepted token
+also counts toward the per-tool checks below, so a required scope that is not a `superset:`
+scope (for example one your identity provider insists on) belongs in `MCP_IGNORED_SCOPES` too.
+
+#### Token scopes and tool access
+
+When an accepted token carries scopes, each tool call needs **both** the user's role
+permission and a matching scope. The scope can be the general one for the tool's action, or
+one for the tool's resource:
+
+| Tool action | General scope | Resource scope |
+| ----------- | ------------- | -------------- |
+| Read (`read`, `get`) | `superset:read` | `superset:<resource>:read` |
+| Write (`write`, `update`, `delete`) | `superset:write` | `superset:<resource>:write` |
+| Running SQL (`execute_sql_query`: `execute_sql`, `get_chart_sql`) | `superset:write` | `superset:sqllab:write` |
+
+`<resource>` is one of `annotation`, `chart`, `dashboard`, `database`, `dataset`, `explore`,
+`query`, `report`, `role`, `rls`, `savedquery`, `sqllab`, `tag`, `task`, `theme` or `user`.
+For example, a token with `superset:dashboard:read` can call read tools on dashboards but not on
+charts, and a token with only `superset:read` can't run SQL. `superset:write` does not include
+read access; give a token that should do both `superset:read` and `superset:write`.
+
+- A scoped token is refused for a tool whose permission maps to no scope.
+- Tools a token can't call are also left out of the tool list it sees.
+- A token that carries **no** scopes is checked against role permissions only. So is a token
+  whose scopes are all listed in `MCP_IGNORED_SCOPES`, which is meant for scopes an identity
+  provider adds on its own:
+
+  ```python
+  # superset_config.py
+  MCP_IGNORED_SCOPES = {"openid", "profile", "email", "offline_access"}
+  ```
+
+- API keys follow the same rules with the scopes stored on each key; `MCP_REQUIRED_SCOPES` does
+  not apply to them.
+
+#### Unsigned tokens
+
+Tokens whose header has `"alg": "none"` (unsigned) are always refused, whatever
+`MCP_JWT_ALGORITHM` is set to.
+
+#### Trusting more than one issuer
+
+When `MCP_JWT_ISSUER` lists more than one issuer, `MCP_USER_RESOLVER` must be set: without it
+the MCP server refuses to start (and refuses JWT requests) with `MCPAuthConfigError`, because the
+default resolver maps tokens from different issuers that carry the same username or email to the
+same Superset user. The resolver you supply should build its result from the token's `iss` claim
+as well as the user claim.
 
 ### Custom Auth Provider
 
