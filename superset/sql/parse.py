@@ -1507,7 +1507,7 @@ def _projection_end(tokens: list[Token], projection: exp.Expression) -> int | No
         return None
 
     is_subquery = isinstance(projection, exp.Subquery) or isinstance(
-        projection.unnest(), (exp.Subquery, exp.Select)
+        projection.unnest(), (exp.Subquery, exp.Select, exp.Exists)
     )
     depth = _leading_depth(tokens, index, is_subquery)
     end: int | None = None

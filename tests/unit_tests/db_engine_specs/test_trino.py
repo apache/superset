@@ -3393,6 +3393,11 @@ def test_apply_offset_before_limit_ignores_non_trailing_limit_offset() -> None:
             id="scalar-subquery-not-rewritten-inside",
         ),
         pytest.param(
+            "SELECT EXISTS (SELECT 1 FROM u), count(*) FROM t",
+            "SELECT EXISTS (SELECT 1 FROM u) AS _col0, count(*) AS _col1 FROM t",
+            id="exists-subquery",
+        ),
+        pytest.param(
             "SELECT log(10, x) FROM t",
             "SELECT log(10, x) AS _col0 FROM t",
             id="expressions-kept-as-written",
