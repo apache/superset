@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-11 16:33-0500\n"
+"POT-Creation-Date: 2026-12-12 09:30-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -4225,6 +4225,9 @@ msgstr ""
 msgid "Color used for the arrow and symbols when the metric increased from the comparison value. Defaults to green."
 msgstr ""
 
+msgid "Color used to fill every feature."
+msgstr ""
+
 msgid "Color used when the close value is greater than or equal to the open value."
 msgstr ""
 
@@ -4753,6 +4756,10 @@ msgid "Could not import %(asset)s. %(recovery)s Reference: %(reference)s"
 msgstr ""
 
 msgid "Could not load SQL Lab"
+msgstr ""
+
+#, python-format
+msgid "Could not load TileJSON: %s. Showing dataset columns instead."
 msgstr ""
 
 msgid "Could not load database driver"
@@ -6341,6 +6348,9 @@ msgid "Draw split lines for the main value axis ticks."
 msgstr ""
 
 msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
+msgstr ""
+
+msgid "Draws vector tiles (MVT) fetched directly from a tile server. Only the tiles visible on screen are loaded."
 msgstr ""
 
 msgid "Drill by"
@@ -8367,6 +8377,9 @@ msgstr ""
 msgid "Highest value for each period."
 msgstr ""
 
+msgid "Highest zoom level the tile server has tiles for. When zoomed in further, these tiles are enlarged instead of fetching new ones."
+msgstr ""
+
 msgid "Highlight"
 msgstr ""
 
@@ -9271,6 +9284,9 @@ msgstr ""
 msgid "Layer configuration"
 msgstr ""
 
+msgid "Layer style"
+msgstr ""
+
 msgid "Layer title"
 msgstr ""
 
@@ -9699,6 +9715,9 @@ msgstr ""
 msgid "Lowest value for each period."
 msgstr ""
 
+msgid "Lowest zoom level the tile server has tiles for."
+msgstr ""
+
 msgid "MAR"
 msgstr ""
 
@@ -9876,6 +9895,9 @@ msgid "Max from metric"
 msgstr ""
 
 msgid "Max value"
+msgstr ""
+
+msgid "Max zoom"
 msgstr ""
 
 msgid "Max. features"
@@ -10132,6 +10154,9 @@ msgid "Min value cannot be greater than max value"
 msgstr ""
 
 msgid "Min value should be smaller or equal to max value"
+msgstr ""
+
+msgid "Min zoom"
 msgstr ""
 
 msgid "Min/max (no outliers)"
@@ -10409,6 +10434,9 @@ msgid "Name of the column containing the id of the parent node"
 msgstr ""
 
 msgid "Name of the id column"
+msgstr ""
+
+msgid "Name of the layer inside each tile to draw. Leave empty to draw every layer."
 msgstr ""
 
 msgid "Name of the semantic layer"
@@ -11030,6 +11058,9 @@ msgstr ""
 msgid "Numeric column used to calculate the histogram."
 msgstr ""
 
+msgid "Numeric tile property whose value picks each feature's breakpoint."
+msgstr ""
+
 msgid "Numerical range"
 msgstr ""
 
@@ -11306,6 +11337,9 @@ msgid "Optional name of the data column."
 msgstr ""
 
 msgid "Optional warning about use of this metric"
+msgstr ""
+
+msgid "Optional. Address of the tile server's TileJSON, e.g. http://localhost:3000/places. Used to list the properties the tiles contain; without it, the dataset's columns are listed."
 msgstr ""
 
 #, no-python-format
@@ -14861,6 +14895,9 @@ msgstr ""
 msgid "Source category"
 msgstr ""
 
+msgid "Source layer"
+msgstr ""
+
 msgid "Source location"
 msgstr ""
 
@@ -17496,6 +17533,21 @@ msgstr ""
 msgid "Thursday"
 msgstr ""
 
+msgid "Tile URL"
+msgstr ""
+
+msgid "Tile properties to list in the tooltip, in this order. To place them yourself, write {{ name }} in the template below."
+msgstr ""
+
+msgid "Tile property whose values decide each feature's color."
+msgstr ""
+
+msgid "Tile source"
+msgstr ""
+
+msgid "TileJSON URL"
+msgstr ""
+
 msgid "Time"
 msgstr ""
 
@@ -17757,6 +17809,9 @@ msgstr ""
 msgid "Tooltip contents"
 msgstr ""
 
+msgid "Tooltip properties"
+msgstr ""
+
 msgid "Tooltip sort by metric"
 msgstr ""
 
@@ -17992,6 +18047,10 @@ msgid "URL Slug"
 msgstr ""
 
 msgid "URL parameters"
+msgstr ""
+
+#, python-brace-format
+msgid "URL template of the vector tile server, e.g. http://localhost:3000/places/{z}/{x}/{y}"
 msgstr ""
 
 msgid "UUID to track the execution status"
@@ -20139,6 +20198,9 @@ msgstr ""
 msgid "deck.gl Screen Grid"
 msgstr ""
 
+msgid "deck.gl Vector Tiles"
+msgstr ""
+
 msgid "deck.gl layers (charts)"
 msgstr ""
 
@@ -20413,6 +20475,10 @@ msgstr ""
 msgid "is true"
 msgstr ""
 
+#, python-format
+msgid "it has no layer named \"%s\""
+msgstr ""
+
 msgid "key a-z"
 msgstr ""
 
@@ -20489,6 +20555,10 @@ msgstr ""
 
 #, python-format
 msgid "must be at least %s"
+msgstr ""
+
+#, python-brace-format
+msgid "must contain {z}, {x} and {y}"
 msgstr ""
 
 msgid "must have a value"
@@ -20793,6 +20863,22 @@ msgid "textarea"
 msgstr ""
 
 msgid "the Handlebars chart documentation"
+msgstr ""
+
+msgid "the URL must start with http:// or https://"
+msgstr ""
+
+msgid "the response has no vector_layers"
+msgstr ""
+
+msgid "the response is not valid JSON"
+msgstr ""
+
+msgid "the server could not be reached, or it does not allow requests from Superset (CORS)"
+msgstr ""
+
+#, python-format
+msgid "the server responded with status %s"
 msgstr ""
 
 msgid "theme"
