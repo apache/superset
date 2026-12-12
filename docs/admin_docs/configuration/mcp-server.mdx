@@ -710,6 +710,19 @@ MCP_JWT_SECRET = os.environ.get("MCP_JWT_SECRET")
 
 :::
 
+#### Startup checks
+
+With `MCP_AUTH_ENABLED = True`, the MCP server refuses to start and raises `MCPAuthConfigError` for these configurations:
+
+| Configuration | Fix |
+| ------------- | --- |
+| `MCP_DEV_USERNAME` is set | Unset `MCP_DEV_USERNAME`. It is a development-only setting, and with auth enabled it would run requests that carry no resolvable identity as that user. |
+| No verification key: none of `MCP_JWKS_URI`, `MCP_JWT_PUBLIC_KEY` or `MCP_JWT_SECRET` is set | Set one of them. |
+| `MCP_JWT_ALGORITHM` doesn't match the key: an HMAC algorithm (`HS256`, `HS384`, `HS512`) without `MCP_JWT_SECRET` or alongside `MCP_JWT_PUBLIC_KEY` / `MCP_JWKS_URI`, or an asymmetric algorithm (such as the default `RS256`) with only `MCP_JWT_SECRET` | Use `MCP_JWT_SECRET` with an HMAC algorithm, or `MCP_JWT_PUBLIC_KEY` / `MCP_JWKS_URI` with an asymmetric one. |
+| `MCP_JWT_AUDIENCE` is not set | Set it to the audience your identity provider issues for the MCP service. |
+
+The checks apply even when API-key or embedded guest authentication is also enabled.
+
 #### JWT claims
 
 The MCP server validates these standard claims:
@@ -718,7 +731,7 @@ The MCP server validates these standard claims:
 | ----- | ------------------ | ---------------------------------------------------------- |
 | `exp` | --                 | Expiration time (always validated)                         |
 | `iss` | `MCP_JWT_ISSUER`   | Token issuer (optional but recommended)                    |
-| `aud` | `MCP_JWT_AUDIENCE` | Token audience (optional but recommended)                  |
+| `aud` | `MCP_JWT_AUDIENCE` | Token audience (required when `MCP_AUTH_ENABLED = True`)   |
 | `sub` | --                 | Subject -- primary claim used to resolve the Superset user |
 
 #### User resolution
@@ -1183,6 +1196,7 @@ MCP_CACHE_CONFIG = {
 | `call_tool_ttl`      | `3600`    | Cache TTL for `tools/call`                                  |
 | `max_item_size`      | `1048576` | Maximum cached item size in bytes (1 MB)                    |
 | `excluded_tools`     | See above | Tools that are never cached (mutating or non-deterministic) |
+| `dangerously_share_cache_across_principals` | `False` | Must be `True` for caching to start. Cache keys don't include the requesting principal and cache hits are served ahead of authorization checks, so only set it when every request comes from the same principal. With `enabled` set and this key `False`, caching stays off and a warning is logged. |
 
 ### Redis Store (Multi-Pod)
 

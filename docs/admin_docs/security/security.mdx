@@ -896,6 +896,28 @@ with the identity provider instead. This command updates the password stored in
 Superset's metadata database; it does not change credentials in an external
 identity provider.
 
+### Password changes and sessions
+
+These rules apply to passwords stored in Superset's metadata database:
+
+- **Changing your own password** (the profile page, or `PUT /api/v1/me/`) requires
+  the current password in `current_password`. An account that has no password set
+  yet, for example one provisioned through an external auth backend, can set one
+  without it.
+- **Any password change or reset ends existing sessions.** This covers the
+  self-service change, an admin editing a user's password, and the
+  `superset fab reset-password` command above. Every session for that account
+  that signed in before the change is signed out on its next request.
+- **Ending a user's sessions without changing the password**: an admin can call
+  `DELETE /api/v1/security/users/<pk>/sessions`. It needs the same permission as
+  editing users through that API, leaves the account active, and records a
+  `UserSessionsTerminated` audit event.
+
+With `ENABLE_FORCE_PASSWORD_CHANGE = True` (default `False`) and `AUTH_TYPE = AUTH_DB`,
+a password an admin sets when creating a user, or when editing another user's
+password from the user list, is treated as temporary: that user must replace it at
+next sign-in.
+
 ### Content Security Policy (CSP)
 
 Superset uses the [Talisman](https://pypi.org/project/flask-talisman/) extension to enable implementation of a
