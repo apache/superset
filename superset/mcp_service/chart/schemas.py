@@ -1590,11 +1590,7 @@ class GaugeChartConfig(BaseChartConfig):
     @model_validator(mode="after")
     def reject_metric_style_groupby(self) -> "GaugeChartConfig":
         """Require one numeric metric role and unique dimension roles."""
-        if not self.metric.is_metric:
-            raise ValueError(
-                "metric must define an aggregate, saved_metric=True, or a "
-                "sql_expression"
-            )
+        _require_metric_role(self.metric, "metric")
         seen: set[str] = set()
         for i, col in enumerate(self.groupby or []):
             _reject_sql_expression_on_dimension(col, f"groupby[{i}]")
@@ -3035,6 +3031,12 @@ class FunnelChartConfig(BaseChartConfig):
             )
         return self
 
+    @model_validator(mode="after")
+    def require_metric_role(self) -> "FunnelChartConfig":
+        """Reject a bare column metric instead of silently summing it."""
+        _require_metric_role(self.metric, "metric")
+        return self
+
 
 class HeatmapChartConfig(BaseChartConfig):
     """Config for heatmap charts (viz_type ``heatmap_v2``).
@@ -4019,6 +4021,16 @@ class TableChartConfig(BaseChartConfig):
             )
 
         return self
+
+
+def _require_metric_role(col: ColumnRef, position: str) -> None:
+    """Raise unless a metric-position ColumnRef resolves to a metric
+    (aggregate, saved metric, or sql_expression) rather than a bare column."""
+    if not col.is_metric:
+        raise ValueError(
+            f"{position} must define an aggregate, saved_metric=True, or a "
+            "sql_expression"
+        )
 
 
 def _reject_sql_expression_on_dimension(col: ColumnRef | None, position: str) -> None:
