@@ -2164,8 +2164,61 @@ const frameOptions = async () => {
 const waitForCheck = () =>
   waitFor(() => expect(within(row()).getByText(/≤ col </)).toBeInTheDocument());
 
-test('without the prop the picker is unchanged', async () => {
-  renderPicker('Last week');
+const applyEnabled = () =>
+  waitFor(() => expect(applyButton()).toBeEnabled(), { timeout: 5000 });
+
+const becomesInvalid = (element: HTMLElement) =>
+  waitFor(() => expect(element).toHaveAttribute('aria-invalid', 'true'), {
+    timeout: 5000,
+  });
+
+// The check of `timeRange` has been sent (it may still be held).
+const requested = (timeRange: string) =>
+  waitFor(() =>
+    expect(timeRangeRequests().some(request => request[0] === timeRange)).toBe(
+      true,
+    ),
+  );
+
+const expectUnmarked = (element: HTMLElement) => {
+  expect(element).not.toHaveAttribute('aria-invalid');
+  expect(element).not.toHaveAttribute('aria-describedby');
+};
+
+const presetRadio = (name: string) => screen.getByRole('radio', { name });
+
+const presetDisabled = (name: string) =>
+  waitFor(() => expect(presetRadio(name)).toBeDisabled());
+
+const findStartMode = () =>
+  screen.findByRole('combobox', { name: /^Start \(inclusive\)/ });
+
+// Replaces the whole value of a date field, without clicking it first.
+const typeOver = (field: HTMLElement, text: string) =>
+  userEvent.type(field, text, {
+    skipClick: true,
+    initialSelectionStart: 0,
+    initialSelectionEnd: (field as HTMLInputElement).value.length,
+  });
+
+const OPEN_RANGE = 'Choose a start and an end date. Time range limits are on.';
+const SPAN_5_MONTHS =
+  /^Range can't be longer than 3 months\. This one is 5 months\.$/;
+
+// Limits with no rule at any level behave as if the prop were not passed.
+const NO_RULE_LEVELS: TimeRangeLimits = {
+  levels: [
+    { source: 'global', policy: policy() },
+    { source: 'dashboard', policy: null },
+  ],
+  dashboardId: 1,
+};
+
+test.each([
+  ['without the prop', undefined],
+  ['with levels that have no rule', NO_RULE_LEVELS],
+])('%s the picker is unchanged', async (_, timeRangeLimits) => {
+  renderPicker('Last week', timeRangeLimits);
   await openPicker();
 
   expect(await frameOptions()).toEqual([
@@ -2176,34 +2229,6 @@ test('without the prop the picker is unchanged', async () => {
     'No filter',
     'Previous',
   ]);
-  await waitFor(() =>
-    expect(mockedFetchTimeRange).toHaveBeenCalledWith(
-      'Last week',
-      'col',
-      undefined,
-      undefined,
-    ),
-  );
-  expect(
-    mockedFetchTimeRange.mock.calls.every(
-      ([timeRange]) => timeRange === 'Last week',
-    ),
-  ).toBe(true);
-  expect(timeRangeRequests()).toHaveLength(0);
-  expect(screen.queryByText(/Limit on this/)).not.toBeInTheDocument();
-});
-
-test('levels with no rule leave the picker unchanged', async () => {
-  renderPicker('Last week', {
-    levels: [
-      { source: 'global', policy: policy() },
-      { source: 'dashboard', policy: null },
-    ],
-    dashboardId: 1,
-  });
-  await openPicker();
-
-  expect(await frameOptions()).toContain('No filter');
   await waitFor(() =>
     expect(mockedFetchTimeRange).toHaveBeenCalledWith(
       'Last week',
@@ -2249,11 +2274,7 @@ test('an applied "No filter" shows a placeholder and opens on Advanced, blocked'
   await openPicker();
   expect(screen.getByText('Configure Advanced Time Range')).toBeInTheDocument();
   textboxes().forEach(input => expect(input).toHaveValue(''));
-  await waitFor(() =>
-    expect(rowAlert()).toHaveTextContent(
-      'Choose a start and an end date. Time range limits are on.',
-    ),
-  );
+  await waitFor(() => expect(rowAlert()).toHaveTextContent(OPEN_RANGE));
   expect(
     screen.queryByText(/This chart requires a bounded time range/),
   ).not.toBeInTheDocument();
@@ -2266,19 +2287,7 @@ test('an applied "No filter" shows a placeholder and opens on Advanced, blocked'
 test('without a dashboard the placeholder is the server text', async () => {
   renderPicker(NO_TIME_RANGE, limitsOn());
 
-  expect(trigger()).toHaveTextContent(
-    'Choose a start and an end date. Time range limits are on.',
-  );
-});
-
-test('an open end asks for an end date under End', async () => {
-  renderPicker('2025-01-01 : ', limitsOn());
-  await openPicker();
-
-  const [, end] = textboxes();
-  await waitFor(() => expect(end).toHaveAttribute('aria-invalid', 'true'));
-  expect(describedText(end)).toBe('An end date is required.');
-  expect(applyButton()).toBeDisabled();
+  expect(trigger()).toHaveTextContent(OPEN_RANGE);
 });
 
 test('with limits on, an empty range that fits the limits warns without blocking Apply', async () => {
@@ -2338,19 +2347,13 @@ test('with limits on, the empty range warning follows the current draft only', a
   ).not.toBeInTheDocument();
   releaseCorrected();
   await settled();
-  await waitFor(() => expect(applyButton()).toBeEnabled(), { timeout: 5000 });
+  await applyEnabled();
 
   const releaseEmpty = holdDraft('2025-05-02 : 2025-05-02');
   const [start] = textboxes();
   await userEvent.clear(start);
   await userEvent.type(start, '2025-05-02');
-  await waitFor(() =>
-    expect(
-      timeRangeRequests().some(
-        request => request[0] === '2025-05-02 : 2025-05-02',
-      ),
-    ).toBe(true),
-  );
+  await requested('2025-05-02 : 2025-05-02');
   expect(
     within(row()).queryByText(EMPTY_TIME_RANGE_WARNING),
   ).not.toBeInTheDocument();
@@ -2361,26 +2364,11 @@ test('with limits on, the empty range warning follows the current draft only', a
   );
 });
 
-test('with limits on, an open end is not reported as an empty range', async () => {
-  renderPicker('2025-01-01 : ', limitsOn());
-  await openPicker();
-
-  const [, end] = textboxes();
-  await waitFor(() => expect(end).toHaveAttribute('aria-invalid', 'true'));
-  expect(
-    within(row()).queryByText(EMPTY_TIME_RANGE_WARNING),
-  ).not.toBeInTheDocument();
-});
-
 test('a span error shows in the range row in place of the range and marks the fields invalid', async () => {
   renderPicker('2025-01-01 : 2025-05-31', limitsOn());
   await openPicker();
 
-  await waitFor(() =>
-    expect(rowAlert()).toHaveTextContent(
-      /^Range can't be longer than 3 months\. This one is 5 months\.$/,
-    ),
-  );
+  await waitFor(() => expect(rowAlert()).toHaveTextContent(SPAN_5_MONTHS));
   expect(within(row()).queryByText(/≤ col </)).not.toBeInTheDocument();
   expect(applyButton()).toBeDisabled();
   textboxes().forEach(input =>
@@ -2396,12 +2384,8 @@ test('a look-back error shows under Custom Start', async () => {
   );
   await openPicker();
 
-  const startMode = await screen.findByRole('combobox', {
-    name: /^Start \(inclusive\)/,
-  });
-  await waitFor(() =>
-    expect(startMode).toHaveAttribute('aria-invalid', 'true'),
-  );
+  const startMode = await findStartMode();
+  await becomesInvalid(startMode);
   const message = document.getElementById(
     startMode.getAttribute('aria-describedby')!,
   )!;
@@ -2417,45 +2401,25 @@ test('a look-back error shows under Custom Start', async () => {
   expect(screen.getAllByRole('alert')).toHaveLength(1);
 });
 
-test('a look-forward error shows under Advanced End', async () => {
-  renderPicker('2025-05-01 : 2025-06-02', limitsOn());
-  await openPicker();
-
-  const [start, end] = textboxes();
-  await waitFor(() => expect(end).toHaveAttribute('aria-invalid', 'true'));
-  expect(describedText(end)).toBe("End can't be later than today.");
-  expect(start).not.toHaveAttribute('aria-invalid');
-  expect(within(row()).queryByRole('alert')).not.toBeInTheDocument();
-});
-
 test('a field is not marked invalid while the check of its new value is pending', async () => {
   renderPicker('2025-05-01 : 2025-06-02', limitsOn());
   await openPicker();
   const [, end] = textboxes();
-  await waitFor(() => expect(end).toHaveAttribute('aria-invalid', 'true'));
+  await becomesInvalid(end);
 
   const release = hold('2025-05-01 : 2025-05-31');
   await userEvent.clear(end);
   await userEvent.type(end, '2025-05-31');
   expect(applyButton()).toBeDisabled();
-  expect(end).not.toHaveAttribute('aria-invalid');
-  expect(end).not.toHaveAttribute('aria-describedby');
+  expectUnmarked(end);
 
-  await waitFor(() =>
-    expect(
-      timeRangeRequests().some(
-        request => request[0] === '2025-05-01 : 2025-05-31',
-      ),
-    ).toBe(true),
-  );
+  await requested('2025-05-01 : 2025-05-31');
   expect(applyButton()).toBeDisabled();
-  expect(end).not.toHaveAttribute('aria-invalid');
-  expect(end).not.toHaveAttribute('aria-describedby');
+  expectUnmarked(end);
 
   release();
-  await waitFor(() => expect(applyButton()).toBeEnabled(), { timeout: 5000 });
-  expect(end).not.toHaveAttribute('aria-invalid');
-  expect(end).not.toHaveAttribute('aria-describedby');
+  await applyEnabled();
+  expectUnmarked(end);
 });
 
 test('two failures, the span in the row and the look-back under Start, with the summary line', async () => {
@@ -2490,66 +2454,35 @@ test('two failures, the span in the row and the look-back under Start, with the 
   );
 });
 
-test('one failure shows no summary line', async () => {
-  renderPicker('2025-01-01 : 2025-05-31', limitsOn());
-  await openPicker();
-
-  await waitFor(() =>
-    expect(rowAlert()).toHaveTextContent(
-      /^Range can't be longer than 3 months\. This one is 5 months\.$/,
-    ),
-  );
-  expect(screen.getAllByRole('alert')).toHaveLength(1);
-  expect(screen.queryByText(/Range not applied/)).not.toBeInTheDocument();
-});
-
 test.each(['dashboard', 'dataset', 'global'] as Source[])(
   'a failure from the %s level shows no level sentence',
   async source => {
     renderPicker('2025-01-01 : 2025-05-31', limitsOn(POLICY_A, source));
     await openPicker();
 
-    await waitFor(() =>
-      expect(rowAlert()).toHaveTextContent(
-        /^Range can't be longer than 3 months\. This one is 5 months\.$/,
-      ),
-    );
+    await waitFor(() => expect(rowAlert()).toHaveTextContent(SPAN_5_MONTHS));
+    // One failure: no summary line.
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.queryByText(/Range not applied/)).not.toBeInTheDocument();
   },
 );
-
-test('an open range names no level', async () => {
-  renderPicker(' : ', limitsOn());
-  await openPicker();
-
-  await waitFor(() =>
-    expect(rowAlert()).toHaveTextContent(
-      'Choose a start and an end date. Time range limits are on.',
-    ),
-  );
-});
 
 test('Apply waits for the check of the current draft and ignores late answers', async () => {
   const onChange = renderPicker('2025-03-01 : 2025-05-31', limitsOn());
   await openPicker();
-  await waitFor(() => expect(applyButton()).toBeEnabled(), { timeout: 5000 });
+  await applyEnabled();
 
   const release = hold('2025-01-01 : 2025-05-31');
   const [start] = textboxes();
   await userEvent.clear(start);
   await userEvent.type(start, '2025-01-01');
   expect(applyButton()).toBeDisabled();
-  await waitFor(() =>
-    expect(
-      timeRangeRequests().some(
-        request => request[0] === '2025-01-01 : 2025-05-31',
-      ),
-    ).toBe(true),
-  );
+  await requested('2025-01-01 : 2025-05-31');
 
   await userEvent.clear(start);
   await userEvent.type(start, '2025-04-01');
   expect(applyButton()).toBeDisabled();
-  await waitFor(() => expect(applyButton()).toBeEnabled(), { timeout: 5000 });
+  await applyEnabled();
   await waitFor(() =>
     expect(
       within(row()).getByText('2025-04-01 ≤ col < 2025-05-31'),
@@ -2570,42 +2503,42 @@ test('Apply waits for the check of the current draft and ignores late answers', 
   expect(onChange).toHaveBeenCalledWith('2025-04-01 : 2025-05-31');
 });
 
+const REVERSED = '2025-06-01 : 2025-05-01';
+
+const checksOfReversed = () =>
+  timeRangeRequests().filter(
+    request => request.length === 1 && request[0] === REVERSED,
+  ).length;
+
+// Waits for the checks sent on mount and returns how many there were.
+const mountChecks = async (count = () => timeRangeRequests().length) => {
+  await waitFor(() => expect(count()).toBeGreaterThan(0));
+  await settled();
+  return count();
+};
+
 test('a 400 shows its message in the row, also for the applied value', async () => {
-  renderPicker('2025-06-01 : 2025-05-01', limitsOn());
-  const checksOfValue = () =>
-    timeRangeRequests().filter(
-      request =>
-        request.length === 1 && request[0] === '2025-06-01 : 2025-05-01',
-    ).length;
-  await waitFor(() => expect(checksOfValue()).toBeGreaterThan(0));
+  renderPicker(REVERSED, limitsOn());
+  const onMount = await mountChecks(checksOfReversed);
   expect(fetchMock.callHistory.called('glob:*/api/v1/time_range/*')).toBe(
     false,
   );
-  await settled();
-  const onMount = checksOfValue();
 
   await openPicker();
   expect(rowAlert()).toHaveTextContent(START_AFTER_END);
   expect(applyButton()).toBeDisabled();
-  await waitFor(() => expect(checksOfValue()).toBe(onMount + 1));
+  await waitFor(() => expect(checksOfReversed()).toBe(onMount + 1));
   expect(rowAlert()).toHaveTextContent(START_AFTER_END);
   expect(applyButton()).toBeDisabled();
 });
 
 test('a 400 for the applied value shows in the row while the open check is pending', async () => {
-  renderPicker('2025-06-01 : 2025-05-01', limitsOn());
-  const checksOfValue = () =>
-    timeRangeRequests().filter(
-      request =>
-        request.length === 1 && request[0] === '2025-06-01 : 2025-05-01',
-    ).length;
-  await waitFor(() => expect(checksOfValue()).toBeGreaterThan(0));
-  await settled();
-  const onMount = checksOfValue();
+  renderPicker(REVERSED, limitsOn());
+  const onMount = await mountChecks(checksOfReversed);
 
-  const release = hold('2025-06-01 : 2025-05-01');
+  const release = hold(REVERSED);
   await openPicker();
-  expect(checksOfValue()).toBe(onMount + 1);
+  expect(checksOfReversed()).toBe(onMount + 1);
   expect(rowAlert()).toHaveTextContent(new RegExp(`^${START_AFTER_END}$`));
   expect(applyButton()).toBeDisabled();
 
@@ -2613,33 +2546,6 @@ test('a 400 for the applied value shows in the row while the open check is pendi
   await settled();
   expect(rowAlert()).toHaveTextContent(new RegExp(`^${START_AFTER_END}$`));
   expect(applyButton()).toBeDisabled();
-});
-
-test('the limit line sits under the range, with the time zone', async () => {
-  renderPicker(
-    'Last week',
-    limitsOn(POLICY_A, 'dashboard', { timezone: 'Europe/Warsaw' }),
-  );
-  await openPicker();
-  await waitForCheck();
-
-  expect(
-    within(row()).getByText(
-      'Limit on this dashboard: up to 3 months, within the last 13 months, no future dates. Times in Europe/Warsaw.',
-    ),
-  ).toBeInTheDocument();
-});
-
-test('the limit line of policy A', async () => {
-  renderPicker('Last week', limitsOn());
-  await openPicker();
-  await waitForCheck();
-
-  expect(
-    within(row()).getByText(
-      'Limit on this dashboard: up to 3 months, within the last 13 months, no future dates.',
-    ),
-  ).toBeInTheDocument();
 });
 
 test('a timed-out check shows the could-not-be-checked text and keeps Apply disabled', async () => {
@@ -2695,9 +2601,7 @@ test('a failed applied check replaces the previous range in the trigger and mark
   down = true;
   rerender(element('2025-05-10 : 2025-05-15'));
 
-  await waitFor(() =>
-    expect(trigger()).toHaveAttribute('aria-invalid', 'true'),
-  );
+  await becomesInvalid(trigger());
   expect(trigger()).not.toHaveTextContent('2025-05-20 ≤ col < 2025-05-25');
   post.mockRestore();
 });
@@ -2705,6 +2609,7 @@ test('a failed applied check replaces the previous range in the trigger and mark
 test.each([
   ['a timed-out check', '2025-05-20 : 2025-05-25', true],
   ['a rejected expression', '2025-05-25 : 2025-05-20', false],
+  ['an applied range that breaks the limits', 'Last year', false],
 ])('the trigger is aria-invalid after %s', async (_, value, timedOut) => {
   const post = timedOut
     ? jest.spyOn(SupersetClient, 'post').mockRejectedValue({
@@ -2714,9 +2619,8 @@ test.each([
     : undefined;
   renderPicker(value, limitsOn());
 
-  await waitFor(() =>
-    expect(trigger()).toHaveAttribute('aria-invalid', 'true'),
-  );
+  await becomesInvalid(trigger());
+  expect(trigger()).toHaveAttribute('aria-invalid', 'true');
   post?.mockRestore();
 });
 
@@ -2732,56 +2636,20 @@ test('one preset call per open resolves the built-in presets and the clock', asy
   await waitFor(() => expect(presetRequests()).toHaveLength(2));
 });
 
-test('Last options that break the limits are disabled with their reason', async () => {
-  renderPicker('Last week', limitsOn());
-  await openPicker();
-
-  await waitFor(() =>
-    expect(screen.getByRole('radio', { name: 'Last year' })).toBeDisabled(),
-  );
-  ['Last day', 'Last week', 'Last month', 'Last quarter'].forEach(name =>
-    expect(screen.getByRole('radio', { name })).toBeEnabled(),
-  );
-  await userEvent.hover(screen.getByText('Last year'));
-  expect(
-    await screen.findByText(
-      "Range can't be longer than 3 months. This one is 12 months.",
-    ),
-  ).toBeInTheDocument();
-}, 30000);
-
-test('Previous options that break the limits are disabled', async () => {
-  renderPicker('previous calendar week', limitsOn());
-  await openPicker();
-
-  await waitFor(() =>
-    expect(
-      screen.getByRole('radio', { name: 'previous calendar year' }),
-    ).toBeDisabled(),
-  );
-  [
-    'previous calendar week',
-    'previous calendar month',
-    'previous calendar quarter',
-  ].forEach(name => expect(screen.getByRole('radio', { name })).toBeEnabled());
-}, 30000);
-
 test('switching to Current picks the first allowed option', async () => {
   renderPicker('Last week', limitsOn());
   await openPicker();
-  await waitFor(() =>
-    expect(screen.getByRole('radio', { name: 'Last year' })).toBeDisabled(),
-  );
+  await presetDisabled('Last year');
 
   await chooseFrame('Current');
   expect(
     await screen.findByRole('radio', { name: 'Current day' }),
   ).toBeChecked();
   ['Current week', 'Current quarter', 'Current year'].forEach(name =>
-    expect(screen.getByRole('radio', { name })).toBeDisabled(),
+    expect(presetRadio(name)).toBeDisabled(),
   );
   ['Current day', 'Current month'].forEach(name =>
-    expect(screen.getByRole('radio', { name })).toBeEnabled(),
+    expect(presetRadio(name)).toBeEnabled(),
   );
 }, 30000);
 
@@ -2789,22 +2657,20 @@ test('switching to Last keeps "Last week" when it fits', async () => {
   renderPicker('2025-03-01 : 2025-05-31', limitsOn());
   await openPicker();
   await waitFor(() => expect(presetRequests()).toHaveLength(1));
-  await waitFor(() => expect(applyButton()).toBeEnabled(), { timeout: 5000 });
+  await applyEnabled();
 
   await chooseFrame('Last');
   expect(await screen.findByRole('radio', { name: 'Last week' })).toBeChecked();
-  expect(screen.getByRole('radio', { name: 'Last day' })).not.toBeChecked();
-  expect(screen.getByRole('radio', { name: 'Last year' })).toBeDisabled();
+  expect(presetRadio('Last day')).not.toBeChecked();
+  expect(presetRadio('Last year')).toBeDisabled();
 }, 30000);
 
 test('an applied preset that breaks the limits stays checked and enabled', async () => {
   renderPicker('Current quarter', limitsOn());
   await openPicker();
-  await waitFor(() =>
-    expect(screen.getByRole('radio', { name: 'Current year' })).toBeDisabled(),
-  );
+  await presetDisabled('Current year');
 
-  const quarter = screen.getByRole('radio', { name: 'Current quarter' });
+  const quarter = presetRadio('Current quarter');
   expect(quarter).toBeChecked();
   expect(quarter).toBeEnabled();
   await waitFor(() =>
@@ -2820,46 +2686,38 @@ test('an applied preset that breaks the limits stays checked and enabled', async
 test('picking an allowed preset clears the aria of every radio', async () => {
   renderPicker('Current quarter', limitsOn());
   await openPicker();
-  const quarter = screen.getByRole('radio', { name: 'Current quarter' });
-  await waitFor(() => expect(quarter).toHaveAttribute('aria-invalid', 'true'));
+  const quarter = presetRadio('Current quarter');
+  await becomesInvalid(quarter);
 
-  await userEvent.click(screen.getByRole('radio', { name: 'Current day' }));
-  await waitFor(() => expect(applyButton()).toBeEnabled(), { timeout: 5000 });
+  await userEvent.click(presetRadio('Current day'));
+  await applyEnabled();
   expect(within(row()).queryByRole('alert')).not.toBeInTheDocument();
   screen.getAllByRole('radio').forEach(radio => {
-    expect(radio).not.toHaveAttribute('aria-invalid');
-    expect(radio).not.toHaveAttribute('aria-describedby');
+    expectUnmarked(radio);
   });
 }, 30000);
 
 test('a newly checked preset is not marked invalid while its check is pending', async () => {
   renderPicker('Current quarter', limitsOn());
   await openPicker();
-  const quarter = screen.getByRole('radio', { name: 'Current quarter' });
-  await waitFor(() => expect(quarter).toHaveAttribute('aria-invalid', 'true'));
+  const quarter = presetRadio('Current quarter');
+  await becomesInvalid(quarter);
 
   const release = holdDraft('Current day');
-  const day = screen.getByRole('radio', { name: 'Current day' });
+  const day = presetRadio('Current day');
   await userEvent.click(day);
   expect(day).toBeChecked();
   expect(applyButton()).toBeDisabled();
-  expect(day).not.toHaveAttribute('aria-invalid');
-  expect(day).not.toHaveAttribute('aria-describedby');
+  expectUnmarked(day);
 
-  await waitFor(() =>
-    expect(
-      timeRangeRequests().some(request => request[0] === 'Current day'),
-    ).toBe(true),
-  );
+  await requested('Current day');
   expect(applyButton()).toBeDisabled();
   expect(rowAlert()).toHaveTextContent(/^End can't be later than today\.$/);
-  expect(day).not.toHaveAttribute('aria-invalid');
-  expect(day).not.toHaveAttribute('aria-describedby');
+  expectUnmarked(day);
 
   release();
-  await waitFor(() => expect(applyButton()).toBeEnabled(), { timeout: 5000 });
-  expect(day).not.toHaveAttribute('aria-invalid');
-  expect(day).not.toHaveAttribute('aria-describedby');
+  await applyEnabled();
+  expectUnmarked(day);
 }, 30000);
 
 test('when the preset call fails nothing is disabled', async () => {
@@ -2882,9 +2740,7 @@ const HINT = "No filter isn't offered while time range limits are on.";
 test('on a dashboard the limit line says "Limit on this dashboard" with no full stop, the time zone on its own line', async () => {
   renderPicker('Last week', onDashboard(POLICY_A, { timezone: 'CET' }));
   await openPicker();
-  await waitFor(() =>
-    expect(screen.getByRole('radio', { name: 'Last year' })).toBeDisabled(),
-  );
+  await presetDisabled('Last year');
   await waitForCheck();
 
   const group = screen.getByRole('radiogroup', {
@@ -2904,16 +2760,28 @@ test('on a dashboard the limit line says "Limit on this dashboard" with no full 
   ]);
 }, 30000);
 
-test('outside a dashboard the limit line keeps its level prefix, full stop and time zone', async () => {
-  renderPicker('Last week', limitsOn(POLICY_A, 'global', { timezone: 'CET' }));
+test.each([
+  [
+    'a dashboard level, with the time zone',
+    limitsOn(POLICY_A, 'dashboard', { timezone: 'Europe/Warsaw' }),
+    'Limit on this dashboard: up to 3 months, within the last 13 months, no future dates. Times in Europe/Warsaw.',
+  ],
+  [
+    'a dashboard level',
+    limitsOn(),
+    'Limit on this dashboard: up to 3 months, within the last 13 months, no future dates.',
+  ],
+  [
+    'the global level outside a dashboard, with its full stop and time zone',
+    limitsOn(POLICY_A, 'global', { timezone: 'CET' }),
+    'Admin limit: up to 3 months, within the last 13 months, no future dates. Times in CET.',
+  ],
+])('the limit line under the range for %s', async (_, limits, line) => {
+  renderPicker('Last week', limits);
   await openPicker();
   await waitForCheck();
 
-  expect(
-    within(row()).getByText(
-      'Admin limit: up to 3 months, within the last 13 months, no future dates. Times in CET.',
-    ),
-  ).toBeInTheDocument();
+  expect(within(row()).getByText(line)).toBeInTheDocument();
 });
 
 test('the hint under Range type shows on a dashboard only', async () => {
@@ -2955,68 +2823,6 @@ test('limits off on a dashboard keep the default picker', async () => {
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
-test('a disabled Last option on a dashboard says why in a tooltip, to the right', async () => {
-  renderPicker('Last week', onDashboard());
-  await openPicker();
-  await waitFor(() =>
-    expect(screen.getByRole('radio', { name: 'Last year' })).toBeDisabled(),
-  );
-
-  await userEvent.hover(screen.getByText('Last year'));
-  const tip = await screen.findByText(
-    'Longer than this dashboard allows (3 months)',
-  );
-  expect(tip.closest('.ant-tooltip')).toHaveClass(
-    'ant-tooltip-placement-right',
-  );
-}, 30000);
-
-test('a disabled Previous or Current option on a dashboard gives its length, one reason only', async () => {
-  renderPicker('previous calendar week', onDashboard());
-  await openPicker();
-  await waitFor(() =>
-    expect(
-      screen.getByRole('radio', { name: 'previous calendar year' }),
-    ).toBeDisabled(),
-  );
-
-  await userEvent.hover(screen.getByText('previous calendar year'));
-  const tip = await screen.findByText(
-    '12 months, longer than this dashboard allows (3 months)',
-  );
-  expect(tip).toHaveTextContent(
-    /^12 months, longer than this dashboard allows \(3 months\)$/,
-  );
-  expect(screen.queryByText(/Start can't be earlier/)).not.toBeInTheDocument();
-
-  await chooseFrame('Current');
-  await waitFor(() =>
-    expect(screen.getByRole('radio', { name: 'Current year' })).toBeDisabled(),
-  );
-  await userEvent.hover(screen.getByText('Current year'));
-  expect(
-    await screen.findByText(
-      '12 months, longer than this dashboard allows (3 months)',
-    ),
-  ).toBeInTheDocument();
-}, 30000);
-
-test('outside a dashboard a disabled option gives its first failure only', async () => {
-  renderPicker('previous calendar week', limitsOn());
-  await openPicker();
-  await waitFor(() =>
-    expect(
-      screen.getByRole('radio', { name: 'previous calendar year' }),
-    ).toBeDisabled(),
-  );
-
-  await userEvent.hover(screen.getByText('previous calendar year'));
-  const tip = await screen.findByText(/^Range can't be longer than 3 months/);
-  expect(tip).toHaveTextContent(
-    /^Range can't be longer than 3 months\. This one is 12 months\.$/,
-  );
-}, 30000);
-
 const DISABLED_LINE = 'Options outside the time range limit are disabled.';
 
 const CUSTOM_PRESETS = ['Last 6 months', 'Last 10 days'];
@@ -3030,10 +2836,8 @@ test('a custom preset that breaks the limits is disabled with a Last-style reaso
   renderPicker('Last week', onDashboard(), jest.fn(), CUSTOM_PRESETS);
   await openPicker();
 
-  await waitFor(() =>
-    expect(screen.getByRole('radio', { name: 'Last 6 months' })).toBeDisabled(),
-  );
-  expect(screen.getByRole('radio', { name: 'Last 10 days' })).toBeEnabled();
+  await presetDisabled('Last 6 months');
+  expect(presetRadio('Last 10 days')).toBeEnabled();
   expect(presetRequests()).toEqual([PRESETS]);
   expect(customRequests(CUSTOM_PRESETS)).toEqual([
     ['Last 6 months', 'Last 10 days'],
@@ -3055,77 +2859,152 @@ test('when the custom preset call fails the custom presets stay enabled and the 
   renderPicker('Last week', onDashboard(), jest.fn(), presets);
   await openPicker();
 
-  await waitFor(() =>
-    expect(screen.getByRole('radio', { name: 'Last year' })).toBeDisabled(),
-  );
+  await presetDisabled('Last year');
   await waitFor(() => expect(customRequests(presets)).toHaveLength(1));
   await settled();
-  expect(screen.getByRole('radio', { name: 'Last 6 months' })).toBeEnabled();
-  expect(screen.getByRole('radio', { name: 'Last 9999 years' })).toBeEnabled();
+  expect(presetRadio('Last 6 months')).toBeEnabled();
+  expect(presetRadio('Last 9999 years')).toBeEnabled();
   await userEvent.hover(screen.getByText('Last year'));
   expect(
     await screen.findByText('Longer than this dashboard allows (3 months)'),
   ).toBeInTheDocument();
 }, 30000);
 
-test('a "to date" option that breaks the limits is disabled with its length', async () => {
-  renderPicker('Current day', onDashboard());
-  await openPicker();
+const LONGER_12 = "Range can't be longer than 3 months. This one is 12 months.";
+const DASHBOARD_12 = '12 months, longer than this dashboard allows (3 months)';
 
-  await waitFor(() =>
-    expect(screen.getByRole('radio', { name: 'year to date' })).toBeDisabled(),
-  );
-  ['week to date', 'month to date', 'quarter to date'].forEach(name =>
-    expect(screen.getByRole('radio', { name })).toBeEnabled(),
-  );
-  await userEvent.hover(screen.getByText('year to date'));
-  const tip = await screen.findByText(
+test.each<[string, string, TimeRangeLimits, string, string[], string]>([
+  [
+    'a Last option',
+    'Last week',
+    limitsOn(),
+    'Last year',
+    ['Last day', 'Last week', 'Last month', 'Last quarter'],
+    LONGER_12,
+  ],
+  [
+    'a Previous option',
+    'previous calendar week',
+    limitsOn(),
+    'previous calendar year',
+    [
+      'previous calendar week',
+      'previous calendar month',
+      'previous calendar quarter',
+    ],
+    LONGER_12,
+  ],
+  [
+    'a Last option on a dashboard',
+    'Last week',
+    onDashboard(),
+    'Last year',
+    [],
+    'Longer than this dashboard allows (3 months)',
+  ],
+  [
+    'a Previous option on a dashboard',
+    'previous calendar week',
+    onDashboard(),
+    'previous calendar year',
+    [],
+    DASHBOARD_12,
+  ],
+  [
+    'a Current option on a dashboard',
+    'Current day',
+    onDashboard(),
+    'Current year',
+    [],
+    DASHBOARD_12,
+  ],
+  [
+    'a "to date" option on a dashboard',
+    'Current day',
+    onDashboard(),
+    'year to date',
+    ['week to date', 'month to date', 'quarter to date'],
     '5 months, longer than this dashboard allows (3 months)',
-  );
-  expect(tip).toHaveTextContent(
-    /^5 months, longer than this dashboard allows \(3 months\)$/,
-  );
-}, 30000);
+  ],
+])(
+  '%s that breaks the limits is disabled with one reason in a tooltip, to the right',
+  async (_, value, limits, disabled, enabled, reason) => {
+    renderPicker(value, limits);
+    await openPicker();
 
-test('a blank end on a dashboard says "End is required on this dashboard"', async () => {
-  renderPicker('2025-01-01 : ', onDashboard());
-  await openPicker();
-
-  const [, end] = textboxes();
-  await waitFor(() => expect(end).toHaveAttribute('aria-invalid', 'true'));
-  expect(describedText(end)).toBe('End is required on this dashboard');
-  await waitFor(() =>
-    expect(within(row()).getByText('2025-01-01 ≤ col < ∞')).toBeVisible(),
-  );
-});
-
-test('both ends blank keep "-∞ ≤ col < ∞" and the server text', async () => {
-  renderPicker(' : ', onDashboard());
-  await openPicker();
-
-  await waitFor(() =>
-    expect(rowAlert()).toHaveTextContent(
-      'Choose a start and an end date. Time range limits are on.',
-    ),
-  );
-  await waitFor(() =>
-    expect(within(row()).getByText('-∞ ≤ col < ∞')).toBeVisible(),
-  );
-});
-
-test('the range stays for a look-forward error', async () => {
-  renderPicker('2025-05-01 : 2025-06-02', onDashboard());
-  await openPicker();
-
-  await waitFor(() =>
-    expect(textboxes()[1]).toHaveAttribute('aria-invalid', 'true'),
-  );
-  await waitFor(() =>
+    await presetDisabled(disabled);
+    enabled.forEach(name => expect(presetRadio(name)).toBeEnabled());
+    await userEvent.hover(screen.getByText(disabled));
+    const tip = await screen.findByText(reason);
+    expect(tip.closest('.ant-tooltip')).toHaveClass(
+      'ant-tooltip-placement-right',
+    );
     expect(
-      within(row()).getByText('2025-05-01 ≤ col < 2025-06-02'),
-    ).toBeVisible(),
-  );
-});
+      screen.queryByText(/Start can't be earlier/),
+    ).not.toBeInTheDocument();
+  },
+  30000,
+);
+
+test.each([
+  ['outside a dashboard', limitsOn(), 'An end date is required.'],
+  ['on a dashboard', onDashboard(), 'End is required on this dashboard'],
+])(
+  'an open end %s asks for an end date under End and is no empty range',
+  async (_, limits, message) => {
+    renderPicker('2025-01-01 : ', limits);
+    await openPicker();
+
+    const [, end] = textboxes();
+    await becomesInvalid(end);
+    expect(describedText(end)).toBe(message);
+    expect(applyButton()).toBeDisabled();
+    expect(
+      within(row()).queryByText(EMPTY_TIME_RANGE_WARNING),
+    ).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(within(row()).getByText('2025-01-01 ≤ col < ∞')).toBeVisible(),
+    );
+  },
+);
+
+test.each([
+  ['outside a dashboard', limitsOn()],
+  ['on a dashboard', onDashboard()],
+])(
+  'both ends blank %s keep "-∞ ≤ col < ∞" and the server text, naming no level',
+  async (_, limits) => {
+    renderPicker(' : ', limits);
+    await openPicker();
+
+    await waitFor(() => expect(rowAlert()).toHaveTextContent(OPEN_RANGE));
+    await waitFor(() =>
+      expect(within(row()).getByText('-∞ ≤ col < ∞')).toBeVisible(),
+    );
+  },
+);
+
+test.each([
+  ['outside a dashboard', limitsOn()],
+  ['on a dashboard', onDashboard()],
+])(
+  'a look-forward error %s shows under Advanced End and the range stays',
+  async (_, limits) => {
+    renderPicker('2025-05-01 : 2025-06-02', limits);
+    await openPicker();
+
+    const [start, end] = textboxes();
+    await becomesInvalid(end);
+    expect(describedText(end)).toBe("End can't be later than today.");
+    expect(start).not.toHaveAttribute('aria-invalid');
+    expect(within(row()).queryByRole('alert')).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        within(row()).getByText('2025-05-01 ≤ col < 2025-06-02'),
+      ).toBeVisible(),
+    );
+  },
+);
 
 test('Custom greys out the days the limits rule out', async () => {
   renderPicker('2025-03-01T00:00:00 : 2025-05-31T00:00:00', limitsOn());
@@ -3217,9 +3096,7 @@ test('near midnight a "Specific Date/Time" Start defaults to the browser day, wh
     ),
   );
 
-  await waitFor(() =>
-    expect(startMode).toHaveAttribute('aria-invalid', 'true'),
-  );
+  await becomesInvalid(startMode);
   expect(describedText(startMode)).toBe("Start can't be earlier than today.");
   expect(applyButton()).toBeDisabled();
 
@@ -3353,40 +3230,39 @@ test('Cancel, Apply and Escape give focus back to the trigger', async () => {
   renderPicker('Last week', limitsOn());
 
   await openPicker();
-  screen.getByRole('radio', { name: 'Last month' }).focus();
+  presetRadio('Last month').focus();
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   await contentGone();
   await waitForTriggerFocus();
 
   await openPicker();
-  await userEvent.click(screen.getByRole('radio', { name: 'Last month' }));
-  await waitFor(() => expect(applyButton()).toBeEnabled(), { timeout: 5000 });
+  await userEvent.click(presetRadio('Last month'));
+  await applyEnabled();
   await userEvent.click(applyButton());
   await contentGone();
   await waitForTriggerFocus();
 
   await openPicker();
-  screen.getByRole('radio', { name: 'Last week' }).focus();
+  presetRadio('Last week').focus();
   await userEvent.type(document.activeElement!, '{Escape}', {
     skipClick: true,
   });
   await contentGone();
   await waitForTriggerFocus();
+  expect(trigger()).toHaveFocus();
 }, 30000);
 
 test('Cancel after an invalid draft keeps the applied value, closes the picker and gives focus back', async () => {
   const onChange = renderPicker('2025-03-01 : 2025-05-31', limitsOn());
   await openPicker();
-  await waitFor(() => expect(applyButton()).toBeEnabled(), { timeout: 5000 });
+  await applyEnabled();
   const applied = trigger().textContent;
   expect(applied).toContain('2025-03-01 ≤ col < 2025-05-31');
 
   const [start] = textboxes();
   await userEvent.clear(start);
   await userEvent.type(start, '2023-01-01');
-  await waitFor(() => expect(start).toHaveAttribute('aria-invalid', 'true'), {
-    timeout: 5000,
-  });
+  await becomesInvalid(start);
   expect(applyButton()).toBeDisabled();
 
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -3403,13 +3279,13 @@ test('an outside click gives focus back only when it fell on the page', async ()
   renderPicker('Last week', limitsOn());
 
   await openPicker();
-  screen.getByRole('radio', { name: 'Last week' }).focus();
+  presetRadio('Last week').focus();
   await userEvent.click(document.body);
   await contentGone();
   await waitForTriggerFocus();
 
   await openPicker();
-  screen.getByRole('radio', { name: 'Last week' }).focus();
+  presetRadio('Last week').focus();
   await userEvent.click(screen.getByLabelText('Other field'));
   await contentGone();
   expect(screen.getByLabelText('Other field')).toHaveFocus();
@@ -3418,14 +3294,12 @@ test('an outside click gives focus back only when it fell on the page', async ()
 test('Enter in an Advanced field while invalid moves focus to the first invalid field', async () => {
   renderPicker('2025-03-01 : 2025-05-31', limitsOn());
   await openPicker();
-  await waitFor(() => expect(applyButton()).toBeEnabled(), { timeout: 5000 });
+  await applyEnabled();
   const [start, end] = textboxes();
 
   await userEvent.clear(end);
   await userEvent.type(end, '2025-06-02');
-  await waitFor(() => expect(end).toHaveAttribute('aria-invalid', 'true'), {
-    timeout: 5000,
-  });
+  await becomesInvalid(end);
   expect(end).toHaveFocus();
 
   await userEvent.type(start, '{Enter}');
@@ -3447,8 +3321,8 @@ test('Enter on a radio while invalid focuses the checked option', async () => {
   renderPicker('Current quarter', limitsOn());
   await openPicker();
   await waitFor(() => expect(rowAlert()).toBeInTheDocument());
-  const quarter = screen.getByRole('radio', { name: 'Current quarter' });
-  const day = screen.getByRole('radio', { name: 'Current day' });
+  const quarter = presetRadio('Current quarter');
+  const day = presetRadio('Current day');
 
   day.focus();
   await userEvent.type(day, '{Enter}', { skipClick: true });
@@ -3459,7 +3333,7 @@ test('Enter on a radio while invalid focuses the checked option', async () => {
 test('Enter from the Range type or a date picker, while valid or pending, moves nothing', async () => {
   renderPicker('2025-03-01 : 2025-05-31', limitsOn());
   await openPicker();
-  await waitFor(() => expect(applyButton()).toBeEnabled(), { timeout: 5000 });
+  await applyEnabled();
   const [start, end] = textboxes();
 
   end.focus();
@@ -3471,13 +3345,7 @@ test('Enter from the Range type or a date picker, while valid or pending, moves 
   await userEvent.type(start, '2025-01-01');
   await userEvent.type(end, '{Enter}');
   expect(end).toHaveFocus();
-  await waitFor(() =>
-    expect(
-      timeRangeRequests().some(
-        request => request[0] === '2025-01-01 : 2025-05-31',
-      ),
-    ).toBe(true),
-  );
+  await requested('2025-01-01 : 2025-05-31');
   await userEvent.type(end, '{Enter}', { skipClick: true });
   expect(end).toHaveFocus();
   release();
@@ -3495,9 +3363,7 @@ test('Enter from the Range type or a date picker, while valid or pending, moves 
 test('Enter in a Custom date picker while invalid moves focus to the Start mode', async () => {
   renderPicker('2025-01-01T00:00:00 : 2025-05-31T00:00:00', limitsOn());
   await openPicker();
-  const startMode = await screen.findByRole('combobox', {
-    name: /^Start \(inclusive\)/,
-  });
+  const startMode = await findStartMode();
   await waitFor(() => expect(startMode).toHaveFocus());
 
   const [, endDate] = screen.getAllByPlaceholderText('Select date');
@@ -3514,15 +3380,13 @@ test('Enter in a Custom date picker commits a typed date and keeps focus when it
     limitsOn(),
   );
   await openPicker();
-  const startMode = await screen.findByRole('combobox', {
-    name: /^Start \(inclusive\)/,
-  });
+  const startMode = await findStartMode();
   await waitFor(() => expect(startMode).toHaveFocus());
 
   const [, endDate] = screen.getAllByPlaceholderText('Select date');
   await userEvent.clear(endDate);
   await userEvent.type(endDate, '2025-03-01 00:00:00{Enter}');
-  await waitFor(() => expect(applyButton()).toBeEnabled(), { timeout: 5000 });
+  await applyEnabled();
   expect(endDate).toHaveFocus();
   expect(endDate).toHaveValue('2025-03-01 00:00:00');
   expect(onChange).not.toHaveBeenCalled();
@@ -3531,9 +3395,7 @@ test('Enter in a Custom date picker commits a typed date and keeps focus when it
 test('Enter on the Custom End mode while invalid moves nothing', async () => {
   renderPicker('2025-01-01T00:00:00 : 2025-05-31T00:00:00', limitsOn());
   await openPicker();
-  const startMode = await screen.findByRole('combobox', {
-    name: /^Start \(inclusive\)/,
-  });
+  const startMode = await findStartMode();
   await waitFor(() => expect(startMode).toHaveFocus());
   expect(applyButton()).toBeDisabled();
 
@@ -3546,14 +3408,12 @@ test('Enter on the Custom End mode while invalid moves nothing', async () => {
 test('typing never moves focus', async () => {
   renderPicker('2025-03-01 : 2025-05-31', limitsOn());
   await openPicker();
-  await waitFor(() => expect(applyButton()).toBeEnabled(), { timeout: 5000 });
+  await applyEnabled();
   const [start] = textboxes();
 
   await userEvent.clear(start);
   await userEvent.type(start, '2024-01-01');
-  await waitFor(() => expect(start).toHaveAttribute('aria-invalid', 'true'), {
-    timeout: 5000,
-  });
+  await becomesInvalid(start);
   expect(start).toHaveFocus();
 });
 
@@ -3573,9 +3433,7 @@ test('opening on a Custom range with a span error focuses the Start mode', async
   );
   await openPicker();
 
-  const startMode = await screen.findByRole('combobox', {
-    name: /^Start \(inclusive\)/,
-  });
+  const startMode = await findStartMode();
   await waitFor(() => expect(startMode).toHaveFocus());
 });
 
@@ -3597,14 +3455,8 @@ test('typing before the first check cancels the focus on open', async () => {
   const [start, end] = textboxes();
 
   start.focus();
-  await userEvent.type(start, '{Backspace}2025-05-02', {
-    skipClick: true,
-    initialSelectionStart: 0,
-    initialSelectionEnd: (start as HTMLInputElement).value.length,
-  });
-  await waitFor(() => expect(end).toHaveAttribute('aria-invalid', 'true'), {
-    timeout: 5000,
-  });
+  await typeOver(start, '{Backspace}2025-05-02');
+  await becomesInvalid(end);
   expect(start).toHaveValue('2025-05-02');
   release();
   await settled();
@@ -3634,7 +3486,7 @@ test('a frame switch before the first check cancels the focus on open', async ()
       expect(rowAlert()).toHaveTextContent(/^End can't be later than today\.$/),
     { timeout: 5000 },
   );
-  await waitFor(() => expect(week).toHaveAttribute('aria-invalid', 'true'));
+  await becomesInvalid(week);
   release();
   await settled();
   expect(week).not.toHaveFocus();
@@ -3645,9 +3497,7 @@ test('opening on a preset that breaks the limits focuses it', async () => {
   renderPicker('Last year', limitsOn());
   await openPicker();
 
-  await waitFor(() =>
-    expect(screen.getByRole('radio', { name: 'Last year' })).toHaveFocus(),
-  );
+  await waitFor(() => expect(presetRadio('Last year')).toHaveFocus());
 });
 
 /*
@@ -3701,19 +3551,16 @@ async function expectDefaultPicker(timeRangeLimits?: TimeRangeLimits) {
     .forEach(box => expect(box).not.toHaveAttribute('aria-label'));
 }
 
-test('a11y: without the prop the picker is unchanged', async () => {
-  await expectDefaultPicker();
-}, 30000);
-
-test('a11y: levels with no rule leave the picker unchanged', async () => {
-  await expectDefaultPicker({
-    levels: [
-      { source: 'global', policy: policy() },
-      { source: 'dashboard', policy: null },
-    ],
-    dashboardId: 1,
-  });
-}, 30000);
+test.each([
+  ['without the prop', undefined],
+  ['with levels that have no rule', NO_RULE_LEVELS],
+])(
+  'a11y: %s the picker is unchanged',
+  async (_, timeRangeLimits) => {
+    await expectDefaultPicker(timeRangeLimits);
+  },
+  30000,
+);
 
 test('a11y: Enter and Space on the focused trigger open the picker', async () => {
   renderPicker('Last week', limitsOn());
@@ -3798,7 +3645,7 @@ test('a11y: the Last, Previous and Current radio groups are named', async () => 
 
   expect(
     screen.getByRole('radiogroup', { name: 'Configure Time Range: Last...' }),
-  ).toContainElement(screen.getByRole('radio', { name: 'Last week' }));
+  ).toContainElement(presetRadio('Last week'));
 
   await chooseFrame('Previous');
   expect(
@@ -3855,9 +3702,7 @@ test('a11y: without limits the trigger has no focus outline rule', () => {
 test('a11y: disabled presets get a line, which describes the group with the limit line', async () => {
   renderPicker('Last week', limitsOn());
   await openPicker();
-  await waitFor(() =>
-    expect(screen.getByRole('radio', { name: 'Last year' })).toBeDisabled(),
-  );
+  await presetDisabled('Last year');
   await waitForCheck();
 
   const line = screen.getByText(DISABLED_LINE);
@@ -3886,9 +3731,7 @@ test('a11y: no line when no preset is disabled', async () => {
   await fetchMock.callHistory.flush(true);
   await waitForCheck();
 
-  PRESETS.slice(0, 5).forEach(name =>
-    expect(screen.getByRole('radio', { name })).toBeEnabled(),
-  );
+  PRESETS.slice(0, 5).forEach(name => expect(presetRadio(name)).toBeEnabled());
   expect(screen.queryByText(DISABLED_LINE)).not.toBeInTheDocument();
   expect(
     screen.getByRole('radiogroup', { name: 'Configure Time Range: Last...' }),
@@ -3976,7 +3819,7 @@ test('Escape closes the picker, not the modal around it, and focuses the trigger
   const parentKeys = renderInParent('Last week', limitsOn());
   await openPicker();
 
-  screen.getByRole('radio', { name: 'Last week' }).focus();
+  presetRadio('Last week').focus();
   expect(fireEvent.keyDown(document.activeElement!, ESCAPE)).toBe(false);
   await contentGone();
   await waitForTriggerFocus();
@@ -4041,11 +3884,9 @@ test('without limits Escape reaches the modal, unchanged', async () => {
 test('Tab from the last control and Shift+Tab from Range type close the picker and focus the trigger', async () => {
   renderInParent('Last week', limitsOn());
   await openPicker();
-  await waitFor(() => expect(applyButton()).toBeEnabled(), { timeout: 5000 });
+  await applyEnabled();
 
-  expect(
-    fireEvent.keyDown(screen.getByRole('radio', { name: 'Last week' }), TAB),
-  ).toBe(true);
+  expect(fireEvent.keyDown(presetRadio('Last week'), TAB)).toBe(true);
   expect(
     fireEvent.keyDown(screen.getByRole('button', { name: 'Cancel' }), TAB),
   ).toBe(true);
@@ -4106,19 +3947,18 @@ function renderInFieldError(timeRangeLimits?: TimeRangeLimits) {
 const rangeTypeSelect = () =>
   popoverRoot().querySelector('.ant-select') as HTMLElement;
 
-test('with limits the Range type does not take the field error state', async () => {
-  renderInFieldError(limitsOn());
-  await openPicker();
+test.each([
+  ['with', limitsOn()],
+  ['without', undefined],
+])(
+  '%s limits the Range type does not take the field error state',
+  async (_, limits) => {
+    renderInFieldError(limits);
+    await openPicker();
 
-  expect(rangeTypeSelect()).not.toHaveClass('ant-select-status-error');
-});
-
-test('without limits the Range type does not take the field error state either', async () => {
-  renderInFieldError();
-  await openPicker();
-
-  expect(rangeTypeSelect()).not.toHaveClass('ant-select-status-error');
-});
+    expect(rangeTypeSelect()).not.toHaveClass('ant-select-status-error');
+  },
+);
 
 test('with limits a look-back error turns only Start red, not End, the Range type or the trigger form item', async () => {
   mockServer();
@@ -4140,12 +3980,8 @@ test('with limits a look-back error turns only Start red, not End, the Range typ
   );
   await openPicker();
 
-  const startMode = await screen.findByRole('combobox', {
-    name: /^Start \(inclusive\)/,
-  });
-  await waitFor(() =>
-    expect(startMode).toHaveAttribute('aria-invalid', 'true'),
-  );
+  const startMode = await findStartMode();
+  await becomesInvalid(startMode);
   const endMode = screen.getByRole('combobox', { name: /^End \(exclusive\)/ });
   const [startDate, endDate] = screen.getAllByPlaceholderText('Select date');
   expect(startMode.closest('.ant-form-item')).toHaveClass(
@@ -4175,47 +4011,26 @@ test('with limits a look-back error turns only Start red, not End, the Range typ
   ).not.toBeInTheDocument();
 });
 
-test('with limits and no label id (Explore), the trigger is named by its value only, with no dangling id', async () => {
-  renderPicker('Last week', limitsOn());
+test.each([
+  // No dangling id: the value label is rendered.
+  [
+    'with limits and no label id (Explore)',
+    limitsOn(),
+    'date-label-time_range',
+  ],
+  [
+    'with limits and a label id (filter bar)',
+    limitsOn(POLICY_A, 'dashboard', { labelledBy: 'filter-name-NATIVE_1' }),
+    'filter-name-NATIVE_1 date-label-time_range',
+  ],
+  ['without limits', undefined, 'filter-name-time_range'],
+])('%s the trigger has its aria-labelledby', async (_, limits, labelledBy) => {
+  renderPicker('Last week', limits);
 
   await waitFor(() =>
-    expect(trigger()).toHaveAttribute(
-      'aria-labelledby',
-      'date-label-time_range',
-    ),
+    expect(trigger()).toHaveAttribute('aria-labelledby', labelledBy),
   );
   expect(document.getElementById('date-label-time_range')).toBeInTheDocument();
-});
-
-test('with limits and a label id (filter bar), the trigger is named by the filter name and its value', async () => {
-  renderPicker(
-    'Last week',
-    limitsOn(POLICY_A, 'dashboard', { labelledBy: 'filter-name-NATIVE_1' }),
-  );
-
-  await waitFor(() =>
-    expect(trigger()).toHaveAttribute(
-      'aria-labelledby',
-      'filter-name-NATIVE_1 date-label-time_range',
-    ),
-  );
-});
-
-test('without limits the trigger keeps its default aria-labelledby', () => {
-  renderPicker('Last week', undefined);
-
-  expect(trigger()).toHaveAttribute(
-    'aria-labelledby',
-    'filter-name-time_range',
-  );
-});
-
-test('the trigger is aria-invalid while its applied range breaks the limits', async () => {
-  renderPicker('Last year', limitsOn());
-
-  await waitFor(() =>
-    expect(trigger()).toHaveAttribute('aria-invalid', 'true'),
-  );
 });
 
 test('a range within the limits leaves the trigger without aria-invalid', async () => {
@@ -4232,9 +4047,7 @@ test('a range within the limits leaves the trigger without aria-invalid', async 
 test('opening on an applied range waits for its open-time answer', async () => {
   const value = '2025-05-01 : 2025-06-02';
   renderPicker(value, limitsOn());
-  await waitFor(() => expect(timeRangeRequests().length).toBeGreaterThan(0));
-  await settled();
-  const onMount = timeRangeRequests().length;
+  const onMount = await mountChecks();
   const release = hold(value);
   await openPicker();
   const [, end] = textboxes();
@@ -4242,20 +4055,17 @@ test('opening on an applied range waits for its open-time answer', async () => {
     expect(timeRangeRequests().length).toBeGreaterThan(onMount),
   );
   expect(applyButton()).toBeDisabled();
-  expect(end).not.toHaveAttribute('aria-invalid');
-  expect(end).not.toHaveAttribute('aria-describedby');
+  expectUnmarked(end);
 
   release();
-  await waitFor(() => expect(end).toHaveAttribute('aria-invalid', 'true'));
+  await becomesInvalid(end);
   expect(applyButton()).toBeDisabled();
 });
 
 test('opening on an applied preset waits before marking its radio', async () => {
   const value = 'Last year';
   renderPicker(value, limitsOn());
-  await waitFor(() => expect(timeRangeRequests().length).toBeGreaterThan(0));
-  await settled();
-  const onMount = timeRangeRequests().length;
+  const onMount = await mountChecks();
   const release = holdDraft(value);
   await openPicker();
   const radio = await screen.findByRole('radio', { name: 'Last year' });
@@ -4265,7 +4075,7 @@ test('opening on an applied preset waits before marking its radio', async () => 
   expect(radio).not.toHaveAttribute('aria-invalid');
 
   release();
-  await waitFor(() => expect(radio).toHaveAttribute('aria-invalid', 'true'));
+  await becomesInvalid(radio);
 });
 
 test('with no limit line the preset group names only the disabled-options line', async () => {
@@ -4274,9 +4084,7 @@ test('with no limit line the preset group names only the disabled-options line',
   renderPicker(value, limitsOn());
   await openPicker();
   const group = await screen.findByRole('radiogroup');
-  await waitFor(() =>
-    expect(screen.getByRole('radio', { name: 'Last year' })).toBeDisabled(),
-  );
+  await presetDisabled('Last year');
   const ids = (group.getAttribute('aria-describedby') ?? '').split(' ');
   expect(ids).toHaveLength(1);
   // eslint-disable-next-line testing-library/no-node-access
@@ -4297,19 +4105,6 @@ test('a server error in the row marks the Advanced fields invalid', async () => 
     ),
   );
   expect(rowAlert()).toHaveTextContent(START_AFTER_END);
-});
-
-test('a "range could not be checked" row describes the checked preset but does not mark it invalid', async () => {
-  renderPicker('Last week', limitsOn(policy({ max_span: rule(1, 'P1Q') })));
-  await openPicker();
-
-  const lastWeek = screen.getByRole('radio', { name: 'Last week' });
-  await waitFor(() =>
-    expect(describedText(lastWeek)).toBe('Time range could not be checked.'),
-  );
-  screen
-    .getAllByRole('radio')
-    .forEach(radio => expect(radio).not.toHaveAttribute('aria-invalid'));
 });
 
 const NO_VALID_RANGE_POLICY = policy({
@@ -4343,11 +4138,7 @@ test('while start is after end the Start calendar still greys the look-back days
 
   const [startDate, endDate] = screen.getAllByPlaceholderText('Select date');
   await userEvent.click(endDate);
-  await userEvent.type(endDate, '2024-04-15 00:00:00{Enter}', {
-    skipClick: true,
-    initialSelectionStart: 0,
-    initialSelectionEnd: (endDate as HTMLInputElement).value.length,
-  });
+  await typeOver(endDate, '2024-04-15 00:00:00{Enter}');
   await waitFor(() => expect(rowAlert()).toHaveTextContent(START_AFTER_END));
 
   await userEvent.click(startDate);
@@ -4402,11 +4193,7 @@ test('a typed End the calendar greys is kept after Escape closes the calendar an
 
   const [, endDate] = screen.getAllByPlaceholderText('Select date');
   await userEvent.click(endDate);
-  await userEvent.type(endDate, '2025-06-02 00:00:00', {
-    skipClick: true,
-    initialSelectionStart: 0,
-    initialSelectionEnd: (endDate as HTMLInputElement).value.length,
-  });
+  await typeOver(endDate, '2025-06-02 00:00:00');
   fireEvent.keyDown(endDate, ESCAPE);
   await waitFor(() =>
     expect(
@@ -4416,24 +4203,32 @@ test('a typed End the calendar greys is kept after Escape closes the calendar an
   expect(endDate).toHaveFocus();
   await userEvent.tab();
 
-  await waitFor(() => expect(endDate).toHaveAttribute('aria-invalid', 'true'));
+  await becomesInvalid(endDate);
   expect(describedText(endDate)).toContain("End can't be later than today.");
   expect(endDate).toHaveValue('2025-06-02 00:00:00');
   expect(applyButton()).toBeDisabled();
 }, 30000);
 
-test('a "no valid range" row describes the checked preset but does not mark it invalid', async () => {
-  renderPicker('Last week', limitsOn(NO_VALID_RANGE_POLICY));
-  await openPicker();
+test.each([
+  ['no valid range', NO_VALID_RANGE_POLICY, /^No time range fits the limits/],
+  [
+    'range could not be checked',
+    policy({ max_span: rule(1, 'P1Q') }),
+    /^Time range could not be checked\.$/,
+  ],
+])(
+  'a "%s" row describes the checked preset but does not mark it invalid',
+  async (_, rules, message) => {
+    renderPicker('Last week', limitsOn(rules));
+    await openPicker();
 
-  const lastWeek = screen.getByRole('radio', { name: 'Last week' });
-  await waitFor(() =>
-    expect(describedText(lastWeek)).toMatch(/^No time range fits the limits/),
-  );
-  screen
-    .getAllByRole('radio')
-    .forEach(radio => expect(radio).not.toHaveAttribute('aria-invalid'));
-});
+    const lastWeek = presetRadio('Last week');
+    await waitFor(() => expect(describedText(lastWeek)).toMatch(message));
+    screen
+      .getAllByRole('radio')
+      .forEach(radio => expect(radio).not.toHaveAttribute('aria-invalid'));
+  },
+);
 
 test.each([
   ['no valid range', NO_VALID_RANGE_POLICY, /^No time range fits the limits/],
@@ -4452,49 +4247,47 @@ test.each([
   );
 });
 
+// A Custom range picked on 2026-11-04, under a one-month span with a
+// two-month look-back. Returns the Start and End date fields.
+async function openNovemberCustom() {
+  renderPicker(
+    '2026-10-21T00:00:00 : 2026-11-04T00:00:00',
+    limitsOn(
+      policy({
+        max_span: rule(1, 'P1M'),
+        max_look_back: rule(2, 'P1M'),
+        max_look_forward: rule(0, 'P1D'),
+      }),
+    ),
+  );
+  await openPicker();
+  await waitForCheck();
+  return screen.getAllByPlaceholderText('Select date');
+}
+
+const openCalendarCell = (day: string) =>
+  document.querySelector(
+    `.ant-picker-dropdown:not(.ant-picker-dropdown-hidden) td[title="${day}"]`,
+  );
+
+const expectDayEnabled = (day: string) =>
+  expect(openCalendarCell(day)).not.toHaveClass('ant-picker-cell-disabled');
+
 test('Custom calendars keep absolute limits before validation and after a reversed range', async () => {
   clock = '2026-11-04T14:30:00';
   try {
-    renderPicker(
-      '2026-10-21T00:00:00 : 2026-11-04T00:00:00',
-      limitsOn(
-        policy({
-          max_span: rule(1, 'P1M'),
-          max_look_back: rule(2, 'P1M'),
-          max_look_forward: rule(0, 'P1D'),
-        }),
-      ),
-    );
-    await openPicker();
-    await waitForCheck();
-    const [start, end] = screen.getAllByPlaceholderText('Select date');
+    const [start, end] = await openNovemberCustom();
     const release = holdDraft('2026-10-21T00:00:00 : 2026-10-14T00:00:00');
     await userEvent.click(end);
-    await userEvent.type(end, '2026-10-14 00:00:00{Enter}', {
-      skipClick: true,
-      initialSelectionStart: 0,
-      initialSelectionEnd: (end as HTMLInputElement).value.length,
-    });
+    await typeOver(end, '2026-10-14 00:00:00{Enter}');
     await userEvent.click(start);
-    const cell = (day: string) =>
-      document.querySelector(
-        `.ant-picker-dropdown:not(.ant-picker-dropdown-hidden) td[title="${day}"]`,
-      );
-    await waitFor(() =>
-      expect(cell('2026-09-30')).not.toHaveClass('ant-picker-cell-disabled'),
-    );
+    await waitFor(() => expectDayEnabled('2026-09-30'));
     release();
     await waitFor(() => expect(rowAlert()).toHaveTextContent(START_AFTER_END));
-    expect(cell('2026-09-30')).not.toHaveClass('ant-picker-cell-disabled');
-    await userEvent.type(start, '2026-10-01 00:00:00{Enter}', {
-      skipClick: true,
-      initialSelectionStart: 0,
-      initialSelectionEnd: (start as HTMLInputElement).value.length,
-    });
+    expectDayEnabled('2026-09-30');
+    await typeOver(start, '2026-10-01 00:00:00{Enter}');
     await userEvent.click(end);
-    await waitFor(() =>
-      expect(cell('2026-11-02')).not.toHaveClass('ant-picker-cell-disabled'),
-    );
+    await waitFor(() => expectDayEnabled('2026-11-02'));
   } finally {
     clock = CLOCK;
   }
@@ -4503,37 +4296,14 @@ test('Custom calendars keep absolute limits before validation and after a revers
 test('Custom Start enables days on or after the edited exclusive End inside absolute limits', async () => {
   clock = '2026-11-04T14:30:00';
   try {
-    renderPicker(
-      '2026-10-21T00:00:00 : 2026-11-04T00:00:00',
-      limitsOn(
-        policy({
-          max_span: rule(1, 'P1M'),
-          max_look_back: rule(2, 'P1M'),
-          max_look_forward: rule(0, 'P1D'),
-        }),
-      ),
-    );
-    await openPicker();
-    await waitForCheck();
-    const [start, end] = screen.getAllByPlaceholderText('Select date');
+    const [start, end] = await openNovemberCustom();
     await userEvent.click(end);
-    await userEvent.type(end, '2026-10-13 00:00:00{Enter}', {
-      skipClick: true,
-      initialSelectionStart: 0,
-      initialSelectionEnd: (end as HTMLInputElement).value.length,
-    });
+    await typeOver(end, '2026-10-13 00:00:00{Enter}');
     await userEvent.click(start);
-    const cell = (day: string) =>
-      document.querySelector(
-        `.ant-picker-dropdown:not(.ant-picker-dropdown-hidden) td[title="${day}"]`,
-      );
-    await waitFor(() =>
-      expect(cell('2026-10-13')).not.toHaveClass('ant-picker-cell-disabled'),
+    await waitFor(() => expectDayEnabled('2026-10-13'));
+    ['2026-10-12', '2026-11-01', '2026-11-02', '2026-11-03'].forEach(
+      expectDayEnabled,
     );
-    expect(cell('2026-10-12')).not.toHaveClass('ant-picker-cell-disabled');
-    for (const day of ['2026-11-01', '2026-11-02', '2026-11-03']) {
-      expect(cell(day)).not.toHaveClass('ant-picker-cell-disabled');
-    }
   } finally {
     clock = CLOCK;
   }
@@ -4643,46 +4413,58 @@ test('manually clearing Advanced End still requires an end date', async () => {
   const [, end] = textboxes();
   await userEvent.type(end, 'today');
   await userEvent.clear(end);
-  await waitFor(() => expect(end).toHaveAttribute('aria-invalid', 'true'));
+  await becomesInvalid(end);
   expect(describedText(end)).toContain('End is required on this dashboard');
   expect(applyButton()).toBeDisabled();
 });
 
-test('switching a calendar range to Advanced clears the fields with limits true', async () => {
-  renderPicker('previous calendar week', onDashboard());
-  await openPicker();
-  await chooseFrame('Advanced');
-  const [start, end] = textboxes();
-  expect(start).toHaveValue('');
-  expect(end).toHaveValue('');
-  await waitFor(() => {
-    expect(start).toHaveAttribute('aria-invalid', 'true');
-    expect(end).toHaveAttribute('aria-invalid', 'true');
-  });
-  expect(rowAlert()).toHaveTextContent(
-    'Choose a start and an end date. Time range limits are on.',
-  );
-  expect(applyButton()).toBeDisabled();
-});
-
-test('switching a calendar range to Advanced clears the fields with limits false', async () => {
-  renderPicker('previous calendar week', undefined);
-  await openPicker();
-  await chooseFrame('Advanced');
-  const [start, end] = textboxes();
-  expect(start).toHaveValue('');
-  expect(end).toHaveValue('');
-  await waitFor(() =>
-    expect(mockedFetchTimeRange).toHaveBeenCalledWith(
-      ' : ',
-      'col',
-      undefined,
-      undefined,
-    ),
-  );
-  expect(start).not.toHaveAttribute('aria-invalid');
-  expect(end).not.toHaveAttribute('aria-invalid');
-});
+test.each<
+  [
+    string,
+    TimeRangeLimits | undefined,
+    (start: HTMLElement, end: HTMLElement) => Promise<void>,
+  ]
+>([
+  [
+    'on',
+    onDashboard(),
+    async (start, end) => {
+      await waitFor(() => {
+        expect(start).toHaveAttribute('aria-invalid', 'true');
+        expect(end).toHaveAttribute('aria-invalid', 'true');
+      });
+      expect(rowAlert()).toHaveTextContent(OPEN_RANGE);
+      expect(applyButton()).toBeDisabled();
+    },
+  ],
+  [
+    'off',
+    undefined,
+    async (start, end) => {
+      await waitFor(() =>
+        expect(mockedFetchTimeRange).toHaveBeenCalledWith(
+          ' : ',
+          'col',
+          undefined,
+          undefined,
+        ),
+      );
+      expect(start).not.toHaveAttribute('aria-invalid');
+      expect(end).not.toHaveAttribute('aria-invalid');
+    },
+  ],
+])(
+  'switching a calendar range to Advanced clears the fields with limits %s',
+  async (_, limits, expectState) => {
+    renderPicker('previous calendar week', limits);
+    await openPicker();
+    await chooseFrame('Advanced');
+    const [start, end] = textboxes();
+    expect(start).toHaveValue('');
+    expect(end).toHaveValue('');
+    await expectState(start, end);
+  },
+);
 
 const SEVENTY_FIVE_DAYS = '2025-01-01T00:00:00 : 2025-03-17T00:00:00';
 const spanDays = (days: number) =>
@@ -4727,15 +4509,11 @@ test('reopening after the limits tightened focuses the first invalid field', asy
   await waitFor(() => expect(trigger()).not.toHaveAttribute('aria-invalid'));
   rerender(seventyFiveDays(undefined));
   rerender(seventyFiveDays(spanDays(60)));
-  await waitFor(() =>
-    expect(trigger()).toHaveAttribute('aria-invalid', 'true'),
-  );
+  await becomesInvalid(trigger());
 
   trigger().focus();
   await userEvent.keyboard('{Enter}');
-  const startMode = await screen.findByRole('combobox', {
-    name: /^Start \(inclusive\)/,
-  });
+  const startMode = await findStartMode();
   await waitFor(() => expect(startMode).toHaveFocus());
 });
 
@@ -4753,9 +4531,7 @@ test('the open picker reports an invalid draft until it fits or closes', async (
       />
     </Provider>,
   );
-  await waitFor(() =>
-    expect(trigger()).toHaveAttribute('aria-invalid', 'true'),
-  );
+  await becomesInvalid(trigger());
   expect(onDraftInvalidChange).toHaveBeenLastCalledWith(false);
 
   await openPicker();
@@ -4765,7 +4541,7 @@ test('the open picker reports an invalid draft until it fits or closes', async (
   const [, endDate] = screen.getAllByPlaceholderText('Select date');
   await userEvent.clear(endDate);
   await userEvent.type(endDate, '2025-02-01 00:00:00{Enter}');
-  await waitFor(() => expect(applyButton()).toBeEnabled(), { timeout: 5000 });
+  await applyEnabled();
   expect(onDraftInvalidChange).toHaveBeenLastCalledWith(false);
 
   await userEvent.clear(endDate);
@@ -4783,9 +4559,7 @@ test('limits that stay the same while the picker is open move nothing', async ()
   mockServer();
   const { rerender } = render(seventyFiveDays(spanDays(60)));
   await openPicker();
-  const startMode = await screen.findByRole('combobox', {
-    name: /^Start \(inclusive\)/,
-  });
+  const startMode = await findStartMode();
   await waitFor(() => expect(startMode).toHaveFocus());
   const other = screen.getByRole('textbox', { name: 'Other field' });
   other.focus();
