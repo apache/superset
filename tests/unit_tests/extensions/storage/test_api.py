@@ -30,8 +30,10 @@ from __future__ import annotations
 import base64
 from unittest.mock import MagicMock, patch
 
+import pytest
 from flask import Flask, g
 from flask_babel import Babel
+from superset_core.extensions.types import Manifest
 
 from superset.extensions.storage.api import ExtensionStorageRestApi
 from superset.extensions.storage.codecs import get_codec
@@ -419,7 +421,7 @@ def test_ephemeral_shared_query_param_uses_shared_scope(
     mock_get_ext: MagicMock, mock_dao: MagicMock, app: Flask
 ) -> None:
     """?shared=true passes shared=True through to the DAO instead of scoping by user."""
-    mock_get_ext.return_value = {"acme.dashboard": MagicMock()}
+    mock_get_ext.return_value = {"acme.dashboard": _loaded_extension("read")}
     Babel(app)
     app.appbuilder = MagicMock()
     app.appbuilder.sm.is_item_public.return_value = True
@@ -1044,7 +1046,7 @@ def test_list_persistent_passes_query_params_to_dao(
     Babel(app)
     app.appbuilder = MagicMock()
     app.appbuilder.sm.is_item_public.return_value = True
-    mock_get_ext.return_value = {"acme.dashboard": MagicMock()}
+    mock_get_ext.return_value = {"acme.dashboard": _loaded_extension("read")}
     mock_dao.list_entries.return_value = ([], 0)
 
     with app.test_request_context(
@@ -1170,3 +1172,138 @@ def test_set_persistent_requires_value_field():
     """PUT body must contain 'value' field — test the validation logic."""
     body = {"some_other_field": True}  # missing 'value'
     assert "value" not in body
+
+
+# ── Shared scope is bound to the owning extension's manifest ────────────────
+
+_Route = tuple[str, tuple[str, ...], str, dict[str, int] | None, bool]
+
+#: Every storage route, as (handler name, extra path args, URL suffix, JSON
+#: body, whether it writes). The URL suffix follows ``/<publisher>/<name>/``.
+_STORAGE_ROUTES: list[_Route] = [
+    ("get_ephemeral", ("cfg",), "storage/ephemeral/cfg", None, False),
+    (
+        "set_ephemeral",
+        ("cfg",),
+        "storage/ephemeral/cfg",
+        {"value": 1, "ttl": 60},
+        True,
+    ),
+    ("delete_ephemeral", ("cfg",), "storage/ephemeral/cfg", None, True),
+    ("list_persistent", (), "storage/persistent", None, False),
+    ("get_persistent", ("cfg",), "storage/persistent/cfg", None, False),
+    ("set_persistent", ("cfg",), "storage/persistent/cfg", {"value": 1}, True),
+    ("delete_persistent", ("cfg",), "storage/persistent/cfg", None, True),
+]
+
+
+def _loaded_extension(frontend_shared_storage: str | None = None) -> MagicMock:
+    """A loaded `acme.dashboard` extension with a real manifest."""
+    fields: dict[str, str] = {
+        "publisher": "acme",
+        "name": "dashboard",
+        "displayName": "Dashboard",
+    }
+    if frontend_shared_storage is not None:
+        fields["frontendSharedStorage"] = frontend_shared_storage
+    return MagicMock(manifest=Manifest.model_validate(fields))
+
+
+def _call_route(
+    app: Flask,
+    route: _Route,
+    query: str,
+) -> tuple[int, MagicMock, MagicMock]:
+    """Call one storage route as user 7 with the DAOs mocked.
+
+    Returns the status code and the two DAO mocks.
+    """
+    handler, args, suffix, json_body, _ = route
+    Babel(app)
+    app.appbuilder = MagicMock()
+    app.appbuilder.sm.is_item_public.return_value = True
+    with (
+        patch("superset.extensions.storage.api.ExtensionEphemeralDAO") as eph_dao,
+        patch("superset.extensions.storage.api.ExtensionStorageDAO") as dao,
+        patch("superset.extensions.storage.api.get_codec") as codec,
+    ):
+        eph_dao.get_raw.return_value = None
+        dao.get.return_value = None
+        dao.list_entries.return_value = ([], 0)
+        codec.return_value.encode.return_value = b"1"
+        method = "PUT" if json_body is not None else "GET"
+        with app.test_request_context(
+            f"/api/v1/extensions/acme/dashboard/{suffix}{query}",
+            method=method,
+            json=json_body,
+        ):
+            g.user = MagicMock(id=7)
+            _, status_code = getattr(ExtensionStorageRestApi(), handler)(
+                "acme", "dashboard", *args
+            )
+    return status_code, eph_dao, dao
+
+
+@pytest.mark.parametrize("route", _STORAGE_ROUTES, ids=lambda r: r[0])
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_shared_scope_refused_when_extension_does_not_opt_in(
+    mock_get_ext: MagicMock, route: _Route, app: Flask
+) -> None:
+    """An extension whose manifest leaves `frontendSharedStorage` unset keeps
+    its shared rows to its own backend: `?shared=true` is refused with 403 and
+    never reaches a DAO."""
+    mock_get_ext.return_value = {"acme.dashboard": _loaded_extension()}
+
+    status_code, eph_dao, dao = _call_route(app, route, "?shared=true")
+
+    assert status_code == 403
+    assert eph_dao.method_calls == []
+    assert dao.method_calls == []
+
+
+@pytest.mark.parametrize("route", _STORAGE_ROUTES, ids=lambda r: r[0])
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_shared_scope_read_opt_in_allows_reads_only(
+    mock_get_ext: MagicMock, route: _Route, app: Flask
+) -> None:
+    """`frontendSharedStorage: "read"` lets the REST routes read the shared
+    scope; writes and deletes to it are still refused."""
+    mock_get_ext.return_value = {"acme.dashboard": _loaded_extension("read")}
+
+    status_code, _, _ = _call_route(app, route, "?shared=true")
+
+    is_write = route[4]
+    assert status_code == (403 if is_write else 200)
+
+
+@pytest.mark.parametrize("route", _STORAGE_ROUTES, ids=lambda r: r[0])
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_shared_scope_readwrite_opt_in_allows_everything(
+    mock_get_ext: MagicMock, route: _Route, app: Flask
+) -> None:
+    """`frontendSharedStorage: "readwrite"` keeps the full shared scope
+    reachable over REST, for extensions whose frontend writes it."""
+    mock_get_ext.return_value = {"acme.dashboard": _loaded_extension("readwrite")}
+
+    status_code, _, _ = _call_route(app, route, "?shared=true")
+
+    assert status_code == 200
+
+
+@pytest.mark.parametrize("route", _STORAGE_ROUTES, ids=lambda r: r[0])
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_user_scope_unaffected_by_frontend_shared_storage_setting(
+    mock_get_ext: MagicMock, route: _Route, app: Flask
+) -> None:
+    """Without `?shared=true` every route keeps serving the caller's own rows,
+    whatever the manifest says about the shared scope."""
+    mock_get_ext.return_value = {"acme.dashboard": _loaded_extension()}
+
+    status_code, eph_dao, dao = _call_route(app, route, "")
+
+    assert status_code == 200
+    calls = eph_dao.method_calls + dao.method_calls
+    assert calls
+    for call in calls:
+        assert call.kwargs.get("shared", False) is False
+        assert call.kwargs.get("user_fk", 7) == 7

@@ -112,6 +112,8 @@ The `extension.json` file contains the metadata necessary for the host applicati
 }
 ```
 
+Optional fields include `frontendSharedStorage` (`"none"` by default, `"read"` or `"readwrite"`), which controls whether the extension's frontend can reach its shared Tier 2 and Tier 3 storage. See [Shared Storage from the Frontend](./storage.md#shared-storage-from-the-frontend).
+
 ### Convention-Based Entry Points
 
 Extensions use standardized entry point locations:

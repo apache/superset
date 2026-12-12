@@ -30,6 +30,8 @@ Each extension receives its own isolated storage namespace. When Superset loads 
 
 Storage is always accessed through the extension context via `getContext()`. This binding to the context is what ties every operation to the current extension's namespace.
 
+The frontend accessors for Tiers 2 and 3 are backed by host REST routes under `/api/v1/extensions/<publisher>/<name>/storage/`. Those routes take the extension from the URL, so what they serve is limited to what is safe for any signed-in user to request directly: their own user-scoped entries, and an extension's shared entries only when that extension opts in (see [Shared Storage from the Frontend](#shared-storage-from-the-frontend)).
+
 ## Storage Tiers
 
 | Tier | Storage Type      | Context Property                           | Use Case                               |
@@ -152,7 +154,7 @@ ctx.storage.ephemeral.remove('job_progress')
 
 ### Shared State
 
-For data that needs to be visible to all users:
+For data that needs to be visible to all users. The frontend accessor needs `"frontendSharedStorage": "readwrite"` in `extension.json` (or `"read"` for `get` only); see [Shared Storage from the Frontend](#shared-storage-from-the-frontend).
 
 ```typescript
 import { extensions } from '@apache-superset/core';
@@ -236,7 +238,7 @@ ctx.storage.persistent.remove('snippet:top_customers')
 
 ### Shared State
 
-For data that should be visible to all users of the extension:
+For data that should be visible to all users of the extension. As with Tier 2, the frontend accessor needs `frontendSharedStorage` set in `extension.json`; the backend accessor always works.
 
 ```typescript
 import { extensions } from '@apache-superset/core';
@@ -343,6 +345,33 @@ ExtensionStorageDAO.delete(orphaned)
 - Subject to the per-extension quota configured via `EXTENSIONS_PERSISTENT_STORAGE.QUOTA_PER_EXTENSION` (see [Quotas](#quotas))
 - Requires a database migration when first deployed
 
+## Shared Storage from the Frontend
+
+Backend code reaches its extension's shared scope (`ctx.storage.ephemeral.shared`, `ctx.storage.persistent.shared`) through the extension context, so no other extension can name it. The frontend `.shared` accessors instead go through the host's storage REST routes, which any signed-in user holding the `ExtensionStorageRestApi` permissions can call directly with any `<publisher>/<name>` in the URL. Those routes therefore serve an extension's shared scope only as far as the extension allows in its `extension.json`:
+
+```json
+{
+  "publisher": "my-org",
+  "name": "my-extension",
+  "displayName": "My Extension",
+  "frontendSharedStorage": "read"
+}
+```
+
+| `frontendSharedStorage` | Shared scope over REST (`?shared=true`)                   |
+| ----------------------- | --------------------------------------------------------- |
+| `"none"` (default)      | Refused with HTTP 403; shared entries are backend-only    |
+| `"read"`                | `get` and `list` served; `set` and `remove` refused (403) |
+| `"readwrite"`           | `get`, `list`, `set` and `remove` all served              |
+
+Choose the narrowest value the frontend needs:
+
+- Keep the default `"none"` when the backend owns the shared data and serves it through its own API, gated by its own permissions. Any other value lets every user with the storage permissions read (and, with `"readwrite"`, change) those entries without going through that API.
+- Use `"read"` for shared values the backend writes and every user may see, such as configuration the frontend displays.
+- Use `"readwrite"` only for shared values any user of the extension may change.
+
+User-scoped storage is not affected by this setting: the REST routes always serve the calling user's own entries.
+
 ## Working with Binary Data
 
 Tiers 2 and 3 accept a `codec` option describing how `value` is encoded — `"json"` (the default) for JSON-native values, or `"binary"` for raw bytes. `list()` and `get()` report which codec an entry was written with via `entry.codec`.
@@ -409,6 +438,7 @@ This ensures:
 
 - Extensions cannot accidentally access each other's data
 - Users cannot see other users' data (by default)
+- Shared entries stay with the extension's backend unless it sets `frontendSharedStorage`
 - Clean prefix-based deletion on uninstall
 
 ## Configuration

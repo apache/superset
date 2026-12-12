@@ -291,3 +291,37 @@ def test_a_reserved_publisher_is_refused_in_the_built_manifest():
                 "displayName": "My Extension",
             }
         )
+
+
+def test_manifest_frontend_shared_storage_defaults_to_none():
+    """An extension that says nothing keeps its shared storage off REST."""
+    manifest = Manifest.model_validate(
+        {"publisher": "my-org", "name": "my-ext", "displayName": "My Ext"}
+    )
+    assert manifest.frontendSharedStorage == "none"
+
+
+@pytest.mark.parametrize("value", ["none", "read", "readwrite"])
+def test_frontend_shared_storage_accepts_known_values(value: str) -> None:
+    """`frontendSharedStorage` round-trips from extension.json to manifest.json."""
+    fields = {
+        "publisher": "my-org",
+        "name": "my-ext",
+        "displayName": "My Ext",
+        "frontendSharedStorage": value,
+    }
+    assert ExtensionConfig.model_validate(fields).frontendSharedStorage == value
+    assert Manifest.model_validate(fields).frontendSharedStorage == value
+
+
+def test_frontend_shared_storage_rejects_unknown_value() -> None:
+    """A typo fails validation instead of silently meaning `none`."""
+    with pytest.raises(ValidationError):
+        Manifest.model_validate(
+            {
+                "publisher": "my-org",
+                "name": "my-ext",
+                "displayName": "My Ext",
+                "frontendSharedStorage": "write",
+            }
+        )

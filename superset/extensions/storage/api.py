@@ -22,7 +22,11 @@ Provides HTTP endpoints for frontend extensions to access server-side
 ephemeral storage without direct backend code.
 
 All operations are user-scoped by default. Use `?shared=true` query param
-to access shared state visible to all users.
+to access shared state visible to all users. The shared scope is only served
+here when the owning extension's manifest opts in through
+`frontendSharedStorage` (`read` or `readwrite`); otherwise it stays reachable
+from that extension's backend context alone, since the extension id in these
+routes comes from the URL rather than from the extension itself.
 """
 
 from __future__ import annotations
@@ -48,6 +52,7 @@ from superset.extensions.storage.persistent_dao import (
     ExtensionStorageValueTooLarge,
 )
 from superset.extensions.storage.utils import get_extension_or_404, parse_ttl
+from superset.extensions.types import LoadedExtension
 from superset.key_value.exceptions import KeyValueCodecEncodeException
 from superset.utils.decorators import transaction
 from superset.views.base_api import BaseSupersetApi
@@ -86,6 +91,26 @@ def _wire_value_for_request(value: Any, is_binary: bool) -> Any:
     return value
 
 
+def _is_shared_request() -> bool:
+    """Whether the request asks for the shared (all-users) scope."""
+    return request.args.get("shared", "false").lower() == "true"
+
+
+def _shared_scope_allowed(extension: LoadedExtension, write: bool) -> bool:
+    """Whether the REST routes may serve `extension`'s shared scope.
+
+    The routes take the extension id from the URL, so they cannot tell
+    whether a call comes from the extension that owns the namespace. The
+    owning extension's manifest decides instead: `none` (the default) keeps
+    shared rows to its backend context, `read` serves reads, and
+    `readwrite` serves reads, writes and deletes.
+    """
+    access = extension.manifest.frontendSharedStorage
+    if write:
+        return access == "readwrite"
+    return access in {"read", "readwrite"}
+
+
 class ExtensionStorageRestApi(BaseSupersetApi):
     """REST API for extension ephemeral (Tier 2) and persistent (Tier 3) storage.
 
@@ -115,6 +140,20 @@ class ExtensionStorageRestApi(BaseSupersetApi):
         from flask import jsonify
 
         return jsonify({"message": message}), 404
+
+    def response_403_shared(self, extension_id: str, write: bool) -> Response:
+        """403 for a shared-scope request the extension's manifest does not
+        expose over REST."""
+        action = "write to" if write else "read"
+        return self.response(
+            403,
+            message=(
+                f"Extension '{extension_id}' does not allow the REST API to "
+                f"{action} its shared storage. Set `frontendSharedStorage` in "
+                "its extension.json, or use the shared accessors from its "
+                "backend."
+            ),
+        )
 
     def response_400(self, message: str) -> Response:
         """Helper method to create 400 responses."""
@@ -179,6 +218,10 @@ class ExtensionStorageRestApi(BaseSupersetApi):
                           data
             400:
               description: Value was stored with a codec unavailable over the API
+            403:
+              description: Shared scope requested, and the extension
+                manifest does not expose its shared storage to the REST API
+                for this operation (see `frontendSharedStorage`)
             404:
               description: Extension not found
         """
@@ -187,7 +230,10 @@ class ExtensionStorageRestApi(BaseSupersetApi):
         if not extension:
             return self.response_404("Extension not found")
 
-        shared = request.args.get("shared", "false").lower() == "true"
+        shared = _is_shared_request()
+        if shared and not _shared_scope_allowed(extension, write=False):
+            return self.response_403_shared(extension_id, write=False)
+
         raw = ExtensionEphemeralDAO.get_raw(extension_id, key, shared=shared)
         if raw is None:
             return self.response(200, result=None)
@@ -268,6 +314,10 @@ class ExtensionStorageRestApi(BaseSupersetApi):
               description: Value stored successfully
             400:
               description: Invalid request body, or codec not allowed over the API
+            403:
+              description: Shared scope requested, and the extension
+                manifest does not expose its shared storage to the REST API
+                for this operation (see `frontendSharedStorage`)
             404:
               description: Extension not found
         """
@@ -275,6 +325,10 @@ class ExtensionStorageRestApi(BaseSupersetApi):
         extension = get_extension_or_404(extension_id)
         if not extension:
             return self.response_404("Extension not found")
+
+        shared = _is_shared_request()
+        if shared and not _shared_scope_allowed(extension, write=True):
+            return self.response_403_shared(extension_id, write=True)
 
         body = request.get_json(silent=True) or {}
         if not isinstance(body, dict):
@@ -299,7 +353,6 @@ class ExtensionStorageRestApi(BaseSupersetApi):
         if error:
             return self.response_400(error)
 
-        shared = request.args.get("shared", "false").lower() == "true"
         try:
             ExtensionEphemeralDAO.set(
                 extension_id, key, value, ttl, codec=codec, shared=shared
@@ -351,6 +404,10 @@ class ExtensionStorageRestApi(BaseSupersetApi):
           responses:
             200:
               description: Value deleted successfully
+            403:
+              description: Shared scope requested, and the extension
+                manifest does not expose its shared storage to the REST API
+                for this operation (see `frontendSharedStorage`)
             404:
               description: Extension not found
         """
@@ -359,7 +416,10 @@ class ExtensionStorageRestApi(BaseSupersetApi):
         if not extension:
             return self.response_404("Extension not found")
 
-        shared = request.args.get("shared", "false").lower() == "true"
+        shared = _is_shared_request()
+        if shared and not _shared_scope_allowed(extension, write=True):
+            return self.response_403_shared(extension_id, write=True)
+
         ExtensionEphemeralDAO.delete(extension_id, key, shared=shared)
 
         return self.response(200, message="Value deleted successfully")
@@ -452,6 +512,10 @@ class ExtensionStorageRestApi(BaseSupersetApi):
             400:
               description: The requested page's combined value size exceeds
                 MAX_LIST_PAYLOAD_SIZE
+            403:
+              description: Shared scope requested, and the extension
+                manifest does not expose its shared storage to the REST API
+                for this operation (see `frontendSharedStorage`)
             404:
               description: Extension not found
         """
@@ -460,7 +524,10 @@ class ExtensionStorageRestApi(BaseSupersetApi):
         if not extension:
             return self.response_404("Extension not found")
 
-        shared = request.args.get("shared", "false").lower() == "true"
+        shared = _is_shared_request()
+        if shared and not _shared_scope_allowed(extension, write=False):
+            return self.response_403_shared(extension_id, write=False)
+
         user_fk = None if shared else g.user.id
         resource_type = request.args.get("resource_type")
         resource_uuid = request.args.get("resource_uuid")
@@ -557,6 +624,10 @@ class ExtensionStorageRestApi(BaseSupersetApi):
                           data
             400:
               description: Value was stored with a codec unavailable over the API
+            403:
+              description: Shared scope requested, and the extension
+                manifest does not expose its shared storage to the REST API
+                for this operation (see `frontendSharedStorage`)
             404:
               description: Extension not found
         """
@@ -565,7 +636,10 @@ class ExtensionStorageRestApi(BaseSupersetApi):
         if not extension:
             return self.response_404("Extension not found")
 
-        shared = request.args.get("shared", "false").lower() == "true"
+        shared = _is_shared_request()
+        if shared and not _shared_scope_allowed(extension, write=False):
+            return self.response_403_shared(extension_id, write=False)
+
         user_fk = None if shared else g.user.id
         entry = ExtensionStorageDAO.get(extension_id, key, user_fk=user_fk)
         if entry is None:
@@ -647,6 +721,10 @@ class ExtensionStorageRestApi(BaseSupersetApi):
             400:
               description: Invalid request body, codec not allowed over the
                 API, or value exceeds MAX_VALUE_SIZE
+            403:
+              description: Shared scope requested, and the extension
+                manifest does not expose its shared storage to the REST API
+                for this operation (see `frontendSharedStorage`)
             404:
               description: Extension not found
             413:
@@ -656,6 +734,10 @@ class ExtensionStorageRestApi(BaseSupersetApi):
         extension = get_extension_or_404(extension_id)
         if not extension:
             return self.response_404("Extension not found")
+
+        shared = _is_shared_request()
+        if shared and not _shared_scope_allowed(extension, write=True):
+            return self.response_403_shared(extension_id, write=True)
 
         body = request.get_json(silent=True) or {}
         if not isinstance(body, dict):
@@ -671,7 +753,6 @@ class ExtensionStorageRestApi(BaseSupersetApi):
 
         is_binary = bool(body.get("isBinary", False))
         encrypt = bool(body.get("encrypt", False))
-        shared = request.args.get("shared", "false").lower() == "true"
         user_fk = None if shared else g.user.id
         try:
             wire_value = _wire_value_for_request(body["value"], is_binary)
@@ -742,6 +823,10 @@ class ExtensionStorageRestApi(BaseSupersetApi):
           responses:
             200:
               description: Value deleted successfully
+            403:
+              description: Shared scope requested, and the extension
+                manifest does not expose its shared storage to the REST API
+                for this operation (see `frontendSharedStorage`)
             404:
               description: Extension not found
         """
@@ -750,7 +835,10 @@ class ExtensionStorageRestApi(BaseSupersetApi):
         if not extension:
             return self.response_404("Extension not found")
 
-        shared = request.args.get("shared", "false").lower() == "true"
+        shared = _is_shared_request()
+        if shared and not _shared_scope_allowed(extension, write=True):
+            return self.response_403_shared(extension_id, write=True)
+
         user_fk = None if shared else g.user.id
         ExtensionStorageDAO.delete_by_key(extension_id, key, user_fk=user_fk)
 
