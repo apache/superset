@@ -548,6 +548,8 @@ class UpdateDashboardColorsConfigCommand(UpdateDashboardCommand):
     def validate(self) -> None:
         super().validate()
         assert self._model
+        # Compare authoritative colors against the same locked state we merge.
+        DashboardDAO.lock_metadata(self._model)
         if self._model.is_managed_externally and self._changes_authoritative_colors():
             raise DashboardForbiddenError()
 

@@ -20,13 +20,13 @@ import logging
 import re
 from collections import defaultdict
 from datetime import datetime
-from typing import Any, Callable, Dict, List, TYPE_CHECKING
+from typing import Any, Callable, cast, Dict, List, TYPE_CHECKING
 
 from flask import g
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from marshmallow import ValidationError
-from sqlalchemy import inspect as sa_inspect, or_, select
-from sqlalchemy.engine import Row
+from sqlalchemy import inspect as sa_inspect, or_, select, Table
+from sqlalchemy.engine import CursorResult, Row
 from sqlalchemy.orm import lazyload, Query, selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.state import InstanceState
@@ -1017,6 +1017,52 @@ class DashboardDAO(BaseDAO[Dashboard]):
         )
 
     @staticmethod
+    def lock_metadata(dashboard: Dashboard) -> None:
+        """Lock a saved dashboard and refresh the state used by metadata merges.
+
+        A Core no-op UPDATE also acquires a write lock on SQLite. Pin audit
+        defaults so taking the lock creates neither an edit nor a version.
+        Pending values belong to this transaction (including copy/create
+        seeding and repeated merges) and must not be discarded by refresh.
+        See docs/decisions/dashboard-metadata-merge-locking.md for the invariant.
+        """
+        state: InstanceState[Dashboard] | None = sa_inspect(dashboard, raiseerr=False)
+        if state is None or not state.persistent:
+            return
+        table: Table = Dashboard.__table__
+        values: dict[Any, Any] = {
+            column: column for column in table.c if column.onupdate is not None
+        }
+        values[table.c.json_metadata] = table.c.json_metadata
+        with db.session.no_autoflush:
+            result: CursorResult = cast(
+                CursorResult,
+                db.session.execute(
+                    table.update()
+                    .where(
+                        table.c.uuid == dashboard.uuid,
+                        table.c.deleted_at.is_(None),
+                        table.c.id == dashboard.id,
+                    )
+                    .values(values)
+                ),
+            )
+            if result.rowcount != 1:
+                raise DashboardNotFoundError()
+            refresh: list[str] = [
+                name
+                for name in ("json_metadata", "changed_on")
+                if not state.attrs[name].history.has_changes()
+            ]
+            if refresh:
+                # A locking read sees committed state under MySQL REPEATABLE READ.
+                db.session.refresh(
+                    dashboard,
+                    attribute_names=refresh,
+                    with_for_update={"key_share": True},
+                )
+
+    @staticmethod
     def set_dash_metadata(  # noqa: C901
         dashboard: Dashboard,
         data: dict[Any, Any],
@@ -1033,6 +1079,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
         cannot read before this call. Any other chart's tile becomes the
         missing-chart placeholder.
         """
+        DashboardDAO.lock_metadata(dashboard)
         new_filter_scopes = {}
         md = dashboard.params_dict
 
@@ -1668,7 +1715,9 @@ class DashboardDAO(BaseDAO[Dashboard]):
     def update_colors_config(
         cls, dashboard: Dashboard, attributes: dict[str, Any]
     ) -> None:
-        metadata = json.loads(dashboard.json_metadata or "{}")
+        """Merge color keys while retaining the row lock until the caller commits."""
+        cls.lock_metadata(dashboard)
+        metadata: dict[str, Any] = json.loads(dashboard.json_metadata or "{}")
 
         for key in [
             "color_scheme_domain",

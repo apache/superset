@@ -30,6 +30,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -39,12 +40,17 @@ from sqlalchemy.orm import Session
 
 from superset import db
 from superset.commands.chart.update import UpdateChartCommand
-from superset.commands.dashboard.update import UpdateDashboardCommand
+from superset.commands.dashboard.update import (
+    UpdateDashboardColorsConfigCommand,
+    UpdateDashboardCommand,
+)
 from superset.connectors.sqla.models import SqlaTable, SqlMetric
+from superset.daos.dashboard import DashboardDAO
 from superset.models.core import Database
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.subjects.utils import get_user_subject
+from superset.utils import json
 from superset.utils.core import override_user
 from superset.versioning.changes.table import version_changes_table
 from superset.versioning.unit_of_work import VersionOrderConflictError
@@ -104,17 +110,28 @@ _IS_LOCK_WAITING: dict[str, str] = {
 class _Worker:
     """A save running in its own thread, as another request would."""
 
-    def __init__(self, username: str, change: Callable[[Session], None]) -> None:
+    def __init__(
+        self,
+        username: str,
+        change: Callable[[Session], None],
+        *,
+        isolation_level: str | None = None,
+    ) -> None:
         self.errors: list[BaseException] = []
         self.backend: int | None = None
         self._started: threading.Event = threading.Event()
         self.thread: threading.Thread = threading.Thread(
-            target=self._run, args=(username, change), daemon=True
+            target=self._run, args=(username, change, isolation_level), daemon=True
         )
         self.thread.start()
         self._started.wait(timeout=30)
 
-    def _run(self, username: str, change: Callable[[Session], None]) -> None:
+    def _run(
+        self,
+        username: str,
+        change: Callable[[Session], None],
+        isolation_level: str | None,
+    ) -> None:
         # ``db.session`` is scoped per thread, so the worker gets its own
         # session and transaction with the same listeners as a request: the
         # baseline listener, change records and Continuum.
@@ -123,10 +140,14 @@ class _Worker:
                 # pylint: disable=import-outside-toplevel
                 from superset import security_manager
 
+                session: Session = db.session()
+                if isolation_level is not None:
+                    session.connection(
+                        execution_options={"isolation_level": isolation_level}
+                    )
                 user: Any = security_manager.find_user(username)
                 try:
                     with override_user(user):
-                        session: Session = db.session()
                         dialect: str = session.get_bind().dialect.name
                         if dialect in _BACKEND_ID:
                             self.backend = session.execute(
@@ -510,3 +531,143 @@ class TestConcurrentSaveVersions(SupersetTestCase):
             other.description = "Second flush"
             db.session.commit()
         assert _versions(Slice, self.other_id)[-1]["description"] == "Second flush"
+
+    def _waiting_color_merge(
+        self,
+        *,
+        first_is_save: bool,
+        second_is_save: bool,
+        repeatable_read: bool = False,
+    ) -> None:
+        """Two real commands serialize their JSON merges and version the result."""
+        with override_user(self.admin):
+            dashboard: Dashboard | None = db.session.get(Dashboard, self.dashboard_id)
+            assert dashboard is not None
+            dashboard.json_metadata = json.dumps({"unrelated": "keep"})
+            db.session.commit()
+            before: int = len(_versions(Dashboard, self.dashboard_id))
+            first_data: dict[str, Any] = {"label_colors": {"East": "#123456"}}
+            first: UpdateDashboardCommand = (
+                UpdateDashboardCommand(
+                    self.dashboard_id, {"json_metadata": json.dumps(first_data)}
+                )
+                if first_is_save
+                else UpdateDashboardColorsConfigCommand(self.dashboard_id, first_data)
+            )
+            # Execute the command body, retaining its transaction to observe the wait.
+            first.run.__wrapped__(first)
+
+            def save(session: Session) -> None:
+                if repeatable_read:
+                    assert (
+                        session.connection().get_isolation_level() == "REPEATABLE READ"
+                    )
+                stale: Dashboard | None = session.get(Dashboard, self.dashboard_id)
+                assert stale is not None
+                assert json.loads(stale.json_metadata) == {"unrelated": "keep"}
+                if second_is_save:
+                    UpdateDashboardCommand(
+                        self.dashboard_id,
+                        {
+                            "json_metadata": json.dumps(
+                                {"color_scheme": "supersetColors"}
+                            )
+                        },
+                    ).run()
+                else:
+                    UpdateDashboardColorsConfigCommand(
+                        self.dashboard_id, {"color_scheme": "supersetColors"}
+                    ).run()
+
+            worker: _Worker = _Worker(
+                "admin",
+                save,
+                isolation_level="REPEATABLE READ" if repeatable_read else None,
+            )
+            try:
+                worker.wait_until_blocked_on_a_lock()
+                db.session.commit()
+            finally:
+                db.session.rollback()
+                worker.thread.join(timeout=30)
+            worker.join()
+
+        with db.engine.connect() as connection:
+            stored: dict[str, Any] = json.loads(
+                connection.execute(
+                    sa.select(Dashboard.json_metadata).where(
+                        Dashboard.id == self.dashboard_id
+                    )
+                ).scalar_one()
+            )
+        assert stored["unrelated"] == "keep"
+        assert stored["label_colors"] == {"East": "#123456"}
+        assert stored["color_scheme"] == "supersetColors"
+        versions: list[dict[str, Any]] = _versions(Dashboard, self.dashboard_id)
+        assert len(versions) == before + 2
+        assert json.loads(versions[-1]["json_metadata"]) == stored
+        if not repeatable_read:
+            # Version validity ordering requires READ COMMITTED; the MySQL
+            # repeatable-read case checks the metadata current-read only.
+            assert _open_versions(Dashboard, self.dashboard_id) == [versions[-1]]
+
+    def test_waiting_color_sync_keeps_both_color_keys(self) -> None:
+        """A second color sync waits before reading the metadata it merges."""
+        self._waiting_color_merge(first_is_save=False, second_is_save=False)
+
+    def test_waiting_color_sync_keeps_dashboard_save(self) -> None:
+        """Color sync retains metadata committed by a dashboard save."""
+        self._waiting_color_merge(first_is_save=True, second_is_save=False)
+
+    def test_waiting_dashboard_save_keeps_color_sync(self) -> None:
+        """A dashboard save retains color keys absent from its own payload."""
+        self._waiting_color_merge(first_is_save=False, second_is_save=True)
+
+    def test_metadata_lock_alone_does_not_change_audit_or_history(self) -> None:
+        """The fence is not an edit and produces no phantom version."""
+        dashboard: Dashboard | None = db.session.get(Dashboard, self.dashboard_id)
+        assert dashboard is not None
+        changed_on: datetime = dashboard.changed_on
+        changed_by: int | None = dashboard.changed_by_fk
+        before: list[dict[str, Any]] = _versions(Dashboard, self.dashboard_id)
+        with override_user(self.admin):
+            DashboardDAO.lock_metadata(dashboard)
+            db.session.commit()
+        db.session.refresh(dashboard)
+        assert dashboard.changed_on == changed_on
+        assert dashboard.changed_by_fk == changed_by
+        assert _versions(Dashboard, self.dashboard_id) == before
+
+    def test_color_sync_refreshes_mysql_repeatable_read_snapshot(self) -> None:
+        """MySQL's locking read escapes the waiting editor's old snapshot."""
+        if db.engine.dialect.name != "mysql":
+            pytest.skip("MySQL repeatable-read current-read behavior")
+        self._waiting_color_merge(
+            first_is_save=False, second_is_save=False, repeatable_read=True
+        )
+
+    def test_color_sync_preserves_committed_audit_time_when_not_marking_updated(
+        self,
+    ) -> None:
+        """An unmarked sync must not restore a stale pre-lock audit timestamp."""
+        dashboard: Dashboard | None = db.session.get(Dashboard, self.dashboard_id)
+        assert dashboard is not None
+        committed_time: datetime = datetime(2025, 5, 5, 12, 0)
+        _commit_out_of_band(
+            Dashboard.__table__,
+            self.dashboard_id,
+            changed_on=committed_time,
+            json_metadata=json.dumps({"unrelated": "keep"}),
+        )
+        with override_user(self.admin):
+            UpdateDashboardColorsConfigCommand(
+                self.dashboard_id,
+                {"color_scheme": "supersetColors"},
+                mark_updated=False,
+            ).run()
+        db.session.refresh(dashboard)
+        assert dashboard.changed_on == committed_time
+        assert json.loads(dashboard.json_metadata) == {
+            "unrelated": "keep",
+            "color_scheme": "supersetColors",
+        }
