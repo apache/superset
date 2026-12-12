@@ -97,6 +97,8 @@ import {
   getAreaScaledSymbolSize,
   getAxisType,
   getColtypesMapping,
+  getDerivedSeriesDashPattern,
+  getDerivedSeriesPatternIndex,
   getHorizontalLegendAvailableWidth,
   getLegendProps,
   getLegendScrollDataIndex,
@@ -308,13 +310,6 @@ function buildTimeseriesCustomLegend({
   };
 }
 
-const visibleDashPatterns: ([number, number] | 'dashed' | 'dotted')[] = [
-  'dashed',
-  'dotted',
-  [6, 15], // narrow dashed
-  [2, 10], // wide dotted
-  [20, 3], // wide dashed
-];
 const visibleSymbols = [
   'rect',
   'triangle',
@@ -1547,14 +1542,11 @@ export default function transformProps(
     if (derivedSeries && timeShiftColor) {
       // Get the time offset for this series to assign different dash patterns
       const offset = getTimeOffset(entry, array) || seriesName;
-      if (!offsetLineWidths[offset]) {
-        offsetLineWidths[offset] = Object.keys(offsetLineWidths).length + 1;
-      }
-      // Use visible dash patterns that vary by offset index
-      // Pattern: [dash length, gap length] - scaled to be clearly visible
-      const patternIndex = offsetLineWidths[offset];
-      lineStyle.type =
-        visibleDashPatterns[patternIndex % visibleDashPatterns.length];
+      const patternIndex = getDerivedSeriesPatternIndex(
+        offsetLineWidths,
+        offset,
+      );
+      lineStyle.type = getDerivedSeriesDashPattern(patternIndex);
 
       lineStyle.opacity = OpacityEnum.DerivedSeries;
       lineSymbol = visibleSymbols[patternIndex % visibleSymbols.length];
