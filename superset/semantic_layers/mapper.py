@@ -2022,8 +2022,10 @@ def _validate_group_limit(
         and SemanticViewFeature.GROUP_OTHERS not in features
     ):
         raise SemanticQueryInputError(
-            "Grouping others when limit is reached is not supported in this Semantic "
-            "View."
+            _(
+                'Group remaining as "Others" is not supported on this semantic '
+                "view. Turn it off to continue."
+            )
         )
 
 
