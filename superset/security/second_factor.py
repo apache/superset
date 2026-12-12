@@ -101,8 +101,10 @@ RESEND_COOLDOWN_SECONDS = 30
 # use a sliding window if that matters.
 USER_WINDOW_SECONDS = 15 * 60
 MAX_USER_FAILURES = 10
-# A longer window caps slow guessing that stays under the short one
-# (NIST SP 800-63B allows at most 100 consecutive failures).
+# A UTC-day window slows guessing that stays under the short one, keeping
+# it well under the 100 consecutive failures NIST SP 800-63B allows per day.
+# ponytail: per-day reset, not a lifetime count; add one that only a valid
+# code resets if strict NIST compliance matters.
 USER_DAY_SECONDS = 24 * 60 * 60
 MAX_USER_DAILY_FAILURES = 30
 MAX_USER_SENDS = 10
@@ -314,6 +316,8 @@ def _user_slots(
 
 
 def _failure_limits(user_id: int) -> list[tuple[list[UUID], datetime]]:
+    # Shortest window first: it fills first, so a locked user is usually
+    # refused before any slot of the longer window is claimed.
     return [
         _user_slots("failure", user_id, MAX_USER_FAILURES),
         _user_slots("failure", user_id, MAX_USER_DAILY_FAILURES, USER_DAY_SECONDS),

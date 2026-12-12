@@ -808,7 +808,9 @@ class SecondFactorRestApi(BaseSupersetApi):
             400:
               $ref: '#/components/responses/400'
             401:
-              description: No pending sign-in; start over
+              description: >-
+                No pending sign-in, already verified, or the user is locked;
+                start over
             429:
               description: Too many requests
         """
@@ -845,7 +847,8 @@ class SecondFactorRestApi(BaseSupersetApi):
           description: >-
             At most five attempts are accepted per pending sign-in; after that
             the user has to sign in again. Ten invalid codes in 15 minutes
-            lock the user's sign-in until the window ends.
+            lock the user's sign-in until the window ends, and thirty in a
+            UTC day lock it until that day ends.
           security: []
           requestBody:
             required: true

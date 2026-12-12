@@ -867,3 +867,16 @@ def test_resend_refused_after_verify_or_lock(
     response = client.post(RESEND_URL)
     assert response.status_code == 401
     assert len(factor.begun) == sent
+
+    # A locked user gets no new code from a pending sign-in either.
+    _form_login(client)
+    pending = _session(client)[second_factor.PENDING_KEY]
+    for _ in range(second_factor.MAX_USER_FAILURES):
+        assert second_factor.claim_failure(user.id) is not None
+    clock.advance(60)
+    sent = len(factor.begun)
+    with client.session_transaction() as sess:
+        sess[second_factor.PENDING_KEY] = pending
+    response = client.post(RESEND_URL)
+    assert response.status_code == 401
+    assert len(factor.begun) == sent
