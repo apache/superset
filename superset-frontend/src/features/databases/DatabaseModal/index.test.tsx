@@ -1023,6 +1023,100 @@ test('missing required fields on Connect keep Connect disabled', async () => {
   }
 });
 
+test('a closed port reported with a missing field keeps Connect disabled', async () => {
+  const resourceHook = jest.spyOn(hooks, 'useSingleViewResource');
+  const previousImplementation = resourceHook.getMockImplementation()!;
+  resourceHook.mockImplementation(realUseSingleViewResource);
+  try {
+    render(<DatabaseModal {...dbProps} />, { useRedux: true });
+    const connect = await fillPostgresForm();
+    // ``BasicParametersMixin.validate_parameters`` checks the host and port
+    // before any connection, so these can arrive with parameter errors.
+    fetchMock.modifyRoute('validate-params', {
+      response: {
+        status: 422,
+        body: {
+          errors: [
+            {
+              message: 'One or more parameters are missing: database',
+              error_type: 'CONNECTION_MISSING_PARAMETERS_ERROR',
+              level: 'warning',
+              extra: {
+                missing: ['database'],
+                issue_codes: [{ code: 1018, message: 'Issue 1018' }],
+              },
+            },
+            {
+              message: 'The port 5432 on host "db.example.com" is closed.',
+              error_type: 'CONNECTION_PORT_CLOSED_ERROR',
+              level: 'error',
+              extra: {
+                invalid: ['port'],
+                issue_codes: [{ code: 1008, message: 'Issue 1008' }],
+              },
+            },
+          ],
+        },
+      },
+    });
+    await userEvent.click(connect);
+
+    await waitFor(() => expect(connect).toBeDisabled());
+    // Editing another field doesn't retire the parameter errors.
+    await userEvent.type(
+      document.querySelector<HTMLInputElement>('input[name="username"]')!,
+      'x',
+    );
+    expect(connect).toBeDisabled();
+  } finally {
+    resourceHook.mockImplementation(previousImplementation);
+  }
+});
+
+test('a refused stored access token asks for it and keeps Connect disabled', async () => {
+  const resourceHook = jest.spyOn(hooks, 'useSingleViewResource');
+  const previousImplementation = resourceHook.getMockImplementation()!;
+  resourceHook.mockImplementation(realUseSingleViewResource);
+  const store = createStore({}, reducerIndex);
+  try {
+    render(<DatabaseModal {...dbProps} />, { store });
+    const connect = await fillPostgresForm();
+    // The shape of the stored Databricks token guard in
+    // ``ValidateDatabaseParametersCommand``: refused before any attempt.
+    fetchMock.modifyRoute('validate-params', {
+      response: {
+        status: 422,
+        body: {
+          errors: [
+            {
+              message:
+                'Re-enter the access token when changing the connection destination.',
+              error_type: 'CONNECTION_ACCESS_DENIED_ERROR',
+              level: 'error',
+              extra: {
+                invalid: ['access_token'],
+                credential_required: 'access_token',
+                issue_codes: [{ code: 1014, message: 'Issue 1014' }],
+              },
+            },
+          ],
+        },
+      },
+    });
+    await userEvent.click(connect);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(
+      'Re-enter the access token to test this connection',
+    );
+    expect(alert).not.toHaveTextContent("Couldn't connect");
+    expect(toastTexts(store)).toEqual([]);
+    await waitFor(() => expect(connect).toBeDisabled());
+  } finally {
+    resourceHook.mockImplementation(previousImplementation);
+  }
+});
+
 test('a failed Test connection shows the driver message without SQLAlchemy wrapper text', async () => {
   const resourceHook = jest.spyOn(hooks, 'useSingleViewResource');
   const previousImplementation = resourceHook.getMockImplementation()!;
@@ -1327,12 +1421,15 @@ test('edit saved from Advanced scrolls the connect failure into view on the Basi
   // tab was showing when each element asked to be scrolled into view.
   const scrolls: { element: Element; basicShown: boolean }[] = [];
   Element.prototype.scrollIntoView = function recordScroll(this: Element) {
+    const pane = this.closest('[role="tabpanel"]');
     scrolls.push({
       element: this,
       basicShown:
         screen
           .queryByRole('tab', { name: /basic/i })
-          ?.getAttribute('aria-selected') === 'true',
+          ?.getAttribute('aria-selected') === 'true' &&
+        !!pane &&
+        !pane.className.includes('-hidden'),
     });
   };
   try {
@@ -1354,6 +1451,16 @@ test('edit saved from Advanced scrolls the connect failure into view on the Basi
         ),
       ).toBe(true),
     );
+
+    // Switching tabs by hand afterwards leaves the scroll position alone.
+    await userEvent.click(screen.getByRole('tab', { name: /advanced/i }));
+    await userEvent.click(screen.getByRole('tab', { name: /basic/i }));
+    scrolls.length = 0;
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    await userEvent.click(screen.getByRole('tab', { name: /advanced/i }));
+    await userEvent.click(screen.getByRole('tab', { name: /basic/i }));
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    expect(scrolls).toEqual([]);
   } finally {
     Element.prototype.scrollIntoView = originalScroll;
     resourceHook.mockImplementation(previousImplementation);
@@ -1375,7 +1482,7 @@ test('edit that would reuse the stored password asks for it instead of reporting
       error_type: 'GENERIC_DB_ENGINE_ERROR',
       level: 'error',
       extra: {
-        password_required: true,
+        credential_required: 'password',
         issue_codes: [{ code: 1002, message: 'Issue 1002' }],
       },
     });

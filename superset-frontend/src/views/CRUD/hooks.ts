@@ -23,6 +23,7 @@ import {
   makeApi,
   SupersetClient,
   JsonObject,
+  ErrorTypeEnum,
   getClientErrorObject,
 } from '@superset-ui/core';
 
@@ -1021,19 +1022,28 @@ const transformDB = (db: Partial<DatabaseObject> | null) => {
   return db;
 };
 
-// Types an engine spec reports after trying to connect, as opposed to
-// parameter validation (missing or malformed values) before any attempt.
-const CONNECTION_FAILURE_TYPES = new Set([
-  'CONNECTION_INVALID_USERNAME_ERROR',
-  'CONNECTION_INVALID_PASSWORD_ERROR',
-  'CONNECTION_INVALID_HOSTNAME_ERROR',
-  'CONNECTION_PORT_CLOSED_ERROR',
-  'CONNECTION_HOST_DOWN_ERROR',
-  'CONNECTION_ACCESS_DENIED_ERROR',
-  'CONNECTION_UNKNOWN_DATABASE_ERROR',
-  'CONNECTION_DATABASE_PERMISSIONS_ERROR',
-  'CONNECTION_DATABASE_TIMEOUT',
+// Types that say the connection doesn't work (rejected credentials, an
+// unreachable host or port), whether a connection was tried or an engine
+// spec's pre-check found it; as opposed to missing or malformed values.
+const CONNECTION_FAILURE_TYPES = new Set<string>([
+  ErrorTypeEnum.CONNECTION_INVALID_USERNAME_ERROR,
+  ErrorTypeEnum.CONNECTION_INVALID_PASSWORD_ERROR,
+  ErrorTypeEnum.CONNECTION_INVALID_HOSTNAME_ERROR,
+  ErrorTypeEnum.CONNECTION_PORT_CLOSED_ERROR,
+  ErrorTypeEnum.CONNECTION_HOST_DOWN_ERROR,
+  ErrorTypeEnum.CONNECTION_ACCESS_DENIED_ERROR,
+  ErrorTypeEnum.CONNECTION_UNKNOWN_DATABASE_ERROR,
+  ErrorTypeEnum.CONNECTION_DATABASE_PERMISSIONS_ERROR,
+  ErrorTypeEnum.CONNECTION_DATABASE_TIMEOUT,
 ]);
+
+/** The connection doesn't work, as opposed to a value that must change. */
+const isAttemptFailure = (err: JsonObject) =>
+  !err.extra?.missing &&
+  !err.extra?.ssh_tunnel &&
+  !err.extra?.catalog &&
+  !err.extra?.credential_required &&
+  (CONNECTION_FAILURE_TYPES.has(err.error_type) || !err.extra?.invalid);
 
 export function useDatabaseValidation() {
   const [validationErrors, setValidationErrors] = useState<JsonObject | null>(
@@ -1066,8 +1076,8 @@ export function useDatabaseValidation() {
       } catch (error) {
         if (typeof error.json === 'function') {
           return error.json().then(({ errors = [] }) => {
-            const parsedErrors = errors
-              .filter((err: { error_type: string; extra?: JsonObject }) => {
+            const shownErrors = errors.filter(
+              (err: { error_type: string; extra?: JsonObject }) => {
                 const allowed = [
                   'CONNECTION_MISSING_PARAMETERS_ERROR',
                   'CONNECTION_ACCESS_DENIED_ERROR',
@@ -1080,8 +1090,15 @@ export function useDatabaseValidation() {
                 // hint about why).
                 if (err.extra?.ssh_tunnel) return true;
                 return allowed.includes(err.error_type) || onCreate;
-              })
-              .reduce((acc: JsonObject, err2: any) => {
+              },
+            );
+            // When nothing else is wrong (no missing or malformed values),
+            // the fields a connection failure blames are hints, not blockers:
+            // the user may retry as is, e.g. after a server-side fix.
+            const attemptFailed =
+              shownErrors.length > 0 && shownErrors.every(isAttemptFailure);
+            const parsedErrors = shownErrors.reduce(
+              (acc: JsonObject, err2: any) => {
                 const { message, extra } = err2;
 
                 if (extra?.catalog) {
@@ -1136,21 +1153,31 @@ export function useDatabaseValidation() {
                 // An error that names no field (e.g. a driver's
                 // ``GENERIC_DB_ENGINE_ERROR``) is about the connection as a
                 // whole, and so is a failed attempt that blames some fields
-                // (e.g. a wrong password). Keep its type and reason so the
-                // modal can show them.
-                const failedConnection =
-                  CONNECTION_FAILURE_TYPES.has(err2.error_type) ||
-                  (!extra?.invalid && !extra?.missing);
-                if (failedConnection && !acc.error_type) {
+                // (e.g. a wrong password) or a refusal to reuse a stored
+                // credential. Keep its type and reason so the modal can
+                // show them.
+                if (
+                  (attemptFailed ||
+                    extra?.credential_required ||
+                    (!extra?.invalid && !extra?.missing)) &&
+                  !acc.error_type
+                ) {
                   acc.error_type = err2.error_type;
                   acc.description = message || extra?.issue_codes?.[0]?.message;
-                  // No connection was tried: the stored password can't be
-                  // reused for a changed destination.
-                  if (extra?.password_required) acc.password_required = true;
+                  // Nothing was tried: the stored credential can't be reused
+                  // for a changed destination.
+                  if (extra?.credential_required) {
+                    acc.credential_required = extra.credential_required;
+                  }
                 }
 
                 return acc;
-              }, {});
+              },
+              {},
+            );
+            if (attemptFailed && parsedErrors.error_type) {
+              parsedErrors.connection_failed = true;
+            }
 
             if (!isLatest()) return null;
             setValidationErrors(parsedErrors);

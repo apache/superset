@@ -700,14 +700,31 @@ export function dbReducer(
 
 const DEFAULT_TAB_KEY = TABS_KEYS.BASIC;
 
-// ``error_type`` marks a failed connection attempt (shown in the form's
-// alert). The server only tries to connect once the values pass validation,
-// so any field messages that come with it (e.g. a wrong password) say what to
-// check, not what blocks a retry, and editing any value retires all of them.
+// ``error_type``, ``description`` and ``credential_required`` describe a
+// failure of the connection as a whole (shown in the form's alert); retrying
+// it needs no field change. ``connection_failed`` marks a response with only
+// connection failures (no missing or malformed values): its field messages
+// (e.g. a wrong password) say what to check, not what blocks a retry, and
+// editing any value retires all of them.
+const CONNECTION_ERROR_KEYS = [
+  'error_type',
+  'description',
+  'credential_required',
+  'connection_failed',
+];
 const hasBlockingValidationErrors = (errors: JsonObject | null) =>
-  !errors?.error_type && !isEmpty(errors);
-const withoutConnectionError = (errors: JsonObject | null) =>
-  errors?.error_type ? null : errors;
+  !errors?.connection_failed &&
+  Object.keys(errors || {}).some(key => !CONNECTION_ERROR_KEYS.includes(key));
+const withoutConnectionError = (errors: JsonObject | null) => {
+  if (errors?.connection_failed) return null;
+  return errors?.error_type
+    ? Object.fromEntries(
+        Object.entries(errors).filter(
+          ([key]) => !CONNECTION_ERROR_KEYS.includes(key),
+        ),
+      )
+    : errors;
+};
 
 const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   addDangerToast,
@@ -1755,17 +1772,25 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     }
   }, [availableDbs]);
 
-  // Bring the connection alert into view each time a failure is reported or
-  // its tab is shown: saving from Advanced switches to Basic, where the alert
-  // may already be rendered, or sit below the visible part of a long form.
-  // The next frame lets the tab pane finish showing (it animates in).
+  // Bring the connection alert into view each time a failure is reported,
+  // once its tab is showing: saving from Advanced switches to Basic, where the
+  // alert may already be rendered, or sit below the visible part of a long
+  // form. The next frame lets the tab pane finish showing (it animates in).
+  // Switching tabs by hand later leaves the scroll position alone.
   const errorAlertRef = useRef<HTMLDivElement>(null);
+  const revealRequested = useRef(false);
   useEffect(() => {
-    const frame = requestAnimationFrame(() =>
-      errorAlertRef.current?.scrollIntoView?.({ block: 'nearest' }),
-    );
+    revealRequested.current = true;
+  }, [validationErrors, dbErrors]);
+  useEffect(() => {
+    if (!revealRequested.current) return undefined;
+    if (useTabLayout && tabKey !== TABS_KEYS.BASIC) return undefined;
+    const frame = requestAnimationFrame(() => {
+      revealRequested.current = false;
+      errorAlertRef.current?.scrollIntoView?.({ block: 'nearest' });
+    });
     return () => cancelAnimationFrame(frame);
-  }, [validationErrors, dbErrors, tabKey]);
+  }, [validationErrors, dbErrors, tabKey, useTabLayout]);
 
   // This forces the modal to scroll until the importing filename is in view
   useEffect(() => {
@@ -2084,8 +2109,11 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       const rawReason = alertErrors[0] || validationErrors?.description || '';
       const reason =
         typeof rawReason === 'string' ? driverMessage(rawReason) : rawReason;
-      // The server refused to reuse the stored password, so nothing was tried.
-      if (isEmpty(dbErrors) && validationErrors?.password_required) {
+      // The server refused to reuse a stored credential, so nothing was tried.
+      const credential = isEmpty(dbErrors)
+        ? validationErrors?.credential_required
+        : undefined;
+      if (credential) {
         return (
           <ErrorAlertContainer ref={errorAlertRef}>
             <Alert
@@ -2093,7 +2121,11 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
               role="alert"
               showIcon
               closable={false}
-              message={t('Re-enter the password to test this connection')}
+              message={
+                credential === 'access_token'
+                  ? t('Re-enter the access token to test this connection')
+                  : t('Re-enter the password to test this connection')
+              }
               description={reason}
             />
           </ErrorAlertContainer>
