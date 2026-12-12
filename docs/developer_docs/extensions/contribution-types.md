@@ -284,6 +284,30 @@ menus.registerMenuItem(
 );
 ```
 
+#### Canvas widget menu
+
+Each widget on a canvas has a menu at its top right (behind the `CANVAS` feature flag). Register an item at `canvas.WIDGET_MENU_LOCATION` whose `view` is the widget type it is for, or `*` for every widget that isn't a container. The item's label is its command's `title`. The menu only appears once it has an item to show, and not while the canvas is being edited.
+
+This menu repeats once per widget, like the per-row locations under [Views](#views), so there is no "current" widget for the `canvas` namespace to report. The command is handed the one thing it cannot work out for itself, a `canvas.WidgetRef` with the canvas and placement ids, and reads the rest from the namespace: `canvas.getWidget(nodeId)` is the widget's type, props, and the filter and cross-filter values that reach it, and `canvas.onDidChangeWidgets` fires as the widgets on the open canvas change.
+
+```typescript
+import { canvas, commands, menus } from '@apache-superset/core';
+
+commands.registerCommand(
+  { id: 'acme.kpi.copy', title: 'Copy as JSON' },
+  ({ nodeId }: canvas.WidgetRef) => {
+    const widget = canvas.getWidget(nodeId);
+    navigator.clipboard.writeText(JSON.stringify(widget?.props));
+  },
+);
+
+menus.registerMenuItem(
+  { view: 'extensions.acme.kpi.kpi', command: 'acme.kpi.copy' },
+  canvas.WIDGET_MENU_LOCATION,
+  'primary',
+);
+```
+
 ### Editors
 
 Extensions can replace Superset's default text editors with custom implementations. This enables enhanced editing experiences using alternative editor frameworks like Monaco, CodeMirror, or custom solutions. When an extension registers an editor for a language, it replaces the default editor in all locations that use that language (SQL Lab, Dashboard Properties, CSS editors, etc.).

@@ -104,6 +104,52 @@ export interface CanvasWidgetProps {
 }
 
 /**
+ * The menu on each widget of a canvas: the button at its top right while the
+ * canvas is viewed, holding "View query" for a data widget.
+ *
+ * Register an item here with `menus.registerMenuItem`. Its `view` is
+ * the widget type it is for, e.g. `extensions.acme.kpi.kpi`, or `*` for every
+ * widget that isn't a container. Its `command` is called with a
+ * {@link WidgetRef} naming the widget; read the rest from {@link getWidget}.
+ * The command's `title` is the item's label. `primary` items come first,
+ * then `secondary`, then `context`, each group in registration order.
+ *
+ * @example
+ * ```typescript
+ * commands.registerCommand(
+ *   { id: 'acme.kpi.copy', title: 'Copy value' },
+ *   ({ nodeId }: canvas.WidgetRef) => copy(values.get(nodeId)),
+ * );
+ * menus.registerMenuItem(
+ *   { view: 'extensions.acme.kpi.kpi', command: 'acme.kpi.copy' },
+ *   canvas.WIDGET_MENU_LOCATION,
+ *   'primary',
+ * );
+ * ```
+ */
+export declare const WIDGET_MENU_LOCATION: 'canvas.widget';
+
+/** Which widget a command run from a widget's menu was run on. */
+export interface WidgetRef {
+  readonly canvasId: number;
+  /** The placement's id, unique within the canvas. */
+  readonly nodeId: string;
+}
+
+/** A widget placed on the active canvas. Values are frozen snapshots. */
+export interface Widget extends WidgetRef {
+  /** The saved widget's UUID; unset for an inline widget. */
+  readonly widgetId?: string;
+  readonly widgetType: string;
+  /** The widget's props, as its renderer received them. */
+  readonly props?: Readonly<Record<string, unknown>>;
+  /** Values of the filters whose scope includes this widget. */
+  readonly filters: readonly FilterValue[];
+  /** Values of the cross-filter sources whose scope includes this widget. */
+  readonly crossFilters: readonly FilterValue[];
+}
+
+/**
  * The draft open on the active canvas. Its `token` authorizes reading,
  * changing, publishing and discarding the draft as the current user: treat it
  * as a credential, never log it or send it anywhere the user hasn't asked for.
@@ -181,3 +227,22 @@ export declare function getActiveCanvas(): ActiveCanvas | undefined;
  * another canvas apart, compare `id`.
  */
 export declare const onDidChangeActiveCanvas: Event<ActiveCanvas | undefined>;
+
+/**
+ * Returns the widgets placed on the canvas the user has open, containers
+ * left out. Empty while no canvas is open.
+ */
+export declare function getWidgets(): readonly Widget[];
+
+/**
+ * Returns a widget on the open canvas by its placement id, as a command run
+ * from its menu receives it.
+ */
+export declare function getWidget(nodeId: string): Widget | undefined;
+
+/**
+ * Fires with the open canvas's widgets when one is placed or removed, or its
+ * props or the filter values reaching it change; with none when the user
+ * leaves the canvas.
+ */
+export declare const onDidChangeWidgets: Event<readonly Widget[]>;

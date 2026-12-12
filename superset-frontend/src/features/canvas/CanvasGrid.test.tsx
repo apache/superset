@@ -23,7 +23,7 @@ import {
   screen,
   within,
 } from 'spec/helpers/testing-library';
-import { registerWidgetRenderer } from 'src/core';
+import { canvas, registerWidgetRenderer } from 'src/core';
 import { BUILTIN_RENDERERS } from './builtinRenderers';
 import CanvasGrid, {
   emptyScopeValues,
@@ -244,6 +244,34 @@ test('filter values reach the nodes in the filter scope', () => {
   screen.getByRole('button', { name: 'set filter' }).click();
 
   expect(onValueChange).toHaveBeenCalledWith('filter', 'f', 'EMEA');
+});
+
+test('the placed widgets are lent to the canvas namespace while the grid is shown', () => {
+  const { unmount } = renderGrid({
+    ...emptyScopeValues(),
+    filter: { f: 'EMEA' },
+  });
+
+  // Containers are left out, and so is a widget with no type.
+  expect(canvas.getWidgets().map(({ nodeId }) => nodeId)).toEqual([
+    'f',
+    'odd',
+    'unknown',
+    'c1',
+  ]);
+  expect(canvas.getWidget('c1')).toEqual({
+    canvasId: 7,
+    nodeId: 'c1',
+    widgetId: undefined,
+    widgetType: 'test.chart',
+    props: { title: 'Revenue' },
+    filters: [{ filterNodeId: 'f', value: 'EMEA' }],
+    crossFilters: [],
+  });
+
+  unmount();
+
+  expect(canvas.getWidgets()).toEqual([]);
 });
 
 test('cross-filter values reach the nodes in the source scope', () => {
