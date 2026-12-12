@@ -152,7 +152,19 @@ def test_convert_dttm(
         # Temporal
         ("DATE", types.Date, None, GenericDataType.TEMPORAL, True),
         ("TIMESTAMP", types.TIMESTAMP, None, GenericDataType.TEMPORAL, True),
-        ("TIME", types.Time, None, GenericDataType.TEMPORAL, True),
+        (
+            "TIMESTAMP WITH TIME ZONE",
+            types.TIMESTAMP,
+            None,
+            GenericDataType.TEMPORAL,
+            True,
+        ),
+        ("TIMESTAMPTZ", types.TIMESTAMP, None, GenericDataType.TEMPORAL, True),
+        # Time of day only: no date part, so not usable as a time column
+        ("TIME", types.Time, None, GenericDataType.STRING, False),
+        ("TIME WITHOUT TIME ZONE", types.Time, None, GenericDataType.STRING, False),
+        ("TIME WITH TIME ZONE", types.Time, None, GenericDataType.STRING, False),
+        ("TIMETZ", types.Time, None, GenericDataType.STRING, False),
         # Boolean
         ("BOOLEAN", types.Boolean, None, GenericDataType.BOOLEAN, False),
         # Interval (mapped to NUMERIC for chart rendering)
@@ -222,17 +234,36 @@ def test_get_prequeries(mocker: MockerFixture) -> None:
     ]
 
 
+def _pg_database(mocker: MockerFixture) -> Any:
+    """
+    A Postgres ``Database`` with templating on, so the source path renders
+    ``query.sql`` before the search path check.
+    """
+    from superset.jinja_context import JinjaTemplateProcessor
+    from superset.models.core import Database
+
+    mocker.patch(
+        "superset.jinja_context.get_template_processors",
+        return_value={"postgresql": JinjaTemplateProcessor},
+    )
+    mocker.patch(
+        "superset.jinja_context.feature_flag_manager.is_feature_enabled",
+        return_value=True,
+    )
+    return Database(database_name="pg", sqlalchemy_uri="postgresql://u:p@h/db")
+
+
 def test_get_default_schema_for_query(mocker: MockerFixture) -> None:
     """
     Test the ``get_default_schema_for_query`` method.
     """
 
-    database = mocker.MagicMock()
+    database = _pg_database(mocker)
     query = mocker.MagicMock()
 
     query.sql = "SELECT * FROM some_table"
     query.schema = "foo"
-    assert spec.get_default_schema_for_query(database, query) == "foo"
+    assert database.get_default_schema_for_query(query) == "foo"
 
     query.sql = """
 set
@@ -242,11 +273,146 @@ search_path -- another one
 SELECT * FROM some_table;
     """
     with pytest.raises(SupersetSecurityException) as excinfo:
-        spec.get_default_schema_for_query(database, query)
+        database.get_default_schema_for_query(query)
     assert (
         str(excinfo.value)
         == "Users are not allowed to set a search path for security reasons."
     )
+
+
+def test_raise_for_default_schema_change_reads_rendered_sql_as_is() -> None:
+    """
+    SQL that is already rendered is checked exactly as it runs. Rendering it
+    again would drop the ``{% if 0 %}`` span the render left in it, so the
+    check would see different text from the text that runs.
+    """
+    from superset.sql.parse import SQLScript
+
+    script = SQLScript(
+        "SELECT 1; /* {% if 0 %} */ SET search_path TO s; /* {% endif %} */ "
+        "SELECT * FROM t",
+        "postgresql",
+    )
+
+    with pytest.raises(SupersetSecurityException) as excinfo:
+        spec.raise_for_default_schema_change(script)
+    assert (
+        str(excinfo.value)
+        == "Users are not allowed to set a search path for security reasons."
+    )
+
+
+@pytest.mark.parametrize(
+    "rendered_sql",
+    [
+        "SELECT '{{1,2},{3,4}}'::int[][]",
+        "SELECT '{% not a tag %}' AS s",
+        "SELECT '{{ undefined_name.x }}' AS s",
+    ],
+)
+def test_get_default_schema_for_rendered_query_reads_sql_as_is(
+    mocker: MockerFixture, rendered_sql: str
+) -> None:
+    """
+    Rendered SQL can still contain Jinja delimiters (e.g. from ``{% raw %}``).
+    With ``rendered=True`` it is read as-is: not rendered again, and no error.
+    """
+    database = _pg_database(mocker)
+    render = mocker.patch("superset.models.core.process_jinja_sql")
+
+    assert (
+        database.resolve_query_default_schema(rendered_sql, "foo", None, rendered=True)
+        == "foo"
+    )
+    render.assert_not_called()
+
+
+def test_get_default_schema_for_rendered_query_checks_search_path(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Rendered SQL is still checked for a statement that sets the search path.
+    """
+    database = _pg_database(mocker)
+    query = mocker.MagicMock()
+    query.sql = "SELECT '{{ x }}'; SET search_path TO bar; SELECT * FROM t"
+    query.schema = "foo"
+
+    with pytest.raises(SupersetSecurityException) as excinfo:
+        database.get_default_schema_for_query(query, rendered=True)
+    assert (
+        str(excinfo.value)
+        == "Users are not allowed to set a search path for security reasons."
+    )
+
+
+@pytest.mark.parametrize("rendered", [True, False])
+def test_get_default_schema_for_query_reaches_subclass_override(
+    mocker: MockerFixture, rendered: bool
+) -> None:
+    """
+    An engine spec that subclasses ``PostgresEngineSpec`` and overrides
+    ``get_default_schema_for_query`` is called on both the source and the
+    rendered path, and the search path check still runs first. On the
+    rendered path the text is not rendered again.
+    """
+
+    class CustomPostgresEngineSpec(spec):
+        @classmethod
+        def get_default_schema_for_query(
+            cls,
+            database: Any,
+            query: Any,
+            template_params: Optional[dict[str, Any]] = None,
+        ) -> str | None:
+            return "custom"
+
+    database = _pg_database(mocker)
+    mocker.patch.object(
+        type(database),
+        "db_engine_spec",
+        new_callable=mocker.PropertyMock,
+        return_value=CustomPostgresEngineSpec,
+    )
+    from superset.sql.parse import process_jinja_sql
+
+    render = mocker.patch(
+        "superset.models.core.process_jinja_sql", wraps=process_jinja_sql
+    )
+    query = mocker.MagicMock()
+    query.schema = "foo"
+
+    query.sql = "SELECT * FROM t"
+    assert database.get_default_schema_for_query(query, rendered=rendered) == "custom"
+    assert render.called is not rendered
+
+    query.sql = "SELECT 1; SET search_path TO bar; SELECT * FROM t"
+    with pytest.raises(SupersetSecurityException):
+        database.get_default_schema_for_query(query, rendered=rendered)
+
+
+def test_get_default_schema_for_query_skips_check_for_other_engines(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Engines that keep the base ``raise_for_default_schema_change`` (which
+    allows everything) skip the render and parse the check would need.
+    """
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+    from superset.models.core import Database
+
+    render = mocker.patch("superset.models.core.process_jinja_sql")
+    mocker.patch.object(
+        SqliteEngineSpec, "get_default_schema_for_query", return_value="main"
+    )
+    database = Database(database_name="lite", sqlalchemy_uri="sqlite://")
+    query = mocker.MagicMock()
+    query.sql = "SELECT * FROM t"
+    query.schema = "main"
+
+    database.get_default_schema_for_query(query)
+    database.get_default_schema_for_query(query, rendered=True)
+    render.assert_not_called()
 
 
 def test_get_default_schema_for_query_set_config(mocker: MockerFixture) -> None:
@@ -255,7 +421,7 @@ def test_get_default_schema_for_query_set_config(mocker: MockerFixture) -> None:
     resolution on the shared cursor just like ``SET search_path``, so it
     must be rejected too.
     """
-    database = mocker.MagicMock()
+    database = _pg_database(mocker)
     query = mocker.MagicMock()
     query.schema = "foo"
     query.sql = (
@@ -263,7 +429,7 @@ def test_get_default_schema_for_query_set_config(mocker: MockerFixture) -> None:
     )
 
     with pytest.raises(SupersetSecurityException) as excinfo:
-        spec.get_default_schema_for_query(database, query)
+        database.get_default_schema_for_query(query)
     assert (
         str(excinfo.value)
         == "Users are not allowed to set a search path for security reasons."
