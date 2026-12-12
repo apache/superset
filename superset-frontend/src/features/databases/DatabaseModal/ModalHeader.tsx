@@ -118,7 +118,7 @@ const ModalHeader = ({
   const useSqlAlchemyFormHeader = (
     <StyledFormHeader>
       <p className="helper-top">
-        {t('Step %(stepCurr)s of %(stepLast)s', {
+        {t('STEP %(stepCurr)s OF %(stepLast)s', {
           stepCurr: 2,
           stepLast: 2,
         })}
@@ -144,7 +144,7 @@ const ModalHeader = ({
     <StyledStickyHeader>
       <StyledFormHeader>
         <p className="helper-top">
-          {t('Step %(stepCurr)s of %(stepLast)s', {
+          {t('STEP %(stepCurr)s OF %(stepLast)s', {
             stepCurr: 3,
             stepLast: 3,
           })}
@@ -164,7 +164,7 @@ const ModalHeader = ({
     <StyledStickyHeader>
       <StyledFormHeader>
         <p className="helper-top">
-          {t('Step %(stepCurr)s of %(stepLast)s', {
+          {t('STEP %(stepCurr)s OF %(stepLast)s', {
             stepCurr: 2,
             stepLast: 3,
           })}
@@ -194,7 +194,7 @@ const ModalHeader = ({
       <StyledFormHeader>
         <div className="select-db">
           <p className="helper-top">
-            {t('Step %(stepCurr)s of %(stepLast)s', {
+            {t('STEP %(stepCurr)s OF %(stepLast)s', {
               stepCurr: 1,
               stepLast: 3,
             })}
@@ -211,7 +211,7 @@ const ModalHeader = ({
     <StyledStickyHeader>
       <StyledFormHeader>
         <p className="helper-top">
-          {t('Step %(stepCurr)s of %(stepLast)s', {
+          {t('STEP %(stepCurr)s OF %(stepLast)s', {
             stepCurr: 2,
             stepLast: 2,
           })}

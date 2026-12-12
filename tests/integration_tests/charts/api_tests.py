@@ -1899,7 +1899,7 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         """
         Chart API: Test get charts with a negative page returns 400, not 500
 
-        Regression test for SUPERSET-PYTHON-1CKR: a negative ``page`` in the
+        Regression test: a negative ``page`` in the
         rison query arg used to flow straight into the SQL ``OFFSET`` clause
         (``page * page_size``), which Postgres rejects with
         ``InvalidRowCountInResultOffsetClause``, surfacing as an unhandled

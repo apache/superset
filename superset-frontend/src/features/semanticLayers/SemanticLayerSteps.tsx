@@ -133,7 +133,7 @@ export default function semanticLayerSteps(
     <StyledStickyHeader>
       <StyledFormHeader>
         <p className="helper-top">
-          {t('Step %(stepCurr)s of %(stepLast)s', {
+          {t('STEP %(stepCurr)s OF %(stepLast)s', {
             stepCurr: current,
             stepLast: STEP_COUNT,
           })}
@@ -150,9 +150,9 @@ export default function semanticLayerSteps(
       {typeof description === 'string' && description.trim() && (
         <p data-test="semantic-provider-description">{t(description)}</p>
       )}
-      <ModalFormField label={t('Display name')} required>
+      <ModalFormField label={t('Display Name')} required>
         <Input
-          aria-label={t('Display name')}
+          aria-label={t('Display Name')}
           disabled={clearing}
           value={name}
           onChange={event => setName(event.target.value)}

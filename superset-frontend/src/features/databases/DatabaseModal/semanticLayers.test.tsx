@@ -140,8 +140,8 @@ test('picking a provider opens step 2 with its short name and display name', asy
   expect(
     await screen.findByText('Enter your Acme connection details'),
   ).toBeInTheDocument();
-  expect(screen.getByText('Step 2 of 3')).toBeInTheDocument();
-  expect(screen.getByRole('textbox', { name: 'Display name' })).toHaveValue(
+  expect(screen.getByText('STEP 2 OF 3')).toBeInTheDocument();
+  expect(screen.getByRole('textbox', { name: 'Display Name' })).toHaveValue(
     'Acme',
   );
   expect(screen.getByText('Uses an Acme service account.')).toBeInTheDocument();
@@ -161,7 +161,7 @@ test('initialType opens directly on that provider form', async () => {
 test('a create ends on the finish step instead of closing', async () => {
   const onSemanticLayerChange = jest.fn();
   expect(await connectAcme({ onSemanticLayerChange })).toBeInTheDocument();
-  expect(screen.getByText('Step 3 of 3')).toBeInTheDocument();
+  expect(screen.getByText('STEP 3 OF 3')).toBeInTheDocument();
   expect(onSemanticLayerChange).toHaveBeenCalledTimes(1);
   expect(baseProps.onHide).not.toHaveBeenCalled();
   const [, request] = fetchMock.callHistory.lastCall(CREATE_ENDPOINT)!.args as [
@@ -203,7 +203,7 @@ test('Back from the finish step edits the layer just created', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Back' }));
   const connect = await screen.findByRole('button', { name: 'Connect' });
   await waitFor(() => expect(connect).toBeEnabled());
-  fireEvent.change(screen.getByRole('textbox', { name: 'Display name' }), {
+  fireEvent.change(screen.getByRole('textbox', { name: 'Display Name' }), {
     target: { value: 'Acme prod' },
   });
   fireEvent.click(connect);
@@ -226,7 +226,7 @@ test('editing a semantic layer uses Basic and Advanced tabs like a database', as
   renderModal({ semanticLayerUuid: 'layer-1' });
   expect(await screen.findByRole('tab', { name: 'Basic' })).toBeInTheDocument();
   expect(screen.getByText('Edit semantic layer')).toBeInTheDocument();
-  expect(screen.getByRole('textbox', { name: 'Display name' })).toHaveValue(
+  expect(screen.getByRole('textbox', { name: 'Display Name' })).toHaveValue(
     'Acme',
   );
   expect(
