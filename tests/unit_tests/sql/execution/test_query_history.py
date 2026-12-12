@@ -17,6 +17,7 @@
 
 """Persisted history outcomes for the shared synchronous SQL executor."""
 
+import itertools
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
@@ -547,10 +548,15 @@ def test_cached_history_matches_mutated_last_statement(
             database, sql, **kw
         ),
     )
+    # Vary the marker per mutator call so the cached run cannot pass by
+    # copying the first run's recorded executed_sql.
+    runs = itertools.count()
     mocker.patch.dict(
         current_app.config,
         {
-            "SQL_QUERY_MUTATOR": lambda sql, **kwargs: f"{sql} /* mutated */",
+            "SQL_QUERY_MUTATOR": lambda sql, **kwargs: (
+                f"{sql} /* run {next(runs)} */"
+            ),
             "MUTATE_AFTER_SPLIT": False,
         },
     )
@@ -566,8 +572,8 @@ def test_cached_history_matches_mutated_last_statement(
     assert second.query_id != first_id
     executed = session.get(Query, first_id)
     cached = session.get(Query, second.query_id)
-    assert "/* mutated */" in executed.executed_sql
-    assert cached.executed_sql == executed.executed_sql
+    assert "/* run 0 */" in executed.executed_sql
+    assert "/* run 1 */" in cached.executed_sql
     assert cached.sql == executed.sql
 
 

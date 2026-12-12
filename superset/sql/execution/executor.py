@@ -1094,8 +1094,12 @@ class SQLExecutor:
         elif len(execution_results) == 1:
             paired_originals = [original_script.format()]
         else:
+            # Statements a mutator adds usually lead (e.g. a prepended
+            # `SET ROLE`), so line the user's statements up from the end;
+            # added statements are labelled with their own SQL.
+            offset = len(execution_results) - len(original_sqls)
             paired_originals = [
-                original_sqls[i] if i < len(original_sqls) else exec_sql
+                original_sqls[i - offset] if i >= offset else exec_sql
                 for i, (exec_sql, *_rest) in enumerate(execution_results)
             ]
 

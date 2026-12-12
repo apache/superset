@@ -1523,6 +1523,10 @@ def test_execute_mutator_prepending_statement(
     assert len(executed) == 3
     assert "0 AS a" in executed[0]
     assert len(result.statements) == 3
+    # The prepended statement is labelled with its own SQL; the user's
+    # statements keep their submitted labels (no shift by one).
+    labels = [" ".join(stmt.original_sql.split()) for stmt in result.statements]
+    assert labels == ["SELECT 0 AS a", "SELECT 1 AS a", "SELECT 2 AS a"]
 
 
 def test_execute_cached_result_records_mutated_sql(
