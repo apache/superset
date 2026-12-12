@@ -730,7 +730,7 @@ def diff_json_field(
     for key in sorted(set(from_p) | set(to_p)):
         if key in exclude_keys:
             continue
-        if _is_absent_to_default(key, from_p, to_p, absent_defaults):
+        if is_absent_to_default(key, from_p, to_p, absent_defaults):
             continue
         records.extend(
             _recursive_leaf_diff(
@@ -771,6 +771,12 @@ def diff_json_field(
 #                               save when missing.
 #   color_namespace:            scoped colour-scheme namespace, frontend-
 #                               derived from the chart set.
+#   color_scheme_domain:        the colours of ``color_scheme`` as the
+#                               scheme registry lists them. The dashboard
+#                               page re-derives and stores it when the
+#                               dashboard is viewed and the registry
+#                               differs; a scheme change is recorded on
+#                               ``color_scheme`` itself.
 DASHBOARD_JSON_METADATA_AUDIT_KEYS: frozenset[str] = frozenset(
     {
         "chart_configuration",
@@ -779,6 +785,7 @@ DASHBOARD_JSON_METADATA_AUDIT_KEYS: frozenset[str] = frozenset(
         "shared_label_colors",
         "show_chart_timestamps",
         "color_namespace",
+        "color_scheme_domain",
     }
 )
 
@@ -788,7 +795,7 @@ DASHBOARD_JSON_METADATA_AUDIT_KEYS: frozenset[str] = frozenset(
 # (e.g. from Explore's Save modal) lacks them until its first full save, which
 # would otherwise record every one as "Set '<key>'". Sources:
 #   ``saveDashboardRequest`` in superset-frontend/src/dashboard/actions/
-#     dashboardState.ts: ``cleanedData.metadata`` (color_scheme_domain,
+#     dashboardState.ts: ``cleanedData.metadata`` (color_scheme,
 #     expanded_slices, expand_all_slices, label_colors, refresh_frequency,
 #     timed_refresh_immune_slices, cross_filters_enabled) and
 #     ``default_filters`` serialized from an empty filter set;
@@ -798,12 +805,14 @@ DASHBOARD_JSON_METADATA_AUDIT_KEYS: frozenset[str] = frozenset(
 #     which the save payload spreads back;
 #   ``DashboardDAO.set_dash_metadata`` in superset/daos/dashboard.py (the
 #     same server defaults).
-# ``color_scheme`` is not listed: its "" default already matches an absent
-# value in :func:`_values_equivalent`.
+# ``color_scheme``'s "" default would also match an absent value in
+# :func:`_values_equivalent`; it is listed for the version skip check, which
+# tells a missing key from a present one. ``color_scheme_domain`` is not
+# listed: it is an audit key, never compared.
 DASHBOARD_JSON_METADATA_SAVE_DEFAULTS: Final[Mapping[str, Any]] = MappingProxyType(
     {
         "chart_customization_config": [],
-        "color_scheme_domain": [],
+        "color_scheme": "",
         "cross_filters_enabled": True,
         "default_filters": "{}",
         "expand_all_slices": False,
@@ -816,7 +825,7 @@ DASHBOARD_JSON_METADATA_SAVE_DEFAULTS: Final[Mapping[str, Any]] = MappingProxyTy
 )
 
 
-def _is_absent_to_default(
+def is_absent_to_default(
     key: str,
     from_p: Mapping[str, Any],
     to_p: Mapping[str, Any],

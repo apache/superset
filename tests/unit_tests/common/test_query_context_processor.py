@@ -266,6 +266,41 @@ def test_query_cache_key_tracks_fetch_memory_budget(
     assert keys[-2] == keys[-1]  # None and zero both disable the cap.
 
 
+@pytest.mark.parametrize("isolation", ["rls", "extra_cache_keys"])
+def test_query_cache_key_in_filter_order_keeps_isolation(
+    processor: QueryContextProcessor, mocker: MockerFixture, isolation: str
+) -> None:
+    """Reordered IN values share a key only within the same RLS and extra keys."""
+    from superset.common.query_object import QueryObject
+
+    mocker.patch("superset.common.query_object.add_impersonation_cache_key_if_needed")
+    datasource = cast(MagicMock, processor._qc_datasource)
+    datasource.database.db_engine_spec.has_fetch_memory_cap.return_value = False
+    datasource.uid = "table__1"
+    datasource.changed_on = None
+    datasource.filter_value_order_may_matter.return_value = False
+
+    def key(values: Any, scope: str) -> str | None:
+        datasource.get_extra_cache_keys.return_value = (
+            [scope] if isolation == "extra_cache_keys" else []
+        )
+        query_obj = QueryObject(
+            datasource=datasource,
+            filters=[{"col": "country", "op": "IN", "val": values}],
+        )
+        with patch(
+            "superset.common.query_context_processor.security_manager",
+            new_callable=MagicMock,
+        ) as security:
+            security.get_rls_cache_key.return_value = (
+                [scope] if isolation == "rls" else []
+            )
+            return processor.query_cache_key(query_obj)
+
+    assert key(["US", "KR"], "a") == key(["KR", "US"], "a")
+    assert key(["US", "KR"], "a") != key(["KR", "US"], "b")
+
+
 @pytest.mark.parametrize(
     ("result_format", "is_download", "cap_disabled"),
     [
@@ -405,7 +440,10 @@ def test_get_data_xlsx(
     result = processor.get_data(df, coltypes)
     assert result == b"binary data"
     mock_apply_column_types.assert_called_once_with(df, coltypes)
-    mock_df_to_excel.assert_called_once_with(df, index=False)
+    mock_df_to_excel.assert_called_once()
+    assert mock_df_to_excel.call_args.args[0] is df
+    assert mock_df_to_excel.call_args.kwargs["index"] is False
+    assert "number_format" not in mock_df_to_excel.call_args.kwargs
 
 
 def test_get_data_json(processor, mock_query_context):
@@ -530,7 +568,75 @@ def test_get_data_empty_dataframe_xlsx(
     result = processor.get_data(df, coltypes)
     assert result == b"binary data empty"
     mock_apply_column_types.assert_called_once_with(df, coltypes)
-    mock_df_to_excel.assert_called_once_with(df, index=False)
+    mock_df_to_excel.assert_called_once()
+    assert mock_df_to_excel.call_args.args[0] is df
+    assert mock_df_to_excel.call_args.kwargs["index"] is False
+    assert "number_format" not in mock_df_to_excel.call_args.kwargs
+
+
+@patch("superset.utils.excel_conditional.write_explore_xlsx", return_value=b"decorated")
+def test_get_data_xlsx_pivot_percent_does_not_format_raw_aggregates(
+    mock_write_explore_xlsx, processor, mock_query_context
+):
+    """Dashboard Excel export is raw aggregates, so a percent format would lie."""
+    df = pd.DataFrame({"SUM(sales)": [1234]})
+    mock_query_context.result_format = ChartDataResultFormat.XLSX
+    mock_query_context.result_type = ChartDataResultType.FULL
+    mock_query_context.form_data = {
+        "viz_type": "pivot_table_v2",
+        "showValuesAs": "percent_row",
+    }
+    mock_query_context.datasource.data = {"verbose_map": {}}
+
+    result = processor.get_data(df, [GenericDataType.NUMERIC])
+
+    assert result == b"decorated"
+    assert mock_write_explore_xlsx.call_args.kwargs["number_format"] is None
+
+
+@patch(
+    "superset.common.query_context_processor.excel.df_to_excel",
+    return_value=b"plain",
+)
+@patch("superset.utils.excel_conditional.write_explore_xlsx")
+def test_get_data_xlsx_skips_decorations_when_client_processing_rewrites(
+    mock_write_explore_xlsx, mock_df_to_excel, processor, mock_query_context
+):
+    """Pivot reports rewrite the workbook, so the first copy stays undecorated."""
+    df = pd.DataFrame({"SUM(sales)": [1234]})
+    mock_query_context.result_format = ChartDataResultFormat.XLSX
+    mock_query_context.result_type = ChartDataResultType.POST_PROCESSED
+    mock_query_context.form_data = {
+        "viz_type": "pivot_table_v2",
+        "showValuesAs": "percent_row",
+        "conditional_formatting": [
+            {"column": "SUM(sales)", "operator": ">", "targetValue": 0}
+        ],
+    }
+    mock_query_context.datasource.data = {"verbose_map": {}}
+
+    result = processor.get_data(df, [GenericDataType.NUMERIC])
+
+    assert result == b"plain"
+    mock_write_explore_xlsx.assert_not_called()
+    mock_df_to_excel.assert_called_once()
+
+
+@patch("superset.utils.excel_conditional.write_explore_xlsx", return_value=b"decorated")
+def test_get_data_xlsx_keeps_decorations_for_explore_results(
+    mock_write_explore_xlsx, processor, mock_query_context
+):
+    """Explore Table download is the file the user receives."""
+    df = pd.DataFrame({"sales": [10]})
+    mock_query_context.result_format = ChartDataResultFormat.XLSX
+    mock_query_context.result_type = ChartDataResultType.RESULTS
+    mock_query_context.form_data = {"viz_type": "table", "show_cell_bars": True}
+    mock_query_context.datasource.data = {"verbose_map": {}}
+
+    result = processor.get_data(df, [GenericDataType.NUMERIC])
+
+    assert result == b"decorated"
+    mock_write_explore_xlsx.assert_called_once()
 
 
 def test_get_data_nan_values_json(processor, mock_query_context):
@@ -3854,6 +3960,39 @@ def test_get_viz_annotation_data_filters_interval_layer_on_overlap(
     )
     assert source.from_dttm is None
     assert source.to_dttm is None
+
+
+def test_get_viz_annotation_data_interval_keeps_other_temporal_filters(
+    app_context: Any,
+) -> None:
+    """An Interval layer only replaces temporal filters on its own two columns."""
+    imported: QueryObjectFilterClause = {
+        "col": "imported_at",
+        "op": "TEMPORAL_RANGE",
+        "val": "Last month",
+    }
+    source: QueryObject = _source_query(
+        filters=[
+            {"col": "order_date", "op": "TEMPORAL_RANGE", "val": "No filter"},
+            imported,
+            {"col": "end_date", "op": "TEMPORAL_RANGE", "val": "Last year"},
+        ]
+    )
+    _run_layer(
+        {
+            "annotationType": "INTERVAL",
+            "intervalEndColumn": "end_date",
+            "overrides": {"time_range": None},
+        },
+        [source],
+        _host_query(),
+        column_names=["order_date", "end_date", "imported_at", "status"],
+    )
+    assert source.filter == [
+        imported,
+        {"col": "order_date", "op": "TEMPORAL_RANGE", "val": " : 2005-01-01 00:00:00"},
+        {"col": "end_date", "op": "TEMPORAL_RANGE", "val": "2004-01-01 00:00:00 : "},
+    ]
 
 
 def test_get_viz_annotation_data_interval_without_end_column_uses_range(

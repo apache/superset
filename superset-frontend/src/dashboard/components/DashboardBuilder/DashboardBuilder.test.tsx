@@ -1989,3 +1989,21 @@ test('renders a screen-reader heading for the dashboard content', () => {
     restore();
   }
 });
+
+test('the initial filter error names the auto-select setting', () => {
+  const nativeFiltersSpy = jest
+    .spyOn(useNativeFiltersModule, 'useNativeFilters')
+    .mockReturnValue({
+      showDashboard: true,
+      missingInitialFilters: ['Auto'],
+      dashboardFiltersOpen: true,
+      toggleDashboardFiltersOpen: jest.fn(),
+      nativeFiltersEnabled: true,
+      hasFilters: true,
+    });
+  const { getByText } = renderForEmbedChecks();
+  expect(
+    getByText(/Auto-select when only one value is available/),
+  ).toBeInTheDocument();
+  nativeFiltersSpy.mockRestore();
+});

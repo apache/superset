@@ -31,7 +31,7 @@ from flask_babel import gettext as _
 from jinja2.exceptions import TemplateError
 from pandas.api.types import infer_dtype
 
-from superset.common.chart_data import ChartDataResultFormat
+from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
 from superset.common.chart_data_timing import (
     QueryAcquisitionResult,
     QueryAcquisitionTiming,
@@ -46,7 +46,10 @@ from superset.common.utils.time_range_utils import (
     get_time_range_from_filters,
 )
 from superset.connectors.sqla.models import SqlaTable
-from superset.constants import CACHE_DISABLED_TIMEOUT, CacheRegion
+from superset.constants import (
+    CACHE_DISABLED_TIMEOUT,
+    CacheRegion,
+)
 from superset.daos.annotation_layer import AnnotationLayerDAO
 from superset.daos.chart import ChartDAO
 from superset.daos.datasource import DatasourceDAO
@@ -346,8 +349,9 @@ def _apply_time_range(
     An Interval layer whose start (``timeColumn``) and end
     (``intervalEndColumn``) columns both belong to the source dataset keeps
     every interval that overlaps the range instead: its TEMPORAL_RANGE
-    filters are replaced by ``start < until`` and ``end >= since``, so an
-    interval that begins before the range and runs into it is not dropped.
+    filters on those two columns are replaced by ``start < until`` and
+    ``end >= since``, so an interval that begins before the range and runs
+    into it is not dropped.
     """
     column_names = query_context.datasource.column_names
     time_column = annotation_layer.get("timeColumn")
@@ -400,7 +404,9 @@ def _apply_interval_overlap(
     """Filter an Interval source query on overlap with its ``time_range``.
 
     Each bound becomes a one-sided TEMPORAL_RANGE filter, so the source
-    dataset's own date handling still applies. The bounds are left unshifted
+    dataset's own date handling still applies. They replace the filters on
+    the start and end columns only; a TEMPORAL_RANGE filter on any other
+    column is the source chart's own and is kept. The bounds are left unshifted
     because the query's ``time_shift`` is applied when each filter is rendered.
     ``from_dttm``/``to_dttm`` are cleared so a legacy ``granularity`` bound
     on the start column does not drop the intervals again.
@@ -412,6 +418,7 @@ def _apply_interval_overlap(
         flt
         for flt in query_object.filter
         if flt.get("op") != FilterOperator.TEMPORAL_RANGE
+        or flt.get("col") not in (start_column, end_column)
     ]
     if until:
         query_object.filter.append(
@@ -873,7 +880,14 @@ class QueryContextProcessor:
             "cache_key": cache_key,
             "cached_dttm": cache.cache_dttm,
             "queried_dttm": cache.queried_dttm,
-            "cache_timeout": self.get_cache_timeout(),
+            # The TTL the served value was stored with; it can differ from the
+            # timeout resolved for this request (async floor, per-request TTL,
+            # settings changed since the write).
+            "cache_timeout": (
+                cache.cache_timeout
+                if cache.cache_timeout is not None
+                else self.get_cache_timeout()
+            ),
             "df": cache.df,
             "applied_template_filters": cache.applied_template_filters,
             "applied_filter_columns": cache.applied_filter_columns,
@@ -1398,9 +1412,52 @@ class QueryContextProcessor:
                 )
             elif self._query_context.result_format == ChartDataResultFormat.XLSX:
                 excel.apply_column_types(df, coltypes)
-                result = excel.df_to_excel(
-                    df, index=include_index, **current_app.config["EXCEL_EXPORT"]
+                form_data = self._query_context.form_data
+                export_kwargs = {
+                    **current_app.config["EXCEL_EXPORT"],
+                    "index": include_index,
+                }
+                # Reports request a post-processed workbook. Table and Pivot
+                # XLSX are read back and written again in apply_client_processing,
+                # which is where fractions, formats, and conditional formatting
+                # belong. Decorating this copy only to throw it away wastes the
+                # openpyxl pass. An empty frame is returned unchanged, so it
+                # still needs the decorations here.
+                viz_type = (
+                    form_data.get("viz_type") if isinstance(form_data, dict) else None
                 )
+                client_rewrites_workbook = (
+                    self._query_context.result_type
+                    == ChartDataResultType.POST_PROCESSED
+                    and viz_type in {"table", "pivot_table_v2"}
+                    and len(df) > 0
+                )
+                # Explore and dashboard downloads (RESULTS / FULL) are this
+                # response. Formats and default bars are written with
+                # xlsxwriter; openpyxl runs only for custom rules on frames
+                # small enough to reload. Percent formats stay off this path:
+                # pivot percent fractions are produced later, during client
+                # processing.
+                if isinstance(form_data, dict) and not client_rewrites_workbook:
+                    from superset.utils.excel_conditional import write_explore_xlsx
+                    from superset.utils.excel_display import attach_datasource_formats
+
+                    resolved_verbose = (
+                        verbose_map if isinstance(verbose_map, dict) else None
+                    )
+                    result = write_explore_xlsx(
+                        df,
+                        attach_datasource_formats(form_data, self._qc_datasource.data),
+                        include_index=include_index,
+                        number_format=None,
+                        export_kwargs=export_kwargs,
+                        verbose_map=resolved_verbose,
+                    )
+                else:
+                    result = excel.df_to_excel(
+                        df,
+                        **export_kwargs,
+                    )
             return result or ""
 
         # QueryObject post-processing has completed before this materialization
