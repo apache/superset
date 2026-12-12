@@ -7904,6 +7904,21 @@
             "description": "Use RSA key pair instead of password",
             "requirements": "Key pair must be generated and public key registered in Snowflake",
             "notes": "Merge multi-line private key to one line with \\n between lines."
+          },
+          {
+            "name": "OAuth 2.0",
+            "description": "Run each user's queries with their own Snowflake OAuth token",
+            "requirements": "A Snowflake custom OAuth security integration whose OAUTH_REDIRECT_URI is Superset's redirect URI (/api/v1/database/oauth2/ by default), and 'Impersonate logged in user' turned on for the connection",
+            "secure_extra": {
+              "oauth2_client_info": {
+                "id": "<client_id>",
+                "secret": "<client_secret>",
+                "scope": "session:role:<role> refresh_token",
+                "authorization_request_uri": "https://<account>.snowflakecomputing.com/oauth/authorize",
+                "token_request_uri": "https://<account>.snowflakecomputing.com/oauth/token-request"
+              }
+            },
+            "notes": "Enter the client details under 'OAuth2 client information' in the connection dialog, or configure a deployment-wide client in DATABASE_OAUTH2_CLIENTS['Snowflake']. Not used for alerts and reports, which connect with the connection's own credentials."
           }
         ],
         "notes": "Schema is not required in connection string. Ensure user has privileges for all databases/schemas/tables/views/warehouses.",
