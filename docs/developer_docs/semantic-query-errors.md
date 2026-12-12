@@ -58,13 +58,16 @@ conformance kit accepts it as a refusal of a grained range leaf, alongside
 is absent; the host compares it by value.
 
 Use `RESULT_LIMIT_EXCEEDED` when the requested rows lie past the most the
-provider can retrieve for one query, for example a page whose offset is beyond
-the provider's retrieval ceiling, or a single request whose row limit is. Its
-guidance says the query asks for more rows than the provider can return and
-suggests fewer rows, more filters, or an earlier page. Raise it when the
-requested window is known to exceed the ceiling before retrieval; when the cap
-is only discovered after retrieval, raise `SemanticResultCompletenessError`
-instead. The host text does not include the provider's configured limit. Don't use
+provider can retrieve for one query: the requested offset is beyond the
+provider's retrieval ceiling, or the rows the result actually has (up to the
+requested offset plus limit) extend past it. Don't refuse on the requested row
+limit alone: Superset routinely sends large row limits, such as 50,000, for
+results that are much smaller. Its guidance says the query asks for more rows
+than the provider can return and suggests fewer rows, more filters, or an
+earlier page. Raise it before returning any rows, when the window is known to
+exceed the ceiling (for example from a reported row count); when the cap is
+only discovered after rows were cut off, or the total is unknown, raise
+`SemanticResultCompletenessError` instead. The host text does not include the provider's configured limit. Don't use
 it for upstream timeouts or other execution failures. Providers compatible with
 older SDKs should feature-detect the enum member and keep their own refusal when
 it is absent. The host compares this code by value, so a host paired with an

@@ -62,8 +62,9 @@ class SemanticQueryErrorCode(str, Enum):
     # A time range bound falls inside a period the metrics can only answer
     # whole (for example mid-month on a month-grain metric).
     UNALIGNED_TIME_RANGE = "UNALIGNED_TIME_RANGE"
-    # The query needs result rows past the provider's retrieval limit, such as a
-    # page beyond the last row it can return; a smaller window or narrower query
+    # The query needs result rows past the provider's retrieval limit: an offset
+    # beyond the last row it can return, or result rows that extend past it (not
+    # merely a large requested row limit). A smaller window or narrower query
     # fixes it.
     RESULT_LIMIT_EXCEEDED = "RESULT_LIMIT_EXCEEDED"
 

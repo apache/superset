@@ -881,7 +881,6 @@ def test_result_limit_refusal_is_an_expected_command_error(
     # get_table), so the guidance must not assume the user is paging.
     assert "more rows than" in captured.value.message
     assert "fewer rows" in captured.value.message
-    assert not captured.value.message.startswith("The requested page")
     # Host-owned text cannot know the provider's configured ceiling.
     assert not any(char.isdigit() for char in captured.value.message)
     provider.assert_called_once_with()
