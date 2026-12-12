@@ -1109,7 +1109,7 @@ sqlalchemy==2.0.58
     #   starrocks
     #   testcontainers
     #   ydb-sqlalchemy
-sqlalchemy-bigquery==1.18.0
+sqlalchemy-bigquery==1.19.0
     # via apache-superset
 sqlalchemy-cockroachdb==2.0.4
     # via apache-superset
