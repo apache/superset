@@ -185,7 +185,7 @@
     "mapbox-gl": "^3.33.0",
     "markdown-to-jsx": "^9.11.0",
     "match-sorter": "^8.3.2",
-    "memoize-one": "^6.0.0",
+    "memoize-one": "^7.0.0",
     "mousetrap": "^1.6.5",
     "mustache": "^4.2.0",
     "nanoid": "^6.0.2",
