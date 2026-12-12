@@ -893,7 +893,8 @@ class SecondFactorRestApi(BaseSupersetApi):
             return self._start_over(locked)
         try:
             with second_factor.provider_call(factor, user) as provider:
-                verified = provider.verify(user.id, data["code"])
+                # Only ``True`` passes, as in ``check_failure_limit``.
+                verified = provider.verify(user.id, data["code"]) is True
         except Exception:  # pylint: disable=broad-except
             logger.exception("Second factor %s failed to verify a code", factor)
             verified = False

@@ -297,6 +297,23 @@ def test_correct_code_signs_in_and_redirects(
     assert "UserSecondFactorVerified" in actions
 
 
+@pytest.mark.parametrize("result", [1, "yes"])
+def test_truthy_non_true_result_refuses_sign_in(
+    client: Any,
+    user: User,
+    factor: FakeFactor,
+    monkeypatch: pytest.MonkeyPatch,
+    result: Any,
+) -> None:
+    monkeypatch.setattr(factor, "verify", lambda user_id, code: result)
+    _form_login(client)
+
+    response = client.post(VERIFY_URL, json={"factor": "fake", "code": CODE})
+
+    assert response.status_code == 401
+    assert "_user_id" not in _session(client)
+
+
 def test_unsafe_next_falls_back_to_index(
     client: Any, user: User, factor: FakeFactor
 ) -> None:
