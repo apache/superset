@@ -158,6 +158,41 @@ HIDE_NAVBAR_LOGO = True
 `HIDE_NAVBAR_LOGO` is a Python config flag rather than a theme token, so it
 cannot be set through the theme CRUD UI or `THEME_DEFAULT`/`THEME_DARK`.
 
+#### Logo and Loading Spinner
+
+The navbar logo and the loading spinner come from these theme tokens:
+
+| Token | Default | Purpose |
+|-------|---------|---------|
+| `brandLogoUrl` | `APP_ICON` (`/static/assets/images/superset-logo-horiz.png`) | Image shown as the navbar logo |
+| `brandLogoHref` | `LOGO_TARGET_PATH`, or `/` when that is unset | Where clicking the logo goes; a relative path or a full URL |
+| `brandSpinnerUrl` | unset | URL of an image (for example a GIF) used as the loading spinner |
+| `brandSpinnerSvg` | unset | SVG markup used as the loading spinner |
+
+`brandLogoUrl` is filled from `APP_ICON` when the built-in theme is defined,
+before `superset_config.py` is read, so changing only `APP_ICON` in
+`superset_config.py` doesn't change the logo. Set the `brandLogoUrl` token instead.
+
+`LOGO_TARGET_PATH` is different: setting it in `superset_config.py` is enough
+to change where the logo links, and it overrides any `brandLogoHref` set in
+`THEME_DEFAULT` or `THEME_DARK`:
+
+```python
+LOGO_TARGET_PATH = "/dashboard/list/"
+```
+
+When both spinner tokens are set, `brandSpinnerSvg` is used. With neither set,
+Superset shows its default spinner:
+
+```python
+THEME_DEFAULT = {
+    "token": {
+        "brandLogoUrl": "/static/assets/images/acme-logo.png",
+        "brandSpinnerUrl": "/static/assets/images/acme-loading.gif",
+    }
+}
+```
+
 ### Migration from Configuration to UI
 
 When `ENABLE_UI_THEME_ADMINISTRATION = True`:
@@ -178,6 +213,26 @@ The fallback order is:
 3. **Built-in Superset default theme** (always present as a safety net)
 
 If you see unexpected styling after a config change, check the Superset server logs for theme validation warnings.
+
+### Partial Theme Overrides
+
+`THEME_DEFAULT` and `THEME_DARK` from `superset_config.py` are deep-merged over
+Superset's built-in light and dark themes. A theme that sets only a few tokens
+overrides just those tokens and keeps the built-in values for everything else:
+
+```python
+# Only the primary color changes; fonts, other colors and brand tokens keep their defaults
+THEME_DEFAULT = {
+    "token": {
+        "colorPrimary": "#ff0000",
+    }
+}
+```
+
+Nested dictionaries are merged key by key, while lists and other values replace
+the built-in value. This also applies to a theme that spells out every token:
+leaving a token out keeps the built-in value rather than removing it, so to
+change a default, set that token explicitly.
 
 ### Copying Themes Between Systems
 
