@@ -108,6 +108,7 @@ from superset.datasets.schemas import (
 )
 from superset.exceptions import (
     OAuth2RedirectError,
+    SupersetErrorException,
     SupersetSecurityException,
     SupersetSyntaxErrorException,
     SupersetTemplateException,
@@ -1271,6 +1272,24 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 exc_info=True,
             )
             return self.response_422(message=str(ex))
+        except SupersetErrorException as ex:
+            # Raised by ``fetch_metadata`` for malformed/unparseable virtual
+            # dataset SQL (customer-authored, not a Superset defect) and by
+            # the underlying DB driver for connection/permission failures.
+            # ``RefreshDatasetCommand`` deliberately re-raises these unchanged
+            # (see #38012) rather than wrapping them in
+            # ``DatasetRefreshFailedError``, since ``on_error`` only widens
+            # ``SQLAlchemyError``. Each already carries its own status (e.g.
+            # 400/422), so surface it directly instead of falling through to
+            # ``@safe``'s generic 500, which also triggers an unhandled-error
+            # alert.
+            logger.warning(
+                "Dataset refresh rejected for %s: %s",
+                self.__class__.__name__,
+                str(ex),
+                exc_info=True,
+            )
+            return self.response(ex.status, message=str(ex))
 
     @expose("/<pk>/detect_datetime_formats", methods=("POST",))
     @protect()

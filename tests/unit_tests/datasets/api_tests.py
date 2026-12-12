@@ -1011,3 +1011,47 @@ def test_get_dataset_is_not_stored_by_browsers(
 
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_refresh_surfaces_generic_db_error_as_typed_4xx(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """
+    Dataset API: a ``SupersetGenericDBErrorException`` raised while refreshing
+    column metadata (e.g. the dataset's virtual SQL is invalid, or the
+    underlying driver rejects the query) must surface as its own typed status
+    code, not fall through to a generic 500 -- that generic path also emits an
+    unhandled-error-shaped log that pages as a Sentry alert for what is really
+    a 4xx-worthy, often customer-SQL-caused failure. See SUPERSET-PYTHON-1E46.
+    """
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.exceptions import SupersetGenericDBErrorException
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(db.session.get_bind())
+
+    database = Database(
+        database_name="test_refresh_db_error_db",
+        sqlalchemy_uri="sqlite://",
+    )
+    dataset = SqlaTable(
+        table_name="test_refresh_db_error_table",
+        database=database,
+    )
+    db.session.add(dataset)
+    db.session.flush()
+
+    mocker.patch(
+        "superset.datasets.api.RefreshDatasetCommand.run",
+        side_effect=SupersetGenericDBErrorException(
+            message="ambiguous column name 'NORMALISED_SKU'"
+        ),
+    )
+
+    response = client.put(f"/api/v1/dataset/{dataset.id}/refresh")
+
+    assert response.status_code == 400
+    assert "ambiguous column name" in response.json["message"]
