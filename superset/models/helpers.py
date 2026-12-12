@@ -1378,18 +1378,10 @@ class ImportExportMixin(UUIDMixin):
         return schema
 
     @classmethod
-    def import_from_dict(  # noqa: C901
-        # pylint: disable=too-many-arguments,too-many-branches,too-many-locals
-        cls,
-        dict_rep: dict[Any, Any],
-        parent: Optional[Any] = None,
-        recursive: bool = True,
-        sync: Optional[list[str]] = None,
-        allow_reparenting: bool = False,
-    ) -> Any:
-        """Import obj from a dictionary"""
-        if sync is None:
-            sync = []
+    def _prepare_import_dict(
+        cls, dict_rep: dict[Any, Any], parent: Optional[Any] = None
+    ) -> dict[Any, Any]:
+        """Drop the fields that aren't imported and set the parent's keys, in place"""
         parent_refs = cls.parent_foreign_key_mappings()
         export_fields = (
             set(cls.export_fields)
@@ -1397,10 +1389,6 @@ class ImportExportMixin(UUIDMixin):
             | set(parent_refs.keys())
             | {"uuid"}
         )
-        new_children = {c: dict_rep[c] for c in cls.export_children if c in dict_rep}
-        unique_constraints = cls._unique_constraints()
-
-        filters = []  # Using these filters to check if obj already exists
 
         # Remove fields that should not get imported
         for k in list(dict_rep):
@@ -1416,6 +1404,19 @@ class ImportExportMixin(UUIDMixin):
             # Set foreign keys to parent obj
             for k, v in parent_refs.items():
                 dict_rep[k] = getattr(parent, v)
+        return dict_rep
+
+    @classmethod
+    def find_existing_from_dict(
+        cls,
+        dict_rep: dict[Any, Any],
+        parent: Optional[Any] = None,
+        allow_reparenting: bool = False,
+    ) -> Any:
+        """The object ``import_from_dict`` updates for ``dict_rep``, or ``None``"""
+        dict_rep = cls._prepare_import_dict(dict(dict_rep), parent)
+        parent_refs = cls.parent_foreign_key_mappings()
+        filters = []  # Using these filters to check if obj already exists
 
         if not allow_reparenting:
             # Add filter for parent obj
@@ -1432,14 +1433,14 @@ class ImportExportMixin(UUIDMixin):
                     if dict_rep.get(k) is not None
                 ]
             )
-            for cs in unique_constraints
+            for cs in cls._unique_constraints()
         ]
         filters.append(or_(*ucs))
 
         # Check if object already exists in DB, break if more than one is found
         try:
             obj_query = db.session.query(cls).filter(and_(*filters))
-            obj = obj_query.one_or_none()
+            return obj_query.one_or_none()
         except MultipleResultsFound as ex:
             # Now that children carry a ``uuid``, this match is a disjunction
             # (name-match OR uuid-match), so a payload child can match one DB row
@@ -1479,6 +1480,23 @@ class ImportExportMixin(UUIDMixin):
                     f"its parent {type(parent).__name__}"
                 ) from ex
             raise
+
+    @classmethod
+    def import_from_dict(  # noqa: C901
+        # pylint: disable=too-many-arguments
+        cls,
+        dict_rep: dict[Any, Any],
+        parent: Optional[Any] = None,
+        recursive: bool = True,
+        sync: Optional[list[str]] = None,
+        allow_reparenting: bool = False,
+    ) -> Any:
+        """Import obj from a dictionary"""
+        if sync is None:
+            sync = []
+        new_children = {c: dict_rep[c] for c in cls.export_children if c in dict_rep}
+        cls._prepare_import_dict(dict_rep, parent)
+        obj = cls.find_existing_from_dict(dict_rep, parent, allow_reparenting)
 
         # A child ``uuid`` is globally unique, but the match above is scoped to
         # this ``parent`` (and also matches on name). Importing a config as a
