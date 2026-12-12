@@ -77,7 +77,7 @@ def test_persistent_state_get_returns_value(mock_dao: MagicMock, app: Flask) -> 
         result = PersistentState.get("prefs")
 
     mock_dao.get_decoded_value.assert_called_once_with(
-        "test-org.test-ext", "prefs", user_fk=42
+        "test-org.test-ext", "prefs", user_fk=42, server_only=None
     )
     assert result == {"theme": "dark"}
 
@@ -117,6 +117,7 @@ def test_persistent_state_set_encodes_value(
         codec="json",
         user_fk=42,
         encrypt=False,
+        server_only=False,
     )
 
 
@@ -140,6 +141,7 @@ def test_persistent_state_set_with_encrypt_option(
         codec="json",
         user_fk=42,
         encrypt=True,
+        server_only=False,
     )
 
 
@@ -164,6 +166,7 @@ def test_shared_accessor_set_with_encrypt_option(
         codec="json",
         user_fk=None,
         encrypt=True,
+        server_only=False,
     )
 
 
@@ -197,7 +200,7 @@ def test_shared_accessor_uses_null_user_fk(mock_dao: MagicMock, app: Flask) -> N
         result = accessor.get("config")
 
     mock_dao.get_decoded_value.assert_called_once_with(
-        "test-org.test-ext", "config", user_fk=None
+        "test-org.test-ext", "config", user_fk=None, server_only=None
     )
     assert result == "shared_value"
 

@@ -103,6 +103,9 @@ class ExtensionStorage(CoreExtensionStorageEntry, AuditMixinNullable, Model):
     value_size = Column(Integer, nullable=False)
     codec = Column(String(255), nullable=False, default="json")
     is_encrypted = Column(Boolean, nullable=False, default=False)
+    # Set by backend code through PersistentSetOptions(server_only=True).
+    # The storage REST API never returns, overwrites, or deletes such a row.
+    server_only = Column(Boolean, nullable=False, default=False)
 
     __table_args__ = (
         # user_fk, resource_type, and resource_uuid are nullable, and

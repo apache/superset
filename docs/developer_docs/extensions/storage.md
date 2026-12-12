@@ -330,6 +330,34 @@ ExtensionStorageDAO.delete(orphaned)
 
 `ExtensionStorageDAO` is automatically scoped to the calling extension's own rows — `extension_id` is never a parameter you pass, so there is no way to reach another extension's storage through this API. It supports the standard DAO operations `find_all`, `find_one_or_none`, `filter_by`, `query`, `update`, and `delete`. `create()` is not supported — it's a raw insert with no upsert dedup, quota check, or locking against the key `.set()` writes to, so use `ctx.storage.persistent.set()` to write a value instead.
 
+### Server-Only Values
+
+The REST API behind the frontend SDK lets a signed-in user list, read, change and delete their own user-scoped entries, which is what a frontend extension needs. A backend extension sometimes keeps a per-user value that the user must not read or change that way, such as a second-factor secret. Write it with `server_only=True`:
+
+```python
+from superset_core.extensions.context import get_context
+from superset_core.extensions.storage.persistent import PersistentSetOptions
+
+ctx = get_context()
+
+ctx.storage.persistent.set(
+    'totp_secret', secret, PersistentSetOptions(encrypt=True, server_only=True)
+)
+secret = ctx.storage.persistent.get('totp_secret', server_only=True)
+```
+
+For a server-only entry, the REST API:
+
+- leaves it out of `list()` results and of the total count
+- answers a `get()` or `remove()` as if the key did not exist
+- refuses a `set()` on the same key with HTTP 403
+
+Backend code keeps full access through `get`, `set`, `remove`, `list` and `ExtensionStorageDAO`. The flag can only be set from the backend, and it sticks: a later `set()` of the same key without `server_only=True` is refused, from the backend as well, so `remove()` the key first if it should become a regular entry again.
+
+Read the value back with `get(key, server_only=True)`. A user can still store a regular value under the same key through the REST API before the backend writes it, and this read ignores such a value. A server-only `set()` replaces it.
+
+Server-only entries count toward the extension's `QUOTA_PER_EXTENSION` like any other entry (see [Quotas](#quotas)).
+
 ### When to Use Tier 3
 
 - Extension configuration that must survive restarts

@@ -306,7 +306,7 @@ def test_dao_set_locks_the_whole_extension_not_just_the_key(
 @patch("superset.extensions.storage.persistent_dao.db")
 def test_dao_set_updates_existing_entry(mock_db: MagicMock, app: Flask) -> None:
     """set() updates in-place when an entry already exists (no duplicate row)."""
-    existing = MagicMock()
+    existing = MagicMock(server_only=False)
     existing.value_size = 0
     mock_db.session.query.return_value.filter.return_value.first.return_value = existing
 
@@ -350,7 +350,7 @@ def test_dao_set_updates_codec_on_existing_entry(
     mock_db: MagicMock, app: Flask
 ) -> None:
     """set() overwrites the stored codec when re-writing an existing key."""
-    existing = MagicMock()
+    existing = MagicMock(server_only=False)
     existing.value_size = 0
     existing.codec = "json"
     mock_db.session.query.return_value.filter.return_value.first.return_value = existing
@@ -547,7 +547,7 @@ def test_dao_set_overwrite_does_not_double_count_existing_row(
     mock_db: MagicMock, app_with_quota: Flask
 ) -> None:
     """Overwriting a key nets out its own existing size against quota usage."""
-    existing = MagicMock()
+    existing = MagicMock(server_only=False)
     existing.value = b"x" * 20
     existing.value_size = 20
     mock_db.session.query.return_value.filter.return_value.first.return_value = existing
@@ -569,7 +569,7 @@ def test_dao_set_overwrite_still_rejected_when_growth_exceeds_quota(
     mock_db: MagicMock, app_with_quota: Flask
 ) -> None:
     """Overwriting with a larger value is rejected if the *net* growth exceeds quota."""
-    existing = MagicMock()
+    existing = MagicMock(server_only=False)
     existing.value = b"x" * 20
     existing.value_size = 20
     mock_db.session.query.return_value.filter.return_value.first.return_value = existing
@@ -598,24 +598,23 @@ def test_dao_create_raises_not_implemented(app: Flask) -> None:
 def test_dao_delete_by_key_returns_true_when_entry_exists(
     mock_db: MagicMock, app: Flask
 ) -> None:
-    """delete_by_key() returns True and removes the row when the entry is found."""
-    entry = MagicMock()
-    mock_db.session.query.return_value.filter.return_value.first.return_value = entry
+    """delete_by_key() returns True when a row was deleted."""
+    query = mock_db.session.query.return_value.filter.return_value
+    query.delete.return_value = 1
 
     with app.app_context():
         result = ExtensionStorageDAO.delete_by_key("my-ext", "key", user_fk=1)
 
     assert result is True
-    mock_db.session.delete.assert_called_once_with(entry)
-    mock_db.session.flush.assert_called_once()
+    query.delete.assert_called_once_with(synchronize_session=False)
 
 
 @patch("superset.extensions.storage.persistent_dao.db")
 def test_dao_delete_by_key_returns_false_when_not_found(
     mock_db: MagicMock, app: Flask
 ) -> None:
-    """delete_by_key() returns False without touching the session when absent."""
-    mock_db.session.query.return_value.filter.return_value.first.return_value = None
+    """delete_by_key() returns False when no row matched."""
+    mock_db.session.query.return_value.filter.return_value.delete.return_value = 0
 
     with app.app_context():
         result = ExtensionStorageDAO.delete_by_key("my-ext", "key", user_fk=1)

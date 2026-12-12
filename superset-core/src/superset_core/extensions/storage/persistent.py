@@ -49,6 +49,12 @@ Usage (via extension context - preferred):
         'api_token', 'sk-...', PersistentSetOptions(encrypt=True)
     )
 
+    # Server-only: never readable or writable through the storage REST API
+    ctx.storage.persistent.set(
+        'totp_secret', secret, PersistentSetOptions(encrypt=True, server_only=True)
+    )
+    secret = ctx.storage.persistent.get('totp_secret', server_only=True)
+
     # Listing entries (page and page_size are required)
     result = ctx.storage.persistent.list(PersistentListOptions(page=0, page_size=10))
     for entry in result.entries:
@@ -72,6 +78,15 @@ class PersistentSetOptions:
     encrypt: bool = False
     #: Name of the codec used to encode `value`, e.g. "json" (default).
     codec: str = "json"
+    #: Keep the entry out of reach of the storage REST API. The API leaves
+    #: it out of `list`, answers a `get` or `remove` of it as if the key
+    #: did not exist, and refuses a `set` that would overwrite it. Backend
+    #: code keeps full access. The flag sticks: a later `set` of the same
+    #: key without `server_only=True` is refused too, so `remove` the key
+    #: first to turn it back into a regular entry. Read the value back
+    #: with `get(key, server_only=True)`, so a value stored under the same
+    #: key through the API before the backend wrote it is ignored.
+    server_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -122,7 +137,7 @@ class PersistentListResult:
 class PersistentStateAccessor(Protocol):
     """Protocol for scoped persistent state access."""
 
-    def get(self, key: str) -> Any:
+    def get(self, key: str, *, server_only: bool = False) -> Any:
         """Get a value from persistent state."""
         ...
 
@@ -149,7 +164,7 @@ class _UnconfiguredPersistentStateAccessor:
     concrete implementation.
     """
 
-    def get(self, key: str) -> Any:
+    def get(self, key: str, *, server_only: bool = False) -> Any:
         raise NotImplementedError("Class will be replaced during initialization")
 
     def set(
@@ -179,7 +194,7 @@ class PersistentState:
     """
 
     @staticmethod
-    def get(key: str) -> Any:
+    def get(key: str, *, server_only: bool = False) -> Any:
         """
         Get a value from user-scoped persistent state.
 
@@ -187,6 +202,11 @@ class PersistentState:
         Other users cannot see or modify this data.
 
         :param key: The key to retrieve.
+        :param server_only: If True, return the value only if it was written
+            with `PersistentSetOptions(server_only=True)`, and None otherwise.
+            Without it, a regular value the user stored under the same key
+            through the storage REST API is returned as well, so always pass
+            it when reading a server-only key.
         :returns: The stored value, or None if not found.
         """
         raise NotImplementedError("Class will be replaced during initialization")

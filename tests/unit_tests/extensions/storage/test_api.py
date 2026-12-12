@@ -943,6 +943,7 @@ def test_list_persistent_returns_decoded_entries_and_count(
             resource_uuid=None,
             page=0,
             page_size=10,
+            server_only=False,
         )
 
 
@@ -1063,6 +1064,7 @@ def test_list_persistent_passes_query_params_to_dao(
             resource_uuid="uuid-1",
             page=2,
             page_size=25,
+            server_only=False,
         )
 
 

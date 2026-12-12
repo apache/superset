@@ -92,15 +92,19 @@ class SharedPersistentStateAccessor:
     Extension ID is resolved lazily on each operation from the current context.
     """
 
-    def get(self, key: str) -> Any:
+    def get(self, key: str, *, server_only: bool = False) -> Any:
         """
         Get a value from shared persistent state.
 
         :param key: The key to retrieve.
+        :param server_only: If True, return the value only if it was written
+            with `PersistentSetOptions(server_only=True)`, and None otherwise.
         :returns: The stored value, or None if not found.
         """
         extension_id = _get_extension_id()
-        return ExtensionStorageDAO.get_decoded_value(extension_id, key, user_fk=None)
+        return ExtensionStorageDAO.get_decoded_value(
+            extension_id, key, user_fk=None, server_only=server_only or None
+        )
 
     @transaction()
     def set(
@@ -119,10 +123,13 @@ class SharedPersistentStateAccessor:
             MAX_VALUE_SIZE.
         :raises ExtensionStorageQuotaExceeded: if this write would exceed the
             extension's configured persistent storage quota.
+        :raises ExtensionStorageServerOnlyKey: if the key holds a server-only
+            value and `options.server_only` is not set.
         """
         extension_id = _get_extension_id()
         encrypt = options.encrypt if options is not None else False
         codec = options.codec if options is not None else DEFAULT_CODEC
+        server_only = options.server_only if options is not None else False
         ExtensionStorageDAO.set(
             extension_id,
             key,
@@ -130,6 +137,7 @@ class SharedPersistentStateAccessor:
             codec=codec,
             user_fk=None,
             encrypt=encrypt,
+            server_only=server_only,
         )
 
     def list(self, options: PersistentListOptions) -> PersistentListResult:
@@ -169,16 +177,20 @@ class PersistentState(CorePersistentState):
     """
 
     @staticmethod
-    def get(key: str) -> Any:
+    def get(key: str, *, server_only: bool = False) -> Any:
         """
         Get a value from user-scoped persistent state.
 
         :param key: The key to retrieve.
+        :param server_only: If True, return the value only if it was written
+            with `PersistentSetOptions(server_only=True)`, and None otherwise.
         :returns: The stored value, or None if not found.
         """
         extension_id = _get_extension_id()
         user_id = get_current_user_id("persistent_state")
-        return ExtensionStorageDAO.get_decoded_value(extension_id, key, user_fk=user_id)
+        return ExtensionStorageDAO.get_decoded_value(
+            extension_id, key, user_fk=user_id, server_only=server_only or None
+        )
 
     @staticmethod
     @transaction()
@@ -196,11 +208,14 @@ class PersistentState(CorePersistentState):
             MAX_VALUE_SIZE.
         :raises ExtensionStorageQuotaExceeded: if this write would exceed the
             extension's configured persistent storage quota.
+        :raises ExtensionStorageServerOnlyKey: if the key holds a server-only
+            value and `options.server_only` is not set.
         """
         extension_id = _get_extension_id()
         user_id = get_current_user_id("persistent_state")
         encrypt = options.encrypt if options is not None else False
         codec = options.codec if options is not None else DEFAULT_CODEC
+        server_only = options.server_only if options is not None else False
         ExtensionStorageDAO.set(
             extension_id,
             key,
@@ -208,6 +223,7 @@ class PersistentState(CorePersistentState):
             codec=codec,
             user_fk=user_id,
             encrypt=encrypt,
+            server_only=server_only,
         )
 
     @staticmethod
