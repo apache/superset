@@ -2678,400 +2678,192 @@ def comparison(
     return raw, global_policy, stored, level, {} if expected is None else expected
 
 
+def stricter_case(
+    case_id: str,
+    *cases: tuple[Any, Any, Any, str, Any],
+    enabled: bool = True,
+    config: dict[str, Any] | None = None,
+) -> Any:
+    """One table row: flag on and no extra config unless the row says so."""
+    return pytest.param(enabled, config or {}, list(cases), id=case_id)
+
+
+def too_loose(level: str, rule: str, limit: str, field: str = "quantity") -> Any:
+    """The single error message a looser rule gets."""
+    name = rule.replace("_", " ").replace("max ", "maximum ").replace("look ", "look-")
+    return {f"{rule}.{field}": [f"{level.title()} {name} must be {limit} or less."]}
+
+
+SPAN_12W = too_loose("dashboard", "max_span", "12 weeks")
+BACK_12M = too_loose("dashboard", "max_look_back", "12 months")
+FORWARD_3M = too_loose("dashboard", "max_look_forward", "3 months")
+DATASET_SPAN_12W = too_loose("dataset", "max_span", "12 weeks")
+STORED_9W_20M = policy((9, "P1W"), (20, "P1M"))
+STORED_ZERO_WINDOW = policy(None, (0, "P1D"), (0, "PT1H"))
+ZERO_BOTH = policy(None, (0, "P1D"), (0, "P1D"))
+GLOBAL_15M = policy((8, "PT15M"))
+GLOBAL_2M = policy((2, "P1M"))
+GLOBAL_NO_FORWARD = policy(None, (12, "P1M"), (0, "P1D"))
+
+
 @pytest.mark.parametrize(
     "enabled,config,cases",
     [
-        pytest.param(
-            True, {}, [comparison(policy((9, "P1W")))], id="accepts_tighter_or_equal-0"
+        stricter_case("accepts_tighter_or_equal-0", comparison(policy((9, "P1W")))),
+        stricter_case("accepts_tighter_or_equal-1", comparison(EXAMPLE_GLOBAL)),
+        stricter_case(
+            "accepts_tighter_or_equal-2", comparison(policy((1, "P1W"), (0, "P1M")))
         ),
-        pytest.param(
-            True,
-            {},
-            [comparison(policy((12, "P1W"), (12, "P1M"), (3, "P1M")))],
-            id="accepts_tighter_or_equal-1",
+        stricter_case(
+            "accepts_tighter_or_equal-3",
+            comparison(policy(None, (6, "P1M"), (0, "P1M"))),
         ),
-        pytest.param(
-            True,
-            {},
-            [comparison(policy((1, "P1W"), (0, "P1M")))],
-            id="accepts_tighter_or_equal-2",
+        stricter_case(
+            "quantity",
+            comparison(policy((13, "P1W")), SPAN_12W),
+            comparison(policy(None, (13, "P1M"), (4, "P1M")), BACK_12M | FORWARD_3M),
         ),
-        pytest.param(
-            True,
-            {},
-            [comparison(policy(None, (6, "P1M"), (0, "P1M")))],
-            id="accepts_tighter_or_equal-3",
+        stricter_case(
+            "unit",
+            comparison(policy((2, "P1M"), (365, "P1D"), (12, "P1W"))),
+            comparison(
+                policy((3, "P1M"), (366, "P1D"), (13, "P1W")),
+                SPAN_12W | BACK_12M | FORWARD_3M,
+            ),
+            comparison(policy((2016, "PT1H"))),
+            comparison(policy((2017, "PT1H")), SPAN_12W),
         ),
-        pytest.param(
-            True,
-            {},
-            [
-                comparison(
-                    policy((13, "P1W")),
-                    {
-                        "max_span.quantity": [
-                            "Dashboard maximum span must be 12 weeks or less."
-                        ]
-                    },
-                ),
-                comparison(
-                    policy(None, (13, "P1M"), (4, "P1M")),
-                    {
-                        "max_look_back.quantity": [
-                            "Dashboard maximum look-back must be 12 months or less."
-                        ],
-                        "max_look_forward.quantity": [
-                            "Dashboard maximum look-forward must be 3 months or less."
-                        ],
-                    },
-                ),
-            ],
-            id="quantity",
+        stricter_case(
+            "compares_aliases_by_length",
+            comparison(policy((2, "PT0.5H")), global_policy=policy((2, "PT30M"))),
+            comparison(policy((4, "P0.25Y")), global_policy=policy((1, "P1Y"))),
+            comparison(
+                policy((3, "PT0.5H")),
+                too_loose("dashboard", "max_span", "60 minutes"),
+                global_policy=policy((2, "PT30M")),
+            ),
+            config=ALIAS_ADDONS,
         ),
-        pytest.param(
-            True,
-            {},
-            [
-                comparison(policy((2, "P1M"), (365, "P1D"), (12, "P1W"))),
-                comparison(
-                    policy((3, "P1M"), (366, "P1D"), (13, "P1W")),
-                    {
-                        "max_span.quantity": [
-                            "Dashboard maximum span must be 12 weeks or less."
-                        ],
-                        "max_look_back.quantity": [
-                            "Dashboard maximum look-back must be 12 months or less."
-                        ],
-                        "max_look_forward.quantity": [
-                            "Dashboard maximum look-forward must be 3 months or less."
-                        ],
-                    },
-                ),
-                comparison(policy((2016, "PT1H"))),
-                comparison(
-                    policy((2017, "PT1H")),
-                    {
-                        "max_span.quantity": [
-                            "Dashboard maximum span must be 12 weeks or less."
-                        ]
-                    },
-                ),
-            ],
-            id="unit",
+        stricter_case(
+            "unit_label_of_a_multi_count_grain",
+            comparison(policy((2, "PT1H")), global_policy=GLOBAL_15M),
+            comparison(
+                policy((3, "PT1H")),
+                too_loose("dashboard", "max_span", "120 minutes"),
+                global_policy=GLOBAL_15M,
+            ),
+            comparison(
+                policy((1, "P1D")),
+                {
+                    "max_span.time_grain": [
+                        "Dashboard maximum span must be 120 minutes or less. "
+                        "Use a unit shorter than a day."
+                    ]
+                },
+                global_policy=GLOBAL_15M,
+            ),
         ),
-        pytest.param(
-            True,
-            ALIAS_ADDONS,
-            [
-                comparison(policy((2, "PT0.5H")), global_policy=policy((2, "PT30M"))),
-                comparison(policy((4, "P0.25Y")), global_policy=policy((1, "P1Y"))),
-                comparison(
-                    policy((3, "PT0.5H")),
-                    {
-                        "max_span.quantity": [
-                            "Dashboard maximum span must be 60 minutes or less."
-                        ]
-                    },
-                    global_policy=policy((2, "PT30M")),
-                ),
-            ],
-            id="compares_aliases_by_length",
+        stricter_case(
+            "dataset_level",
+            comparison(policy((13, "P1W")), DATASET_SPAN_12W, level="dataset"),
+            comparison(policy((2, "P1M")), level="dataset"),
+            comparison(policy((3, "P1M")), DATASET_SPAN_12W, level="dataset"),
+            comparison(policy((2016, "PT1H")), level="dataset"),
+            comparison(policy((2017, "PT1H")), DATASET_SPAN_12W, level="dataset"),
         ),
-        pytest.param(
-            True,
-            {},
-            [
-                comparison(policy((2, "PT1H")), global_policy=policy((8, "PT15M"))),
-                comparison(
-                    policy((3, "PT1H")),
-                    {
-                        "max_span.quantity": [
-                            "Dashboard maximum span must be 120 minutes or less."
-                        ]
-                    },
-                    global_policy=policy((8, "PT15M")),
-                ),
-                comparison(
-                    policy((1, "P1D")),
-                    {
-                        "max_span.time_grain": [
-                            "Dashboard maximum span must be 120 minutes or less. "
-                            "Use a unit shorter than a day."
-                        ]
-                    },
-                    global_policy=policy((8, "PT15M")),
-                ),
-            ],
-            id="unit_label_of_a_multi_count_grain",
+        stricter_case(
+            "null_rules_and_no_policy",
+            comparison(policy()),
+            comparison(None),
+            comparison(policy(None, None, (3, "P1M"))),
         ),
-        pytest.param(
-            True,
-            {},
-            [
-                comparison(
-                    policy((13, "P1W")),
-                    {
-                        "max_span.quantity": [
-                            "Dataset maximum span must be 12 weeks or less."
-                        ]
-                    },
-                    level="dataset",
-                ),
-                comparison(policy((2, "P1M")), level="dataset"),
-                comparison(
-                    policy((3, "P1M")),
-                    {
-                        "max_span.quantity": [
-                            "Dataset maximum span must be 12 weeks or less."
-                        ]
-                    },
-                    level="dataset",
-                ),
-                comparison(policy((2016, "PT1H")), level="dataset"),
-                comparison(
-                    policy((2017, "PT1H")),
-                    {
-                        "max_span.quantity": [
-                            "Dataset maximum span must be 12 weeks or less."
-                        ]
-                    },
-                    level="dataset",
-                ),
-            ],
-            id="dataset_level",
+        stricter_case(
+            "rule_the_global_does_not_set",
+            comparison(
+                policy(None, (9999, "P1Y"), (2, "P1Y")),
+                global_policy=policy((12, "P1W")),
+            ),
+            comparison(policy((9999, "P1D")), global_policy=None),
         ),
-        pytest.param(
-            True,
-            {},
-            [
-                comparison(policy()),
-                comparison(None),
-                comparison(policy(None, None, (3, "P1M"))),
-            ],
-            id="null_rules_and_no_policy",
+        stricter_case(
+            "checks_only_changed_rules",
+            comparison(STORED_9W_20M, global_policy=GLOBAL_2M, stored=STORED_9W_20M),
+            comparison(
+                policy((10, "P1W"), (20, "P1M")),
+                too_loose("dashboard", "max_span", "2 months"),
+                global_policy=GLOBAL_2M,
+                stored=STORED_9W_20M,
+            ),
+            comparison(
+                policy((8, "P1W"), (20, "P1M")),
+                global_policy=GLOBAL_2M,
+                stored=STORED_9W_20M,
+            ),
+            comparison(STORED_9W_20M, stored=STORED_9W_20M),
+            comparison(
+                STORED_9W_20M,
+                BACK_12M,
+                stored={"max_span": {"time_grain": "P1W", "quantity": 9}},
+            ),
+            comparison(STORED_9W_20M, BACK_12M),
         ),
-        pytest.param(
-            True,
-            {},
-            [
-                comparison(
-                    policy(None, (9999, "P1Y"), (2, "P1Y")),
-                    global_policy=policy((12, "P1W")),
-                ),
-                comparison(policy((9999, "P1D")), global_policy=None),
-            ],
-            id="rule_the_global_does_not_set",
+        stricter_case(
+            "zero_window_with_a_global",
+            comparison(
+                policy(None, (0, "P1M")),
+                {"max_look_forward.quantity": [ZERO_WINDOW]},
+                global_policy=GLOBAL_NO_FORWARD,
+            ),
         ),
-        pytest.param(
-            True,
-            {},
-            [
-                comparison(
-                    policy((9, "P1W"), (20, "P1M")),
-                    global_policy=policy((2, "P1M")),
-                    stored={
-                        "max_look_back": {"time_grain": "P1M", "quantity": 20},
-                        "schema_version": 1,
-                        "max_look_forward": None,
-                        "max_span": {"time_grain": "P1W", "quantity": 9},
-                    },
-                ),
-                comparison(
-                    policy((10, "P1W"), (20, "P1M")),
-                    {
-                        "max_span.quantity": [
-                            "Dashboard maximum span must be 2 months or less."
-                        ]
-                    },
-                    global_policy=policy((2, "P1M")),
-                    stored={
-                        "max_look_back": {"time_grain": "P1M", "quantity": 20},
-                        "schema_version": 1,
-                        "max_look_forward": None,
-                        "max_span": {"time_grain": "P1W", "quantity": 9},
-                    },
-                ),
-                comparison(
-                    policy((8, "P1W"), (20, "P1M")),
-                    global_policy=policy((2, "P1M")),
-                    stored={
-                        "max_look_back": {"time_grain": "P1M", "quantity": 20},
-                        "schema_version": 1,
-                        "max_look_forward": None,
-                        "max_span": {"time_grain": "P1W", "quantity": 9},
-                    },
-                ),
-                comparison(
-                    policy((9, "P1W"), (20, "P1M")),
-                    stored={
-                        "max_look_back": {"time_grain": "P1M", "quantity": 20},
-                        "schema_version": 1,
-                        "max_look_forward": None,
-                        "max_span": {"time_grain": "P1W", "quantity": 9},
-                    },
-                ),
-                comparison(
-                    policy((9, "P1W"), (20, "P1M")),
-                    {
-                        "max_look_back.quantity": [
-                            "Dashboard maximum look-back must be 12 months or less."
-                        ]
-                    },
-                    stored={
-                        "max_span": {
-                            "max_look_back": {"time_grain": "P1M", "quantity": 20},
-                            "schema_version": 1,
-                            "max_look_forward": None,
-                            "max_span": {"time_grain": "P1W", "quantity": 9},
-                        }["max_span"]
-                    },
-                ),
-                comparison(
-                    policy((9, "P1W"), (20, "P1M")),
-                    {
-                        "max_look_back.quantity": [
-                            "Dashboard maximum look-back must be 12 months or less."
-                        ]
-                    },
-                ),
-            ],
-            id="checks_only_changed_rules",
+        stricter_case(
+            "zero_window_without_a_global",
+            comparison(
+                STORED_ZERO_WINDOW,
+                {"max_look_forward.quantity": [ZERO_WINDOW]},
+                global_policy=None,
+            ),
         ),
-        pytest.param(
-            True,
-            {},
-            [
-                comparison(
-                    policy(None, (0, "P1M")),
-                    {"max_look_forward.quantity": [ZERO_WINDOW]},
-                    global_policy=policy(None, (12, "P1M"), (0, "P1D")),
-                )
-            ],
-            id="zero_window_with_a_global",
+        stricter_case(
+            "zero_window_unchanged",
+            comparison(
+                STORED_ZERO_WINDOW, global_policy=None, stored=STORED_ZERO_WINDOW
+            ),
+            comparison(STORED_ZERO_WINDOW, stored=STORED_ZERO_WINDOW),
         ),
-        pytest.param(
-            True,
-            {},
-            [
-                comparison(
-                    policy(None, (0, "P1D"), (0, "PT1H")),
-                    {"max_look_forward.quantity": [ZERO_WINDOW]},
-                    global_policy=None,
-                )
-            ],
-            id="zero_window_without_a_global",
+        stricter_case(
+            "appends_to_the_same_field",
+            comparison(
+                policy(None, (0, "P1M"), (5, "P1D")),
+                {
+                    "max_look_forward.quantity": [
+                        "Dashboard maximum look-forward must be 0 days or less.",
+                        ZERO_WINDOW,
+                    ]
+                },
+                global_policy=GLOBAL_NO_FORWARD,
+            ),
         ),
-        pytest.param(
-            True,
-            {},
-            [
-                comparison(
-                    policy(None, (0, "P1D"), (0, "PT1H")),
-                    global_policy=None,
-                    stored={
-                        "schema_version": 1,
-                        "max_span": None,
-                        "max_look_back": {"quantity": 0, "time_grain": "P1D"},
-                        "max_look_forward": {"quantity": 0, "time_grain": "PT1H"},
-                    },
-                ),
-                comparison(
-                    policy(None, (0, "P1D"), (0, "PT1H")),
-                    stored={
-                        "schema_version": 1,
-                        "max_span": None,
-                        "max_look_back": {"quantity": 0, "time_grain": "P1D"},
-                        "max_look_forward": {"quantity": 0, "time_grain": "PT1H"},
-                    },
-                ),
-            ],
-            id="zero_window_unchanged",
+        *(
+            stricter_case(
+                f"flag_off-{index}",
+                comparison(policy((13, "P1M")), global_policy=global_policy),
+                comparison(ZERO_BOTH, global_policy=None),
+                enabled=False,
+            )
+            for index, global_policy in enumerate([{}, ZERO_BOTH, EXAMPLE_GLOBAL])
         ),
-        pytest.param(
-            True,
-            {},
-            [
-                comparison(
-                    policy(None, (0, "P1M"), (5, "P1D")),
-                    {
-                        "max_look_forward.quantity": [
-                            "Dashboard maximum look-forward must be 0 days or less.",
-                            ZERO_WINDOW,
-                        ]
-                    },
-                    global_policy=policy(None, (12, "P1M"), (0, "P1D")),
-                )
-            ],
-            id="appends_to_the_same_field",
-        ),
-        pytest.param(
-            False,
-            {},
-            [
-                comparison(policy((13, "P1M")), global_policy={}),
-                comparison(policy(None, (0, "P1D"), (0, "P1D")), global_policy=None),
-            ],
-            id="flag_off-0",
-        ),
-        pytest.param(
-            False,
-            {},
-            [
-                comparison(
-                    policy((13, "P1M")),
-                    global_policy=policy(None, (0, "P1D"), (0, "P1D")),
-                ),
-                comparison(policy(None, (0, "P1D"), (0, "P1D")), global_policy=None),
-            ],
-            id="flag_off-1",
-        ),
-        pytest.param(
-            False,
-            {},
-            [
-                comparison(policy((13, "P1M"))),
-                comparison(policy(None, (0, "P1D"), (0, "P1D")), global_policy=None),
-            ],
-            id="flag_off-2",
-        ),
-        pytest.param(
-            True,
-            {"TIME_GRAIN_DENYLIST": ["P1W"]},
-            [
+        *(
+            stricter_case(
+                f"bad_global_is_unavailable-{index}",
                 comparison(
                     policy((1, "P1D")),
                     TimeRangeLimitsUnavailableError,
-                    global_policy={},
+                    global_policy=global_policy,
                 ),
-                comparison(None, global_policy={}),
-            ],
-            id="bad_global_is_unavailable-0",
-        ),
-        pytest.param(
-            True,
-            {"TIME_GRAIN_DENYLIST": ["P1W"]},
-            [
-                comparison(
-                    policy((1, "P1D")),
-                    TimeRangeLimitsUnavailableError,
-                    global_policy=policy(None, (0, "P1D"), (0, "P1D")),
-                ),
-                comparison(None, global_policy=policy(None, (0, "P1D"), (0, "P1D"))),
-            ],
-            id="bad_global_is_unavailable-1",
-        ),
-        pytest.param(
-            True,
-            {"TIME_GRAIN_DENYLIST": ["P1W"]},
-            [
-                comparison(
-                    policy((1, "P1D")),
-                    TimeRangeLimitsUnavailableError,
-                    global_policy=policy((12, "P1W")),
-                ),
-                comparison(None, global_policy=policy((12, "P1W"))),
-            ],
-            id="bad_global_is_unavailable-2",
+                comparison(None, global_policy=global_policy),
+                config={"TIME_GRAIN_DENYLIST": ["P1W"]},
+            )
+            for index, global_policy in enumerate([{}, ZERO_BOTH, policy((12, "P1W"))])
         ),
     ],
 )
@@ -3100,41 +2892,17 @@ def test_stricter_than_global(
     "level,raw,field,message",
     [
         (
-            "dashboard",
-            policy((13, "P1W")),
-            "max_span.quantity",
-            "Dashboard maximum span must be 12 weeks or less.",
-        ),
-        (
-            "dashboard",
-            policy(None, (13, "P1M")),
-            "max_look_back.quantity",
-            "Dashboard maximum look-back must be 12 months or less.",
-        ),
-        (
-            "dashboard",
-            policy(None, None, (4, "P1M")),
-            "max_look_forward.quantity",
-            "Dashboard maximum look-forward must be 3 months or less.",
-        ),
-        (
-            "dataset",
-            policy((13, "P1W")),
-            "max_span.quantity",
-            "Dataset maximum span must be 12 weeks or less.",
-        ),
-        (
-            "dataset",
-            policy(None, (13, "P1M")),
-            "max_look_back.quantity",
-            "Dataset maximum look-back must be 12 months or less.",
-        ),
-        (
-            "dataset",
-            policy(None, None, (4, "P1M")),
-            "max_look_forward.quantity",
-            "Dataset maximum look-forward must be 3 months or less.",
-        ),
+            level,
+            raw,
+            f"{rule}.quantity",
+            too_loose(level, rule, limit)[f"{rule}.quantity"][0],
+        )
+        for level in ("dashboard", "dataset")
+        for raw, rule, limit in [
+            (policy((13, "P1W")), "max_span", "12 weeks"),
+            (policy(None, (13, "P1M")), "max_look_back", "12 months"),
+            (policy(None, None, (4, "P1M")), "max_look_forward", "3 months"),
+        ]
     ],
 )
 def test_one_message_per_level_and_rule(
