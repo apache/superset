@@ -1080,6 +1080,9 @@ to expose it:
 
 ```yaml
 # values.yaml
+# The chart's shared Ingress, off by default; supersetMcp.ingress needs it
+ingress:
+  enabled: true
 supersetMcp:
   enabled: true
   replicaCount: 2
@@ -1097,8 +1100,9 @@ configOverrides:
     MCP_SERVICE_URL = "https://superset.example.com"
     MCP_STORE_CONFIG = {
         "enabled": True,
-        # REDIS_HOST and REDIS_PORT come from the chart's env secret
-        "CACHE_REDIS_URL": f"redis://{env('REDIS_HOST')}:{env('REDIS_PORT')}/0",
+        # CACHE_REDIS_URL is set earlier in the generated config from the
+        # chart's cache.* values, including credentials and TLS
+        "CACHE_REDIS_URL": CACHE_REDIS_URL,
     }
 ```
 
@@ -1116,7 +1120,9 @@ configOverrides:
   MCP settings go in `configOverrides` (as above) alongside the rest of your
   configuration, including the [authentication](#authentication) settings.
 - With more than one replica, the Redis session store described under
-  [Multi-Pod (Kubernetes)](#multi-pod-kubernetes) applies.
+  [Multi-Pod (Kubernetes)](#multi-pod-kubernetes) applies. Reusing the
+  generated `CACHE_REDIS_URL`, as above, only works with the chart's Redis
+  settings on (`cache.enabled`, the default); otherwise give the full URL.
 - The server needs the `fastmcp` package. If your image doesn't include it,
   install `apache-superset[fastmcp]` in a custom image.
 
