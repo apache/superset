@@ -84,3 +84,18 @@ test('fetches execution logs', () => {
     `"http://localhost/api/v1/report/1/log/?q=(order_column:start_dttm,order_direction:desc,page:0,page_size:25)"`,
   );
 });
+
+test('renders a history link for alerts', () => {
+  renderAndWait();
+
+  expect(
+    screen.getByRole('link', { name: 'Alert History Chart' }),
+  ).toHaveAttribute('href', '/alert/1/log/history/');
+});
+
+test('does not render a history link for reports', () => {
+  renderAndWait({ isReportEnabled: true });
+  expect(
+    screen.queryByRole('link', { name: 'Alert History Chart' }),
+  ).not.toBeInTheDocument();
+});
