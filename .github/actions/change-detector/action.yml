@@ -12,6 +12,13 @@ inputs:
       are still covered. Needs `actions: read`.
     required: false
     default: "false"
+  skip-failed-runs:
+    description: >-
+      With since-last-run, also pass over earlier runs that finished without
+      succeeding, so a run whose build failed doesn't count as covering its
+      commit. For workflows that publish what they build.
+    required: false
+    default: "false"
 outputs:
   python:
     description: Whether Python-related files were changed
@@ -49,3 +56,4 @@ runs:
         GITHUB_TOKEN: ${{ inputs.token }}
         GITHUB_OUTPUT: ${{ github.output }}
         CHANGE_DETECTOR_SINCE_LAST_RUN: ${{ inputs.since-last-run }}
+        CHANGE_DETECTOR_SKIP_FAILED_RUNS: ${{ inputs.skip-failed-runs }}
