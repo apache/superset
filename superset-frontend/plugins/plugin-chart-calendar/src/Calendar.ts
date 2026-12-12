@@ -16,27 +16,36 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { isEqual } from 'lodash-es';
 import { extent as d3Extent, range as d3Range } from 'd3-array';
 import { select as d3Select } from 'd3-selection';
-import { getSequentialSchemeRegistry } from '@superset-ui/core';
+import {
+  DataMask,
+  FilterState,
+  getSequentialSchemeRegistry,
+} from '@superset-ui/core';
 import { SupersetTheme } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import CalHeatMapImport from './vendor/cal-heatmap';
-import { convertUTCTimestampToLocal, getFormattedUTCTime } from './utils';
+import { getFormattedUTCTime } from './utils';
+import {
+  CalendarGranularity,
+  getCrossFilterDataMask,
+  isCellSelected,
+} from './crossFilter';
+
+type HighlightRange = readonly [start: number, end: number];
 
 // The vendor file is @ts-nocheck, so its export lacks type info.
 // Define a minimal constructor interface for use in this file.
 interface CalHeatMapInstance {
   init(config: Record<string, unknown>): void;
+  setHighlightRange(range: HighlightRange | null): void;
   destroy(): null;
 }
 
 const calendarInstances = new WeakMap<HTMLElement, CalHeatMapInstance[]>();
 
-export function destroyCalendarInstances(element: HTMLElement) {
-  calendarInstances.get(element)?.forEach(calendar => calendar.destroy());
-  calendarInstances.delete(element);
-}
 const CalHeatMap = CalHeatMapImport as unknown as new () => CalHeatMapInstance;
 
 interface CalendarData {
@@ -48,6 +57,10 @@ interface CalendarData {
 }
 
 interface CalendarProps {
+  setDataMask?: (dataMask: DataMask) => void;
+  filterState?: FilterState;
+  emitCrossFilters?: boolean;
+  temporalColumn?: string;
   data: CalendarData;
   height: number;
   cellPadding?: number;
@@ -68,8 +81,44 @@ interface CalendarProps {
   colorRangeStart?: number;
 }
 
+interface CalendarRenderState {
+  props: Omit<CalendarProps, 'filterState' | 'setDataMask'>;
+  hasSetDataMask: boolean;
+  updateSelection: (
+    filterState: CalendarProps['filterState'],
+    setDataMask: CalendarProps['setDataMask'],
+  ) => void;
+}
+
+const calendarRenderStates = new WeakMap<HTMLElement, CalendarRenderState>();
+
+/** Release the rendered calendars and their selection state. */
+export function destroyCalendarInstances(element: HTMLElement) {
+  calendarInstances.get(element)?.forEach(calendar => calendar.destroy());
+  calendarInstances.delete(element);
+  calendarRenderStates.delete(element);
+}
+
 function Calendar(element: HTMLElement, props: CalendarProps) {
   const {
+    filterState: nextFilterState,
+    setDataMask: nextSetDataMask,
+    ...renderProps
+  } = props;
+  const previousRender = calendarRenderStates.get(element);
+  if (
+    previousRender &&
+    previousRender.hasSetDataMask === Boolean(nextSetDataMask) &&
+    isEqual(previousRender.props, renderProps)
+  ) {
+    previousRender.updateSelection(nextFilterState, nextSetDataMask);
+    return;
+  }
+  const {
+    setDataMask: initialSetDataMask,
+    filterState,
+    emitCrossFilters,
+    temporalColumn,
     data,
     height,
     cellPadding = 3,
@@ -112,6 +161,123 @@ function Calendar(element: HTMLElement, props: CalendarProps) {
 
   const METRIC_TEXT = t('Metric');
 
+  const granularity = (['min', 'hour', 'day', 'week', 'month'] as const).find(
+    value => value === subdomainGranularity,
+  );
+  const domainGranularityValue = (
+    ['hour', 'day', 'week', 'month', 'year'] as const
+  ).find(value => value === domainGranularity);
+  const canCrossFilter = Boolean(
+    emitCrossFilters && initialSetDataMask && temporalColumn && granularity,
+  );
+  let selection = filterState;
+  let setDataMask = initialSetDataMask;
+
+  /** Find the first cell and exclusive end of the selected range. */
+  const getHighlightRange = (): HighlightRange | null => {
+    const range = selection?.value?.[0];
+    if (!canCrossFilter || !granularity || typeof range !== 'string') {
+      return null;
+    }
+    const [start, end] = range
+      .split(' : ')
+      .map(value => Date.parse(`${value}Z`));
+    if (
+      !Number.isFinite(start) ||
+      !Number.isFinite(end) ||
+      (!isCellSelected(selection, start, granularity) &&
+        (!domainGranularityValue ||
+          !isCellSelected(selection, start, domainGranularityValue)))
+    ) {
+      return null;
+    }
+    if (granularity === 'week') {
+      // Include the week that starts before the selected month or year.
+      const firstCell = new Date(start);
+      firstCell.setUTCDate(
+        firstCell.getUTCDate() - ((firstCell.getUTCDay() + 6) % 7),
+      );
+      return [firstCell.getTime(), end];
+    }
+    return [start, end];
+  };
+
+  const initialHighlightRange = getHighlightRange();
+
+  /** Mark the selected header as pressed. */
+  const updateDomainLabels = () => {
+    const enabled = canCrossFilter && domainGranularityValue !== undefined;
+    const isSelected = (timestamp: number) =>
+      enabled && isCellSelected(selection, timestamp, domainGranularityValue);
+    container
+      .selectAll<SVGTextElement, number>('.graph-label')
+      .classed('hover_cursor', enabled)
+      .classed('calendar-selected-domain', isSelected)
+      .attr('role', enabled ? 'button' : null)
+      .attr('tabindex', enabled ? 0 : null)
+      .attr('aria-pressed', timestamp =>
+        enabled ? String(isSelected(timestamp)) : null,
+      );
+  };
+
+  /** Update selection styling without rebuilding cells or replaying transitions. */
+  const updateHighlights = () => {
+    const range = getHighlightRange();
+    container.classed('calendar-has-selection', range !== null);
+    instances.forEach(instance => instance.setHighlightRange(range));
+    updateDomainLabels();
+  };
+
+  /** Filter the dashboard to the clicked bucket and update the highlights. */
+  const onClick = (
+    date: Date,
+    bucketGranularity: CalendarGranularity | undefined,
+  ) => {
+    if (!canCrossFilter || !setDataMask || !bucketGranularity) {
+      return;
+    }
+    const timestamp = date.getTime();
+    if (!Number.isFinite(timestamp)) {
+      return;
+    }
+    const dataMask = getCrossFilterDataMask({
+      timestamp,
+      granularity: bucketGranularity,
+      temporalColumn,
+      filterState: selection,
+    });
+    selection = dataMask.filterState;
+    updateHighlights();
+    setDataMask(dataMask);
+  };
+
+  /** Let users select a whole group from its header. */
+  const bindDomainLabels = () => {
+    updateDomainLabels();
+    const labels = container.selectAll<SVGTextElement, number>('.graph-label');
+    labels
+      .on('click.calendar-cross-filter', null)
+      .on('keydown.calendar-cross-filter', null);
+    if (!canCrossFilter || !domainGranularityValue) {
+      return;
+    }
+    labels
+      .on('click.calendar-cross-filter', (_event, timestamp) =>
+        onClick(new Date(timestamp), domainGranularityValue),
+      )
+      .on(
+        'keydown.calendar-cross-filter',
+        (event: KeyboardEvent, timestamp) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            onClick(new Date(timestamp), domainGranularityValue);
+          }
+        },
+      );
+  };
+
+  container.classed('calendar-has-selection', initialHighlightRange !== null);
+
   Object.keys(metricsData).forEach(metric => {
     const calContainer = div.append('div');
     if (showMetricName) {
@@ -144,7 +310,7 @@ function Calendar(element: HTMLElement, props: CalendarProps) {
     const cal = new CalHeatMap();
     instances.push(cal);
     cal.init({
-      start: convertUTCTimestampToLocal(data.start),
+      start: data.start,
       data: timestamps,
       itemSelector: calContainer.node(),
       legendVerticalPosition: 'top',
@@ -172,7 +338,24 @@ function Calendar(element: HTMLElement, props: CalendarProps) {
       timeFormatter,
       dateFormatter,
       subDomainTextFormat,
+      onClick: canCrossFilter
+        ? (date: Date) => onClick(date, granularity)
+        : null,
+      highlightRange: initialHighlightRange,
+      afterLoad: bindDomainLabels,
+      afterLoadNextDomain: bindDomainLabels,
+      afterLoadPreviousDomain: bindDomainLabels,
     });
+  });
+
+  calendarRenderStates.set(element, {
+    props: renderProps,
+    hasSetDataMask: Boolean(initialSetDataMask),
+    updateSelection(nextSelection, nextCallback) {
+      selection = nextSelection;
+      setDataMask = nextCallback;
+      updateHighlights();
+    },
   });
 }
 
