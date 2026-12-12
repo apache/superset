@@ -41,6 +41,7 @@ from superset.sql.parse import (
     _EXPRESSION_CONTEXT,
     _find_last_token_node,
     _get_select_trailing_child,
+    _projection_end,
     _public_comment_table,
     _token_gaps,
     BaseSQLStatement,
@@ -3004,6 +3005,59 @@ def test_check_functions_present_session_parameter(
 
 
 @pytest.mark.parametrize(
+    "sql, engine, functions, expected",
+    [
+        # Postgres evaluates bare ``user`` and ``current_role`` as
+        # ``current_user``; sqlglot parses them as column references.
+        ("SELECT user", "postgresql", {"current_user"}, {"current_user"}),
+        ("SELECT user", "postgresql", {"user"}, {"user"}),
+        ("SELECT USER FROM t", "postgresql", {"current_user"}, {"current_user"}),
+        (
+            "SELECT 1 FROM t WHERE owner = user",
+            "postgresql",
+            {"current_user"},
+            {"current_user"},
+        ),
+        ("SELECT current_role", "postgresql", {"current_user"}, {"current_user"}),
+        # Forms sqlglot already parses as function nodes keep matching.
+        ("SELECT current_user", "postgresql", {"current_user"}, {"current_user"}),
+        ("SELECT session_user", "postgresql", {"session_user"}, {"session_user"}),
+        ("SELECT CURRENT_USER()", "mysql", {"current_user"}, {"current_user"}),
+        # T-SQL ``USER`` is equivalent to ``USER_NAME()``.
+        ("SELECT user", "mssql", {"user_name"}, {"user_name"}),
+        ("SELECT user FROM dual", "oracle", {"user"}, {"user"}),
+        # Quoted or qualified references are columns, not functions.
+        ('SELECT "user" FROM t', "postgresql", {"current_user", "user"}, set()),
+        ("SELECT t.user FROM t", "postgresql", {"current_user", "user"}, set()),
+        ('SELECT "current_role" FROM t', "postgresql", {"current_user"}, set()),
+        ("SELECT [user] FROM t", "mssql", {"user_name"}, set()),
+        # Similarly named identifiers do not match.
+        ("SELECT user_id, username FROM t", "postgresql", {"current_user"}, set()),
+        # MySQL requires parentheses for USER(), so a bare ``user`` is a column.
+        ("SELECT user FROM t", "mysql", {"user"}, set()),
+        ("SELECT `user` FROM t", "mysql", {"user"}, set()),
+        ("SELECT user()", "mysql", {"user"}, {"user"}),
+        # Statement forms are matched by their leading keyword.
+        ("KILL 123", "mysql", {"kill"}, {"kill"}),
+        ("KILL QUERY 123", "mysql", {"kill"}, {"kill"}),
+        ("KILL CONNECTION 123", "mysql", {"kill"}, {"kill"}),
+        ("SELECT 1; KILL 123", "mysql", {"kill"}, {"kill"}),
+        ("KILL 123", "mysql", {"sleep"}, set()),
+        ("VACUUM t", "postgresql", {"vacuum"}, {"vacuum"}),
+        ("VACUUM t", "postgresql", {"pg_sleep"}, set()),
+    ],
+)
+def test_get_disallowed_functions_niladic_and_statements(
+    sql: str, engine: str, functions: set[str], expected: set[str]
+) -> None:
+    """
+    Niladic functions written without parentheses and statement forms such as
+    ``KILL`` are matched against the configured function names.
+    """
+    assert SQLScript(sql, engine).get_disallowed_functions(functions) == expected
+
+
+@pytest.mark.parametrize(
     "sql, functions, expected",
     [
         # A package-qualified call parses as an `exp.Anonymous` leaf (`REQUEST`)
@@ -5854,9 +5908,8 @@ WHERE
   tbl_a.id = 42
             """.strip(),
         ),
-        # A table heading a parenthesised join is a read, but its parent is the wrapping
-        # ``Subquery``, not a ``From``/``Join``, so the predicate method leaves it --
-        # fail-closed (the subquery method filters it). Pinned to catch a shape change.
+        # A table heading a parenthesised join group sits under the wrapping
+        # ``Subquery``; its predicate goes where the group sits.
         (
             "SELECT * FROM (some_table JOIN other_table "
             "ON some_table.id = other_table.id)",
@@ -5869,6 +5922,8 @@ FROM (
     JOIN other_table
       ON some_table.id = other_table.id
 )
+WHERE
+  some_table.id = 42
             """.strip(),
         ),
     ],
@@ -5889,6 +5944,129 @@ def test_rls_predicate_transformer(
         RLSMethod.AS_PREDICATE,
     )
     assert statement.format() == expected
+
+
+@pytest.mark.parametrize("engine", ["base", "mysql", "pinot", "couchbase"])
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        pytest.param(
+            "SELECT * FROM (a)",
+            "SELECT * FROM (a) WHERE a.r = 1",
+            id="parenthesised-table",
+        ),
+        pytest.param(
+            "SELECT * FROM ((a))",
+            "SELECT * FROM ((a)) WHERE a.r = 1",
+            id="double-parentheses",
+        ),
+        pytest.param(
+            "SELECT * FROM (a AS t) WHERE t.v > 0",
+            "SELECT * FROM (a AS t) WHERE t.r = 1 AND (t.v > 0)",
+            id="alias-inside-parentheses",
+        ),
+        pytest.param(
+            "SELECT * FROM (a) AS t",
+            "SELECT * FROM (a) AS t WHERE t.r = 1",
+            id="alias-outside-parentheses",
+        ),
+        pytest.param(
+            "SELECT * FROM ((a AS x) AS y) AS t",
+            "SELECT * FROM ((a AS x) AS y) AS t WHERE t.r = 1",
+            id="outermost-alias",
+        ),
+        pytest.param(
+            "SELECT * FROM b JOIN (a) ON a.id = b.id",
+            "SELECT * FROM b JOIN (a) ON a.r = 1 AND (a.id = b.id)",
+            id="parenthesised-join-operand",
+        ),
+        pytest.param(
+            "SELECT * FROM (a JOIN b ON a.id = b.id)",
+            "SELECT * FROM (a JOIN b ON a.id = b.id) WHERE a.r = 1",
+            id="join-group-head",
+        ),
+        pytest.param(
+            "SELECT * FROM c JOIN (a JOIN b ON a.id = b.id) ON c.id = b.id",
+            "SELECT * FROM c JOIN (a JOIN b ON a.id = b.id) ON a.r = 1 "
+            "AND (c.id = b.id)",
+            id="join-group-operand",
+        ),
+        pytest.param(
+            "SELECT * FROM c WHERE c.id IN (SELECT id FROM (a))",
+            "SELECT * FROM c WHERE c.id IN (SELECT id FROM (a) WHERE a.r = 1)",
+            id="parenthesised-table-in-subquery",
+        ),
+        pytest.param(
+            "WITH w AS (SELECT * FROM (a)) SELECT * FROM w",
+            "WITH w AS (SELECT * FROM (a) WHERE a.r = 1) SELECT * FROM w",
+            id="parenthesised-table-in-cte",
+        ),
+    ],
+)
+def test_rls_predicate_parenthesised_table(
+    sql: str,
+    expected: str,
+    engine: str,
+) -> None:
+    """
+    ``AS_PREDICATE`` applies to a table wrapped in parentheses, and to the table
+    heading a parenthesised join group, as it does to a bare table.
+    """
+    statement = SQLStatement(sql, engine)
+    assert statement.apply_rls(
+        None,
+        None,
+        {Table("a"): [parse_one("r = 1")]},
+        RLSMethod.AS_PREDICATE,
+    )
+    assert _compact_sql(statement) == expected
+
+
+def test_rls_predicate_parenthesised_table_matches_subquery_reads() -> None:
+    """
+    ``AS_PREDICATE`` and ``AS_SUBQUERY`` filter the same parenthesised reads.
+    """
+    sql = "SELECT * FROM ((a)) JOIN (b JOIN (a) AS c ON b.id = c.id) ON a.id = b.id"
+    predicates = {Table("a"): [parse_one("r = 1")]}
+    as_predicate = SQLStatement(sql)
+    as_predicate.apply_rls(None, None, predicates, RLSMethod.AS_PREDICATE)
+    as_subquery = SQLStatement(sql)
+    as_subquery.apply_rls(None, None, predicates, RLSMethod.AS_SUBQUERY)
+
+    assert _compact_sql(as_predicate).count("r = 1") == 2
+    assert _compact_sql(as_subquery).count("r = 1") == 2
+
+
+@pytest.mark.parametrize(
+    "sql, engine, message",
+    [
+        pytest.param(
+            "SELECT * FROM (a JOIN b ON a.id = b.id) AS j",
+            "postgresql",
+            "aliased join group",
+            id="aliased-join-group-head",
+        ),
+        pytest.param(
+            "SELECT * FROM x CROSS APPLY (a)",
+            "mssql",
+            "outside FROM or JOIN",
+            id="table-under-cross-apply",
+        ),
+    ],
+)
+def test_rls_predicate_unplaceable_table(sql: str, engine: str, message: str) -> None:
+    """
+    A predicate that has no clause to go in, or no name to qualify it with, is
+    an error rather than a read left without its rule.
+    """
+    statement = SQLStatement(sql, engine)
+    with pytest.raises(ValueError, match=message):
+        statement.apply_rls(
+            None,
+            None,
+            {Table("a"): [parse_one("r = 1")]},
+            RLSMethod.AS_PREDICATE,
+        )
 
 
 @pytest.mark.parametrize(
@@ -7358,6 +7536,75 @@ def test_extract_tables_from_jinja_sql_fails_closed(
         )
 
 
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@pytest.mark.parametrize(
+    "backend, namespace",
+    [
+        ("presto", "presto"),
+        ("hive", "hive"),
+        ("trino", "trino"),
+        # Trino and Spark also expose their macros under the engine they
+        # replace.
+        ("trino", "presto"),
+        ("spark", "spark"),
+        ("spark", "hive"),
+    ],
+)
+@pytest.mark.parametrize(
+    "macro",
+    [
+        "latest_partition",
+        "latest_partitions",
+        "first_latest_partition",
+        "latest_sub_partition",
+    ],
+)
+def test_process_jinja_sql_does_not_run_partition_macros_by_subscript(
+    mocker: MockerFixture,
+    backend: str,
+    namespace: str,
+    macro: str,
+) -> None:
+    """
+    A partition macro called through a subscript is not found by the static
+    scan, so its table is not collected. The validation render must not run
+    it, whichever namespace it is read from; it fails closed instead.
+    """
+    database = mocker.MagicMock(backend=backend)
+    database.db_engine_spec.engine = backend
+    database.db_engine_spec.latest_partition.return_value = (["ds"], ["2024-01-01"])
+    database.db_engine_spec.latest_sub_partition.return_value = "2024-01-01"
+
+    with pytest.raises(SupersetParseError):
+        process_jinja_sql(
+            sql=f"SELECT '{{{{ {namespace}['{macro}']('other.t') }}}}'",
+            database=database,
+        )
+
+    database.db_engine_spec.latest_partition.assert_not_called()
+    database.db_engine_spec.latest_sub_partition.assert_not_called()
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_process_jinja_sql_keeps_partition_named_template_params(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Only callables are stubbed: a template parameter that happens to use a
+    partition macro name renders as given.
+    """
+    database = mocker.MagicMock(backend="trino")
+    database.db_engine_spec.engine = "trino"
+
+    result = process_jinja_sql(
+        sql="SELECT * FROM {{ params['latest_partition'] }}",
+        database=database,
+        template_params={"params": {"latest_partition": "t"}},
+    )
+
+    assert result.tables == {Table("t")}
+
+
 def test_sqlscript_unmodeled_sqlglot_exception_raises_parse_error(
     mocker: MockerFixture,
 ) -> None:
@@ -7521,6 +7768,60 @@ def test_process_jinja_sql_renders_exactly_once(mocker: MockerFixture) -> None:
 
     assert Table("restricted") in result.tables
     assert Table("granted") in result.tables
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_process_jinja_sql_parses_rendered_sql_as_is(mocker: MockerFixture) -> None:
+    """
+    With ``rendered_sql``, that text is parsed exactly as given, even when it
+    still contains Jinja syntax, and the template is not rendered.
+    """
+    database = mocker.MagicMock(backend="postgresql")
+    database.db_engine_spec.engine = "postgresql"
+    processor = JinjaTemplateProcessor(database)
+    render = mocker.patch.object(processor, "get_template_context")
+    mocker.patch(
+        "superset.jinja_context.get_template_processor",
+        return_value=processor,
+    )
+    rendered_sql = (
+        "SELECT * FROM granted /* {% if 0 %} */ "
+        "UNION SELECT * FROM restricted /* {% endif %} */"
+    )
+
+    result = process_jinja_sql(
+        sql="SELECT * FROM {{ 'granted' }}",
+        database=database,
+        rendered_sql=rendered_sql,
+    )
+
+    render.assert_not_called()
+    assert result.tables == {Table("granted"), Table("restricted")}
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@pytest.mark.parametrize("engine", ["hive", "presto", "trino"])
+def test_process_jinja_sql_rendered_sql_keeps_partition_macro_tables(
+    mocker: MockerFixture,
+    engine: str,
+) -> None:
+    """
+    The table a partition macro names is read from the template, since the
+    rendered text only holds the value the macro returned. An empty
+    ``rendered_sql`` yields only those tables.
+    """
+    database = mocker.MagicMock(backend=engine)
+    sql = "SELECT * FROM t WHERE ds = '{{ ENGINE.latest_partition('foo.bar') }}'"
+    sql = sql.replace("ENGINE", engine)
+
+    assert process_jinja_sql(
+        sql=sql,
+        database=database,
+        rendered_sql="SELECT * FROM t WHERE ds = '2024-01-01'",
+    ).tables == {Table("t"), Table(table="bar", schema="foo")}
+    assert process_jinja_sql(sql=sql, database=database, rendered_sql="").tables == {
+        Table(table="bar", schema="foo")
+    }
 
 
 @pytest.mark.parametrize(
@@ -9240,15 +9541,24 @@ def _compact_sql(statement: SQLStatement) -> str:
         ),
         pytest.param(
             "SELECT a.x, (SELECT name FROM b WHERE b.id = a.bid) AS n FROM a",
-            "SELECT a.x, (SELECT name FROM b WHERE b.r = 1 AND (b.id = a.bid)) AS n "
-            "FROM a WHERE a.r = 1",
+            "SELECT a.x, (SELECT name FROM b WHERE b.r = 1 AND b.g = 1 AND "
+            "(b.id = a.bid)) AS n FROM a WHERE a.r = 1",
             id="correlated-subquery",
         ),
         pytest.param(
             "SELECT * FROM a WHERE EXISTS (SELECT 1 FROM b WHERE b.k = a.k)",
             "SELECT * FROM a WHERE a.r = 1 AND (EXISTS(SELECT 1 FROM b "
-            "WHERE b.r = 1 AND (b.k = a.k)))",
+            "WHERE b.r = 1 AND b.g = 1 AND (b.k = a.k)))",
             id="correlated-exists",
+        ),
+        # A correlated sub-query over a table that carries no rule of its own is
+        # left as written: ``get_predicate`` returns ``None`` for it, so a lookup
+        # table whose columns a rule never names keeps working.
+        pytest.param(
+            "SELECT a.x, (SELECT name FROM lookup WHERE lookup.k = a.k) AS n FROM a",
+            "SELECT a.x, (SELECT name FROM lookup WHERE lookup.k = a.k) AS n "
+            "FROM a WHERE a.r = 1",
+            id="correlated-over-table-without-a-rule",
         ),
         pytest.param(
             "SELECT a.x, (SELECT name FROM b AS a WHERE a.id = 1) AS n FROM a",
@@ -9278,9 +9588,9 @@ def _compact_sql(statement: SQLStatement) -> str:
         pytest.param(
             "SELECT a.x, (SELECT name FROM b WHERE b.id = a.bid "
             "AND b.k IN (SELECT k FROM a)) AS n FROM a",
-            "SELECT a.x, (SELECT name FROM b WHERE b.r = 1 AND (b.id = a.bid "
-            "AND b.k IN (SELECT k FROM a WHERE a.r = 1 AND a.g = 1))) AS n "
-            "FROM a WHERE a.r = 1",
+            "SELECT a.x, (SELECT name FROM b WHERE b.r = 1 AND b.g = 1 AND "
+            "(b.id = a.bid AND b.k IN (SELECT k FROM a WHERE a.r = 1 AND a.g = 1))) "
+            "AS n FROM a WHERE a.r = 1",
             id="uncorrelated-inside-correlated",
         ),
         pytest.param(
@@ -9321,8 +9631,8 @@ def _compact_sql(statement: SQLStatement) -> str:
             "WITH c AS (SELECT * FROM a) "
             "SELECT c.x, (SELECT name FROM b WHERE b.id = c.bid) AS n FROM c",
             "WITH c AS (SELECT * FROM a WHERE a.r = 1) "
-            "SELECT c.x, (SELECT name FROM b WHERE b.r = 1 AND (b.id = c.bid)) AS n "
-            "FROM c",
+            "SELECT c.x, (SELECT name FROM b WHERE b.r = 1 AND b.g = 1 AND "
+            "(b.id = c.bid)) AS n FROM c",
             id="correlated-to-outer-cte",
         ),
         pytest.param(
@@ -9394,10 +9704,12 @@ def test_rls_subquery_predicates_as_subquery() -> None:
         ),
     ],
 )
-def test_rls_subquery_predicates_skip_lateral(sql: str, engine: str) -> None:
+def test_rls_subquery_predicates_lateral(sql: str, engine: str) -> None:
     """
-    The body of a ``LATERAL`` or ``CROSS APPLY`` feeds the statement's output like
-    a join, so its reads get ``predicates``, not ``subquery_predicates``.
+    The enclosing query's own predicates never reach a table read inside a
+    ``LATERAL``/``CROSS APPLY`` body, so that read gets ``subquery_predicates``.
+    The enclosing table the body references keeps ``predicates`` (no double
+    application), since the outer query already scopes it.
     """
     statement = SQLStatement(sql, engine)
     statement.apply_rls(
@@ -9411,8 +9723,11 @@ def test_rls_subquery_predicates_skip_lateral(sql: str, engine: str) -> None:
         },
     )
     sql = _compact_sql(statement)
-    assert "b.r = 1" in sql
-    assert "g = 1" not in sql
+    # the lateral body's read of ``b`` gets the completing predicate
+    assert "b.r = 1 AND b.g = 1" in sql
+    # the enclosing ``a`` keeps only its own predicate, applied once
+    assert "a.r = 1" in sql
+    assert "a.g = 1" not in sql
 
 
 @pytest.mark.parametrize(
@@ -10184,3 +10499,109 @@ def test_has_mutation_in_bigquery_load_data(operation: str) -> None:
 def test_has_opaque_scripting_body(engine: str, sql: str, expected: bool) -> None:
     """Only SQL control flow with unmodeled bodies is unsafe to inspect for reruns."""
     assert SQLScript(sql, engine).has_opaque_scripting_body() is expected
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            "SELECT count(*) FROM nation",
+            "SELECT count(*) AS _col0 FROM nation",
+        ),
+        (
+            "SELECT (count(*)), ((1 + 2)) FROM nation",
+            "SELECT (count(*)) AS _col0, ((1 + 2)) AS _col1 FROM nation",
+        ),
+        (
+            "SELECT name, (SELECT DISTINCT max(x) FROM t) FROM nation",
+            "SELECT name, (SELECT DISTINCT max(x) FROM t) AS _col1 FROM nation",
+        ),
+        (
+            "SELECT (SELECT 1) FROM t",
+            "SELECT (SELECT 1) AS _col0 FROM t",
+        ),
+        (
+            "SELECT 1 UNION SELECT 2",
+            "SELECT 1 AS _col0 UNION SELECT 2",
+        ),
+        (
+            "SELECT count(*) FROM t WHERE x > 0 ORDER BY 1 LIMIT 5",
+            "SELECT count(*) AS _col0 FROM t WHERE x > 0 ORDER BY 1 LIMIT 5",
+        ),
+    ],
+)
+def test_alias_unnamed_projections(sql: str, expected: str) -> None:
+    """
+    Unaliased projections of the outermost SELECT get a positional alias,
+    inserted right after the projection's last token in the original text,
+    including the parentheses and subquery keywords that open it.
+    """
+    statement = SQLStatement(sql, "trino")
+    assert statement.alias_unnamed_projections(sql, "_col") == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT count(*) AS cnt, name FROM nation",
+        "SELECT *, count(*) FROM nation",
+        "SELECT count(*) FROM t GROUP BY _COL0",
+        "INSERT INTO t SELECT count(*) FROM nation",
+    ],
+)
+def test_alias_unnamed_projections_unchanged(sql: str) -> None:
+    """
+    Nothing is aliased when every projection has a name, when there's a star,
+    when a positional name is already in use (matched case-insensitively), or
+    when the statement isn't a SELECT.
+    """
+    statement = SQLStatement(sql, "trino")
+    assert statement.alias_unnamed_projections(sql, "_col") == sql
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # the tokenizer rejects the text
+        "SELECT count(*) FROM nation WHERE name = 'unterminated",
+        # the projection's first token isn't where the parse put it
+        "SELECT  count(*) FROM nation",
+        # a parenthesis closes before the projection's own tokens end
+        "SELECT )ount(*) FROM nation",
+        # the text ends with a parenthesis still open
+        "SELECT count(*",
+        # the alias lands where the text no longer parses
+        "SELECT count(*) FROM nation WHERE (",
+        # the alias lands but the result is a different statement
+        "SELECT count(*) FROM region",
+    ],
+)
+def test_alias_unnamed_projections_text_mismatch(text: str) -> None:
+    """
+    When the text doesn't line up with the parsed statement, the aliases can't
+    be placed with certainty and the text is returned unchanged.
+    """
+    statement = SQLStatement("SELECT count(*) FROM nation", "trino")
+    assert statement.alias_unnamed_projections(text, "_col") == text
+
+
+def test_alias_unnamed_projections_unknown_engine(mocker: MockerFixture) -> None:
+    """A dialect SQLGlot can't load for tokenizing leaves the SQL unchanged."""
+    sql = "SELECT count(*) FROM nation"
+    statement = SQLStatement(sql, "trino")
+    mocker.patch(
+        "superset.sql.parse.Dialect.get_or_raise", side_effect=ValueError("nope")
+    )
+    assert statement.alias_unnamed_projections(sql, "_col") == sql
+
+
+def test_projection_end_without_positions() -> None:
+    """A projection built outside a parse has no positions to locate it by."""
+    tokens = Dialect.get_or_raise("trino").tokenize("SELECT 1")
+    assert _projection_end(tokens, exp.Literal.number(1)) is None
+
+
+def test_has_aliases_not_a_select() -> None:
+    """A statement without an outermost SELECT can't be checked for aliases."""
+    statement = SQLStatement("SHOW TABLES", "trino")
+    assert statement._has_aliases("SHOW TABLES", {0: "_col0"}) is False

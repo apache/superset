@@ -29,6 +29,7 @@ import {
   useState,
 } from 'react';
 import { useDispatch, useSelector, shallowEqual } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import { createSelector } from '@reduxjs/toolkit';
 import { isEqual } from 'lodash-es';
 import {
@@ -138,10 +139,29 @@ const useRenderedChartIds = () => {
   return renderedChartIds;
 };
 
+const isFilterValueSet = (value: unknown): boolean =>
+  value !== undefined &&
+  value !== null &&
+  !(Array.isArray(value) && value.length === 0);
+
+/**
+ * True when a native filter (including a default value) or a cross-filter
+ * has a value, or applies filters without one (unmatched URL filters, an
+ * empty Select with the empty-filter option), i.e. rendered charts may not
+ * show every label.
+ */
+export const hasActiveFiltersSelector = (state: RootState): boolean =>
+  Object.values(state.dataMask ?? {}).some(
+    mask =>
+      isFilterValueSet(mask?.filterState?.value) ||
+      Boolean(mask?.extraFormData?.filters?.length) ||
+      Boolean(mask?.extraFormData?.adhoc_filters?.length),
+  );
+
 const TOP_OF_PAGE_RANGE = 220;
 
 const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
 
   const dashboardLayout = useSelector<RootState, DashboardLayout>(
     state => state.dashboardLayout.present,
@@ -167,6 +187,9 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
   const chartIds = useChartIds();
 
   const renderedChartIds = useRenderedChartIds();
+  const hasActiveFilters = useSelector<RootState, boolean>(
+    hasActiveFiltersSelector,
+  );
 
   const [colorInitializedDashboardId, setColorInitializedDashboardId] =
     useState<number | null>(null);
@@ -323,8 +346,15 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
       prevRenderedChartIds.current = renderedChartIds;
       dispatch(updateDashboardLabelsColor(newRenderedChartIds));
       // new data may have appeared in the map (data changes)
-      // or new slices may have appeared while changing tabs
-      dispatch(ensureSyncedLabelsColorMap(dashboardInfo.metadata));
+      // or new slices may have appeared while changing tabs.
+      // once all charts have rendered, drop labels no chart renders anymore,
+      // unless a filter is applied: filtered-out labels are still in use
+      dispatch(
+        ensureSyncedLabelsColorMap(
+          dashboardInfo.metadata,
+          shouldForceFreshSharedLabelsColors && !hasActiveFilters,
+        ),
+      );
 
       if (!shouldForceFreshSharedLabelsColors) {
         dispatch(ensureSyncedSharedLabelsColors(dashboardInfo.metadata));
@@ -336,6 +366,7 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
     dashboardLabelsColorInitiated,
     dashboardInfo.metadata,
     shouldForceFreshSharedLabelsColors,
+    hasActiveFilters,
   ]);
 
   useEffect(() => {

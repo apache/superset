@@ -69,6 +69,7 @@ import { BarValueLabelPosition } from '../Timeseries/types';
 import { parseAxisBound } from '../utils/controls';
 import { safeParseEChartOptions } from '../utils/safeEChartOptionsParser';
 import {
+  boundaryLabelsFitUnderBars,
   dedupSeries,
   extractDataTotalValues,
   extractSeries,
@@ -114,6 +115,7 @@ import {
 } from '../constants';
 import { getDefaultTooltip } from '../utils/tooltip';
 import {
+  createPaddedExtentFloorFormatter,
   createSpacedXAxisFormatter,
   getBoundaryTimeFormatter,
   getZoomLabelOptions,
@@ -800,26 +802,41 @@ export default function transformProps(
   // spacing check below (which blanks labels that would otherwise visually
   // collide) has to be bypassed too, not just ECharts' own hideOverlap.
   const showAllLabels = xAxisLabelInterval === '0';
-  const xAxisDomain = getXAxisDomain(
-    [
-      rebasedDataA as Record<string, unknown>[],
-      rebasedDataB as Record<string, unknown>[],
-    ],
-    xAxisLabel,
-  );
+  const xAxisDomain: [number | undefined, number | undefined] =
+    xAxisType === AxisType.Time
+      ? getXAxisDomain(
+          [
+            rebasedDataA as Record<string, unknown>[],
+            rebasedDataB as Record<string, unknown>[],
+          ],
+          xAxisLabel,
+        )
+      : [undefined, undefined];
   const boundaryFormatter = getBoundaryTimeFormatter(
     xAxisTimeFormat,
     resolvedTimeGrain,
   );
+  const plotWidth = Math.max(
+    width - 2 * TIMESERIES_CONSTANTS.gridOffsetLeft,
+    0,
+  );
+  const paddedExtentFormatter =
+    xAxisType === AxisType.Time
+      ? createPaddedExtentFloorFormatter(xAxisFormatter, ...xAxisDomain)
+      : xAxisFormatter;
+  const paddedExtentBoundaryFormatter =
+    xAxisType === AxisType.Time
+      ? createPaddedExtentFloorFormatter(boundaryFormatter, ...xAxisDomain)
+      : boundaryFormatter;
   const deduplicatedFormatter = showMaxLabel
     ? createSpacedXAxisFormatter(
-        xAxisFormatter,
+        paddedExtentFormatter,
         ...xAxisDomain,
-        Math.max(width - 2 * TIMESERIES_CONSTANTS.gridOffsetLeft, 0),
+        plotWidth,
         showAllLabels,
-        boundaryFormatter,
+        paddedExtentBoundaryFormatter,
       )
-    : xAxisFormatter;
+    : paddedExtentFormatter;
 
   const yAxisTitleMarginPx = convertInteger(yAxisTitleMargin);
   const xAxisTitleMarginPx = convertInteger(xAxisTitleMargin);
@@ -911,6 +928,14 @@ export default function transformProps(
     deduplicatedFormatter,
     false,
     zoomable,
+    (seriesType === EchartsTimeseriesSeriesType.Bar ||
+      seriesTypeB === EchartsTimeseriesSeriesType.Bar) &&
+      boundaryLabelsFitUnderBars(
+        xAxisDomain,
+        resolvedTimeGrain,
+        plotWidth,
+        boundaryFormatter,
+      ),
   );
 
   const echartOptions: EChartsCoreOption = {

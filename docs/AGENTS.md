@@ -23,10 +23,10 @@ This guide helps LLMs work with the Apache Superset documentation site built wit
 
 ## 📍 Current Directory Context
 
-You are currently in the `/docs` subdirectory of the Apache Superset repository. When referencing files from the main codebase, use `../` to access the parent directory.
+This guide covers the `docs/` subdirectory of the Apache Superset repository. Run the commands below from `docs/`, and reach the main codebase from there with `../`.
 
 ```
-/Users/evan_1/GitHub/superset/     # Main repository root
+superset/                          # Main repository root
 ├── superset/                      # Python backend code
 ├── superset-frontend/             # React/TypeScript frontend
 └── docs/                         # Documentation site (YOU ARE HERE)
@@ -68,51 +68,144 @@ yarn lint        # Lint TypeScript/JavaScript files
 
 ## 📁 Documentation Structure
 
-### Main Documentation (`/docs`)
+### Main Documentation (`docs/`)
 
-The primary documentation lives in `/docs` with this structure:
+User-facing documentation: getting started, user guides, and security notes.
 
 ```
 docs/
-├── intro.md                # Auto-generated from ../README.md
-├── quickstart.mdx          # Getting started guide
-├── api.mdx                 # API reference with Swagger UI
 ├── faq.mdx                 # Frequently asked questions
-├── installation/           # Installation guides
-│   ├── installation-methods.mdx
-│   ├── docker-compose.mdx
-│   ├── docker-builds.mdx
-│   ├── kubernetes.mdx
-│   ├── pypi.mdx
-│   └── architecture.mdx
-├── configuration/          # Configuration guides
-│   ├── configuring-superset.mdx
-│   ├── alerts-reports.mdx
-│   ├── caching.mdx
-│   ├── databases.mdx
-│   └── [more config docs]
-├── using-superset/         # User guides
-│   ├── creating-your-first-dashboard.md
-│   ├── exploring-data.mdx
-│   └── [more user docs]
-├── contributing/           # Contributor guides
-│   ├── development.mdx
-│   ├── testing-locally.mdx
-│   └── [more contributor docs]
-└── security/              # Security documentation
-    ├── security.mdx
-    └── [security guides]
+├── index.mdx
+├── quickstart.mdx          # Getting started guide
+├── security/               # Security documentation
+│   └── granular-export-controls.mdx
+└── using-superset/         # User guides
+    ├── creating-your-first-dashboard.mdx
+    ├── embedding.mdx
+    ├── exploring-data.mdx
+    ├── exporting-dashboard-data.mdx
+    ├── handlebars-chart.mdx
+    ├── issue-codes.mdx
+    ├── mobile-experience.mdx
+    ├── number-formatting.mdx
+    ├── recently-archived.mdx
+    ├── semantic-layer-connections.mdx
+    ├── semantic-member-selections.mdx
+    ├── sql-templating.mdx
+    ├── table-v2-tree-mode.mdx
+    ├── using-ai-with-superset.mdx
+    └── version-history.mdx
 ```
 
-### Admin Docs (`/admin_docs`)
+### Admin Docs (`admin_docs/`)
 
 Admin-focused content: installation, configuration, security.
 
-### Developer Docs (`/developer_docs`)
+```
+admin_docs/
+├── index.md
+├── configuration/          # Configuration guides
+│   ├── alerts-reports.mdx
+│   ├── asset-metadata-translation.mdx
+│   ├── async-queries-celery.mdx
+│   ├── aws-iam.mdx
+│   ├── cache.mdx
+│   ├── configuring-superset.mdx
+│   ├── country-map-tools.mdx
+│   ├── dashboard-performance.mdx
+│   ├── event-logging.mdx
+│   ├── feature-flags.mdx
+│   ├── google-sheets.mdx
+│   ├── importing-exporting-datasources.mdx
+│   ├── map-tiles.mdx
+│   ├── mcp-server.mdx
+│   ├── networking-settings.mdx
+│   ├── partition-filter-mapping.mdx
+│   ├── sql-templating.mdx
+│   ├── theming.mdx
+│   └── timezones.mdx
+├── installation/           # Installation guides
+│   ├── architecture.mdx
+│   ├── docker-builds.mdx
+│   ├── docker-compose.mdx
+│   ├── installation-methods.mdx
+│   ├── kubernetes.mdx
+│   ├── pypi.mdx
+│   └── upgrading-superset.mdx
+└── security/               # Security documentation
+    ├── cves.mdx
+    ├── dependency-vulnerability-remediation.mdx
+    ├── oauth.mdx
+    ├── securing_superset.mdx
+    └── security.mdx
+```
 
-Developer-focused content: API documentation, architecture guides, CLI tools, code examples.
+### Developer Docs (`developer_docs/`)
 
-### Component Playground (`/components`)
+Developer-focused content: API documentation, contributor guides,
+extension guides, guidelines, and testing guides.
+
+```
+developer_docs/
+├── api.mdx                 # API reference
+├── index.md
+├── semantic-layer-cache-clear.md
+├── semantic-layer-provider-testing.md
+├── semantic-query-errors.md
+├── semantic-result-completeness.md
+├── sidebars.js
+├── components/
+│   ├── TODO.md
+│   ├── index.mdx
+│   ├── design-system/
+│   └── ui/
+├── contributing/           # Contributor guides
+│   ├── ai-pr-guideline.md
+│   ├── code-review.md
+│   ├── development-setup.md
+│   ├── guidelines.md
+│   ├── howtos.md
+│   ├── issue-reporting.md
+│   ├── overview.md
+│   ├── pkg-resources-migration.md
+│   ├── release-process.md
+│   ├── resources.md
+│   ├── submitting-pr.md
+│   └── translation-guide.md
+├── extensions/             # Extension guides
+│   ├── architecture.md
+│   ├── contribution-types.md
+│   ├── dependencies.md
+│   ├── deployment.md
+│   ├── development.md
+│   ├── mcp.md
+│   ├── overview.md
+│   ├── quick-start.md
+│   ├── registry.md
+│   ├── security.md
+│   ├── semantic-provider-boundary.md
+│   ├── semantic-provider-transport.md
+│   ├── storage.md
+│   ├── tasks.md
+│   ├── components/
+│   └── extension-points/
+├── guidelines/
+│   ├── backend-style-guidelines.md
+│   ├── design-guidelines.md
+│   ├── frontend-style-guidelines.md
+│   ├── backend/
+│   └── frontend/
+└── testing/                # Testing guides
+    ├── backend-testing.md
+    ├── ci-cd.md
+    ├── e2e-testing.md
+    ├── frontend-testing.md
+    ├── overview.md
+    ├── storybook.md
+    └── testing-guidelines.md
+```
+
+### Component Playground (`components/`)
 
 Interactive component examples for UI development.
 
@@ -588,7 +681,7 @@ FEATURE_FLAGS = {
 
 ### Cross-Referencing Pattern
 
-The following paths are relative to this guide (`docs/DOCS_CLAUDE.md`).
+The following paths are relative to this guide (`docs/AGENTS.md`).
 Recalculate the prefix from the file being edited instead of copying it
 unchanged.
 

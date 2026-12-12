@@ -418,6 +418,10 @@ test.each<[string, FrameName, string]>([
   ['Last week', 'Common', 'Last'],
   ['previous calendar month', 'Calendar', 'Previous'],
   ['Current quarter', 'Current', 'Current'],
+  ['week to date', 'Current', 'Current'],
+  ['month to date', 'Current', 'Current'],
+  ['quarter to date', 'Current', 'Current'],
+  ['year to date', 'Current', 'Current'],
   ['2021-03-16T00:00:00 : 2021-03-17T00:00:00', 'Custom', 'Custom'],
   ['Last week : tomorrow', 'Advanced', 'Advanced'],
 ])(
@@ -525,7 +529,7 @@ test('correcting an invalid Advanced expression clears the error and re-enables 
   render(setup({ ...defaultProps, value: 'Last week' }));
   await userEvent.click(screen.getByText('Last week'));
   await selectOption('Advanced', RANGE_TYPE_LABEL);
-  const sinceInput = screen.getAllByRole('textbox')[0];
+  const [sinceInput] = screen.getAllByRole('textbox');
   await userEvent.type(sinceInput, 'bogus');
   await screen.findByText(INVALID_EXPRESSION_ERROR, {}, { timeout: 3000 });
 

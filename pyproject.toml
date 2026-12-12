@@ -261,8 +261,8 @@ monetdb = ["sqlalchemy-monetdb>=2.1.0, <3", "pymonetdb>=1.9.1, <2"]
 mongodb = ["pymongosql>=0.7.4, <1"]
 mssql = ["pymssql>=2.4.5, <3"]
 # motherduck is an alias for duckdb - MotherDuck works via the duckdb driver.
-# MotherDuck does not support DuckDB 2.x clients yet (max 1.5.6, see
-# https://motherduck.com/docs/duckdb-versions.json), so keep it on <2.
+# MotherDuck supports DuckDB clients up to 2.0.1 (see
+# https://motherduck.com/docs/duckdb-versions.json).
 motherduck = ["apache-superset[duckdb]", "duckdb<3"]
 mysql = ["mysqlclient>=2.3.1, <3"]
 ocient = [
@@ -353,7 +353,7 @@ development = [
     "parameterized",
     "pip",
     "polib",  # used by scripts/translations/ and their unit tests
-    "pre-commit",
+    "prek>=0.6.0,<1",
     "progress>=1.6.1,<2",
     "psutil",
     # 5.3.5 (the previously resolved version) predates pyfakefs's own Python
@@ -619,6 +619,7 @@ authorized_licenses = [
     "bsd",
     "bsd-2-clause",
     "bsd-3-clause",
+    "isc",
     "isc license (iscl)",
     "isc license",
     "mit",

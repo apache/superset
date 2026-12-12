@@ -187,6 +187,7 @@ class TestValidateTimeRangeSubDayLast:
         with pytest.raises(ValueError, match="Unrecognized time_range"):
             validate_time_range("last hour")
 
+    @pytest.mark.usefixtures("utc_timezone")
     def test_next_sub_day_passes_through_unchanged(self) -> None:
         """ "Next <sub-day unit>" doesn't hit the since/until mismatch --
         get_since_until() anchors both the "now"-based since and the

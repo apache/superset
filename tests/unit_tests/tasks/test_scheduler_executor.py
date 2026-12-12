@@ -243,6 +243,122 @@ def test_persist_celery_task_id_is_noop_without_an_id() -> None:
     db.session.commit.assert_not_called()
 
 
+def _run_execute_task(
+    *, claim_succeeds: bool, status_after_claim: str = TaskStatus.IN_PROGRESS.value
+):
+    """Run a ready task and record its claim, job ID, heartbeat, and body calls."""
+    from superset.tasks import scheduler
+
+    native = uuid4()
+    task = MagicMock(uuid=native, status=TaskStatus.IN_PROGRESS.value)
+    # The Celery id write reloads the row by the mapped ``id`` column; a mock's class
+    # has none, so give it a plain one to filter on.
+    type(task).id = 1
+    refreshed = SimpleNamespace(uuid=native, status=status_after_claim)
+    events: list[str] = []
+
+    transition = MagicMock()
+
+    def _claim() -> bool:
+        events.append("claim")
+        return claim_succeeds
+
+    transition.return_value.run.side_effect = _claim
+    task.update_framework_private.side_effect = lambda *_: events.append("celery_id")
+    heartbeat = MagicMock()
+    heartbeat.return_value.__enter__.side_effect = lambda: events.append("heartbeat")
+
+    def run_body(*_args: object, **_kwargs: object) -> dict[str, str]:
+        """Record that task execution reached the body."""
+        events.append("body")
+        return {"status": TaskStatus.SUCCESS.value}
+
+    fake_self = MagicMock()
+    fake_self.request.id = "celery-dup"
+    fake_self.request.retries = 0
+
+    with (
+        patch(
+            "superset.tasks.scheduler.TaskDAO.find_one_or_none",
+            side_effect=[task, refreshed],
+        ),
+        patch("superset.tasks.scheduler.unmet_prerequisite", return_value=None),
+        patch(
+            "superset.commands.tasks.internal_update.InternalStatusTransitionCommand",
+            transition,
+        ),
+        patch("superset.tasks.scheduler.task_heartbeat", heartbeat),
+        patch(
+            "superset.tasks.scheduler._execute_task_body",
+            side_effect=run_body,
+        ),
+        patch("superset.tasks.scheduler.current_app"),
+        patch("superset.tasks.scheduler.db"),
+    ):
+        raw = scheduler.execute_task.run.__func__
+        result = raw(fake_self, str(native), "some.task", (), {})
+    return result, events, transition
+
+
+def test_duplicate_execute_job_leaves_heartbeat_and_celery_id_alone() -> None:
+    result, events, _ = _run_execute_task(claim_succeeds=False)
+
+    # Refreshing a dead owner's heartbeat here would delay orphan reaping.
+    assert events == ["claim"]
+    assert result["status"] == TaskStatus.IN_PROGRESS.value
+
+
+def test_execute_task_claims_with_heartbeat_before_recording_celery_id() -> None:
+    result, events, transition = _run_execute_task(claim_succeeds=True)
+
+    assert events == ["claim", "celery_id", "heartbeat", "body"]
+    assert transition.call_args.kwargs["expected_status"] == TaskStatus.PENDING
+    # The reaper needs a timestamp even if the worker dies before the thread starts.
+    assert transition.call_args.kwargs["set_heartbeat"] is True
+    assert result["status"] == TaskStatus.SUCCESS.value
+
+
+def test_execute_task_skips_body_when_finalized_before_heartbeat_starts() -> None:
+    # A slow Celery ID write leaves time for the reaper to finalize the task.
+    result, events, _ = _run_execute_task(
+        claim_succeeds=True, status_after_claim=TaskStatus.FAILURE.value
+    )
+
+    assert events == ["claim", "celery_id", "heartbeat"]
+    assert result["status"] == TaskStatus.FAILURE.value
+
+
+def test_persist_celery_task_id_does_not_overwrite_a_finished_task(
+    session: Session,
+) -> None:
+    """A late pickup leaves a task the reaper already failed untouched."""
+    from superset.daos.tasks import TaskDAO
+    from superset.models.tasks import Task
+    from superset.tasks.scheduler import _persist_celery_task_id
+
+    Task.metadata.create_all(session.get_bind())
+    task = Task(
+        task_type="t", task_key="late", scope="private", status="pending", dedup_key="k"
+    )
+    session.add(task)
+    session.flush()
+
+    # The reaper fails the row while the worker holds its stale PENDING copy.
+    assert TaskDAO.conditional_status_update(
+        task.uuid,
+        TaskStatus.FAILURE,
+        expected_status=TaskStatus.PENDING,
+        properties={"error_message": "never picked up"},
+        set_ended_at=True,
+    )
+    _persist_celery_task_id(task, "celery-late")
+
+    session.expire_all()
+    assert task.status == TaskStatus.FAILURE.value
+    assert task.properties_dict.get("error_message") == "never picked up"
+    assert "celery_task_id" not in task.properties
+
+
 class _ServerSupersetException(SupersetException):
     status = 500
 

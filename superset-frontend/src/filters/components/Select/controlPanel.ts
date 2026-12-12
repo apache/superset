@@ -31,6 +31,7 @@ const {
   multiSelect,
   creatable,
   defaultToFirstItem,
+  autoSelectSingleValue,
   searchAllOptions,
   sortAscending,
   operatorType,
@@ -56,7 +57,7 @@ export const isStringOperatorColumn = (
   selectedColumn: unknown,
   columns?: FilterSelectColumn[],
 ) => {
-  const columnName = ensureIsArray(selectedColumn)[0];
+  const [columnName] = ensureIsArray(selectedColumn);
   if (!columnName || !columns) {
     return true;
   }
@@ -192,6 +193,30 @@ const config: ControlPanelConfig = {
               description: () =>
                 t(
                   "When using this option, default value can't be set. Using this option may impact the load times for your dashboard.",
+                ),
+            },
+          },
+        ],
+        [
+          {
+            name: 'autoSelectSingleValue',
+            config: {
+              type: 'CheckboxControl',
+              label: () => t('Auto-select when only one value is available'),
+              default: autoSelectSingleValue,
+              renderTrigger: true,
+              // Both options decide the selection on their own, so this one
+              // has nothing to add while either of them is on.
+              disabledByControls: ['inverseSelection', 'defaultToFirstItem'],
+              disabledTooltip: () =>
+                t(
+                  'Not available with "Inverse selection" or "Select first filter value by default".',
+                ),
+              description: () =>
+                t(
+                  'When the filter has no value and its options narrow to a single value, ' +
+                    'for example after a parent filter changes or because of data access rules, ' +
+                    'that value is selected automatically. Saved, shared and default values are never replaced.',
                 ),
             },
           },
