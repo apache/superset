@@ -58,6 +58,29 @@ interface ColumnChanges {
 interface ColumnSyncDescription {
   lines: string[];
   removesMainDttmCol: boolean;
+  affectedColumns: string[];
+}
+
+type ColumnUsageCertainty = 'exact' | 'possible';
+type ColumnUsageMatches = Record<string, ColumnUsageCertainty>;
+
+export interface ColumnUsage {
+  metrics: { metric_name: string; columns: ColumnUsageMatches }[];
+  calculated_columns: { column_name: string; columns: ColumnUsageMatches }[];
+  charts: { id: number; slice_name: string; columns: ColumnUsageMatches }[];
+  dashboards: {
+    id: number;
+    title: string;
+    filters: string[];
+    columns: ColumnUsageMatches;
+  }[];
+}
+
+export interface ColumnUsageEntry {
+  key: string;
+  label: string;
+  href?: string;
+  exact: boolean;
 }
 
 interface DatasourceForSync {
@@ -274,7 +297,140 @@ export function describeColumnSync(
         mainDttmCol,
       ),
   ].filter((line): line is string => !!line);
-  return { lines, removesMainDttmCol };
+  const affectedColumns = [
+    ...changes.removed,
+    ...changes.modified.filter(
+      name => oldTypes.get(name) !== newTypes.get(name),
+    ),
+  ];
+  return { lines, removesMainDttmCol, affectedColumns };
+}
+
+export const COLUMN_USAGE_BATCH_SIZE = 500;
+
+function mergeMatches(
+  target: ColumnUsageMatches,
+  source: ColumnUsageMatches,
+): ColumnUsageMatches {
+  const merged = { ...target };
+  Object.entries(source).forEach(([name, certainty]) => {
+    if (merged[name] !== 'exact') {
+      merged[name] = certainty;
+    }
+  });
+  return merged;
+}
+
+function mergeByKey<T extends { columns: ColumnUsageMatches }>(
+  items: T[],
+  keyOf: (item: T) => string | number,
+  combine: (existing: T, item: T) => T = existing => existing,
+): T[] {
+  const byKey = new Map<string | number, T>();
+  items.forEach(item => {
+    const key = keyOf(item);
+    const existing = byKey.get(key);
+    byKey.set(
+      key,
+      existing
+        ? {
+            ...combine(existing, item),
+            columns: mergeMatches(existing.columns, item.columns),
+          }
+        : item,
+    );
+  });
+  return [...byKey.values()];
+}
+
+export function mergeColumnUsage(results: ColumnUsage[]): ColumnUsage {
+  return {
+    metrics: mergeByKey(
+      results.flatMap(result => result.metrics),
+      metric => metric.metric_name,
+    ),
+    calculated_columns: mergeByKey(
+      results.flatMap(result => result.calculated_columns),
+      column => column.column_name,
+    ),
+    charts: mergeByKey(
+      results.flatMap(result => result.charts),
+      chart => chart.id,
+    ),
+    dashboards: mergeByKey(
+      results.flatMap(result => result.dashboards),
+      dashboard => dashboard.id,
+      (existing, item) => ({
+        ...existing,
+        filters: [...new Set([...existing.filters, ...item.filters])].sort(),
+      }),
+    ),
+  };
+}
+
+export async function fetchColumnUsage(
+  datasetId: number,
+  columns: string[],
+  signal?: AbortSignal,
+): Promise<ColumnUsage> {
+  const batches: string[][] = [];
+  for (
+    let start = 0;
+    start < columns.length;
+    start += COLUMN_USAGE_BATCH_SIZE
+  ) {
+    batches.push(columns.slice(start, start + COLUMN_USAGE_BATCH_SIZE));
+  }
+  const results: ColumnUsage[] = [];
+  for (const batch of batches) {
+    const { json } = await SupersetClient.post({
+      endpoint: `/api/v1/dataset/${datasetId}/column_usage`,
+      jsonPayload: { columns: batch },
+      signal,
+    });
+    results.push(json.result as ColumnUsage);
+  }
+  return mergeColumnUsage(results);
+}
+
+export function listColumnUsage(usage: ColumnUsage): ColumnUsageEntry[] {
+  const names = (columns: ColumnUsageMatches) =>
+    Object.keys(columns).join(', ');
+  const isExact = (columns: ColumnUsageMatches) =>
+    Object.values(columns).includes('exact');
+  return [
+    ...usage.charts.map(chart => ({
+      key: `chart-${chart.id}`,
+      label: t('Chart "%s" (%s)', chart.slice_name, names(chart.columns)),
+      href: `/explore/?slice_id=${chart.id}`,
+      exact: isExact(chart.columns),
+    })),
+    ...usage.dashboards.map(dashboard => ({
+      key: `dashboard-${dashboard.id}`,
+      label: t(
+        'Dashboard "%s", filters %s (%s)',
+        dashboard.title,
+        dashboard.filters.join(', '),
+        names(dashboard.columns),
+      ),
+      href: `/dashboard/${dashboard.id}/`,
+      exact: isExact(dashboard.columns),
+    })),
+    ...usage.metrics.map(metric => ({
+      key: `metric-${metric.metric_name}`,
+      label: t('Metric "%s" (%s)', metric.metric_name, names(metric.columns)),
+      exact: isExact(metric.columns),
+    })),
+    ...usage.calculated_columns.map(column => ({
+      key: `calculated-${column.column_name}`,
+      label: t(
+        'Calculated column "%s" (%s)',
+        column.column_name,
+        names(column.columns),
+      ),
+      exact: isExact(column.columns),
+    })),
+  ];
 }
 
 /**
