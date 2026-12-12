@@ -964,7 +964,8 @@ class TotpRestApi(BaseSupersetApi):
         if (
             not getattr(user, "is_authenticated", False)
             or security_manager.is_guest_user(user)
-            or "Authorization" in request.headers
+            # Signed in on this browser session, not by a request header.
+            or session.get("_user_id") != str(user.id)
         ):
             return None
         return user.id
