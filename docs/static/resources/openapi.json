@@ -9777,6 +9777,19 @@
         ],
         "type": "object"
       },
+      "PermissionName": {
+        "properties": {
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "QueryExecutionResponseSchema": {
         "properties": {
           "columns": {
@@ -12855,6 +12868,26 @@
         ],
         "type": "object"
       },
+      "RoleExportSchema": {
+        "properties": {
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/RolePermissionExport"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "permissions"
+        ],
+        "type": "object"
+      },
       "RoleGroupPutSchema": {
         "properties": {
           "group_ids": {
@@ -12867,6 +12900,21 @@
         },
         "required": [
           "group_ids"
+        ],
+        "type": "object"
+      },
+      "RolePermissionExport": {
+        "properties": {
+          "permission": {
+            "$ref": "#/components/schemas/PermissionName"
+          },
+          "view_menu": {
+            "$ref": "#/components/schemas/ViewMenuName"
+          }
+        },
+        "required": [
+          "permission",
+          "view_menu"
         ],
         "type": "object"
       },
@@ -12935,6 +12983,17 @@
         "required": [
           "user_ids"
         ],
+        "type": "object"
+      },
+      "RolesExportResponseSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "$ref": "#/components/schemas/RoleExportSchema"
+            },
+            "type": "array"
+          }
+        },
         "type": "object"
       },
       "RolesResponseSchema": {
@@ -17136,6 +17195,19 @@
         "properties": {
           "name": {
             "maxLength": 250,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "ViewMenuName": {
+        "properties": {
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
             "type": "string"
           }
         },
@@ -38960,6 +39032,201 @@
             "api_key": []
           }
         ],
+        "tags": [
+          "Security Roles"
+        ]
+      }
+    },
+    "/api/v1/security/roles/export/": {
+      "get": {
+        "description": "Return roles with their permission/view-menu pairs. The array under `result` uses the same JSON format written by `superset fab export-roles`; saved on its own, it can be imported through the CLI or the import endpoint.",
+        "parameters": [
+          {
+            "description": "Comma-separated role IDs to export. When omitted, every role is exported.",
+            "in": "query",
+            "name": "ids",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RolesExportResponseSchema"
+                }
+              }
+            },
+            "description": "Successfully exported roles"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid role IDs or export exceeds the import limits"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One or more roles were not found"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Export roles",
+        "tags": [
+          "Security Roles"
+        ]
+      }
+    },
+    "/api/v1/security/roles/import/": {
+      "post": {
+        "description": "Create roles and add their permission/view-menu pairs from a JSON file in the `superset fab export-roles` format. Importing is additive: existing roles keep their permissions and missing permissions and view menus are created. Superset-managed roles (Admin, Alpha, Gamma, Public, sql_lab and any `FAB_ROLES` role) are skipped. User and group memberships are not imported.",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "description": "JSON file in the `superset fab export-roles` format",
+                    "format": "binary",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "result": {
+                      "properties": {
+                        "created_role_names": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "permissions_added": {
+                          "type": "integer"
+                        },
+                        "roles_created": {
+                          "type": "integer"
+                        },
+                        "roles_skipped": {
+                          "type": "integer"
+                        },
+                        "roles_updated": {
+                          "type": "integer"
+                        },
+                        "skipped_role_names": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "updated_role_names": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Roles imported"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "message": {
+                      "oneOf": [
+                        {
+                          "type": "object"
+                        },
+                        {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid file or payload"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Import roles",
         "tags": [
           "Security Roles"
         ]
