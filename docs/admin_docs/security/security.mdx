@@ -306,6 +306,11 @@ not per-resource: it still applies on a resource where the resolver currently re
 subjects, so a resolver that can't guarantee an alternate editor for every resource can let the
 last editor remove themselves and leave it uneditable by non-admins.
 
+`EXTRA_EDITORS_RESOLVER` replaces the older `EXTRA_OWNERS_RESOLVER`, which no longer grants
+edit access. A leftover `EXTRA_OWNERS_RESOLVER` setting only adds an `extra_owners` field to
+chart `GET` responses; move its logic to `EXTRA_EDITORS_RESOLVER`, returning subjects instead of
+users.
+
 Resolved subject ids are also surfaced as `extra_editors` in the chart and dashboard `GET`
 responses, so API clients can distinguish resolver-granted editorship from the resource's own
 `editors` list. This field is attached after serialization and isn't part of the OpenAPI response
@@ -863,6 +868,13 @@ SESSION_SERVER_SIDE = True
 Flask-Session offers multiple backend session interfaces for Flask. See the
 [production hardening guide](/admin-docs/security/securing_superset#session-management-security-critical)
 for a complete Redis example.
+
+#### Disabling an account ends its sessions
+
+When an account is disabled, for example by clearing **Is active?** in the user list or setting
+`active` to `false` through the user REST API, every session that account signed in before that
+moment is signed out on its next request. This works with both cookie-based and server-side
+sessions. Turning the account back on doesn't restore those sessions; the user signs in again.
 
 ### Reset a user password from the command line
 

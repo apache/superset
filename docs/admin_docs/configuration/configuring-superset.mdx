@@ -425,6 +425,9 @@ from flask import current_app; print(current_app.config["SECRET_KEY"])
 
 Save your `superset_config.py` with these values and then run `superset re-encrypt-secrets`.
 
+The same command can also move stored secrets to a different encryption cipher; see
+[Encrypting stored secrets](/admin-docs/security/securing_superset#encrypting-stored-secrets).
+
 ## Revealing the ending of stored database secrets
 
 The Secure extra field of a database connection is masked once saved, so an

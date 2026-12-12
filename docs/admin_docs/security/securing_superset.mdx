@@ -104,6 +104,29 @@ While Superset's built-in database authentication is convenient, for production 
 - **Principle of Least Privilege:** Assign users to the most restrictive roles necessary for their jobs. Avoid over-provisioning users with Admin or Alpha roles, and ensure row-level security is applied where appropriate.
 - **Admin Accounts:** Delete or disable the default admin user after a new administrative account has been configured.
 
+#### **Password Policy**
+
+Passwords stored in Superset's metadata database (`AUTH_TYPE = AUTH_DB`) must meet a minimum
+length and must not be a common password. The policy applies wherever such a password is set:
+self-registration, the user add, edit and reset-password forms, the user REST API, the profile
+page (`PUT /api/v1/me/`) and self-service password recovery.
+
+```python
+# superset_config.py
+AUTH_PASSWORD_MIN_LENGTH = 12  # default: 8
+AUTH_PASSWORD_COMMON_BLOCKLIST = ["acme2026", "companyname"]  # default: []
+```
+
+- `AUTH_PASSWORD_MIN_LENGTH`: a value that is not a positive whole number falls back to 8.
+- `AUTH_PASSWORD_COMMON_BLOCKLIST`: extra passwords to refuse, on top of a short built-in list
+  of common ones (`password`, `123456`, `admin`, `superset`, ...). Matching ignores case.
+
+The policy is Superset's default `FAB_PASSWORD_COMPLEXITY_VALIDATOR`, with
+`FAB_PASSWORD_COMPLEXITY_ENABLED = True`. To apply different rules, set
+`FAB_PASSWORD_COMPLEXITY_VALIDATOR` to your own callable that takes the password and raises
+`flask_appbuilder.exceptions.PasswordComplexityValidationError` to refuse it; the two
+`AUTH_PASSWORD_*` settings then no longer apply.
+
 ### **Content Security Policy (CSP) and Other Headers**
 
 Superset can use Flask-Talisman to set security headers. However, it must be explicitly enabled.
@@ -122,6 +145,40 @@ Here's the documentation section how how to set up Talisman: https://superset.ap
 
 - **Use a Dedicated Database User:** The database connection configured in Superset should use a dedicated, limited-privilege database user. This user should only have the minimum required permissions (e.g., `SELECT` on specific schemas) for the data sources it needs to query. It should **not** have `INSERT`, `UPDATE`, `DELETE`, or administrative privileges.
 - **Restrict Dangerous SQL Functions:** To mitigate potential SQL injection risks, configure the `DISALLOWED_SQL_FUNCTIONS` list in your `superset_config.py`. Be aware that this is a defense-in-depth measure, not a substitute for proper database permissions.
+
+### **Encrypting Stored Secrets**
+
+Secrets Superset stores in its metadata database, such as database connection passwords, SSH
+tunnel credentials and OAuth2 tokens, are encrypted with a key derived from `SECRET_KEY`.
+`SQLALCHEMY_ENCRYPTED_FIELD_ENGINE` selects the cipher:
+
+| Value | Cipher |
+| ----- | ------ |
+| `"aes"` (default) | AES-CBC, the format every existing installation has stored its secrets in. Superset logs a warning at startup while this is selected. |
+| `"aes-gcm"` | AES-GCM, authenticated encryption. Recommended for new installations. |
+
+The setting applies to every encrypted value at once, and stored values don't record which cipher
+wrote them. Changing it on a metadata database that already holds secrets, without re-encrypting
+them, leaves those secrets unreadable. To switch an existing installation to AES-GCM:
+
+1. Back up the metadata database.
+2. Stop the Superset web servers and Celery workers, so nothing writes secrets in the old format
+   during the switch.
+3. With `SQLALCHEMY_ENCRYPTED_FIELD_ENGINE` still at its current value, run:
+
+   ```bash
+   superset re-encrypt-secrets --engine aes-gcm
+   ```
+
+   The command re-encrypts every stored secret in one transaction and prints how many values it
+   re-encrypted, skipped, found empty or failed on. Values already in the target format are left
+   alone, so it is safe to run again.
+4. Set `SQLALCHEMY_ENCRYPTED_FIELD_ENGINE = "aes-gcm"` in `superset_config.py` and start Superset.
+
+`SECRET_KEY` stays the same. To rotate the key and change the cipher in one run, set
+`PREVIOUS_SECRET_KEY` as described in
+[Rotating to a newer SECRET_KEY](/admin-docs/configuration/configuring-superset#rotating-to-a-newer-secret_key)
+and pass `--engine` as well.
 
 ### **Additional Security Layers**
 
