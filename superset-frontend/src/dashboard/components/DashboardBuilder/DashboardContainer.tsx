@@ -138,6 +138,20 @@ const useRenderedChartIds = () => {
   return renderedChartIds;
 };
 
+const isFilterValueSet = (value: unknown): boolean =>
+  value !== undefined &&
+  value !== null &&
+  !(Array.isArray(value) && value.length === 0);
+
+/**
+ * True when a native filter (including a default value) or a cross-filter
+ * has a value, i.e. rendered charts may not show every label.
+ */
+export const hasActiveFiltersSelector = (state: RootState): boolean =>
+  Object.values(state.dataMask ?? {}).some(mask =>
+    isFilterValueSet(mask?.filterState?.value),
+  );
+
 const TOP_OF_PAGE_RANGE = 220;
 
 const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
@@ -167,6 +181,9 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
   const chartIds = useChartIds();
 
   const renderedChartIds = useRenderedChartIds();
+  const hasActiveFilters = useSelector<RootState, boolean>(
+    hasActiveFiltersSelector,
+  );
 
   const [colorInitializedDashboardId, setColorInitializedDashboardId] =
     useState<number | null>(null);
@@ -324,11 +341,12 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
       dispatch(updateDashboardLabelsColor(newRenderedChartIds));
       // new data may have appeared in the map (data changes)
       // or new slices may have appeared while changing tabs.
-      // once all charts have rendered, drop labels no chart renders anymore
+      // once all charts have rendered, drop labels no chart renders anymore,
+      // unless a filter is applied: filtered-out labels are still in use
       dispatch(
         ensureSyncedLabelsColorMap(
           dashboardInfo.metadata,
-          shouldForceFreshSharedLabelsColors,
+          shouldForceFreshSharedLabelsColors && !hasActiveFilters,
         ),
       );
 
@@ -342,6 +360,7 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
     dashboardLabelsColorInitiated,
     dashboardInfo.metadata,
     shouldForceFreshSharedLabelsColors,
+    hasActiveFilters,
   ]);
 
   useEffect(() => {

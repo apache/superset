@@ -1460,8 +1460,9 @@ export const applyDashboardLabelsColorOnLoad =
  * Ensure that the stored color map matches fresh map.
  *
  * @param metadata - the dashboard metadata
- * @param forceFresh - when true (all charts have rendered) the stored map is
- * replaced by the fresh one, dropping labels no chart renders anymore
+ * @param forceFresh - when true (all charts have rendered and no filter is
+ * applied) the stored map is replaced by the fresh one, dropping labels no
+ * chart renders anymore
  * @returns void
  */
 export const ensureSyncedLabelsColorMap =
