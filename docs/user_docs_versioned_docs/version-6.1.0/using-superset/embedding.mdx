@@ -61,6 +61,36 @@ embedDashboard({
 
 ---
 
+## Dashboard handle methods
+
+`embedDashboard()` returns a promise that resolves to a handle for the embedded dashboard. Use it to read the dashboard's state, react to filter changes, and control the iframe from the host application:
+
+```javascript
+const dashboard = await embedDashboard({
+  /* options as in the Quick Start */
+});
+
+const { height } = await dashboard.getScrollSize();
+document.getElementById('superset-container').style.height = `${height}px`;
+```
+
+Methods that return a promise wait for a reply from the embedded dashboard.
+
+| Method | Returns | What it does |
+| ------ | ------- | ------------ |
+| `getScrollSize()` | `Promise<{ width: number; height: number }>` | Scroll width and height of the embedded page, for sizing the iframe to fit. |
+| `unmount()` | `void` | Removes the iframe from the mount point. |
+| `getDashboardPermalink(anchor: string)` | `Promise<string>` | Creates a permalink to the dashboard in its current state: filters, active tabs, and the state of charts that keep one (such as AG Grid tables). `anchor` names the element to scroll to when the link is opened. `resolvePermalinkUrl` (below) controls the URL returned. |
+| `getActiveTabs()` | `Promise<string[]>` | IDs of the dashboard's active tabs. |
+| `getDataMask()` | `Promise<Record<string, any>>` | The dashboard's data mask: the state of each native filter and cross-filter, keyed by filter or chart ID. |
+| `observeDataMask(callback)` | `void` | Calls `callback` with the data mask each time it changes. The object also carries `crossFiltersChanged` and `nativeFiltersChanged` booleans saying which kind of filter changed. Requires `dashboardUiConfig: { emitDataMasks: true }`. |
+| `getChartStates()` | `Promise<Record<string, any>>` | Interactive state, such as sorting, filtering and column order, of charts that keep one (such as AG Grid tables), keyed by chart ID. |
+| `getChartDataPayloads(params?: { chartId?: number })` | `Promise<Record<string, any>>` | The chart data request payloads for those stateful charts, with the current filters and chart state applied, keyed by chart ID. Pass `chartId` to get one chart's payload. |
+| `setThemeConfig(themeConfig: Record<string, any>)` | `void` | Applies a theme configuration to the dashboard. |
+| `setThemeMode(mode: 'default' \| 'dark' \| 'system')` | `void` | Sets the dashboard's theme mode. |
+
+---
+
 ## Callbacks
 
 ### `resolvePermalinkUrl`
