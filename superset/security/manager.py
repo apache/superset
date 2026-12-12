@@ -2418,6 +2418,8 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         "can_set_embedded",
         "can_warm_up_cache",
         "can_export_as_example",
+        # Removes another user's TOTP second factor.
+        "can_reset_totp",
     }
 
     READ_ONLY_PERMISSION = {

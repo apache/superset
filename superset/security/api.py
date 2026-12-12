@@ -19,7 +19,7 @@ import threading
 from dataclasses import asdict
 from typing import Any, Callable
 
-from flask import after_this_request, current_app, request, Response, session
+from flask import after_this_request, current_app, g, request, Response, session
 from flask_appbuilder import expose
 from flask_appbuilder.api import rison as parse_rison, safe, SQLAInterface
 from flask_appbuilder.api.schemas import get_list_schema
@@ -59,7 +59,7 @@ from superset.commands.security.password_recovery import (
 from superset.constants import RouteMethod
 from superset.exceptions import SupersetGenericErrorException
 from superset.extensions import db, event_logger, security_manager
-from superset.security import password_recovery, second_factor
+from superset.security import password_recovery, second_factor, totp
 from superset.security.guest_token import (
     build_guest_token_audit_payload,
     GuestTokenIdentityError,
@@ -922,3 +922,238 @@ class SecondFactorRestApi(BaseSupersetApi):
             "UserLoggedIn", {"username": user.username, "user_id": user.id}
         )
         return self.response(200, redirect=next_url)
+
+
+class TotpCodeSchema(Schema):
+    code = fields.String(required=True, validate=validate.Length(1, 64))
+
+
+def _no_store(response: Response) -> Response:
+    """Keep a secret or recovery codes out of caches."""
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+class TotpRestApi(BaseSupersetApi):
+    """Authenticator app (TOTP) enrollment for the signed-in user, and an
+    admin reset. Registered when ``AUTH_SECOND_FACTOR_TOTP`` is on.
+
+    Not wrapped in ``event_logger.log_this``, which would copy codes into the
+    logs table.
+    """
+
+    resource_name = "security"
+    route_base = "/api/v1/security/totp"
+    # Set explicitly: the permission name must not follow a class rename.
+    class_permission_name = "TOTP"
+    openapi_spec_tag = "Security"
+    openapi_spec_component_schemas = (TotpCodeSchema,)
+    allow_browser_login = True
+
+    code_schema = TotpCodeSchema()
+
+    @staticmethod
+    def _user_id() -> int | None:
+        """The signed-in user, but not an anonymous or embedded guest user,
+        whose role may hold the permission too."""
+        user = g.user
+        if not getattr(user, "is_authenticated", False) or (
+            security_manager.is_guest_user(user)
+        ):
+            return None
+        return user.id
+
+    def _code(self) -> str | None:
+        try:
+            return self.code_schema.load(request.json)["code"]
+        except ValidationError:
+            return None
+
+    @expose("/status", methods=("GET",))
+    @protect()
+    @permission_name("read")
+    @safe
+    @statsd_metrics
+    def get_status(self) -> Response:
+        """Get whether the signed-in user is enrolled.
+        ---
+        get:
+          summary: Get the signed-in user's TOTP enrollment
+          responses:
+            200:
+              description: >-
+                ``enrolled``, and ``recovery_codes_left`` when enrolled
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+        """
+        if (user_id := self._user_id()) is None:
+            return self.response_401()
+        return self.response(200, result=totp.status(user_id))
+
+    @expose("/start", methods=("POST",))
+    @protect()
+    @permission_name("write")
+    @safe
+    @statsd_metrics
+    def start(self) -> Response:
+        """Create a pending secret for the signed-in user.
+        ---
+        post:
+          summary: Start TOTP enrollment
+          description: >-
+            Returns a new secret and its ``otpauth://`` URI. The secret is
+            enrolled once ``confirm`` gets a code for it within 10 minutes.
+          responses:
+            200:
+              description: The pending secret and its URI
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+        """
+        if (user_id := self._user_id()) is None:
+            return self.response_401()
+        try:
+            result = totp.start(user_id, g.user.username)
+        except totp.AlreadyEnrolledError:
+            return self.response_400(message=_("Already enrolled. Disable it first."))
+        return _no_store(self.response(200, result=result))
+
+    @expose("/confirm", methods=("POST",))
+    @protect()
+    @permission_name("write")
+    @safe
+    @statsd_metrics
+    @requires_json
+    def confirm(self) -> Response:
+        """Enroll the pending secret once a code from the app matches it.
+        ---
+        post:
+          summary: Confirm TOTP enrollment
+          requestBody:
+            required: true
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/TotpCodeSchema'
+          responses:
+            200:
+              description: Enrolled; ``recovery_codes`` are shown only once
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+        """
+        if (user_id := self._user_id()) is None:
+            return self.response_401()
+        code = self._code()
+        try:
+            codes = totp.confirm(user_id, code) if code else None
+        except totp.AlreadyEnrolledError:
+            return self.response_400(message=_("Already enrolled."))
+        if codes is None:
+            return self.response_400(message=_("Invalid or expired code."))
+        _log_audit_event(
+            "UserSecondFactorEnrolled",
+            {"username": g.user.username, "user_id": user_id, "factor": "totp"},
+        )
+        return _no_store(self.response(200, result={"recovery_codes": codes}))
+
+    @expose("/disable", methods=("POST",))
+    @protect()
+    @permission_name("write")
+    @safe
+    @statsd_metrics
+    @requires_json
+    def disable(self) -> Response:
+        """Remove the signed-in user's enrollment, given a current code.
+        ---
+        post:
+          summary: Disable TOTP
+          description: >-
+            Needs a current code or a recovery code. Invalid codes count
+            against the same per-user limit as sign-in.
+          requestBody:
+            required: true
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/TotpCodeSchema'
+          responses:
+            200:
+              description: Disabled
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            429:
+              description: Too many invalid codes
+        """
+        if (user_id := self._user_id()) is None:
+            return self.response_401()
+        if not totp.is_enrolled(user_id):
+            return self.response_400(message=_("Not enrolled."))
+        if not (code := self._code()):
+            return self.response_400(message=_("Enter a code."))
+        passed = second_factor.check_failure_limit(
+            user_id, lambda: totp.disable(user_id, code)
+        )
+        if passed is None:
+            return self.response(
+                429, message=_("Too many invalid codes. Try again later.")
+            )
+        if passed is not True:
+            return self.response_400(message=_("The code is not valid."))
+        _log_audit_event(
+            "UserSecondFactorDisabled",
+            {"username": g.user.username, "user_id": user_id, "factor": "totp"},
+        )
+        return self.response(200, result={"enrolled": False})
+
+    @expose("/users/<int:user_id>", methods=("DELETE",))
+    @protect()
+    @permission_name("reset_totp")
+    @safe
+    @statsd_metrics
+    def reset(self, user_id: int) -> Response:
+        """Remove a user's enrollment, for one who lost their device and codes.
+        ---
+        delete:
+          summary: Reset a user's TOTP enrollment
+          parameters:
+          - in: path
+            schema:
+              type: integer
+            name: user_id
+          responses:
+            200:
+              description: The user is no longer enrolled
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+        """
+        user = security_manager.get_user_by_id(user_id)
+        if user is None:
+            return self.response_404()
+        totp.reset(user_id)
+        _log_audit_event(
+            "UserSecondFactorReset",
+            {
+                "username": user.username,
+                "user_id": user_id,
+                "factor": "totp",
+                "reset_by": get_user_id(),
+            },
+        )
+        return self.response(200, result={"enrolled": False})

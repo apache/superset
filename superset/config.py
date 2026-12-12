@@ -483,6 +483,14 @@ ENABLE_FORCE_PASSWORD_CHANGE = False
 # give service accounts API keys or a role that is not listed. Empty by default.
 AUTH_SECOND_FACTOR_REQUIRED_ROLES: list[str] = []
 
+# Built-in authenticator app (TOTP, RFC 6238) second sign-in factor. When on,
+# users can enroll from their user info page; an enrolled user is asked for a
+# 6-digit code, or one of 10 single-use recovery codes, after their primary
+# sign-in. Secrets are stored encrypted with SECRET_KEY (prefer
+# SQLALCHEMY_ENCRYPTED_FIELD_ENGINE = "aes-gcm"). Admins can reset a user's
+# enrollment. Off by default.
+AUTH_SECOND_FACTOR_TOTP = False
+
 # Password complexity policy, enforced (via Flask-AppBuilder) across
 # self-registration, the user edit/reset forms, and the User REST API.
 # The Superset validator requires a minimum length and rejects common

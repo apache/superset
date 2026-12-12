@@ -231,6 +231,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
             RoleRestAPI,
             SecondFactorRestApi,
             SecurityRestApi,
+            TotpRestApi,
             UserRegistrationsRestAPI,
         )
         from superset.sqllab.api import SqlLabRestApi
@@ -618,6 +619,11 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         appbuilder.add_api(PasswordRecoveryRestApi)
         appbuilder.add_api(SecondFactorRestApi)
         appbuilder.add_view_no_menu(SecondFactorView)
+        if self.config["AUTH_SECOND_FACTOR_TOTP"]:
+            from superset.security.totp import register_totp_factor
+
+            register_totp_factor()
+            appbuilder.add_api(TotpRestApi)
         #
         # Conditionally setup email views
         #
