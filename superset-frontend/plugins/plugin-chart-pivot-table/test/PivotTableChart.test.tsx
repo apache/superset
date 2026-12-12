@@ -21,11 +21,14 @@ import '@testing-library/jest-dom';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { supersetTheme, ThemeProvider } from '@apache-superset/core/theme';
 import {
+  ChartProps,
   TimeGranularity,
   type DataRecordValue,
   type QueryFormColumn,
+  type QueryFormData,
 } from '@superset-ui/core';
 import PivotTableChart from '../src/PivotTableChart';
+import transformProps from '../src/plugin/transformProps';
 import buildGroupbyCombinations from '../src/plugin/utilities';
 import {
   MetricsLayoutEnum,
@@ -560,3 +563,70 @@ test('zero-valued metric columns remain visible with the compatibility default',
   expect(labels.filter(label => label === 'B')).toHaveLength(2);
   expect(screen.getByText('$ 0')).toBeInTheDocument();
 });
+
+test.each([MetricsLayoutEnum.ROWS, MetricsLayoutEnum.COLUMNS])(
+  'conditional formatting shades every rendered subtotal cell (metrics on %s)',
+  metricsLayout => {
+    const chartProps = new ChartProps<QueryFormData>({
+      formData: {
+        groupbyRows: ['region', 'city'],
+        groupbyColumns: ['deal_size'],
+        metrics: [
+          {
+            expressionType: 'SIMPLE',
+            aggregate: 'SUM',
+            column: { column_name: 'v' },
+            label: 'v',
+          },
+        ],
+        metricsLayout,
+        tableRenderer: 'Table With Subtotal',
+        colOrder: 'key_a_to_z',
+        rowOrder: 'key_a_to_z',
+        rowSubTotals: true,
+        colSubTotals: true,
+        rowTotals: true,
+        colTotals: true,
+        valueFormat: ',d',
+        conditionalFormatting: [
+          { colorScheme: '#FF0000', column: 'v', operator: 'None' },
+        ],
+      } as unknown as QueryFormData,
+      width: 800,
+      height: 600,
+      queriesData: [
+        {
+          data: [
+            { region: 'A', city: 'A1', deal_size: 'S', v: 1 },
+            { region: 'A', city: 'A2', deal_size: 'L', v: 2 },
+            { region: 'B', city: 'B1', deal_size: 'S', v: 4 },
+            { region: 'B', city: 'B2', deal_size: 'L', v: 8 },
+          ],
+          colnames: ['region', 'city', 'deal_size', 'v'],
+          coltypes: [1, 1, 1, 0],
+        },
+      ],
+      hooks: { setDataMask: jest.fn() },
+      filterState: { selectedFilters: {} },
+      datasource: { verboseMap: {}, columnFormats: {} },
+      theme: supersetTheme,
+    });
+    const { container } = renderWithTheme(
+      <PivotTableChart
+        {...(transformProps(chartProps) as unknown as PivotTableProps)}
+      />,
+    );
+    const valueCells = Array.from(
+      container.querySelectorAll<HTMLElement>('td.pvtVal'),
+    ).filter(cell => cell.textContent !== '');
+    expect(valueCells.length).toBeGreaterThan(4);
+    // Leaf and subtotal cells alike get a shade; none falls outside the scale.
+    valueCells.forEach(cell => {
+      expect(cell.style.backgroundColor).not.toBe('');
+    });
+    // The uncolored totals never enter the scale, so they stay unshaded.
+    container.querySelectorAll<HTMLElement>('td.pvtTotal').forEach(cell => {
+      expect(cell.style.backgroundColor).toBe('');
+    });
+  },
+);
