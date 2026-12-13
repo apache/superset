@@ -108,7 +108,9 @@ def test_export_sql_rejects_opaque_control_flow_on_every_engine(
 
     script = SQLScript(sql, engine)
     assert script.has_unparseable_statement
-    assert script.has_mutation() is (engine != "mssql")
+    # The name-based policy does not inspect opaque IF bodies on these engines.
+    assert not script.has_mutation()
+    assert script.has_opaque_scripting_body()
     assert not is_export_sql_read_only(sql, engine)
 
 

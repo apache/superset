@@ -1733,6 +1733,13 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
     # left as found, which keeps it visible to the gates rather than removed.
     _MAX_LITERAL_NESTING = 32
 
+    # Ordinary session assignments parse as exp.Set on these dialects;
+    # opaque SET/RESET forms instead change roles, credentials or defaults.
+    _SET_RESET_COMMAND_NAMES: frozenset[str] = frozenset({"SET", "RESET"})
+    _SET_RESET_MUTATING_DIALECTS: frozenset[DialectType] = frozenset(
+        {Dialects.POSTGRES, Dialects.MYSQL, Dialects.STARROCKS, StarRocks}
+    )
+
     # Dialects where `SELECT ... INTO target` is CTAS (creates a table, and so
     # mutates schema). Elsewhere the same syntax assigns into a variable and is
     # a read: Oracle PL/SQL `SELECT ... INTO v` and MySQL `SELECT ... INTO @v`
@@ -2018,7 +2025,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         return cls._parse_with_dialect(script, engine)[0]
 
     @classmethod
-    def _parse_with_dialect(
+    def _parse_with_dialect(  # noqa: C901
         cls,
         script: str,
         engine: str,
@@ -2037,8 +2044,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         dialect = SQLGLOT_DIALECTS.get(engine)
 
         def parse_with(dialect: DialectType) -> list[exp.Expression | None]:
-            """Reject dangling aliases that SQLGlot otherwise silently drops."""
+            """Retain T-SQL's complete-syntax gate without retokenizing other SQL."""
             statements = sqlglot.parse(script, dialect=dialect)
+            if dialect not in {Dialects.TSQL, Sybase}:
+                return statements
             tokens = Dialect.get_or_raise(dialect).tokenize(script)
             for index, token in enumerate(tokens):
                 if token.token_type == TokenType.ALIAS and (
@@ -2700,74 +2709,16 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         return False
 
     def _is_classified_read_only_command(self, command: exp.Command) -> bool:  # noqa: C901
-        """Recognize complete read syntax, never infer safety from missing writes."""
+        """Recognize complete T-SQL reads, not merely the absence of writes."""
         sql = command.sql(dialect=self._dialect, comments=False).strip()
 
-        def is_read(body: str, engine: str | None = None) -> bool:
+        def is_read(body: str) -> bool:
             """Require a nonempty, fully classified body."""
             try:
-                script = SQLScript(body, engine or self.engine)
+                script = SQLScript(body, self.engine)
                 return bool(script.statements) and not script.has_mutation()
             except (SupersetParseError, RecursionError):
                 return False
-
-        # PostgreSQL SHOW accepts one setting name (or ALL), not arbitrary SQL.
-        if self._dialect == Dialects.POSTGRES and re.fullmatch(
-            r"SHOW\s+[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*",
-            sql,
-            re.IGNORECASE,
-        ):
-            return True
-
-        # Recognize complete metadata forms, not arbitrary SHOW tails. A
-        # reparsed exp.Show can itself silently omit an incomplete FROM clause.
-        # Do not transfer this exemption to ASE, where SHOW is unclassified.
-        metadata_dialects = {
-            None,
-            Dialects.DIALECT,
-            Dialects.BIGQUERY,
-            Dialects.HIVE,
-            Dialects.PRESTO,
-            Dialects.TRINO,
-        }
-        metadata_identifier = (
-            r'(?:[A-Za-z_][A-Za-z_0-9]*|`(?:[^`]|``)+`|"(?:[^"]|"")+")'
-        )
-        metadata_target = rf"{metadata_identifier}(?:\.{metadata_identifier})*"
-        if self._dialect in metadata_dialects and re.fullmatch(
-            rf"SHOW\s+(?:CATALOGS|SCHEMAS|DATABASES|"
-            rf"TABLES(?:\s+(?:FROM|IN)\s+{metadata_target})?|"
-            rf"CREATE\s+TABLE\s+{metadata_target}|"
-            rf"(?:COLUMNS|FIELDS|INDEX|INDEXES|KEYS)\s+(?:FROM|IN)\s+{metadata_target})",
-            sql,
-            re.I,
-        ):
-            return True
-
-        if match := re.fullmatch(r"EXPLAIN\s+(SELECT\b.*)", sql, re.I | re.S):
-            return is_read(match[1])
-
-        if self._dialect in {None, Dialects.DIALECT, Dialects.HIVE, Dialects.PRESTO}:
-            if re.fullmatch(
-                r"SHOW\s+LOCKS\s+[A-Za-z_][A-Za-z_0-9]*\s+EXTENDED", sql, re.I
-            ):
-                return True
-            if match := re.fullmatch(
-                r"SET\s+hivevar:([A-Za-z_][A-Za-z_0-9]*\s*=.+)", sql, re.I | re.S
-            ):
-                return is_read(f"SET {match[1]}", "base")
-
-        if self._dialect == StarRocks and (
-            match := re.fullmatch(
-                r"TRANSLATE\s+(TRINO|PRESTO|HIVE|SPARK)\s+(SELECT\b.+)",
-                sql,
-                re.I | re.S,
-            )
-        ):
-            return is_read(match[2], match[1].lower())
-
-        if self._dialect not in {Dialects.TSQL, Sybase}:
-            return False
 
         # These exceptions consume the complete syntax. Unknown suffixes must
         # themselves parse as complete reads; the keyword scan is not a parser.
@@ -2777,30 +2728,42 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         lifecycle = rf"(?:OPEN|CLOSE|DEALLOCATE)\s+{cursor}"
         if re.fullmatch(rf"{lifecycle}(?:\s+{lifecycle})*", sql, re.I):
             return True
+        if match := re.fullmatch(
+            r"BEGIN\s+TRY\s+(.+)\s+END\s+TRY\s+BEGIN\s+CATCH\s+(.+)\s+END\s+CATCH",
+            sql,
+            re.I | re.S,
+        ):
+            return is_read(match[1]) and is_read(match[2])
         if match := re.fullmatch(r"BEGIN\s+(.+)\s+END", sql, re.I | re.S):
             body = match[1]
             if re.fullmatch(rf"{lifecycle}(?:\s+{lifecycle})*", body, re.I):
                 return True
             return is_read(body)
         if match := re.fullmatch(
-            r"SET\s+NOCOUNT\s+(?:ON|OFF)\s+(.+)", sql, re.I | re.S
+            r"SET\s+(?:NOCOUNT\s+(?:ON|OFF)|STATISTICS\s+IO\s+(?:ON|OFF)|"
+            r"ROWCOUNT\s+\d+)(?:\s+(.+))?",
+            sql,
+            re.I | re.S,
         ):
-            return is_read(match[1])
+            return match[1] is None or is_read(match[1])
         if match := re.fullmatch(
             rf"FETCH\s+(?:(?:NEXT|PRIOR|FIRST|LAST|(?:ABSOLUTE|RELATIVE)\s+[+-]?\d+)\s+)?"
-            rf"FROM\s+{cursor}\s+INTO\s+{variable}(?:\s*,\s*{variable})*"
+            rf"FROM\s+{cursor}(?:\s+INTO\s+{variable}(?:\s*,\s*{variable})*)?"
             r"(?:\s+(SELECT\b.*))?",
             sql,
             re.I | re.S,
         ):
             return match[1] is None or is_read(match[1])
         if match := re.fullmatch(
-            rf"DECLARE\s+{identifier}\s+CURSOR\s+FOR\s+(SELECT\b.+)",
+            rf"DECLARE\s+{identifier}\s+CURSOR"
+            r"(?:\s+(?:LOCAL|GLOBAL|FORWARD_ONLY|SCROLL|STATIC|KEYSET|DYNAMIC|"
+            r"FAST_FORWARD|READ_ONLY|SCROLL_LOCKS|OPTIMISTIC|TYPE_WARNING))*"
+            r"\s+FOR\s+(SELECT\b.+)",
             sql,
             re.I | re.S,
         ):
             body = re.sub(
-                rf"\s+FOR\s+UPDATE\s+OF\s+{identifier}(?:\s*,\s*{identifier})*$",
+                rf"\s+FOR\s+UPDATE(?:\s+OF\s+{identifier}(?:\s*,\s*{identifier})*)?$",
                 "",
                 match[1],
                 flags=re.I,
@@ -2896,24 +2859,22 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         if self._has_mutating_tsql_batch():
             return True
 
-        # A standalone expression is not a classified SQL statement. Check
-        # every control-flow body as well, without recursively rewalking trees.
-        statement_nodes = [self._parsed]
-        for block in self._parsed.find_all(exp.Block):
-            if not block.expressions or any(
-                not isinstance(child, exp.Expression) for child in block.expressions
+        if self._dialect in {Dialects.TSQL, Sybase}:
+            # A standalone T-SQL expression can invoke a procedure. Check
+            # every control-flow body as well, without recursively rewalking trees.
+            statement_nodes = [self._parsed]
+            for block in self._parsed.find_all(exp.Block):
+                if not block.expressions or any(
+                    not isinstance(child, exp.Expression) for child in block.expressions
+                ):
+                    return True
+                statement_nodes.extend(block.expressions)
+            if any(
+                isinstance(node, (exp.Condition, exp.Alias))
+                and not self._is_tsql_cursor_operation(node)
+                for node in statement_nodes
             ):
                 return True
-            statement_nodes.extend(block.expressions)
-        if any(
-            isinstance(node, (exp.Condition, exp.Alias))
-            and not (
-                self._dialect in {Dialects.TSQL, Sybase}
-                and self._is_tsql_cursor_operation(node)
-            )
-            for node in statement_nodes
-        ):
-            return True
 
         # DuckDB `PRAGMA import_database('<dir>')` replays the CREATE/INSERT
         # scripts written by `EXPORT DATABASE`, writing those tables into the
@@ -2981,8 +2942,9 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         ):
             return True
 
-        # An opaque command has no classified body. Absence of a known write
-        # token is not proof of a read, including inside structured control flow.
+        # T-SQL batches can hide executable tails in opaque commands, so only
+        # fully classified read forms are allowed. Other dialects retain the
+        # name-based command policy; BigQuery opaque scripting stays blocked.
         for command in self._parsed.find_all(exp.Command):
             if command is self._parsed:
                 inner = self._classify_explain_analyze_body(SQLStatement.is_mutating)
@@ -2990,12 +2952,26 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                     if inner:
                         return True
                     continue
-            if not self._is_classified_read_only_command(command):
+            command_name = command.name.upper()
+            if self._dialect in {Dialects.TSQL, Sybase}:
+                if not self._is_classified_read_only_command(command):
+                    return True
+            elif (
+                command_name.partition(" ")[0] in self._MUTATING_COMMAND_NAMES
+                or (
+                    self._dialect in self._SET_RESET_MUTATING_DIALECTS
+                    and command_name in self._SET_RESET_COMMAND_NAMES
+                )
+                or (
+                    self._dialect == Dialects.BIGQUERY
+                    and command_name in self._SCRIPTING_COMMAND_NAMES
+                )
+            ):
                 return True
 
-        # SQLGlot accepts incomplete SELECT/SET trees, including inside
-        # subqueries and control-flow branches, without raising a parse error.
-        if any(
+        # T-SQL bodies require complete SELECT/SET trees. Do not impose this
+        # on dialects with projectionless reads such as Postgres SELECT FROM.
+        if self._dialect in {Dialects.TSQL, Sybase} and any(
             not node.expressions for node in self._parsed.find_all(exp.Select, exp.Set)
         ):
             return True

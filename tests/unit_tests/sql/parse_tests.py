@@ -11049,13 +11049,12 @@ def test_has_aliases_not_a_select() -> None:
     "engine, sql",
     [
         (engine, sql)
-        for engine in ["sybase", "mssql", "postgresql", "mysql", "bigquery"]
+        for engine in ["sybase", "mssql"]
         for sql in [
             "FETCH vendor_option",
             "SHOW vendor_option extra",
             "EXPLAIN vendor_option",
         ]
-        if (engine, sql) != ("mysql", "EXPLAIN vendor_option")
     ],
 )
 def test_unclassified_command_fails_closed(engine: str, sql: str) -> None:
@@ -11065,9 +11064,7 @@ def test_unclassified_command_fails_closed(engine: str, sql: str) -> None:
     assert SQLScript(sql, engine).has_mutation()
 
 
-@pytest.mark.parametrize(
-    "engine", ["sybase", "mssql", "postgresql", "mysql", "bigquery"]
-)
+@pytest.mark.parametrize("engine", ["sybase", "mssql"])
 @pytest.mark.parametrize("sql", ["SELECT", "SELECT (SELECT)"])
 def test_incomplete_select_fails_closed(engine: str, sql: str) -> None:
     """A partial SELECT tree must not count as a classified read."""
@@ -11087,18 +11084,16 @@ def test_tsql_unclassified_batch_fails_closed(engine: str, sql: str) -> None:
 
 @pytest.mark.parametrize("engine", sorted(SQLGLOT_DIALECTS))
 @pytest.mark.parametrize("nested", [False, True])
-def test_opaque_command_ast_fails_closed_for_all_dialects(
-    engine: str, nested: bool
-) -> None:
-    """The shared classifier must reject opaque nodes, including nested ones."""
+def test_opaque_command_ast_policy_by_dialect(engine: str, nested: bool) -> None:
+    """Unknown commands fail closed only for T-SQL, including nested nodes."""
     command = exp.Command(this="VENDOR_OPTION", expression=exp.Literal.string("body"))
     ast = exp.Block(expressions=[command]) if nested else command
-    assert SQLStatement(ast=ast, engine=engine).is_mutating()
+    assert SQLStatement(ast=ast, engine=engine).is_mutating() is (
+        engine in {"mssql", "sybase"}
+    )
 
 
-@pytest.mark.parametrize(
-    "engine", ["sybase", "mssql", "postgresql", "mysql", "bigquery"]
-)
+@pytest.mark.parametrize("engine", ["sybase", "mssql"])
 def test_standalone_expression_is_not_a_classified_read(engine: str) -> None:
     """A name parsed as a column is not a complete read-only statement."""
     assert SQLStatement("vendor_option", engine).is_mutating()
@@ -11142,8 +11137,10 @@ def test_unclassified_bigquery_source_fails_closed(sql: str) -> None:
     assert SQLScript(sql, "bigquery").has_mutation()
 
 
-def test_unclassified_mysql_retry_fails_closed(mocker: MockerFixture) -> None:
-    """A successful dialect retry must still classify the returned command."""
+def test_unclassified_mysql_retry_keeps_name_based_policy(
+    mocker: MockerFixture,
+) -> None:
+    """A dialect retry must use the returned dialect's name-based policy."""
     mocker.patch(
         "superset.sql.parse.sqlglot.parse",
         side_effect=[
@@ -11151,7 +11148,7 @@ def test_unclassified_mysql_retry_fails_closed(mocker: MockerFixture) -> None:
             [exp.Command(this="FETCH", expression=exp.Literal.string("vendor_option"))],
         ],
     )
-    assert SQLScript("SELECT `x` FROM t", "base").has_mutation()
+    assert not SQLScript("SELECT `x` FROM t", "base").has_mutation()
 
 
 @pytest.mark.parametrize("engine", ["sybase", "mssql"])
@@ -11174,18 +11171,14 @@ def test_read_command_exemptions_require_complete_syntax(engine: str, sql: str) 
     assert SQLScript(sql, engine).has_mutation()
 
 
-@pytest.mark.parametrize(
-    "engine", ["sybase", "mssql", "postgresql", "mysql", "bigquery"]
-)
+@pytest.mark.parametrize("engine", ["sybase", "mssql"])
 def test_incomplete_set_fails_closed(engine: str) -> None:
     """An empty SET is not a classified session-setting statement."""
     assert SQLStatement("SET", engine).is_mutating()
     assert SQLScript("SET", engine).has_mutation()
 
 
-@pytest.mark.parametrize(
-    "engine", ["sybase", "mssql", "postgresql", "mysql", "bigquery"]
-)
+@pytest.mark.parametrize("engine", ["sybase", "mssql"])
 @pytest.mark.parametrize(
     "sql", ["SELECT 1 AS", "SELECT (SELECT 1 AS)", "SELECT 1 AS; SELECT 2"]
 )
@@ -11197,10 +11190,12 @@ def test_dropped_alias_remains_blocked(engine: str, sql: str) -> None:
 
 @pytest.mark.parametrize("engine", ["bigquery", "base", "presto"])
 @pytest.mark.parametrize("sql", ["SHOW CREATE TABLE", "SHOW TABLES FROM"])
-def test_incomplete_metadata_command_fails_closed(engine: str, sql: str) -> None:
-    """A partially parsed SHOW must not qualify for the metadata-read exception."""
-    assert SQLStatement(sql, engine).is_mutating()
-    assert SQLScript(sql, engine).has_mutation()
+def test_incomplete_metadata_command_keeps_name_based_policy(
+    engine: str, sql: str
+) -> None:
+    """Non-T-SQL SHOW commands retain their name-based classification."""
+    assert not SQLStatement(sql, engine).is_mutating()
+    assert not SQLScript(sql, engine).has_mutation()
 
 
 @pytest.mark.parametrize("engine", ["sybase", "mssql"])
@@ -11218,3 +11213,124 @@ def test_classified_cursor_command_ast_remains_read_only(
     """Cursor result-set management has the same policy for either AST shape."""
     command = exp.Command(this=head, expression=exp.Literal.string("c"))
     assert not SQLStatement(ast=command, engine=engine).is_mutating()
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        ("clickhouse", "SHOW TABLES"),
+        ("clickhouse", "SHOW DATABASES"),
+        ("databricks", "SHOW TABLES"),
+        ("trino", "SHOW SCHEMAS FROM c"),
+        ("trino", "SHOW TABLES FROM c.s LIKE 'x%'"),
+        ("trino", "SHOW STATS FOR t"),
+        ("hive", "SHOW PARTITIONS t"),
+        ("presto", "SHOW PARTITIONS t"),
+        ("awsathena", "SHOW PARTITIONS t"),
+        ("postgresql", "EXPLAIN (FORMAT JSON) SELECT 1"),
+        ("postgresql", "EXPLAIN WITH c AS (SELECT 1) SELECT * FROM c"),
+        ("postgresql", "SHOW TIME ZONE"),
+        ("postgresql", "SELECT EXISTS (SELECT FROM t)"),
+        ("redshift", "SHOW TABLES FROM SCHEMA db.s"),
+        ("teradatasql", "HELP TABLE t"),
+    ],
+)
+def test_non_tsql_reads_keep_name_based_classification(engine: str, sql: str) -> None:
+    """Opaque metadata reads and projectionless EXISTS keep their read policy."""
+    assert not SQLStatement(sql, engine).is_mutating()
+    assert not SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param(
+            "BEGIN TRY SELECT 1 END TRY BEGIN CATCH SELECT 2 END CATCH",
+            id="try-catch",
+        ),
+        pytest.param("FETCH NEXT FROM c", id="fetch-without-into"),
+        pytest.param(
+            "DECLARE c CURSOR LOCAL FAST_FORWARD FOR SELECT a FROM t",
+            id="local-fast-forward-cursor",
+        ),
+        pytest.param(
+            "DECLARE c CURSOR FOR SELECT a FROM t FOR UPDATE",
+            id="updatable-cursor",
+        ),
+        pytest.param("SET STATISTICS IO ON", id="statistics-io"),
+        pytest.param("SET ROWCOUNT 10 SELECT a FROM t", id="rowcount-select"),
+    ],
+)
+def test_tsql_supported_read_commands(engine: str, sql: str) -> None:
+    """Supported cursor, control-flow and session reads do not execute writes."""
+    assert not SQLStatement(sql, engine).is_mutating()
+    assert not SQLScript(sql, engine).has_mutation()
+
+
+def test_postgres_as_keyword_alias_parses() -> None:
+    """Postgres permits AS as an unquoted alias, including at the script end."""
+    statement = SQLStatement("SELECT 1 AS as", "postgresql")
+    assert statement._parsed.expressions[0].alias == "as"
+    assert not statement.is_mutating()
+
+
+def test_non_tsql_parse_does_not_retokenize(mocker: MockerFixture) -> None:
+    """Alias validation must not add a second tokenization on other engines."""
+    tokenize = mocker.spy(type(Dialect.get_or_raise("postgres")), "tokenize")
+    SQLScript("SELECT 1", "postgresql")
+    assert tokenize.call_count == 1
+
+
+@pytest.mark.parametrize("sql", ["OPTIMIZE TABLE t", "SYSTEM FLUSH LOGS"])
+def test_clickhouse_mutating_command_names(mocker: MockerFixture, sql: str) -> None:
+    """Opaque maintenance commands are writes even outside fail-closed dialects."""
+    statement = SQLStatement(sql, "clickhouse")
+    assert isinstance(statement._parsed, exp.Command)
+    assert statement.is_mutating()
+
+    # Removing the head must change the outcome: this is a name check, not a
+    # blanket rejection of every opaque command.
+    mocker.patch.object(
+        SQLStatement,
+        "_MUTATING_COMMAND_NAMES",
+        SQLStatement._MUTATING_COMMAND_NAMES - {sql.partition(" ")[0]},
+    )
+    assert not statement.is_mutating()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "BEGIN TRY vendor_option END TRY BEGIN CATCH SELECT 2 END CATCH",
+        "BEGIN TRY SELECT 1 END TRY BEGIN CATCH vendor_option END CATCH",
+        "SET STATISTICS IO ON vendor_option",
+        "SET ROWCOUNT 10 FETCH vendor_option",
+        "FETCH NEXT FROM c vendor_option",
+        "DECLARE c CURSOR LOCAL FAST_FORWARD FOR SELECT",
+        "DECLARE c CURSOR FOR SELECT a FROM t FOR UPDATE vendor_option",
+    ],
+)
+def test_tsql_supported_reads_reject_unclassified_bodies(engine: str, sql: str) -> None:
+    """Read syntax does not authorize unknown branch bodies or trailing commands."""
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["clickhouse", "mysql", "bigquery", "postgresql"])
+@pytest.mark.parametrize(
+    "head", ["SYSTEM", "OPTIMIZE", "ATTACH", "EXCHANGE", "ADD SQLBLACKLIST"]
+)
+@pytest.mark.parametrize("nested", [False, True])
+def test_mutating_command_name_ast_policy(engine: str, head: str, nested: bool) -> None:
+    """Name checks cover nested opaque mutations and multi-word command heads."""
+    command = exp.Command(this=head.lower(), expression=exp.Literal.string("body"))
+    ast = exp.Block(expressions=[command]) if nested else command
+    assert SQLStatement(ast=ast, engine=engine).is_mutating()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+def test_tsql_unclassified_block_ast_fails_closed(engine: str) -> None:
+    """A structured block cannot make an expression-shaped body a safe read."""
+    ast = exp.Block(expressions=[exp.column("vendor_option")])
+    assert SQLStatement(ast=ast, engine=engine).is_mutating()

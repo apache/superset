@@ -62,9 +62,12 @@ Beyond the base `sql_lab` role, two additional SQL Lab permissions must be expli
 Grant these in **Security → List Roles** by adding the permissions to the relevant role.
 
 For Microsoft SQL Server and SAP ASE statements supported by the SQL parser,
-read-only classification allows cursor result-set management (`DECLARE CURSOR`, `OPEN`, `FETCH ... INTO @variable`,
+read-only classification allows cursor result-set management (`DECLARE CURSOR`, including
+`LOCAL FAST_FORWARD` and `FOR UPDATE`, `OPEN`, `FETCH` with or without `INTO @variable`,
 `CLOSE`, and `DEALLOCATE`). These operations do not modify user tables or schema;
-an updatable cursor declaration does not itself execute an update. Writes nested
+an updatable cursor declaration does not itself execute an update. Supported reads
+also include `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH` with read-only
+bodies, `SET STATISTICS IO ON`, and `SET ROWCOUNT 10 SELECT ...`. Writes nested
 in a batch or control-flow block, and `SELECT ... INTO` a table or temporary table,
 are classified as mutations, including writes after statements without semicolon
 terminators. Unreserved column names with implicit aliases, such as
@@ -73,12 +76,16 @@ read-only inside supported batches, as do table aliases in joins such as
 `SELECT * FROM a JOIN b AS send ON conversation.id = b.id`. Use database-level
 permissions to enforce read-only access in addition to Superset's SQL classification.
 
-With **Allow DML** disabled, an unclassified statement is blocked even when no
-known write keyword is found. This includes unknown commands, incomplete queries,
-and opaque scripting bodies that cannot be fully classified. In particular,
-BigQuery opaque control-flow scripts remain blocked even if a token scan finds
-no writes. Recognized metadata reads, supported cursor operations, and fully
-parsed date-time expressions remain read-only.
+With **Allow DML** disabled, Microsoft SQL Server and SAP ASE unclassified
+statements are blocked even when no known write keyword is found. This includes
+unknown commands, incomplete queries, and opaque bodies that cannot be fully
+classified. BigQuery opaque control-flow scripts also remain blocked even if a
+token scan finds no writes. Other dialects retain name-based classification for
+opaque commands, so metadata reads such as `SHOW TABLES` and `SHOW PARTITIONS`
+remain read-only without a dialect-specific read allowlist. Known mutation command
+names, including `SYSTEM`, `OPTIMIZE`, `ATTACH`, and `EXCHANGE`, remain classified
+as mutations across dialects. Export reruns use this classification and additionally
+refuse opaque control-flow bodies on every engine.
 
 ### Public
 

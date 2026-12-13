@@ -347,6 +347,11 @@ def test_csv_export_never_reruns_bigquery_script_blocks(
         ("mysql", "SHOW TABLES FROM some_schema"),
         ("mysql", "SHOW TABLES"),
         ("postgresql", "SHOW server_version"),
+        ("postgresql", "SHOW TIME ZONE"),
+        ("clickhouse", "SHOW TABLES"),
+        ("databricks", "SHOW TABLES"),
+        ("trino", "SHOW STATS FOR t"),
+        ("awsathena", "SHOW PARTITIONS t"),
         ("kustokql", "print 1"),
     ],
 )
@@ -441,7 +446,7 @@ def test_csv_export_bigquery_unparseable_script_uses_stored_rows(
         (
             "mysql",
             "IF TRUE THEN INSERT INTO log VALUES (1); END IF; SELECT n FROM t",
-            True,
+            False,
         ),
     ],
 )
@@ -506,7 +511,7 @@ def test_csv_export_never_reruns_opaque_blocks(
     "engine, sql, mutating",
     [
         ("mssql", "BEGIN SELECT 1 END; SELECT 2", False),
-        ("mssql", "BEGIN TRY SELECT 1 END TRY BEGIN CATCH SELECT 2 END CATCH", True),
+        ("mssql", "BEGIN TRY SELECT 1 END TRY BEGIN CATCH SELECT 2 END CATCH", False),
         (
             "bigquery",
             "BEGIN SELECT CASE WHEN a THEN REPLACE(b, 'x', 'y') "
