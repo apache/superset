@@ -39,6 +39,8 @@ def test_d3_number_to_excel_common_specifiers() -> None:
     assert d3_number_to_excel("d") == "0"
     assert d3_number_to_excel(".3s") is None
     assert d3_number_to_excel("SMART_NUMBER") is None
+    assert d3_number_to_excel(".2n") is None
+    assert d3_number_to_excel(".3r") is None
     assert (
         d3_number_to_excel(",.2f", {"symbol": "EUR", "symbolPosition": "prefix"})
         == '"€"#,##0.00'
@@ -159,6 +161,45 @@ def test_styles_from_pivot_form_data_matches_flattened_metric() -> None:
         {"valueFormat": ".1%", "columnFormats": {"SUM(num)": ",.0f"}},
     )
     assert styles["2024 SUM(num)"].number_format == "#,##0"
+
+
+def test_styles_from_pivot_form_data_prefers_longer_metric() -> None:
+    """A shorter metric does not take the format of a longer name that contains it."""
+    styles = styles_from_pivot_form_data(
+        ["SUM(num)", "num"],
+        {"columnFormats": {"num": ".0f", "SUM(num)": ",.2f"}},
+    )
+    assert styles["SUM(num)"].number_format == "#,##0.00"
+    assert styles["num"].number_format == "0"
+
+
+def test_styles_from_table_form_data_resolves_auto_currency() -> None:
+    """AUTO uses one detected currency code and stays plain when currencies mix."""
+    styles = styles_from_table_form_data(
+        ["revenue"],
+        {
+            "column_config": {
+                "revenue": {
+                    "d3NumberFormat": ",.2f",
+                    "currencyFormat": {"symbol": "AUTO", "symbolPosition": "prefix"},
+                }
+            }
+        },
+        detected_currency="USD",
+    )
+    assert styles["revenue"].number_format == '"$"#,##0.00'
+    plain = styles_from_table_form_data(
+        ["revenue"],
+        {
+            "column_config": {
+                "revenue": {
+                    "d3NumberFormat": ",.2f",
+                    "currencyFormat": {"symbol": "AUTO"},
+                }
+            }
+        },
+    )
+    assert plain["revenue"].number_format == "#,##0.00"
 
 
 def test_apply_column_display_on_generated_workbook() -> None:

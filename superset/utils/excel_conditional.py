@@ -48,6 +48,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from superset.constants import SHOW_VALUES_AS_PERCENT_MODES
 from superset.utils.excel_display import (
+    detected_currency_from_frame,
     ExcelColumnDisplay,
     refresh_sheet_bounds,
     stamp_column_display,
@@ -1117,12 +1118,16 @@ def _display_styles(
 ) -> dict[str, Any]:
     """Number formats and alignment keyed by column header."""
     headers = [str(column) for column in df.columns]
+    detected = detected_currency_from_frame(df, form_data, verbose_map)
     if form_data.get("viz_type") == "table":
         styles = styles_from_table_form_data(
-            headers, form_data, verbose_map=verbose_map
+            headers,
+            form_data,
+            verbose_map=verbose_map,
+            detected_currency=detected,
         )
         return _with_chart_date_alignment(df, styles)
-    return styles_from_pivot_form_data(headers, form_data)
+    return styles_from_pivot_form_data(headers, form_data, detected_currency=detected)
 
 
 def _writer_column_formats(

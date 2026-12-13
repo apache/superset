@@ -98,7 +98,10 @@ def d3_number_to_excel(
 
     comma, precision, ntype = match.group(7), match.group(8), (match.group(10) or "f")
     ntype = ntype.lower()
-    if ntype in {"s", "e"}:
+    # ``s``/``e`` have no Excel equivalent. ``n`` and ``r`` count significant
+    # digits (``n`` also groups by locale); a fixed decimal format would show
+    # the wrong grouping and precision, so leave the cell General.
+    if ntype in {"s", "e", "n", "r"}:
         return None
 
     digits = (
@@ -130,6 +133,47 @@ def d3_time_to_excel(d3_time_format: str | None) -> str | None:
     if "%" in excel:
         return None
     return excel or None
+
+
+def detected_currency_from_frame(
+    df: pd.DataFrame,
+    form_data: Mapping[str, Any],
+    verbose_map: Mapping[str, Any] | None = None,
+) -> str | None:
+    """Single ISO code from the dataset currency column, or None when mixed."""
+    raw = form_data.get("currency_code_column")
+    if not isinstance(raw, str) or not raw:
+        return None
+    names = [raw, *_header_aliases(raw, verbose_map)]
+    column = next((name for name in names if name in df.columns), None)
+    if column is None:
+        return None
+    from superset.utils.number_format import normalize_currency
+
+    codes: set[str] = set()
+    for value in df[column]:
+        code = normalize_currency(value)
+        if code:
+            codes.add(code)
+        if len(codes) > 1:
+            return None
+    if len(codes) == 1:
+        return next(iter(codes))
+    return None
+
+
+def _resolved_currency(
+    currency: Mapping[str, Any] | None,
+    detected_currency: str | None,
+) -> Mapping[str, Any] | None:
+    """Replace an ``AUTO`` symbol with the single currency detected for the query."""
+    if not isinstance(currency, dict):
+        return None
+    if currency.get("symbol") != "AUTO":
+        return currency
+    from superset.utils.number_format import resolve_auto_currency
+
+    return resolve_auto_currency(dict(currency), detected_currency)
 
 
 def _currency_excel_format(number_body: str, currency: Mapping[str, Any] | None) -> str:
@@ -166,6 +210,10 @@ def attach_datasource_formats(
         ) or datasource_data.get("currencyFormats")
         if currency_formats:
             merged["currencyFormats"] = currency_formats
+    if "currency_code_column" not in merged:
+        code_column = datasource_data.get("currency_code_column")
+        if isinstance(code_column, str) and code_column:
+            merged["currency_code_column"] = code_column
     return merged
 
 
@@ -212,6 +260,7 @@ def styles_from_table_form_data(
     column_headers: list[Any],
     form_data: Mapping[str, Any],
     verbose_map: Mapping[str, Any] | None = None,
+    detected_currency: str | None = None,
 ) -> dict[str, ExcelColumnDisplay]:
     """Build header → display map from Table ``column_config`` and dataset formats."""
     column_config = form_data.get("column_config") or {}
@@ -251,6 +300,7 @@ def styles_from_table_form_data(
         if not isinstance(currency, dict) or not currency.get("symbol"):
             saved_currency = _first_mapped_value(currency_formats, aliases)
             currency = saved_currency if isinstance(saved_currency, dict) else None
+        currency = _resolved_currency(currency, detected_currency)
         d3_number = config.get("d3NumberFormat") or _first_mapped_value(
             column_formats, aliases
         )
@@ -264,9 +314,30 @@ def styles_from_table_form_data(
     return styles
 
 
+def _pivot_metric_format(header: str, column_formats: Mapping[str, Any]) -> Any:
+    """Per-metric format for a flattened pivot header.
+
+    An exact header wins. Otherwise the longest prefix or suffix wins, so
+    ``SUM(num)`` is not claimed by a shorter metric ``num``.
+    """
+    if header in column_formats:
+        return column_formats[header]
+    best_fmt: Any = None
+    best_len = -1
+    for metric, fmt in column_formats.items():
+        if not isinstance(metric, str) or not metric:
+            continue
+        if header.endswith(metric) or header.startswith(metric):
+            if len(str(metric)) > best_len:
+                best_fmt = fmt
+                best_len = len(metric)
+    return best_fmt
+
+
 def styles_from_pivot_form_data(
     column_headers: list[Any],
     form_data: Mapping[str, Any],
+    detected_currency: str | None = None,
 ) -> dict[str, ExcelColumnDisplay]:
     """
     Apply ``valueFormat`` / per-metric ``columnFormats`` to pivoted headers.
@@ -278,18 +349,14 @@ def styles_from_pivot_form_data(
     column_formats = form_data.get("columnFormats") or {}
     currency = form_data.get("currencyFormat") or form_data.get("currency_format")
     currency = currency if isinstance(currency, dict) else None
+    currency = _resolved_currency(currency, detected_currency)
 
     styles: dict[str, ExcelColumnDisplay] = {}
     for header in column_headers:
         text = str(header)
         d3 = None
         if isinstance(column_formats, dict):
-            for metric, fmt in column_formats.items():
-                if metric and (
-                    text == metric or text.endswith(metric) or text.startswith(metric)
-                ):
-                    d3 = fmt
-                    break
+            d3 = _pivot_metric_format(text, column_formats)
         d3 = d3 or value_format
         excel_fmt = d3_number_to_excel(d3, currency)
         if excel_fmt:
