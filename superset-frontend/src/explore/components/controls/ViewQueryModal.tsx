@@ -109,10 +109,13 @@ const StatsGrid = styled.dl`
   }
 `;
 
+const bigIntReplacer = (_key: string, value: unknown) =>
+  typeof value === 'bigint' ? value.toString() : value;
+
 const getResponseStats = (queriesResponse: QueryData[] | null) => {
   const responses = queriesResponse ?? [];
   const compactResponse =
-    queriesResponse === null ? null : JSON.stringify(responses);
+    queriesResponse === null ? null : JSON.stringify(responses, bigIntReplacer);
   const returnedRows = responses.reduce((total, response) => {
     const { data } = response as JsonObject;
     return total + (Array.isArray(data) ? data.length : 0);
@@ -263,7 +266,7 @@ const ViewQueryModal: FC<Props> = ({
       return null;
     }
 
-    return JSON.stringify(queriesResponse, null, 2);
+    return JSON.stringify(queriesResponse, bigIntReplacer, 2);
   }, [activeTabKey, queriesResponse, responseStats, showResponse]);
 
   if (queriesResponse === undefined || responseStats === null) {
@@ -330,7 +333,7 @@ const ViewQueryModal: FC<Props> = ({
           <dd>{queryCount}</dd>
           <dt>{t('Returned rows')}</dt>
           <dd>{returnedRows}</dd>
-          <dt>{t('Cached queries')}</dt>
+          <dt>{t('Cache hits')}</dt>
           <dd>{cachedQueries}</dd>
           <dt>{t('Response size')}</dt>
           <dd>

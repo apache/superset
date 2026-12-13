@@ -787,14 +787,16 @@ test.each([
       chartUpdateStartTime: 1000,
       chartUpdateEndTime: 1250,
     };
-    renderWrapper(props);
+    renderWrapper(props, {
+      Admin: [['can_view_query', 'Dashboard']],
+    });
 
     await openMenu();
     await userEvent.click(screen.getByText('Query inspector'));
     await userEvent.click(screen.getByRole('tab', { name: 'Stats' }));
 
     const stats = screen.getByTestId('query-inspector-stats');
-    expect(stats).toHaveTextContent('Queries1Returned rows2Cached queries1');
+    expect(stats).toHaveTextContent('Queries1Returned rows2Cache hits1');
     expect(stats).toHaveTextContent(
       `Response size${new Blob([
         JSON.stringify(queriesResponse),

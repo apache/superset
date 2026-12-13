@@ -255,7 +255,7 @@ test('shows cached response statistics in the query inspector', async () => {
   await userEvent.click(screen.getByRole('tab', { name: 'Stats' }));
 
   expect(screen.getByTestId('query-inspector-stats')).toHaveTextContent(
-    'Queries3Returned rows3Cached queries1',
+    'Queries3Returned rows3Cache hits1',
   );
   expect(screen.getByTestId('query-inspector-stats')).toHaveTextContent(
     'Chart load time250 ms',
@@ -291,7 +291,7 @@ test('clamps negative chart update duration to zero', async () => {
     'Chart load time0 ms',
   );
   expect(screen.getByTestId('query-inspector-stats')).toHaveTextContent(
-    'Queries0Returned rows0Cached queries0Response size2 bytes',
+    'Queries0Returned rows0Cache hits0Response size2 bytes',
   );
 });
 
@@ -326,6 +326,33 @@ test('only exposes the raw response when explicitly enabled', async () => {
   expect(screen.getByRole('tabpanel')).toHaveTextContent('"country": "KR"');
 });
 
+test('preserves large integer IDs in response stats and JSON', async () => {
+  jest
+    .spyOn(chartAction, 'getChartDataRequest')
+    .mockResolvedValue(mockChartDataResponse);
+  const id = '9007199254740993';
+  const queriesResponse = [{ data: [{ id: BigInt(id) }] }];
+
+  render(
+    <ViewQueryModal
+      latestQueryFormData={mockFormData}
+      queriesResponse={queriesResponse}
+      showResponse
+    />,
+    { useRedux: true },
+  );
+
+  expect(screen.getByRole('tab', { name: 'Query' })).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('tab', { name: 'Stats' }));
+  const expected = JSON.stringify([{ data: [{ id }] }]);
+  expect(screen.getByTestId('query-inspector-stats')).toHaveTextContent(
+    `Response size${new Blob([expected]).size} bytes`,
+  );
+
+  await userEvent.click(screen.getByRole('tab', { name: 'Response' }));
+  expect(screen.getByRole('tabpanel')).toHaveTextContent(`"id": "${id}"`);
+});
+
 test('memoizes stats and formats JSON only when the Response tab is open', async () => {
   jest
     .spyOn(chartAction, 'getChartDataRequest')
@@ -345,7 +372,11 @@ test('memoizes stats and formats JSON only when the Response tab is open', async
     stringifySpy.mock.calls.filter(([value]) => value === queriesResponse);
   const compactCallCount = responseStringifyCalls().length;
   expect(compactCallCount).toBeGreaterThan(0);
-  expect(stringifySpy).not.toHaveBeenCalledWith(queriesResponse, null, 2);
+  expect(stringifySpy).not.toHaveBeenCalledWith(
+    queriesResponse,
+    expect.any(Function),
+    2,
+  );
 
   rerender(
     <ViewQueryModal
@@ -358,10 +389,18 @@ test('memoizes stats and formats JSON only when the Response tab is open', async
 
   await userEvent.click(screen.getByRole('tab', { name: 'Stats' }));
   expect(responseStringifyCalls()).toHaveLength(compactCallCount);
-  expect(stringifySpy).not.toHaveBeenCalledWith(queriesResponse, null, 2);
+  expect(stringifySpy).not.toHaveBeenCalledWith(
+    queriesResponse,
+    expect.any(Function),
+    2,
+  );
 
   await userEvent.click(screen.getByRole('tab', { name: 'Response' }));
-  expect(stringifySpy).toHaveBeenCalledWith(queriesResponse, null, 2);
+  expect(stringifySpy).toHaveBeenCalledWith(
+    queriesResponse,
+    expect.any(Function),
+    2,
+  );
 });
 
 test('uses a copyable plain-text view for large responses', async () => {
@@ -408,7 +447,7 @@ test('shows empty response and unavailable chart load time states', async () => 
 
   await userEvent.click(screen.getByRole('tab', { name: 'Stats' }));
   expect(screen.getByTestId('query-inspector-stats')).toHaveTextContent(
-    'Queries0Returned rows0Cached queries0Response sizeNot availableChart load timeNot available',
+    'Queries0Returned rows0Cache hits0Response sizeNot availableChart load timeNot available',
   );
 });
 
@@ -481,7 +520,7 @@ test('keeps the inspector tabs available for a semantic view without fetching', 
   expect(container.querySelector('pre')?.textContent).toBe(query);
   await userEvent.click(screen.getByRole('tab', { name: 'Stats' }));
   expect(screen.getByTestId('query-inspector-stats')).toHaveTextContent(
-    'Queries1Returned rows1Cached queries1',
+    'Queries1Returned rows1Cache hits1',
   );
   expect(screen.getByTestId('query-inspector-stats')).toHaveTextContent(
     'Chart load time250 ms',

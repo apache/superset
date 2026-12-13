@@ -3173,6 +3173,9 @@ msgstr ""
 msgid "Cache data separately for each user based on their data access roles and permissions. When disabled, a single cache will be used for all users."
 msgstr ""
 
+msgid "Cache hits"
+msgstr ""
+
 msgid "Cache timeout"
 msgstr ""
 
@@ -3184,9 +3187,6 @@ msgstr ""
 
 #, python-format
 msgid "Cached %s"
-msgstr ""
-
-msgid "Cached queries"
 msgstr ""
 
 msgid "Calculate contribution per series or row"
@@ -17356,7 +17356,6 @@ msgid ""
 "Time from chart update start until rendering completes; this is not query "
 "execution time."
 msgstr ""
-
 
 msgid "Time grain"
 msgstr ""

@@ -293,13 +293,18 @@ that produced a semantic-view chart's data:
 
 1. Run the chart and wait for its data to load.
 2. In Explore, open the chart's more options menu and select **View query**. On a dashboard, select
-   **View query** from the chart's header menu.
+   **Query inspector** from the chart's header menu and open the **Query** tab.
 3. Select **Copy** below a displayed block to copy its complete text, including the request-kind
    headers. Long requests are scrollable and are not truncated when copied.
 
-View query shows the requests from the chart's latest completed run in the current session. After
+Both views show the requests from the chart's latest completed run in the current session. After
 changing filters or other chart settings, let the chart run again to inspect the updated requests.
-Opening View query does not execute a query or provide a preview before the chart runs.
+Opening either view does not execute a new provider query.
+
+On a dashboard, users with **can view query** on Dashboard can also open **Stats** to see the
+query count, returned rows, cache hits, response size, and chart load time (including rendering).
+Users who can also explore the chart or use **View as table** can open **Response** to view and
+copy the latest chart response as JSON. Both tabs use data already loaded by the chart.
 
 Requests are displayed verbatim, in the order reported, with headers identifying their kind, such as
 SQL, JSON, or GraphQL. Recognized kinds receive syntax highlighting; other kinds appear as plain
@@ -310,10 +315,10 @@ runs.** Run the chart to make its reported requests available. If a run report i
 request text or an error for an entry, the message is **No provider query is available for this run.** This can
 occur when a provider does not report request text; it does not mean the chart returned no data.
 
-If the run fails, View query displays the chart's error message. For responses containing both
+If the run fails, each view displays the chart's error message. For responses containing both
 requests and errors, each error appears alongside the reported requests.
 
-View query for regular dataset charts is unchanged.
+For regular dataset charts, the **Query** tab shows the generated SQL.
 
 ### Creating charts in Explore view
 
