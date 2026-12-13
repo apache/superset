@@ -30,6 +30,7 @@ import {
   getMetricLabel,
   isPhysicalColumn,
   removeDuplicates,
+  stringifyWithBigInt,
 } from '@superset-ui/core';
 
 import {
@@ -307,8 +308,9 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
     if (
       formData.server_pagination &&
       options?.extras?.cachedChanges?.[formData.slice_id] &&
-      JSON.stringify(options?.extras?.cachedChanges?.[formData.slice_id]) !==
-        JSON.stringify(queryObject.filters)
+      stringifyWithBigInt(
+        options?.extras?.cachedChanges?.[formData.slice_id],
+      ) !== stringifyWithBigInt(queryObject.filters)
     ) {
       // Reset to the first page: restore the full first-page row_limit rather
       // than carrying over the last page's capped value.

@@ -1375,3 +1375,23 @@ def test_clickhouse_connect_resolves_clickhouse_disallowed_defaults() -> None:
     assert connect == native
     assert connect is not native
     assert "remote" in connect
+
+
+def test_get_function_names_unreachable_database_logs_warning() -> None:
+    """
+    An unreachable database yields no function names and a warning, not an error.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from superset.db_engine_specs.clickhouse import ClickHouseEngineSpec
+
+    database = Mock()
+    database.get_df.side_effect = OperationalError(
+        "SELECT name FROM system.functions", {}, Exception("HTTP status 503")
+    )
+
+    with patch("superset.db_engine_specs.clickhouse.logger") as logger:
+        assert ClickHouseEngineSpec.get_function_names(database) == []
+
+    assert logger.warning.called
+    assert not logger.error.called

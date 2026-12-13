@@ -37,10 +37,10 @@
     "jwt-decode": "^4.0.0"
   },
   "devDependencies": {
-    "@babel/cli": "^8.1.4",
-    "@babel/core": "^8.1.4",
-    "@babel/preset-env": "^8.1.4",
-    "@babel/preset-typescript": "^8.0.7",
+    "@babel/cli": "^8.1.5",
+    "@babel/core": "^8.1.5",
+    "@babel/preset-env": "^8.1.5",
+    "@babel/preset-typescript": "^8.1.5",
     "@types/node": "^26.6.11",
     "babel-loader": "^10.1.1",
     "jsdom": "^31.0.1",

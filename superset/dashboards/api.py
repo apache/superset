@@ -213,6 +213,7 @@ from superset.tasks.thumbnails import (
     cache_dashboard_thumbnail,
 )
 from superset.tasks.utils import get_current_user
+from superset.utils import json
 from superset.utils.core import (
     get_user_id,
     parse_boolean_string,
@@ -224,6 +225,7 @@ from superset.utils.download_reason import (
     DownloadReasonRequiredError,
 )
 from superset.utils.file import get_filename
+from superset.utils.hashing import hash_from_str
 from superset.utils.i18n import (
     is_asset_translation_enabled,
     translate_many,
@@ -258,6 +260,7 @@ from superset.views.custom_tags_api_mixin import CustomTagsOptimizationMixin
 from superset.views.error_handling import (
     command_exception_response,
     handle_api_exception,
+    handle_metadata_db_error,
     json_error_response,
 )
 from superset.views.filters import (
@@ -757,6 +760,7 @@ class DashboardRestApi(
     @remember_view_access
     @with_dashboard
     @event_logger.log_this_with_extra_payload
+    @handle_metadata_db_error
     # pylint: disable=arguments-differ,arguments-renamed
     def get(
         self,
@@ -840,10 +844,10 @@ class DashboardRestApi(
         add_extra_log_payload(
             dashboard_id=dash.id, action=f"{self.__class__.__name__}.get"
         )
-        return set_version_etag(
-            self.response(200, result=result),
-            current_entity_etag_uuid(Dashboard, dash.id, dash.uuid),
-        )
+        etag = current_entity_etag_uuid(Dashboard, dash.id, dash.uuid)
+        if etag and "charts" in result:
+            etag = f"{etag}-{hash_from_str(json.dumps(result['charts']))}"
+        return set_version_etag(self.response(200, result=result), etag)
 
     @expose("/<id_or_slug>/datasets", methods=("GET",))
     @protect()
@@ -1019,6 +1023,7 @@ class DashboardRestApi(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.get_charts",
         log_to_statsd=False,
     )
+    @handle_metadata_db_error
     def get_charts(self, id_or_slug: str) -> Response:
         """Get a dashboard's chart definitions.
         ---
@@ -1824,7 +1829,6 @@ class DashboardRestApi(
     @expose("/<pk>/export_as_example/", methods=("GET",))
     @protect()
     @safe
-    @permission_name("export")
     @statsd_metrics
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: (
@@ -1878,7 +1882,8 @@ class DashboardRestApi(
             500:
               $ref: '#/components/responses/500'
         """
-        # Same permission and the same audience as the bundle export.
+        # Gated by its own ``can_export_as_example`` permission. Like the bundle
+        # export, it is refused for sessions with no user id.
         if get_user_id() is None:
             return self.response_403()
 

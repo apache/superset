@@ -271,6 +271,18 @@ type XAxisFormatterFn =
   | ((value: number | string) => string);
 
 /**
+ * Preserve the formatter ID that ECharts uses to cache rendered labels.
+ */
+function copyFormatterId(
+  wrapper: (value: number | string) => string,
+  formatter: XAxisFormatterFn | undefined,
+): void {
+  if (typeof formatter === 'function' && 'id' in formatter) {
+    (wrapper as { id?: unknown }).id = (formatter as { id?: unknown }).id;
+  }
+}
+
+/**
  * Wraps an x-axis time formatter so that consecutive ticks that format to
  * identical text are blanked (e.g. the boundary label forced by
  * showMaxLabel duplicating the last real tick).
@@ -310,9 +322,7 @@ export function createDedupXAxisFormatter(
     lastLabel = label;
     return label;
   };
-  if (typeof xAxisFormatter === 'function' && 'id' in xAxisFormatter) {
-    (wrapper as { id?: unknown }).id = (xAxisFormatter as { id?: unknown }).id;
-  }
+  copyFormatterId(wrapper, xAxisFormatter);
   return wrapper;
 }
 
@@ -461,9 +471,7 @@ export function createSpacedXAxisFormatter(
   };
   // The renderer supplies live axis geometry so zoom and pan share the same spacing.
   wrapper.getAxisLayout = undefined;
-  if (typeof xAxisFormatter === 'function' && 'id' in xAxisFormatter) {
-    (wrapper as { id?: unknown }).id = (xAxisFormatter as { id?: unknown }).id;
-  }
+  copyFormatterId(wrapper, xAxisFormatter);
   return wrapper;
 }
 
@@ -523,4 +531,26 @@ export function getXAxisDomain(
     });
   });
   return [domainMin, domainMax];
+}
+
+/** Wraps a time formatter to floor only ticks outside the data extent. */
+export function createPaddedExtentFloorFormatter(
+  formatter: XAxisFormatterFn | undefined,
+  domainMin: number | undefined,
+  domainMax: number | undefined,
+): (value: number | string) => string {
+  const wrapper = (value: number | string) => {
+    if (
+      typeof value === 'number' &&
+      formatter &&
+      (value < (domainMin ?? -Infinity) || value > (domainMax ?? Infinity))
+    ) {
+      return formatter(Math.floor(value / 1000) * 1000);
+    }
+    return typeof formatter === 'function'
+      ? (formatter as Function)(value)
+      : String(value);
+  };
+  copyFormatterId(wrapper, formatter);
+  return wrapper;
 }

@@ -253,7 +253,7 @@ def test_apply_client_processing_temporal_pivot_totals(
 
 def test_apply_client_processing_pivot_unknown_metric_raises_validation_error() -> None:
     """A metric/column label absent from the query result is a bad request,
-    not an unhandled 500 (SUPERSET-PYTHON-1CG5)."""
+    not an unhandled 500."""
     source = pd.DataFrame(
         {
             "region": ["east", "west"],
@@ -1032,7 +1032,7 @@ def test_pivot_df_single_row_null_mix_values_strings():
 
 
 def test_pivot_df_aggregates_duplicate_group_with_mixed_string_metric():
-    """https://preset-inc.sentry.io/issues/7874953952/ (SUPERSET-PYTHON-1D8M)
+    """A duplicate pivot group mixing a string metric with numbers must not raise.
 
     A literal "NULL" string alongside real numbers in the same metric column
     is harmless as long as every pivot cell has at most one source row: the
@@ -4888,6 +4888,29 @@ def test_table_derived_small_number_format_uses_its_own_currency() -> None:
     assert formatted["% My Metric"].tolist() == ["$ 10.0"]
 
 
+def test_table_derived_small_number_format_blank_and_cleared_currency() -> None:
+    """
+    A blank small-number format is unset, and a cleared currency drops ``$``.
+
+    The blank case needs a value the raw fallback and SMART_NUMBER render
+    differently, or an unstripped blank would pass unnoticed. A ``currencyFormat``
+    object, even an empty one, makes ``getSmallNumberFormatter`` build a
+    ``CurrencyFormatter``, which strips ``$``; without one the ``$`` stays.
+    """
+    df = pd.DataFrame({"m": [0.123456], "m__P1D": [0]})
+    column_config = {
+        "Main m": {"d3SmallNumberFormat": "$.2f", "currencyFormat": {}},
+        "# m": {"d3SmallNumberFormat": "$.2f"},
+        "△ m": {"d3SmallNumberFormat": "  "},
+    }
+
+    formatted = table(df, comparison_form_data(column_config=column_config))
+
+    assert formatted["Main m"].tolist() == ["0.12"]
+    assert formatted["# m"].tolist() == ["$0.00"]
+    assert formatted["△ m"].tolist() == ["0.1235"]
+
+
 def test_table_derives_for_a_verbose_renamed_metric() -> None:
     """
     The offset is read off the query's labels, not the verbose ones.
@@ -6764,6 +6787,41 @@ def _assert_xlsx_client_processing(index: bool) -> None:
     else:
         assert query["indexnames"] == [0, 1]
     assert query["rowcount"] == 2
+
+
+@with_config({"EXCEL_EXPORT": {"index": False}})
+def test_apply_client_processing_xlsx_attaches_table_cell_bars() -> None:
+    """Table XLSX export should carry Excel data bars when show_cell_bars is on."""
+    source_df = pd.DataFrame({"city": ["Paris", "London"], "value": [10, 20]})
+    result = {
+        "queries": [
+            {
+                "result_format": ChartDataResultFormat.XLSX,
+                "data": excel.df_to_excel(source_df, index=False),
+            }
+        ]
+    }
+    form_data = {
+        "viz_type": "table",
+        "columns": ["city", "value"],
+        "metrics": ["value"],
+        "show_cell_bars": True,
+        "conditional_formatting": [],
+    }
+
+    processed_result = apply_client_processing(result, form_data)
+    from openpyxl import load_workbook
+    from openpyxl.worksheet.worksheet import Worksheet
+
+    sheet: Worksheet = load_workbook(
+        BytesIO(processed_result["queries"][0]["data"])
+    ).active
+    types = [
+        rule.type
+        for cf_list in sheet.conditional_formatting._cf_rules.values()  # noqa: SLF001
+        for rule in cf_list
+    ]
+    assert "dataBar" in types
 
 
 @with_config({"EXCEL_EXPORT": {"index": True}})
