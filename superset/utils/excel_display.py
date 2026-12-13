@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Mapping
 
+import pandas as pd
 from openpyxl.reader.excel import load_workbook
 from openpyxl.styles import Alignment
 
