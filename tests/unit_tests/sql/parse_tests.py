@@ -41,6 +41,7 @@ from superset.sql.parse import (
     _EXPRESSION_CONTEXT,
     _find_last_token_node,
     _get_select_trailing_child,
+    _projection_end,
     _public_comment_table,
     _token_gaps,
     BaseSQLStatement,
@@ -3001,6 +3002,59 @@ def test_check_functions_present_session_parameter(
     `SELECT @@version` / `SELECT @@hostname` in MySQL.
     """
     assert SQLScript(sql, engine).check_functions_present(functions) == expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine, functions, expected",
+    [
+        # Postgres evaluates bare ``user`` and ``current_role`` as
+        # ``current_user``; sqlglot parses them as column references.
+        ("SELECT user", "postgresql", {"current_user"}, {"current_user"}),
+        ("SELECT user", "postgresql", {"user"}, {"user"}),
+        ("SELECT USER FROM t", "postgresql", {"current_user"}, {"current_user"}),
+        (
+            "SELECT 1 FROM t WHERE owner = user",
+            "postgresql",
+            {"current_user"},
+            {"current_user"},
+        ),
+        ("SELECT current_role", "postgresql", {"current_user"}, {"current_user"}),
+        # Forms sqlglot already parses as function nodes keep matching.
+        ("SELECT current_user", "postgresql", {"current_user"}, {"current_user"}),
+        ("SELECT session_user", "postgresql", {"session_user"}, {"session_user"}),
+        ("SELECT CURRENT_USER()", "mysql", {"current_user"}, {"current_user"}),
+        # T-SQL ``USER`` is equivalent to ``USER_NAME()``.
+        ("SELECT user", "mssql", {"user_name"}, {"user_name"}),
+        ("SELECT user FROM dual", "oracle", {"user"}, {"user"}),
+        # Quoted or qualified references are columns, not functions.
+        ('SELECT "user" FROM t', "postgresql", {"current_user", "user"}, set()),
+        ("SELECT t.user FROM t", "postgresql", {"current_user", "user"}, set()),
+        ('SELECT "current_role" FROM t', "postgresql", {"current_user"}, set()),
+        ("SELECT [user] FROM t", "mssql", {"user_name"}, set()),
+        # Similarly named identifiers do not match.
+        ("SELECT user_id, username FROM t", "postgresql", {"current_user"}, set()),
+        # MySQL requires parentheses for USER(), so a bare ``user`` is a column.
+        ("SELECT user FROM t", "mysql", {"user"}, set()),
+        ("SELECT `user` FROM t", "mysql", {"user"}, set()),
+        ("SELECT user()", "mysql", {"user"}, {"user"}),
+        # Statement forms are matched by their leading keyword.
+        ("KILL 123", "mysql", {"kill"}, {"kill"}),
+        ("KILL QUERY 123", "mysql", {"kill"}, {"kill"}),
+        ("KILL CONNECTION 123", "mysql", {"kill"}, {"kill"}),
+        ("SELECT 1; KILL 123", "mysql", {"kill"}, {"kill"}),
+        ("KILL 123", "mysql", {"sleep"}, set()),
+        ("VACUUM t", "postgresql", {"vacuum"}, {"vacuum"}),
+        ("VACUUM t", "postgresql", {"pg_sleep"}, set()),
+    ],
+)
+def test_get_disallowed_functions_niladic_and_statements(
+    sql: str, engine: str, functions: set[str], expected: set[str]
+) -> None:
+    """
+    Niladic functions written without parentheses and statement forms such as
+    ``KILL`` are matched against the configured function names.
+    """
+    assert SQLScript(sql, engine).get_disallowed_functions(functions) == expected
 
 
 @pytest.mark.parametrize(
@@ -7716,6 +7770,60 @@ def test_process_jinja_sql_renders_exactly_once(mocker: MockerFixture) -> None:
     assert Table("granted") in result.tables
 
 
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_process_jinja_sql_parses_rendered_sql_as_is(mocker: MockerFixture) -> None:
+    """
+    With ``rendered_sql``, that text is parsed exactly as given, even when it
+    still contains Jinja syntax, and the template is not rendered.
+    """
+    database = mocker.MagicMock(backend="postgresql")
+    database.db_engine_spec.engine = "postgresql"
+    processor = JinjaTemplateProcessor(database)
+    render = mocker.patch.object(processor, "get_template_context")
+    mocker.patch(
+        "superset.jinja_context.get_template_processor",
+        return_value=processor,
+    )
+    rendered_sql = (
+        "SELECT * FROM granted /* {% if 0 %} */ "
+        "UNION SELECT * FROM restricted /* {% endif %} */"
+    )
+
+    result = process_jinja_sql(
+        sql="SELECT * FROM {{ 'granted' }}",
+        database=database,
+        rendered_sql=rendered_sql,
+    )
+
+    render.assert_not_called()
+    assert result.tables == {Table("granted"), Table("restricted")}
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@pytest.mark.parametrize("engine", ["hive", "presto", "trino"])
+def test_process_jinja_sql_rendered_sql_keeps_partition_macro_tables(
+    mocker: MockerFixture,
+    engine: str,
+) -> None:
+    """
+    The table a partition macro names is read from the template, since the
+    rendered text only holds the value the macro returned. An empty
+    ``rendered_sql`` yields only those tables.
+    """
+    database = mocker.MagicMock(backend=engine)
+    sql = "SELECT * FROM t WHERE ds = '{{ ENGINE.latest_partition('foo.bar') }}'"
+    sql = sql.replace("ENGINE", engine)
+
+    assert process_jinja_sql(
+        sql=sql,
+        database=database,
+        rendered_sql="SELECT * FROM t WHERE ds = '2024-01-01'",
+    ).tables == {Table("t"), Table(table="bar", schema="foo")}
+    assert process_jinja_sql(sql=sql, database=database, rendered_sql="").tables == {
+        Table(table="bar", schema="foo")
+    }
+
+
 @pytest.mark.parametrize(
     "sql, engine, expected",
     [
@@ -10391,3 +10499,109 @@ def test_has_mutation_in_bigquery_load_data(operation: str) -> None:
 def test_has_opaque_scripting_body(engine: str, sql: str, expected: bool) -> None:
     """Only SQL control flow with unmodeled bodies is unsafe to inspect for reruns."""
     assert SQLScript(sql, engine).has_opaque_scripting_body() is expected
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            "SELECT count(*) FROM nation",
+            "SELECT count(*) AS _col0 FROM nation",
+        ),
+        (
+            "SELECT (count(*)), ((1 + 2)) FROM nation",
+            "SELECT (count(*)) AS _col0, ((1 + 2)) AS _col1 FROM nation",
+        ),
+        (
+            "SELECT name, (SELECT DISTINCT max(x) FROM t) FROM nation",
+            "SELECT name, (SELECT DISTINCT max(x) FROM t) AS _col1 FROM nation",
+        ),
+        (
+            "SELECT (SELECT 1) FROM t",
+            "SELECT (SELECT 1) AS _col0 FROM t",
+        ),
+        (
+            "SELECT 1 UNION SELECT 2",
+            "SELECT 1 AS _col0 UNION SELECT 2",
+        ),
+        (
+            "SELECT count(*) FROM t WHERE x > 0 ORDER BY 1 LIMIT 5",
+            "SELECT count(*) AS _col0 FROM t WHERE x > 0 ORDER BY 1 LIMIT 5",
+        ),
+    ],
+)
+def test_alias_unnamed_projections(sql: str, expected: str) -> None:
+    """
+    Unaliased projections of the outermost SELECT get a positional alias,
+    inserted right after the projection's last token in the original text,
+    including the parentheses and subquery keywords that open it.
+    """
+    statement = SQLStatement(sql, "trino")
+    assert statement.alias_unnamed_projections(sql, "_col") == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT count(*) AS cnt, name FROM nation",
+        "SELECT *, count(*) FROM nation",
+        "SELECT count(*) FROM t GROUP BY _COL0",
+        "INSERT INTO t SELECT count(*) FROM nation",
+    ],
+)
+def test_alias_unnamed_projections_unchanged(sql: str) -> None:
+    """
+    Nothing is aliased when every projection has a name, when there's a star,
+    when a positional name is already in use (matched case-insensitively), or
+    when the statement isn't a SELECT.
+    """
+    statement = SQLStatement(sql, "trino")
+    assert statement.alias_unnamed_projections(sql, "_col") == sql
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # the tokenizer rejects the text
+        "SELECT count(*) FROM nation WHERE name = 'unterminated",
+        # the projection's first token isn't where the parse put it
+        "SELECT  count(*) FROM nation",
+        # a parenthesis closes before the projection's own tokens end
+        "SELECT )ount(*) FROM nation",
+        # the text ends with a parenthesis still open
+        "SELECT count(*",
+        # the alias lands where the text no longer parses
+        "SELECT count(*) FROM nation WHERE (",
+        # the alias lands but the result is a different statement
+        "SELECT count(*) FROM region",
+    ],
+)
+def test_alias_unnamed_projections_text_mismatch(text: str) -> None:
+    """
+    When the text doesn't line up with the parsed statement, the aliases can't
+    be placed with certainty and the text is returned unchanged.
+    """
+    statement = SQLStatement("SELECT count(*) FROM nation", "trino")
+    assert statement.alias_unnamed_projections(text, "_col") == text
+
+
+def test_alias_unnamed_projections_unknown_engine(mocker: MockerFixture) -> None:
+    """A dialect SQLGlot can't load for tokenizing leaves the SQL unchanged."""
+    sql = "SELECT count(*) FROM nation"
+    statement = SQLStatement(sql, "trino")
+    mocker.patch(
+        "superset.sql.parse.Dialect.get_or_raise", side_effect=ValueError("nope")
+    )
+    assert statement.alias_unnamed_projections(sql, "_col") == sql
+
+
+def test_projection_end_without_positions() -> None:
+    """A projection built outside a parse has no positions to locate it by."""
+    tokens = Dialect.get_or_raise("trino").tokenize("SELECT 1")
+    assert _projection_end(tokens, exp.Literal.number(1)) is None
+
+
+def test_has_aliases_not_a_select() -> None:
+    """A statement without an outermost SELECT can't be checked for aliases."""
+    statement = SQLStatement("SHOW TABLES", "trino")
+    assert statement._has_aliases("SHOW TABLES", {0: "_col0"}) is False

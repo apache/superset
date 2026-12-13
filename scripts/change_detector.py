@@ -33,6 +33,14 @@ MAX_RETRIES: int = 4
 RETRY_BACKOFF_SECONDS: int = 2
 REQUEST_TIMEOUT_SECONDS: int = 30
 ZERO_SHA = "0" * 40
+# Returned by last_evaluated_sha() when no earlier run covered anything (every
+# run it can see was cancelled), so callers check everything instead of only
+# the latest push.
+EVALUATE_ALL = "all"
+# How many of a workflow's earlier push runs last_evaluated_sha() looks at.
+# The API's maximum page size, so a long queue of collapsed pushes still
+# leaves a run that ran within reach.
+RUNS_PER_PAGE: int = 100
 # GitHub returns 429 when throttling, which is transient and worth retrying
 # alongside 5xx server errors. It also returns 403 for two very different
 # reasons — a secondary rate limit, and a token missing the required scope —
@@ -374,9 +382,20 @@ def last_evaluated_sha(repo: str, sha: str, before_sha: str) -> str:
 
     Walks this workflow's push runs on the branch, newest first, and returns
     the head of the first earlier run that was not cancelled (it ran, or is
-    running, against everything up to its head). Falls back to `before_sha`
-    when there is no such run or the API cannot answer, which is the diff a
-    run gets without collapsing.
+    running, against everything up to its head). "Not cancelled" is taken as
+    "evaluated": a run that failed before its suites ran (a checkout or runner
+    failure) still counts as covering its head. It shows as failed on the
+    branch, and re-running it recomputes the base.
+
+    Returns `EVALUATE_ALL` when every earlier run listed was cancelled, or
+    when the API cannot answer: either way the last run that covered anything
+    is out of reach, so diffing from `before_sha` could skip the replaced
+    pushes for good. Falls back to `before_sha` only when there are no
+    earlier runs, which is the diff a run gets without collapsing.
+
+    Re-running an old push run keeps its `push` event and ref, so it joins
+    the branch's concurrency group and can replace the newest pending run;
+    the tip then waits for the next push.
     """
     workflow_ref = os.getenv("GITHUB_WORKFLOW_REF", "")
     branch = os.getenv("GITHUB_REF_NAME", "")
@@ -386,21 +405,55 @@ def last_evaluated_sha(repo: str, sha: str, before_sha: str) -> str:
     workflow = workflow_ref.split("@", 1)[0].rsplit("/", 1)[-1]
     url = (
         f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/runs"
-        f"?branch={quote(branch, safe='')}&event=push&per_page=30"
+        f"?branch={quote(branch, safe='')}&event=push&per_page={RUNS_PER_PAGE}"
     )
     try:
         runs = fetch_files_github_api(url)["workflow_runs"]
     except (HTTPError, URLError, KeyError, TypeError, ValueError) as err:
-        print(f"Could not list earlier runs ({err}); diffing from {before_sha}")
-        return before_sha
-    for run in runs:
-        if run["id"] >= int(run_id) or run.get("conclusion") == "cancelled":
+        print(f"Could not list earlier runs ({err}); checking everything")
+        return EVALUATE_ALL
+    earlier_runs = [run for run in runs if run["id"] < int(run_id)]
+    for run in earlier_runs:
+        if run.get("conclusion") == "cancelled":
             continue
         if run["head_sha"] in (sha, before_sha):
             return before_sha
         print(f"Run {run['id']} last covered {run['head_sha']}; diffing from there")
         return run["head_sha"]
+    if earlier_runs:
+        print(
+            f"All {len(earlier_runs)} earlier runs were cancelled; checking everything"
+        )
+        return EVALUATE_ALL
     return before_sha
+
+
+def push_changed_files(repo: str, sha: str) -> Optional[List[str]]:
+    """Files a push event changes, or None when every group should run."""
+    event = get_push_event()
+    before_sha = event.get("before")
+    if (
+        before_sha
+        and before_sha != ZERO_SHA
+        and os.getenv("CHANGE_DETECTOR_SINCE_LAST_RUN") == "true"
+    ):
+        before_sha = last_evaluated_sha(repo, sha, before_sha)
+    if before_sha == EVALUATE_ALL:
+        # No earlier run in reach covered anything, so the replaced pushes
+        # can't be diffed: every group is changed.
+        print("no earlier run covered this branch, assuming all changed")
+        return None
+    if event.get("forced") or before_sha == ZERO_SHA:
+        # A force push rewrites history, so `before...after` diffs against
+        # the merge base and can miss changes. A zero `before` (a new
+        # branch's first push) has no base to compare against. Treat both
+        # like workflow_dispatch/schedule: every group is changed.
+        print("forced or new-branch push, assuming all changed")
+        return None
+    files = changed_files_push(repo, sha, before_sha)
+    print("Files touched by push:")
+    print_files(files)
+    return files
 
 
 def main(event_type: str, sha: str, repo: str) -> None:
@@ -416,25 +469,7 @@ def main(event_type: str, sha: str, repo: str) -> None:
             print_files(files)
 
     elif event_type == "push":
-        event = get_push_event()
-        before_sha = event.get("before")
-        if (
-            before_sha
-            and before_sha != ZERO_SHA
-            and os.getenv("CHANGE_DETECTOR_SINCE_LAST_RUN") == "true"
-        ):
-            before_sha = last_evaluated_sha(repo, sha, before_sha)
-        if event.get("forced") or before_sha == ZERO_SHA:
-            # A force push rewrites history, so `before...after` diffs against
-            # the merge base and can miss changes. A zero `before` (a new
-            # branch's first push) has no base to compare against. Treat both
-            # like workflow_dispatch/schedule: every group is changed.
-            print("forced or new-branch push, assuming all changed")
-            files = None
-        else:
-            files = changed_files_push(repo, sha, before_sha)
-            print("Files touched by push:")
-            print_files(files)
+        files = push_changed_files(repo, sha)
 
     elif event_type in ("workflow_dispatch", "schedule"):
         # Manual or cron-triggered runs aren't tied to a specific diff, so

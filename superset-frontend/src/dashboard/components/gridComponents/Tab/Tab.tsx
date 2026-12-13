@@ -27,6 +27,7 @@ import {
 } from 'react';
 import classNames from 'classnames';
 import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import { css, styled } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 
@@ -35,6 +36,7 @@ import { setEditMode, onRefresh } from 'src/dashboard/actions/dashboardState';
 import getChartIdsFromComponent from 'src/dashboard/util/getChartIdsFromComponent';
 import DashboardComponent from 'src/dashboard/containers/DashboardComponent';
 import AnchorLink from 'src/dashboard/components/AnchorLink';
+import TabUrlNameSettings from './TabUrlNameSettings';
 import { Typography } from '@superset-ui/core/components/Typography';
 import { ensureAppRoot } from 'src/utils/navigationUtils';
 import {
@@ -152,7 +154,7 @@ interface DragDropChildProps {
 }
 
 const Tab = (props: TabProps): ReactElement => {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const canEdit = useSelector(
     (state: RootState) => state.dashboardInfo.dash_edit_perm,
   );
@@ -472,6 +474,12 @@ const Tab = (props: TabProps): ReactElement => {
             editing={editMode && isFocused}
             onEditingChange={onTabTitleEditingChange}
           />
+          {editMode && (
+            <TabUrlNameSettings
+              component={component}
+              updateComponents={props.updateComponents}
+            />
+          )}
           {!editMode && !embeddedMode && (
             <AnchorLink
               id={component.id}
@@ -497,6 +505,7 @@ const Tab = (props: TabProps): ReactElement => {
       props.isHighlighted,
       props.dashboardId,
       props.onTabTitleEditingChange,
+      props.updateComponents,
       handleChangeText,
     ],
   );

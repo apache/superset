@@ -29,7 +29,7 @@ import rison
 from freezegun import freeze_time
 from sqlalchemy.sql import func, and_
 
-from superset import db
+from superset import db, security_manager
 from superset.models.core import Database
 from superset.models.core import FavStar
 from superset.models.sql_lab import SavedQuery
@@ -1207,3 +1207,56 @@ class TestSavedQueryApi(SupersetTestCase):
         db.session.delete(saved_query)
         db.session.delete(database)
         db.session.commit()
+
+    def test_saved_query_kept_when_its_owner_is_deleted(self) -> None:
+        """
+        Saved Query API: a deleted user's saved query is kept, and only
+        admins can still edit or delete it
+        """
+        username = "saved_query_owner_to_delete"
+        self.create_user_with_roles(username, ["Gamma", "sql_lab"])
+        self.login(username)
+        rv = self.client.post(
+            "api/v1/saved_query/",
+            json={
+                "label": "left behind",
+                "sql": "SELECT 1",
+                "schema": "schema1",
+                "db_id": get_example_database().id,
+            },
+        )
+        assert rv.status_code == 201
+        query_id = json.loads(rv.data.decode("utf-8"))["id"]
+        uri = f"api/v1/saved_query/{query_id}"
+        self.logout()
+
+        try:
+            self.login(ADMIN_USERNAME)
+            user_id = self.get_user(username).id
+            rv = self.client.delete(f"api/v1/security/users/{user_id}")
+            assert rv.status_code == 200
+            db.session.expire_all()
+            query = db.session.query(SavedQuery).get(query_id)
+            assert query is not None
+            assert query.created_by_fk is None
+
+            assert self.client.get(uri).status_code == 200
+            assert self.client.put(uri, json={"label": "renamed"}).status_code == 200
+            self.logout()
+
+            self.login(GAMMA_SQLLAB_USERNAME)
+            assert self.client.get(uri).status_code == 404
+            assert self.client.put(uri, json={"label": "mine"}).status_code == 404
+            assert self.client.delete(uri).status_code == 404
+            self.logout()
+
+            self.login(ADMIN_USERNAME)
+            assert self.client.delete(uri).status_code == 200
+            db.session.expire_all()
+            assert db.session.query(SavedQuery).get(query_id) is None
+        finally:
+            if query := db.session.query(SavedQuery).get(query_id):
+                db.session.delete(query)
+            if user := security_manager.find_user(username):
+                db.session.delete(user)
+            db.session.commit()

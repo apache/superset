@@ -1659,7 +1659,8 @@ def test_convert_value_for_column_non_uuid(app_context: Session) -> None:
 
     # Test with string that can be converted to int
     converted = UserDAO._convert_value_for_column(id_column, "456")
-    assert converted == "456"  # Should return as-is if not UUID column
+    assert converted == 456  # Numeric strings are coerced for integer columns
+    assert UserDAO._convert_value_for_column(id_column, "1_0") is None
 
     # Get a string column
     username_column = User.username

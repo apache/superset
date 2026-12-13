@@ -39,6 +39,7 @@ import {
   LabelPositionEnum,
 } from '../../src';
 import transformProps from '../../src/MixedTimeseries/transformProps';
+import * as formatters from '../../src/utils/formatters';
 import {
   DEFAULT_FORM_DATA,
   EchartsMixedTimeseriesFormData,
@@ -1392,10 +1393,79 @@ const createTemporalMixedChartProps = (timeFormat: string) => {
   });
 };
 
+test('scans the x-axis extent only for a time axis', () => {
+  // Epoch-looking x values still belong to a numeric column.
+  const nonTemporalRows = [
+    { __timestamp: 1745784000000, metric: 10 },
+    { __timestamp: 1745870400000, metric: 20 },
+  ];
+  const nonTemporalQueryData = createTestQueryData(nonTemporalRows, {
+    colnames: ['__timestamp', 'metric'],
+    coltypes: [GenericDataType.Numeric, GenericDataType.Numeric],
+    label_map: { __timestamp: ['__timestamp'], metric: ['metric'] },
+  });
+  const nonTemporalProps = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    defaultQueriesData: [nonTemporalQueryData, nonTemporalQueryData],
+    formData: {
+      ...formData,
+      x_axis: '__timestamp',
+      metrics: ['metric'],
+      metricsB: ['metric'],
+      groupby: [],
+      groupbyB: [],
+    },
+    queriesData: [nonTemporalQueryData, nonTemporalQueryData],
+  });
+
+  const getXAxisDomainSpy = jest.spyOn(formatters, 'getXAxisDomain');
+  try {
+    const { echartOptions } = transformProps(nonTemporalProps);
+    const xAxis = echartOptions.xAxis as { type: string };
+
+    expect(xAxis.type).not.toBe(AxisType.Time);
+    // A scan would walk both query results without using the extent.
+    expect(getXAxisDomainSpy).not.toHaveBeenCalled();
+
+    const temporal = transformProps(createTemporalMixedChartProps('%Y'));
+    expect(temporal.echartOptions.xAxis).toMatchObject({ type: AxisType.Time });
+    expect(getXAxisDomainSpy).toHaveBeenCalledTimes(1);
+  } finally {
+    getXAxisDomainSpy.mockRestore();
+  }
+});
+
 test('x-axis forces showMinLabel for time grains so the beginning date stays visible (mixed)', () => {
   const xAxis = transformProps(createTemporalMixedChartProps('smart_date'))
     .echartOptions.xAxis as any;
   expect(xAxis.axisLabel.showMinLabel).toBe(true);
+});
+
+test('floors a forced boundary beyond the mixed chart data extent', () => {
+  const { echartOptions } = transformProps(
+    createTemporalMixedChartProps('%Y.%L'),
+  );
+  const xAxis = echartOptions.xAxis as {
+    axisLabel: {
+      formatter: ReturnType<typeof formatters.createSpacedXAxisFormatter>;
+    };
+  };
+  const { formatter } = xAxis.axisLabel;
+  // %L exposes whether the forced boundary bypasses the padding formatter.
+  const min = Date.UTC(2003, 4, 1);
+  const paddedMax = Date.UTC(2006, 0, 1) + 943;
+  formatter.getAxisLayout = () => ({
+    domainMin: min,
+    domainMax: paddedMax,
+    plotWidthPx: 800,
+    minLabelValue: min,
+    maxLabelValue: paddedMax,
+  });
+
+  expect(formatter(paddedMax)).toBe('2006.000');
 });
 
 test('x-axis dedup keeps the forced min label when the endpoints format identically (mixed)', () => {
@@ -1468,6 +1538,9 @@ test('#39899 - x-axis dates do not overlap and last label stays visible at 0° r
       metricsB: ['sum__num'],
       groupby: [],
       groupbyB: [],
+      // Bars skip the edge alignment (#46744), so keep both queries as lines
+      // to check alignMaxLabel here.
+      seriesTypeB: EchartsTimeseriesSeriesType.Line,
       xAxisLabelRotation: 0,
       // showMaxLabel (and therefore hideOverlap: false) only activates when
       // a time grain resolves, so this needs one set to actually exercise
@@ -1518,6 +1591,91 @@ test('#39899 - x-axis dates do not overlap and last label stays visible at 0° r
   expect(axisLabel.showMaxLabel).toBe(true);
   expect(axisLabel.alignMaxLabel).toBe('right');
   expect(axisLabel.hideOverlap).toBe(false);
+});
+
+test('#46744 - boundary label alignment is skipped when either query is drawn as bars wide enough for the labels (mixed)', () => {
+  const rows = Array.from({ length: 6 }, (_, i) => ({
+    __timestamp: Date.UTC(2019 + i, 0, 1),
+    sum__num: 100 + i,
+  }));
+  const queryData = createTestQueryData(rows, {
+    colnames: ['__timestamp', 'sum__num'],
+    coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+    label_map: { __timestamp: ['__timestamp'], sum__num: ['sum__num'] },
+  });
+  const getAxisLabel = (
+    seriesType: EchartsTimeseriesSeriesType,
+    seriesTypeB: EchartsTimeseriesSeriesType,
+    data = queryData,
+    timeGrainSqla: TimeGranularity = TimeGranularity.YEAR,
+  ) => {
+    const chartProps = createEchartsTimeseriesTestChartProps<
+      EchartsMixedTimeseriesFormData,
+      EchartsMixedTimeseriesProps
+    >({
+      ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+      defaultQueriesData: [data, data],
+      formData: {
+        ...formData,
+        x_axis: '__timestamp',
+        metrics: ['sum__num'],
+        metricsB: ['sum__num'],
+        groupby: [],
+        groupbyB: [],
+        seriesType,
+        seriesTypeB,
+        xAxisLabelRotation: 0,
+        timeGrainSqla,
+      },
+      queriesData: [data, data],
+    });
+    const { echartOptions } = transformProps(chartProps);
+    return (echartOptions.xAxis as Record<string, any>).axisLabel;
+  };
+
+  const barA = getAxisLabel(
+    EchartsTimeseriesSeriesType.Bar,
+    EchartsTimeseriesSeriesType.Line,
+  );
+  const barB = getAxisLabel(
+    EchartsTimeseriesSeriesType.Line,
+    EchartsTimeseriesSeriesType.Bar,
+  );
+  [barA, barB].forEach(axisLabel => {
+    expect(axisLabel.alignMinLabel).toBeUndefined();
+    expect(axisLabel.alignMaxLabel).toBeUndefined();
+    expect(axisLabel.showMinLabel).toBe(true);
+    expect(axisLabel.showMaxLabel).toBe(true);
+  });
+
+  const lines = getAxisLabel(
+    EchartsTimeseriesSeriesType.Line,
+    EchartsTimeseriesSeriesType.Line,
+  );
+  expect(lines.alignMinLabel).toBe('left');
+  expect(lines.alignMaxLabel).toBe('right');
+
+  // Daily bars over a few months are narrower than the boundary labels, so
+  // centering those would clip them; the edge alignment stays.
+  const dayData = createTestQueryData(
+    Array.from({ length: 92 }, (_, i) => ({
+      __timestamp: Date.UTC(2024, 9, 1 + i),
+      sum__num: 100 + i,
+    })),
+    {
+      colnames: ['__timestamp', 'sum__num'],
+      coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+      label_map: { __timestamp: ['__timestamp'], sum__num: ['sum__num'] },
+    },
+  );
+  const denseBars = getAxisLabel(
+    EchartsTimeseriesSeriesType.Bar,
+    EchartsTimeseriesSeriesType.Line,
+    dayData,
+    TimeGranularity.DAY,
+  );
+  expect(denseBars.alignMinLabel).toBe('left');
+  expect(denseBars.alignMaxLabel).toBe('right');
 });
 
 test('#39899 - closely spaced x-axis time labels do not visually overlap (mixed)', () => {

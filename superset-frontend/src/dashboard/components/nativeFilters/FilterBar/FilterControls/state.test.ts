@@ -17,10 +17,8 @@
  * under the License.
  */
 import { renderHook } from '@testing-library/react';
-import { Provider } from 'react-redux';
+import { createWrapper } from 'spec/helpers/testing-library';
 import createMockStore from 'redux-mock-store';
-import { createElement } from 'react';
-import type { ReactNode } from 'react';
 import type {
   DataMaskStateWithId,
   QueryObjectFilterClause,
@@ -33,11 +31,11 @@ import { useFilterDependencies, useTransitiveParentIds } from './state';
 
 const mockStore = createMockStore([]);
 
-const buildWrapper = (filters: FilterConfigMap) => {
-  const store = mockStore({ nativeFilters: { filters } });
-  return ({ children }: { children: ReactNode }) =>
-    createElement(Provider, { store }, children);
-};
+const buildWrapper = (filters: FilterConfigMap) =>
+  createWrapper({
+    useRedux: true,
+    store: mockStore({ nativeFilters: { filters } }),
+  });
 
 test('resolveTransitiveParentIds returns empty for a filter with no parents', () => {
   expect(
