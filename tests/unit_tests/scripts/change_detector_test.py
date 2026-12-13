@@ -693,6 +693,21 @@ def test_sdk_changes_trigger_python_unit_workflow(path: str) -> None:
     ("path", "expected"),
     [
         ("superset/tasks/async_queries.py", True),
+        ("superset/tasks/api.py", True),
+        ("superset/commands/tasks/cancel.py", True),
+        ("superset/daos/tasks.py", True),
+        ("superset/models/tasks.py", True),
+        ("superset/coordination/cache_backend.py", True),
+        ("superset-core/src/superset_core/tasks/types.py", True),
+        ("tests/integration_tests/superset_test_config.py", True),
+        ("tests/integration_tests/superset_test_config_gaq.py", True),
+        ("superset-frontend/src/hooks/useTabId.ts", True),
+        (
+            "superset-frontend/src/dashboard/components/nativeFilters/"
+            "FilterBar/FilterControls/FilterValue.tsx",
+            True,
+        ),
+        ("superset-frontend/src/SqlLab/actions/sqlLab.ts", True),
         ("superset-frontend/src/middleware/asyncEvent.ts", True),
         ("superset/charts/data/api.py", True),
         (
@@ -711,6 +726,9 @@ def test_sdk_changes_trigger_python_unit_workflow(path: str) -> None:
         ("superset/app.py", False),
         ("superset-frontend/src/dashboard/components/Header/index.tsx", False),
         ("superset/mcp_service/chart/tool/get_chart_info.py", False),
+        # The suite runs with WEBSOCKET_ENABLE off, so the websocket server
+        # alone never changes its outcome.
+        ("superset-websocket/src/index.ts", False),
     ],
 )
 def test_e2e_async_queries_group(path: str, expected: bool) -> None:
