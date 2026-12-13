@@ -274,6 +274,7 @@ def scan_dashboard_filters(
 def _expand(
     names: frozenset[str], wanted: set[str], derived: dict[str, frozenset[str]]
 ) -> set[str]:
+    """Wanted columns in ``names``, plus those behind derived names in it."""
     found = set(names & wanted)
     for name in names:
         found |= derived.get(name, frozenset())
@@ -287,6 +288,11 @@ def _dataset_references(
     list[tuple[str, frozenset[str]]],
     dict[str, frozenset[str]],
 ]:
+    """Calculated columns and metrics referencing a wanted column.
+
+    Also returns the wanted columns behind each calculated column and metric
+    name, so a chart or metric using one of them by name is reported too.
+    """
     derived: dict[str, frozenset[str]] = {}
     calculated: list[tuple[str, frozenset[str]]] = []
     for column in dataset.columns:
