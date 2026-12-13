@@ -532,6 +532,56 @@ def test_normalize_dttm_col_with_anchor_time_shift() -> None:
     assert df["date_col"][1] - df["date_col"][0] == pd.Timedelta(hours=12)
 
 
+def test_normalize_dttm_col_with_day_time_shift_across_dst() -> None:
+    """Day shifts preserve the local clock time across DST boundaries.
+
+    A "1 day" shift is a calendar operation, matching the offset
+    alignment paths, so tz-aware values keep their wall-clock time and
+    span 23 elapsed hours at spring-forward and 25 at fall-back instead
+    of a fixed 24.
+    """
+    df = pd.DataFrame(
+        {
+            "date_col": pd.to_datetime(
+                ["2024-03-09 12:00:00", "2024-11-02 12:00:00"]
+            ).tz_localize("America/New_York")
+        }
+    )
+    dttm_cols = (
+        DateColumn(col_label="date_col", timestamp_format=None, time_shift="1 day"),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert [ts.strftime("%Y-%m-%d %H:%M %z") for ts in df["date_col"]] == [
+        "2024-03-10 12:00 -0400",
+        "2024-11-03 12:00 -0500",
+    ]
+
+
+def test_normalize_dttm_col_with_constant_phrase_time_shift() -> None:
+    """Constant phrases outside the ago/later form shift per row.
+
+    "1 month from now" misses the ``DateOffset`` path but shifts every
+    source time by the same calendar amount, so it is applied per value
+    with month-end clamping; nulls stay null.
+    """
+    df = pd.DataFrame({"date_col": ["2024-01-31", "2024-03-31", None]})
+    dttm_cols = (
+        DateColumn(
+            col_label="date_col",
+            timestamp_format="%Y-%m-%d",
+            time_shift="1 month from now",
+        ),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert df["date_col"][0].strftime("%Y-%m-%d") == "2024-02-29"
+    assert df["date_col"][1].strftime("%Y-%m-%d") == "2024-04-30"
+    assert pd.isna(df["date_col"][2])
+
+
 def test_normalize_dttm_col_with_empty_time_shift() -> None:
     """An empty time_shift is a no-op, as in get_since_until."""
     df = pd.DataFrame({"date_col": ["2024-01-15"]})

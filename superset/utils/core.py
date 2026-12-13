@@ -2210,7 +2210,12 @@ def _shift_dttm_series(series: pd.Series, time_shift: str) -> pd.Series:
     month and leap boundaries (2024-01-31 shifted by "1 month" became
     2024-03-02 when the query ran in December). ``DateOffset`` arithmetic
     applies the calendar shift to each value with clamping, matching the
-    time-comparison paths.
+    time-comparison paths. Day and week shifts are calendar operations
+    too: on tz-aware values they preserve the local clock time, so a
+    "1 day" shift across a daylight-saving boundary spans 23 or 25
+    elapsed hours rather than a fixed 24, again matching
+    ``generate_join_column`` and the offset alignment paths. Sub-day
+    shifts remain fixed durations.
 
     Other constant phrases are applied per value through
     ``get_past_or_future``. Anchor phrases such as ``"yesterday"`` are
