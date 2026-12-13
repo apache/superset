@@ -36,17 +36,54 @@ def to_object_type(object_type: Union[ObjectType, int, str]) -> Optional[ObjectT
 
 
 def to_object_model(
-    object_type: ObjectType, object_id: int, skip_base_filter: bool = False
+    object_type: ObjectType,
+    object_id: int,
+    skip_base_filter: bool = False,
+    *,
+    skip_visibility_filter: bool = False,
 ) -> Optional[Union[Dashboard, SavedQuery, Slice, Any]]:
     if ObjectType.dashboard == object_type:
-        return DashboardDAO.find_by_id(object_id, skip_base_filter=skip_base_filter)
+        return DashboardDAO.find_by_id(
+            object_id,
+            skip_base_filter=skip_base_filter,
+            skip_visibility_filter=skip_visibility_filter,
+        )
     if ObjectType.query == object_type:
-        return SavedQueryDAO.find_by_id(object_id, skip_base_filter=skip_base_filter)
+        return SavedQueryDAO.find_by_id(
+            object_id,
+            skip_base_filter=skip_base_filter,
+            skip_visibility_filter=skip_visibility_filter,
+        )
     if ObjectType.chart == object_type:
-        return ChartDAO.find_by_id(object_id, skip_base_filter=skip_base_filter)
+        return ChartDAO.find_by_id(
+            object_id,
+            skip_base_filter=skip_base_filter,
+            skip_visibility_filter=skip_visibility_filter,
+        )
     if ObjectType.dataset == object_type:
         # Imported lazily to avoid a circular import via superset.views.base
         from superset.daos.dataset import DatasetDAO
 
-        return DatasetDAO.find_by_id(object_id, skip_base_filter=skip_base_filter)
+        return DatasetDAO.find_by_id(
+            object_id,
+            skip_base_filter=skip_base_filter,
+            skip_visibility_filter=skip_visibility_filter,
+        )
     return None
+
+
+def is_missing_object(object_type: ObjectType, object_id: int) -> bool:
+    """Whether no object, not even an archived (soft-deleted) one, has this id.
+
+    A tag row on such an id is stale and safe to remove: there is nothing to
+    authorize against or to restore. An archived object is not missing.
+    """
+    return (
+        to_object_model(
+            object_type,
+            object_id,
+            skip_base_filter=True,
+            skip_visibility_filter=True,
+        )
+        is None
+    )

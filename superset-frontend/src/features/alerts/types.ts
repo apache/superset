@@ -18,6 +18,7 @@
  */
 
 import type { ReactNode } from 'react';
+import type { DatasourceType } from '@superset-ui/core';
 import { NotificationFormats } from 'src/features/reports/types';
 import type Subject from 'src/types/Subject';
 
@@ -290,6 +291,7 @@ export type NativeFilterObject = {
       name: string;
     };
     datasetId: number;
+    datasourceType?: DatasourceType;
   }>;
   type: string;
 };

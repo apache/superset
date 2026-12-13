@@ -39,6 +39,7 @@ import {
   getExtensionsRegistry,
   ClientErrorObject,
   getClientErrorObject,
+  DatasourceType,
 } from '@superset-ui/core';
 import {
   css,
@@ -145,6 +146,36 @@ const TEXT_BASED_VISUALIZATION_TYPES = [
   VizType.PairedTTest,
 ];
 
+type NativeFilterOption = { value: string; label: string; disabled?: boolean };
+
+// Report filter values are fetched as dataset queries, so filters on a
+// semantic view are not offered. One already saved on the report keeps its
+// saved values (report runs still apply them); it stays listed, disabled, so
+// its row keeps a readable name.
+const isSemanticViewFilter = (filter: NativeFilterObject): boolean =>
+  (filter.targets ?? []).some(
+    target => target.datasourceType === DatasourceType.SemanticView,
+  );
+
+const toNativeFilterOptions = (
+  filters: NativeFilterObject[],
+  savedFilterIds: Set<string>,
+): NativeFilterOption[] =>
+  filters.flatMap(filter => {
+    if (!isSemanticViewFilter(filter)) {
+      return [{ value: filter.id, label: filter.name }];
+    }
+    return savedFilterIds.has(filter.id)
+      ? [
+          {
+            value: filter.id,
+            label: t('%s (semantic view, not selectable)', filter.name),
+            disabled: true,
+          },
+        ]
+      : [];
+  });
+
 const StyledDivider = styled.span`
   margin: 0 ${({ theme }) => theme.sizeUnit * 3}px;
   color: ${({ theme }) => theme.colorSplit};
@@ -174,7 +205,8 @@ type AlertFormState = Partial<
 const DEFAULT_WORKING_TIMEOUT = 3600;
 const DEFAULT_CRON_VALUE = '0 0 * * *'; // every day
 const DEFAULT_RETENTION = 90;
-const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+const EMAIL_REGEX =
+  /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*$/;
 
 const DEFAULT_NOTIFICATION_METHODS: NotificationMethodOption[] = [
   NotificationMethodOption.Email,
@@ -620,10 +652,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   const [chartOptions, setChartOptions] = useState<MetaObject[]>([]);
   const [tabOptions, setTabOptions] = useState<TabNode[]>([]);
   const [nativeFilterOptions, setNativeFilterOptions] = useState<
-    {
-      value: string;
-      label: string;
-    }[]
+    NativeFilterOption[]
   >([]);
   const [tabNativeFilters, setTabNativeFilters] = useState<
     Partial<Record<string, NativeFilterObject[]>>
@@ -986,11 +1015,12 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   const addNativeFilterOptions = (nativeFilters: NativeFilterObject[]) => {
     nativeFilterData.map(nativeFilter => {
       if (!nativeFilter.nativeFilterId) return;
-      const filter = nativeFilters.filter(
+      const filter = nativeFilters.find(
         f => f.id === nativeFilter.nativeFilterId,
-      )[0];
+      );
+      if (!filter || isSemanticViewFilter(filter)) return;
 
-      const { datasetId } = filter.targets[0];
+      const [{ datasetId }] = filter.targets;
       const filterName = filter.name;
       const columnName = filter.targets[0].column?.name || filterName;
       const dashboardId = currentAlert?.dashboard?.value;
@@ -1389,16 +1419,18 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
           setTabOptions(tabTree);
           setTabNativeFilters(nativeFilters ?? {});
+          const savedFilterIds = new Set(
+            (currentAlert?.extra?.dashboard?.nativeFilters ?? []).flatMap(
+              ({ nativeFilterId }) => (nativeFilterId ? [nativeFilterId] : []),
+            ),
+          );
 
           if (isEditMode && nativeFilters?.all) {
             // update options for all filters
             addNativeFilterOptions(nativeFilters.all);
             // Also set the available filter options for the add button
             setNativeFilterOptions(
-              nativeFilters.all.map(filter => ({
-                value: filter.id,
-                label: filter.name,
-              })),
+              toNativeFilterOptions(nativeFilters.all, savedFilterIds),
             );
           }
           const anchor = currentAlert?.extra?.dashboard?.anchor;
@@ -1410,10 +1442,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                 const anchorFilters: NativeFilterObject[] =
                   nativeFilters?.[anchor] ?? [];
                 setNativeFilterOptions(
-                  anchorFilters.map(filter => ({
-                    value: filter.id,
-                    label: filter.name,
-                  })),
+                  toNativeFilterOptions(anchorFilters, savedFilterIds),
                 );
               }
               if (Array.isArray(parsedAnchor)) {
@@ -1433,10 +1462,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
             }
           } else if (nativeFilters?.all) {
             setNativeFilterOptions(
-              nativeFilters.all.map(filter => ({
-                value: filter.id,
-                label: filter.name,
-              })),
+              toNativeFilterOptions(nativeFilters.all, savedFilterIds),
             );
           }
         })
@@ -1783,7 +1809,8 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
     // find specific filter tied to the selected filter
     const filters = Object.values(tabNativeFilters).flatMap(arr => arr ?? []);
-    const filter = filters.filter(f => f.id === nativeFilterId)[0];
+    const filter = filters.find(f => f.id === nativeFilterId);
+    if (!filter || isSemanticViewFilter(filter)) return;
 
     const { filterType, adhoc_filters: adhocFilters } = filter;
     const filterAlreadyExist = nativeFilterData.some(
@@ -2047,6 +2074,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
           compact
           closable={false}
           errorMitigationFunction={retry}
+          oauth2RetryKey={`report-filter-${filter.nativeFilterId}`}
           fallback={
             <ErrorAlert
               errorType={
@@ -2160,12 +2188,10 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       updateValidationStatus(Sections.Content, errors);
       return;
     }
-    if (
-      !(
-        (contentType === ContentType.Dashboard && !!currentAlert?.dashboard) ||
-        (contentType === ContentType.Chart && !!currentAlert?.chart)
-      )
-    ) {
+    if (!(
+      (contentType === ContentType.Dashboard && !!currentAlert?.dashboard) ||
+      (contentType === ContentType.Chart && !!currentAlert?.chart)
+    )) {
       errors.push(TRANSLATIONS.CONTENT_ERROR_TEXT);
     }
 
@@ -2200,13 +2226,11 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     if (!currentAlert?.sql?.length) {
       errors.push(TRANSLATIONS.SQL_ERROR_TEXT);
     }
-    if (
-      !(
-        (conditionNotNull || !!currentAlert?.validator_config_json?.op) &&
-        (conditionNotNull ||
-          currentAlert?.validator_config_json?.threshold !== undefined)
-      )
-    ) {
+    if (!(
+      (conditionNotNull || !!currentAlert?.validator_config_json?.op) &&
+      (conditionNotNull ||
+        currentAlert?.validator_config_json?.threshold !== undefined)
+    )) {
       errors.push(TRANSLATIONS.ALERT_CONDITION_ERROR_TEXT);
     }
     updateValidationStatus(Sections.Alert, errors);

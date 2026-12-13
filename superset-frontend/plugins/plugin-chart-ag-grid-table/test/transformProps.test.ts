@@ -937,3 +937,50 @@ test('does not apply a dropped Time dataset column config to __timestamp', () =>
     {},
   );
 });
+
+test.each([100, 0])(
+  'finds the totals query after the paged window-totals query (row limit %s)',
+  rowLimit => {
+    // Paged "Row limit" percentages add a window-totals query in the slot the
+    // all-records query would use: [page, row count, window totals, totals].
+    const props = createMockChartProps({
+      rawFormData: {
+        viz_type: 'table',
+        datasource: '1__table',
+        query_mode: QueryMode.Aggregate,
+        metrics: ['sum__num'],
+        percent_metrics: ['sum__num'],
+        show_totals: true,
+        server_pagination: true,
+        row_limit: rowLimit,
+        column_config: {},
+        table_timestamp_format: '',
+      },
+      queriesData: [
+        {
+          data: [{ name: 'a', sum__num: 1 }],
+          colnames: ['name', 'sum__num'],
+          coltypes: [GenericDataType.String, GenericDataType.Numeric],
+          rowcount: 1,
+          applied_filters: [],
+          rejected_filters: [],
+        },
+        { data: [{ rowcount: 1 }], colnames: ['rowcount'], coltypes: [] },
+        // window totals: the percent denominators, not the summary row.
+        {
+          data: [{ sum__num: 100 }],
+          colnames: ['sum__num'],
+          coltypes: [GenericDataType.Numeric],
+        },
+        {
+          data: [{ sum__num: 42 }],
+          colnames: ['sum__num'],
+          coltypes: [GenericDataType.Numeric],
+        },
+      ] as unknown as TableChartProps['queriesData'],
+    });
+
+    const result = transformProps(props);
+    expect(result.totals).toEqual({ sum__num: 42 });
+  },
+);

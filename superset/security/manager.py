@@ -21,6 +21,7 @@ import datetime
 import functools
 import logging
 import re
+import secrets
 import time
 from collections import defaultdict
 from collections.abc import Set as AbstractSet
@@ -32,6 +33,7 @@ from typing import (
     Callable,
     cast,
     Iterator,
+    Literal,
     NamedTuple,
     Optional,
     TYPE_CHECKING,
@@ -64,6 +66,7 @@ from flask_appbuilder.security.sqla.models import (
     assoc_permissionview_role,
     assoc_user_group,
     assoc_user_role,
+    Group,
     Permission,
     PermissionView,
     Role,
@@ -84,7 +87,6 @@ from flask_login import AnonymousUserMixin, LoginManager
 from jwt.api_jwt import _jwt_global_obj
 from sqlalchemy import (
     and_,
-    false,
     func as sa_func,
     inspect,
     or_,
@@ -98,7 +100,6 @@ from sqlalchemy.orm.exc import MultipleResultsFound
 from sqlalchemy.orm.mapper import Mapper
 from sqlalchemy.orm.query import Query as SqlaQuery
 from sqlalchemy.sql.elements import ColumnElement
-from sqlalchemy.sql.selectable import Alias
 from werkzeug.local import LocalProxy
 
 from superset.charts.query_mode import is_tree_query_mode
@@ -136,7 +137,10 @@ from superset.utils.core import (
     RowLevelSecurityFilterType,
 )
 from superset.utils.decorators import transaction
-from superset.utils.filters import get_dataset_access_filters
+from superset.utils.filters import (
+    BaseAllTextFilter,
+    get_dataset_access_filters,
+)
 from superset.utils.urls import get_url_host
 
 if TYPE_CHECKING:
@@ -176,6 +180,26 @@ LEGACY_PASSWORD_VIEWS: tuple[type[Any], ...] = (
 LEGACY_PASSWORD_LAUNCHERS: frozenset[str] = frozenset(
     {"resetpasswords", "resetmypassword"}
 )
+
+
+def _prepare_user_delete(session: Any, user: Model) -> None:
+    """
+    Apply the user delete policy before ``user`` is deleted: refuse the delete
+    when a guard fails, then release everything that references the user.
+    Shared by the Users API and the legacy Flask-AppBuilder user view.
+    """
+    from superset.daos.user import UserDAO
+
+    UserDAO.check_can_delete(user)
+    user.roles = []
+    # Rows written before the self-referencing audit columns were guarded
+    # can point at themselves, which SQLAlchemy cannot order for DELETE
+    # (CircularDependencyError). Clear them so the delete can proceed.
+    for column in ("changed_by_fk", "created_by_fk"):
+        if getattr(user, column, None) == user.id:
+            setattr(user, column, None)
+    session.flush()
+    UserDAO.prepare_delete(user)
 
 
 def _legacy_password_reset_disabled(*_: Any) -> None:
@@ -453,11 +477,22 @@ class SupersetRoleApi(RoleApi):
         _log_audit_event("RoleDeleted", {"role_name": item.name, "role_id": item.id})
 
 
+class GroupAllTextFilter(BaseAllTextFilter):  # pylint: disable=too-few-public-methods
+    """Global search for groups: name, label and description."""
+
+    arg_name = "group_all_text"
+
+    def get_columns(self) -> list[ColumnElement[Any]]:
+        return [Group.name, Group.label, Group.description]
+
+
 class SupersetGroupApi(GroupApi):
     """
     Overriding the GroupApi to sync Subject rows and add audit logging.
     GroupApi delegates to post_add/post_update after successful writes.
     """
+
+    search_filters = {"name": [GroupAllTextFilter]}
 
     @expose("/", methods=["POST"])
     @protect()
@@ -552,44 +587,26 @@ class ExcludeUsersFilter(BaseFilter):  # pylint: disable=too-few-public-methods
         return query
 
 
-class UserSearchFilter(BaseFilter):  # pylint: disable=too-few-public-methods
+class UserSearchFilter(BaseAllTextFilter):  # pylint: disable=too-few-public-methods
     """
-    ILIKE search across the columns a user can be recognized by.
+    Global search for users: the columns a user can be recognized by.
 
     The frontend labels user options with the full name, falling back to the
     username, so a free-text search has to match either one. The full name is
     matched as a whole so that a search such as "Jane Sm" still finds the user
-    labelled "Jane Smith". Email is included because single sign-on usernames
-    are frequently opaque identifiers.
+    labelled "Jane Smith". Both name columns are NOT NULL, so it also covers a
+    first or last name alone. Email is included because single sign-on
+    usernames are frequently opaque identifiers.
     """
 
-    name = _("All Text")
     arg_name = "user_all_text"
 
-    def apply(self, query: SqlaQuery, value: Any) -> SqlaQuery:
-        # pylint: disable=import-outside-toplevel
-        from superset.daos.base import _escape_like
-
-        # Mirror the DAO LIKE operators: ``x ILIKE NULL`` matches no rows, so
-        # a ``None`` value must never degrade into a match-everything pattern.
-        if value is None:
-            return query.filter(false())
-        # Surrounding whitespace is never meaningful in a name search, and the
-        # ListView filter path sends the raw input, so trim it here. LIKE
-        # metacharacters (percent, underscore, backslash) are escaped so they
-        # match literally instead of acting as wildcards.
-        ilike_value = f"%{_escape_like(str(value).strip())}%"
-        return query.filter(
-            or_(
-                User.username.ilike(ilike_value, escape="\\"),
-                User.first_name.ilike(ilike_value, escape="\\"),
-                User.last_name.ilike(ilike_value, escape="\\"),
-                (User.first_name + " " + User.last_name).ilike(
-                    ilike_value, escape="\\"
-                ),
-                User.email.ilike(ilike_value, escape="\\"),
-            )
-        )
+    def get_columns(self) -> list[ColumnElement[Any]]:
+        return [
+            User.username,
+            User.first_name + " " + User.last_name,
+            User.email,
+        ]
 
 
 class SupersetUserApi(UserApi):
@@ -604,6 +621,13 @@ class SupersetUserApi(UserApi):
     """
 
     base_filters = [["username", ExcludeUsersFilter, lambda: []]]
+    list_columns = UserApi.list_columns + [
+        "created_by.first_name",
+        "created_by.last_name",
+        "changed_by.first_name",
+        "changed_by.last_name",
+    ]
+    show_columns = list_columns
     search_columns = [
         "id",
         "roles",
@@ -772,18 +796,18 @@ class SupersetUserApi(UserApi):
         )
         return self.response(200, message="User sessions terminated.")
 
-    def pre_delete(self, item: Model) -> None:
-        from superset.daos.user import UserDAO
+    def delete_headless(self, pk: int) -> Response:
+        from superset.daos.user import UserDeletionBlockedError
 
-        item.roles = []
-        # Rows written before the self-referencing audit columns were guarded
-        # can point at themselves, which SQLAlchemy cannot order for DELETE
-        # (CircularDependencyError). Clear them so the delete can proceed.
-        for column in ("changed_by_fk", "created_by_fk"):
-            if getattr(item, column, None) == item.id:
-                setattr(item, column, None)
-        self.datamodel.session.flush()
-        UserDAO._delete_subject(item.id)
+        try:
+            return super().delete_headless(pk)
+        except UserDeletionBlockedError as ex:
+            # Release the locks the checks took before answering.
+            self.datamodel.session.rollback()  # pylint: disable=consider-using-transaction
+            return self.response_422(message=str(ex))
+
+    def pre_delete(self, item: Model) -> None:
+        _prepare_user_delete(self.datamodel.session, item)
 
     def post_add(self, item: Model) -> None:
         _log_audit_event(
@@ -965,6 +989,79 @@ def _denormalize_base_axis_column(value: Any) -> Any:
     return {k: v for k, v in value.items() if k not in BASE_AXIS_SYNTHETIC_KEYS}
 
 
+def _column_member_name(value: Any, *, collapse_base_axis: bool) -> str | None:
+    """Return the member name a stored column value admits as a plain request.
+
+    Only a value whose comparison identity is a plain member name counts: a
+    string, or, with ``collapse_base_axis`` (as the guest check applies to
+    stored query values), a synthesized ``BASE_AXIS`` column reference that
+    collapses to one. Other dicts and adhoc expressions name no member.
+    """
+    if collapse_base_axis:
+        value = _denormalize_base_axis_column(value)
+    return value if isinstance(value, str) and value else None
+
+
+def _guest_check_admits(
+    chart: "Slice", *, column: str | None = None, metric: str | None = None
+) -> bool:
+    """Whether the guest chart-data check admits a request for one member.
+
+    Replays ``query_context_modified`` for ``chart`` with a single query that
+    names only ``column`` or ``metric``. A rejection or any error while
+    checking counts as not admitted.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.common.query_object import QueryObject
+
+    probe: Any = SimpleNamespace(
+        form_data={"slice_id": chart.id},
+        slice_=chart,
+        queries=[
+            QueryObject(
+                columns=[column] if column else [],
+                metrics=[metric] if metric else [],
+            )
+        ],
+        result_type=ChartDataResultType.FULL,
+        datasource=None,
+    )
+    try:
+        return not query_context_modified(probe)
+    except Exception:  # noqa: BLE001 pylint: disable=broad-except
+        return False
+
+
+def _stored_guest_queries(chart: "Slice") -> list[dict[str, Any]] | None:
+    """Return the chart's stored queries, or ``None`` if the guest check fails.
+
+    The guest chart-data check refuses requests when the stored query context
+    does not parse, or when it, its ``queries`` or any query has a shape the
+    check cannot read. A query's ``columns``, ``groupby`` or ``metrics`` that is
+    set but not a list is treated the same way, failing closed even where the
+    check would iterate it, so such a chart admits no member.
+    """
+    if not chart.query_context:
+        return []
+    try:
+        stored: Any = json.loads(chart.query_context)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(stored, dict):
+        return None
+    queries: Any = stored.get("queries") or []
+    if not isinstance(queries, list) or not all(
+        isinstance(query, dict)
+        and all(
+            not query.get(key) or isinstance(query.get(key), list)
+            for key in ("columns", "groupby", "metrics")
+        )
+        for query in queries
+    ):
+        return None
+    return queries
+
+
 def _payload_value_identity(value: Any, *, is_metric: bool) -> str:
     """
     Comparison identity for a column or metric in the guest anti-tamper check.
@@ -1123,6 +1220,18 @@ def _any_row_expanding_result_type(query_context: "QueryContext") -> bool:
     )
 
 
+def _drill_by_source_chart_id(form_data: dict[str, Any]) -> Any:
+    """
+    Return the source ``chart_id`` of a Drill By request, or ``None``.
+
+    The Drill By modal sends ``slice_id`` as the sentinel ``0`` and identifies
+    the chart being drilled from with ``chart_id``.
+    """
+    if form_data.get("slice_id") == 0:
+        return form_data.get("chart_id") or None
+    return None
+
+
 def _drill_by_row_expanding_result_type(query_context: "QueryContext") -> bool:
     """
     Whether a chartless Drill By request (``slice_id`` sentinel ``0`` plus a
@@ -1138,8 +1247,236 @@ def _drill_by_row_expanding_result_type(query_context: "QueryContext") -> bool:
     (no ``slice_id``/``chart_id`` at all), which is already meant to expose a
     full dataset already attached to the dashboard.
     """
+    if _drill_by_source_chart_id(query_context.form_data or {}) is None:
+        return False
+    return _any_row_expanding_result_type(query_context)
+
+
+def _drill_by_query_modified(query_context: "QueryContext") -> bool:
+    """
+    Whether a chartless Drill By request (``slice_id`` sentinel ``0`` plus a
+    source ``chart_id``) queries something the Drill By modal does not build.
+
+    The modal re-runs the source chart's own query with its group-by control
+    replaced by the drilled column, so every query it sends is grouped and
+    reads only:
+
+    * columns the source chart already has (for example its x-axis, which the
+      frontend sends as a ``BASE_AXIS`` column) or drillable dimensions of the
+      datasource (``has_drill_by_columns``), and
+    * the source chart's own metrics.
+
+    Column and metric values are compared with the source chart's params and
+    stored query context the same way chart requests are compared with their
+    stored chart (see ``_columns_metrics_modified``). The same allowance applies
+    to the other query terms that select, group or rank rows: the temporal
+    ``granularity`` of a timeseries query, series-limit metrics and order-by
+    terms. ``raise_for_access`` checks that the requested ``groupby`` is
+    drillable; this checks the ``queries`` that are actually executed. SQL
+    extras, adhoc filters and annotation layers are not validated here, as on
+    every chartless path (see ``query_context_modified``). A request whose
+    source chart cannot be loaded or whose stored query context cannot be read
+    is rejected.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset import db
+    from superset.models.slice import Slice
+
+    chart_id: Any = _drill_by_source_chart_id(query_context.form_data or {})
+    if chart_id is None:
+        return False
+
+    source_chart: Optional[Slice] = (
+        db.session.query(Slice).filter(Slice.id == chart_id).one_or_none()
+    )
+    if source_chart is None:
+        logger.warning("Guest Drill By request rejected: source chart not found")
+        return True
+
+    source_values: Optional[tuple[set[str], set[str]]] = _drill_by_source_values(
+        source_chart
+    )
+    reason: Optional[str] = None
+    if source_values is None:
+        reason = "stored query_context of the source chart is not readable"
+    else:
+        for query in query_context.queries:
+            if reason := _drill_by_query_rejection(
+                query, query_context.datasource, *source_values
+            ):
+                break
+    if reason is None:
+        return False
+    # Only the source chart's server-side id and a fixed reason are logged, not
+    # request values.
+    logger.warning(
+        "Guest Drill By request rejected for source chart %s: %s",
+        source_chart.id,
+        reason,
+    )
+    return True
+
+
+def _drill_by_source_values(
+    source_chart: "Slice",
+) -> Optional[tuple[set[str], set[str]]]:
+    """
+    Return the ``(columns, metrics)`` identities the Drill By source chart
+    carries in its params and stored query context, or ``None`` when the
+    stored query context cannot be read (see ``_stored_guest_queries``).
+    """
+    stored_queries: Optional[list[dict[str, Any]]] = _stored_guest_queries(source_chart)
+    if stored_queries is None:
+        return None
+
+    params: dict[str, Any] = source_chart.params_dict
+    columns: set[str] = _stored_param_values(params, _STORED_COLUMN_PARAMS)
+    metrics: set[str] = _stored_param_values(params, _STORED_METRIC_PARAMS)
+    for stored_query in stored_queries:
+        for key in ("columns", "groupby"):
+            columns.update(
+                _payload_value_identity(value, is_metric=False)
+                for value in _ensure_list(stored_query.get(key))
+            )
+        for key in ("metrics", "series_limit_metric", "timeseries_limit_metric"):
+            metrics.update(
+                _payload_value_identity(value, is_metric=True)
+                for value in _metric_control_values(stored_query.get(key))
+            )
+    return columns, metrics
+
+
+def _drill_by_query_rejection(
+    query: Any,
+    datasource: "BaseDatasource | Explorable",
+    allowed_columns: set[str],
+    allowed_metrics: set[str],
+) -> Optional[str]:
+    """
+    Why one Drill By query is not one the Drill By modal builds, or ``None``.
+
+    The query must be grouped, use only the source chart's metrics (including
+    as series-limit metric), and select, group or sort only by the source
+    chart's columns, drillable dimensions of ``datasource``, or the query's own
+    metrics and columns.
+    """
+    metrics: Any = getattr(query, "metrics", None)
+    if metrics is None:
+        # An ungrouped query: the modal always sends a metric list, which is
+        # empty only for a table grouping by dimensions alone.
+        return "query is not grouped"
+    requested_metrics: list[Any] = list(_ensure_list(metrics))
+    for key in ("series_limit_metric", "timeseries_limit_metric"):
+        requested_metrics.extend(_metric_control_values(getattr(query, key, None)))
+    if any(
+        _payload_value_identity(metric, is_metric=True) not in allowed_metrics
+        for metric in requested_metrics
+    ):
+        return "metric is not on the source chart"
+
+    columns: list[Any] = list(_ensure_list(getattr(query, "columns", None)))
+    granularity: Any
+    if getattr(query, "is_timeseries", False) and (
+        granularity := getattr(query, "granularity", None)
+    ):
+        # A timeseries query selects and groups by its granularity column.
+        columns.append(granularity)
+
+    column_names: Optional[list[str]] = _drill_by_member_names(columns, allowed_columns)
+    if column_names is None:
+        return "column is neither on the source chart nor drillable"
+
+    orderby_terms: Optional[list[Any]] = _orderby_terms(getattr(query, "orderby", None))
+    if orderby_terms is None:
+        return "order-by is malformed"
+    # Sorting by one of the query's own metrics or columns (by value or label)
+    # or by a saved metric of the source chart reads nothing new. Only labels
+    # of ``metrics`` and ``columns`` resolve as such when the query is built.
+    # A ``BASE_AXIS`` column reference was checked by the column it references,
+    # so its label is that column's name, not the label the request gives it.
+    own_columns: list[Any] = [
+        _denormalize_base_axis_column(column) for column in columns
+    ]
+    label: Optional[str]
+    query_labels: set[str] = {
+        label
+        for is_metric, values in ((True, _ensure_list(metrics)), (False, own_columns))
+        for value in values
+        if (label := _get_form_data_item_label(value, is_metric=is_metric))
+    }
+    orderby_names: Optional[list[str]] = _drill_by_member_names(
+        [
+            term
+            for term in orderby_terms
+            if not (isinstance(term, str) and term in query_labels)
+            and _payload_value_identity(term, is_metric=True) not in allowed_metrics
+        ],
+        allowed_columns,
+    )
+    if orderby_names is None:
+        return "order-by term is neither on the source chart nor drillable"
+
+    drilled_columns: list[str] = column_names + orderby_names
+    if drilled_columns and not datasource.has_drill_by_columns(drilled_columns):
+        return "column is neither on the source chart nor drillable"
+    return None
+
+
+def _drill_by_member_names(
+    terms: list[Any], allowed_columns: set[str]
+) -> Optional[list[str]]:
+    """
+    Return the column names among ``terms`` that are not on the Drill By
+    source chart, so the caller can check they are drillable, or ``None`` when
+    a term is neither on the source chart nor a plain column reference.
+    """
+    names: list[str] = []
+    name: Optional[str]
+    for term in terms:
+        if _payload_value_identity(term, is_metric=False) in allowed_columns:
+            continue
+        if (name := _column_member_name(term, collapse_base_axis=True)) is None:
+            return None
+        names.append(name)
+    return names
+
+
+def _orderby_terms(orderby: Any) -> Optional[list[Any]]:
+    """
+    Return the sort terms of a query's ``orderby``, or ``None`` when it is not
+    a list of ``[term, ascending]`` pairs.
+    """
+    if not orderby:
+        return []
+    if not isinstance(orderby, (list, tuple)) or not all(
+        _is_valid_orderby_entry(entry) for entry in orderby
+    ):
+        return None
+    return [entry[0] for entry in orderby]
+
+
+def _unresolved_chart_row_expanding_result_type(query_context: "QueryContext") -> bool:
+    """
+    Whether a request that names a chart (a non-zero ``slice_id``) which did
+    not resolve to a stored chart asks for a result type that expands a query
+    to every column on the datasource.
+
+    The query context factory looks ``slice_id`` up through the chart filter,
+    so for a guest only charts placed on one of the token's dashboards
+    resolve. A deck.gl Multiple Layers layer chart that is referenced only by
+    its container's ``deck_slices`` does not, so its requests arrive here with
+    no stored chart to compare against. The container renders each layer with
+    a plain ``results`` query (see ``Multi.tsx``), never ``samples`` or
+    ``drill_detail``, so those result types are rejected, as
+    ``_result_type_modified`` does for a stored chart that never uses them.
+
+    Drill By (``slice_id`` sentinel ``0``) is covered by
+    ``_drill_by_row_expanding_result_type``; Drill to Detail carries no
+    ``slice_id``.
+    """
     form_data = query_context.form_data or {}
-    if not (form_data.get("slice_id") == 0 and form_data.get("chart_id")):
+    slice_id = form_data.get("slice_id")
+    if slice_id is None or slice_id == 0:
         return False
     return _any_row_expanding_result_type(query_context)
 
@@ -1152,8 +1489,10 @@ def _native_filter_request_modified(query_context: "QueryContext") -> bool:
     type marker or a ``native_filter_id``) are constrained here; other chartless
     paths (drill-to-detail, drill-by, samples) carry neither and are validated by
     the datasource-access checks in raise_for_access, so they are not treated as
-    modified here beyond the Drill By result-type guard in
-    ``_drill_by_row_expanding_result_type``.
+    modified here beyond the result-type guards in
+    ``_drill_by_row_expanding_result_type`` and
+    ``_unresolved_chart_row_expanding_result_type``; Drill By also has its
+    query check in ``_drill_by_query_modified``.
 
     A native filter may only read the column(s) it targets on the dashboard it
     belongs to. The request is treated as modified (and therefore rejected for
@@ -1794,6 +2133,7 @@ _STORED_METRIC_PARAMS = (
     "x",
     "y",
     "size",
+    "tooltip_metrics",
 )
 
 #: Chart params keys that hold the columns/group-bys a chart renders, across
@@ -2077,10 +2417,15 @@ def query_context_modified(query_context: "QueryContext") -> bool:
     # Native-filter data requests have no associated chart (no slice_id). Rather
     # than accepting any payload, constrain them to the column(s) the dashboard's
     # native filter is allowed to target; other chartless paths keep prior
-    # behavior (see _native_filter_request_modified), except Drill By is still
-    # rejected when it asks for a row-expanding result type, since that would
-    # bypass the drillable-column allowlist raise_for_access checked for it
-    # (see _drill_by_row_expanding_result_type).
+    # behavior (see _native_filter_request_modified), except Drill By: its
+    # queries must be ones the Drill By modal builds from the source chart
+    # (see _drill_by_query_modified), and it may not ask for a row-expanding
+    # result type, which would return every column instead of the drillable
+    # dimensions raise_for_access checked for it
+    # (see _drill_by_row_expanding_result_type). A request naming a chart that
+    # did not resolve (a deck.gl layer chart reached through its container) is
+    # likewise limited to non-row-expanding result types
+    # (see _unresolved_chart_row_expanding_result_type).
     #
     # SQL extras (extras.where/having) are NOT validated on chartless paths:
     # without a stored chart there is nothing to validate against, and
@@ -2089,9 +2434,12 @@ def query_context_modified(query_context: "QueryContext") -> bool:
     # are still protected by datasource-access checks in raise_for_access.
     # The _sql_filters_modified check below covers chart payloads only.
     if stored_chart is None:
-        return _native_filter_request_modified(
-            query_context
-        ) or _drill_by_row_expanding_result_type(query_context)
+        return (
+            _native_filter_request_modified(query_context)
+            or _drill_by_row_expanding_result_type(query_context)
+            or _drill_by_query_modified(query_context)
+            or _unresolved_chart_row_expanding_result_type(query_context)
+        )
 
     if form_data is None:
         return False
@@ -2319,6 +2667,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         "can_grant_guest_token",
         "can_set_embedded",
         "can_warm_up_cache",
+        "can_export_as_example",
     }
 
     READ_ONLY_PERMISSION = {
@@ -2456,6 +2805,44 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
     guest_user_cls = GuestUser
     pyjwt_for_guest_token = _jwt_global_obj
+
+    def add_user(
+        self,
+        username: str,
+        first_name: str,
+        last_name: str,
+        email: str,
+        role: Union[list[Role], Role, None] = None,
+        password: str = "",
+        hashed_password: str = "",
+        groups: Optional[list[Group]] = None,
+        commit: bool = True,
+    ) -> Union[User, Literal[False]]:
+        """Create a user, ensuring a credential-less account is never left with
+        a usable blank password.
+
+        Flask-AppBuilder provisions accounts through this method without a
+        password on the paths it owns -- most notably ``auth_user_oauth`` --
+        which would otherwise store a hash of the empty string. That hash
+        validates against a blank password, so such an account can be signed
+        into through any reachable DB login form. Substituting a high-entropy
+        value leaves the account with no usable DB credential, while every
+        caller that supplies its own password or pre-computed hash is passed
+        through untouched.
+        """
+        if not password and not hashed_password:
+            password = secrets.token_urlsafe(48)
+        return super().add_user(
+            username,
+            first_name,
+            last_name,
+            email,
+            role,
+            password,
+            hashed_password,
+            groups,
+            commit,
+        )
 
     def create_login_manager(self, app: Flask) -> LoginManager:
         lm = super().create_login_manager(app)
@@ -3119,18 +3506,24 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         need only the chart's prefetched editors and viewers. Custom checks and
         configured access bypasses retain the full chart authorization path.
 
+        Semantic-view charts are authorized for guests only, and only while the
+        guest could query the view (see ``_guest_may_query_semantic_chart``). A
+        non-guest reaching this check holds no grant to query the view; a
+        promiscuous dashboard viewer is given datasource access by the endpoint
+        and gets the full verbose map instead. Callers must still limit the
+        labels to ``guest_queryable_chart_members``.
+
         :param dashboard: The dashboard whose member chart supplies the labels
-        :param chart: A member chart on its matching SQLAlchemy dataset
+        :param chart: A member chart on its matching dataset or semantic view
         :param guest_dashboard_access: Request-local result of has_guest_access;
             callers may supply it to reuse the same dashboard decision
         :param datasource_access: Request-local result of can_access_datasource
             for this chart's dataset; False avoids repeating a failed check
         :returns: Whether the caller may receive the chart's display labels
         """
-        if (
-            chart.datasource_type != DatasourceType.TABLE
-            or chart not in dashboard.slices
-        ):
+        is_table: bool = chart.datasource_type == DatasourceType.TABLE
+        is_semantic: bool = chart.datasource_type == DatasourceType.SEMANTIC_VIEW
+        if not (is_table or is_semantic) or chart not in dashboard.slices:
             return False
 
         stock_chart_access = (
@@ -3139,6 +3532,8 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             is STOCK_RAISE_FOR_ACCESS
         )
         if not self.is_guest_user():
+            if is_semantic:
+                return False
             if (
                 datasource_access is False
                 and stock_chart_access
@@ -3153,14 +3548,95 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
         if guest_dashboard_access is None:
             guest_dashboard_access = self.has_guest_access(dashboard)
-        if not guest_dashboard_access or not self._guest_token_allows_dataset(
-            chart.datasource_id
+        if not guest_dashboard_access or not (
+            self._guest_may_query_semantic_chart(chart)
+            if is_semantic
+            else self._guest_token_allows_dataset(chart.datasource_id)
         ):
             return False
 
         if stock_chart_access:
             return True
         return self.can_access_chart(chart)
+
+    def _guest_may_query_semantic_chart(self, chart: "Slice") -> bool:
+        """Whether a guest's token and row rules let it query ``chart``'s view.
+
+        A token with a dataset allowlist (dataset-id space) cannot reach a
+        semantic chart, and a guest row rule on the view makes semantic queries
+        refuse (``raise_for_unsupported_guest_rls``).
+        """
+        if self._guest_token_has_dataset_allowlist():
+            return False
+        view: "BaseDatasource | Explorable | None" = chart.resolved_datasource
+        return view is not None and not self.get_guest_rls_filters(view)
+
+    @staticmethod
+    def guest_queryable_chart_members(
+        chart: "Slice",
+    ) -> tuple[set[str], set[str]]:
+        """Return the column and metric member names a guest may request.
+
+        Mirrors ``_columns_metrics_modified``, never exceeding it: the guest
+        chart-data check admits columns saved under the column params, metrics
+        saved under the metric params, and the list-valued columns/group-bys
+        and metrics of the chart's stored query context, each in its own role.
+        A label for any other name, or for a name in the other role, would
+        describe a member the guest cannot query. Only values the check admits
+        as a plain member name count (see ``_column_member_name``): stored
+        params are compared without ``BASE_AXIS`` collapsing, so a saved dict
+        names nothing here, while stored query values are collapsed, as the
+        check does. A stored query context that does not parse or has an
+        unexpected shape, including a set ``columns``/``groupby``/``metrics``
+        that is not a list, admits nothing (see ``_stored_guest_queries``).
+
+        :param chart: A saved chart
+        :returns: Requestable column names, then requestable metric names
+        """
+        stored_queries: list[dict[str, Any]] | None = _stored_guest_queries(chart)
+        if stored_queries is None:
+            return set(), set()
+        is_tree_mode: bool = _is_tree_mode_chart(chart)
+        params: dict[str, Any] = chart.params_dict
+
+        def listed(query: dict[str, Any], key: str) -> list[Any]:
+            value: Any = query.get(key)
+            return value if isinstance(value, list) else []
+
+        columns: set[str] = {
+            name
+            for key in _STORED_COLUMN_PARAMS
+            + (("tree_columns",) if is_tree_mode else ())
+            for item in _ensure_list(params.get(key))
+            if (name := _column_member_name(item, collapse_base_axis=False))
+        }
+        columns.update(
+            name
+            for query in stored_queries
+            for key in ("columns", "groupby")
+            for item in listed(query, key)
+            if (name := _column_member_name(item, collapse_base_axis=True))
+        )
+        metrics: set[str] = {
+            item
+            for key in _STORED_METRIC_PARAMS
+            + (("tree_metrics",) if is_tree_mode else ())
+            for item in _ensure_list(params.get(key))
+            if isinstance(item, str)
+        }
+        metrics.update(
+            item
+            for query in stored_queries
+            for item in listed(query, "metrics")
+            if isinstance(item, str)
+        )
+        # Keep only names the real guest check admits for a request naming
+        # just that member, so any stored state that makes it refuse or fail
+        # withholds the label too.
+        return (
+            {name for name in columns if _guest_check_admits(chart, column=name)},
+            {name for name in metrics if _guest_check_admits(chart, metric=name)},
+        )
 
     def get_dashboard_access_error_object(  # pylint: disable=invalid-name
         self,
@@ -3822,6 +4298,9 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         existing_pvs: set[tuple[str, str]],
     ) -> None:
         """Backfill perm columns and create missing PVMs for semantic models."""
+        from superset.models.helpers import (  # pylint: disable=import-outside-toplevel
+            skip_visibility_filter,
+        )
         from superset.semantic_layers.models import (  # pylint: disable=import-outside-toplevel
             SemanticLayer,
             SemanticView,
@@ -3834,7 +4313,10 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             if ("datasource_access", perm) not in existing_pvs:
                 self.add_permission_view_menu("datasource_access", perm)
 
-        for view in self.session.query(SemanticView).all():
+        # Archived views keep their permission, so restore brings it back.
+        with skip_visibility_filter(self.session, SemanticView):
+            views: list[SemanticView] = self.session.query(SemanticView).all()
+        for view in views:
             perm = view.get_perm()
             if view.perm != perm:
                 view.perm = perm
@@ -3883,6 +4365,19 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         """
 
         logger.info("Syncing role definition")
+
+        # Read the extension record afresh before classifying anything. It is
+        # cached for the life of a process, and role sync here decides the
+        # grants for every extension on the deployment -- including one that
+        # a different process registered after this one took its copy. A
+        # stale copy would not recognise that resource and would grant its
+        # permissions to the stock roles.
+        # Imported here for the cycle `_is_extension_owned_resource` notes.
+        from superset.extensions.permissions import (  # pylint: disable=import-outside-toplevel
+            refresh_recorded_resources,
+        )
+
+        refresh_recorded_resources()
 
         self.create_custom_permissions()
 
@@ -4008,6 +4503,74 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         ]
         role.permissions = role_pvms
 
+    def _host_claims_resource(self, resource: str) -> bool:
+        """Whether one of Superset's own views owns this FAB view menu.
+
+        SIP-235 allows an extension to gate on a host permission -- its own
+        example is `{classPermissionName: 'Dashboard'}` -- so an extension
+        may legitimately register an API class carrying a host resource's
+        name. Classifying that as the extension's would make the host's
+        `Dashboard` admin-only and strip every Gamma and Alpha permission on
+        it at the next `superset init`, which is worse than the leak the
+        classification exists to close.
+
+        Answered against the views actually registered with the app rather
+        than a parallel registry, because the host's own REST APIs are
+        registered with `appbuilder.add_api(...)` directly and never pass
+        through the `@api` decorator, so a registry fed from that decorator
+        would be empty in production and this guard would never fire. A view
+        registered under an extension context carries
+        `_api_metadata["is_extension"]`, which is what distinguishes the two
+        here.
+        """
+        for view in getattr(self.appbuilder, "baseviews", []):
+            if (getattr(view, "class_permission_name", None) or "") != resource:
+                continue
+            metadata = getattr(view, "_api_metadata", None) or {}
+            if metadata.get("is_extension"):
+                continue
+            # Positive evidence, not merely the absence of the extension
+            # marker. `_api_metadata` is set only by the `@api` decorator,
+            # and an extension may register with `appbuilder.add_api(...)`
+            # directly -- so "no metadata" meant "the host owns it", which
+            # classified such an extension's own resource as the host's and
+            # turned the whole classification off for it. Measured against a
+            # real extension: `superset init` then widened its administrative
+            # permission to Alpha and Gamma, the defect this exists to close.
+            #
+            # The host's own views live under `superset.`; an extension's
+            # live in its own package. Flask-AppBuilder's built-ins --
+            # `Menu`, `UserDBModelView` and the rest -- are the host's
+            # surface too, and live under `flask_appbuilder.`; without them
+            # an extension reusing one of those names would read as the
+            # owner and strip the built-in's permissions from Gamma and
+            # Alpha.
+            if type(view).__module__.split(".", 1)[0] in {
+                "superset",
+                "flask_appbuilder",
+            }:
+                return True
+        return False
+
+    def _is_extension_owned_resource(self, resource: str) -> bool:
+        """Whether an extension owns this FAB view menu and the host does not.
+
+        The two questions are always asked together -- an extension claimed
+        the name, and the host did not also claim it -- so they are asked in
+        one place. SIP-235 lets an extension gate on a host permission, and
+        a host resource must keep its stock grants.
+        """
+        # Imported here, not at module scope: `superset.extensions` pulls the
+        # app's own extension objects and importing it from here at import
+        # time closes a cycle. The same reason as `event_logger` elsewhere.
+        from superset.extensions.permissions import (  # pylint: disable=import-outside-toplevel
+            is_extension_resource,
+        )
+
+        return is_extension_resource(resource) and not self._host_claims_resource(
+            resource
+        )
+
     def _is_admin_only(self, pvm: PermissionView) -> bool:
         """
         Return True if the FAB permission/view is accessible to only Admin users,
@@ -4024,6 +4587,19 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             pvm.view_menu.name in self.READ_ONLY_MODEL_VIEWS
             and pvm.permission.name not in self.READ_ONLY_PERMISSION
         ):
+            return True
+        if self._is_extension_owned_resource(pvm.view_menu.name):
+            # A resource an extension registered. `_is_gamma_pvm` is a
+            # denylist, so without this the next `superset init` hands every
+            # permission on it to stock Gamma and Alpha -- and a page gated
+            # on one quietly stops being gated. Recorded as the extension's
+            # API class is registered rather than listed here, because
+            # `ADMIN_ONLY_VIEW_MENUS` is a literal set an extension's
+            # resource can never be added to.
+            #
+            # Admin alone until an operator grants it to a role of their own.
+            # Role sync only rebuilds the built-in roles, so a grant to a
+            # custom role survives.
             return True
         return (
             pvm.view_menu.name in self.ADMIN_ONLY_VIEW_MENUS
@@ -4060,7 +4636,23 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         :returns: Whether the FAB object is accessible to all users
         """
 
-        return pvm.permission.name in self.ACCESSIBLE_PERMS
+        if pvm.permission.name not in self.ACCESSIBLE_PERMS:
+            return False
+        # An extension's resource is never accessible to all, whatever the
+        # permission is called. Both `_is_alpha_pvm` and `_is_gamma_pvm` read
+        # `not (... or self._is_admin_only(pvm) ...) or
+        # self._is_accessible_to_all(pvm)`, so this is a trailing disjunct:
+        # a permission it admits reaches Alpha and Gamma no matter what the
+        # admin-only classification decided. `ACCESSIBLE_PERMS` names
+        # permissions the host puts on its own user-facing views, so an
+        # extension whose API class carries a method of the same name --
+        # `can_userinfo`, `can_recent_activity` -- otherwise had that
+        # permission on *its own* resource granted to every signed-in user,
+        # which is the leak the classification exists to close.
+        #
+        # Host resources are unaffected: the question is only asked of
+        # resources an extension registered and the host does not claim.
+        return not self._is_extension_owned_resource(pvm.view_menu.name)
 
     def _is_admin_pvm(self, pvm: PermissionView) -> bool:
         """
@@ -5026,80 +5618,6 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                         .values(perm=new_view_perm)
                     )
 
-    def semantic_layer_before_delete(
-        self,
-        mapper: Mapper,
-        connection: Connection,
-        target: "SemanticLayer",
-    ) -> None:
-        """
-        Remove child view permissions before the layer row is deleted.
-
-        Views the session has not loaded are deleted by the database
-        ``ON DELETE CASCADE`` (``passive_deletes=True``), so their ORM
-        ``after_delete`` hook never runs. Read their perms through the
-        connection while the rows still exist; views the ORM deletes itself
-        are already gone by now and clean up in ``semantic_view_after_delete``.
-        """
-        from superset.semantic_layers.models import (  # pylint: disable=import-outside-toplevel
-            SemanticView,
-        )
-
-        sv_table: SQLATable = SemanticView.__table__  # pylint: disable=no-member
-        view_perms: set[str] = {
-            perm
-            for perm in connection.execute(
-                select(sv_table.c.perm)
-                .where(sv_table.c.semantic_layer_uuid == target.uuid)
-                .order_by(sv_table.c.id)
-                .with_for_update()
-            ).scalars()
-            if perm
-        }
-        if not view_perms:
-            return
-        if self._retain_shared_datasource_perm_for_isolation(connection):
-            return
-
-        # Lock child views before permission rows, matching direct view deletion.
-        # Otherwise its after_delete hook can wait on us while our cascade waits
-        # on its view row. Unloaded views have no ORM after_delete hook.
-        self._lock_datasource_perms(connection, view_perms)
-
-        from superset.connectors.sqla.models import (  # pylint: disable=import-outside-toplevel
-            SqlaTable,
-        )
-
-        dataset_table: SQLATable = SqlaTable.__table__  # pylint: disable=no-member
-        deleting_views: Alias = sv_table.alias("deleting_views")
-        owned_perms: set[str] = set(
-            connection.execute(
-                select(dataset_table.c.perm)
-                .join(
-                    deleting_views,
-                    dataset_table.c.perm == deleting_views.c.perm,
-                )
-                .where(deleting_views.c.semantic_layer_uuid == target.uuid)
-                .distinct()
-            ).scalars()
-        )
-        owned_perms.update(
-            connection.execute(
-                select(sv_table.c.perm)
-                .join(deleting_views, sv_table.c.perm == deleting_views.c.perm)
-                .where(
-                    deleting_views.c.semantic_layer_uuid == target.uuid,
-                    sv_table.c.semantic_layer_uuid != target.uuid,
-                )
-                .distinct()
-            ).scalars()
-        )
-        view_perm: str
-        for view_perm in view_perms - owned_perms:
-            self._delete_pvm_on_sqla_event(
-                mapper, connection, "datasource_access", view_perm
-            )
-
     def _datasource_perm_owned_elsewhere(
         self,
         connection: Connection,
@@ -5843,6 +6361,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         force_dataset_match: bool = False,
         allow_query_authorship_bypass: bool = False,
         allow_editorship: bool = True,
+        rendered_sql: Optional[str] = None,
     ) -> None:
         """
         Raise an exception if the user cannot access the resource.
@@ -5898,6 +6417,14 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             catalog/schema fallthroughs, so ``schema_access`` still authorizes
             defining a dataset. Ignored when ``force_dataset_match`` is True
             (editorship is already excluded there).
+        :param rendered_sql: The already-rendered text of ``sql`` (requires
+            ``sql`` and ``database``) or of ``query.sql`` (with ``query``).
+            When given, the template is not rendered again: the tables named
+            in its partition macros are read from the template and
+            ``rendered_sql`` is checked as-is, so callers that execute
+            ``rendered_sql`` check exactly the text they run. An empty string
+            checks only the partition macro tables, which callers use to
+            authorize them before rendering runs those macros.
         :raises SupersetSecurityException: If the user cannot access the resource
         """
         # pylint: disable=import-outside-toplevel
@@ -6053,41 +6580,48 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 # inspector to read it.
                 from superset.models.sql_lab import Query
 
-                # Prefer the rendered ``executed_sql`` when it is set so
-                # re-validation (results fetch, CSV / streaming export)
-                # authorises against the SQL that actually ran, not a
-                # re-render of the Jinja source with the wrong (or
-                # missing) ``template_params``. At execute time
-                # ``executed_sql`` is unset and we fall back to
-                # ``query.sql`` + ``template_params``. The same rendered
-                # SQL must also flow into engine-spec schema resolution
-                # (e.g. Postgres ``search_path`` detection) so it does
-                # not choke on unrendered ``{{ ... }}`` Jinja.
+                # Prefer the caller's ``rendered_sql`` (SQL Lab execution hands
+                # over the text it is about to run), then the rendered
+                # ``executed_sql`` when it is set, so re-validation (results
+                # fetch, CSV / streaming export) authorises against the stored
+                # rendered SQL, not a re-render of the Jinja source with the
+                # wrong (or missing) ``template_params``. Without either, the
+                # check falls back to rendering ``query.sql`` with
+                # ``template_params``. The same rendered SQL also flows,
+                # as-is, into engine-spec schema resolution (e.g. Postgres
+                # ``search_path`` detection).
                 typed_query = cast(Query, query)
                 executed_sql = getattr(typed_query, "executed_sql", None)
-                sql_for_parse = (
-                    executed_sql
-                    if isinstance(executed_sql, str) and executed_sql
-                    else typed_query.sql
-                )
-                use_executed_sql = sql_for_parse is executed_sql
-                parse_template_params = None if use_executed_sql else template_params
+                if (
+                    rendered_sql is None
+                    and isinstance(executed_sql, str)
+                    and executed_sql
+                ):
+                    rendered_sql = executed_sql
+                # Already-rendered text is checked as-is, never rendered again,
+                # so the text checked here is the text that runs.
+                use_rendered_sql = rendered_sql is not None
+                parse_template_params = None if use_rendered_sql else template_params
                 parse_query: Any = (
                     SimpleNamespace(
-                        sql=sql_for_parse,
+                        sql=rendered_sql,
                         schema=typed_query.schema,
                         catalog=typed_query.catalog,
                     )
-                    if use_executed_sql
+                    if use_rendered_sql
                     else typed_query
                 )
 
                 default_schema = database.get_default_schema_for_query(
                     cast(Query, parse_query),
                     parse_template_params,
+                    rendered=use_rendered_sql,
                 )
                 parse_result = process_jinja_sql(
-                    sql_for_parse, database, parse_template_params
+                    typed_query.sql or "",
+                    database,
+                    parse_template_params,
+                    rendered_sql=rendered_sql,
                 )
                 # Under strict scoping, refuse any statement the parser
                 # could not fully model: sqlglot ``exp.Command`` nodes
@@ -6282,6 +6816,14 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     catalog=effective_catalog,
                 )
                 for datasource_ in datasources:
+                    # Under strict scoping the statement names a physical table
+                    # directly, so only a physical dataset describes the same
+                    # object. A virtual (SQL-backed) dataset merely shares the
+                    # name while wrapping its own stored query, so it is skipped
+                    # here, keeping this loop consistent with the physical-only
+                    # write-target lookup (``physical_datasets``).
+                    if force_dataset_match and datasource_.is_virtual:
+                        continue
                     # ``datasource_access`` on a registered dataset is always
                     # sufficient. Editorship of the dataset is accepted only on
                     # the non-strict path (chart-data, ``/table_metadata/``,
@@ -7057,6 +7599,22 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             claims["datasets"] = datasets
         return self.pyjwt_for_guest_token.encode(claims, secret, algorithm=algo)
 
+    def encode_guest_token(self, token: GuestToken) -> str:
+        """
+        Sign an already-validated guest token payload, unchanged.
+
+        Background jobs (e.g. dashboard screenshots) carry the decoded payload of
+        the guest token that made the request. This turns it back into a token
+        the request loader accepts, with the same claims: same user, resources,
+        RLS rules, issue time and expiry, so the job acts as exactly that guest.
+        """
+        secret = get_conf()["GUEST_TOKEN_JWT_SECRET"]
+        algo = get_conf()["GUEST_TOKEN_JWT_ALGO"]
+        encoded = self.pyjwt_for_guest_token.encode(
+            cast(dict[str, Any], token), secret, algorithm=algo
+        )
+        return encoded.decode() if isinstance(encoded, bytes) else encoded
+
     @staticmethod
     def _get_guest_token_revocation_version() -> int:
         """
@@ -7430,6 +7988,17 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             return user
         return None
 
+    def _guest_token_has_dataset_allowlist(self) -> bool:
+        """Return whether the current guest token carries a ``datasets`` list.
+
+        The allowlist holds dataset ids only, so a token that carries one can
+        reach no semantic view.
+        """
+        guest_user = self.get_current_guest_user_if_guest()
+        if guest_user is None:
+            return False
+        return guest_user.guest_token.get("datasets") is not None
+
     def _guest_token_allows_dataset(self, datasource_id: Optional[int]) -> bool:
         """Return whether the current guest token permits this dataset.
 
@@ -7459,7 +8028,14 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             r for r in user.resources if r["type"] == GuestTokenResourceType.DASHBOARD
         ]
 
-        if not dashboard.embedded:
+        # Materialize the lazy-loaded relationship into a plain list once.
+        # Re-reading ``dashboard.embedded`` on each loop iteration below used
+        # to re-touch the ORM-backed collection; under concurrent requests
+        # sharing the same identity-mapped ``dashboard`` instance, a second
+        # lazy load firing mid-iteration could raise "RuntimeError: deque
+        # mutated during iteration" from SQLAlchemy's loader callables.
+        embedded = list(dashboard.embedded)
+        if not embedded:
             return False
 
         # TODO (embedded): remove this check once uuids are rolled out
@@ -7468,7 +8044,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 return True
 
         for resource in dashboards:
-            if str(resource["id"]) == str(dashboard.embedded[0].uuid):
+            if str(resource["id"]) == str(embedded[0].uuid):
                 return True
         return False
 
@@ -7756,6 +8332,24 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             action.multiple = False
             action.func = _legacy_password_reset_disabled
 
+    def _apply_delete_policy_to_legacy_user_view(self) -> None:
+        """
+        Apply the user delete policy on the legacy user view as well.
+
+        The Users list deletes through ``SupersetUserApi``, but FAB's user view
+        (``/users/delete/<pk>``) stays registered while ``FAB_ADD_SECURITY_VIEWS``
+        is on, and its ``pre_delete`` does nothing: a user with history could
+        not be deleted there, and the guards were skipped. FAB shows an
+        exception raised by ``pre_delete`` as a flash message and does not
+        delete the user.
+        """
+        view = getattr(self, "user_view", None)
+        if view is None:
+            return
+        view.pre_delete = functools.partial(  # type: ignore[method-assign]
+            _prepare_user_delete, view.datamodel.session
+        )
+
     # temporal change to remove the roles view from the security menu,
     # after migrating all views to frontend, we will set FAB_ADD_SECURITY_VIEWS = False
     def register_views(self) -> None:
@@ -7823,6 +8417,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             )
 
         self._disable_legacy_password_reset_launchers()
+        self._apply_delete_policy_to_legacy_user_view()
 
         for view in list(self.appbuilder.baseviews):
             if isinstance(view, self.rolemodelview.__class__) and getattr(

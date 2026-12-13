@@ -18,6 +18,9 @@
  */
 
 import CalHeatMapImport from '../src/vendor/cal-heatmap';
+import transformData from '../src/transformData';
+import { convertUTCTimestampToLocal } from '../src/utils';
+import withTimeZone from './withTimeZone';
 
 type DateFormatter = (date: Date, format: string) => string;
 type FunctionalDateFormat = (date: Date) => string;
@@ -30,12 +33,15 @@ interface CalHeatMapInstance {
     domain: string;
     subDomain: string;
     weekStartOnMonday: boolean;
+    range: number;
+    afterLoadData(timestamps: Record<string, number>): Record<number, number>;
   };
   formatDate(date: Date, format: string | FunctionalDateFormat): string;
   tip: { html(): (d: { t: number; v: number }) => string };
   legendTip: { html(): (d: number) => string };
   positionSubDomainX(d: { t: number; i: number }): number;
   getSubDomain(date: Date): Date[];
+  getDomain(date: Date | number): Date[];
 }
 
 const CalHeatMap = CalHeatMapImport as unknown as new () => CalHeatMapInstance;
@@ -128,4 +134,101 @@ test('Month/Week domain gives every cell in a block a distinct, non-negative pos
   // the block instead of resolving to a negative position.
   const junePositions = positionsForMonthBlock(calendar, new Date(2026, 5, 1));
   expect(Math.min(...junePositions)).toBeGreaterThanOrEqual(0);
+});
+
+test('month domain draws every month of a range starting on a DST-start day', () => {
+  withTimeZone('Australia/Sydney', () => {
+    const from = Date.UTC(2023, 9, 1);
+    const { range } = transformData(
+      [],
+      ['m'],
+      from,
+      Date.UTC(2024, 0, 1),
+      'month',
+      'day',
+    );
+    const calendar = new CalHeatMap();
+    calendar.options.domain = 'month';
+    calendar.options.range = range;
+    // Mirrors Calendar.ts, which anchors cal-heatmap at the converted start.
+    const months = calendar.getDomain(convertUTCTimestampToLocal(from));
+
+    expect(range).toBe(3);
+    expect(months.map(date => [date.getFullYear(), date.getMonth()])).toEqual([
+      [2023, 9],
+      [2023, 10],
+      [2023, 11],
+    ]);
+  });
+});
+
+// One data point per UTC day in [from, to), keyed by unix seconds like the
+// chart payload, with the value equal to the day's ordinal.
+function dailyPoints(from: number, to: number) {
+  const points: Record<string, number> = {};
+  for (let ms = from, i = 1; ms < to; ms += 24 * 60 * 60 * 1000, i += 1) {
+    points[String(ms / 1000)] = i;
+  }
+  return points;
+}
+
+test('afterLoadData places every daily point of a DST-start month range in a drawn block', () => {
+  withTimeZone('Australia/Sydney', () => {
+    const from = Date.UTC(2023, 9, 1);
+    const to = Date.UTC(2024, 0, 1);
+    const points = dailyPoints(from, to);
+    const { range } = transformData([], ['m'], from, to, 'month', 'day');
+    const calendar = new CalHeatMap();
+    calendar.options.domain = 'month';
+    calendar.options.range = range;
+    const blocks = calendar.getDomain(convertUTCTimestampToLocal(from));
+    const drawn = new Set(blocks.map(d => d.getFullYear() * 12 + d.getMonth()));
+
+    const placed = calendar.options.afterLoadData(points);
+    const keys = Object.keys(placed).map(Number);
+
+    expect(keys).toHaveLength(Object.keys(points).length);
+    expect(
+      keys.every(key => {
+        const date = new Date(key * 1000);
+        return drawn.has(date.getFullYear() * 12 + date.getMonth());
+      }),
+    ).toBe(true);
+    // 2023-10-01 is the local DST-start day: its point sits on local midnight.
+    expect(placed[new Date(2023, 9, 1).getTime() / 1000]).toBe(1);
+  });
+});
+
+test('afterLoadData keeps one point per day across a skipped local midnight', () => {
+  withTimeZone('America/Santiago', () => {
+    const from = Date.UTC(2024, 8, 1);
+    const to = Date.UTC(2024, 8, 16);
+    const points = dailyPoints(from, to);
+
+    const placed = new CalHeatMap().options.afterLoadData(points);
+    const days = Object.keys(placed).map(key => {
+      const date = new Date(Number(key) * 1000);
+      return [date.getFullYear(), date.getMonth(), date.getDate()].join('-');
+    });
+
+    expect(days).toEqual(
+      Array.from({ length: 15 }, (_, i) => `2024-8-${i + 1}`),
+    );
+  });
+});
+
+test('afterLoadData keeps hourly points on their UTC hour across a fall-back day', () => {
+  withTimeZone('America/New_York', () => {
+    const points: Record<string, number> = {};
+    for (let hour = 0; hour < 24; hour += 1) {
+      points[String(Date.UTC(2024, 10, 3, hour) / 1000)] = 1;
+    }
+
+    const placed = new CalHeatMap().options.afterLoadData(points);
+    const hours = Object.keys(placed).map(key =>
+      new Date(Number(key) * 1000).getHours(),
+    );
+
+    expect(hours).toEqual(Array.from({ length: 24 }, (_, hour) => hour));
+  });
 });

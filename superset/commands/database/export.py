@@ -26,7 +26,10 @@ from superset.commands.database.exceptions import DatabaseNotFoundError
 from superset.daos.database import DatabaseDAO
 from superset.commands.export.models import ExportModelsCommand
 from superset.models.core import Database
-from superset.utils.dict_import_export import EXPORT_VERSION
+from superset.utils.dict_import_export import (
+    drop_unset_database_fields,
+    EXPORT_VERSION,
+)
 from superset.utils.file import get_filename
 from superset.utils.ssh_tunnel import mask_password_info
 from superset.utils import json
@@ -74,6 +77,8 @@ class ExportDatabasesCommand(ExportModelsCommand):
         replacements = {"allow_file_upload": "allow_csv_upload"}
         # this preserves key order, which is important
         payload = {replacements.get(key, key): value for key, value in payload.items()}
+
+        drop_unset_database_fields(payload)
 
         # TODO (betodealmeida): move this logic to export_to_dict once this
         # becomes the default export endpoint

@@ -45,14 +45,19 @@ dependency this driver needs.
 """
 
 from collections.abc import Iterator
+from datetime import datetime
 
 import pytest
 from sqlalchemy import (
+    BigInteger,
     Column,
     create_engine,
+    insert,
     inspect,
     Integer,
+    literal_column,
     MetaData,
+    select,
     Table as SATable,
 )
 from sqlalchemy.engine import Engine
@@ -144,3 +149,43 @@ def test_get_columns_maps_native_types(engine: Engine) -> None:
         assert spec is not None
         assert spec.generic_type == GenericDataType.NUMERIC
         assert isinstance(spec.sqla_type, Integer)
+
+
+def test_epoch_to_dttm_converts_epoch_columns(engine: Engine) -> None:
+    """
+    The expressions Superset wraps around an epoch column (a dataset column
+    whose python_date_format is epoch_s or epoch_ms) have to be accepted by
+    the server and give the UTC timestamp for that number of seconds or
+    milliseconds since 1970-01-01. A unit test can only compare the SQL
+    text, so this runs both expressions on a real instance.
+    """
+    metadata = MetaData()
+    t = SATable(
+        "pilot_epoch",
+        metadata,
+        Column("id", Integer, primary_key=True, autoincrement=False),
+        Column("epoch_s", BigInteger),
+        Column("epoch_ms", BigInteger),
+    )
+    metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            insert(t),
+            [{"id": 1, "epoch_s": 1700000000, "epoch_ms": 1700000000123}],
+        )
+
+    from_seconds = FirebirdEngineSpec.epoch_to_dttm().format(col="epoch_s")
+    from_millis = FirebirdEngineSpec.epoch_ms_to_dttm().format(col="epoch_ms")
+    with engine.connect() as conn:
+        row = conn.execute(
+            select(
+                literal_column(from_seconds).label("from_seconds"),
+                literal_column(from_millis).label("from_millis"),
+            ).select_from(t)
+        ).one()
+
+    # 1700000000 seconds after the epoch
+    assert row[0] == datetime(2023, 11, 14, 22, 13, 20)
+    # epoch_ms_to_dttm comes from the base spec, which divides the column by
+    # 1000 (an integer division here) and reuses the seconds expression
+    assert row[1] == datetime(2023, 11, 14, 22, 13, 20)
