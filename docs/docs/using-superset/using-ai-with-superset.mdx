@@ -376,7 +376,7 @@ to see which columns are calculated.
 
 | Tool                         | Description                                                                                                                       |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `list_semantic_views`         | Search compact summaries of the semantic sources you can access, without loading provider schemas                                 |
+| `list_semantic_views`         | Search compact summaries of the semantic sources you can access, without loading provider schemas (needs the `SEMANTIC_LAYERS` feature flag) |
 | `list_metrics`                | Discover metrics by name/description across built-in datasets and external semantic views; pass `include_compatible_dimensions` to embed each metric's compatible dimensions (off by default)    |
 | `get_table`                   | Query a dataset or semantic view by metric and dimension names, with optional filters, time range, and sorting                    |
 | `get_compatible_dimensions`   | Given metrics/dimensions already selected, return the full set of dimensions compatible with that selection (may include ones already selected) |
@@ -390,7 +390,7 @@ to see which columns are calculated.
 | `get_chart_info`        | Get chart metadata and configuration                                                                                                              |
 | `get_chart_data`        | Retrieve chart data (JSON, CSV, or Excel)                                                                                                         |
 | `get_chart_preview`     | Generate a chart preview (URL, ASCII, table, or Vega-Lite)                                                                                        |
-| `get_chart_sql`         | Get the rendered SQL query for a chart without executing it                                                                                       |
+| `get_chart_sql`         | Get the rendered SQL query for a chart without executing it (requires SQL Lab access, like `execute_sql`)                                         |
 | `get_chart_type_schema` | Get the configuration schema for a chart type                                                                                                     |
 | `duplicate_chart`       | Copy a saved chart with its settings and optional overrides; returns a preview unless `save_chart=True` (requires write access)                  |
 | `generate_chart`        | Create a new chart from a specification (defaults to preview mode — review before saving)                                                        |
@@ -415,14 +415,14 @@ to see which columns are calculated.
 | `update_dashboard`                | Update a dashboard's title, description, slug, published state, layout, theme or CSS (requires write access and editorship)                                                          |
 | `duplicate_dashboard`             | Copy a dashboard under a new title; its charts are copied too unless `duplicate_slices=false` (requires write access)                                                                |
 | `add_chart_to_existing_dashboard` | Add a chart to an existing dashboard                                                                                                                                                 |
-| `remove_chart_from_dashboard`     | Remove a chart from a dashboard's layout; the chart itself is not deleted (requires write access)                                                                                    |
-| `manage_native_filters`           | Add, update, remove or reorder a dashboard's native filters (requires write access)                                                                                                  |
-| `apply_dashboard_filters`         | Apply values to a dashboard's existing native filters and return a shareable permalink; the saved dashboard is not changed                                                          |
-| `manage_dashboard_markdown`       | Add, update or remove markdown tiles, headers and dividers (see below; requires write access)                                                                                        |
-| `move_dashboard_component`        | Move or resize a chart or text tile by its layout component ID (see below; requires write access)                                                                                    |
-| `manage_dashboard_owners`         | Add or remove dashboard owners; refuses changes that would leave no owners (requires write access)                                                                                   |
-| `manage_dashboard_roles`          | Add or remove the roles that can access a dashboard (requires write access)                                                                                                          |
-| `manage_dashboard_certification`  | Set or clear a dashboard's certification badge (requires write access)                                                                                                               |
+| `remove_chart_from_dashboard`     | Remove a chart from a dashboard's layout; the chart itself is not deleted (requires write access and editorship) |
+| `manage_native_filters`           | Add, update, remove or reorder a dashboard's native filters (requires write access and editorship) |
+| `apply_dashboard_filters`         | Apply values to a dashboard's existing native filters and return a shareable permalink; the saved dashboard is not changed |
+| `manage_dashboard_markdown`       | Add, update or remove markdown tiles, headers and dividers (see below; requires write access and editorship) |
+| `move_dashboard_component`        | Move or resize a chart or text tile by its layout component ID (see below; requires write access and editorship) |
+| `manage_dashboard_owners`         | Add or remove dashboard owners; refuses changes that would leave no owners (requires write access and editorship) |
+| `manage_dashboard_roles`          | Add or remove the roles that can access a dashboard; roles can be added only while `ENABLE_VIEWERS` is on (requires write access and editorship) |
+| `manage_dashboard_certification`  | Set or clear a dashboard's certification badge (requires write access and editorship) |
 | `delete_dashboard`                | Delete a dashboard by ID, UUID, or slug; leaves its charts intact (soft-deletes to trash when `SOFT_DELETE` is enabled; fails if alerts/reports are still attached, checked before editorship; otherwise returns `permission_denied` if the caller isn't an editor of the dashboard — owners, Admins, and explicitly granted editors qualify) |
 | `restore_dashboard`               | Restore a soft-deleted dashboard from trash by ID or UUID (slug lookup does not cover trashed dashboards); not gated on `SOFT_DELETE`, so rows trashed while it was enabled stay recoverable, but only soft-deleted dashboards can be restored — permanently deleted dashboards are unrecoverable; returns `permission_denied` if the caller can see the dashboard but isn't an editor of it, or `NotFound` if the dashboard is outside the caller's RBAC visibility entirely |
 | `list_dashboard_versions`         | List a dashboard's saved versions, newest first; same shape and gating as `list_chart_versions` |
@@ -575,7 +575,7 @@ avoid simultaneous edits from the UI and MCP clients.
 | `execute_sql`               | Run a SQL query with RBAC enforcement          |
 | `save_sql_query`            | Persist a SQL query to SQL Lab's saved queries |
 | `open_sql_lab_with_context` | Open SQL Lab with a pre-populated query        |
-| `list_saved_queries`        | List your saved queries with filtering and search |
+| `list_saved_queries`        | List saved queries with filtering and search: your own, or every user's for Admins |
 | `get_saved_query_info`      | Get a saved query's details by ID or UUID      |
 | `list_queries`              | List SQL query history with filtering and search: your own queries, or every user's for Admins |
 | `get_query_info`            | Get a query history entry's details by ID      |
@@ -616,7 +616,7 @@ also have `data: null`. For each statement, `executed_sql` is `null` when it equ
 
 | Tool              | Description                                                                  |
 | ----------------- | ---------------------------------------------------------------------------- |
-| `list_reports`    | List alert and report schedules with filtering and search                    |
+| `list_reports`    | List alert and report schedules with filtering and search (needs the `ALERT_REPORTS` feature flag) |
 | `get_report_info` | Get an alert or report schedule's details by ID (needs the `ALERT_REPORTS` feature flag) |
 
 ### Tags and background tasks
