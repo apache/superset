@@ -1391,3 +1391,56 @@ def test_inherited_comparison_preserves_naive_duration(duration: timedelta) -> N
     assert get_since_until(
         f"{start.isoformat()} : {end.isoformat()}", instant_time_comparison_range="r"
     ) == (start - duration, start)
+
+
+@pytest.mark.parametrize(
+    "phrase,source",
+    [
+        ("3000 years ago", datetime(2026, 12, 13)),
+        ("1 day later", datetime(9999, 12, 31)),
+        ("1 year ago", datetime(1, 6, 1)),
+        ("2 months ago", datetime(1, 1, 15)),
+        ("-99999 years", datetime(2024, 1, 1)),
+        ("999999999 days ago", datetime(2024, 1, 15)),
+    ],
+)
+def test_get_past_or_future_overflow_raises(phrase: str, source: datetime) -> None:
+    """
+    A numeric shift whose result falls outside datetime's supported range
+    must fail loudly. parsedatetime echoes the source time back with a zero
+    parse flag for such phrases, which used to turn the shift into a silent
+    no-op (e.g. "Last 3000 years" rendered an empty range).
+    """
+    with pytest.raises(ValueError, match="out of range"):
+        get_past_or_future(phrase, source)
+
+
+def test_get_past_or_future_in_range_boundaries_still_work() -> None:
+    """Shifts landing exactly on the range ends keep working."""
+    assert get_past_or_future("2023 years ago", datetime(2024, 1, 1)) == datetime(
+        1, 1, 1
+    )
+    assert get_past_or_future("7975 years later", datetime(2024, 1, 1)) == datetime(
+        9999, 1, 1
+    )
+    assert get_past_or_future("0 days ago", datetime(2024, 1, 15)) == datetime(
+        2024, 1, 15
+    )
+
+
+def test_get_since_until_overflow_range_raises() -> None:
+    """ "Last 3000 years" must error instead of returning an empty range."""
+    with pytest.raises(ValueError, match="out of range"):
+        get_since_until("Last 3000 years : today")
+
+
+def test_datetime_eval_overflow_raises_value_error() -> None:
+    """
+    DATEADD past the supported range and LASTDAY at datetime.max must
+    surface as ValueError, like every other unparseable expression, instead
+    of silently returning the input or leaking OverflowError.
+    """
+    with pytest.raises(ValueError, match="out of range"):
+        datetime_eval("DATEADD(DATETIME('2024-01-01'), -99999, year)")
+    with pytest.raises(ValueError, match="out of range"):
+        datetime_eval("LASTDAY(DATETIME('9999-12-31'), week)")

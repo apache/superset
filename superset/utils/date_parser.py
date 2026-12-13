@@ -90,6 +90,19 @@ _QUARTERS_PATTERN: re.Pattern[str] = re.compile(
     r"(?<![0-9])([0-9]{1,10})\s+quarters?\b", re.IGNORECASE
 )
 
+# A plain numeric shift such as "3000 years ago" or "-1 days". When
+# parsedatetime cannot apply one of these it echoes the source time back
+# with a zero parse flag; for a phrase this well-formed that only happens
+# when the result falls outside datetime's supported range (before year 1
+# or after year 9999), so the shift must fail instead of silently becoming
+# a no-op.
+_NUMERIC_SHIFT_PATTERN: re.Pattern[str] = re.compile(
+    r"^\s*[+-]?[0-9]{1,10}\s+"
+    r"(second|minute|hour|day|week|month|quarter|year)s?"
+    r"(\s+(ago|later|from\s+now))?\s*$",
+    re.IGNORECASE,
+)
+
 
 def parse_human_datetime(human_readable: str) -> datetime:
     """Returns ``datetime.datetime`` from human readable strings"""
@@ -159,7 +172,26 @@ def get_past_or_future(
         source_time.timetuple() if source_time else datetime.now().timetuple()
     )
     human_readable = _rewrite_quarters_as_months(human_readable)
-    return dttm_from_timetuple(cal.parse(human_readable, source_dttm)[0]).replace(
+    try:
+        parsed, parsed_flag = cal.parse(human_readable, source_dttm)
+    except OverflowError as ex:
+        raise ValueError(
+            _(
+                "Date arithmetic out of range: %(phrase)s",
+                phrase=human_readable,
+            )
+        ) from ex
+    if parsed_flag == 0 and _NUMERIC_SHIFT_PATTERN.match(human_readable):
+        # A well-formed numeric shift that parsedatetime could not apply:
+        # the result lies outside datetime's supported range, and the
+        # echoed source time would silently present unshifted data.
+        raise ValueError(
+            _(
+                "Date arithmetic out of range: %(phrase)s",
+                phrase=human_readable,
+            )
+        )
+    return dttm_from_timetuple(parsed).replace(
         tzinfo=source_time.tzinfo if source_time else None
     )
 
@@ -1149,6 +1181,10 @@ def datetime_eval(datetime_expression: str | None = None) -> datetime | None:
             return datetime_parser().parse_string(datetime_expression)[0].eval()
         except ParseException as ex:
             raise ValueError(ex) from ex
+        except OverflowError as ex:
+            # e.g. LASTDAY(..., week) at datetime.max: the result is not
+            # representable, which is a bad expression, not a server error.
+            raise ValueError(_("Date arithmetic out of range")) from ex
         except RecursionError as ex:
             # The expression grammar recurses once per nesting level, so a
             # pathological or pasted expression exhausts the interpreter stack
