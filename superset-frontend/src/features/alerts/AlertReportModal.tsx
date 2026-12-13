@@ -2261,15 +2261,13 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     if (!currentAlert?.sql?.length) {
       errors.push(TRANSLATIONS.SQL_ERROR_TEXT);
     }
-    if (
-      !(
-        conditionNotNull ||
-        (!!validatorConfig?.op &&
-          validatorConfig.threshold !== undefined &&
-          (validatorConfig.mode !== 'percent_change' ||
-            !!validatorConfig.direction))
-      )
-    ) {
+    if (!(
+      conditionNotNull ||
+      (!!validatorConfig?.op &&
+        validatorConfig.threshold !== undefined &&
+        (validatorConfig.mode !== 'percent_change' ||
+          !!validatorConfig.direction))
+    )) {
       errors.push(TRANSLATIONS.ALERT_CONDITION_ERROR_TEXT);
     }
     updateValidationStatus(Sections.Alert, errors);
