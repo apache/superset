@@ -39,6 +39,9 @@ from superset.utils import json
 from tests.integration_tests.base_tests import SupersetTestCase
 from tests.integration_tests.conftest import with_feature_flags
 from tests.integration_tests.constants import ADMIN_USERNAME, GAMMA_USERNAME
+from tests.integration_tests.fixtures.public_role import (
+    public_role_like_gamma_scoped,  # noqa: F401
+)
 
 
 @contextmanager
@@ -613,11 +616,12 @@ class TestDatasourceApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
         assert response["message"] == "Datasource does not exist"
 
-    @pytest.mark.usefixtures("app_context", "virtual_dataset")
+    @pytest.mark.usefixtures(
+        "app_context", "virtual_dataset", "public_role_like_gamma_scoped"
+    )
     def test_get_column_values_no_datasource_access(self):
         # The stock Gamma role may use this endpoint, but this user has no
         # access to the datasource itself, so the object-level check refuses.
-        security_manager.sync_role_definitions()
 
         self.login(GAMMA_USERNAME)
         table = self.get_virtual_dataset()
@@ -629,16 +633,18 @@ class TestDatasourceApi(SupersetTestCase):
             == "You do not have permission to access this datasource"
         )
 
-    @pytest.mark.usefixtures("app_context", "virtual_dataset")
+    @pytest.mark.usefixtures(
+        "app_context", "virtual_dataset", "public_role_like_gamma_scoped"
+    )
     def test_gamma_datasource_read_endpoints_with_access(self):
         """Stock Gamma can use the Explore datasource read endpoints.
 
         Column-value suggestions, compatible member discovery and SQL
         expression validation are needed to build a chart on a granted
-        dataset. Role sync is what ``superset init`` runs on upgrade, so
-        sync first, then grant access to this dataset only.
+        dataset. The fixture re-syncs the stock roles as ``superset init``
+        does on upgrade and restores the shared Public role afterwards, so
+        grant access to this dataset only.
         """
-        security_manager.sync_role_definitions()
         table = self.get_virtual_dataset()
 
         with _gamma_granted(("datasource_access", table.get_perm())):

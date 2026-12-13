@@ -196,7 +196,9 @@ under the License.
 | can samples on Datasource                        |:heavy_check_mark:|:heavy_check_mark:|O|O|O|
 | can read on AvailableDomains                     |:heavy_check_mark:|:heavy_check_mark:|:heavy_check_mark:|O|O|
 | can get or create dataset on Dataset             |:heavy_check_mark:|:heavy_check_mark:|O|O|O|
-| can get column values on Datasource              |:heavy_check_mark:|:heavy_check_mark:|O|O|O|
+| can get column values on Datasource              |:heavy_check_mark:|:heavy_check_mark:|:heavy_check_mark:|O|O|
+| can validate expression on Datasource            |:heavy_check_mark:|:heavy_check_mark:|:heavy_check_mark:|O|O|
+| can compatible on Datasource                     |:heavy_check_mark:|:heavy_check_mark:|:heavy_check_mark:|O|O|
 | can export csv on SQLLab                         |:heavy_check_mark:|O|O|O|:heavy_check_mark:|
 | can get results on SQLLab                        |:heavy_check_mark:|O|O|O|:heavy_check_mark:|
 | can execute sql query on SQLLab                  |:heavy_check_mark:|O|O|O|:heavy_check_mark:|
