@@ -69,6 +69,9 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   bundle. The matching host returns them as `short_name` and `logo_url` from
   `GET /api/v1/semantic_layer/types`. See
   [display name and logo](../docs/developer_docs/extensions/extension-points/semantic-layers.md#display-name-and-logo).
+- `metadata_only` on `superset_core.mcp.tool`: a tool that reads only Superset's metadata
+  database declares it, so that its calls take no warehouse slot. See the
+  [MCP guide](../docs/developer_docs/extensions/mcp.md).
 
 ### Compatibility
 
