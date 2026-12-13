@@ -18801,6 +18801,7 @@
                           "type": "string"
                         },
                         "values": {
+                          "description": "The values to keep the rows of; a null value keeps the rows where the column is empty",
                           "items": {},
                           "type": "array"
                         }

@@ -24,6 +24,7 @@ import { getClientErrorObject, SupersetClient } from '@superset-ui/core';
 import { Select } from '@superset-ui/core/components';
 import type { SelectFilterValue } from './echarts/chartData';
 import { LOG_ACTIONS_CANVAS_ERROR } from 'src/logger/LogUtils';
+import { NULL_STRING } from 'src/utils/common';
 import { CanvasDraftContext, CanvasVersionContext } from './useWidgetRows';
 import { useCanvasLogger } from './useCanvasLogger';
 
@@ -36,8 +37,13 @@ const Wrapper = styled.div`
   `}
 `;
 
+// An empty value reads as `<NULL>`, as Superset's filters label it. The
+// Select's value type takes no `null` in a multiple selection, so the filter
+// publishes the label back as `null`, which the server matches with IS NULL.
 const strings = (value: unknown): string[] =>
-  Array.isArray(value) ? value.map(String) : [];
+  Array.isArray(value)
+    ? value.map(item => (item === null ? NULL_STRING : String(item)))
+    : [];
 
 function FilterSelect({
   datasetId,
@@ -79,10 +85,7 @@ function FilterSelect({
     })
       .then(({ json }) => {
         if (!cancelled) {
-          setFetched({
-            key: optionsKey,
-            values: strings(json?.result).filter(value => value !== 'null'),
-          });
+          setFetched({ key: optionsKey, values: strings(json?.result) });
         }
       })
       .catch(async response => {
@@ -109,7 +112,11 @@ function FilterSelect({
 
   const publish = (values: string[]) => {
     const value: SelectFilterValue | null = values.length
-      ? { datasetId, column, values }
+      ? {
+          datasetId,
+          column,
+          values: values.map(item => (item === NULL_STRING ? null : item)),
+        }
       : null;
     setFilterValue(value);
   };

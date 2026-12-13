@@ -450,6 +450,32 @@ def test_runtime_filters_narrow_only_the_bindings_dataset() -> None:
     ]
 
 
+@pytest.mark.parametrize("values", [[None], [None, "FR"]], ids=["only", "among"])
+def test_a_null_value_reaches_the_query_in_its_in_list(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    run_binding: MagicMock,
+    values: list[str | None],
+) -> None:
+    """The query pipeline reads ``None`` in an ``IN`` list as ``IS NULL``."""
+    response = client.post(
+        URL.format("chart"),
+        json={
+            "runtime_filters": [
+                {"datasetId": 13, "column": "country", "values": values}
+            ]
+        },
+    )
+
+    assert response.status_code == 200
+    _, filters = run_binding.call_args.args
+    assert filters == [RuntimeFilter(datasetId=13, column="country", values=values)]
+    assert query_context_payload(BINDING, filters)["queries"][0]["filters"] == [
+        {"col": "country", "op": "IN", "val": values}
+    ]
+
+
 def test_a_time_range_filter_becomes_a_temporal_range_filter() -> None:
     payload = query_context_payload(
         BINDING,
@@ -1136,6 +1162,46 @@ def test_without_a_time_range_the_query_used_none(
     assert data.from_dttm is None
     assert data.to_dttm is None
     assert data.applied_filters == []
+
+
+@pytest.mark.parametrize(
+    "values, expected",
+    [
+        ([None], [{"region": None, "total": 8}]),
+        (
+            [None, "west"],
+            [{"region": None, "total": 8}, {"region": "west", "total": 4}],
+        ),
+    ],
+    ids=["only", "among"],
+)
+def test_a_null_value_keeps_the_rows_where_the_column_is_empty(
+    full_api_access: None,
+    sales_table: SqlaTable,
+    values: list[str | None],
+    expected: list[dict[str, Any]],
+) -> None:
+    from superset.canvas.data import run_binding
+
+    with sales_table.database.get_sqla_engine() as engine:
+        with engine.begin() as connection:
+            connection.execute(
+                text("INSERT INTO sales VALUES ('2024-02-11 00:00:00', NULL, 8)")
+            )
+
+    data = run_binding(
+        {
+            "datasetId": sales_table.id,
+            "metrics": ["total"],
+            "dimensions": ["region"],
+            "orderBy": [{"field": "region"}],
+        },
+        [RuntimeFilter(datasetId=sales_table.id, column="region", values=values)],
+    )
+
+    assert data.rows == expected
+    assert "region IS NULL" in (data.query or "")
+    assert data.applied_filters == [{"column": "region"}]
 
 
 def test_a_time_grain_on_a_column_that_is_not_temporal_is_an_error(

@@ -115,7 +115,7 @@ function deferredResult() {
   });
   return { promise, resolve };
 }
-const response = (result: string[]): JsonResponse => ({
+const response = (result: (string | null)[]): JsonResponse => ({
   response: new Response(),
   json: { result },
 });
@@ -196,6 +196,26 @@ test('preserves selection on prop edits and applies defaults on a new source', (
     datasetId: 14,
     column: 'region',
     values: ['other'],
+  });
+});
+
+test('offers the empty value as <NULL> and publishes it as null', async () => {
+  jest
+    .spyOn(SupersetClient, 'get')
+    .mockResolvedValueOnce(response(['north', null, 'null']));
+  render(<FilterSelectRenderer {...widget} />);
+
+  await screen.findByRole('option', { name: '<NULL>' });
+  // The text "null" is a value of its own.
+  expect(screen.getByRole('option', { name: 'null' })).toBeInTheDocument();
+  fireEvent.change(screen.getByRole('listbox'), {
+    target: { value: '<NULL>' },
+  });
+
+  expect(widget.setFilterValue).toHaveBeenLastCalledWith({
+    datasetId: 13,
+    column: 'region',
+    values: [null],
   });
 });
 

@@ -72,7 +72,8 @@ export interface DataBinding {
 export interface SelectFilterValue {
   datasetId: number;
   column: string;
-  values: string[];
+  /** `null` keeps the rows where the column is empty. */
+  values: (string | null)[];
 }
 
 /** The value a `filter.time_range` widget publishes to the widgets in its scope. */

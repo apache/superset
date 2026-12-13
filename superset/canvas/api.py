@@ -1175,6 +1175,9 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                           values:
                             type: array
                             items: {}
+                            description: >-
+                              The values to keep the rows of; a null value
+                              keeps the rows where the column is empty
                           timeRange:
                             type: string
           responses:

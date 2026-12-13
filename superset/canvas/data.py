@@ -56,13 +56,14 @@ QUERY_OPERATOR = {"=": "=="}
 class RuntimeFilter(BaseModel):
     """A filter value reaching the placement, as the canvas filter bus has it:
     the values a ``filter.select`` picked, or the range a ``filter.time_range``
-    picked."""
+    picked. A ``None`` among the values picks the rows where the column is
+    empty: the query pipeline turns it into ``IS NULL``."""
 
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
     dataset_id: int = Field(alias="datasetId")
     column: str = Field(min_length=1)
-    values: list[FilterScalar] = Field(default_factory=list, max_length=10_000)
+    values: list[FilterScalar | None] = Field(default_factory=list, max_length=10_000)
     time_range: str | None = Field(
         default=None, alias="timeRange", min_length=1, max_length=255
     )

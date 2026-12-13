@@ -38,6 +38,18 @@ test('sends the select filter values that have a selection', () => {
   ).toEqual([{ datasetId: 13, column: 'country', values: ['USA', 'France'] }]);
 });
 
+test('sends an empty value as null, for the server to match with IS NULL', () => {
+  expect(
+    runtimeFilters([
+      { value: { datasetId: 13, column: 'country', values: [null, 'France'] } },
+      { value: { datasetId: 13, column: 'region', values: [null] } },
+    ]),
+  ).toEqual([
+    { datasetId: 13, column: 'country', values: [null, 'France'] },
+    { datasetId: 13, column: 'region', values: [null] },
+  ]);
+});
+
 test('sends the time range filter values that have a range', () => {
   expect(
     runtimeFilters([
