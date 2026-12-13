@@ -68,6 +68,10 @@ from superset.mcp_service.common.pagination_schemas import (
     PaginatedResponse,
 )
 from superset.mcp_service.common.time_range_validation import validate_time_range
+from superset.mcp_service.common.version_schemas import (
+    ListVersionsRequestFields,
+    RestoreVersionRequestFields,
+)
 from superset.mcp_service.privacy import (
     filter_user_directory_fields,
     strip_user_directory_fields_from_schema,
@@ -2975,6 +2979,60 @@ class BubbleChartConfig(BaseChartConfig):
             col: ColumnRef = getattr(self, field_name)
             if not col.is_metric:
                 setattr(self, field_name, col.model_copy(update={"aggregate": "SUM"}))
+        return self
+
+
+class FunnelChartConfig(BaseChartConfig):
+    """Config for funnel charts (viz_type ``funnel``).
+
+    Matches the frontend Funnel buildQuery contract: a single ``groupby``
+    dimension whose values become the funnel stages and one ``metric`` sizing
+    each stage. When ``sort_by_metric`` is set the query orders stages by the
+    metric descending (largest stage first).
+    """
+
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
+    chart_type: Literal["funnel"] = "funnel"
+    dimension: ColumnRef = Field(
+        ...,
+        description="Category column whose values become the funnel stages",
+        validation_alias=AliasChoices("dimension", "groupby"),
+    )
+    metric: ColumnRef = Field(
+        ...,
+        description="Value metric sizing each stage (use aggregate e.g. SUM, "
+        "COUNT for ad-hoc, or set saved_metric=True for a saved dataset metric)",
+    )
+    sort_by_metric: bool = Field(
+        True,
+        description="Order stages by the metric descending (frontend default)",
+    )
+    row_limit: int = Field(10, description="Max funnel stages", ge=1, le=10000)
+    filters: List[FilterConfig] | None = Field(
+        None,
+        description="Structured filters (column/op/value). "
+        "Do NOT use adhoc_filters or raw SQL expressions.",
+    )
+    color_scheme: str | None = Field(
+        None,
+        description=(
+            "Superset color scheme ID (e.g. 'supersetColors', 'lyftColors', "
+            "'googleCategory10c', 'd3Category10'). Defaults to 'supersetColors'."
+        ),
+        max_length=100,
+    )
+
+    @model_validator(mode="after")
+    def reject_sql_expression_on_dimensions(self) -> "FunnelChartConfig":
+        """aggregate, saved_metric and sql_expression are metric-only markers;
+        reject them on the dimension."""
+        _reject_sql_expression_on_dimension(self.dimension, "dimension")
+        if self.dimension and self.dimension.is_metric:
+            raise ValueError(
+                "dimension must be a plain column, not a metric; drop "
+                "'aggregate'/'saved_metric' (metrics belong in the 'metric' field)"
+            )
         return self
 
 
@@ -6132,6 +6190,7 @@ ChartConfig = Annotated[
     | GaugeChartConfig
     | TreemapChartConfig
     | BubbleChartConfig
+    | FunnelChartConfig
     | HeatmapChartConfig
     | RadarChartConfig
     | PivotTableChartConfig
@@ -6150,7 +6209,8 @@ ChartConfig = Annotated[
         discriminator=CHART_TYPE_DISCRIMINATOR,
         description=(
             "Chart configuration - specify chart_type as 'xy', 'bullet', 'table', "
-            "'pie', 'sunburst', 'gauge', 'treemap_v2', 'bubble_v2', 'heatmap_v2', "
+            "'pie', 'sunburst', 'gauge', 'treemap_v2', 'bubble_v2', 'funnel', "
+            "'heatmap_v2', "
             "'radar', "
             "'pivot_table', "
             "'interactive_pivot', 'mixed_timeseries', 'handlebars', "
@@ -7621,6 +7681,14 @@ class RestoreChartResponse(BaseModel):
             "retry; ask the user)."
         ),
     )
+
+
+class ListChartVersionsRequest(ListVersionsRequestFields):
+    """Request schema for list_chart_versions."""
+
+
+class RestoreChartVersionRequest(RestoreVersionRequestFields):
+    """Request schema for restore_chart_version."""
 
 
 # Rebuild ChartInfo so Pydantic can resolve the ChartFiltersInfo forward reference.
