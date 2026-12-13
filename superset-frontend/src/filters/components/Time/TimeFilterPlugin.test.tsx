@@ -16,7 +16,8 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { render } from 'spec/helpers/testing-library';
+import { NO_TIME_RANGE } from '@superset-ui/core';
+import { act, render as rtlRender } from 'spec/helpers/testing-library';
 import TimeFilterPlugin from './TimeFilterPlugin';
 import { PluginFilterTimeProps } from './types';
 
@@ -71,8 +72,21 @@ const defaultProps: PluginFilterTimeProps = {
   inputRef: { current: null },
 };
 
+const CUSTOM_PRESETS = ['Last 5 minutes', 'Last 2 hours'];
+
+// TimeFilterPlugin reads the dashboard's custom_time_presets from the store,
+// so every render needs a redux Provider.
+const render = (ui: Parameters<typeof rtlRender>[0]) =>
+  rtlRender(ui, {
+    useRedux: true,
+    initialState: {
+      dashboardInfo: { metadata: { custom_time_presets: CUSTOM_PRESETS } },
+    },
+  });
+
 beforeEach(() => {
   capturedProps.length = 0;
+  mockSetDataMask.mockClear();
 });
 
 test('passes formData.displayFormat through to the underlying date filter control', () => {
@@ -92,4 +106,47 @@ test('passes an undefined displayFormat through when none is configured', () => 
 
   expect(capturedProps).toHaveLength(1);
   expect(capturedProps[0].displayFormat).toBeUndefined();
+});
+
+const chooseTimeRange = (value?: string) => {
+  const { onChange } = capturedProps[capturedProps.length - 1] as {
+    onChange: (timeRange?: string) => void;
+  };
+  act(() => onChange(value));
+};
+
+test('choosing a time range emits time_range through setDataMask', () => {
+  render(<TimeFilterPlugin {...defaultProps} />);
+  mockSetDataMask.mockClear();
+
+  chooseTimeRange('Last week');
+
+  expect(mockSetDataMask).toHaveBeenCalledWith({
+    extraFormData: { time_range: 'Last week' },
+    filterState: { value: 'Last week' },
+  });
+});
+
+test('clearing the time range emits an empty value through setDataMask', () => {
+  render(
+    <TimeFilterPlugin
+      {...defaultProps}
+      filterState={{ ...defaultProps.filterState, value: 'Last week' }}
+    />,
+  );
+  mockSetDataMask.mockClear();
+
+  chooseTimeRange(NO_TIME_RANGE);
+
+  expect(mockSetDataMask).toHaveBeenCalledWith({
+    extraFormData: {},
+    filterState: { value: undefined },
+  });
+});
+
+test('passes the dashboard custom_time_presets through to the underlying date filter control', () => {
+  render(<TimeFilterPlugin {...defaultProps} />);
+
+  expect(capturedProps).toHaveLength(1);
+  expect(capturedProps[0]).toMatchObject({ customTimePresets: CUSTOM_PRESETS });
 });

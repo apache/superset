@@ -30,7 +30,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 import pandas as pd
 import pytest
-from fastmcp import Client
+from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from jinja2.exceptions import TemplateSyntaxError
 from superset_core.queries.types import QueryResult, QueryStatus, StatementResult
@@ -143,6 +143,23 @@ def _mock_database(
     return database
 
 
+@pytest.mark.asyncio
+async def test_execute_sql_limit_schema_is_a_safety_cap(mcp_server: FastMCP) -> None:
+    """The published MCP schema must describe a cap, not a SQL LIMIT override."""
+    async with Client(mcp_server) as client:
+        tools = await client.list_tools()
+    tool = next(tool for tool in tools if tool.name == "execute_sql")
+    request_schema = tool.inputSchema["properties"]["request"]
+    limit_schema = request_schema["properties"]["limit"]
+    assert limit_schema["default"] is None
+    description = limit_schema["description"]
+    assert "Maximum rows returned by the last statement." in description
+    assert "caps its outer LIMIT at min(SQL LIMIT, this value)" in description
+    assert "Never raises stricter SQL limits" in description
+    assert "Omitted: respects SQL LIMIT" in description
+    assert "overrides any SQL LIMIT" not in description
+
+
 class TestExecuteSql:
     """Tests for execute_sql MCP tool."""
 
@@ -182,6 +199,8 @@ class TestExecuteSql:
             assert len(data["columns"]) == 2
             assert data["columns"][0]["name"] == "id"
             assert data["execution_time"] > 0
+            assert data["statements"][0]["data"] is None
+            assert data["statements"][0]["executed_sql"] is None
 
             # Verify Database.execute() was called with correct QueryOptions
             mock_database.execute.assert_called_once()
@@ -225,10 +244,16 @@ class TestExecuteSql:
             assert data["success"] is True
             assert data["error"] is None
 
-            # Verify template_params were passed to QueryOptions
-            call_args = mock_database.execute.call_args
-            options = call_args[0][1]
-            assert options.template_params == {"table": "orders", "status": "active"}
+            # The template is rendered once with template_params and the
+            # executor runs that rendered text as-is.
+            executed_sql, options = mock_database.execute.call_args[0]
+            assert options.template_params is None
+            check_kwargs = mock_security_manager.raise_for_access.call_args.kwargs
+            assert check_kwargs["template_params"] == {
+                "table": "orders",
+                "status": "active",
+            }
+            assert check_kwargs["rendered_sql"] == executed_sql
 
             # Verify statements contain both original and executed SQL
             assert data["statements"] is not None
@@ -417,6 +442,7 @@ class TestExecuteSql:
             schema=None,
             template_params={},
             force_dataset_match=True,
+            rendered_sql="SELECT * FROM secret_table",
         )
         mock_database.execute.assert_not_called()
 
@@ -427,14 +453,12 @@ class TestExecuteSql:
     async def test_execute_sql_authorizes_the_sql_that_executes(
         self, mock_db, mock_security_manager, mcp_server, template_params
     ):
-        """The access check and the executor must be handed the same
-        template_params, otherwise the authorized SQL is not the SQL that runs
-        and Jinja expanding on only one side escapes the table-access check.
+        """The access check is handed the rendered text along with the
+        template it came from, and the executor runs that same text as-is,
+        with no template_params, so it is not rendered a second time.
 
-        ``None`` is normalized to ``{}`` rather than passed through: the check
-        renders unconditionally, so leaving the executor unrendered would let a
-        template that hides a table from the renderer be authorized in its
-        rendered form and executed in its raw form.
+        ``None`` is normalized to ``{}``: the template is always rendered,
+        as in SQL Lab.
         """
         mock_database = _mock_database()
         mock_database.execute.return_value = _create_select_result(
@@ -457,12 +481,11 @@ class TestExecuteSql:
             result = await client.call_tool("execute_sql", {"request": request})
             assert result.structured_content["success"] is True
 
-        authorized = mock_security_manager.raise_for_access.call_args.kwargs[
-            "template_params"
-        ]
-        executed = mock_database.execute.call_args[0][1].template_params
-        assert authorized == executed
-        assert executed == (template_params or {})
+        check_kwargs = mock_security_manager.raise_for_access.call_args.kwargs
+        executed_sql, options = mock_database.execute.call_args[0]
+        assert check_kwargs["rendered_sql"] == executed_sql
+        assert check_kwargs["template_params"] == (template_params or {})
+        assert options.template_params is None
 
     @patch("superset.security_manager", new_callable=MagicMock)
     @patch("superset.db")
@@ -492,6 +515,37 @@ class TestExecuteSql:
         request = {
             "database_id": 1,
             "sql": "SELECT * FROM {{ table",
+            "limit": 10,
+        }
+
+        async with Client(mcp_server) as client:
+            result = await client.call_tool("execute_sql", {"request": request})
+            data = result.structured_content
+            assert data["success"] is False
+            assert data["error_type"] == SupersetErrorType.INVALID_SQL_ERROR.value
+
+        mock_database.execute.assert_not_called()
+
+    @patch("superset.jinja_context.feature_flag_manager")
+    @patch("superset.security_manager", new_callable=MagicMock)
+    @patch("superset.db")
+    @pytest.mark.asyncio
+    async def test_execute_sql_template_syntax_error_with_database_access(
+        self, mock_db, mock_security_manager, mock_feature_flags, mcp_server
+    ):
+        """A user with database access passes the access checks, so a Jinja
+        syntax error first surfaces when the template renders. It is still
+        reported as invalid SQL rather than raised as a tool error."""
+        mock_database = _mock_database()
+        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
+            mock_database
+        )
+        mock_security_manager.can_access_database.return_value = True
+        mock_feature_flags.is_feature_enabled.return_value = True
+
+        request = {
+            "database_id": 1,
+            "sql": "SELECT '{{'",
             "limit": 10,
         }
 
@@ -751,16 +805,15 @@ class TestExecuteSql:
             assert data["rows"] == [{"b": 2}]
             assert data["row_count"] == 1
 
-            # Per-statement data should be present for both statements
+            # Earlier results remain nested; the last result is only at the top level
             assert data["statements"][0]["data"] is not None
             assert data["statements"][0]["data"]["rows"] == [{"a": 1}]
             assert len(data["statements"][0]["data"]["columns"]) == 1
             assert data["statements"][0]["data"]["columns"][0]["name"] == "a"
 
-            assert data["statements"][1]["data"] is not None
-            assert data["statements"][1]["data"]["rows"] == [{"b": 2}]
-            assert len(data["statements"][1]["data"]["columns"]) == 1
-            assert data["statements"][1]["data"]["columns"][0]["name"] == "b"
+            assert data["statements"][1]["data"] is None
+            assert data["columns"][0]["name"] == "b"
+            assert all(stmt["executed_sql"] is None for stmt in data["statements"])
 
             # Warning should be present for multi-data-bearing queries
             assert data["multi_statement_warning"] is not None
@@ -844,10 +897,9 @@ class TestExecuteSql:
             assert "id" in column_names
             assert "amount" in column_names
 
-            # SET statement should have no data, SELECT should have data
+            # SET has no data; SELECT data is only at the top level
             assert data["statements"][0]["data"] is None
-            assert data["statements"][1]["data"] is not None
-            assert len(data["statements"][1]["data"]["rows"]) == 2
+            assert data["statements"][1]["data"] is None
 
             # No warning since only one data-bearing statement
             assert data["multi_statement_warning"] is None
@@ -942,6 +994,7 @@ class TestExecuteSql:
                     data=pd.DataFrame([{"total_revenue": 12345.67}]),
                     row_count=1,
                     execution_time_ms=7.0,
+                    truncated=True,
                 ),
             ],
             query_id=None,
@@ -971,22 +1024,23 @@ class TestExecuteSql:
             assert data["rows"] == [{"total_revenue": 12345.67}]
             assert data["row_count"] == 1
 
-            # Both statements should have per-statement data
+            # Both statements retain metadata
             assert len(data["statements"]) == 2
 
             # First statement's data is accessible
             first_stmt = data["statements"][0]
+            assert first_stmt["truncated"] is False
             assert first_stmt["data"] is not None
             assert first_stmt["data"]["rows"] == [{"order_count": 42}]
             assert len(first_stmt["data"]["columns"]) == 1
             assert first_stmt["data"]["columns"][0]["name"] == "order_count"
 
-            # Second statement's data is accessible
+            # Second statement's data is only at the top level
             second_stmt = data["statements"][1]
-            assert second_stmt["data"] is not None
-            assert second_stmt["data"]["rows"] == [{"total_revenue": 12345.67}]
-            assert len(second_stmt["data"]["columns"]) == 1
-            assert second_stmt["data"]["columns"][0]["name"] == "total_revenue"
+            assert second_stmt["truncated"] is True
+            assert second_stmt["data"] is None
+            assert len(data["columns"]) == 1
+            assert data["columns"][0]["name"] == "total_revenue"
 
             # Warning should tell LLM to check statements array
             assert data["multi_statement_warning"] is not None
@@ -1535,10 +1589,8 @@ class TestDestructiveDDLBlocking:
 
     @pytest.mark.asyncio
     async def test_no_template_params_still_renders(self, ddl_mocks, mcp_server):
-        """Omitting template_params must not skip rendering. The access check
-        renders unconditionally, so the guard and the executor have to render
-        as well, otherwise they inspect and run a different string than the one
-        that was authorized.
+        """Omitting template_params must not skip rendering. The template is
+        rendered once, and the guard and the executor use that rendered text.
         """
         sql = "SELECT * FROM logs WHERE msg = 'x'"
         ddl_mocks.execute.return_value = _create_select_result(
@@ -1556,8 +1608,10 @@ class TestDestructiveDDLBlocking:
         data = result.structured_content
         assert data["success"] is True
         mock_get_tp.return_value.process_template.assert_called_once_with(sql)
-        # the executor renders the same way, so it is handed {} rather than None
-        assert ddl_mocks.execute.call_args[0][1].template_params == {}
+        # the executor runs the rendered text as-is instead of rendering again
+        executed_sql, options = ddl_mocks.execute.call_args[0]
+        assert executed_sql == sql
+        assert options.template_params is None
 
     @pytest.mark.asyncio
     async def test_select_allowed(self, ddl_mocks, mcp_server):
@@ -1627,3 +1681,132 @@ class TestDestructiveDDLBlocking:
             assert data["success"] is False
             assert "Destructive DDL" in data["error"]
             ddl_mocks.execute.assert_not_called()
+
+    @staticmethod
+    def _notification_collector() -> tuple[list[str], Any]:
+        notifications: list[str] = []
+
+        async def log_handler(message: object) -> None:
+            notifications.append(str(getattr(message, "data", message)))
+
+        return notifications, log_handler
+
+    @pytest.mark.asyncio
+    async def test_parse_failure_hides_exception_text(self, ddl_mocks, mcp_server):
+        """The DDL pre-check never sends the parser's exception text to ctx."""
+        import sys
+
+        leak_marker = "password=hunter2 host=db.internal"
+        execute_sql_mod = sys.modules["superset.mcp_service.sql_lab.tool.execute_sql"]
+        notifications, log_handler = self._notification_collector()
+        with patch.object(
+            execute_sql_mod,
+            "SQLScript",
+            side_effect=Exception(f"parse error {leak_marker}"),
+        ):
+            async with Client(mcp_server, log_handler=log_handler) as client:
+                result = await client.call_tool(
+                    "execute_sql",
+                    {"request": {"database_id": 1, "sql": "SELECT 1"}},
+                )
+        data = result.structured_content
+        assert data["success"] is False
+        assert "could not be parsed" in data["error"]
+        assert leak_marker not in str(data)
+        assert not any(leak_marker in text for text in notifications)
+        assert any(
+            "DDL pre-check failed to parse SQL, blocking query" in text
+            for text in notifications
+        )
+        ddl_mocks.execute.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_execution_failure_hides_exception_text(self, ddl_mocks, mcp_server):
+        """An unexpected execution failure is re-raised without ctx leaking it."""
+        leak_marker = "password=hunter2 host=db.internal"
+        ddl_mocks.execute.side_effect = RuntimeError(f"driver failure {leak_marker}")
+        notifications, log_handler = self._notification_collector()
+        async with Client(mcp_server, log_handler=log_handler) as client:
+            # The raised error is rendered by the error-handling middleware.
+            with pytest.raises(ToolError):
+                await client.call_tool(
+                    "execute_sql",
+                    {"request": {"database_id": 1, "sql": "SELECT 1"}},
+                )
+        assert not any(leak_marker in text for text in notifications)
+        assert any(
+            "SQL execution failed" in text and "database_id=1" in text
+            for text in notifications
+        )
+
+    @pytest.mark.parametrize("guest", [False, True])
+    @pytest.mark.asyncio
+    async def test_engine_error_reaches_signed_in_users_only(
+        self, ddl_mocks, mcp_server, guest
+    ):
+        """The engine error of a failed query reaches signed-in users only.
+
+        Embedded guests get the generic message, as from the HTTP API.
+        """
+        from superset.exceptions import SupersetGenericDBErrorException
+        from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+        engine_error = "relation does not exist password=hunter2 host=db.internal"
+        ddl_mocks.execute.side_effect = SupersetGenericDBErrorException(engine_error)
+        notifications, log_handler = self._notification_collector()
+        with patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ):
+            async with Client(mcp_server, log_handler=log_handler) as client:
+                with pytest.raises(ToolError):
+                    await client.call_tool(
+                        "execute_sql",
+                        {"request": {"database_id": 1, "sql": "SELECT 1"}},
+                    )
+        reported = [text for text in notifications if "SQL execution failed" in text]
+        assert reported
+        if guest:
+            assert not any(engine_error in text for text in notifications)
+            assert all(str(GENERIC_ERROR_MESSAGE) in text for text in reported)
+        else:
+            assert all(
+                f"SQL execution failed: {engine_error}" in text for text in reported
+            )
+
+
+def test_render_reads_partitions_in_the_selected_schema(app_context) -> None:
+    """
+    The one render MCP ``execute_sql`` checks and runs (``render_and_authorize_sql``)
+    runs partition macros against the table in the request's catalog and
+    schema, the one the access check qualified, not the table of the same name
+    in the default schema.
+    """
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+    from superset.extensions import feature_flag_manager
+    from superset.models.core import Database
+    from superset.sql.parse import Table
+    from superset.sqllab.utils import render_and_authorize_sql
+
+    database = Database(database_name="presto_db", sqlalchemy_uri="presto://host/hive")
+    sql = "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('t') }}'"
+    with (
+        patch("superset.security_manager", new_callable=MagicMock),
+        patch("superset.jinja_context.security_manager", new_callable=MagicMock),
+        patch.object(
+            PrestoEngineSpec,
+            "latest_partition",
+            return_value=(["ds"], ["2024-01-01"]),
+        ) as latest_partition,
+        patch.object(
+            feature_flag_manager,
+            "get_feature_flags",
+            return_value={"ENABLE_TEMPLATE_PROCESSING": True},
+        ),
+    ):
+        rendered = render_and_authorize_sql(
+            database, sql, {}, catalog="hive", schema="selected"
+        )
+
+    assert rendered == "SELECT * FROM t WHERE ds = '2024-01-01'"
+    assert latest_partition.call_args.kwargs["table"] == Table("t", "selected", "hive")

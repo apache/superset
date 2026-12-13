@@ -54,6 +54,19 @@ test('is a timeseries query for time-based options', () => {
   expect(query.is_timeseries).toBe(true);
 });
 
+test('keeps the semantic series limit inferred for time-based options', () => {
+  const [query] = buildQuery({
+    ...formData,
+    datasource: '5__semantic_view',
+    time_series_option: 'point_diff',
+    limit: 25,
+  }).queries;
+  expect(query.is_timeseries).toBe(true);
+  expect(query.columns).toEqual(['gender', 'state']);
+  expect(query.series_columns).toBeUndefined();
+  expect(query.series_limit).toBe(25);
+});
+
 test('appends the sort metric like the legacy engine', () => {
   const [query] = buildQuery({
     ...formData,
@@ -62,4 +75,24 @@ test('appends the sort metric like the legacy engine', () => {
   }).queries;
   expect(query.metrics).toEqual(['sum__num', 'count']);
   expect(query.orderby).toEqual([['count', false]]);
+});
+
+test('does not add an unselected sort metric on a semantic view, but keeps the ordering', () => {
+  const [query] = buildQuery({
+    ...formData,
+    datasource: '5__semantic_view',
+    timeseries_limit_metric: 'count',
+    order_desc: true,
+  }).queries;
+  expect(query.metrics).toEqual(['sum__num']);
+  expect(query.orderby).toEqual([['count', false]]);
+});
+
+test('keeps the first-metric fallback ordering on a semantic view', () => {
+  const [query] = buildQuery({
+    ...formData,
+    datasource: '5__semantic_view',
+  }).queries;
+  expect(query.metrics).toEqual(['sum__num']);
+  expect(query.orderby).toEqual([['sum__num', true]]);
 });

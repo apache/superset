@@ -20,6 +20,7 @@ import memoizeOne from 'memoize-one';
 import { t } from '@apache-superset/core/translation';
 import {
   ComparisonType,
+  buildQueryObject,
   CurrencyFormatter,
   Currency,
   DataRecord,
@@ -30,6 +31,7 @@ import {
   getTimeFormatter,
   getTimeFormatterForGranularity,
   isAdhocColumn,
+  isPhysicalColumn,
   resolveDetectedCurrency,
   NumberFormats,
   QueryMode,
@@ -44,6 +46,9 @@ import {
   ConditionalFormattingConfig,
   getColorFormatters,
   ColorSchemeEnum,
+  normalizeColumnConfigKeys,
+  getKnownColumnConfigKeys,
+  resolveHeaderGroups,
 } from '@superset-ui/chart-controls';
 
 import { isEmpty, merge } from 'lodash-es';
@@ -129,16 +134,17 @@ const processComparisonTotals = (
   totals.map((totalRecord: DataRecord) =>
     Object.keys(totalRecord).forEach(key => {
       if (totalRecord[key] !== undefined && !key.includes(comparisonSuffix)) {
-        transformedTotals[`Main ${key}`] =
-          parseFloat(transformedTotals[`Main ${key}`]?.toString() || '0') +
-          parseFloat(totalRecord[key]?.toString() || '0');
+        transformedTotals[`${t('Main')} ${key}`] =
+          parseFloat(
+            transformedTotals[`${t('Main')} ${key}`]?.toString() || '0',
+          ) + parseFloat(totalRecord[key]?.toString() || '0');
         transformedTotals[`# ${key}`] =
           parseFloat(transformedTotals[`# ${key}`]?.toString() || '0') +
           parseFloat(
             totalRecord[`${key}__${comparisonSuffix}`]?.toString() || '0',
           );
         const { valueDifference, percentDifferenceNum } = calculateDifferences(
-          transformedTotals[`Main ${key}`] as number,
+          transformedTotals[`${t('Main')} ${key}`] as number,
           transformedTotals[`# ${key}`] as number,
         );
         transformedTotals[`△ ${key}`] = valueDifference;
@@ -176,7 +182,7 @@ const processComparisonDataRecords = memoizeOne(
               comparisonValue as number,
             );
 
-          transformedItem[`Main ${origCol.key}`] = originalValue;
+          transformedItem[`${t('Main')} ${origCol.key}`] = originalValue;
           transformedItem[`# ${origCol.key}`] = comparisonValue;
           transformedItem[`△ ${origCol.key}`] = valueDifference;
           transformedItem[`% ${origCol.key}`] = percentDifferenceNum;
@@ -235,6 +241,11 @@ const processColumns = memoizeOne(function processColumns(
   const columnsByName = new Map(
     (props.datasource.columns ?? []).map(col => [col.column_name, col]),
   );
+  const normalizedColumnConfig = normalizeColumnConfigKeys(
+    columnConfig,
+    colnames || [],
+    getKnownColumnConfigKeys(colnames || [], props.datasource),
+  );
 
   const columns: DataColumnMeta[] = (colnames || [])
     .filter(
@@ -244,7 +255,7 @@ const processColumns = memoizeOne(function processColumns(
     )
     .map((key: string, i) => {
       const dataType = coltypes[i];
-      const config = columnConfig[key] || {};
+      const config = normalizedColumnConfig[key] || {};
       // for the purpose of presentation, only numeric values are treated as metrics
       // because users can also add things like `MAX(str_col)` as a metric.
       const isFilterable = columnsByName.get(key)?.filterable;
@@ -338,9 +349,16 @@ const getComparisonColConfig = (
   parentColKey: string,
   columnConfig: Record<string, TableColumnConfig>,
 ) => {
-  const comparisonKey = `${label} ${parentColKey}`;
-  const comparisonColConfig = columnConfig[comparisonKey] || {};
-  return comparisonColConfig;
+  const keys = [`${label} ${parentColKey}`];
+  if (label === 'Main' || label === t('Main')) {
+    keys.push(`Main ${parentColKey}`, `${t('Main')} ${parentColKey}`);
+  }
+  for (const key of keys) {
+    if (columnConfig[key]) {
+      return columnConfig[key];
+    }
+  }
+  return {};
 };
 
 const getComparisonColFormatter = (
@@ -411,10 +429,10 @@ const processComparisonColumns = (
           ...col,
           originalLabel,
           label: t('Main'),
-          key: `Main ${col.key}`,
-          config: getComparisonColConfig('Main', col.key, columnConfig),
+          key: `${t('Main')} ${col.key}`,
+          config: getComparisonColConfig(t('Main'), col.key, columnConfig),
           formatter: getComparisonColFormatter(
-            'Main',
+            t('Main'),
             col,
             columnConfig,
             savedFormat,
@@ -539,6 +557,7 @@ const transformProps = (
     conditional_formatting: conditionalFormatting,
     allow_rearrange_columns: allowRearrangeColumns,
     allow_render_html: allowRenderHtml,
+    header_groups: headerGroups = [],
     time_compare,
     comparison_color_enabled: comparisonColorEnabled = false,
     comparison_color_scheme: comparisonColorScheme = ColorSchemeEnum.Green,
@@ -700,12 +719,35 @@ const transformProps = (
   };
 
   const timeGrain = extractTimegrain(formData);
+  const timeGrainColumns =
+    queryMode !== QueryMode.Raw &&
+    !(queryMode == null && formData.all_columns?.length) &&
+    timeGrain
+      ? Object.entries(formData.temporal_columns_lookup ?? {})
+          .filter(
+            ([column, enabled]) =>
+              enabled &&
+              ensureIsArray(formData.groupby).some(
+                groupByColumn =>
+                  isPhysicalColumn(groupByColumn) && groupByColumn === column,
+              ),
+          )
+          .map(([column]) => column)
+      : [];
 
   const comparisonSuffix = isUsingTimeComparison
     ? ensureIsArray(timeOffsets)[0]
     : '';
 
   const [metrics, percentMetrics, columns] = processColumns(chartProps);
+  const comparisonMetricKeys = columns
+    .filter(col => (col.isMetric || col.isPercentMetric) && col.isNumeric)
+    .map(col => col.key);
+  const resolvedHeaderGroups = resolveHeaderGroups(headerGroups, {
+    timeCompareEnabled: isUsingTimeComparison,
+    metricKeys: comparisonMetricKeys,
+    verboseMap: chartProps.datasource?.verboseMap,
+  });
   let comparisonColumns: DataColumnMeta[] = [];
   if (isUsingTimeComparison) {
     comparisonColumns = processComparisonColumns(
@@ -828,14 +870,22 @@ const transformProps = (
         : serverPageLength
       : getPageSize(pageLength, data.length, columns.length),
     filters: filterState.filters,
+    // Use query criteria, not response rows or the emitter's selection state,
+    // to distinguish a new question from an auto-refresh of the same one.
+    paginationQuery: {
+      datasource: originalFormData.datasource,
+      query: buildQueryObject(originalFormData, { percent_metrics: 'metrics' }),
+    },
     emitCrossFilters,
     onChangeFilter,
     columnColorFormatters,
     timeGrain,
+    timeGrainColumns,
     allowRearrangeColumns,
     allowRenderHtml,
     onContextMenu,
     isUsingTimeComparison,
+    headerGroups: resolvedHeaderGroups,
     basicColorFormatters,
     startDateOffset,
     basicColorColumnFormatters,

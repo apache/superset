@@ -29,6 +29,8 @@ import {
 import { RouteComponentProps, useHistory } from 'react-router-dom';
 import { extendedDayjs } from '@superset-ui/core/utils/dates';
 import { t } from '@apache-superset/core/translation';
+import { resolveView, useViews } from 'src/core/views';
+import { ViewLocations } from 'src/core/viewLocations';
 import {
   Behavior,
   isFeatureEnabled,
@@ -53,6 +55,7 @@ import {
 import { useShareMenuItems } from 'src/dashboard/components/menu/ShareMenuItems';
 import downloadAsImage from 'src/utils/downloadAsImage';
 import downloadAsPdf from 'src/utils/downloadAsPdf';
+import isImageOnlyExportViz from 'src/utils/isImageOnlyExportViz';
 import { getSliceHeaderTooltip } from 'src/dashboard/util/getSliceHeaderTooltip';
 import { Icons } from '@superset-ui/core/components/Icons';
 import ViewQueryModal from 'src/explore/components/controls/ViewQueryModal';
@@ -79,7 +82,7 @@ const RefreshTooltip = styled.div`
     height: auto;
     margin: ${theme.sizeUnit}px 0;
     color: ${theme.colorTextLabel};
-    line-height: 21px;
+    line-height: 1.5;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
@@ -89,6 +92,19 @@ const RefreshTooltip = styled.div`
 
 const getScreenshotNodeSelector = (chartId: string | number) =>
   `.dashboard-chart-id-${chartId}`;
+
+// A bare button around the exit icon, so it keeps the icon's footprint and
+// inherited color while staying focusable and keyboard-operable.
+const ExitFullscreenButton = styled.button`
+  appearance: none;
+  border: none;
+  background: none;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  line-height: 0;
+`;
 
 const VerticalDotsTrigger = () => (
   <Icons.EllipsisOutlined
@@ -109,6 +125,11 @@ export interface SliceHeaderControlsProps {
     description: string;
     viz_type: string;
     slice_name: string;
+    // The name as rendered in the header: the localized value, or the panel's
+    // own title override. Used for strings the viewer reads; slice_name stays
+    // the canonical value for edits, filenames and extension payloads.
+    // Kept in step with the copy of this interface in ./types.ts.
+    display_name?: string;
     slice_id: number;
     slice_description: string;
     datasource: string;
@@ -120,6 +141,8 @@ export interface SliceHeaderControlsProps {
   chartStatus: string;
   isCached: boolean[];
   cachedDttm: string[] | null;
+  /** Resolved cache TTL in seconds for each query; 0 means it never expires. */
+  cacheTimeout?: (number | null)[] | null;
   queriedDttm?: string | null;
   isExpanded?: boolean;
   updatedDttm: number | null;
@@ -142,6 +165,7 @@ export interface SliceHeaderControlsProps {
 
   addDangerToast: (message: string) => void;
   addSuccessToast: (message: string) => void;
+  addWarningToast?: (message: string) => void;
 
   supersetCanExplore?: boolean;
   supersetCanShare?: boolean;
@@ -333,6 +357,8 @@ const SliceHeaderControls = (
             props.slice.slice_name,
             true,
             theme,
+            undefined,
+            props.addWarningToast,
           )(domEvent),
         ).finally(() => {
           if (menu) {
@@ -364,6 +390,7 @@ const SliceHeaderControls = (
             true,
             theme,
             { format: 'png', backgroundType },
+            props.addWarningToast,
           )(domEvent),
         ).finally(() => {
           if (menu) {
@@ -391,6 +418,7 @@ const SliceHeaderControls = (
             getScreenshotNodeSelector(props.slice.slice_id),
             props.slice.slice_name,
             true,
+            props.addWarningToast,
           )(domEvent),
         ).finally(() => {
           if (menu) {
@@ -444,6 +472,7 @@ const SliceHeaderControls = (
     slice,
     isFullSize,
     cachedDttm = [],
+    cacheTimeout = [],
     queriedDttm = null,
     updatedDttm = null,
     addSuccessToast = () => {},
@@ -451,17 +480,39 @@ const SliceHeaderControls = (
     supersetCanShare = false,
     isCached = [],
   } = props;
-  const isTable = slice.viz_type === VizType.Table;
+  const isTable =
+    slice.viz_type === VizType.Table || slice.viz_type === VizType.TableAgGrid;
   const isPivotTable = slice.viz_type === VizType.PivotTable;
+  const isImageOnlyExport = isImageOnlyExportViz(slice.viz_type);
   const cachedWhen = (cachedDttm || []).map(itemCachedDttm =>
     (extendedDayjs.utc(itemCachedDttm) as any).fromNow(),
   );
   const updatedWhen = updatedDttm
     ? (extendedDayjs.utc(updatedDttm) as any).fromNow()
     : '';
+  // A TTL of 0 sets no expiry; an unknown, negative or already elapsed TTL
+  // leaves the plain "Cached ..." text.
+  const getCachedHitTitle = (index: number): string => {
+    const ttl = cacheTimeout?.[index];
+    const cachedAt = cachedDttm?.[index];
+    if (ttl === 0 && cachedAt) {
+      return t('Cached %s, no expiry set', cachedWhen[index]);
+    }
+    if (ttl != null && ttl > 0 && cachedAt) {
+      const expiresAt = extendedDayjs.utc(cachedAt).add(ttl, 'second');
+      if (expiresAt.isAfter(extendedDayjs())) {
+        return t(
+          'Cached %s, expires %s',
+          cachedWhen[index],
+          extendedDayjs.utc(expiresAt.valueOf()).fromNow(),
+        );
+      }
+    }
+    return t('Cached %s', cachedWhen[index]);
+  };
   const getCachedTitle = (itemCached: boolean, index: number) => {
     if (itemCached) {
-      return t('Cached %s', cachedWhen[index]);
+      return getCachedHitTitle(index);
     }
     if (updatedWhen) {
       return t('Fetched %s', updatedWhen);
@@ -497,6 +548,9 @@ const SliceHeaderControls = (
     zIndex: isFullSize ? theme.zIndexPopupBase + 1 : theme.zIndexPopupBase - 1,
     animationDuration: '0s',
   };
+
+  // Subscribed, not read once: an extension may register later.
+  const contributedItems = useViews(ViewLocations.dashboard.chartActions);
 
   const newMenuItems: MenuItem[] = [
     {
@@ -560,7 +614,11 @@ const SliceHeaderControls = (
     newMenuItems.push({
       key: MenuKeys.ExploreChart,
       label: (
-        <Tooltip title={getSliceHeaderTooltip(props.slice.slice_name)}>
+        <Tooltip
+          title={getSliceHeaderTooltip(
+            props.slice.display_name ?? props.slice.slice_name,
+          )}
+        >
           {t('Edit chart')}
         </Tooltip>
       ),
@@ -579,7 +637,10 @@ const SliceHeaderControls = (
     newMenuItems.push({ type: 'divider' });
   }
 
-  if (canExplore || canViewQuery) {
+  // The generated SQL is returned only to roles with "can view query on
+  // Dashboard", so the entry is offered on that permission alone; without it
+  // the modal would open empty.
+  if (canViewQuery) {
     newMenuItems.push({
       key: MenuKeys.ViewQuery,
       label: (
@@ -590,6 +651,7 @@ const SliceHeaderControls = (
           modalTitle={t('View query')}
           modalBody={
             <ViewQueryModal
+              chartId={props.slice.slice_id}
               latestQueryFormData={props.formData}
               ownState={props.ownState}
             />
@@ -614,7 +676,10 @@ const SliceHeaderControls = (
             <div data-test="view-query-menu-item">{t('View as table')}</div>
           }
           modalRef={resultsMenuRef}
-          modalTitle={t('Chart Data: %s', slice.slice_name)}
+          modalTitle={t(
+            'Chart Data: %s',
+            slice.display_name ?? slice.slice_name,
+          )}
           modalBody={
             <ResultsPaneOnDashboard
               queryFormData={props.formData}
@@ -671,30 +736,46 @@ const SliceHeaderControls = (
       key: MenuKeys.Download,
       label: t('Download'),
       children: [
-        {
-          key: MenuKeys.ExportCsv,
-          label: t('Export to .CSV'),
-          icon: <Icons.FileOutlined css={dropdownIconsStyles} />,
-        },
+        ...(isImageOnlyExport
+          ? []
+          : [
+              {
+                key: MenuKeys.ExportCsv,
+                label: t('Export to .CSV'),
+                icon: (
+                  <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
+                ),
+              },
+            ]),
         ...(isPivotTable
           ? [
               {
                 key: MenuKeys.ExportPivotCsv,
                 label: t('Export to Pivoted .CSV'),
-                icon: <Icons.FileOutlined css={dropdownIconsStyles} />,
+                icon: (
+                  <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
+                ),
               },
               {
                 key: MenuKeys.ExportPivotXlsx,
                 label: t('Export to Pivoted Excel'),
-                icon: <Icons.FileOutlined css={dropdownIconsStyles} />,
+                icon: (
+                  <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
+                ),
               },
             ]
           : []),
-        {
-          key: MenuKeys.ExportXlsx,
-          label: t('Export to Excel'),
-          icon: <Icons.FileOutlined css={dropdownIconsStyles} />,
-        },
+        ...(isImageOnlyExport
+          ? []
+          : [
+              {
+                key: MenuKeys.ExportXlsx,
+                label: t('Export to Excel'),
+                icon: (
+                  <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
+                ),
+              },
+            ]),
         ...(isFeatureEnabled(FeatureFlag.AllowFullCsvExport) &&
         props.supersetCanDownload &&
         isTable
@@ -702,25 +783,33 @@ const SliceHeaderControls = (
               {
                 key: MenuKeys.ExportFullCsv,
                 label: t('Export to full .CSV'),
-                icon: <Icons.FileOutlined css={dropdownIconsStyles} />,
+                icon: (
+                  <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
+                ),
               },
               {
                 key: MenuKeys.ExportFullXlsx,
                 label: t('Export to full Excel'),
-                icon: <Icons.FileOutlined css={dropdownIconsStyles} />,
+                icon: (
+                  <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
+                ),
               },
             ]
           : []),
         {
           key: MenuKeys.DownloadAsImage,
           label: t('Export screenshot (jpeg)'),
-          icon: <Icons.FileImageOutlined css={dropdownIconsStyles} />,
+          icon: (
+            <Icons.FileImageOutlined css={dropdownIconsStyles} aria-hidden />
+          ),
         },
         {
           type: 'submenu',
           key: 'download_as_png_submenu',
           label: t('Export screenshot (png)'),
-          icon: <Icons.FileImageOutlined css={dropdownIconsStyles} />,
+          icon: (
+            <Icons.FileImageOutlined css={dropdownIconsStyles} aria-hidden />
+          ),
           children: [
             {
               key: MenuKeys.DownloadAsPngTransparent,
@@ -732,12 +821,30 @@ const SliceHeaderControls = (
             },
           ],
         },
-        {
-          key: MenuKeys.DownloadAsPdf,
-          label: t('Export as PDF'),
-          icon: <Icons.FileOutlined css={dropdownIconsStyles} />,
-        },
+        ...(isImageOnlyExport
+          ? []
+          : [
+              {
+                key: MenuKeys.DownloadAsPdf,
+                label: t('Export as PDF'),
+                icon: (
+                  <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
+                ),
+              },
+            ]),
       ],
+    });
+  }
+
+  // The contributed component is the item's label, so it owns its own click
+  // handling without this menu knowing what it does.
+  if (contributedItems?.length) {
+    newMenuItems.push({ type: 'divider' });
+    contributedItems.forEach(view => {
+      newMenuItems.push({
+        key: view.id,
+        label: resolveView(view.id, { assetId: props.slice.slice_id }),
+      });
     });
   }
 
@@ -758,11 +865,22 @@ const SliceHeaderControls = (
     };
   }, [isFullSize, props.chartHolderRef, props.handleToggleFullSize]);
 
+  const sliceMenu = (
+    <Menu
+      onClick={handleMenuClick}
+      data-test={`slice_${slice.slice_id}-menu`}
+      id={`slice_${slice.slice_id}-menu`}
+      selectable={false}
+      items={newMenuItems}
+    />
+  );
+
   return (
     <>
       {isFullSize && (
-        <Icons.FullscreenExitOutlined
-          style={{ fontSize: 22 }}
+        <ExitFullscreenButton
+          type="button"
+          aria-label={t('Exit fullscreen')}
           onClick={() => {
             if (document.fullscreenElement) {
               exitChartFullscreen();
@@ -771,18 +889,15 @@ const SliceHeaderControls = (
               queueChartResize();
             }
           }}
-        />
+        >
+          <Icons.FullscreenExitOutlined
+            style={{ fontSize: `${theme.fontSizeXL / theme.fontSize}em` }}
+            aria-hidden
+          />
+        </ExitFullscreenButton>
       )}
       <NoAnimationDropdown
-        popupRender={() => (
-          <Menu
-            onClick={handleMenuClick}
-            data-test={`slice_${slice.slice_id}-menu`}
-            id={`slice_${slice.slice_id}-menu`}
-            selectable={false}
-            items={newMenuItems}
-          />
-        )}
+        popupRender={() => sliceMenu}
         overlayStyle={dropdownOverlayStyle}
         trigger={['click']}
         placement="bottomRight"

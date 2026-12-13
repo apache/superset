@@ -27,18 +27,23 @@ no username/password at all.
 
 import time
 from collections.abc import Iterator
+from datetime import datetime
 
 import pytest
 from sqlalchemy import (
     Column,
     create_engine,
+    insert,
     inspect,
     Integer,
+    literal_column,
     MetaData,
+    select,
     Table as SATable,
 )
 from sqlalchemy.engine import Engine
 
+from superset.constants import TimeGrain
 from superset.db_engine_specs.ydb import YDBEngineSpec
 from superset.sql.parse import Table
 from superset.utils.core import GenericDataType
@@ -146,3 +151,53 @@ def test_get_columns_maps_native_types(engine: Engine) -> None:
         assert spec is not None
         assert spec.generic_type == GenericDataType.NUMERIC
         assert isinstance(spec.sqla_type, Integer)
+
+
+def test_epoch_to_dttm_converts_epoch_columns(engine: Engine) -> None:
+    """
+    The expressions Superset wraps around an epoch column (a dataset column
+    whose python_date_format is epoch_s or epoch_ms) have to pass YQL type
+    checking and give the UTC timestamp for that number of seconds or
+    milliseconds since 1970-01-01, on their own and inside a time grain. A
+    unit test can only compare the SQL text, so this runs them on a real
+    instance.
+    """
+    metadata = MetaData()
+    t = SATable(
+        "pilot_epoch",
+        metadata,
+        Column("id", Integer, primary_key=True, autoincrement=False),
+        # ydb-sqlalchemy creates Integer columns as Int64, wide enough for
+        # milliseconds
+        Column("epoch_s", Integer),
+        Column("epoch_ms", Integer),
+    )
+    metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            insert(t),
+            [{"id": 1, "epoch_s": 1700000000, "epoch_ms": 1700000000123}],
+        )
+
+    from_seconds = YDBEngineSpec.epoch_to_dttm().format(col="epoch_s")
+    from_millis = YDBEngineSpec.epoch_ms_to_dttm().format(col="epoch_ms")
+    # read the template off the class: get_time_grain_expressions() also
+    # applies config overrides and needs an app context
+    hour_grain = YDBEngineSpec._time_grain_expressions[TimeGrain.HOUR].format(
+        col=from_seconds
+    )
+    with engine.connect() as conn:
+        row = conn.execute(
+            select(
+                literal_column(from_seconds).label("from_seconds"),
+                literal_column(from_millis).label("from_millis"),
+                literal_column(hour_grain).label("hour_grain"),
+            ).select_from(t)
+        ).one()
+
+    # 1700000000 seconds after the epoch
+    assert row[0] == datetime(2023, 11, 14, 22, 13, 20)
+    # epoch_ms_to_dttm comes from the base spec, which divides the column by
+    # 1000 (an integer division here) and reuses the seconds expression
+    assert row[1] == datetime(2023, 11, 14, 22, 13, 20)
+    assert row[2] == datetime(2023, 11, 14, 22, 0, 0)

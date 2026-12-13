@@ -30,14 +30,26 @@ import { getDashboardPermalink } from 'src/utils/urlUtils';
 import EmbedCodeContent from 'src/explore/components/EmbedCodeContent';
 import { ModalTrigger } from '@superset-ui/core/components';
 import { MenuKeys, RootState } from 'src/dashboard/types';
-import { shallowEqual, useSelector } from 'react-redux';
+import { useSelector } from 'react-redux';
+import { shallowEqual } from 'src/utils/shallowEqual';
 import { hasStatefulCharts } from 'src/dashboard/util/chartStateConverter';
+import { isFilterKeyPublishHeld } from 'src/dashboard/util/sharedFilterStateHold';
+import { isEmbedded } from 'src/dashboard/util/isEmbedded';
+import { getShareableUrl } from 'src/utils/navigationUtils';
+import { URL_PARAMS } from 'src/constants';
+import {
+  buildActiveTabsParam,
+  getActiveLeafTabs,
+  setReadableSearchParam,
+} from 'src/dashboard/util/tabUrlNames';
 
 export interface ShareMenuItemProps extends ComponentProps<
   typeof Menu.SubMenu
 > {
   url?: string;
   copyMenuItemTitle: string;
+  /** Title of the item copying a readable link to the active tab, if any */
+  tabLinkMenuItemTitle?: string;
   emailMenuItemTitle: string;
   emailSubject: string;
   emailBody: string;
@@ -59,6 +71,7 @@ export interface ShareMenuItemProps extends ComponentProps<
 export const useShareMenuItems = (props: ShareMenuItemProps): MenuItem => {
   const {
     copyMenuItemTitle,
+    tabLinkMenuItemTitle,
     emailMenuItemTitle,
     emailSubject,
     emailBody,
@@ -77,15 +90,41 @@ export const useShareMenuItems = (props: ShareMenuItemProps): MenuItem => {
   );
   const isEmbedCodeEnabled = isFeatureEnabled(FeatureFlag.EmbeddableCharts);
 
-  const { dataMask, activeTabs, chartStates, sliceEntities } = useSelector(
+  const {
+    dataMask,
+    activeTabs,
+    chartStates,
+    sliceEntities,
+    layout,
+    dashboardSlug,
+  } = useSelector(
     (state: RootState) => ({
       dataMask: state.dataMask,
       activeTabs: state.dashboardState.activeTabs,
       chartStates: state.dashboardState.chartStates,
       sliceEntities: state.sliceEntities?.slices,
+      layout: state.dashboardLayout?.present,
+      dashboardSlug: state.dashboardInfo?.slug,
     }),
     shallowEqual,
   );
+  const activeLeafTabs =
+    tabLinkMenuItemTitle && layout && !isEmbedded()
+      ? getActiveLeafTabs(layout, activeTabs)
+      : [];
+
+  // After a shared link's filters failed to load, the dashboard shows the
+  // defaults. A permalink made now would share those defaults as if they were
+  // the shared view, so say so rather than share a silently different view.
+  function warnIfSharingDefaults() {
+    if (isFilterKeyPublishHeld()) {
+      addDangerToast(
+        t(
+          'The filters from the link you opened could not be loaded, so this link shares the default view.',
+        ),
+      );
+    }
+  }
 
   async function generateUrl() {
     // Only include chart state for AG Grid tables
@@ -112,6 +151,31 @@ export const useShareMenuItems = (props: ShareMenuItemProps): MenuItem => {
     try {
       await copyTextToClipboard(generateUrl);
       addSuccessToast(t('Copied to clipboard!'));
+      warnIfSharingDefaults();
+    } catch (error) {
+      logging.error(error);
+      addDangerToast(t('Sorry, something went wrong. Try again later.'));
+    }
+  }
+
+  async function onCopyTabLink() {
+    if (!layout) {
+      return;
+    }
+    const search = setReadableSearchParam(
+      '',
+      URL_PARAMS.activeTabs.name,
+      buildActiveTabsParam(layout, activeTabs),
+    );
+    const tabMeta = layout[activeLeafTabs[activeLeafTabs.length - 1]]?.meta;
+    const tabTitle = tabMeta?.text || tabMeta?.defaultText || '';
+    try {
+      await copyTextToClipboard(async () =>
+        getShareableUrl(
+          `/dashboard/${dashboardSlug || dashboardId}/?${search}`,
+        ),
+      );
+      addSuccessToast(t('Copied link to the "%s" tab', tabTitle));
     } catch (error) {
       logging.error(error);
       addDangerToast(t('Sorry, something went wrong. Try again later.'));
@@ -123,6 +187,7 @@ export const useShareMenuItems = (props: ShareMenuItemProps): MenuItem => {
       const encodedBody = encodeURIComponent(
         `${emailBody}${await generateUrl()}`,
       );
+      warnIfSharingDefaults();
       const encodedSubject = encodeURIComponent(emailSubject);
       window.location.href = `mailto:?Subject=${encodedSubject}%20&Body=${encodedBody}`;
     } catch (error) {
@@ -132,6 +197,15 @@ export const useShareMenuItems = (props: ShareMenuItemProps): MenuItem => {
   }
 
   const children: MenuItem[] = [
+    ...(activeLeafTabs.length
+      ? [
+          {
+            key: MenuKeys.CopyTabLink,
+            label: tabLinkMenuItemTitle,
+            onClick: onCopyTabLink,
+          },
+        ]
+      : []),
     {
       key: MenuKeys.CopyLink,
       label: copyMenuItemTitle,

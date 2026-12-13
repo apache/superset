@@ -30,7 +30,10 @@ import {
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import { EChartsCoreOption, graphic } from 'echarts/core';
-import { aggregationChoices } from '@superset-ui/chart-controls';
+import {
+  aggregationChoices,
+  DEFAULT_NUMBER_FORMAT,
+} from '@superset-ui/chart-controls';
 import { TIMESERIES_CONSTANTS } from '../../constants';
 import { getXAxisFormatter } from '../../utils/formatters';
 import {
@@ -114,16 +117,19 @@ export default function transformProps(
     showXAxisMinMaxLabels = false,
     showYAxis = false,
     showYAxisMinMaxLabels = false,
+    headerAlignment,
   } = formData;
   const granularity = extractTimegrain(rawFormData);
-  const {
-    data = [],
-    colnames = [],
-    coltypes = [],
-    from_dttm: fromDatetime,
-    to_dttm: toDatetime,
-    detected_currency: detectedCurrency,
-  } = queriesData[0];
+  const [
+    {
+      data = [],
+      colnames = [],
+      coltypes = [],
+      from_dttm: fromDatetime,
+      to_dttm: toDatetime,
+      detected_currency: detectedCurrency,
+    },
+  ] = queriesData;
 
   const aggregatedQueryData = queriesData.length > 1 ? queriesData[1] : null;
 
@@ -136,7 +142,11 @@ export default function transformProps(
   const refs: Refs = {};
   const metricName = getMetricLabel(metric);
   const metrics = chartProps.datasource?.metrics || [];
-  const originalLabel = getOriginalLabel(metric, metrics);
+  const originalLabel = getOriginalLabel(
+    metric,
+    metrics,
+    chartProps.datasource?.verboseMap,
+  );
   const showMetricName = chartProps.rawFormData?.show_metric_name ?? false;
   const compareLag = Number(compareLag_) || 0;
   let formattedSubheader = subheader;
@@ -166,7 +176,7 @@ export default function transformProps(
       .sort((a, b) => (a[0] !== null && b[0] !== null ? b[0] - a[0] : 0));
   }
   if (sortedData.length > 0) {
-    timestamp = sortedData[0][0];
+    [[timestamp]] = sortedData;
 
     // Raw aggregation uses server-side data, all others use client-side
     if (aggregation === 'raw' && hasAggregatedData && aggregatedData) {
@@ -202,8 +212,8 @@ export default function transformProps(
   if (compareLag > 0 && sortedData.length > 0) {
     const compareIndex = compareLag;
     if (compareIndex < sortedData.length) {
-      const compareFromValue = sortedData[compareIndex][1];
-      const compareToValue = sortedData[0][1];
+      const [, compareFromValue] = sortedData[compareIndex];
+      const [[, compareToValue]] = sortedData;
       // compare values must both be non-nulls
       if (compareToValue !== null && compareFromValue !== null) {
         percentChange = compareFromValue
@@ -267,7 +277,9 @@ export default function transformProps(
     metric,
     currencyFormats,
     columnFormats,
-    metricEntry?.d3format || yAxisFormat,
+    (yAxisFormat && yAxisFormat !== DEFAULT_NUMBER_FORMAT
+      ? yAxisFormat
+      : metricEntry?.d3format || yAxisFormat) || undefined,
     currencyFormat,
     undefined,
     data,
@@ -416,5 +428,6 @@ export default function transformProps(
     onContextMenu,
     xValueFormatter: formatTime,
     refs,
+    headerAlignment,
   };
 }

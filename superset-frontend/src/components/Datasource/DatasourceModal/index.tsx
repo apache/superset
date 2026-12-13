@@ -42,6 +42,7 @@ import { ErrorMessageWithStackTrace } from 'src/components';
 import type { DatasetObject } from 'src/features/datasets/types';
 import { withCertificationFields } from '../utils';
 import { mapSubjectValuesToIds } from 'src/features/subjects/SubjectPicker';
+import { announceIfDeferred } from 'src/core/deferredWrites';
 import type { DatasourceModalProps } from '../types';
 import { setDatasetCertification } from '../components/DatasourceEditor/datasetCertification';
 
@@ -50,6 +51,8 @@ const DatasourceEditor = AsyncEsmComponent(
 );
 
 const MODAL_HEIGHT_VH = 90;
+const MODAL_WIDTH_VW = 90;
+const MODAL_MAX_WIDTH = 1600;
 const TOP_MARGIN_VH = (100 - MODAL_HEIGHT_VH) / 2;
 
 const StyledDatasourceModal = styled(Modal)`
@@ -57,15 +60,20 @@ const StyledDatasourceModal = styled(Modal)`
   padding-bottom: 0;
 
   && .ant-modal-container {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
     max-height: ${MODAL_HEIGHT_VH}vh;
     margin-top: 0;
     margin-bottom: 0;
-    min-height: 500px;
-    min-width: 500px;
+    min-height: min(500px, ${MODAL_HEIGHT_VH}vh);
+    min-width: min(500px, ${MODAL_WIDTH_VW}vw);
   }
 
   && .ant-modal-body {
     flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
     display: flex;
     flex-direction: column;
   }
@@ -104,7 +112,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
   // SQL of the server snapshot the form started from. The caller's, unless
   // this modal read the dataset itself — then "did the SQL change?" has to be
   // asked against the snapshot the payload is actually built from.
-  const [seededSql, setSeededSql] = useState<string | undefined>();
+  const [seededSql, setSeededSql] = useState<string | null | undefined>();
   const [versionEtag, setVersionEtag] = useState(etag);
   const [syncColumns, setSyncColumns] = useState(false);
   const currencies = useSelector<
@@ -118,6 +126,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
   const [errors, setErrors] = useState<any[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const [isEditing, setIsEditing] = useState<boolean>(false);
+  const [hasPendingSync, setHasPendingSync] = useState(false);
   const [modal, contextHolder] = Modal.useModal();
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [isLoadingDatasource, setIsLoadingDatasource] = useState(false);
@@ -164,7 +173,10 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
       cancelled = true;
     };
   }, [datasource.id, etag, show]);
-  const baselineSql = seededSql ?? datasource.sql;
+  // A fresh read wins even when its SQL is `null` (a physical dataset).
+  const baselineSql = seededSql === undefined ? datasource.sql : seededSql;
+  // The API reports a physical dataset's SQL as `null`, the editor as `''`.
+  const sqlChanged = (baselineSql ?? '') !== (currentDatasource.sql ?? '');
 
   const buildPayload = (datasource: Record<string, any>) => {
     const payload: Record<string, any> = {
@@ -183,6 +195,8 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
       currency_code_column: datasource.currency_code_column ?? null,
       normalize_columns: datasource.normalize_columns,
       always_filter_main_dttm: datasource.always_filter_main_dttm,
+      partition_column: datasource.partition_column ?? null,
+      partition_mapped_column: datasource.partition_mapped_column ?? null,
       offset: datasource.offset,
       default_endpoint: datasource.default_endpoint,
       cache_timeout:
@@ -231,6 +245,10 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
           is_active: column.is_active,
           is_dttm: column.is_dttm,
           python_date_format: column.python_date_format || null,
+          partition_value_transform: column.partition_value_transform || null,
+          partition_transform_is_monotonic: Boolean(
+            column.partition_transform_is_monotonic,
+          ),
           uuid: column.uuid,
           extra: buildExtraJsonObject(column),
         }),
@@ -254,11 +272,18 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
     // Pull out extra fields into the extra object
     setIsSaving(true);
     try {
-      await SupersetClient.put({
-        endpoint: `/api/v1/dataset/${currentDatasource.id}?override_columns=${syncColumns}`,
+      const saved = await SupersetClient.put({
+        endpoint: `/api/v1/dataset/${currentDatasource.id}?override_columns=${sqlChanged && syncColumns}`,
         jsonPayload: buildPayload(currentDatasource),
         ...(versionEtag ? { headers: { 'If-Match': versionEtag } } : {}),
       });
+
+      // Held. Re-reading would hand the editor the live dataset, silently
+      // replacing what the author just wrote with what they changed it from.
+      if (announceIfDeferred(saved, addSuccessToast)) {
+        onHide();
+        return;
+      }
 
       const { json, response } = await SupersetClient.get({
         endpoint: `/api/v1/dataset/${currentDatasource?.id}`,
@@ -293,7 +318,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
       let errorText: string | undefined;
       // sip-40 error response
       if (error?.errors?.length) {
-        errorResponse = error.errors[0];
+        [errorResponse] = error.errors;
       } else if (typeof error.error === 'string') {
         // backward compatible with old error messages
         errorText = error.error;
@@ -339,7 +364,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
                 here may affect other charts
                 in undesirable ways.`)}
         />
-        {baselineSql !== currentDatasource.sql && (
+        {sqlChanged && (
           <div
             css={theme => ({
               marginBottom: theme.marginMD,
@@ -373,14 +398,14 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
         {t('Are you sure you want to save and apply changes?')}
       </div>
     ),
-    [currentDatasource.sql, baselineSql, syncColumns],
+    [sqlChanged, syncColumns],
   );
 
   useEffect(() => {
-    if (baselineSql !== currentDatasource.sql) {
+    if (sqlChanged) {
       setSyncColumns(true);
     }
-  }, [baselineSql, currentDatasource.sql]);
+  }, [sqlChanged]);
 
   const onClickSave = () => {
     setConfirmModalOpen(true);
@@ -400,6 +425,8 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
     <StyledDatasourceModal
       show={show}
       onHide={onHide}
+      width={`${MODAL_WIDTH_VW}vw`}
+      maxWidth={`${MODAL_MAX_WIDTH}px`}
       title={
         <span>
           <Icons.EditOutlined
@@ -433,7 +460,8 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
               isSaving ||
               isLoadingDatasource ||
               errors.length > 0 ||
-              currentDatasource.is_managed_externally
+              currentDatasource.is_managed_externally ||
+              hasPendingSync
             }
             tooltip={
               currentDatasource.is_managed_externally
@@ -442,7 +470,11 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
                   )
                 : errors.length > 0
                   ? errors.join('\n')
-                  : ''
+                  : hasPendingSync
+                    ? t(
+                        'Apply or Discard the changes from "Sync columns from source" first.',
+                      )
+                    : ''
             }
           >
             {t('Save')}
@@ -452,7 +484,11 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
       responsive
       resizable
       resizableConfig={{
-        defaultSize: { width: 'auto', height: `${MODAL_HEIGHT_VH}vh` },
+        defaultSize: {
+          width: `${MODAL_WIDTH_VW}vw`,
+          height: `${MODAL_HEIGHT_VH}vh`,
+        },
+        maxWidth: `${MODAL_MAX_WIDTH}px`,
         maxHeight: `${MODAL_HEIGHT_VH}vh`,
       }}
       draggable
@@ -466,6 +502,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
           datasource={currentDatasource}
           onChange={onDatasourceChange}
           setIsEditing={setIsEditing}
+          onPendingSyncChange={setHasPendingSync}
           currencies={currencies}
         />
       )}

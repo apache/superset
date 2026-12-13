@@ -48,7 +48,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy import event
-from sqlalchemy.exc import OperationalError, ProgrammingError
+from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
 from sqlalchemy.orm import Session, SessionTransaction
 
 from superset.versioning.changes.normalization import NORMALIZATION_CONTEXT_KEY
@@ -62,18 +62,22 @@ from superset.versioning.changes.state import (
     compute_records_from_state,
 )
 from superset.versioning.changes.table import ENTITY_KIND_BY_CLASS_NAME
-from superset.versioning.db_errors import is_missing_table_error
+from superset.versioning.db_errors import (
+    is_lost_transaction_error,
+    is_missing_table_error,
+)
 from superset.versioning.diff import (
     ChangeRecord,
     fold_dashboard_layout_with_chart_changes,
 )
 from superset.versioning.metrics import emit_capture_timing, incr_capture_error
+from superset.versioning.snapshot import reconcile_parent_snapshots
+from superset.versioning.unit_of_work import capture_for_write, INITIAL_STATES_KEY
 
 logger = logging.getLogger(__name__)
 
 
 # Keys for transaction-scoped state stored on ``session.info``.
-_INITIAL_STATES_KEY = "_version_changes_initial_states"
 _FINALIZING_KEY = "_version_changes_finalizing"
 
 # Key on ``session.info`` that commands set to declare the high-level
@@ -212,7 +216,9 @@ def _build_scalar_buffer(
     for key, (obj, pre_state) in initial_states.items():
         try:
             records = compute_records_from_state(obj, pre_state)
-        except Exception:  # pylint: disable=broad-except
+        except Exception as error:  # pylint: disable=broad-except
+            if isinstance(error, DBAPIError) or is_lost_transaction_error(error):
+                raise
             logger.exception(
                 "version_changes: final diff failed for %s id=%s",
                 type(obj).__name__,
@@ -228,7 +234,7 @@ def _reset_transaction_state(session: Session) -> None:
     """Discard versioning intent and retained state after a terminal event."""
     session.info.pop(ACTION_KIND_KEY, None)
     session.info.pop(ACTION_META_KEY, None)
-    session.info.pop(_INITIAL_STATES_KEY, None)
+    session.info.pop(INITIAL_STATES_KEY, None)
     session.info.pop(_FINALIZING_KEY, None)
     session.info.pop(NORMALIZATION_CONTEXT_KEY, None)
 
@@ -272,7 +278,9 @@ def _append_child_records_to_buffer(
                 buffer[key] = fold_dashboard_layout_with_chart_changes(buffer[key])
                 if not buffer[key]:
                     del buffer[key]
-    except Exception:  # pylint: disable=broad-except
+    except Exception as error:  # pylint: disable=broad-except
+        if isinstance(error, DBAPIError) or is_lost_transaction_error(error):
+            raise
         logger.exception("version_changes: child-diff failed for tx %s", tx_id)
         incr_capture_error("child_diff")
 
@@ -386,7 +394,9 @@ def _stamp_action_kind_on_transaction(
                     return
                 action_kind = ACTION_KIND_CREATE
             _write_action_kind(session, tx_tbl, tx_id, action_kind)
-    except Exception:  # pylint: disable=broad-except
+    except Exception as error:  # pylint: disable=broad-except
+        if is_lost_transaction_error(error):
+            raise
         logger.exception(
             "version_changes: failed to stamp action_kind=%s on tx %s",
             action_kind,
@@ -420,21 +430,53 @@ def _persist_buffered_records(
         with session.connection().begin_nested():
             bulk_insert_records(session, tx_id, buffer)
     except Exception as ex:  # pylint: disable=broad-except
+        if is_lost_transaction_error(ex):
+            raise
         if isinstance(
             ex, (OperationalError, ProgrammingError)
         ) and is_missing_table_error(ex):
             # version_changes table missing (migration not yet applied) —
             # the one genuinely benign case; stay quiet.
             return
-        # Everything else — a deadlock or dropped connection as much as a
-        # malformed record — is a real capture loss. Swallowing it silently
-        # made "the save succeeded but its history doesn't exist" invisible.
+        # Recoverable failures are capture loss. Logging keeps a successful
+        # save with missing history visible even without a metrics backend.
         logger.exception(
             "version_changes: bulk insert failed for tx %s (%d entities)",
             tx_id,
             len(buffer),
         )
         incr_capture_error("bulk_insert")
+
+
+def _capture_lifecycle(
+    session: Session,
+    initial_states: dict[tuple[str, int], tuple[Any, dict[str, Any]]],
+) -> None:
+    """Skip ordinary collection failures while propagating unsafe database state."""
+    from superset.versioning.lifecycle import (
+        capture_chart_archives,
+        collect_chart_archives,
+        LifecycleCaptureFatalError,
+    )
+
+    try:
+        archives = collect_chart_archives(session, initial_states)
+    except LifecycleCaptureFatalError:
+        raise
+    except Exception as error:  # pylint: disable=broad-except
+        # Collection has no SQL savepoint. A failed database read cannot be
+        # assumed isolated, unlike an ordinary missing/deleted ORM instance.
+        if isinstance(error, DBAPIError) or is_lost_transaction_error(error):
+            raise
+        logger.exception("version_changes: archive transition collection failed")
+        incr_capture_error("lifecycle_collect")
+        archives = []
+    try:
+        capture_chart_archives(session, archives)
+    except LifecycleCaptureFatalError:
+        logger.exception("version_changes: fatal archive capture failure")
+        incr_capture_error("lifecycle_fatal")
+        raise
 
 
 def finalize_change_records(session: Session) -> None:
@@ -444,8 +486,20 @@ def finalize_change_records(session: Session) -> None:
     so the capture write path can be exercised directly by unit tests
     against an isolated session; it depends only on the session and the
     module helpers, never on the registered entity classes.
+
+    Ordinary computation failures may skip optional metadata. DBAPI failures in
+    unisolated scalar, child, transaction-lookup, or archive-collection reads
+    propagate because no savepoint rollback proves caller work survived. This
+    policy applies to ordinary content saves as well as archives, preventing a
+    successful commit response after the database rolled back the user's work.
     """
+    from sqlalchemy_continuum import versioning_manager
+
+    if not versioning_manager.options["versioning"]:
+        return
     if session.in_nested_transaction() or session.info.get(_FINALIZING_KEY):
+        return
+    if not capture_for_write(session):
         return
 
     session.info[_FINALIZING_KEY] = True
@@ -453,16 +507,14 @@ def finalize_change_records(session: Session) -> None:
     # which excludes the transaction's own write cost but also excludes
     # capture_initial_states' per-entity pre-state SELECTs (those are timed
     # as their own ``capture_initial_states`` stage in before_flush) — and
-    # runs through every capture step and early return. Every commit on the
-    # session emits a sample, including commits touching no versioned
-    # entity, because the whole-listener overhead is exactly what the
-    # kill-switch removes; a flush that raises emits nothing.
+    # runs through every capture step and early return for allowed versioned
+    # work. Unrelated commits and a flush that raises emit nothing.
     start: float | None = None
     try:
         session.flush()
         start = perf_counter()
         initial_states: dict[tuple[str, int], tuple[Any, dict[str, Any]]] = (
-            session.info.get(_INITIAL_STATES_KEY, {})
+            session.info.get(INITIAL_STATES_KEY, {})
         )
         buffer: dict[tuple[str, int], list[ChangeRecord]] = _build_scalar_buffer(
             initial_states
@@ -470,19 +522,21 @@ def finalize_change_records(session: Session) -> None:
 
         try:
             tx_id: int | None = _current_transaction_id(session)
-        except Exception:  # pylint: disable=broad-except
+        except Exception as error:  # pylint: disable=broad-except
+            if isinstance(error, DBAPIError) or is_lost_transaction_error(error):
+                raise
             logger.exception("version_changes: transaction lookup failed")
             incr_capture_error("transaction_lookup")
             return
-        if tx_id is None:
-            return
+        if tx_id is not None:
+            _stamp_action_kind_on_transaction(session, tx_id)
+            _append_child_records_to_buffer(session, tx_id, buffer)
+            _inject_action_meta_record(session, buffer)
 
-        _stamp_action_kind_on_transaction(session, tx_id)
-        _append_child_records_to_buffer(session, tx_id, buffer)
-        _inject_action_meta_record(session, buffer)
-
-        if buffer:
-            _persist_buffered_records(session, tx_id, buffer)
+            if buffer:
+                _persist_buffered_records(session, tx_id, buffer)
+            reconcile_parent_snapshots(session, tx_id)
+        _capture_lifecycle(session, initial_states)
     finally:
         session.info.pop(_FINALIZING_KEY, None)
         if start is not None:
@@ -506,7 +560,7 @@ def _capture_initial_states(
     unit-testable without ``db.session``.
     """
     initial_states: dict[tuple[str, int], tuple[Any, dict[str, Any]]] = (
-        session.info.setdefault(_INITIAL_STATES_KEY, {})
+        session.info.setdefault(INITIAL_STATES_KEY, {})
     )
     start: float = perf_counter()
     attempted: bool = False
@@ -566,17 +620,20 @@ def register_change_record_listener() -> None:
     # pylint: disable=import-outside-toplevel
     from superset.connectors.sqla.models import SqlaTable
     from superset.extensions import db
+    from superset.models.canvas import Canvas
     from superset.models.dashboard import Dashboard
     from superset.models.slice import Slice
 
     if getattr(db.session, _REGISTERED_SENTINEL, False):
         return
 
-    versioned_classes: tuple[type, ...] = (Dashboard, Slice, SqlaTable)
+    versioned_classes: tuple[type, ...] = (Dashboard, Slice, SqlaTable, Canvas)
 
     def capture_initial_states(
         session: Session, _flush_context: Any, _instances: Any
     ) -> None:
+        if not capture_for_write(session):
+            return
         _capture_initial_states(session, versioned_classes)
 
     event.listen(db.session, "before_flush", capture_initial_states)

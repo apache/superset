@@ -41,9 +41,11 @@ import {
 } from '../../constants';
 import {
   legendSection,
+  highlightSection,
   minorTicks,
   axisTicks,
   gridlines,
+  valueAxisLabels,
   richTooltipSection,
   seriesOrderSection,
   showValueSection,
@@ -484,7 +486,9 @@ const config: ControlPanelConfig = {
         [minorTicks],
         [axisTicks],
         [gridlines],
+        [valueAxisLabels],
         ...legendSection,
+        ...highlightSection,
         [<ControlSubSectionHeader>{t('X Axis')}</ControlSubSectionHeader>],
         ...createAxisControl('x'),
         [truncateXAxis],

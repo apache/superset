@@ -19,6 +19,7 @@
 Unit tests for MCP generate_chart tool
 """
 
+from contextlib import nullcontext
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
@@ -34,6 +35,7 @@ from superset.mcp_service.chart.schemas import (
     GaugeChartConfig,
     GenerateChartRequest,
     LegendConfig,
+    PieChartConfig,
     TableChartConfig,
     XYChartConfig,
 )
@@ -42,11 +44,85 @@ from superset.mcp_service.chart.tool.generate_chart import (
     CompileResult,
     generate_chart,
 )
+from superset.mcp_service.chart.validation.pipeline import ValidationResult
 from superset.utils import json as utils_json
 
 
 class TestGenerateChart:
     """Tests for generate_chart MCP tool."""
+
+    @pytest.mark.asyncio
+    async def test_generate_chart_fastmcp_accepts_same_sunburst_metric_twice(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The registered request boundary preserves categorical fallback mode."""
+        from fastmcp import Client
+
+        from superset.mcp_service.app import mcp
+
+        module = __import__(
+            "superset.mcp_service.chart.tool.generate_chart", fromlist=["unused"]
+        )
+        metric = {
+            "expressionType": "SIMPLE",
+            "column": {"column_name": "sales"},
+            "aggregate": "SUM",
+            "label": "SUM(sales)",
+        }
+
+        def validate(payload: dict[str, Any]) -> ValidationResult:
+            return ValidationResult(
+                is_valid=True,
+                request=GenerateChartRequest.model_validate(payload),
+                warnings={},
+            )
+
+        monkeypatch.setattr(
+            "superset.mcp_service.chart.validation.ValidationPipeline."
+            "validate_request_with_warnings",
+            validate,
+        )
+        monkeypatch.setattr(
+            "superset.daos.dataset.DatasetDAO.find_by_id",
+            lambda *_args, **_kwargs: None,
+        )
+        monkeypatch.setattr(
+            "superset.mcp_service.chart.chart_utils.generate_explore_link",
+            lambda *_args, **_kwargs: "/explore/?form_data_key=same-metric",
+        )
+        monkeypatch.setattr(
+            "superset.mcp_service.auth.get_user_from_request",
+            lambda: Mock(id=1, username="admin", roles=[], groups=[]),
+        )
+        monkeypatch.setattr(
+            module.event_logger,
+            "log_context",
+            lambda **_kwargs: nullcontext(),
+        )
+
+        async with Client(mcp) as client:
+            result = await client.call_tool(
+                "generate_chart",
+                {
+                    "request": {
+                        "dataset_id": 7,
+                        "config": {
+                            "viz_type": "sunburst_v2",
+                            "columns": ["region"],
+                            "metric": metric,
+                            "secondary_metric": metric,
+                        },
+                        "generate_preview": True,
+                        "preview_formats": ["url"],
+                    }
+                },
+            )
+
+        payload = result.structured_content.get("result", result.structured_content)
+        assert payload["success"] is True
+        assert (
+            payload["form_data"]["metric"] == payload["form_data"]["secondary_metric"]
+        )
 
     @pytest.mark.asyncio
     async def test_generate_chart_returns_table_chart_type_label(self) -> None:
@@ -99,6 +175,63 @@ class TestGenerateChart:
             result = await generate_chart(request, ctx=ctx)
 
         assert result.chart_type_label == "table chart"
+
+    @pytest.mark.asyncio
+    async def test_generate_chart_preview_non_decimal_digit_dataset_id(self) -> None:
+        """A Unicode "digit" dataset_id (isdigit() True, isdecimal() False)
+        must route the preview-only compile-check lookup through the uuid
+        branch instead of raising out of ``int()``."""
+        request = GenerateChartRequest(
+            dataset_id="²",
+            config=TableChartConfig(
+                chart_type="table",
+                columns=[ColumnRef(name="region")],
+            ),
+            preview_formats=["url"],
+        )
+        ctx = MagicMock()
+        ctx.info = AsyncMock()
+        ctx.debug = AsyncMock()
+        ctx.warning = AsyncMock()
+        ctx.error = AsyncMock()
+        ctx.report_progress = AsyncMock()
+        validation_result = Mock(
+            is_valid=True,
+            request=request,
+            warnings={},
+            error=None,
+        )
+        mock_user = Mock()
+        mock_user.id = 1
+        mock_user.username = "admin"
+        mock_user.roles = []
+        mock_user.groups = []
+
+        with (
+            patch(
+                "superset.mcp_service.auth.get_user_from_request",
+                return_value=mock_user,
+            ),
+            patch(
+                "superset.mcp_service.chart.validation.ValidationPipeline."
+                "validate_request_with_warnings",
+                return_value=validation_result,
+            ),
+            patch(
+                "superset.mcp_service.chart.chart_utils.generate_explore_link",
+                return_value=(
+                    "http://localhost:9001/explore/?"
+                    "form_data_key=test_form_data_key_123"
+                ),
+            ),
+            patch(
+                "superset.daos.dataset.DatasetDAO.find_by_id", return_value=None
+            ) as mock_find_by_id,
+        ):
+            result = await generate_chart(request, ctx=ctx)
+
+        assert result.chart_type_label == "table chart"
+        mock_find_by_id.assert_called_once_with("²", id_column="uuid")
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("has_finite", [True, False])
@@ -506,7 +639,66 @@ class TestCompileChart:
         result = _compile_chart({"metrics": []}, dataset_id=1)
 
         assert result.success is False
-        assert "invalid metric" in (result.error or "")
+        assert "invalid metric" not in (result.error or "")
+        assert "An unexpected error occurred" in (result.error or "")
+
+    @patch("superset.commands.chart.data.get_data_command.ChartDataCommand")
+    @patch("superset.common.query_context_factory.QueryContextFactory")
+    def test_compile_chart_hides_semantic_provider_text(
+        self, mock_factory_cls, mock_cmd_cls
+    ):
+        """Text a semantic provider raised never reaches the compile result."""
+        from superset.exceptions import QueryObjectValidationError
+        from superset.semantic_layers.exceptions import _PROVIDER_FAULT
+
+        exc = QueryObjectValidationError("password=hunter2 host=db.internal")
+        setattr(exc, _PROVIDER_FAULT, True)
+        mock_factory_cls.return_value.create.return_value = MagicMock()
+        mock_cmd_cls.return_value.run.side_effect = exc
+
+        result = _compile_chart({"metrics": []}, dataset_id=1)
+
+        assert result.success is False
+        assert "hunter2" not in (result.error or "")
+        assert "An error occurred while fetching the data." in (result.error or "")
+
+    @patch("superset.commands.chart.data.get_data_command.ChartDataCommand")
+    @patch("superset.common.query_context_factory.QueryContextFactory")
+    def test_compile_chart_chart_config_error_keeps_guidance(
+        self, mock_factory_cls, mock_cmd_cls
+    ):
+        """A ValueError the chart query builder raises about the config is kept."""
+        from superset.mcp_service.chart.chart_helpers import (
+            _required_deck_spatial_cols,
+        )
+
+        mock_factory_cls.return_value.create.side_effect = lambda *args, **kwargs: (
+            _required_deck_spatial_cols({})
+        )
+
+        result = _compile_chart({"metrics": []}, dataset_id=1)
+
+        assert result.success is False
+        assert "Spatial configuration is required for this chart" in (
+            result.error or ""
+        )
+
+    @patch("superset.commands.chart.data.get_data_command.ChartDataCommand")
+    @patch("superset.common.query_context_factory.QueryContextFactory")
+    def test_compile_chart_time_range_error_keeps_guidance(
+        self, mock_factory_cls, mock_cmd_cls
+    ):
+        """A ValueError the date parser raises about the time range is kept."""
+        from superset.utils.date_parser import get_since_until
+
+        mock_factory_cls.return_value.create.side_effect = lambda *args, **kwargs: (
+            get_since_until(time_range="2025-01-01 : 2024-01-01")
+        )
+
+        result = _compile_chart({"metrics": []}, dataset_id=1)
+
+        assert result.success is False
+        assert "From date cannot be larger than to date" in (result.error or "")
 
 
 def _make_mock_chart(chart_id: int = 42) -> Mock:
@@ -573,6 +765,9 @@ async def _generate_saved_chart(
     refetch: Any,
     compile_result: CompileResult | None = None,
     config: Any = None,
+    chart_name: str | None = None,
+    validate: Any = None,
+    store_generated_name: bool = False,
 ) -> tuple[Any, _DetachableSlice, Mock]:
     """Run generate_chart(save_chart=True) with a chart that detaches on commit.
 
@@ -581,6 +776,7 @@ async def _generate_saved_chart(
     """
     request = GenerateChartRequest(
         dataset_id="1",
+        chart_name=chart_name,
         config=config
         or TableChartConfig(chart_type="table", columns=[ColumnRef(name="region")]),
         save_chart=True,
@@ -602,7 +798,16 @@ async def _generate_saved_chart(
     # The instance is detached right after the commit, before any of the reads
     # that build the response.
     session.refresh.side_effect = lambda _chart: chart.detach()
-    create_command = Mock(return_value=Mock(run=Mock(return_value=chart)))
+
+    command_instance = Mock(run=Mock(return_value=chart))
+
+    def create(payload: dict[str, Any]) -> Mock:
+        """Emulate storing the name passed to the create command."""
+        if chart_name is not None or store_generated_name:
+            chart._values["slice_name"] = payload["slice_name"]
+        return command_instance
+
+    create_command = Mock(return_value=command_instance, side_effect=create)
 
     with (
         patch(
@@ -613,6 +818,7 @@ async def _generate_saved_chart(
             "superset.mcp_service.chart.validation.ValidationPipeline."
             "validate_request_with_warnings",
             return_value=validation_result,
+            side_effect=validate,
         ),
         patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset),
         patch(
@@ -1010,3 +1216,239 @@ class TestGenerateBubbleWithSqlExpressionMetric:
         assert result.semantics is not None
         assert "GDP per capita" in result.semantics.data_story
         assert "None" not in result.semantics.data_story
+
+
+@pytest.mark.asyncio
+async def test_generate_saved_chart_retains_id_after_response_size_failure() -> None:
+    """The create command succeeds even when the returned form data is oversized."""
+    config = TableChartConfig(
+        columns=[ColumnRef(name="region")],
+        column_config={"x" * 4097: {}},
+    )
+    result, _chart, create_command = await _generate_saved_chart(
+        refetch=Mock(side_effect=SQLAlchemyError("connection invalidated")),
+        config=config,
+    )
+    create_command.assert_called_once()
+    create_command.return_value.run.assert_called_once()
+    assert result.success is True
+    assert result.chart is not None
+    assert result.chart.id == 42
+    assert result.form_data == {}
+    assert result.warnings
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Users aged <30",
+        "Revenue <$1M",
+        "Love <3 charts",
+        "Users aged >30",
+        "Revenue\u00a0>\u00a0$1M",
+    ],
+)
+async def test_generate_chart_literal_less_than_storage_round_trip(title: str) -> None:
+    """The create command and readback retain literal non-tag less-than signs."""
+    result, _, create = await _generate_saved_chart(
+        refetch=Mock(side_effect=SQLAlchemyError("use captured stored scalars")),
+        chart_name=title,
+    )
+    assert create.call_args.args[0]["slice_name"] == title
+    assert result.success is True
+    assert result.chart.slice_name == title
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "chart_name", ["Weekly <img src=x>KPIs", "Q3 <b>revenue</b> &amp; costs"]
+)
+async def test_generate_chart_revalidation_keeps_single_sanitized_name(
+    chart_name: str,
+) -> None:
+    """Schema revalidation persists the name sanitized once at tool entry."""
+    from superset.mcp_service.chart.validation.schema_validator import (
+        SchemaValidator,
+    )
+    from superset.mcp_service.utils.sanitization import sanitize_user_input
+
+    expected = sanitize_user_input(chart_name, "Chart name", max_length=250)
+    with patch(
+        "superset.mcp_service.utils.sanitization.sanitize_user_input",
+        wraps=sanitize_user_input,
+    ) as sanitize:
+
+        def validate(request_data: dict[str, Any]) -> ValidationResult:
+            is_valid, request, error = SchemaValidator.validate_request(request_data)
+            return ValidationResult(
+                is_valid=is_valid, request=request, error=error, warnings={}
+            )
+
+        result, _, create = await _generate_saved_chart(
+            refetch=Mock(side_effect=SQLAlchemyError("use captured stored scalars")),
+            chart_name=chart_name,
+            validate=validate,
+        )
+    name_calls = [c for c in sanitize.call_args_list if c.args[1] == "Chart name"]
+    assert len(name_calls) == 1
+    assert result.success is True
+    assert create.call_args.args[0]["slice_name"] == expected
+
+
+@pytest.mark.asyncio
+async def test_saved_pie_default_name_metric_before_dimension() -> None:
+    """Saving without an explicit name passes the metric-first name to storage."""
+    result, _, create = await _generate_saved_chart(
+        refetch=Mock(side_effect=SQLAlchemyError("use captured stored scalars")),
+        config=PieChartConfig(
+            dimension=ColumnRef(name="region"),
+            metric=ColumnRef(name="total_revenue", saved_metric=True),
+        ),
+        store_generated_name=True,
+    )
+    assert result.success is True
+    assert create.call_args.args[0]["slice_name"] == "total_revenue by region"
+    assert result.chart.slice_name == "total_revenue by region"
+    assert result.accessibility.alt_text == "Chart showing total_revenue by region"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("exc", "host_text"),
+    [
+        (ValueError("password=hunter2 host=db.internal"), "unexpected error"),
+        (SQLAlchemyError("password=hunter2 host=db.internal"), "database error"),
+    ],
+)
+async def test_generate_chart_failure_hides_exception_text(
+    exc: Exception, host_text: str
+) -> None:
+    """Generation failures reach the client and ctx only as host messages."""
+    request = GenerateChartRequest(
+        dataset_id="1",
+        config=TableChartConfig(chart_type="table", columns=[ColumnRef(name="region")]),
+        save_chart=True,
+        generate_preview=False,
+    )
+    ctx = MagicMock()
+    ctx.info = AsyncMock()
+    ctx.debug = AsyncMock()
+    ctx.warning = AsyncMock()
+    ctx.error = AsyncMock()
+    ctx.report_progress = AsyncMock()
+
+    with (
+        patch(
+            "superset.mcp_service.auth.get_user_from_request",
+            return_value=Mock(id=1, username="admin", roles=[], groups=[]),
+        ),
+        patch(
+            "superset.mcp_service.chart.validation.ValidationPipeline."
+            "validate_request_with_warnings",
+            side_effect=exc,
+        ),
+        patch("superset.db.session", MagicMock()),
+    ):
+        result = await generate_chart(request, ctx=ctx)
+
+    assert result.success is False
+    error = result.error
+    client_text = str(error.model_dump() if hasattr(error, "model_dump") else error)
+    assert host_text in client_text
+    assert "Chart generation failed" in client_text
+    notifications = [
+        str(call.args[0])
+        for method in (ctx.info, ctx.debug, ctx.warning, ctx.error)
+        for call in method.await_args_list
+    ]
+    assert any("Chart generation failed" in n for n in notifications)
+    for text in [client_text, *notifications]:
+        assert "hunter2" not in text
+        assert "db.internal" not in text
+
+
+def _reject_empty_table_config(*args: Any, **kwargs: Any) -> Any:
+    """Raise the chart mapper's own ValueError about the caller's config."""
+    from superset.mcp_service.chart.chart_utils import map_table_config
+
+    return map_table_config(
+        TableChartConfig.model_construct(chart_type="table", columns=[])
+    )
+
+
+@pytest.mark.asyncio
+async def test_generate_chart_failure_keeps_chart_config_guidance() -> None:
+    """A chart mapper's validation text about the caller's config is returned."""
+    request = GenerateChartRequest(
+        dataset_id="1",
+        config=TableChartConfig(chart_type="table", columns=[ColumnRef(name="region")]),
+        save_chart=True,
+        generate_preview=False,
+    )
+    ctx = MagicMock()
+    ctx.info = AsyncMock()
+    ctx.debug = AsyncMock()
+    ctx.warning = AsyncMock()
+    ctx.error = AsyncMock()
+    ctx.report_progress = AsyncMock()
+
+    with (
+        patch(
+            "superset.mcp_service.auth.get_user_from_request",
+            return_value=Mock(id=1, username="admin", roles=[], groups=[]),
+        ),
+        patch(
+            "superset.mcp_service.chart.validation.ValidationPipeline."
+            "validate_request_with_warnings",
+            side_effect=_reject_empty_table_config,
+        ),
+        patch("superset.db.session", MagicMock()),
+    ):
+        result = await generate_chart(request, ctx=ctx)
+
+    assert result.success is False
+    error = result.error
+    client_text = str(error.model_dump() if hasattr(error, "model_dump") else error)
+    assert "Table chart must have at least one column" in client_text
+
+
+@pytest.mark.parametrize("title", ["Sales", "", None])
+async def test_generate_mixed_native_axis_titles(title: str | None) -> None:
+    """Creation emits the same snake-case controls Explore hydrates for copies."""
+    from superset.mcp_service.chart.schemas import MixedTimeseriesChartConfig
+
+    request = GenerateChartRequest(
+        dataset_id=1,
+        config=MixedTimeseriesChartConfig(
+            x={"name": "order_date"},
+            y=[{"name": "sales", "aggregate": "SUM"}],
+            y_secondary=[{"name": "sales", "aggregate": "AVG"}],
+            y_axis={"title": title},
+            y_axis_secondary={"title": "Right"},
+        ),
+    )
+    with (
+        patch(
+            "superset.mcp_service.auth.get_user_from_request",
+            return_value=Mock(id=1, username="admin", roles=[], groups=[]),
+        ),
+        patch(
+            "superset.mcp_service.chart.validation.ValidationPipeline.validate_request_with_warnings",
+            return_value=ValidationResult(is_valid=True, request=request, warnings={}),
+        ),
+        patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=None),
+        patch(
+            "superset.mcp_service.chart.chart_utils.is_column_truly_temporal",
+            return_value=True,
+        ),
+        patch(
+            "superset.mcp_service.chart.chart_utils.generate_explore_link",
+            return_value="/explore/?form_data_key=axis",
+        ),
+    ):
+        response = await generate_chart(request, AsyncMock())
+    assert response.success, response.error
+    assert response.form_data.get("y_axis_title") == title
+    assert "yAxisTitle" not in response.form_data
+    assert response.form_data["yAxisTitleSecondary"] == "Right"

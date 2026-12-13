@@ -91,7 +91,7 @@ export const getLayer: GetLayerType<ContourLayer> = function ({
       strokeWidth?: number;
     }) => {
       const { lowerThreshold, upperThreshold, color, strokeWidth } = contour;
-      if (upperThreshold) {
+      if (upperThreshold || upperThreshold === 0) {
         // Isoband format
         return {
           threshold: [lowerThreshold, upperThreshold],
@@ -167,7 +167,7 @@ export const getLayer: GetLayerType<ContourLayer> = function ({
     cellSize: safeCellSize,
     aggregation: aggregation.toUpperCase(),
     getPosition: (d: { position: number[]; weight: number }) =>
-      d.position as Position,
+      d.position as unknown as Position,
     getWeight: (d: { weight: number }) => d.weight || 0,
     ...commonLayerProps({
       formData: fd,
@@ -198,10 +198,8 @@ export const getHighlightLayer: GetLayerType<PolygonLayer> = function ({
   const fromLonLat = filterState?.value[0];
   const toLonLat = filterState?.value[1];
 
-  const minLon = fromLonLat[0];
-  const maxLon = toLonLat[0];
-  const minLat = fromLonLat[1];
-  const maxLat = toLonLat[1];
+  const [minLon, minLat] = fromLonLat;
+  const [maxLon, maxLat] = toLonLat;
 
   const boxPolygon = [
     [minLon, minLat],

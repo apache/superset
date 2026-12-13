@@ -19,12 +19,16 @@
 Unit tests for MCP service middleware.
 """
 
-from typing import Any
+from collections.abc import Awaitable
+from typing import Any, Callable
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastmcp import FastMCP
+from fastmcp.client import Client
 from fastmcp.exceptions import ToolError, ValidationError as FastMCPValidationError
-from pydantic import ValidationError
+from fastmcp.server.middleware import MiddlewareContext
+from pydantic import BaseModel, ValidationError
 from sqlalchemy.exc import OperationalError
 
 from superset.commands.exceptions import (
@@ -33,15 +37,21 @@ from superset.commands.exceptions import (
     ObjectNotFoundError,
 )
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
-from superset.exceptions import SupersetException, SupersetSecurityException
+from superset.exceptions import (
+    SupersetErrorException,
+    SupersetException,
+    SupersetSecurityException,
+)
 from superset.mcp_service.auth import MCPNoAuthSourceError, MCPPermissionDeniedError
 from superset.mcp_service.constants import DEFAULT_MAX_LIST_ITEMS
 from superset.mcp_service.mcp_config import MCP_RESPONSE_SIZE_CONFIG
 from superset.mcp_service.middleware import (
     _is_user_error,
+    _sanitize_error_for_logging,
     _sanitize_params,
     create_response_size_guard_middleware,
     GlobalErrorHandlerMiddleware,
+    LoggingMiddleware,
     RBACToolVisibilityMiddleware,
     ResponseSizeGuardMiddleware,
     StructuredContentStripperMiddleware,
@@ -51,8 +61,168 @@ from superset.mcp_service.utils.response_size_utils import (
     get_response_size_bytes,
     UNMEASURABLE_RESPONSE_BYTES,
 )
+from superset.mcp_service.utils.tool_errors import (
+    MCPValidationError,
+    UNEXPECTED_ERROR_MESSAGE,
+)
+from superset.mcp_service.utils.validation import validation_message
 from superset.utils import json as utils_json
 from superset.utils.log import DBEventLogger
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_name", ["get_dashboard_info", "call_tool"])
+@pytest.mark.parametrize("structured_only", [False, True])
+async def test_filter_discovery_transport_synchronizes_exact_payloads(
+    tool_name: str, structured_only: bool
+) -> None:
+    """Both MCP channels contain the same bounded whole-scalar response."""
+    from fastmcp.tools import ToolResult
+    from mcp.types import TextContent
+
+    payload = {
+        "native_filters": [
+            {
+                "id": f"filter-{index}",
+                "available_values": {
+                    "status": "complete",
+                    "values": ['Smith, Jones & Partners, LLC "雪"' * 1000],
+                    "query_mode": "exact",
+                    "exact_value": None,
+                    "search": None,
+                    "reason": None,
+                    "scope": "filter_selection",
+                },
+            }
+            for index in range(20)
+        ],
+        "filter_value_discovery": {
+            "scope": "filter_selection",
+            "total_filter_count": 47,
+            "offset": None,
+            "next_offset": None,
+            "validated_proposed_filter_values": [],
+            "query_count": 20,
+        },
+        "description": "x" * 50_000,
+    }
+    # A stale text duplicate must not survive when the structured result is
+    # canonical. Structured-only results must not bypass choice protection.
+    original = ToolResult(
+        content=[]
+        if structured_only
+        else [TextContent(type="text", text='{"stale":true}')],
+        structured_content=payload,
+        meta={"mcp_call_id": "abc"},
+    )
+    context = MagicMock()
+    context.message.name = tool_name
+    guard = ResponseSizeGuardMiddleware(
+        max_bytes=15_000, max_list_items=1, excluded_tools=[tool_name]
+    )
+    result = await guard.on_call_tool(context, AsyncMock(return_value=original))
+    assert isinstance(result, ToolResult)
+    assert len(result.content) == 1
+    assert isinstance(result.content[0], TextContent)
+    final = utils_json.loads(result.content[0].text)
+    assert final == result.structured_content
+    assert len(result.content[0].text.encode("utf-8")) <= 15_000
+    assert [item["id"] for item in final["native_filters"]] == [
+        f"filter-{index}" for index in range(20)
+    ]
+    assert final["filter_value_discovery"] == payload["filter_value_discovery"]
+    assert result.meta == original.meta
+    assert final["_response_truncated"] is True
+    for native_filter in final["native_filters"]:
+        choices = native_filter["available_values"]
+        assert choices["values"] == []
+        assert choices["status"] == "truncated"
+        assert choices["reason"] == "response_limit"
+        assert "exact_value" in choices
+        assert choices["exact_value"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_name", ["get_dashboard_info", "call_tool", "invoke"])
+async def test_filter_discovery_transport_preserves_unicode(tool_name: str) -> None:
+    """UTF-8 text and structured results share the same whole option values."""
+    from fastmcp.tools import ToolResult
+    from mcp.types import TextContent
+
+    value = "雪🚲" * 1700
+    payload = {
+        "native_filters": [
+            {
+                "id": "filter",
+                "available_values": {"status": "complete", "values": [value]},
+            }
+        ],
+        "filter_value_discovery": {"scope": "filter_selection"},
+    }
+    context = MagicMock()
+    context.message.name = tool_name
+    guard = ResponseSizeGuardMiddleware(max_bytes=14_000, excluded_tools=[tool_name])
+    original = ToolResult(content=[], structured_content=payload)
+    with patch.object(
+        LoggingMiddleware, "_call_tool_proxy_name", return_value="invoke"
+    ):
+        result = await guard.on_call_tool(context, AsyncMock(return_value=original))
+    assert isinstance(result, ToolResult)
+    assert isinstance(result.content[0], TextContent)
+    text = result.content[0].text
+    assert value in text
+    assert "\\u96ea" not in text
+    assert len(text.encode("utf-8")) <= 14_000
+    assert utils_json.loads(text) == result.structured_content == payload
+
+
+@pytest.mark.asyncio
+async def test_excluded_tools_skip_response_payload_extraction() -> None:
+    """An excluded catalog response does not pay for JSON payload parsing."""
+    context = MagicMock()
+    context.message.name = "search_tools"
+    original = MagicMock()
+    guard = ResponseSizeGuardMiddleware(excluded_tools=["search_tools"])
+    with patch.object(guard, "_extract_payload_from_tool_result") as extract:
+        assert (
+            await guard.on_call_tool(context, AsyncMock(return_value=original))
+            is original
+        )
+    extract.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_filter_discovery_minimal_envelope_error_never_clips_values() -> None:
+    """An impossible envelope returns a compact error without choice claims."""
+    payload = {
+        "native_filters": [
+            {
+                "id": "filter",
+                "available_values": {
+                    "status": "complete",
+                    "values": ["Bikes"],
+                    "exact_value": "x" * 30_000,
+                },
+            }
+        ],
+        "filter_value_discovery": {"scope": "filter_selection"},
+    }
+    context = MagicMock()
+    context.message.name = "get_dashboard_info"
+    guard = ResponseSizeGuardMiddleware(max_bytes=50_000)
+    compatibility = ToolResultCompatibilityMiddleware(structured_output_enabled=True)
+
+    async def run_guard(_: Any) -> Any:
+        """Exercise the outer compatibility boundary's real error serialization."""
+        return await guard.on_call_tool(context, AsyncMock(return_value=payload))
+
+    result = await compatibility.on_call_tool(context, run_guard)
+    assert result.is_error
+    assert result.structured_content is None
+    assert "Response too large" in result.content[0].text
+    assert "Bikes" not in result.content[0].text
+    assert "complete" not in result.content[0].text
+    assert len(result.content[0].text) < 250
 
 
 class TestResponseSizeGuardMiddleware:
@@ -502,6 +672,52 @@ class TestResponseSizeGuardMiddleware:
         assert len(result["data"]) < 200
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "tool_name", ["query_dataset", "get_chart_data", "execute_sql"]
+    )
+    @pytest.mark.parametrize("row_width", [100, 1000])
+    async def test_tight_row_budget_includes_truncation_metadata(
+        self, tool_name: str, row_width: int
+    ) -> None:
+        """Return a bounded prefix, including zero rows when only metadata fits."""
+        from superset.mcp_service.utils.response_size_utils import (
+            get_response_size_bytes,
+        )
+
+        middleware = ResponseSizeGuardMiddleware(max_bytes=500)
+        context = MagicMock()
+        context.message.name = tool_name
+        context.message.arguments = {}
+        field = "rows" if tool_name == "execute_sql" else "data"
+        response = {
+            field: [{"value": "x" * row_width}] * 200,
+            "row_count": 200,
+            "summary": "200 rows returned",
+            "warnings": ["Existing warning"],
+            "truncated": False,
+            "total_rows": 200,
+        }
+        with (
+            patch("superset.mcp_service.middleware.get_user_id", return_value=1),
+            patch("superset.mcp_service.middleware.event_logger"),
+        ):
+            result = await middleware.on_call_tool(
+                context, AsyncMock(return_value=response)
+            )
+
+        assert get_response_size_bytes(result) <= 500
+        assert result["row_count"] == len(result[field]) < 200
+        assert bool(result[field]) is (row_width == 100)
+        assert result["truncated"] is True
+        assert result["warnings"][0] == "Existing warning"
+        if tool_name == "query_dataset":
+            assert result["total_rows"] is None
+            assert f"{result['row_count']} rows returned" in result["summary"]
+            assert "truncated" in result["summary"]
+            assert len(result["warnings"]) == 2
+            assert result["warnings"][-1] not in result["_truncation_notes"]
+
+    @pytest.mark.asyncio
     async def test_truncates_get_chart_data_rows(self) -> None:
         """get_chart_data should truncate rows, not raise ToolError."""
         middleware = ResponseSizeGuardMiddleware(max_bytes=500)
@@ -710,13 +926,11 @@ class TestResponseSizeGuardMiddleware:
         assert len(result["csv_data"]) < len(large_response["csv_data"])
 
     @pytest.mark.asyncio
-    async def test_data_query_blocks_when_single_row_still_exceeds_limit(self) -> None:
+    async def test_data_query_blocks_when_metadata_exceeds_limit(self) -> None:
         """Should raise ToolError, not ship an over-budget response.
 
-        ``_bisect_row_limit`` always keeps at least one row when the
-        original list is non-empty, even if that one row alone exceeds the
-        byte limit. The middleware must re-check the truncated size and
-        fall back to the hard error rather than treating this as success.
+        Even the empty-row response needs truncation metadata. The middleware
+        must reject it if that metadata alone exceeds the byte limit.
         """
         middleware = ResponseSizeGuardMiddleware(max_bytes=50)
 
@@ -738,6 +952,38 @@ class TestResponseSizeGuardMiddleware:
             pytest.raises(ToolError),
         ):
             await middleware.on_call_tool(context, call_next)
+
+    @pytest.mark.asyncio
+    async def test_multi_query_metadata_fits_without_any_rows(self) -> None:
+        """Multi-query charts can return their metadata when no row fits."""
+        from superset.mcp_service.utils.response_size_utils import (
+            get_response_size_bytes,
+        )
+
+        context = MagicMock()
+        context.message.name = "get_chart_data"
+        context.message.arguments = {}
+        response = {
+            "data": [{"value": "x" * 1000}],
+            "row_count": 1,
+            "query_results": [
+                {"data": [{"value": "x" * 1000}], "row_count": 1},
+                {"data": [{"value": "y" * 1000}], "row_count": 1},
+            ],
+        }
+        with (
+            patch("superset.mcp_service.middleware.get_user_id", return_value=1),
+            patch("superset.mcp_service.middleware.event_logger"),
+        ):
+            result = await ResponseSizeGuardMiddleware(max_bytes=500).on_call_tool(
+                context, AsyncMock(return_value=response)
+            )
+        assert get_response_size_bytes(result) <= 500
+        assert result["data"] == []
+        assert result["row_count"] == 0
+        assert all(query["data"] == [] for query in result["query_results"])
+        assert all(query["row_count"] == 0 for query in result["query_results"])
+        assert "0 of 2 rows" in result["_truncation_notes"][0]
 
     @pytest.mark.asyncio
     async def test_data_query_under_limit_passes_through(self) -> None:
@@ -1277,7 +1523,7 @@ class TestResponseSizeGuardMiddleware:
         to_mcp_result(). Declining to truncate surfaces the normal size-limit
         error instead.
         """
-        from fastmcp.tools.tool import ToolResult
+        from fastmcp.tools import ToolResult
         from mcp.types import TextContent
 
         middleware = ResponseSizeGuardMiddleware(max_bytes=500)
@@ -1315,7 +1561,7 @@ class TestResponseSizeGuardMiddleware:
         ``to_mcp_result()``, surfacing the completed write as an internal
         error -- exactly what this fallback exists to prevent.
         """
-        from fastmcp.tools.tool import ToolResult
+        from fastmcp.tools import ToolResult
         from mcp.types import TextContent
 
         middleware = ResponseSizeGuardMiddleware(max_bytes=500)
@@ -1380,7 +1626,7 @@ class TestCreateResponseSizeGuardMiddleware:
     """Test create_response_size_guard_middleware factory function."""
 
     def test_default_config_checks_chart_preview(self) -> None:
-        """Should size-check chart preview responses by default."""
+        """Only PNG responses may use the separate image budget."""
         mock_flask_app = MagicMock()
         mock_flask_app.config.get.return_value = MCP_RESPONSE_SIZE_CONFIG
 
@@ -1391,6 +1637,7 @@ class TestCreateResponseSizeGuardMiddleware:
             middleware = create_response_size_guard_middleware()
 
         assert middleware is not None
+        assert middleware.png_max_bytes == 1_000_000
         assert "get_chart_preview" not in middleware.excluded_tools
         assert "health_check" in middleware.excluded_tools
 
@@ -1399,6 +1646,7 @@ class TestCreateResponseSizeGuardMiddleware:
         mock_config = {
             "enabled": True,
             "max_bytes": 30000,
+            "png_max_bytes": 250000,
             "warn_threshold_pct": 75,
             "excluded_tools": ["health_check"],
         }
@@ -1415,6 +1663,7 @@ class TestCreateResponseSizeGuardMiddleware:
         assert middleware is not None
         assert isinstance(middleware, ResponseSizeGuardMiddleware)
         assert middleware.max_bytes == 30000
+        assert middleware.png_max_bytes == 250000
         assert middleware.warn_threshold_pct == 75
         assert "health_check" in middleware.excluded_tools
 
@@ -1505,7 +1754,7 @@ class TestExtractPayloadFromToolResult:
     """Tests for _extract_payload_from_tool_result static method."""
 
     def _make_tool_result(self, text: str, meta: dict[str, Any] | None = None) -> Any:
-        from fastmcp.tools.tool import ToolResult
+        from fastmcp.tools import ToolResult
         from mcp.types import TextContent
 
         return ToolResult(
@@ -1590,7 +1839,7 @@ class TestExtractPayloadFromToolResult:
 
     def test_returns_none_for_empty_content(self) -> None:
         """Should return None when ToolResult has no content items."""
-        from fastmcp.tools.tool import ToolResult
+        from fastmcp.tools import ToolResult
 
         tool_result = ToolResult(content=[], meta=None)
 
@@ -1607,7 +1856,7 @@ class TestRewrapAsToolResult:
     def _make_tool_result(
         self, payload: dict[str, Any], meta: dict[str, Any] | None = None
     ) -> Any:
-        from fastmcp.tools.tool import ToolResult
+        from fastmcp.tools import ToolResult
         from mcp.types import TextContent
 
         from superset.utils import json
@@ -1619,7 +1868,7 @@ class TestRewrapAsToolResult:
 
     def test_returns_tool_result_with_serialized_payload(self) -> None:
         """Should return a ToolResult whose content[0].text is the JSON payload."""
-        from fastmcp.tools.tool import ToolResult
+        from fastmcp.tools import ToolResult
 
         from superset.utils import json
 
@@ -1637,7 +1886,7 @@ class TestRewrapAsToolResult:
 
     def test_preserves_meta_from_original_tool_result(self) -> None:
         """Should copy meta from the original ToolResult."""
-        from fastmcp.tools.tool import ToolResult
+        from fastmcp.tools import ToolResult
 
         meta = {"request_id": "abc-123", "trace": "xyz"}
         original = self._make_tool_result({"key": "val"}, meta=meta)
@@ -1651,7 +1900,7 @@ class TestRewrapAsToolResult:
 
     def test_sets_meta_none_for_non_tool_result_original(self) -> None:
         """Should set meta=None when original is not a ToolResult."""
-        from fastmcp.tools.tool import ToolResult
+        from fastmcp.tools import ToolResult
 
         result = ResponseSizeGuardMiddleware._rewrap_as_tool_result(
             {"key": "val"}, {"not": "a ToolResult"}
@@ -1667,7 +1916,7 @@ class TestToolResultWrapping:
     def _make_tool_result(
         self, payload: dict[str, Any], meta: dict[str, Any] | None = None
     ) -> Any:
-        from fastmcp.tools.tool import ToolResult
+        from fastmcp.tools import ToolResult
         from mcp.types import TextContent
 
         from superset.utils import json
@@ -1680,7 +1929,7 @@ class TestToolResultWrapping:
     @pytest.mark.asyncio
     async def test_info_tool_result_is_truncated_and_rewrapped(self) -> None:
         """Truncate a ToolResult-wrapped info response and return a ToolResult."""
-        from fastmcp.tools.tool import ToolResult
+        from fastmcp.tools import ToolResult
 
         from superset.utils import json
 
@@ -1757,7 +2006,7 @@ class TestToolResultWrapping:
         data-query truncation must be exercised through that wrapper, not
         just against a plain dict.
         """
-        from fastmcp.tools.tool import ToolResult
+        from fastmcp.tools import ToolResult
 
         from superset.utils import json
 
@@ -1789,7 +2038,7 @@ class TestToolResultWrapping:
     @pytest.mark.asyncio
     async def test_meta_preserved_after_truncation(self) -> None:
         """Should preserve the original ToolResult meta through truncation."""
-        from fastmcp.tools.tool import ToolResult
+        from fastmcp.tools import ToolResult
 
         from superset.utils import json
 
@@ -2082,7 +2331,75 @@ class TestGlobalErrorHandlerLogLevels:
         message = str(exc_info.value)
         assert "hunter2" not in message
         assert "db.internal" not in message
-        assert "Invalid config" in message
+        assert "Invalid config" not in message
+        assert message == (
+            f"Invalid parameter in execute_sql: {UNEXPECTED_ERROR_MESSAGE}"
+        )
+
+    @pytest.mark.asyncio
+    async def test_host_validation_value_error_keeps_its_guidance(self) -> None:
+        """A ValueError Superset raised about the caller's arguments is the one
+        ValueError whose text reaches the client."""
+        from superset.utils.date_parser import get_since_until
+
+        try:
+            get_since_until(time_range="2025-01-01 : 2024-01-01")
+        except ValueError as ex:
+            error = ex
+        middleware = GlobalErrorHandlerMiddleware()
+        context = MagicMock()
+        context.message.name = "get_chart_data"
+        context.method = "tools/call"
+        call_next = AsyncMock(side_effect=error)
+
+        with (
+            patch("superset.mcp_service.middleware.get_user_id", return_value=1),
+            patch("superset.mcp_service.middleware.event_logger"),
+            patch("superset.mcp_service.middleware.logger"),
+            pytest.raises(ToolError) as exc_info,
+        ):
+            await middleware.on_message(context, call_next)
+
+        assert str(exc_info.value) == (
+            "Invalid parameter in get_chart_data: From date cannot be larger "
+            "than to date"
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "make_error",
+        [
+            pytest.param(lambda text: ConnectionError(text), id="connection"),
+            pytest.param(lambda text: SupersetException(text), id="superset"),
+            pytest.param(lambda text: CommandInvalidError(text), id="invalid"),
+            pytest.param(lambda text: ForbiddenError(text), id="forbidden"),
+            pytest.param(lambda text: ObjectNotFoundError(text), id="not-found"),
+        ],
+    )
+    async def test_guest_response_never_carries_exception_text(
+        self, make_error: Callable[[str], Exception]
+    ) -> None:
+        """An embedded guest gets the generic message, whichever branch renders
+        the error."""
+        middleware = GlobalErrorHandlerMiddleware()
+        context = MagicMock()
+        context.message.name = "list_charts"
+        context.method = "tools/call"
+        call_next = AsyncMock(side_effect=make_error("REVIEW_SENTINEL_INTERNAL"))
+
+        with (
+            patch("superset.mcp_service.middleware.get_user_id", return_value=1),
+            patch("superset.mcp_service.middleware.event_logger"),
+            patch("superset.mcp_service.middleware.logger"),
+            patch(
+                "superset.utils.error_sanitization.is_sanitization_required",
+                return_value=True,
+            ),
+            pytest.raises(ToolError) as exc_info,
+        ):
+            await middleware.on_message(context, call_next)
+
+        assert "REVIEW_SENTINEL_INTERNAL" not in str(exc_info.value)
 
     @pytest.mark.asyncio
     async def test_http_exception_detail_is_sanitized(self) -> None:
@@ -2114,7 +2431,10 @@ class TestGlobalErrorHandlerLogLevels:
         message = str(exc_info.value)
         assert "hunter2" not in message
         assert "db.internal" not in message
-        assert "Upstream failed" in message
+        assert "Upstream failed" not in message
+        assert message == (
+            f"Service error in get_chart_preview: {UNEXPECTED_ERROR_MESSAGE}"
+        )
 
 
 class TestSanitizeParams:
@@ -2421,6 +2741,27 @@ class TestRBACToolVisibilityMiddleware:
         with patch(
             "superset.mcp_service.middleware._get_app_context_manager",
             side_effect=RuntimeError("no app"),
+        ):
+            result = await middleware.on_list_tools(MagicMock(), call_next)
+
+        assert result == tools
+
+    @pytest.mark.asyncio
+    async def test_fails_open_when_metadata_thread_setup_raises(self) -> None:
+        """Returns all tools when run_in_metadata_thread's own setup fails.
+
+        Unlike test_fails_open_on_exception, this failure happens before
+        _visible_tools ever runs -- e.g. the metadata pool is exhausted while
+        run_in_metadata_thread reloads the caller's ORM user -- so
+        _visible_tools's own try/except never gets a chance to fail open.
+        """
+        tools = [self._make_tool("list_charts"), self._make_tool("generate_chart")]
+        call_next = AsyncMock(return_value=tools)
+        middleware = RBACToolVisibilityMiddleware()
+
+        with patch(
+            "superset.mcp_service.middleware.run_in_metadata_thread",
+            side_effect=RuntimeError("metadata pool exhausted"),
         ):
             result = await middleware.on_list_tools(MagicMock(), call_next)
 
@@ -2742,6 +3083,19 @@ class TestGlobalErrorHandlerErrorIdUsesCallId:
             _mcp_call_id_var.reset(token)
 
 
+def _pydantic_validation_error() -> ValidationError:
+    """A real pydantic ValidationError for a missing required field."""
+
+    class Request(BaseModel):
+        dataset_id: int
+
+    try:
+        Request.model_validate({})
+    except ValidationError as exc:
+        return exc
+    raise AssertionError("expected a ValidationError")
+
+
 class TestToolResultCompatibilityErrorHook:
     """Test the last-resort MCP_ERROR_HOOK capture point in
     ToolResultCompatibilityMiddleware.on_call_tool's except block."""
@@ -2830,7 +3184,70 @@ class TestToolResultCompatibilityErrorHook:
         ):
             result = await middleware.on_call_tool(context, call_next)
 
-        assert result.content[0].text == "Error: HostileStrError"
+        # Classification never formats an exception Superset did not write.
+        assert result.content[0].text == f"Error: {UNEXPECTED_ERROR_MESSAGE}"
+
+    @pytest.mark.asyncio
+    async def test_failing_classification_does_not_escape_last_resort_handler(
+        self,
+    ) -> None:
+        """When rendering the client text itself raises, the handler falls back
+        to the exception class name instead of propagating."""
+        middleware = ToolResultCompatibilityMiddleware()
+        context = MagicMock()
+        context.message.name = "list_charts"
+        call_next = AsyncMock(side_effect=SupersetException("boom"))
+        mock_flask_app = MagicMock()
+        mock_flask_app.config.get.return_value = None
+
+        with (
+            patch(
+                "superset.mcp_service.flask_singleton.get_flask_app",
+                return_value=mock_flask_app,
+            ),
+            patch(
+                "superset.mcp_service.middleware.safe_error",
+                side_effect=RuntimeError("classification failed"),
+            ),
+        ):
+            result = await middleware.on_call_tool(context, call_next)
+
+        assert result.is_error is True
+        assert result.content[0].text == "Error: SupersetException"
+
+    @pytest.mark.asyncio
+    async def test_classification_failure_does_not_escape_last_resort_handler(
+        self,
+    ) -> None:
+        """Classifying the error for reporting inspects attributes of an
+        arbitrary exception and can itself raise (an unhashable
+        ``error_type`` makes the datasource membership check throw
+        TypeError). The last-resort handler must still return an is_error
+        result rather than propagate, and treat the error as system-class
+        so the hook fires."""
+
+        class UnhashableErrorTypeError(Exception):
+            error_type: dict[str, str] = {}
+
+        middleware = ToolResultCompatibilityMiddleware()
+        context = MagicMock()
+        context.message.name = "list_charts"
+        error = UnhashableErrorTypeError("boom")
+        call_next = AsyncMock(side_effect=error)
+        mock_hook = MagicMock()
+        mock_flask_app = MagicMock()
+        mock_flask_app.config.get.return_value = mock_hook
+
+        with patch(
+            "superset.mcp_service.flask_singleton.get_flask_app",
+            return_value=mock_flask_app,
+        ):
+            result = await middleware.on_call_tool(context, call_next)
+
+        assert result.is_error is True
+        assert result.content[0].text.startswith("Error:")
+        mock_hook.assert_called_once()
+        assert mock_hook.call_args[0][0] is error
 
     @pytest.mark.asyncio
     async def test_client_facing_text_is_sanitized(self) -> None:
@@ -2842,16 +3259,22 @@ class TestToolResultCompatibilityErrorHook:
         context.message.name = "execute_sql"
         # Connection string with embedded credentials — must be redacted.
         call_next = AsyncMock(
-            side_effect=ValueError(
+            side_effect=SupersetException(
                 "connect failed: postgresql://user:s3cret@db.internal:5432/prod"
             )
         )
         mock_flask_app = MagicMock()
         mock_flask_app.config.get.return_value = None
 
-        with patch(
-            "superset.mcp_service.flask_singleton.get_flask_app",
-            return_value=mock_flask_app,
+        with (
+            patch(
+                "superset.mcp_service.flask_singleton.get_flask_app",
+                return_value=mock_flask_app,
+            ),
+            patch(
+                "superset.utils.error_sanitization.is_sanitization_required",
+                return_value=False,
+            ),
         ):
             result = await middleware.on_call_tool(context, call_next)
 
@@ -2860,6 +3283,178 @@ class TestToolResultCompatibilityErrorHook:
         assert "s3cret" not in text
         assert "db.internal" not in text
         assert "[REDACTED]" in text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("guest", [False, True])
+    async def test_client_facing_text_uses_the_shared_classification(
+        self, guest: bool
+    ) -> None:
+        """An exception Superset did not write never reaches the client, and a
+        guest gets no Superset text either."""
+        middleware = ToolResultCompatibilityMiddleware()
+        context = MagicMock()
+        context.message.name = "list_charts"
+        mock_flask_app = MagicMock()
+        mock_flask_app.config.get.return_value = None
+
+        for error in (
+            ValueError("REVIEW_SENTINEL_INTERNAL"),
+            ConnectionError("REVIEW_SENTINEL_INTERNAL"),
+            SupersetException("REVIEW_SENTINEL_INTERNAL"),
+        ):
+            with (
+                patch(
+                    "superset.mcp_service.flask_singleton.get_flask_app",
+                    return_value=mock_flask_app,
+                ),
+                patch(
+                    "superset.utils.error_sanitization.is_sanitization_required",
+                    return_value=guest,
+                ),
+            ):
+                result = await middleware.on_call_tool(
+                    context, AsyncMock(side_effect=error)
+                )
+
+            text = result.content[0].text
+            assert result.is_error is True
+            leaked = "REVIEW_SENTINEL_INTERNAL" in text
+            assert leaked is (not guest and isinstance(error, SupersetException))
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "make_error",
+        [
+            pytest.param(
+                _pydantic_validation_error,
+                id="pydantic-ValidationError",
+            ),
+            pytest.param(
+                lambda: FastMCPValidationError("request: Field required"),
+                id="fastmcp-ValidationError",
+            ),
+            pytest.param(lambda: ValueError("page must be >= 1"), id="ValueError"),
+            pytest.param(lambda: PermissionError("denied"), id="PermissionError"),
+            pytest.param(
+                lambda: SupersetErrorException(
+                    SupersetError(
+                        message="gone",
+                        error_type=SupersetErrorType.TABLE_DOES_NOT_EXIST_ERROR,
+                        level=ErrorLevel.ERROR,
+                    )
+                ),
+                id="missing-table-datasource-error",
+            ),
+        ],
+    )
+    async def test_does_not_invoke_hook_for_user_error(
+        self, make_error: Callable[[], Exception]
+    ) -> None:
+        """User-class errors (bad arguments, denials, missing objects) are
+        expected MCP traffic. GlobalErrorHandlerMiddleware deliberately keeps
+        them out of MCP_ERROR_HOOK; the last-resort catch must apply the same
+        classification instead of paging on every one that reaches it — which
+        is every one when this middleware is registered inside that handler.
+        The client-facing response is unchanged."""
+        error = make_error()
+        middleware = ToolResultCompatibilityMiddleware()
+        context = MagicMock()
+        context.message.name = "get_dataset_info"
+        context.fastmcp_context = None
+        call_next = AsyncMock(side_effect=error)
+        mock_hook = MagicMock()
+        mock_flask_app = MagicMock()
+        mock_flask_app.config.get.return_value = mock_hook
+
+        with patch(
+            "superset.mcp_service.flask_singleton.get_flask_app",
+            return_value=mock_flask_app,
+        ):
+            result = await middleware.on_call_tool(context, call_next)
+
+        mock_hook.assert_not_called()
+        assert result.is_error is True
+        if isinstance(error, (ValidationError, FastMCPValidationError)):
+            expected = await validation_message(error, context)
+        elif isinstance(error, ValueError):
+            expected = UNEXPECTED_ERROR_MESSAGE
+        else:
+            expected = _sanitize_error_for_logging(error)
+        assert result.content[0].text == f"Error: {expected}"
+
+    @pytest.mark.asyncio
+    async def test_invokes_hook_for_datasource_connection_failure(self) -> None:
+        """A datasource failure is classified as GlobalErrorHandlerMiddleware
+        classifies it: an unreachable database is still paged."""
+        error = SupersetErrorException(
+            SupersetError(
+                message="could not connect to host",
+                error_type=SupersetErrorType.CONNECTION_HOST_DOWN_ERROR,
+                level=ErrorLevel.ERROR,
+            )
+        )
+        middleware = ToolResultCompatibilityMiddleware()
+        context = MagicMock()
+        context.message.name = "get_chart_data"
+        call_next = AsyncMock(side_effect=error)
+        mock_hook = MagicMock()
+        mock_flask_app = MagicMock()
+        mock_flask_app.config.get.return_value = mock_hook
+
+        with patch(
+            "superset.mcp_service.flask_singleton.get_flask_app",
+            return_value=mock_flask_app,
+        ):
+            result = await middleware.on_call_tool(context, call_next)
+
+        assert result.is_error is True
+        mock_hook.assert_called_once()
+        assert mock_hook.call_args[0][0] is error
+
+    @pytest.mark.asyncio
+    async def test_invalid_arguments_do_not_page_when_registered_inside_handler(
+        self,
+    ) -> None:
+        """End to end, with the compatibility middleware registered *after*
+        (i.e. inside) GlobalErrorHandlerMiddleware: FastMCP's argument
+        validation error reaches the last-resort catch first. It must come
+        back as an is_error result without invoking MCP_ERROR_HOOK."""
+        mcp: FastMCP = FastMCP("compat-innermost")
+
+        class Request(BaseModel):
+            dataset_id: int
+
+        @mcp.tool
+        def get_dataset_info(request: Request) -> dict[str, int]:
+            return {"id": request.dataset_id}
+
+        mcp.add_middleware(GlobalErrorHandlerMiddleware())
+        mcp.add_middleware(ToolResultCompatibilityMiddleware())
+
+        mock_hook = MagicMock()
+        mock_flask_app = MagicMock()
+        mock_flask_app.config.get.side_effect = lambda key, default=None: (
+            mock_hook if key == "MCP_ERROR_HOOK" else default
+        )
+
+        with (
+            patch(
+                "superset.mcp_service.flask_singleton.get_flask_app",
+                return_value=mock_flask_app,
+            ),
+            patch("superset.mcp_service.middleware.get_user_id", return_value=None),
+            patch("superset.mcp_service.middleware.event_logger"),
+        ):
+            async with Client(mcp) as client:
+                result = await client.call_tool(
+                    "get_dataset_info", {}, raise_on_error=False
+                )
+
+        assert result.is_error is True
+        assert result.content[0].text == (
+            "Error: Validation error in get_dataset_info: request: Field required"
+        )
+        mock_hook.assert_not_called()
 
 
 class TestToolResultCompatibilityIsErrorFlag:
@@ -2911,7 +3506,7 @@ class TestToolResultCompatibilityIsErrorFlag:
     @pytest.mark.asyncio
     async def test_successful_result_is_not_flagged(self) -> None:
         """The success path, including structured output, stays untouched."""
-        from fastmcp.tools.tool import ToolResult
+        from fastmcp.tools import ToolResult
         from mcp.types import TextContent
 
         middleware = ToolResultCompatibilityMiddleware(structured_output_enabled=True)
@@ -2933,7 +3528,7 @@ class TestToolResultCompatibilityIsErrorFlag:
     @pytest.mark.asyncio
     async def test_default_strips_structured_content(self) -> None:
         """The default preserves the legacy text-only bridge contract."""
-        from fastmcp.tools.tool import ToolResult
+        from fastmcp.tools import ToolResult
         from mcp.types import TextContent
 
         middleware = ToolResultCompatibilityMiddleware()
@@ -2964,8 +3559,8 @@ class TestToolResultCompatibilityIsErrorFlag:
             task=Task(
                 taskId="task-1",
                 status="working",
-                createdAt=now,
-                lastUpdatedAt=now,
+                createdAt=now.isoformat(),
+                lastUpdatedAt=now.isoformat(),
                 ttl=None,
             )
         )
@@ -3003,7 +3598,7 @@ class TestToolResultCompatibilityIsErrorFlag:
     @pytest.mark.asyncio
     async def test_deprecated_stripper_warns_and_still_strips(self) -> None:
         """The deprecated import name must not silently reverse behavior."""
-        from fastmcp.tools.tool import ToolResult
+        from fastmcp.tools import ToolResult
         from mcp.types import TextContent
 
         with pytest.warns(DeprecationWarning, match="is deprecated"):
@@ -3020,3 +3615,142 @@ class TestToolResultCompatibilityIsErrorFlag:
         )
 
         assert result.structured_content is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guest", [False, True])
+async def test_middleware_redacts_using_worker_guest_context(guest: bool) -> None:
+    """Worker guest identity controls output even without Flask guest state."""
+    from superset.mcp_service.auth import _mcp_guest_var
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    context = MagicMock()
+    context.message.name = "list_charts"
+    context.method = "tools/call"
+    token = _mcp_guest_var.set(guest)
+    try:
+        with (
+            patch("superset.mcp_service.middleware.get_user_id", return_value=1),
+            patch("superset.mcp_service.middleware.event_logger"),
+            patch("superset.mcp_service.middleware.logger"),
+            patch(
+                "superset.utils.error_sanitization.is_sanitization_required",
+                return_value=False,
+            ),
+            pytest.raises(ToolError) as raised,
+        ):
+            await GlobalErrorHandlerMiddleware().on_message(
+                context,
+                AsyncMock(side_effect=SupersetException("host validation guidance")),
+            )
+        text = str(raised.value)
+        assert ("host validation guidance" in text) is not guest
+        if guest:
+            assert str(GENERIC_ERROR_MESSAGE) in text
+    finally:
+        _mcp_guest_var.reset(token)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("principal", ["signed_in", "guest", "unresolved"])
+@pytest.mark.parametrize(
+    "error_factory",
+    [
+        lambda: CommandInvalidError("Invalid dataset definition"),
+        lambda: ObjectNotFoundError("Chart not found."),
+        lambda: ForbiddenError("You do not own this dataset"),
+        lambda: MCPValidationError("Invalid order_column 'x'. Allowed columns: id"),
+    ],
+    ids=["command", "not_found", "ownership", "validation"],
+)
+async def test_middleware_worker_error_text_without_flask_context(
+    app: Any, is_async: bool, principal: str, error_factory: Callable[[], Exception]
+) -> None:
+    """Resolved worker identity controls real transport errors outside Flask."""
+    import asyncio
+    import contextvars
+    import logging
+
+    from flask import has_app_context
+
+    from superset.mcp_service.auth import _mcp_guest_var, mcp_auth_hook
+    from superset.security.guest_token import GuestUser
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+    from tests.unit_tests.mcp_service.conftest import regular_user
+
+    user = (
+        GuestUser(
+            token={
+                "user": {"username": "guest"},
+                "resources": [],
+                "rls_rules": [],
+                "iat": 1,
+                "exp": 9_999_999_999,
+            },
+            roles=[],
+        )
+        if principal == "guest"
+        else regular_user(id=7, username="signed-in-user", is_active=True)
+        if principal == "signed_in"
+        else None
+    )
+    error = error_factory()
+    resolved_principals: list[bool | None] = []
+
+    def fail() -> str:
+        """Raise actionable host guidance inside the real auth/worker wrapper."""
+        assert has_app_context()
+        resolved_principals.append(_mcp_guest_var.get())
+        raise error
+
+    async def async_fail() -> str:
+        """Exercise the async wrapper as well as the synchronous wrapper."""
+        return fail()
+
+    class NoFlaskErrorHandler(GlobalErrorHandlerMiddleware):
+        """Assert the production middleware boundary has no Flask context."""
+
+        async def on_message(
+            self,
+            context: MiddlewareContext,
+            call_next: Callable[[MiddlewareContext], Awaitable[Any]],
+        ) -> Any:
+            assert not has_app_context()
+            return await super().on_message(context, call_next)
+
+    mcp = FastMCP("principal error regression")
+    mcp.add_middleware(NoFlaskErrorHandler())
+    mcp.tool(mcp_auth_hook(async_fail if is_async else fail), name="fail")
+
+    async def call_without_flask() -> None:
+        """Start the FastMCP transport in a clean context, as the HTTP server does."""
+        assert not has_app_context()
+        async with Client(mcp) as client:
+            result = await client.call_tool("fail", {}, raise_on_error=False)
+        assert result.is_error
+        text = " ".join(block.text for block in result.content if block.type == "text")
+        if principal == "signed_in":
+            assert str(error) in text
+        else:
+            assert str(error) not in text
+            assert str(GENERIC_ERROR_MESSAGE) in text
+
+    with (
+        patch("superset.is_feature_enabled", return_value=True),
+        patch("superset.mcp_service.flask_singleton.get_flask_app", return_value=app),
+        patch("superset.mcp_service.auth._resolve_user_with_retry", return_value=user),
+        patch("superset.mcp_service.auth.check_tool_permission", return_value=True),
+        patch("superset.mcp_service.middleware.event_logger"),
+        patch.object(
+            logging.getLogger("superset.utils.error_sanitization"), "warning"
+        ) as sanitization_warning,
+    ):
+        await asyncio.create_task(call_without_flask(), context=contextvars.Context())
+    assert resolved_principals == [
+        None if principal == "unresolved" else principal == "guest"
+    ]
+    if principal == "unresolved":
+        sanitization_warning.assert_called()
+    else:
+        sanitization_warning.assert_not_called()

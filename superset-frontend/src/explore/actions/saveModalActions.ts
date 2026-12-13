@@ -23,6 +23,7 @@ import {
   DatasourceType,
   FeatureFlag,
   isFeatureEnabled,
+  type JsonObject,
   type QueryFormData,
   SimpleAdhocFilter,
   SupersetClient,
@@ -30,6 +31,7 @@ import {
 import { addSuccessToast } from 'src/components/MessageToasts/actions';
 import { isEmpty } from 'lodash-es';
 import { Slice } from 'src/dashboard/types';
+import { removeLegacyAggregationTag } from 'src/explore/exploreUtils/legacyAggregationTag';
 import { Operators } from '../constants';
 import { buildV1ChartDataPayload } from '../exploreUtils';
 import { nanoid } from 'nanoid';
@@ -42,6 +44,7 @@ import type {
   ChartNormalizationTrackingState,
 } from 'src/features/versionHistory/types';
 import { matchingAutomaticNormalizationTransitions } from 'src/features/versionHistory/normalization';
+import { announceIfDeferred } from 'src/core/deferredWrites';
 
 export interface PayloadSlice extends Slice {
   params: string;
@@ -318,6 +321,32 @@ export const updateSlice =
             {},
           ),
         );
+      }
+      if (formData?.viz_type === 'pivot_table_v2') {
+        // Saving is one of the two ways (alongside the LegacyAggregationAlert's
+        // own "Accept" button) a user acknowledges a restored legacy result
+        // aggregation. Best-effort and silent (it never rejects): the vast
+        // majority of pivot table saves were never tagged, so a 422 there
+        // is the expected, common case, not a failure worth surfacing.
+        // Awaited (both on success and failure) before saveSliceSuccess
+        // dispatches below -- that dispatch is what LegacyAggregationAlert
+        // re-fetches tags off of, so firing it before the removal has even
+        // been issued would race the refetch against the deletion and could
+        // leave the alert showing a tag this save already cleared.
+        await removeLegacyAggregationTag(sliceId);
+      }
+      // `saveSliceSuccess` records what was saved; on a held write nothing
+      // was, and the toasts would name a chart and a dashboard it is not on.
+      const held = announceIfDeferred(response, message =>
+        dispatch(addSuccessToast(message)),
+      );
+      if (held) {
+        // The caller reads `.id` off this as the chart to redirect to. A
+        // deferred body's `id` identifies whoever is holding the write, not
+        // a chart, so returning it as-is sends the author to whichever
+        // unrelated chart happens to carry that number -- which then saves
+        // itself on arrival. The chart being saved is the right answer.
+        return { ...(response.json as JsonObject), id: sliceId };
       }
       dispatch(saveSliceSuccess(response.json));
       addToasts(false, sliceName, addedToDashboard).map(dispatch);

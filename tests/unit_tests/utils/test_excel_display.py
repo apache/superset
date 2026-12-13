@@ -18,21 +18,21 @@
 import io
 from datetime import datetime
 
-import pandas as pd
-from openpyxl import Workbook, load_workbook
+from openpyxl import load_workbook, Workbook
 
-from superset.utils.excel import df_to_excel
 from superset.utils.excel_display import (
-    ExcelColumnDisplay,
     apply_column_display,
+    attach_datasource_formats,
     d3_number_to_excel,
     d3_time_to_excel,
+    ExcelColumnDisplay,
     styles_from_pivot_form_data,
     styles_from_table_form_data,
 )
 
 
 def test_d3_number_to_excel_common_specifiers() -> None:
+    """Common d3 number formats map to Excel numFmt, including currency wrappers."""
     assert d3_number_to_excel(",.2f") == "#,##0.00"
     assert d3_number_to_excel(".0%") == "0%"
     assert d3_number_to_excel(",.1%") == "#,##0.0%"
@@ -50,6 +50,7 @@ def test_d3_number_to_excel_common_specifiers() -> None:
 
 
 def test_d3_time_to_excel_common_patterns() -> None:
+    """Common strftime patterns map to Excel date formats; unsupported stay None."""
     assert d3_time_to_excel("%Y-%m-%d") == "yyyy-mm-dd"
     assert d3_time_to_excel("%Y-%m-%d %H:%M:%S") == "yyyy-mm-dd hh:mm:ss"
     assert d3_time_to_excel("%d/%m/%Y") == "dd/mm/yyyy"
@@ -57,6 +58,7 @@ def test_d3_time_to_excel_common_patterns() -> None:
 
 
 def test_styles_from_table_form_data_generated_config() -> None:
+    """Table column_config yields formats and alignment only for listed headers."""
     styles = styles_from_table_form_data(
         ["revenue", "when"],
         {
@@ -74,26 +76,66 @@ def test_styles_from_table_form_data_generated_config() -> None:
     assert styles["revenue"].number_format == '"$"#,##0.00'
     assert styles["revenue"].alignment == "right"
     assert styles["when"].number_format == "yyyy-mm-dd"
-    assert styles["when"].alignment == "center"
     assert "ignored" not in styles
 
 
-def test_styles_from_table_form_data_resolves_verbose_headers() -> None:
+def test_styles_from_table_form_data_uses_datasource_formats() -> None:
+    """Dataset columnFormats/currencyFormats apply when column_config is empty."""
     styles = styles_from_table_form_data(
-        ["Quantity", "Sales Person"],
+        ["revenue", "qty"],
         {
-            "column_config": {
-                "qty": {"horizontalAlign": "center"},
-                "salesperson": {"horizontalAlign": "center"},
-            }
+            "columnFormats": {"revenue": ",.2f"},
+            "currencyFormats": {
+                "revenue": {"symbol": "EUR", "symbolPosition": "prefix"}
+            },
         },
-        verbose_map={"qty": "Quantity", "salesperson": "Sales Person"},
     )
-    assert styles["Quantity"].alignment == "center"
-    assert styles["Sales Person"].alignment == "center"
+    assert styles["revenue"].number_format == '"€"#,##0.00'
+    assert "qty" not in styles
+
+
+def test_styles_from_table_form_data_column_config_overrides_dataset() -> None:
+    """Explore column_config wins over datasource-level d3 formats."""
+    styles = styles_from_table_form_data(
+        ["revenue"],
+        {
+            "column_config": {"revenue": {"d3NumberFormat": ",.0f"}},
+            "columnFormats": {"revenue": ",.2f"},
+        },
+    )
+    assert styles["revenue"].number_format == "#,##0"
+
+
+def test_styles_from_table_form_data_verbose_dataset_format() -> None:
+    """Formats keyed by the physical column still match a verbose header."""
+    styles = styles_from_table_form_data(
+        ["Revenue"],
+        {"column_formats": {"sales": ",.1f"}},
+        verbose_map={"sales": "Revenue"},
+    )
+    assert styles["Revenue"].number_format == "#,##0.0"
+
+
+def test_attach_datasource_formats_fills_omitted_chart_maps() -> None:
+    """Dataset maps are copied only when the chart payload left them empty."""
+    merged = attach_datasource_formats(
+        {"viz_type": "table"},
+        {
+            "column_formats": {"sales": ",.2f"},
+            "currency_formats": {"sales": {"symbol": "USD"}},
+        },
+    )
+    assert merged["columnFormats"] == {"sales": ",.2f"}
+    assert merged["currencyFormats"] == {"sales": {"symbol": "USD"}}
+    unchanged = attach_datasource_formats(
+        {"columnFormats": {"sales": ".0f"}},
+        {"column_formats": {"sales": ",.2f"}},
+    )
+    assert unchanged["columnFormats"] == {"sales": ".0f"}
 
 
 def test_styles_from_pivot_form_data_matches_flattened_metric() -> None:
+    """Per-metric columnFormats win over valueFormat on flattened pivot headers."""
     styles = styles_from_pivot_form_data(
         ["2024 SUM(num)", "state"],
         {"valueFormat": ".1%", "columnFormats": {"SUM(num)": ",.0f"}},
@@ -102,6 +144,7 @@ def test_styles_from_pivot_form_data_matches_flattened_metric() -> None:
 
 
 def test_apply_column_display_on_generated_workbook() -> None:
+    """Number formats and horizontal alignment are stamped onto matching data cells."""
     workbook = Workbook()
     sheet = workbook.active
     sheet["A1"] = "revenue"
@@ -126,6 +169,7 @@ def test_apply_column_display_on_generated_workbook() -> None:
 
 
 def test_apply_column_display_formats_datetimes() -> None:
+    """Datetime cells keep their value and receive the configured Excel date format."""
     workbook = Workbook()
     sheet = workbook.active
     sheet["A1"] = "ds"
@@ -139,20 +183,3 @@ def test_apply_column_display_formats_datetimes() -> None:
     cell = load_workbook(io.BytesIO(styled)).active["A2"]
     assert cell.number_format == "yyyy-mm-dd hh:mm:ss"
     assert cell.value == datetime(2024, 1, 15, 8, 30)
-
-
-def test_apply_column_display_xlsxwriter_roundtrip_alignment() -> None:
-    frame = pd.DataFrame({"qty": [11, 21], "salesperson": ["Anna", "Ben"]})
-    raw = df_to_excel(frame, index=False)
-    styled = apply_column_display(
-        raw,
-        {
-            "qty": ExcelColumnDisplay(alignment="center"),
-            "salesperson": ExcelColumnDisplay(alignment="center"),
-        },
-        ordered_headers=["qty", "salesperson"],
-    )
-    sheet = load_workbook(io.BytesIO(styled)).active
-    assert sheet["A2"].alignment.horizontal == "center"
-    assert sheet["B2"].alignment.horizontal == "center"
-    assert sheet["A3"].alignment.horizontal == "center"

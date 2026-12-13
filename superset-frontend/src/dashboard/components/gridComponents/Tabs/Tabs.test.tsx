@@ -265,6 +265,58 @@ test('Switching tabs', async () => {
   expect(props.onChangeTab).toHaveBeenCalled();
 });
 
+test('Switching tabs shows the newly selected tab content and hides the previous one', async () => {
+  const props = createProps();
+  render(<Tabs {...props} />, {
+    useRedux: true,
+    useDnd: true,
+  });
+  const [firstTabId, , thirdTabId] = props.component.children;
+
+  // The first tab starts selected and its panel is the only one exposed
+  // to the accessibility tree.
+  let tabs = screen.getAllByRole('tab');
+  expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
+  expect(tabs[2]).toHaveAttribute('aria-selected', 'false');
+  expect(screen.getByRole('tabpanel').id).toContain(firstTabId);
+
+  await userEvent.click(tabs[2]);
+
+  // After switching, the clicked tab is selected and its content panel
+  // becomes the only one exposed to the accessibility tree...
+  tabs = screen.getAllByRole('tab');
+  expect(tabs[2]).toHaveAttribute('aria-selected', 'true');
+  expect(tabs[0]).toHaveAttribute('aria-selected', 'false');
+  expect(screen.getByRole('tabpanel').id).toContain(thirdTabId);
+
+  // ...while the previously active tab's panel is hidden from it.
+  const firstPanel = screen
+    .getAllByRole('tabpanel', { hidden: true })
+    .find(panel => panel.id.includes(firstTabId));
+  expect(firstPanel).toHaveAttribute('aria-hidden', 'true');
+
+  // The selected tab's content is the one rendered as visible, which is what
+  // lets its charts pick up updates once revealed.
+  const lastContentPropsFor = (tabId: string) =>
+    (DashboardComponent as unknown as jest.Mock).mock.calls
+      .map(
+        call =>
+          call[0] as {
+            id: string;
+            renderType: string;
+            isComponentVisible?: boolean;
+          },
+      )
+      .filter(
+        componentProps =>
+          componentProps.renderType === RENDER_TAB_CONTENT &&
+          componentProps.id === tabId,
+      )
+      .at(-1);
+  expect(lastContentPropsFor(thirdTabId)?.isComponentVisible).toBe(true);
+  expect(lastContentPropsFor(firstTabId)?.isComponentVisible).not.toBe(true);
+});
+
 test.each([false, true])(
   'A childless TABS component does not register an active tab (editMode=%s)',
   editMode => {
@@ -426,4 +478,104 @@ test('Call "DashboardComponent.onDropOnTab"', async () => {
     expect(props.logEvent).toHaveBeenCalled();
     expect(props.onChangeTab).toHaveBeenCalled();
   });
+});
+
+test.each([
+  { path: [], activeTabIndex: 1, expectedIndex: 1 },
+  { path: ['TAB-AsMaxdYL_t'], activeTabIndex: 1, expectedIndex: 0 },
+  { path: ['TAB-YT6eNksV-'], activeTabIndex: 0, expectedIndex: 1 },
+  {
+    path: ['TAB-AsMaxdYL_t', 'TABS-nested', 'TAB-nested', 'CHART-1'],
+    activeTabIndex: 1,
+    expectedIndex: 0,
+  },
+  { path: ['TAB-deleted'], activeTabIndex: 1, expectedIndex: 1 },
+])(
+  'selects tab $expectedIndex with deep-link path $path and active tab $activeTabIndex',
+  ({ path, activeTabIndex, expectedIndex }) => {
+    const props = createProps();
+    props.editMode = false;
+    const tabIds = props.component.children;
+    render(<Tabs {...props} />, {
+      useRedux: true,
+      useDnd: true,
+      initialState: {
+        dashboardState: {
+          directPathToChild: path.length
+            ? [...props.component.parents, props.component.id, ...path]
+            : [],
+          activeTabs: [tabIds[activeTabIndex]],
+        },
+      },
+    });
+
+    expect(screen.getAllByRole('tab')[expectedIndex]).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(
+      jest
+        .mocked(DashboardComponent)
+        .mock.calls.map(([componentProps]) => componentProps),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: tabIds[expectedIndex],
+          renderType: RENDER_TAB_CONTENT,
+          isComponentVisible: true,
+        }),
+      ]),
+    );
+    expect(props.setActiveTab.mock.calls[0]).toEqual(
+      expectedIndex === activeTabIndex
+        ? [tabIds[expectedIndex]]
+        : [tabIds[expectedIndex], tabIds[activeTabIndex]],
+    );
+  },
+);
+
+test('a deep link replaces the sibling tab seeded from active_tabs', () => {
+  const props = createProps();
+  props.editMode = false;
+  const [tabA, tabB] = props.component.children;
+  render(<Tabs {...props} />, {
+    useRedux: true,
+    useDnd: true,
+    initialState: {
+      dashboardState: {
+        directPathToChild: [
+          ...props.component.parents,
+          props.component.id,
+          tabA,
+        ],
+        activeTabs: [tabB],
+      },
+    },
+  });
+
+  expect(props.setActiveTab.mock.calls).toEqual([[tabA, tabB]]);
+});
+
+test('a deep link replaces every seeded sibling without clearing other containers', () => {
+  const props = createProps();
+  props.editMode = false;
+  const [tabA, tabB, tabC] = props.component.children;
+  render(<Tabs {...props} />, {
+    useRedux: true,
+    useDnd: true,
+    initialState: {
+      dashboardState: {
+        directPathToChild: [
+          ...props.component.parents,
+          props.component.id,
+          tabA,
+        ],
+        activeTabs: [tabB, tabC, 'TAB-other-container'],
+      },
+    },
+  });
+  expect(props.setActiveTab.mock.calls).toEqual([
+    [tabA, tabB],
+    [tabA, tabC],
+  ]);
 });

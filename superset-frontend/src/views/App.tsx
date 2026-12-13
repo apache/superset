@@ -35,10 +35,14 @@ import { css, useTheme } from '@apache-superset/core/theme';
 import { Flex, Layout, Loading, Splitter } from '@superset-ui/core/components';
 import { setupAGGridModules } from '@superset-ui/core/components/ThemedAgGridReact';
 import { ErrorBoundary } from 'src/components';
+import { SkipLink } from 'src/components/Accessibility';
+import { useUiConfig } from 'src/components/UiConfigContext';
 import MobileRouteGuard from 'src/components/MobileRouteGuard';
 import MenuWrapper from 'src/features/home/Menu';
 import getBootstrapData, { applicationRoot } from 'src/utils/getBootstrapData';
 import ToastContainer from 'src/components/MessageToasts/ToastContainer';
+import { URL_PARAMS } from 'src/constants';
+import { getUrlParam } from 'src/utils/urlUtils';
 import setupApp from 'src/setup/setupApp';
 import setupPlugins from 'src/setup/setupPlugins';
 import { routes, isFrontendRoute } from 'src/views/routes';
@@ -73,13 +77,21 @@ let lastLocationPathname: string;
 
 const boundActions = bindActionCreators({ logEvent }, store.dispatch);
 
+const isAuthenticated = () =>
+  isUser(bootstrapData.user) && !bootstrapData.user.isAnonymous;
+
 const LocationPathnameLogger = () => {
   const location = useLocation();
   useEffect(() => {
     // This will log client side route changes for single page app user navigation
-    boundActions.logEvent(LOG_ACTIONS_SPA_NAVIGATION, {
-      path: location.pathname,
-    });
+    // Anonymous users (e.g. on the login page) are skipped: /log/ rejects them,
+    // and the beacon would race an OAuth login for the session cookie
+    // (superset#45587).
+    if (isAuthenticated()) {
+      boundActions.logEvent(LOG_ACTIONS_SPA_NAVIGATION, {
+        path: location.pathname,
+      });
+    }
     // reset performance logger timer start point to avoid soft navigation
     // cause dashboard perf measurement problem
     if (lastLocationPathname && lastLocationPathname !== location.pathname) {
@@ -120,6 +132,7 @@ const RouteSwitch = () => {
           </Route>
         ),
       )}
+      <Redirect from="/canvas/" to="/canvas/list/" exact />
       <Redirect from="/" to="/welcome/" exact />
     </Switch>
   );
@@ -146,13 +159,30 @@ const lockedShellCss = css`
   overflow: hidden;
 `;
 
-const pageScrollShellCss = css`
-  min-height: 100vh;
+// Fill the height #app grants instead of claiming a whole viewport. When a host
+// page injects content above #app, a 100vh shell overflows the now-shorter #app,
+// and routes that hide body overflow (Explore, SQL Lab) clip that overflow with
+// no way to scroll to it (#44867). Content taller than #app still grows the
+// shell, so page scrolling is unchanged. Exported for App.test.tsx: jest omits
+// emotion's babel plugin, so a css prop cannot be read back off the DOM.
+export const pageScrollShellCss = css`
+  flex: 1 1 auto;
+  min-height: 0;
 `;
 
 const pageScrollContentCss = css`
   display: flex;
   flex-direction: column;
+`;
+
+// The skip link focuses the main landmark programmatically; that focus has no
+// visible control behind it, so it should not paint an outline. Exported for
+// App.test.tsx, like pageScrollShellCss.
+export const mainContentFocusCss = css`
+  &[tabindex='-1']:focus,
+  &[tabindex='-1']:focus-visible {
+    outline: none;
+  }
 `;
 
 // Renders the app shell and picks the scroll model: in chat panel mode <Layout>
@@ -162,11 +192,15 @@ const AppContent = ({
 }: {
   layoutPortalNode: HtmlPortalNode;
 }) => {
-  const isAuthenticated =
-    isUser(bootstrapData.user) && !bootstrapData.user.isAnonymous;
   const chatExtensionsEnabled =
-    isFeatureEnabled(FeatureFlag.EnableExtensions) && isAuthenticated;
+    isFeatureEnabled(FeatureFlag.EnableExtensions) && isAuthenticated();
   const { open: panelOpen, mode, chat } = useChat();
+  const uiConfig = useUiConfig();
+  // Same condition under which MenuWrapper renders nothing: with no navigation
+  // there is nothing for the skip link to bypass. useLocation re-renders this
+  // when the URL changes in place, e.g. entering fullscreen adds standalone.
+  useLocation();
+  const navHidden = !!getUrlParam(URL_PARAMS.standalone) || uiConfig.hideNav;
   const hasChatExtension = chatExtensionsEnabled && !!chat;
   const isPanelOpen = hasChatExtension && mode === 'panel' && panelOpen;
   // Keep the provider mounted while its DOM moves between display modes.
@@ -188,7 +222,13 @@ const AppContent = ({
 
   const layoutContent = (
     <Layout css={isPanelOpen ? layoutCss : undefined}>
-      <Layout.Content css={isPanelOpen ? contentCss : pageScrollContentCss}>
+      <Layout.Content
+        id="main-content"
+        css={[
+          isPanelOpen ? contentCss : pageScrollContentCss,
+          mainContentFocusCss,
+        ]}
+      >
         <OutPortal node={layoutPortalNode} />
       </Layout.Content>
     </Layout>
@@ -241,6 +281,7 @@ const AppContent = ({
 
   return (
     <Flex vertical css={isPanelOpen ? lockedShellCss : pageScrollShellCss}>
+      {!navHidden && <SkipLink />}
       <MenuWrapper
         data={bootstrapData.common.menu_data}
         isFrontendRoute={isFrontendRoute}

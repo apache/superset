@@ -256,10 +256,11 @@ export function processSpatialData(
       }
     }
 
+    const extraProps: Record<string, unknown> = {};
     const spatialPoint: SpatialPoint = {
       position,
       weight,
-      extraProps: {},
+      extraProps,
     };
 
     Object.keys(record).forEach(key => {
@@ -271,6 +272,10 @@ export function processSpatialData(
         return;
       }
 
+      if (['position', 'weight', 'extraProps'].includes(key)) {
+        extraProps[key] = record[key];
+        return;
+      }
       spatialPoint[key] = record[key];
     });
 
@@ -313,7 +318,7 @@ export function transformSpatialProps(chartProps: ChartProps) {
   const { spatial, size: metric } = formData as SpatialFormData;
   const metricLabel = metric ? getMetricLabel(metric) : undefined;
 
-  const queryData = queriesData[0];
+  const [queryData] = queriesData;
   const records = queryData?.data || [];
   const features = processSpatialData(records, spatial, metricLabel);
 

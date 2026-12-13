@@ -20,15 +20,17 @@ import traceback
 from typing import Any
 from unittest.mock import MagicMock
 
+import jwt
 import pytest
+from flask import current_app
 from pytest_mock import MockerFixture
-from requests.exceptions import HTTPError
+from requests.exceptions import ConnectionError, HTTPError
 
 from superset.commands.database.exceptions import DatabaseNotFoundError
 from superset.commands.database.oauth2 import OAuth2StoreTokenCommand
 from superset.daos.database import DatabaseUserOAuth2TokensDAO
 from superset.databases.schemas import OAuth2ProviderResponseSchema
-from superset.exceptions import OAuth2Error
+from superset.exceptions import OAuth2Error, OAuth2RejectedError
 from superset.models.core import Database
 from superset.utils.oauth2 import decode_oauth2_state, encode_oauth2_state
 
@@ -104,11 +106,68 @@ def test_validate_database_not_found(
         command.validate()
 
 
-def test_validate_oauth2_error(mock_parameters: OAuth2ProviderResponseSchema) -> None:
-    mock_parameters["error"] = "OAuth2 failure"
+@pytest.mark.parametrize("error", ["access_denied", "provider-sentinel\r\nFORGED LOG"])
+def test_validate_oauth2_error(
+    mock_parameters: OAuth2ProviderResponseSchema,
+    error: str,
+) -> None:
+    """Reject provider errors without reflecting their text in responses or logs."""
+    mock_parameters["error"] = error
     command = OAuth2StoreTokenCommand(mock_parameters)
-    with pytest.raises(OAuth2Error, match="Something went wrong while doing OAuth2"):
+    with pytest.raises(OAuth2RejectedError) as exc_info:
         command.validate()
+    assert exc_info.value.status == 400
+    assert exc_info.value.to_dict()["message"] == (
+        "The OAuth2 provider denied the request"
+    )
+    assert error not in str(exc_info.value.to_dict())
+    assert error not in "".join(traceback.format_exception(exc_info.value))
+
+
+def test_validate_missing_state(
+    mock_parameters: OAuth2ProviderResponseSchema,
+) -> None:
+    """Reject callbacks missing state with HTTP 400."""
+    del mock_parameters["state"]
+    command = OAuth2StoreTokenCommand(mock_parameters)
+    with pytest.raises(OAuth2RejectedError) as exc_info:
+        command.validate()
+    assert exc_info.value.status == 400
+
+
+def test_validate_invalid_state(
+    mock_parameters: OAuth2ProviderResponseSchema,
+) -> None:
+    """Reject callbacks with an invalid JWT with HTTP 400."""
+    mock_parameters["state"] = "not-a-valid-jwt"
+    command = OAuth2StoreTokenCommand(mock_parameters)
+    with pytest.raises(OAuth2RejectedError) as exc_info:
+        command.validate()
+    assert exc_info.value.status == 400
+
+
+@pytest.mark.parametrize("database_id", [None, "not-an-integer"])
+def test_validate_invalid_state_payload(
+    mock_parameters: OAuth2ProviderResponseSchema,
+    database_id: str | None,
+) -> None:
+    """Reject signed state with missing or invalid required fields with HTTP 400."""
+    payload = dict(decode_oauth2_state(mock_parameters["state"]))
+    if database_id is None:
+        del payload["database_id"]
+    else:
+        payload["database_id"] = database_id
+    mock_parameters["state"] = jwt.encode(
+        payload,
+        current_app.config["SECRET_KEY"],
+        algorithm=current_app.config["DATABASE_OAUTH2_JWT_ALGORITHM"],
+    )
+    with pytest.raises(OAuth2RejectedError) as exc_info:
+        OAuth2StoreTokenCommand(mock_parameters).validate()
+    assert exc_info.value.status == 400
+    assert exc_info.value.to_dict()["message"] == (
+        "The OAuth2 state parameter is invalid"
+    )
 
 
 def test_run_success(
@@ -143,7 +202,130 @@ def test_run_success(
     mock_create.assert_called_once()
 
 
-def test_run_logs_token_exchange_failure(
+def test_run_provider_4xx_rejects_grant_and_logs_warning(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    mock_database: MagicMock,
+    mock_parameters: OAuth2ProviderResponseSchema,
+) -> None:
+    mock_parameters["code"] = "oauth-code-sentinel"
+    mock_database.get_oauth2_config.return_value["client_secret"] = (
+        "client-secret-sentinel"  # noqa: S105
+    )
+    mocker.patch.object(
+        DatabaseUserOAuth2TokensDAO,
+        "get_database",
+        return_value=mock_database,
+    )
+    mocker.patch("superset.commands.database.oauth2.get_user_id", return_value=1)
+    mock_database.db_engine_spec.get_oauth2_token.side_effect = HTTPError(
+        "provider-payload-sentinel", response=mocker.MagicMock(status_code=400)
+    )
+
+    with (
+        caplog.at_level(logging.DEBUG, logger="superset.commands.database.oauth2"),
+        pytest.raises(OAuth2RejectedError) as exc_info,
+    ):
+        OAuth2StoreTokenCommand(mock_parameters).run()
+
+    assert exc_info.type is OAuth2RejectedError
+    record = next(r for r in caplog.records if "token exchange" in r.getMessage())
+    assert record.levelno == logging.WARNING
+    assert (
+        "rejected by provider: database_id=123 engine=postgresql status=400"
+        in record.getMessage()
+    )
+    assert "oauth-code-sentinel" not in caplog.text
+    assert "client-secret-sentinel" not in caplog.text
+    assert "provider-payload-sentinel" not in caplog.text
+    assert "provider-payload-sentinel" not in "".join(
+        traceback.format_exception(exc_info.value)
+    )
+
+
+def test_run_provider_5xx_stays_server_error(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    mock_database: MagicMock,
+    mock_parameters: OAuth2ProviderResponseSchema,
+) -> None:
+    mock_parameters["code"] = "oauth-code-sentinel"
+    mock_database.get_oauth2_config.return_value["client_secret"] = (
+        "client-secret-sentinel"  # noqa: S105
+    )
+    mocker.patch.object(
+        DatabaseUserOAuth2TokensDAO,
+        "get_database",
+        return_value=mock_database,
+    )
+    mocker.patch("superset.commands.database.oauth2.get_user_id", return_value=1)
+    mock_database.db_engine_spec.get_oauth2_token.side_effect = HTTPError(
+        "provider-payload-sentinel", response=mocker.MagicMock(status_code=503)
+    )
+
+    with (
+        caplog.at_level(logging.DEBUG, logger="superset.commands.database.oauth2"),
+        pytest.raises(OAuth2Error) as exc_info,
+    ):
+        OAuth2StoreTokenCommand(mock_parameters).run()
+
+    assert exc_info.type is OAuth2Error
+    record = next(r for r in caplog.records if "token exchange" in r.getMessage())
+    assert record.levelno == logging.ERROR
+    assert (
+        "failed: database_id=123 engine=postgresql error_type=HTTPError"
+        in record.getMessage()
+    )
+    assert "oauth-code-sentinel" not in caplog.text
+    assert "client-secret-sentinel" not in caplog.text
+    assert "provider-payload-sentinel" not in caplog.text
+    assert "provider-payload-sentinel" not in "".join(
+        traceback.format_exception(exc_info.value)
+    )
+
+
+def test_run_transport_failure_stays_server_error(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    mock_database: MagicMock,
+    mock_parameters: OAuth2ProviderResponseSchema,
+) -> None:
+    mock_parameters["code"] = "oauth-code-sentinel"
+    mock_database.get_oauth2_config.return_value["client_secret"] = (
+        "client-secret-sentinel"  # noqa: S105
+    )
+    mocker.patch.object(
+        DatabaseUserOAuth2TokensDAO,
+        "get_database",
+        return_value=mock_database,
+    )
+    mocker.patch("superset.commands.database.oauth2.get_user_id", return_value=1)
+    mock_database.db_engine_spec.get_oauth2_token.side_effect = ConnectionError(
+        "provider-payload-sentinel"
+    )
+
+    with (
+        caplog.at_level(logging.DEBUG, logger="superset.commands.database.oauth2"),
+        pytest.raises(OAuth2Error) as exc_info,
+    ):
+        OAuth2StoreTokenCommand(mock_parameters).run()
+
+    assert exc_info.type is OAuth2Error
+    record = next(r for r in caplog.records if "token exchange" in r.getMessage())
+    assert record.levelno == logging.ERROR
+    assert (
+        "failed: database_id=123 engine=postgresql error_type=ConnectionError"
+        in record.getMessage()
+    )
+    assert "oauth-code-sentinel" not in caplog.text
+    assert "client-secret-sentinel" not in caplog.text
+    assert "provider-payload-sentinel" not in caplog.text
+    assert "provider-payload-sentinel" not in "".join(
+        traceback.format_exception(exc_info.value)
+    )
+
+
+def test_run_http_error_without_response_stays_server_error(
     mocker: MockerFixture,
     caplog: pytest.LogCaptureFixture,
     mock_database: MagicMock,
@@ -164,15 +346,18 @@ def test_run_logs_token_exchange_failure(
     )
 
     with (
-        caplog.at_level(logging.ERROR, logger="superset.commands.database.oauth2"),
+        caplog.at_level(logging.DEBUG, logger="superset.commands.database.oauth2"),
         pytest.raises(OAuth2Error) as exc_info,
     ):
         OAuth2StoreTokenCommand(mock_parameters).run()
 
+    assert exc_info.type is OAuth2Error
+    record = next(r for r in caplog.records if "token exchange" in r.getMessage())
+    assert record.levelno == logging.ERROR
     assert (
-        "OAuth2 token exchange failed: database_id=123 engine=postgresql "
-        "error_type=HTTPError"
-    ) in caplog.messages
+        "failed: database_id=123 engine=postgresql error_type=HTTPError"
+        in record.getMessage()
+    )
     assert "oauth-code-sentinel" not in caplog.text
     assert "client-secret-sentinel" not in caplog.text
     assert "provider-payload-sentinel" not in caplog.text
@@ -227,9 +412,11 @@ def test_validate_rejects_state_not_bound_to_session(
     command = OAuth2StoreTokenCommand(mock_parameters)
 
     mocker.patch("superset.commands.database.oauth2.get_user_id", return_value=2)
-    with pytest.raises(OAuth2Error):
+    with pytest.raises(OAuth2RejectedError) as exc_info:
         command.validate()
+    assert exc_info.value.status == 400
 
     mocker.patch("superset.commands.database.oauth2.get_user_id", return_value=None)
-    with pytest.raises(OAuth2Error):
+    with pytest.raises(OAuth2RejectedError) as exc_info:
         command.validate()
+    assert exc_info.value.status == 400

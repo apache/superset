@@ -19,6 +19,8 @@
 import { configure } from '@apache-superset/core/translation';
 import {
   Comparator,
+  ConditionJoin,
+  isConditionComplete,
   getOpacity,
   round,
   getColorFunction,
@@ -90,6 +92,12 @@ test('getOpacity', () => {
 test('getDivergingColor parses string color endpoints', () => {
   expect(
     getDivergingColor(25, 0, 50, 100, '#ff0000', '#ffffff', '#008000'),
+  ).toEqual('#ff8080');
+});
+
+test('getDivergingColor parses rgb() mixing percentages and numbers', () => {
+  expect(
+    getDivergingColor(25, 0, 50, 100, 'rgb(100% 0 0)', '#ffffff', '#008000'),
   ).toEqual('#ff8080');
 });
 
@@ -1569,4 +1577,243 @@ test('getColorFunction GREATER_THAN ignores diverging fields even when fully set
     [25, 100],
   );
   expect(colorFunction(100)).toEqual('#FF0000FF');
+});
+
+test('isConditionComplete returns false for undefined or partial conditions', () => {
+  expect(isConditionComplete(undefined)).toBe(false);
+  expect(isConditionComplete({})).toBe(false);
+  expect(isConditionComplete({ column: 'sales' })).toBe(false);
+  expect(isConditionComplete({ operator: Comparator.GreaterThan })).toBe(false);
+  expect(
+    isConditionComplete({ column: 'sales', operator: Comparator.GreaterThan }),
+  ).toBe(false);
+});
+
+test('isConditionComplete needs no value for boolean, null and None operators', () => {
+  [
+    Comparator.None,
+    Comparator.IsTrue,
+    Comparator.IsFalse,
+    Comparator.IsNull,
+    Comparator.IsNotNull,
+  ].forEach(operator =>
+    expect(isConditionComplete({ column: 'flag', operator })).toBe(true),
+  );
+});
+
+test('isConditionComplete needs both bounds for between operators', () => {
+  [
+    Comparator.Between,
+    Comparator.BetweenOrEqual,
+    Comparator.BetweenOrLeftEqual,
+    Comparator.BetweenOrRightEqual,
+  ].forEach(operator => {
+    expect(
+      isConditionComplete({ column: 'sales', operator, targetValueLeft: 1 }),
+    ).toBe(false);
+    expect(
+      isConditionComplete({ column: 'sales', operator, targetValue: 1 }),
+    ).toBe(false);
+    expect(
+      isConditionComplete({
+        column: 'sales',
+        operator,
+        targetValueLeft: 1,
+        targetValueRight: 5,
+      }),
+    ).toBe(true);
+  });
+});
+
+test('isConditionComplete needs targetValue for other operators', () => {
+  expect(
+    isConditionComplete({
+      column: 'sales',
+      operator: Comparator.GreaterThan,
+      targetValue: 0,
+    }),
+  ).toBe(true);
+  expect(
+    isConditionComplete({
+      column: 'status',
+      operator: Comparator.Equal,
+      targetValue: 'On Hold',
+    }),
+  ).toBe(true);
+});
+
+const multiData = [
+  { sales: 6000, status: 'On Hold', region: null },
+  { sales: 6000, status: 'Shipped', region: 'EU' },
+  { sales: 100, status: 'On Hold', region: 'EU' },
+  { sales: 100, status: 'Shipped', region: 'EU' },
+];
+
+const salesOver5000 = {
+  column: 'sales',
+  operator: Comparator.GreaterThan,
+  targetValue: 5000,
+  colorScheme: '#FF0000',
+};
+const statusOnHold = {
+  column: 'status',
+  operator: Comparator.Equal,
+  targetValue: 'On Hold',
+};
+
+test('getColorFormatters adds no getColorFromRow without a complete additionalCondition', () => {
+  const formatters = getColorFormatters(
+    [
+      salesOver5000,
+      {
+        ...salesOver5000,
+        additionalCondition: { column: 'status', operator: Comparator.Equal },
+      },
+    ],
+    multiData,
+  );
+  expect(formatters).toHaveLength(2);
+  expect(formatters[0].getColorFromRow).toBeUndefined();
+  expect(formatters[1].getColorFromRow).toBeUndefined();
+  expect(formatters[1].getColorFromValue(6000)).toBeDefined();
+});
+
+test('getColorFromRow with AND (or missing join) needs both conditions', () => {
+  [undefined, ConditionJoin.And].forEach(conditionJoin => {
+    const [formatter] = getColorFormatters(
+      [{ ...salesOver5000, additionalCondition: statusOnHold, conditionJoin }],
+      multiData,
+    );
+    const getColor = formatter.getColorFromRow!;
+    expect(getColor(multiData[0])).toEqual('#FF0000');
+    expect(getColor(multiData[1])).toBeUndefined();
+    expect(getColor(multiData[2])).toBeUndefined();
+    expect(getColor(multiData[3])).toBeUndefined();
+  });
+});
+
+test('getColorFromRow with OR needs either condition', () => {
+  const [formatter] = getColorFormatters(
+    [
+      {
+        ...salesOver5000,
+        additionalCondition: statusOnHold,
+        conditionJoin: ConditionJoin.Or,
+      },
+    ],
+    multiData,
+  );
+  const getColor = formatter.getColorFromRow!;
+  expect(getColor(multiData[0])).toEqual('#FF0000');
+  expect(getColor(multiData[1])).toEqual('#FF0000');
+  expect(getColor(multiData[2])).toEqual('#FF0000');
+  expect(getColor(multiData[3])).toBeUndefined();
+});
+
+test('getColorFromRow treats null or missing cells as not matching', () => {
+  const [formatter] = getColorFormatters(
+    [
+      {
+        ...salesOver5000,
+        additionalCondition: {
+          column: 'region',
+          operator: Comparator.Equal,
+          targetValue: 'EU',
+        },
+      },
+    ],
+    multiData,
+  );
+  const getColor = formatter.getColorFromRow!;
+  expect(getColor(multiData[0])).toBeUndefined();
+  expect(getColor({ status: 'On Hold', region: 'EU' })).toBeUndefined();
+  expect(getColor(multiData[1])).toEqual('#FF0000');
+});
+
+test('getColorFromRow allows both conditions on the same column', () => {
+  const [formatter] = getColorFormatters(
+    [
+      {
+        column: 'sales',
+        operator: Comparator.GreaterThan,
+        targetValue: 10,
+        colorScheme: '#FF0000',
+        additionalCondition: {
+          column: 'sales',
+          operator: Comparator.LessThan,
+          targetValue: 50,
+        },
+      },
+    ],
+    [{ sales: 5 }, { sales: 20 }, { sales: 80 }],
+  );
+  const getColor = formatter.getColorFromRow!;
+  expect(getColor({ sales: 5 })).toBeUndefined();
+  expect(getColor({ sales: 20 })).toEqual('#FF0000');
+  expect(getColor({ sales: 80 })).toBeUndefined();
+});
+
+test('getColorFromRow returns a solid colour even when useGradient is true', () => {
+  const [formatter] = getColorFormatters(
+    [
+      {
+        ...salesOver5000,
+        useGradient: true,
+        additionalCondition: statusOnHold,
+      },
+    ],
+    [...multiData, { sales: 90000, status: 'On Hold' }],
+  );
+  const getColor = formatter.getColorFromRow!;
+  expect(getColor(multiData[0])).toEqual('#FF0000');
+  expect(getColor({ sales: 90000, status: 'On Hold' })).toEqual('#FF0000');
+  // getColorFromValue keeps its gradient behaviour
+  expect(formatter.getColorFromValue(6000)).not.toEqual('#FF0000');
+});
+
+test('getColorFromRow resolves theme colours', () => {
+  const [formatter] = getColorFormatters(
+    [
+      {
+        ...salesOver5000,
+        colorScheme: 'colorPrimary',
+        additionalCondition: statusOnHold,
+      },
+    ],
+    multiData,
+    { colorPrimary: '#AABBCC' },
+  );
+  expect(formatter.getColorFromRow!(multiData[0])).toEqual('#AABBCC');
+});
+
+test('getColorFromRow matches a boolean second condition with no target value', () => {
+  const data = [
+    { sales: 6000, paid: true },
+    { sales: 6000, paid: false },
+    { sales: 100, paid: true },
+  ];
+  const paidIsTrue = { column: 'paid', operator: Comparator.IsTrue };
+  const [andFormatter, orFormatter] = getColorFormatters(
+    [
+      { ...salesOver5000, additionalCondition: paidIsTrue },
+      {
+        ...salesOver5000,
+        additionalCondition: paidIsTrue,
+        conditionJoin: ConditionJoin.Or,
+      },
+    ],
+    data,
+  );
+  expect(andFormatter.getColorFromRow!(data[0])).toEqual('#FF0000');
+  expect(andFormatter.getColorFromRow!(data[1])).toBeUndefined();
+  expect(orFormatter.getColorFromRow!(data[2])).toEqual('#FF0000');
+});
+
+test('getColorFromValue skips a rule that has a complete second condition', () => {
+  const [formatter] = getColorFormatters(
+    [{ ...salesOver5000, additionalCondition: statusOnHold }],
+    multiData,
+  );
+  expect(formatter.getColorFromValue(6000)).toBeUndefined();
+  expect(formatter.getColorFromRow!(multiData[0])).toEqual('#FF0000');
 });

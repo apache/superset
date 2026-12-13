@@ -25,6 +25,7 @@ import type {
   SaveGroup,
   CreationKind,
 } from './types';
+import { isChartArchiveRecord } from './lifecycle';
 
 /** Activity timestamps are naive UTC; parse as UTC, render local. */
 export function parseIssuedAt(issuedAt: string) {
@@ -130,7 +131,7 @@ function recordSubject(record: ActivityRecord): string | null {
   if (fromValues && !isOpaqueId(fromValues)) {
     return fromValues;
   }
-  const last = record.path[record.path.length - 1];
+  const last = record.path?.[record.path.length - 1];
   if (typeof last === 'string' && last !== '' && !isOpaqueId(last)) {
     return last;
   }
@@ -148,7 +149,7 @@ function humanizeFieldName(field: string): string {
 }
 
 function fieldSubject(record: ActivityRecord): string {
-  const path = record.path.filter(
+  const path = (record.path ?? []).filter(
     (segment): segment is string => typeof segment === 'string',
   );
   const meaningful =
@@ -185,7 +186,7 @@ function layoutKindLabel(kind: string): string | null {
  * headline, or null when the record isn't a top-level name change.
  */
 function renameHeadline(record: ActivityRecord): string | null {
-  const field = record.path.length === 1 ? record.path[0] : null;
+  const field = record.path?.length === 1 ? record.path[0] : null;
   const to = valueLabel(record.to_value);
   switch (field) {
     case 'slice_name':
@@ -391,11 +392,41 @@ export function relatedRollupHeadline(
 }
 
 /**
+ * Neutral "<entity> updated" sentence for a related row, as whole sentences
+ * so translators can inflect each noun.
+ */
+function relatedUpdatedHeadline(record: ActivityRecord): string {
+  const name = entityDisplayName(record);
+  switch (record.entity_kind) {
+    case 'dataset':
+      return t('Dataset updated: %s', name);
+    case 'chart':
+      return t('Chart updated: %s', name);
+    case 'dashboard':
+      return t('Dashboard updated: %s', name);
+    default:
+      return t('Item updated: %s', name);
+  }
+}
+
+/**
  * Text for a `source='related'` row. The server renders `summary`
  * ("Dataset metric changed: Sales"); when a dashboard-path dataset
  * change affects multiple charts, prefer the impact-aware phrasing.
+ * `records` are all the records rolled into the row, `record` first: when their summaries
+ * differ (several kinds of change), the first record's verb would describe
+ * only part of the save, so the headline stays neutral.
  */
-export function relatedHeadline(record: ActivityRecord): string {
+export function relatedHeadline(
+  record: ActivityRecord,
+  records: ActivityRecord[] = [record],
+): string {
+  if (isChartArchiveRecord(record)) {
+    if (record.entity_deleted) {
+      return record.summary || t('Item updated: %s', entityDisplayName(record));
+    }
+    return t('Chart archived: %s', entityDisplayName(record));
+  }
   const chartCount = record.impact?.charts ?? 0;
   if (record.entity_kind === 'dataset' && chartCount > 1) {
     // tn even though this branch only runs for counts above one: English has
@@ -409,8 +440,43 @@ export function relatedHeadline(record: ActivityRecord): string {
       entityDisplayName(record),
     );
   }
+  // Distinct summaries rather than kinds: a tombstoned entity's records all
+  // carry the same redacted summary and must keep it, not gain a name.
+  const spansSeveralChanges =
+    new Set(records.map(item => item.summary)).size > 1;
+  if (!record.entity_deleted && spansSeveralChanges) {
+    return relatedUpdatedHeadline(record);
+  }
   // One whole sentence rather than t('Item') interpolated into t('%s updated'):
   // a translator given the fragments separately cannot inflect the noun for
   // the sentence it lands in, and many languages require that.
   return record.summary || t('Item updated: %s', entityDisplayName(record));
+}
+
+/**
+ * The one save group that carries the "you are here" highlight, if any.
+ *
+ * A historical preview takes it. Otherwise the live group takes it, unless
+ * the "Current version" section is shown: per the design, that section then
+ * marks the current state, and the live group is a dated row like any other.
+ */
+export function selectHighlightedTransactionId({
+  previewedTransactionId,
+  currentTransactionId,
+  currentShownInSection,
+}: {
+  previewedTransactionId: number | null;
+  currentTransactionId: number | null;
+  currentShownInSection: boolean;
+}): number | null {
+  if (
+    previewedTransactionId != null &&
+    previewedTransactionId !== currentTransactionId
+  ) {
+    return previewedTransactionId;
+  }
+  if (currentShownInSection) {
+    return null;
+  }
+  return currentTransactionId;
 }

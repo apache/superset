@@ -17,7 +17,6 @@
 import logging
 from datetime import datetime
 from typing import Any, cast, Optional
-from urllib import parse
 
 from flask import current_app as app, request, Response
 from flask_appbuilder import permission_name
@@ -35,6 +34,7 @@ from superset.commands.sql_lab.results import SqlExecutionResultsCommand
 from superset.commands.sql_lab.streaming_export_command import (
     StreamingSqlResultExportCommand,
 )
+from superset.commands.streaming_export.base import encode_csv_stream
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP
 from superset.daos.database import DatabaseDAO
 from superset.daos.query import QueryDAO
@@ -70,6 +70,7 @@ from superset.sqllab.utils import bootstrap_sqllab_data
 from superset.sqllab.validators import CanAccessQueryValidatorImpl
 from superset.superset_typing import FlaskResponse
 from superset.utils import core as utils, json
+from superset.utils.download_reason import check_download_reason
 from superset.views.base import CsvResponse, generate_download_headers, json_success
 from superset.views.base_api import BaseSupersetApi, requires_json, statsd_metrics
 
@@ -257,6 +258,13 @@ class SqlLabRestApi(BaseSupersetApi):
                                 if isinstance(template_params, str)
                                 else template_params
                             )
+                            if not isinstance(template_params, dict):
+                                logger.warning(
+                                    "template_params is not a dict: %s."
+                                    " Skipping processing",
+                                    type(template_params).__name__,
+                                )
+                                template_params = None
                             if template_params:
                                 # Check access before rendering the Jinja
                                 # template (mirrors the SQL Lab execute path).
@@ -310,6 +318,14 @@ class SqlLabRestApi(BaseSupersetApi):
               type: integer
             name: client_id
             description: The SQL query result identifier
+          - in: query
+            name: download_reason
+            description: >-
+              Why the data is being downloaded. Required when the
+              REQUIRE_DOWNLOAD_REASON setting is enabled; recorded in the
+              event log.
+            schema:
+              type: string
           responses:
             200:
               description: SQL query results
@@ -332,13 +348,13 @@ class SqlLabRestApi(BaseSupersetApi):
             "GRANULAR_EXPORT_CONTROLS"
         ) and not security_manager.can_access("can_export_data", "Superset"):
             return self.response_403()
+        check_download_reason()  # 400 via the SupersetErrorException handler
         result = SqlResultExportCommand(client_id=client_id).run()
 
         query, data, row_count = result["query"], result["data"], result["count"]
 
-        quoted_csv_name = parse.quote(query.name)
         response = CsvResponse(
-            data, headers=generate_download_headers("csv", quoted_csv_name)
+            data, headers=generate_download_headers("csv", query.name)
         )
         event_info = {
             "event_type": "data_export",
@@ -358,7 +374,7 @@ class SqlLabRestApi(BaseSupersetApi):
 
     @expose("/export_streaming/", methods=("POST",))
     @protect()
-    @permission_name("read")
+    @permission_name("export_csv")
     @statsd_metrics
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: (
@@ -371,6 +387,15 @@ class SqlLabRestApi(BaseSupersetApi):
         ---
         post:
           summary: Export SQL query results to CSV with streaming
+          parameters:
+          - in: query
+            name: download_reason
+            description: >-
+              Why the data is being downloaded. Required when the
+              REQUIRE_DOWNLOAD_REASON setting is enabled; recorded in the
+              event log.
+            schema:
+              type: string
           requestBody:
             description: Export parameters
             required: true
@@ -410,6 +435,7 @@ class SqlLabRestApi(BaseSupersetApi):
             "GRANULAR_EXPORT_CONTROLS"
         ) and not security_manager.can_access("can_export_data", "Superset"):
             return self.response_403()
+        check_download_reason()  # 400 via the SupersetErrorException handler
         # Extract parameters from form data
         client_id = request.form.get("client_id")
         filename = request.form.get("filename")
@@ -459,7 +485,8 @@ class SqlLabRestApi(BaseSupersetApi):
 
         # Create response with streaming headers
         response = Response(
-            csv_generator_callable(),  # Call the callable to get generator
+            # Call the callable to get generator
+            encode_csv_stream(csv_generator_callable(), encoding),
             mimetype=f"text/csv; charset={encoding}",
             headers={
                 "Content-Disposition": f'attachment; filename="{filename}"',

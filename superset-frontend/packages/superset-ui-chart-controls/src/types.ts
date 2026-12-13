@@ -25,6 +25,7 @@ import type {
   CurrencyFormatter,
   Currency,
   DatasourceType,
+  DataRecord,
   DataRecordValue,
   JsonObject,
   JsonValue,
@@ -70,6 +71,7 @@ export type ColumnMeta = Omit<Column, 'id'> & {
 } & AnyDict;
 
 export interface Dataset {
+  semantic_selection_version?: string | null;
   id: number;
   type: DatasourceType;
   columns: ColumnMeta[];
@@ -97,6 +99,12 @@ export interface Dataset {
   database?: Record<string, unknown>;
   normalize_columns?: boolean;
   always_filter_main_dttm?: boolean;
+  partition_column?: string | null;
+  partition_mapped_column?: string | null;
+  // Self-contained summary for the partition pruning indicator. Kept separate
+  // from `columns` because the dashboard payload prunes columns no chart
+  // references, and the partition column is typically referenced by none.
+  partition_filter_mapping?: PartitionFilterMapping | null;
   extra?: object | string;
   /**
    * Stable string values of the features a semantic view's provider declares.
@@ -105,7 +113,51 @@ export interface Dataset {
   semantic_view_features?: string[];
 }
 
+export interface PartitionFilterMapping {
+  partition_column: string;
+  mapped_column: string | null;
+  active: boolean;
+  /**
+   * Whether the last probe of this transform produced a mirror. `active` is a
+   * parse, which a misspelled function clears happily, so this is the weaker
+   * claim that only the engine can answer. `null`/absent means nothing has
+   * probed yet -- honest on a cold cache, and deliberately not `false`.
+   */
+  evaluable?: boolean | null;
+  /** Whether the owner declared the value transform order-preserving. */
+  is_monotonic: boolean;
+  /**
+   * Backend `FilterOperator` values (`==`, `IN`, `TEMPORAL_RANGE`, ...) whose
+   * predicates this mapping mirrors. Computed server-side from
+   * `is_monotonic` so the operator matrix lives in one place.
+   */
+  mirrorable_operators: string[];
+  /**
+   * How much of a filter's value this engine compares on the mapped column.
+   * `day` means a `DATE`-typed column whose comparison drops the time of day,
+   * so an `=` or `IN` carrying one is declined server-side -- see
+   * `hasMirrorableValue`.
+   */
+  literal_resolution?: 'full' | 'second' | 'day';
+  /**
+   * Whether the engine compares the mapped column as a date or timestamp.
+   * There a value the server cannot read as an instant is declined at every
+   * resolution -- see `hasMirrorableValue`. A `TIMESTAMP` and a text column
+   * both report `full` resolution, so `literal_resolution` cannot tell them
+   * apart.
+   */
+  mapped_column_is_temporal?: boolean;
+  /**
+   * Characters this database's driver and engine do not spell the same way in
+   * a string literal, so a filter value carrying one is declined server-side
+   * -- see `hasMirrorableValue`. Computed server-side because it is a property
+   * of the driver and engine pair, which the client cannot see.
+   */
+  unmirrorable_value_chars?: string[];
+}
+
 export interface ControlPanelState {
+  compatibility?: import('./utils/semanticGrainChoices').SemanticGrainState['compatibility'];
   slice: {
     slice_id: number;
   };
@@ -114,6 +166,7 @@ export interface ControlPanelState {
   controls: ControlStateMapping;
   common: JsonObject;
   metadata?: JsonObject | null;
+  initialTimeRange?: string | null;
 }
 
 /**
@@ -175,8 +228,10 @@ export type InternalControlType =
   | 'DateFilterControl'
   | 'FixedOrMetricControl'
   | 'ColorBreakpointsControl'
+  | 'HeaderGroupsControl'
   | 'HiddenControl'
   | 'JSEditorControl'
+  | 'LevelsControl'
   | 'SelectAsyncControl'
   | 'SelectControl'
   | 'SliderControl'
@@ -269,6 +324,16 @@ export interface BaseControlConfig<
   validators?: ControlValueValidator<T, O, V>[];
   warning?: ReactNode;
   error?: ReactNode;
+  /**
+   * Names of *other* controls whose value this control's validation or
+   * `mapStateToProps` depends on. When one of them changes, the explore reducer
+   * rebuilds this control against the new form data.
+   *
+   * A control must not name itself: the rebuild reuses the value held before
+   * the action, so a self-naming control overwrites the value that action just
+   * set. Use `shouldMapStateToProps` to recompute a control's own props.
+   */
+  validationDependencies?: string[];
   /**
    * Add additional props to chart control.
    */
@@ -504,6 +569,21 @@ export enum PercentDenominator {
   Max = 'max',
 }
 
+// How the main condition and the additional condition are combined
+export enum ConditionJoin {
+  And = 'AND',
+  Or = 'OR',
+}
+
+// One comparison, same fields as the main condition of a rule
+export type FormattingCondition = {
+  column?: string;
+  operator?: Comparator;
+  targetValue?: number | string;
+  targetValueLeft?: number;
+  targetValueRight?: number;
+};
+
 export type ConditionalFormattingConfig = {
   operator?: Comparator;
   targetValue?: number | string;
@@ -524,6 +604,8 @@ export type ConditionalFormattingConfig = {
   highColor?: RGBColor | string;
   boundUnit?: BoundUnit;
   percentDenominator?: PercentDenominator;
+  additionalCondition?: FormattingCondition;
+  conditionJoin?: ConditionJoin;
 };
 
 export type ColorFormatters = {
@@ -535,6 +617,8 @@ export type ColorFormatters = {
   getColorFromValue: (
     value: number | string | boolean | null,
   ) => string | undefined;
+  // Color for a whole row, used by rules with an additional condition
+  getColorFromRow?: (row: DataRecord) => string | undefined;
 }[];
 
 export type ResolvedColorFormatterResult = {

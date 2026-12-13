@@ -224,7 +224,7 @@ def _find_cycle(components: dict[str, dict[str, Any]]) -> str | None:
 
 
 def validate_dashboard_layout(  # noqa: C901
-    layout: dict[str, Any], expected_chart_ids: Collection[int]
+    layout: dict[str, Any], expected_chart_ids: Collection[int] | None
 ) -> str | None:
     """Return an error when an MCP layout replacement is unsafe to persist.
 
@@ -236,6 +236,12 @@ def validate_dashboard_layout(  # noqa: C901
     ``HEADER_ID`` is dashboard metadata rather than a rendered tree child.
     Superset also retains an empty, detached ``GRID_ID`` when top-level tabs are
     used; both are allowed as explicit reserved-node exceptions.
+
+    Pass ``expected_chart_ids=None`` to run only the structural checks. Edits
+    that never touch ``CHART`` nodes use this, because a dashboard may
+    legitimately have associated charts that are not yet in its layout (e.g.
+    after "Save & add to dashboard" from Explore; the frontend appends those
+    during hydration).
     """
     components, error = _validate_component_shapes(layout)
     if error:
@@ -303,6 +309,9 @@ def validate_dashboard_layout(  # noqa: C901
             continue
         return f"Layout component {component_id} is unreachable from ROOT_ID."
 
+    if expected_chart_ids is None:
+        return None
+
     expected = set(expected_chart_ids)
     if missing := sorted(expected - reachable_chart_ids):
         return f"Layout would hide dashboard charts: {missing}."
@@ -364,3 +373,17 @@ def rebuild_parent_chains(layout: dict[str, Any]) -> dict[str, Any]:
                 if isinstance(child_id, str):
                     stack.append((child_id, child_ancestors))
     return rebuilt
+
+
+def layout_chart_ids(layout: dict[str, Any]) -> set[int]:
+    """Return the chart IDs referenced by CHART nodes in ``layout``."""
+    chart_ids: set[int] = set()
+    for component in layout.values():
+        if isinstance(component, dict) and component.get("type") == "CHART":
+            meta = component.get("meta")
+            if (
+                isinstance(meta, dict)
+                and (chart_id := normalize_chart_id(meta.get("chartId"))) is not None
+            ):
+                chart_ids.add(chart_id)
+    return chart_ids

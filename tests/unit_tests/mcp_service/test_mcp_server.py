@@ -543,55 +543,125 @@ def test_run_server_respects_structured_output_override() -> None:
         os.environ.pop(f"FASTMCP_RUNNING_{port}", None)
 
 
-@pytest.mark.parametrize("enabled", [False, True])
-def test_factory_server_respects_structured_output_setting(enabled: bool) -> None:
-    """Factory servers prepend the configured core stack to custom middleware."""
+@pytest.mark.parametrize(
+    ("flask_config", "expected"),
+    [
+        # Compatibility mode (the default) serves search results instead.
+        ({}, None),
+        (
+            {"MCP_NATIVE_TOOL_LIST_CONFIG": {"compact": True}},
+            None,
+        ),
+        # Native mode passes the configured listing settings through.
+        (
+            {"MCP_TOOL_SEARCH_CONFIG": {"enabled": False}},
+            {"compact": False, "max_description_length": 300},
+        ),
+        (
+            {
+                "MCP_TOOL_SEARCH_CONFIG": {"enabled": False},
+                "MCP_NATIVE_TOOL_LIST_CONFIG": {
+                    "compact": True,
+                    "max_description_length": 500,
+                },
+            },
+            {"compact": True, "max_description_length": 500},
+        ),
+    ],
+)
+def test_run_server_applies_native_list_config_only_in_native_mode(
+    flask_config: dict[str, Any],
+    expected: dict[str, Any] | None,
+) -> None:
+    """The compact listing setting reaches the native server only."""
+    from superset.mcp_service import server
     from superset.mcp_service.server import run_server
 
-    port = 59904
+    port = 59905
     os.environ.pop(f"FASTMCP_RUNNING_{port}", None)
-    flask_app = MagicMock()
-    flask_app.config = {"MCP_STRUCTURED_OUTPUT_ENABLED": enabled}
-    mcp_instance = MagicMock()
-    core_middleware = [MagicMock(), MagicMock()]
-    custom_middleware = MagicMock()
-    factory_config = {"auth": None, "middleware": [custom_middleware]}
-
     try:
         with (
-            patch("superset.mcp_service.server.configure_logging"),
-            patch("superset.mcp_service.server._suppress_third_party_warnings"),
-            patch(
-                "superset.mcp_service.server.get_mcp_factory_config",
-                return_value=factory_config,
+            _run_server_dependencies(flask_config=flask_config) as (
+                mcp_instance,
+                _mock_build_middleware_list,
             ),
-            patch(
-                "superset.mcp_service.flask_singleton.get_flask_app",
-                return_value=flask_app,
-            ),
-            patch(
-                "superset.mcp_service.server.create_mcp_app",
-                return_value=mcp_instance,
-            ) as mock_create_mcp_app,
-            patch(
-                "superset.mcp_service.server.build_middleware_list",
-                return_value=core_middleware,
-            ) as mock_build_middleware_list,
-            patch("superset.mcp_service.session_scope.install_mcp_session_scoping"),
-            patch("superset.mcp_service.server._apply_tool_search_transform"),
-            patch("superset.mcp_service.server._register_health_endpoint"),
-            patch("superset.mcp_service.server.create_event_store", return_value=None),
-            patch(
-                "superset.mcp_service.server._build_starlette_middleware",
-                return_value=[],
-            ),
+            patch.object(server, "_apply_tool_search_transform") as search,
+            patch.object(server, "_apply_compact_tool_list_transform") as compact,
         ):
-            run_server(host="127.0.0.1", port=port, use_factory_config=True)
+            run_server(host="127.0.0.1", port=port)
 
-        mock_build_middleware_list.assert_called_once_with(
-            structured_output_enabled=enabled
-        )
-        middleware = mock_create_mcp_app.call_args.kwargs["middleware"]
-        assert middleware == [*core_middleware, custom_middleware]
+        if expected is None:
+            search.assert_called_once_with(
+                mcp_instance,
+                flask_config.get(
+                    "MCP_TOOL_SEARCH_CONFIG", server.MCP_TOOL_SEARCH_CONFIG
+                ),
+            )
+            compact.assert_not_called()
+        else:
+            search.assert_not_called()
+            compact.assert_called_once_with(mcp_instance, expected)
     finally:
         os.environ.pop(f"FASTMCP_RUNNING_{port}", None)
+
+
+def test_run_server_has_no_unauthenticated_factory_path() -> None:
+    """run_server() refuses the removed ``use_factory_config`` path.
+
+    That path built a second FastMCP instance from a module-level dict with
+    ``auth=None`` and no registered tools, and served it on the network. A
+    caller that still passes the flag must fail at startup instead of
+    getting an unauthenticated listener.
+    """
+    from fastmcp import FastMCP
+
+    from superset.mcp_service.server import run_server
+
+    port = 59906
+    os.environ.pop(f"FASTMCP_RUNNING_{port}", None)
+    try:
+        with (
+            _run_server_dependencies(flask_config={}) as (
+                mcp_instance,
+                _mock_build_middleware_list,
+            ),
+            patch("superset.mcp_service.session_scope.install_mcp_session_scoping"),
+            patch.object(FastMCP, "run") as factory_run,
+        ):
+            with pytest.raises(TypeError, match="use_factory_config"):
+                run_server(  # type: ignore[call-arg]
+                    host="127.0.0.1", port=port, use_factory_config=True
+                )
+
+        factory_run.assert_not_called()
+        mcp_instance.run.assert_not_called()
+    finally:
+        os.environ.pop(f"FASTMCP_RUNNING_{port}", None)
+
+
+def test_authlib_jose_deprecation_warning_suppressed_at_package_init():
+    """authlib.jose's warning stays silent when imported after the package.
+
+    authlib.deprecate installs ``simplefilter("always", ...)`` on first import,
+    which would override an earlier ``ignore`` filter. Run in a fresh
+    interpreter so that import order is the one production sees.
+    """
+    import subprocess
+    import sys
+
+    authlib = pytest.importorskip("authlib")
+    # The module-level deprecation warning only exists in authlib >= 1.7.
+    if tuple(int(x) for x in authlib.__version__.split(".")[:2]) < (1, 7):
+        pytest.skip("authlib.jose does not warn before authlib 1.7")
+    result = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            "-c",
+            "import superset.mcp_service; import authlib.jose",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "AuthlibDeprecationWarning" not in result.stderr, result.stderr

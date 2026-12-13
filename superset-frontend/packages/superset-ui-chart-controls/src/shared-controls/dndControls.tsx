@@ -34,10 +34,12 @@ import {
   ColumnOption,
   ColumnMeta,
   FilterOption,
+} from '..';
+import {
   temporalColumnMixin,
   datePickerInAdhocFilterMixin,
   xAxisMixin,
-} from '..';
+} from './mixins';
 
 type Control = {
   savedMetrics?: Metric[] | null;
@@ -163,6 +165,7 @@ export const dndAdhocFilterControl: SharedControlConfig<
     // current active adhoc metrics
     selectedMetrics:
       form_data.metrics || (form_data.metric ? [form_data.metric] : []),
+    semanticSelectionVersion: form_data.semantic_selection_version,
     datasource,
   }),
   provideFormDataToProps: true,

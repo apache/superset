@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import io
 import re
-from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Mapping
@@ -102,7 +101,9 @@ def d3_number_to_excel(
     if ntype in {"s", "e"}:
         return None
 
-    digits = int(precision) if precision is not None else (0 if ntype in {"d", "i"} else 2)
+    digits = (
+        int(precision) if precision is not None else (0 if ntype in {"d", "i"} else 2)
+    )
     decimals = "" if digits == 0 else "." + ("0" * digits)
     grouped = "#,##0" if comma else "0"
     body = f"{grouped}{decimals}"
@@ -121,7 +122,7 @@ def d3_number_to_excel(
 
 def d3_time_to_excel(d3_time_format: str | None) -> str | None:
     """Translate a Python/d3 strftime string into an Excel date format."""
-    if not d3_time_format:
+    if not d3_time_format or "%" not in d3_time_format:
         return None
     excel = d3_time_format
     for token, replacement in _STRFTIME_TO_EXCEL:
@@ -131,9 +132,8 @@ def d3_time_to_excel(d3_time_format: str | None) -> str | None:
     return excel or None
 
 
-def _currency_excel_format(
-    number_body: str, currency: Mapping[str, Any] | None
-) -> str:
+def _currency_excel_format(number_body: str, currency: Mapping[str, Any] | None) -> str:
+    """Prefix or suffix an Excel currency symbol onto a numeric format body."""
     if not currency:
         return number_body
     code = str(currency.get("symbol") or "")
@@ -146,36 +146,48 @@ def _currency_excel_format(
     return f"{quoted}{number_body}"
 
 
-def _table_header_aliases(
-    column: str, verbose_map: Mapping[str, Any] | None
-) -> list[str]:
-    """Raw and verbose names so ``column_config`` keys match exported headers."""
-    aliases = [column]
+def attach_datasource_formats(
+    form_data: Mapping[str, Any],
+    datasource_data: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Copy dataset number/currency formats when the chart payload omitted them."""
+    merged = dict(form_data)
+    if not datasource_data:
+        return merged
+    if not merged.get("columnFormats") and not merged.get("column_formats"):
+        column_formats = datasource_data.get("column_formats") or datasource_data.get(
+            "columnFormats"
+        )
+        if column_formats:
+            merged["columnFormats"] = column_formats
+    if not merged.get("currencyFormats") and not merged.get("currency_formats"):
+        currency_formats = datasource_data.get(
+            "currency_formats"
+        ) or datasource_data.get("currencyFormats")
+        if currency_formats:
+            merged["currencyFormats"] = currency_formats
+    return merged
+
+
+def _header_aliases(header: str, verbose_map: Mapping[str, Any] | None) -> list[str]:
+    """Raw and verbose names so dataset formats still match renamed headers."""
+    aliases = [header]
     if not verbose_map:
         return aliases
-    verbose = verbose_map.get(column)
+    verbose = verbose_map.get(header)
     if verbose is not None and str(verbose) not in aliases:
         aliases.append(str(verbose))
     for raw, label in verbose_map.items():
-        if str(label) == column and str(raw) not in aliases:
+        if str(label) == header and str(raw) not in aliases:
             aliases.append(str(raw))
     return aliases
 
 
-def _header_for_column_config(
-    config_key: str,
-    header_set: set[str],
-    verbose_map: Mapping[str, Any] | None,
-) -> str | None:
-    for alias in _table_header_aliases(config_key, verbose_map):
-        if alias in header_set:
-            return alias
-    return None
-
-
-def _parse_horizontal_align(value: Any) -> str | None:
-    if isinstance(value, str) and value.lower() in ALLOWED_ALIGNMENTS:
-        return value.lower()
+def _first_mapped_value(mapping: Mapping[str, Any], aliases: list[str]) -> Any | None:
+    """Return the first alias present in ``mapping``, else None."""
+    for name in aliases:
+        if name in mapping:
+            return mapping[name]
     return None
 
 
@@ -184,24 +196,49 @@ def styles_from_table_form_data(
     form_data: Mapping[str, Any],
     verbose_map: Mapping[str, Any] | None = None,
 ) -> dict[str, ExcelColumnDisplay]:
-    """Build header → display map from Table ``column_config``."""
+    """Build header → display map from Table ``column_config`` and dataset formats."""
     column_config = form_data.get("column_config") or {}
     if not isinstance(column_config, dict):
-        return {}
+        column_config = {}
+    column_formats = form_data.get("columnFormats") or form_data.get("column_formats")
+    if not isinstance(column_formats, dict):
+        column_formats = {}
+    currency_formats = form_data.get("currencyFormats") or form_data.get(
+        "currency_formats"
+    )
+    if not isinstance(currency_formats, dict):
+        currency_formats = {}
+    verbose_map = verbose_map or (
+        form_data.get("verbose_map")
+        if isinstance(form_data.get("verbose_map"), dict)
+        else None
+    )
 
     styles: dict[str, ExcelColumnDisplay] = {}
-    header_set = {str(header) for header in column_headers}
-    for name, config in column_config.items():
-        if not isinstance(config, dict):
-            continue
-        header = _header_for_column_config(str(name), header_set, verbose_map)
-        if header is None:
-            continue
-        alignment = _parse_horizontal_align(config.get("horizontalAlign"))
+    for header_value in column_headers:
+        header = str(header_value)
+        aliases = _header_aliases(header, verbose_map)
+        config: dict[str, Any] = {}
+        for name in aliases:
+            candidate = column_config.get(name)
+            if isinstance(candidate, dict):
+                config = candidate
+                break
+        alignment = config.get("horizontalAlign")
+        alignment = (
+            alignment.lower()
+            if isinstance(alignment, str) and alignment.lower() in ALLOWED_ALIGNMENTS
+            else None
+        )
         currency = config.get("currencyFormat")
-        currency = currency if isinstance(currency, dict) else None
+        if not isinstance(currency, dict) or not currency.get("symbol"):
+            saved_currency = _first_mapped_value(currency_formats, aliases)
+            currency = saved_currency if isinstance(saved_currency, dict) else None
+        d3_number = config.get("d3NumberFormat") or _first_mapped_value(
+            column_formats, aliases
+        )
         number_format = d3_number_to_excel(
-            config.get("d3NumberFormat"), currency
+            d3_number if isinstance(d3_number, str) else None, currency
         ) or d3_time_to_excel(config.get("d3TimeFormat"))
         if number_format or alignment:
             styles[header] = ExcelColumnDisplay(
@@ -231,7 +268,9 @@ def styles_from_pivot_form_data(
         d3 = None
         if isinstance(column_formats, dict):
             for metric, fmt in column_formats.items():
-                if metric and (text == metric or text.endswith(metric) or text.startswith(metric)):
+                if metric and (
+                    text == metric or text.endswith(metric) or text.startswith(metric)
+                ):
                     d3 = fmt
                     break
         d3 = d3 or value_format
@@ -254,30 +293,41 @@ def refresh_sheet_bounds(sheet: Any) -> None:
     sheet._max_column = None  # noqa: SLF001
 
 
-def _stamp_column_style(
+def stamp_column_display(
     sheet: Any,
-    col_idx: int,
-    header_row: int,
-    style: ExcelColumnDisplay,
+    styles_by_header: Mapping[str, ExcelColumnDisplay],
+    header_rows: int = 1,
 ) -> None:
-    alignment = Alignment(horizontal=style.alignment) if style.alignment else None
-    for row in range(header_row + 1, sheet.max_row + 1):
-        cell = sheet.cell(row=row, column=col_idx)
-        if style.number_format and (
-            cell.data_type in _NUMERIC_CELL_TYPES
-            or isinstance(cell.value, (int, float, datetime, date))
-        ):
-            cell.number_format = style.number_format
-        if alignment is not None:
-            cell.alignment = alignment
+    """Stamp number formats and alignment onto data cells of an open sheet."""
+    if not styles_by_header:
+        return
+    header_row = max(header_rows, 1)
+    for col_idx in range(1, sheet.max_column + 1):
+        header_label = ""
+        for row in range(header_row, 0, -1):
+            value = sheet.cell(row=row, column=col_idx).value
+            if value not in (None, ""):
+                header_label = str(value)
+                break
+        style = styles_by_header.get(header_label)
+        if style is None:
+            continue
+        alignment = Alignment(horizontal=style.alignment) if style.alignment else None
+        for row in range(header_row + 1, sheet.max_row + 1):
+            cell = sheet.cell(row=row, column=col_idx)
+            if style.number_format and (
+                cell.data_type in _NUMERIC_CELL_TYPES
+                or isinstance(cell.value, (int, float, datetime, date))
+            ):
+                cell.number_format = style.number_format
+            if alignment is not None:
+                cell.alignment = alignment
 
 
 def apply_column_display(
     workbook_bytes: bytes,
     styles_by_header: Mapping[str, ExcelColumnDisplay],
     header_rows: int = 1,
-    ordered_headers: Sequence[Any] | None = None,
-    index_columns: int = 0,
 ) -> bytes:
     """Stamp number formats and alignment onto data cells of the first sheet."""
     if not styles_by_header:
@@ -288,28 +338,7 @@ def apply_column_display(
     # xlsxwriter often omits a complete dimension; without this, only the
     # header row is visible to openpyxl and data cells stay unstyled.
     refresh_sheet_bounds(sheet)
-    header_row = max(header_rows, 1)
-    if ordered_headers is not None:
-        for offset, header in enumerate(ordered_headers):
-            style = styles_by_header.get(str(header))
-            if style is None:
-                continue
-            _stamp_column_style(
-                sheet, index_columns + offset + 1, header_row, style
-            )
-    else:
-        for col_idx in range(1, sheet.max_column + 1):
-            header_label = ""
-            for row in range(header_row, 0, -1):
-                value = sheet.cell(row=row, column=col_idx).value
-                if value not in (None, ""):
-                    header_label = str(value)
-                    break
-            style = styles_by_header.get(header_label)
-            if style is None:
-                continue
-            _stamp_column_style(sheet, col_idx, header_row, style)
-
+    stamp_column_display(sheet, styles_by_header, header_rows)
     output = io.BytesIO()
     workbook.save(output)
     return output.getvalue()

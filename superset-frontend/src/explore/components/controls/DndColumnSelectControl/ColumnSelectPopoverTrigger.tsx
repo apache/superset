@@ -53,6 +53,7 @@ interface ColumnSelectPopoverTriggerProps {
   disabledTabs?: Set<string>;
   metrics?: Metric[];
   selectedMetrics?: QueryFormMetric[];
+  popoverTitle?: ReactNode;
 }
 
 interface ColumnSelectPopoverTriggerInnerProps extends ColumnSelectPopoverTriggerProps {
@@ -70,6 +71,7 @@ const ColumnSelectPopoverTriggerInner = ({
   metrics,
   selectedMetrics,
   datasource,
+  popoverTitle: fixedPopoverTitle,
   ...props
 }: ColumnSelectPopoverTriggerInnerProps) => {
   const [popoverLabel, setPopoverLabel] = useState(defaultPopoverLabel);
@@ -163,6 +165,9 @@ const ColumnSelectPopoverTriggerInner = ({
   );
 
   const popoverTitle = useMemo(() => {
+    if (fixedPopoverTitle) {
+      return <span>{fixedPopoverTitle}</span>;
+    }
     if (disabledTabs?.has('saved') && disabledTabs?.has('sqlExpression')) {
       return <span>{t('Tooltip contents')}</span>;
     }
@@ -180,6 +185,7 @@ const ColumnSelectPopoverTriggerInner = ({
     onLabelChange,
     popoverLabel,
     disabledTabs,
+    fixedPopoverTitle,
   ]);
 
   return (

@@ -22,6 +22,7 @@ import { render, screen, waitFor } from 'spec/helpers/testing-library';
 import userEvent from '@testing-library/user-event';
 import downloadAsImage from 'src/utils/downloadAsImage';
 import downloadAsPdf from 'src/utils/downloadAsPdf';
+import exportPivotExcel from 'src/utils/downloadAsPivotExcel';
 import {
   useExploreAdditionalActionsMenu,
   getExportScreenshotMenuItems,
@@ -29,6 +30,7 @@ import {
 } from './index';
 import * as exploreUtils from 'src/explore/exploreUtils';
 import { Slice } from 'src/types/Chart';
+import { chart } from 'src/components/Chart/chartReducer';
 
 jest.mock('src/explore/exploreUtils', () => ({
   __esModule: true,
@@ -45,6 +47,10 @@ jest.mock('src/utils/downloadAsPdf', () => ({
   __esModule: true,
   default: jest.fn(() => jest.fn()),
 }));
+jest.mock('src/utils/downloadAsPivotExcel', () => ({
+  __esModule: true,
+  default: jest.fn(),
+}));
 
 const mockDownloadAsImage = downloadAsImage as jest.MockedFunction<
   typeof downloadAsImage
@@ -56,12 +62,14 @@ const mockDownloadAsPdf = downloadAsPdf as jest.MockedFunction<
 const mockExportChart = exploreUtils.exportChart as jest.Mock;
 
 const mockAddDangerToast = jest.fn();
+const mockAddWarningToast = jest.fn();
 jest.mock('src/components/MessageToasts/withToasts', () => ({
   __esModule: true,
   default: (component: ComponentType) => component,
   useToasts: () => ({
     addDangerToast: mockAddDangerToast,
     addSuccessToast: jest.fn(),
+    addWarningToast: mockAddWarningToast,
   }),
 }));
 
@@ -100,7 +108,11 @@ const defaultProps = {
   setCurrentReportDeleting: jest.fn(),
 };
 
-type TestComponentProps = typeof defaultProps;
+type TestComponentProps = Omit<typeof defaultProps, 'latestQueryFormData'> & {
+  latestQueryFormData: typeof defaultProps.latestQueryFormData & {
+    query_mode?: string;
+  };
+};
 type HookParams = Parameters<typeof useExploreAdditionalActionsMenu>;
 
 const TestComponent = (props: TestComponentProps) => {
@@ -118,6 +130,102 @@ const TestComponent = (props: TestComponentProps) => {
 
   return <div>{menu}</div>;
 };
+
+test.each(['aggregate', 'raw', 'tree'])(
+  'Table V2 %s Export Current View availability',
+  async queryMode => {
+    render(
+      <TestComponent
+        {...defaultProps}
+        latestQueryFormData={{
+          datasource: '1__table',
+          viz_type: 'ag-grid-table',
+          query_mode: queryMode,
+        }}
+      />,
+      { useRedux: true },
+    );
+    expect(await screen.findByText('Data Export Options')).toBeInTheDocument();
+    await userEvent.hover(screen.getByText('Data Export Options'));
+    await screen.findByText('Export All Data');
+    if (queryMode === 'tree')
+      expect(screen.queryByText('Export Current View')).not.toBeInTheDocument();
+    else
+      expect(
+        await screen.findByText('Export Current View'),
+      ).toBeInTheDocument();
+  },
+);
+
+const viewQueryUser = {
+  userId: 1,
+  username: 'viewer',
+  permissions: {},
+  roles: { Viewer: [['can_view_query', 'Dashboard']] },
+};
+
+test.each([
+  { name: 'with', user: viewQueryUser, shown: true },
+  {
+    name: 'without',
+    user: {
+      ...viewQueryUser,
+      roles: { Viewer: [['can_explore', 'Superset']] },
+    },
+    shown: false,
+  },
+])(
+  'View query and Run in SQL Lab are offered $name can_view_query',
+  async ({ user, shown }) => {
+    render(<TestComponent {...defaultProps} />, {
+      useRedux: true,
+      initialState: { user, explore: {} },
+    });
+    // Anchor on an entry every user gets, so the absence checks below run
+    // against a rendered menu.
+    expect(await screen.findByText('Data Export Options')).toBeInTheDocument();
+    if (shown) {
+      expect(screen.getByText('View query')).toBeInTheDocument();
+      expect(screen.getByText('Run in SQL Lab')).toBeInTheDocument();
+    } else {
+      expect(screen.queryByText('View query')).not.toBeInTheDocument();
+      expect(screen.queryByText('Run in SQL Lab')).not.toBeInTheDocument();
+    }
+  },
+);
+
+test('View query uses the saved Explore chart when form data omits slice_id', async () => {
+  const request = '-- SQL\nSELECT saved_explore_chart';
+  render(
+    <TestComponent
+      {...defaultProps}
+      latestQueryFormData={{
+        datasource: '12__semantic_view',
+        viz_type: 'table',
+      }}
+    />,
+    {
+      useRedux: true,
+      initialState: {
+        explore: {},
+        user: viewQueryUser,
+        charts: {
+          0: {
+            ...chart,
+            queriesResponse: [{ query: '-- SQL\nSELECT unrelated' }],
+          },
+          1: { ...chart, id: 1, queriesResponse: [{ query: request }] },
+        },
+      },
+    },
+  );
+  await userEvent.click(await screen.findByText('View query'));
+  await waitFor(() =>
+    expect(screen.getByRole('dialog').querySelector('pre')?.textContent).toBe(
+      request,
+    ),
+  );
+});
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -311,6 +419,46 @@ test('Export Current View CSV takes the client path for a filter that matches ze
   });
 });
 
+test('Export Current View JSON keeps BigInt row values instead of throwing', async () => {
+  const createObjectURL = jest.fn((_blob: Blob) => 'blob:current-view');
+  global.URL.createObjectURL = createObjectURL;
+  global.URL.revokeObjectURL = jest.fn();
+
+  render(
+    <TestComponent
+      {...defaultProps}
+      latestQueryFormData={{
+        datasource: '1__table',
+        viz_type: 'table',
+      }}
+      ownState={{
+        clientView: {
+          // json-bigint decodes integers above 2^53 as native BigInt values.
+          rows: [{ id: 9007199254740993n }],
+          columns: [{ key: 'id', label: 'ID' }],
+        },
+      }}
+    />,
+    { useRedux: true },
+  );
+
+  await userEvent.hover(await screen.findByText('Data Export Options'));
+  await userEvent.hover(await screen.findByText('Export Current View'));
+  await userEvent.click(await screen.findByText('Export to .JSON'));
+
+  await waitFor(() => {
+    expect(createObjectURL).toHaveBeenCalled();
+  });
+  const [[blob]] = createObjectURL.mock.calls;
+  const text = await new Promise<string>(resolve => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.readAsText(blob);
+  });
+  expect(JSON.parse(text).data).toEqual([{ id: '9007199254740993' }]);
+  expect(mockExportChart).not.toHaveBeenCalled();
+});
+
 const CHART_SELECTOR = '.panel-body .chart-container';
 const SLICE_NAME = 'My chart';
 const CHART_ID = 42;
@@ -319,6 +467,7 @@ const domEvent = {} as React.MouseEvent;
 const buildScreenshotItems = () => {
   const setIsDropdownVisible = jest.fn();
   const dispatch = jest.fn();
+  const addWarningToast = jest.fn();
   const items = getExportScreenshotMenuItems({
     chartSelector: CHART_SELECTOR,
     sliceName: SLICE_NAME,
@@ -330,8 +479,9 @@ const buildScreenshotItems = () => {
     transparentKey: 'export_png_transparent',
     solidKey: 'export_png_solid',
     pdfKey: 'export_pdf',
+    addWarningToast,
   }) as any[];
-  return { items, setIsDropdownVisible, dispatch };
+  return { items, setIsDropdownVisible, dispatch, addWarningToast };
 };
 
 test('getExportScreenshotMenuItems builds the PNG submenu and PDF item with the provided keys', () => {
@@ -346,7 +496,8 @@ test('getExportScreenshotMenuItems builds the PNG submenu and PDF item with the 
 });
 
 test('getExportScreenshotMenuItems transparent option downloads a transparent PNG and dispatches a log event', () => {
-  const { items, setIsDropdownVisible, dispatch } = buildScreenshotItems();
+  const { items, setIsDropdownVisible, dispatch, addWarningToast } =
+    buildScreenshotItems();
 
   items[0].children[0].onClick({ domEvent });
 
@@ -356,13 +507,15 @@ test('getExportScreenshotMenuItems transparent option downloads a transparent PN
     true,
     expect.anything(),
     { format: 'png', backgroundType: 'transparent' },
+    addWarningToast,
   );
   expect(setIsDropdownVisible).toHaveBeenCalledWith(false);
   expect(dispatch).toHaveBeenCalledTimes(1);
 });
 
 test('getExportScreenshotMenuItems solid option downloads a solid PNG and dispatches a log event', () => {
-  const { items, setIsDropdownVisible, dispatch } = buildScreenshotItems();
+  const { items, setIsDropdownVisible, dispatch, addWarningToast } =
+    buildScreenshotItems();
 
   items[0].children[1].onClick({ domEvent });
 
@@ -372,13 +525,15 @@ test('getExportScreenshotMenuItems solid option downloads a solid PNG and dispat
     true,
     expect.anything(),
     { format: 'png', backgroundType: 'solid' },
+    addWarningToast,
   );
   expect(setIsDropdownVisible).toHaveBeenCalledWith(false);
   expect(dispatch).toHaveBeenCalledTimes(1);
 });
 
 test('getExportScreenshotMenuItems PDF option calls downloadAsPdf and dispatches a log event', () => {
-  const { items, setIsDropdownVisible, dispatch } = buildScreenshotItems();
+  const { items, setIsDropdownVisible, dispatch, addWarningToast } =
+    buildScreenshotItems();
 
   items[1].onClick({ domEvent });
 
@@ -386,6 +541,7 @@ test('getExportScreenshotMenuItems PDF option calls downloadAsPdf and dispatches
     CHART_SELECTOR,
     SLICE_NAME,
     true,
+    addWarningToast,
   );
   expect(setIsDropdownVisible).toHaveBeenCalledWith(false);
   expect(dispatch).toHaveBeenCalledTimes(1);
@@ -413,14 +569,14 @@ const adminUser = {
   userId: 1,
   username: 'admin',
   permissions: {},
-  roles: { Admin: [] },
+  roles: { Admin: [['can_view_query', 'Dashboard']] },
 };
 
 const gammaUser = {
   userId: 2,
   username: 'gamma',
   permissions: {},
-  roles: { Gamma: [] },
+  roles: { Gamma: [['can_view_query', 'Dashboard']] },
 };
 
 test('an admin sees version history on a chart that has no editors', async () => {
@@ -456,4 +612,129 @@ test('the item stays hidden while the feature flag is off', async () => {
 
   await screen.findByText('View query');
   expect(screen.queryByText('View version history')).not.toBeInTheDocument();
+});
+
+test('Export All Data JPEG screenshot passes addWarningToast to downloadAsImage', async () => {
+  render(<TestComponent {...defaultProps} />, {
+    useRedux: true,
+    initialState: { explore: { can_export_image: true } },
+  });
+
+  await userEvent.hover(await screen.findByText('Data Export Options'));
+  await userEvent.hover(await screen.findByText('Export All Data'));
+  await userEvent.click(await screen.findByText('Export screenshot (jpeg)'));
+
+  expect(mockDownloadAsImage).toHaveBeenCalledWith(
+    expect.any(String),
+    'Test Chart',
+    true,
+    expect.anything(),
+    undefined,
+    mockAddWarningToast,
+  );
+});
+
+test('A Big Number chart keeps only the image exports in Data Export Options', async () => {
+  render(
+    <TestComponent
+      {...defaultProps}
+      latestQueryFormData={{
+        datasource: '1__table',
+        viz_type: 'big_number_total',
+      }}
+    />,
+    {
+      useRedux: true,
+      initialState: { explore: { can_export_image: true } },
+    },
+  );
+
+  await userEvent.hover(await screen.findByText('Data Export Options'));
+  await userEvent.hover(await screen.findByText('Export All Data'));
+  expect(
+    await screen.findByText('Export screenshot (jpeg)'),
+  ).toBeInTheDocument();
+  expect(screen.getByText('Export screenshot (png)')).toBeInTheDocument();
+  expect(screen.queryByText('Export to .CSV')).not.toBeInTheDocument();
+  expect(screen.queryByText('Export to Excel')).not.toBeInTheDocument();
+  expect(screen.queryByText('Export as PDF')).not.toBeInTheDocument();
+  expect(screen.queryByText('Export to .JSON')).not.toBeInTheDocument();
+});
+
+test('A Big Number chart keeps only the image exports in Export Current View', async () => {
+  render(
+    <TestComponent
+      {...defaultProps}
+      latestQueryFormData={{
+        datasource: '1__table',
+        viz_type: 'big_number_total',
+      }}
+    />,
+    {
+      useRedux: true,
+      initialState: { explore: { can_export_image: true } },
+    },
+  );
+
+  await userEvent.hover(await screen.findByText('Data Export Options'));
+  await userEvent.hover(await screen.findByText('Export Current View'));
+  expect(
+    await screen.findByText('Export screenshot (jpeg)'),
+  ).toBeInTheDocument();
+  expect(screen.getByText('Export screenshot (png)')).toBeInTheDocument();
+  expect(screen.queryByText('Export to .CSV')).not.toBeInTheDocument();
+  expect(screen.queryByText('Export to Excel')).not.toBeInTheDocument();
+  expect(screen.queryByText('Export as PDF')).not.toBeInTheDocument();
+  expect(screen.queryByText('Export to .JSON')).not.toBeInTheDocument();
+});
+
+test('A Big Number with Trendline chart keeps its data exports', async () => {
+  render(
+    <TestComponent
+      {...defaultProps}
+      latestQueryFormData={{
+        datasource: '1__table',
+        viz_type: 'big_number',
+      }}
+    />,
+    {
+      useRedux: true,
+      initialState: { explore: { can_export_image: true } },
+    },
+  );
+
+  await userEvent.hover(await screen.findByText('Data Export Options'));
+  await userEvent.hover(await screen.findByText('Export All Data'));
+  expect(await screen.findByText('Export to .CSV')).toBeInTheDocument();
+});
+
+test('Export to Pivoted Excel finds the pivot table of an unsaved chart', async () => {
+  const mockGetChartKey = exploreUtils.getChartKey as jest.Mock;
+  const { getChartKey: actualGetChartKey } = jest.requireActual(
+    'src/explore/exploreUtils',
+  );
+  mockGetChartKey.mockImplementation(actualGetChartKey);
+  try {
+    render(
+      <TestComponent {...defaultProps} slice={undefined as unknown as Slice} />,
+      {
+        useRedux: true,
+        initialState: {
+          explore: { form_data: { viz_type: 'pivot_table_v2' } },
+        },
+      },
+    );
+
+    await userEvent.hover(await screen.findByText('Data Export Options'));
+    await userEvent.hover(await screen.findByText('Export All Data'));
+    await userEvent.click(await screen.findByText('Export to Pivoted Excel'));
+
+    expect(exportPivotExcel).toHaveBeenCalledWith(
+      '#chart-id-0 .pvtTable',
+      'pivoted_xlsx',
+      mockAddWarningToast,
+    );
+  } finally {
+    mockGetChartKey.mockImplementation(() => 'test_chart_key');
+  }
 });

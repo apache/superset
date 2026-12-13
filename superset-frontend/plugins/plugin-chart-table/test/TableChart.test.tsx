@@ -36,6 +36,7 @@ import {
 import { cloneDeep } from 'lodash-es';
 import {
   type DataMask,
+  DatasourceType,
   QueryMode,
   TimeGranularity,
   SMART_DATE_ID,
@@ -49,6 +50,7 @@ import { GenericDataType } from '@apache-superset/core/common';
 import transformProps from '../src/transformProps';
 import testData from './testData';
 import { ProviderWrapper } from './testHelpers';
+import { TableChartFormData } from '../src/types';
 
 const expectValidAriaLabels = (container: HTMLElement) => {
   const allCells = container.querySelectorAll('tbody td');
@@ -76,6 +78,271 @@ const expectValidAriaLabels = (container: HTMLElement) => {
     expect(referencedHeader).toBeTruthy();
   });
 };
+
+test.each(
+  [DatasourceType.Table, DatasourceType.SemanticView].flatMap(datasourceType =>
+    (['sort', 'search', 'filters'] as const).flatMap(change =>
+      [2, 3].map(page => [datasourceType, change, page] as const),
+    ),
+  ),
+)(
+  '%s Table resets paging after a %s change from page %s',
+  async (datasourceType, change, startingPage) => {
+    const records = Array.from({ length: 30 }, (_, index) => ({
+      name: `User ${String(index + 1).padStart(2, '0')}`,
+      sum__num: index + 1,
+    }));
+    const setDataMask = jest.fn();
+    const renderChart = (
+      rows = records,
+      formData: Partial<TableChartFormData> = {},
+    ) => (
+      <ProviderWrapper>
+        <TableChart
+          {...transformProps({
+            ...testData.basic,
+            datasource: { ...testData.basic.datasource, type: datasourceType },
+            rawFormData: {
+              ...testData.basic.rawFormData,
+              datasource: `1__${datasourceType}`,
+              page_length: 10,
+              include_search: true,
+              metrics: ['sum__num'],
+              groupby: ['name'],
+              ...formData,
+            },
+            queriesData: [
+              {
+                ...testData.basic.queriesData[0],
+                colnames: ['name', 'sum__num'],
+                coltypes: [GenericDataType.String, GenericDataType.Numeric],
+                data: rows,
+              },
+            ],
+            hooks: { setDataMask },
+          })}
+          sticky={false}
+        />
+      </ProviderWrapper>
+    );
+    const { container, rerender } = render(renderChart());
+    const goToLaterPage = () => {
+      // jsdom does not measure the pagination bar's sticky height.
+      fireEvent.click(
+        container.querySelector(`button[aria-label="${startingPage}"]`)!,
+      );
+      expect(container.querySelector('li.active button')).toHaveTextContent(
+        String(startingPage),
+      );
+    };
+    const expectFirstPage = async () => {
+      await waitFor(() =>
+        expect(container.querySelector('li.active button')).toHaveTextContent(
+          '1',
+        ),
+      );
+    };
+
+    goToLaterPage();
+    rerender(renderChart(records.map(row => ({ ...row }))));
+    expect(container.querySelector('li.active button')).toHaveTextContent(
+      String(startingPage),
+    );
+    expect(
+      screen.getByText(`User ${startingPage === 2 ? '11' : '21'}`),
+    ).toBeInTheDocument();
+
+    if (change === 'sort') {
+      fireEvent.click(
+        within(container.querySelector('thead')!).getByText('name'),
+      );
+    } else if (change === 'search') {
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: '1' } });
+    } else {
+      rerender(
+        renderChart(records.slice(0, 20), {
+          extra_form_data: {
+            filters: [
+              {
+                col: 'name',
+                op: 'IN',
+                val: records.slice(0, 20).map(row => row.name),
+              },
+            ],
+          },
+        }),
+      );
+    }
+    await expectFirstPage();
+    const firstRow = { sort: 'User 30', search: 'User 10', filters: 'User 01' }[
+      change
+    ];
+    expect(screen.getByText(firstRow)).toBeInTheDocument();
+  },
+);
+
+test.each([
+  [DatasourceType.Table, 'refresh'],
+  [DatasourceType.SemanticView, 'refresh'],
+  [DatasourceType.Table, 'filters'],
+  [DatasourceType.SemanticView, 'filters'],
+] as const)(
+  '%s Table distinguishes same-question refresh from changed filters (%s)',
+  async (datasourceType, change) => {
+    const records = Array.from({ length: 30 }, (_, index) => ({
+      name: `User ${index + 1}`,
+      sum__num: index,
+    }));
+    const setDataMask = jest.fn();
+    const renderChart = (
+      rows = records,
+      extra: Partial<TableChartFormData> = {},
+    ) => (
+      <ProviderWrapper>
+        <TableChart
+          {...transformProps({
+            ...testData.basic,
+            datasource: { ...testData.basic.datasource, type: datasourceType },
+            rawFormData: {
+              ...testData.basic.rawFormData,
+              datasource: `1__${datasourceType}`,
+              page_length: 10,
+              metrics: ['sum__num'],
+              groupby: ['name'],
+              ...extra,
+            },
+            queriesData: [
+              {
+                ...testData.basic.queriesData[0],
+                colnames: ['name', 'sum__num'],
+                coltypes: [GenericDataType.String, GenericDataType.Numeric],
+                data: rows,
+              },
+            ],
+            hooks: { setDataMask },
+          })}
+          sticky={false}
+        />
+      </ProviderWrapper>
+    );
+    const { container, rerender } = render(renderChart());
+    fireEvent.click(container.querySelector('button[aria-label="2"]')!);
+    expect(screen.getByText('User 11')).toBeInTheDocument();
+    const refreshed = records.map(row => ({
+      ...row,
+      sum__num: row.sum__num + 100,
+    }));
+    if (change === 'refresh') {
+      rerender(renderChart(refreshed));
+      expect(container.querySelector('li.active button')).toHaveTextContent(
+        '2',
+      );
+      expect(screen.getByText('User 11')).toBeInTheDocument();
+    } else {
+      rerender(
+        renderChart(records, {
+          extra_form_data: { filters: [{ col: 'name', op: 'IS NOT NULL' }] },
+        }),
+      );
+      await waitFor(() =>
+        expect(container.querySelector('li.active button')).toHaveTextContent(
+          '1',
+        ),
+      );
+      expect(screen.getByText('User 1')).toBeInTheDocument();
+    }
+  },
+);
+
+test.each([DatasourceType.Table, DatasourceType.SemanticView])(
+  '%s Table resets server pagination when sorting',
+  datasourceType => {
+    const setDataMask = jest.fn();
+    const props = transformProps({
+      ...testData.basic,
+      datasource: { ...testData.basic.datasource, type: datasourceType },
+      rawFormData: {
+        ...testData.basic.rawFormData,
+        datasource: `1__${datasourceType}`,
+        server_pagination: true,
+        server_page_length: 10,
+      },
+      ownState: { currentPage: 2, pageSize: 10 },
+      hooks: { setDataMask },
+    });
+    const { container } = render(
+      <ProviderWrapper>
+        <TableChart {...props} sticky={false} />
+      </ProviderWrapper>,
+    );
+    fireEvent.click(
+      within(container.querySelector('thead')!).getByText('name'),
+    );
+    expect(setDataMask).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        ownState: expect.objectContaining({
+          currentPage: 0,
+          pageSize: 10,
+          sortBy: expect.any(Array),
+        }),
+      }),
+    );
+  },
+);
+
+test.each([DatasourceType.Table, DatasourceType.SemanticView])(
+  '%s Table resets the server page when changing the search column',
+  async datasourceType => {
+    const setDataMask = jest.fn();
+    const props = transformProps({
+      ...testData.basic,
+      datasource: { ...testData.basic.datasource, type: datasourceType },
+      rawFormData: {
+        ...testData.basic.rawFormData,
+        datasource: `1__${datasourceType}`,
+        server_pagination: true,
+        include_search: true,
+        server_page_length: 10,
+      },
+      queriesData: [
+        {
+          ...testData.basic.queriesData[0],
+          colnames: ['name', 'city'],
+          coltypes: [GenericDataType.String, GenericDataType.String],
+          data: [{ name: 'Michael', city: 'Paris' }],
+        },
+      ],
+      ownState: {
+        currentPage: 2,
+        pageSize: 10,
+        searchColumn: 'name',
+        searchText: 'Mich',
+      },
+      hooks: { setDataMask },
+    });
+    render(
+      <ProviderWrapper>
+        <TableChart {...props} sticky={false} />
+      </ProviderWrapper>,
+    );
+    fireEvent.mouseDown(screen.getByRole('combobox'));
+    fireEvent.click(
+      await screen.findByText('city', {
+        selector: '.ant-select-item-option-content',
+      }),
+    );
+    expect(setDataMask).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        ownState: expect.objectContaining({
+          currentPage: 0,
+          pageSize: 10,
+          searchColumn: 'city',
+          searchText: '',
+        }),
+      }),
+    );
+  },
+);
 
 test('sanitizeHeaderId should sanitize percent sign', () => {
   expect(sanitizeHeaderId('%pct_nice')).toBe('percentpct_nice');
@@ -181,6 +448,175 @@ test('transformProps retains percentage rules with automatic bounds under server
   expect(formatter?.getColorFromValue(2467063)).toBe('#FF0000FF');
 });
 
+test('defaults header groups to an empty list', () => {
+  const props = { ...transformProps(testData.basic) };
+  delete (props as { headerGroups?: unknown }).headerGroups;
+
+  const { container } = render(<TableChart {...props} sticky={false} />);
+  expect(container.querySelector('table')).toBeInTheDocument();
+  expect(
+    Array.from(container.querySelectorAll('thead th')).some(
+      th => th.textContent === 'Metrics',
+    ),
+  ).toBe(false);
+});
+
+test('renders time comparison grouping headers without configured header groups', () => {
+  const props = {
+    ...transformProps(testData.comparison),
+    headerGroups: [],
+  };
+
+  const { container } = render(<TableChart {...props} sticky={false} />);
+  const groupRow = container.querySelector('thead tr');
+  expect(groupRow).toBeInTheDocument();
+  expect(groupRow?.textContent).toMatch(/metric_1|Metric/);
+  expect(container.querySelector('.anticon-minus-circle')).toBeInTheDocument();
+});
+
+test('does not show a comparison hide toggle when a group spans mixed comparison keys', () => {
+  const base = transformProps(testData.comparison);
+  const mainColumn = base.columns.find(column => column.label === 'Main');
+  const hashColumns = base.columns.filter(column => column.label === '#');
+  if (!mainColumn || hashColumns.length < 2) {
+    throw new Error('expected Main and hash columns for two metrics');
+  }
+
+  const props = {
+    ...base,
+    headerGroups: [
+      {
+        id: 'mixed',
+        label: 'Mixed',
+        columns: [mainColumn.key, hashColumns[1].key],
+      },
+    ],
+  };
+
+  const { container } = render(<TableChart {...props} sticky={false} />);
+  const mixedHeader = Array.from(container.querySelectorAll('thead th')).find(
+    header => header.textContent === 'Mixed',
+  );
+
+  expect(mixedHeader).toBeDefined();
+  expect(mixedHeader?.querySelector('.anticon-minus-circle')).toBeNull();
+});
+
+test('does not hide a dimension whose name starts with a comparison prefix', () => {
+  const base = transformProps(testData.comparison);
+  const hashColumn = base.columns.find(column => column.label === '#');
+  if (!hashColumn) {
+    throw new Error('expected a comparison hash column');
+  }
+
+  const props = {
+    ...base,
+    headerGroups: [],
+    columns: [
+      {
+        ...hashColumn,
+        key: 'Main Street',
+        label: 'Main Street',
+        isMetric: false,
+        isPercentMetric: false,
+        isNumeric: false,
+      },
+      { ...hashColumn, key: '# Street', label: '#', originalLabel: 'Street' },
+      { ...hashColumn, key: '△ Street', label: '△', originalLabel: 'Street' },
+    ],
+  };
+
+  const { container } = render(<TableChart {...props} sticky={false} />);
+  const hideToggle = container.querySelector('.anticon-minus-circle');
+  expect(hideToggle).toBeInTheDocument();
+
+  fireEvent.click(hideToggle as Element);
+
+  expect(
+    Array.from(container.querySelectorAll('thead th')).some(
+      header => header.textContent === 'Main Street',
+    ),
+  ).toBe(true);
+});
+
+test('keeps comparison column hide toggles when time comparison header groups are present', () => {
+  const props = transformProps(testData.comparison);
+
+  const { container } = render(<TableChart {...props} sticky={false} />);
+  const hideToggle = container.querySelector('.anticon-minus-circle');
+  expect(hideToggle).toBeInTheDocument();
+
+  fireEvent.click(hideToggle as Element);
+  const showToggle = container.querySelector('.anticon-plus-circle');
+  expect(showToggle).toBeInTheDocument();
+
+  fireEvent.click(showToggle as Element);
+  expect(container.querySelector('.anticon-minus-circle')).toBeInTheDocument();
+});
+
+test('marks dimension header groups and applies label alignment', () => {
+  const props = {
+    ...transformProps(testData.basic),
+    headerGroups: [
+      {
+        id: 'dims',
+        label: 'Dims',
+        columns: ['name'],
+        labelAlign: 'left' as const,
+      },
+    ],
+  };
+
+  const { container } = render(<TableChart {...props} sticky={false} />);
+  const dimHeader = Array.from(container.querySelectorAll('thead th')).find(
+    th => th.textContent === 'Dims',
+  );
+
+  expect(dimHeader).toBeDefined();
+  expect(dimHeader?.getAttribute('data-dimension-separator')).toBe('true');
+  expect(dimHeader?.getAttribute('style')).toContain('left');
+});
+
+test('renders multi-level header groups above column names', () => {
+  const props = {
+    ...transformProps(testData.basic),
+    headerGroups: [
+      {
+        id: 'metrics',
+        label: 'Metrics',
+        columns: [],
+        children: [
+          {
+            id: 'totals',
+            label: 'Totals',
+            columns: ['sum__num'],
+          },
+        ],
+      },
+    ],
+  };
+
+  const { container } = render(<TableChart {...props} sticky={false} />);
+  const headerRows = container.querySelectorAll('thead tr');
+
+  expect(headerRows.length).toBeGreaterThanOrEqual(3);
+  expect(headerRows[0].textContent).toContain('Metrics');
+  expect(headerRows[1].textContent).toContain('Totals');
+  expect(
+    Array.from(headerRows[0].querySelectorAll('th')).some(
+      th => th.textContent === 'Metrics',
+    ),
+  ).toBe(true);
+
+  const extraHeaderCells = headerRows[0].querySelectorAll('th');
+  extraHeaderCells.forEach(th => {
+    if (th.textContent !== 'Metrics') {
+      expect(th.getAttribute('data-dimension-separator')).toBe('true');
+      expect(Number(th.getAttribute('rowspan') ?? '1')).toBe(1);
+    }
+  });
+});
+
 describe('plugin-chart-table', () => {
   describe('transformProps', () => {
     test('should parse pageLength to pageSize', () => {
@@ -221,6 +657,118 @@ describe('plugin-chart-table', () => {
       expect(String(parsedDate)).toBe('2020-01-01 12:34:56');
       expect(parsedDate.getTime()).toBe(1577882096000);
     });
+
+    test('does not remap a real Previous revenue column onto Main revenue', () => {
+      const { columns } = transformProps({
+        ...testData.basic,
+        queriesData: [
+          {
+            ...testData.basic.queriesData[0],
+            colnames: ['Main revenue', 'Previous revenue', '# revenue'],
+            coltypes: [
+              GenericDataType.Numeric,
+              GenericDataType.Numeric,
+              GenericDataType.Numeric,
+            ],
+            data: [
+              {
+                'Main revenue': 10,
+                'Previous revenue': 8,
+                '# revenue': 2,
+              },
+            ],
+          },
+        ],
+        rawFormData: {
+          ...testData.basic.rawFormData,
+          column_config: {
+            'Previous revenue': { customColumnName: 'Prior' },
+          },
+        },
+      });
+
+      expect(
+        columns.find(col => col.key === 'Previous revenue')?.config,
+      ).toEqual(expect.objectContaining({ customColumnName: 'Prior' }));
+      expect(columns.find(col => col.key === 'Main revenue')?.config).toEqual(
+        {},
+      );
+    });
+
+    test('does not apply a dropped Previous revenue dataset column config to Main revenue', () => {
+      const { columns } = transformProps({
+        ...testData.basic,
+        datasource: {
+          ...testData.basic.datasource,
+          columns: [{ column_name: 'Previous revenue' }],
+        },
+        queriesData: [
+          {
+            ...testData.basic.queriesData[0],
+            colnames: ['Main revenue', '# revenue'],
+            coltypes: [GenericDataType.Numeric, GenericDataType.Numeric],
+            data: [{ 'Main revenue': 10, '# revenue': 2 }],
+          },
+        ],
+        rawFormData: {
+          ...testData.basic.rawFormData,
+          column_config: {
+            'Previous revenue': { visible: false },
+          },
+        },
+      });
+
+      expect(columns.find(col => col.key === 'Main revenue')?.config).toEqual(
+        {},
+      );
+    });
+
+    test('applies legacy Time column_config to the __timestamp column', () => {
+      const { columns } = transformProps({
+        ...testData.basic,
+        rawFormData: {
+          ...testData.basic.rawFormData,
+          column_config: {
+            Time: { customColumnName: 'Date', d3TimeFormat: '%Y' },
+          },
+        },
+      });
+      const timestampColumn = columns.find(col => col.key === '__timestamp');
+
+      expect(timestampColumn?.config).toEqual(
+        expect.objectContaining({
+          customColumnName: 'Date',
+          d3TimeFormat: '%Y',
+        }),
+      );
+    });
+
+    test('does not apply a dropped Time dataset column config to __timestamp', () => {
+      const { columns } = transformProps({
+        ...testData.basic,
+        datasource: {
+          ...testData.basic.datasource,
+          columns: [
+            {
+              column_name: 'Time',
+              type: 'TIMESTAMP',
+              type_generic: GenericDataType.Temporal,
+            },
+          ],
+        },
+        rawFormData: {
+          ...testData.basic.rawFormData,
+          column_config: {
+            Time: { customColumnName: 'Date', d3TimeFormat: '%Y' },
+          },
+        },
+      });
+
+      expect(columns.find(col => col.key === '__timestamp')?.config).toEqual(
+        {},
+      );
+    });
+
     test('should process comparison columns when time_compare and comparison_type are set', () => {
       const transformedProps = transformProps(testData.comparison);
       const comparisonColumns = transformedProps.columns.filter(
@@ -241,6 +789,163 @@ describe('plugin-chart-table', () => {
       expect(comparisonColumns.some(col => col.label === '#')).toBe(true);
       expect(comparisonColumns.some(col => col.label === '△')).toBe(true);
       expect(comparisonColumns.some(col => col.label === '%')).toBe(true);
+    });
+
+    test('should label percent-metric time comparison groups from verboseMap', () => {
+      const transformedProps = transformProps({
+        ...testData.comparison,
+        datasource: {
+          ...testData.comparison.datasource,
+          verboseMap: {
+            metric_1: 'Metric 1',
+            percent_metric_1: 'Percent Metric 1',
+          },
+        },
+        queriesData: [
+          {
+            ...testData.comparison.queriesData[0],
+            data: [
+              {
+                metric_1: 100,
+                metric_2: 200,
+                '%percent_metric_1': 0.5,
+                date: '2023-01-01',
+              },
+            ],
+            colnames: ['metric_1', 'metric_2', '%percent_metric_1', 'date'],
+            coltypes: [
+              GenericDataType.Numeric,
+              GenericDataType.Numeric,
+              GenericDataType.Numeric,
+              GenericDataType.Temporal,
+            ],
+          },
+          testData.comparison.queriesData[1],
+        ],
+      });
+
+      expect(
+        transformedProps.headerGroups?.find(
+          group => group.id === 'time-compare-metric_1',
+        )?.label,
+      ).toBe('Metric 1');
+      expect(
+        transformedProps.headerGroups?.find(
+          group => group.id === 'time-compare-%percent_metric_1',
+        )?.label,
+      ).toBe('%Percent Metric 1');
+    });
+
+    test('should not create time comparison header groups for non-numeric metrics', () => {
+      const transformedProps = transformProps({
+        ...testData.comparison,
+        rawFormData: {
+          ...testData.comparison.rawFormData,
+          metrics: ['metric_1', 'name_metric'],
+          percent_metrics: [],
+          header_groups: [
+            {
+              id: 'time-compare-name_metric',
+              label: 'name_metric',
+              columns: [
+                'Main name_metric',
+                '# name_metric',
+                '△ name_metric',
+                '% name_metric',
+              ],
+              source: 'time_compare',
+            },
+          ],
+        },
+        queriesData: [
+          {
+            ...testData.comparison.queriesData[0],
+            data: [{ metric_1: 100, name_metric: 'alpha', date: '2023-01-01' }],
+            colnames: ['metric_1', 'name_metric', 'date'],
+            coltypes: [
+              GenericDataType.Numeric,
+              GenericDataType.String,
+              GenericDataType.Temporal,
+            ],
+          },
+          testData.comparison.queriesData[1],
+        ],
+      });
+
+      expect(transformedProps.headerGroups?.map(group => group.id)).toEqual([
+        'time-compare-metric_1',
+      ]);
+    });
+
+    test('should derive header groups from time comparison when header_groups is empty', () => {
+      const transformedProps = transformProps(testData.comparison);
+
+      expect(transformedProps.headerGroups).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: 'time-compare-metric_1',
+            source: 'time_compare',
+          }),
+          expect.objectContaining({
+            id: 'time-compare-metric_2',
+            source: 'time_compare',
+          }),
+        ]),
+      );
+    });
+
+    test('should refresh time comparison header group labels from verboseMap', () => {
+      const transformedProps = transformProps({
+        ...testData.comparison,
+        datasource: {
+          ...testData.comparison.datasource,
+          verboseMap: {
+            metric_1: 'Metric 1',
+          },
+        },
+        rawFormData: {
+          ...testData.comparison.rawFormData,
+          header_groups: [
+            {
+              id: 'time-compare-metric_1',
+              label: 'Renamed metric',
+              columns: [
+                'Main metric_1',
+                '# metric_1',
+                '△ metric_1',
+                '% metric_1',
+              ],
+              source: 'time_compare',
+            },
+          ],
+        },
+      });
+
+      expect(
+        transformedProps.headerGroups?.find(
+          group => group.id === 'time-compare-metric_1',
+        )?.label,
+      ).toBe('Metric 1');
+    });
+
+    test('should drop time comparison header groups when time_compare is empty', () => {
+      const transformedProps = transformProps({
+        ...testData.comparison,
+        rawFormData: {
+          ...testData.comparison.rawFormData,
+          time_compare: [],
+          header_groups: [
+            {
+              id: 'time-compare-metric_1',
+              label: 'Metric 1',
+              columns: ['Main metric_1'],
+              source: 'time_compare',
+            },
+          ],
+        },
+      });
+
+      expect(transformedProps.headerGroups).toEqual([]);
     });
 
     test('should not process comparison columns when time_compare is empty', () => {
@@ -505,7 +1210,7 @@ describe('plugin-chart-table', () => {
           <TableChart {...transformProps(testData.basic)} sticky={false} />,
         );
 
-        const firstDataRow = screen.getAllByRole('rowgroup')[1];
+        const [, firstDataRow] = screen.getAllByRole('rowgroup');
         const cells = firstDataRow.querySelectorAll('td');
         expect(cells).toHaveLength(12);
         // Date is rendered as ISO string format
@@ -530,7 +1235,7 @@ describe('plugin-chart-table', () => {
           '1',
         );
 
-        const firstDataRow = screen.getAllByRole('rowgroup')[1];
+        const [, firstDataRow] = screen.getAllByRole('rowgroup');
         const cells = firstDataRow.querySelectorAll('td');
         expect(cells[0]).toHaveTextContent('Michael');
         expect(cells[2]).toHaveTextContent('12.346%');
@@ -864,7 +1569,7 @@ describe('plugin-chart-table', () => {
         expect(headerRows.length).toBe(2);
 
         // Get group headers from the first row (th elements with colSpan > 1 or group headers)
-        const groupHeaderRow = headerRows[0];
+        const [groupHeaderRow] = headerRows;
         const groupHeaders = groupHeaderRow.querySelectorAll('th');
 
         // Extract group header text content (filter out empty placeholder headers)
@@ -1097,7 +1802,7 @@ describe('plugin-chart-table', () => {
 
         // Row 2 should have a cell bar in value4 column (value: 100)
         const row2Cells = rows[1].querySelectorAll('td');
-        const value4Cell = row2Cells[4]; // 5th column (0-indexed)
+        const [, , , , value4Cell] = row2Cells; // 5th column (0-indexed)
         const value4Bar = value4Cell.querySelector('div.cell-bar');
         expect(value4Bar).toBeTruthy();
       });
@@ -1127,6 +1832,87 @@ describe('plugin-chart-table', () => {
         );
 
         expect(getComputedStyle(screen.getByText('Joe')).background).toBe(
+          'rgb(172, 225, 196)',
+        );
+        expect(getComputedStyle(screen.getByText('Michael')).background).toBe(
+          'rgba(0, 0, 0, 0)',
+        );
+      });
+
+      test('render color with two conditions joined by AND', () => {
+        render(
+          ProviderWrapper({
+            children: (
+              <TableChart
+                {...transformProps({
+                  ...testData.advanced,
+                  rawFormData: {
+                    ...testData.advanced.rawFormData,
+                    conditional_formatting: [
+                      {
+                        colorScheme: '#ACE1C4',
+                        column: 'name',
+                        operator: 'begins with',
+                        targetValue: 'M',
+                        additionalCondition: {
+                          column: 'sum__num',
+                          operator: '>',
+                          targetValue: 100000,
+                        },
+                      },
+                    ],
+                  },
+                })}
+              />
+            ),
+          }),
+        );
+
+        expect(getComputedStyle(screen.getByText('Michael')).background).toBe(
+          'rgb(172, 225, 196)',
+        );
+        expect(getComputedStyle(screen.getByText('Maria')).background).toBe(
+          'rgba(0, 0, 0, 0)',
+        );
+        expect(getComputedStyle(screen.getByText('Joe')).background).toBe(
+          'rgba(0, 0, 0, 0)',
+        );
+      });
+
+      test('render color with two conditions joined by OR', () => {
+        render(
+          ProviderWrapper({
+            children: (
+              <TableChart
+                {...transformProps({
+                  ...testData.advanced,
+                  rawFormData: {
+                    ...testData.advanced.rawFormData,
+                    conditional_formatting: [
+                      {
+                        colorScheme: '#ACE1C4',
+                        column: 'name',
+                        operator: 'begins with',
+                        targetValue: 'J',
+                        conditionJoin: 'OR',
+                        additionalCondition: {
+                          column: 'sum__num',
+                          operator: '<',
+                          targetValue: 20000,
+                        },
+                      },
+                    ],
+                  },
+                })}
+              />
+            ),
+          }),
+        );
+
+        expect(getComputedStyle(screen.getByText('Joe')).background).toBe(
+          'rgb(172, 225, 196)',
+        );
+        expect(getComputedStyle(screen.getByText('Maria')).background).toBe(
           'rgb(172, 225, 196)',
         );
         expect(getComputedStyle(screen.getByText('Michael')).background).toBe(
@@ -1858,7 +2644,7 @@ describe('plugin-chart-table', () => {
           (call: any[]) => call[0]?.filterState?.filters,
         );
         expect(crossFilterCall).toBeDefined();
-        const firstCallArg = crossFilterCall![0];
+        const [firstCallArg] = crossFilterCall!;
         // Should set the filter
         expect(firstCallArg.filterState.filters).toEqual({
           name: ['Michael'],
@@ -1901,17 +2687,27 @@ describe('plugin-chart-table', () => {
           (call: any[]) => call[0]?.filterState !== undefined,
         );
         expect(clearCall).toBeDefined();
-        const secondCallArg = clearCall![0];
+        const [secondCallArg] = clearCall!;
         // Should clear the filter
         expect(secondCallArg.filterState.filters).toBeNull();
         expect(secondCallArg.extraFormData.filters).toEqual([]);
       });
 
-      test('clicking a temporal numeric-string cell emits numeric cross-filter values', () => {
+      const clickTemporalNumericStringCell = (queryMode: QueryMode) => {
         const setDataMask = jest.fn<void, [DataMask]>();
         const timestamp = 1777248000000;
         const props = transformProps({
           ...testData.basic,
+          rawFormData: {
+            ...testData.basic.rawFormData,
+            query_mode: queryMode,
+            all_columns:
+              queryMode === QueryMode.Raw ? ['install_date'] : undefined,
+            groupby:
+              queryMode === QueryMode.Aggregate ? ['install_date'] : undefined,
+            time_grain_sqla: TimeGranularity.MONTH,
+            temporal_columns_lookup: { install_date: true },
+          },
           hooks: { setDataMask },
           emitCrossFilters: true,
         });
@@ -1946,11 +2742,26 @@ describe('plugin-chart-table', () => {
           call => call[0].filterState?.filters,
         );
         expect(crossFilterCall).toBeDefined();
-        expect(crossFilterCall?.[0].extraFormData?.filters).toEqual([
+        return crossFilterCall?.[0].extraFormData?.filters;
+      };
+
+      test('includes grain for an aggregated physical temporal column', () => {
+        expect(clickTemporalNumericStringCell(QueryMode.Aggregate)).toEqual([
           {
             col: 'install_date',
             op: 'IN',
-            val: [timestamp],
+            val: [1777248000000],
+            grain: TimeGranularity.MONTH,
+          },
+        ]);
+      });
+
+      test('omits grain for a raw temporal column', () => {
+        expect(clickTemporalNumericStringCell(QueryMode.Raw)).toEqual([
+          {
+            col: 'install_date',
+            op: 'IN',
+            val: [1777248000000],
           },
         ]);
       });
@@ -1987,7 +2798,7 @@ describe('plugin-chart-table', () => {
           (call: any[]) => call[0]?.filterState?.filters,
         );
         expect(crossFilterCall).toBeDefined();
-        const firstCallArg = crossFilterCall![0];
+        const [firstCallArg] = crossFilterCall!;
 
         // Now re-render with the filters from the first click
         // This simulates what happens via Redux in the real app
@@ -2101,7 +2912,7 @@ describe('plugin-chart-table', () => {
           metrics: ['sum__num'],
         };
 
-        const { data } = testData.basic.queriesData[0];
+        const [{ data }] = testData.basic.queriesData;
         const totalBeforeFilter = data.reduce(
           (sum, row) => sum + Number(row.sum__num || 0),
           0,
@@ -2294,7 +3105,7 @@ describe('plugin-chart-table', () => {
 
         await waitFor(() => {
           expect(screen.getByRole('textbox')).toHaveValue('Michael');
-          expect(screen.getByLabelText('Search records')).toHaveValue(
+          expect(screen.getByLabelText('Search 0 records')).toHaveValue(
             'Michael',
           );
         });
@@ -2529,6 +3340,79 @@ describe('plugin-chart-table', () => {
       expect(activePage).toHaveTextContent('2');
     });
 
+    // The pagination footer height is measured via `clientHeight` and
+    // subtracted from the scrollable body height, so the default `<ul>`
+    // margins must be reset or the body shrinks and leaves empty space.
+    test('resets the default list margins on the client-side pagination bar', () => {
+      const data30 = Array.from({ length: 30 }, (_, i) => ({
+        name: `User ${i + 1}`,
+        sum__num: (i + 1) * 100,
+      }));
+      const props = transformProps({
+        ...testData.basic,
+        rawFormData: {
+          ...testData.basic.rawFormData,
+          page_length: 10,
+          metrics: ['sum__num'],
+          groupby: ['name'],
+        },
+        queriesData: [
+          {
+            ...testData.basic.queriesData[0],
+            colnames: ['name', 'sum__num'],
+            coltypes: [GenericDataType.String, GenericDataType.Numeric],
+            data: data30,
+          },
+        ],
+      });
+
+      const { container } = render(
+        <ProviderWrapper>
+          <TableChart {...props} sticky={false} />
+        </ProviderWrapper>,
+      );
+
+      const paginationList = container.querySelector(
+        '.dt-pagination .pagination',
+      );
+      expect(paginationList).not.toBeNull();
+      const style = getComputedStyle(paginationList as HTMLElement);
+      expect(style.marginTop).toBe('0px');
+      expect(style.marginBottom).toBe('0px');
+    });
+
+    test('resets the default list margins on the server-side pagination bar', () => {
+      const props = transformProps({
+        ...testData.basic,
+        rawFormData: {
+          ...testData.basic.rawFormData,
+          server_pagination: true,
+          server_page_length: 10,
+        },
+        queriesData: [
+          testData.basic.queriesData[0],
+          {
+            ...testData.basic.queriesData[0],
+            data: [{ rowcount: 100 }],
+          },
+        ],
+      });
+
+      const { container } = render(
+        <ProviderWrapper>
+          <TableChart {...props} sticky={false} />
+        </ProviderWrapper>,
+      );
+
+      const paginationList = container.querySelector(
+        '.dt-pagination .pagination',
+      );
+      expect(paginationList).not.toBeNull();
+      const style = getComputedStyle(paginationList as HTMLElement);
+      expect(style.marginTop).toBe('0px');
+      expect(style.marginBottom).toBe('0px');
+    });
+
     test('should build columnLabelToNameMap for adhoc columns with custom labels', () => {
       const result = transformProps({
         ...testData.basic,
@@ -2660,14 +3544,68 @@ describe('plugin-chart-table', () => {
       fireEvent.click(cell);
 
       expect(setDataMask).toHaveBeenCalled();
-      const lastCall =
-        setDataMask.mock.calls[setDataMask.mock.calls.length - 1][0];
+      const [lastCall] =
+        setDataMask.mock.calls[setDataMask.mock.calls.length - 1];
       const { filters } = lastCall.extraFormData;
       expect(filters).toHaveLength(1);
       // Should emit the original column name, not the label
       expect(filters[0].col).toBe('name');
       expect(filters[0].val).toEqual(['Michael']);
     });
+  });
+
+  test('search box placeholder and label show the record count', () => {
+    const props = transformProps({
+      ...testData.basic,
+      formData: {
+        ...testData.basic.formData,
+        include_search: true,
+        server_pagination: false,
+      },
+    });
+    props.includeSearch = true;
+
+    render(
+      <ProviderWrapper>
+        <TableChart {...props} sticky={false} />
+      </ProviderWrapper>,
+    );
+
+    const recordCount = testData.basic.queriesData[0].data.length;
+    const searchInput = screen.getByRole('textbox');
+    expect(searchInput).toHaveAttribute(
+      'placeholder',
+      `${recordCount} records...`,
+    );
+    expect(searchInput).toHaveAccessibleName(`Search ${recordCount} records`);
+  });
+
+  test('search box label uses the singular form for one record', () => {
+    const props = transformProps({
+      ...testData.basic,
+      formData: {
+        ...testData.basic.formData,
+        include_search: true,
+        server_pagination: false,
+      },
+      queriesData: [
+        {
+          ...testData.basic.queriesData[0],
+          data: [testData.basic.queriesData[0].data[0]],
+        },
+      ],
+    });
+    props.includeSearch = true;
+
+    render(
+      <ProviderWrapper>
+        <TableChart {...props} sticky={false} />
+      </ProviderWrapper>,
+    );
+
+    const searchInput = screen.getByRole('textbox');
+    expect(searchInput).toHaveAttribute('placeholder', '1 record...');
+    expect(searchInput).toHaveAccessibleName('Search 1 record');
   });
 
   test('does not render "Search by" if there are no search options (server pagination enabled)', () => {
@@ -3092,51 +4030,83 @@ describe('Drill-to-Detail Temporal Range Logic', () => {
     });
     render(<TableChart {...props} sticky={false} />);
 
-    const tbody = screen.getAllByRole('rowgroup')[1];
+    const [, tbody] = screen.getAllByRole('rowgroup');
     fireEvent.contextMenu(tbody.querySelectorAll('td')[0]);
 
-    const [, , { drillToDetail }] = onContextMenu.mock.calls[0];
-    return drillToDetail.find((f: any) => f.col === '__timestamp');
+    const [[, , { drillToDetail, drillBy }]] = onContextMenu.mock.calls;
+    return {
+      drillToDetail: drillToDetail.find((f: any) => f.col === '__timestamp'),
+      drillBy: drillBy.filters.find((f: any) => f.col === '__timestamp'),
+    };
   };
 
   test('uses TEMPORAL_RANGE for monthly grain', () => {
-    const filter = renderChartAndOpenContextMenu(TimeGranularity.MONTH);
+    const { drillToDetail } = renderChartAndOpenContextMenu(
+      TimeGranularity.MONTH,
+    );
 
-    expect(filter.op).toBe('TEMPORAL_RANGE');
-    expect(filter.val).toContain(
+    expect(drillToDetail.op).toBe('TEMPORAL_RANGE');
+    expect(drillToDetail.val).toContain(
       '2020-01-01T12:34:56.000Z : 2020-02-01T00:00:00.000Z',
     );
   });
 
+  test('includes the selected grain in temporal drill-by filters', () => {
+    const { drillBy } = renderChartAndOpenContextMenu(TimeGranularity.MONTH);
+
+    expect(drillBy).toEqual(
+      expect.objectContaining({
+        col: '__timestamp',
+        op: '==',
+        grain: TimeGranularity.MONTH,
+      }),
+    );
+  });
+
   test('uses the full bucket for week ending sunday grain', () => {
-    const filter = renderChartAndOpenContextMenu(
+    const { drillToDetail } = renderChartAndOpenContextMenu(
       TimeGranularity.WEEK_ENDING_SUNDAY,
       '2020-01-05T00:00:00',
     );
 
-    expect(filter.op).toBe('TEMPORAL_RANGE');
-    expect(filter.val).toBe(
+    expect(drillToDetail.op).toBe('TEMPORAL_RANGE');
+    expect(drillToDetail.val).toBe(
       '2019-12-30T00:00:00.000Z : 2020-01-06T00:00:00.000Z',
     );
   });
 
   test('uses the full bucket for week ending saturday grain', () => {
-    const filter = renderChartAndOpenContextMenu(
+    const { drillToDetail } = renderChartAndOpenContextMenu(
       TimeGranularity.WEEK_ENDING_SATURDAY,
       '2020-01-04T00:00:00',
     );
 
-    expect(filter.op).toBe('TEMPORAL_RANGE');
-    expect(filter.val).toBe(
+    expect(drillToDetail.op).toBe('TEMPORAL_RANGE');
+    expect(drillToDetail.val).toBe(
       '2019-12-29T00:00:00.000Z : 2020-01-05T00:00:00.000Z',
     );
   });
 
   test('correctly handles NULL values by emitting IS NULL instead of 1970 timestamp', () => {
-    const filter = renderChartAndOpenContextMenu(TimeGranularity.MONTH, null);
+    const { drillToDetail } = renderChartAndOpenContextMenu(
+      TimeGranularity.MONTH,
+      null,
+    );
 
-    expect(filter.op).toBe('IS NULL');
-    expect(filter.val).toBeNull();
+    expect(drillToDetail.op).toBe('IS NULL');
+    expect(drillToDetail.val).toBeNull();
+  });
+
+  test('does not attach grain to null drill-by filters', () => {
+    const { drillBy } = renderChartAndOpenContextMenu(
+      TimeGranularity.MONTH,
+      null,
+    );
+
+    expect(drillBy).toEqual(
+      expect.objectContaining({ col: '__timestamp', op: 'IS NULL' }),
+    );
+    expect(drillBy).not.toHaveProperty('grain');
   });
 });
 
@@ -3245,4 +4215,92 @@ test('TableChart should NOT emit cross-filter when clicking a cell in a not-filt
     (call: any[]) => call[0]?.filterState?.filters,
   );
   expect(crossFilterCall).toBeUndefined();
+});
+
+test.each([
+  { orderDesc: true, firstClickDesc: true },
+  { orderDesc: false, firstClickDesc: false },
+])(
+  'pushes the clicked column sort to the server own state when server pagination is enabled (order_desc $orderDesc)',
+  ({ orderDesc, firstClickDesc }) => {
+    const setDataMask = jest.fn();
+    const props = transformProps({
+      ...testData.raw,
+      rawFormData: {
+        ...testData.raw.rawFormData,
+        server_pagination: true,
+        order_desc: orderDesc,
+      },
+      hooks: { setDataMask },
+      queriesData: [
+        {
+          ...testData.raw.queriesData[0],
+          colnames: ['name'],
+          coltypes: [GenericDataType.String],
+          data: [{ name: 'Michael' }, { name: 'John' }],
+        },
+      ],
+    });
+    render(
+      ProviderWrapper({
+        children: (
+          <TableChart {...props} setDataMask={setDataMask} sticky={false} />
+        ),
+      }),
+    );
+
+    const lastPushedSortBy = () =>
+      setDataMask.mock.calls
+        .map(([mask]) => mask?.ownState?.sortBy)
+        .filter(Array.isArray)
+        .at(-1);
+
+    expect(lastPushedSortBy()).toBeUndefined();
+
+    // The first click sorts in the configured default direction and the
+    // second click flips it; each change is pushed with the column key.
+    fireEvent.click(screen.getByText('name'));
+    expect(lastPushedSortBy()).toEqual([
+      expect.objectContaining({ key: 'name', desc: firstClickDesc }),
+    ]);
+
+    fireEvent.click(screen.getByText('name'));
+    expect(lastPushedSortBy()).toEqual([
+      expect.objectContaining({ key: 'name', desc: !firstClickDesc }),
+    ]);
+  },
+);
+
+test('does not push a column sort to the server own state when server pagination is disabled', () => {
+  const setDataMask = jest.fn();
+  const props = transformProps({
+    ...testData.raw,
+    rawFormData: {
+      ...testData.raw.rawFormData,
+      server_pagination: false,
+    },
+    hooks: { setDataMask },
+    queriesData: [
+      {
+        ...testData.raw.queriesData[0],
+        colnames: ['name'],
+        coltypes: [GenericDataType.String],
+        data: [{ name: 'Michael' }, { name: 'John' }],
+      },
+    ],
+  });
+  render(
+    ProviderWrapper({
+      children: (
+        <TableChart {...props} setDataMask={setDataMask} sticky={false} />
+      ),
+    }),
+  );
+
+  fireEvent.click(screen.getByText('name'));
+
+  const pushedSort = setDataMask.mock.calls.some(([mask]) =>
+    Object.prototype.hasOwnProperty.call(mask?.ownState ?? {}, 'sortBy'),
+  );
+  expect(pushedSort).toBe(false);
 });

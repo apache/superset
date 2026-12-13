@@ -29,6 +29,7 @@ import {
   useState,
 } from 'react';
 import { useDispatch, useSelector, shallowEqual } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import { createSelector } from '@reduxjs/toolkit';
 import { isEqual } from 'lodash-es';
 import {
@@ -138,10 +139,29 @@ const useRenderedChartIds = () => {
   return renderedChartIds;
 };
 
+const isFilterValueSet = (value: unknown): boolean =>
+  value !== undefined &&
+  value !== null &&
+  !(Array.isArray(value) && value.length === 0);
+
+/**
+ * True when a native filter (including a default value) or a cross-filter
+ * has a value, or applies filters without one (unmatched URL filters, an
+ * empty Select with the empty-filter option), i.e. rendered charts may not
+ * show every label.
+ */
+export const hasActiveFiltersSelector = (state: RootState): boolean =>
+  Object.values(state.dataMask ?? {}).some(
+    mask =>
+      isFilterValueSet(mask?.filterState?.value) ||
+      Boolean(mask?.extraFormData?.filters?.length) ||
+      Boolean(mask?.extraFormData?.adhoc_filters?.length),
+  );
+
 const TOP_OF_PAGE_RANGE = 220;
 
 const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
 
   const dashboardLayout = useSelector<RootState, DashboardLayout>(
     state => state.dashboardLayout.present,
@@ -150,6 +170,10 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
     state => state.dashboardInfo,
   );
   const filterItems = useSelector(selectFilterConfiguration);
+  const nativeFilters = useSelector<
+    RootState,
+    RootState['nativeFilters']['filters']
+  >(state => state.nativeFilters.filters);
   const chartCustomizations = useSelector<
     RootState,
     ChartCustomizationConfiguration
@@ -160,9 +184,15 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
   const directPathToChild = useSelector<RootState, string[]>(
     state => state.dashboardState.directPathToChild,
   );
+  const activeTabs = useSelector(
+    (state: RootState) => state.dashboardState.activeTabs,
+  );
   const chartIds = useChartIds();
 
   const renderedChartIds = useRenderedChartIds();
+  const hasActiveFilters = useSelector<RootState, boolean>(
+    hasActiveFiltersSelector,
+  );
 
   const [colorInitializedDashboardId, setColorInitializedDashboardId] =
     useState<number | null>(null);
@@ -179,11 +209,17 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
     });
 
     if (nextTabIndex === -1) {
+      const activeTabIndex = topLevelTabs?.children.findIndex(tabId =>
+        activeTabs?.includes(tabId),
+      );
+      if (activeTabIndex !== undefined && activeTabIndex !== -1) {
+        return activeTabIndex;
+      }
       return prevTabIndexRef.current ?? 0;
     }
     prevTabIndexRef.current = nextTabIndex;
     return nextTabIndex;
-  }, [dashboardLayout, directPathToChild]);
+  }, [dashboardLayout, directPathToChild, activeTabs, topLevelTabs]);
   // when all charts have rendered, enforce fresh shared labels
   const shouldForceFreshSharedLabelsColors =
     dashboardLabelsColorInitiated &&
@@ -220,11 +256,27 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
       tabsInScope: scope.tabsInScope,
     }));
 
-    if (!isEqual(scopes, prevFilterScopesRef.current)) {
+    // Hydration can replace the store's scopes after the last calculation.
+    // The reducer keeps the last scope per filter id.
+    const latestScopes = new Map(
+      scopes.map(scope => [scope.filterId, scope] as const),
+    );
+    const storeIsStale = Array.from(latestScopes.values()).some(scope => {
+      const stored = nativeFilters[scope.filterId];
+      return (
+        stored &&
+        stored.type !== ChartCustomizationType.ChartCustomization &&
+        stored.type !== ChartCustomizationType.Divider &&
+        (!isEqual(stored.chartsInScope, scope.chartsInScope) ||
+          !isEqual(stored.tabsInScope, scope.tabsInScope))
+      );
+    });
+
+    if (storeIsStale || !isEqual(scopes, prevFilterScopesRef.current)) {
       prevFilterScopesRef.current = scopes;
       dispatch(setInScopeStatusOfFilters(scopes));
     }
-  }, [chartIds, filterItems, chartLayoutItemMap, dispatch]);
+  }, [chartIds, filterItems, nativeFilters, chartLayoutItemMap, dispatch]);
 
   useEffect(() => {
     if (chartCustomizations.length === 0) {
@@ -248,11 +300,30 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
       tabsInScope: scope.tabsInScope,
     }));
 
-    if (!isEqual(scopes, prevCustomizationScopesRef.current)) {
+    const latestScopes = new Map(
+      scopes.map(scope => [scope.customizationId, scope] as const),
+    );
+    const storeIsStale = Array.from(latestScopes.values()).some(scope => {
+      const stored = nativeFilters[scope.customizationId];
+      return (
+        (stored?.type === ChartCustomizationType.ChartCustomization ||
+          stored?.type === ChartCustomizationType.Divider) &&
+        (!isEqual(stored.chartsInScope, scope.chartsInScope) ||
+          !isEqual(stored.tabsInScope, scope.tabsInScope))
+      );
+    });
+
+    if (storeIsStale || !isEqual(scopes, prevCustomizationScopesRef.current)) {
       prevCustomizationScopesRef.current = scopes;
       dispatch(setInScopeStatusOfCustomizations(scopes));
     }
-  }, [chartIds, chartCustomizations, chartLayoutItemMap, dispatch]);
+  }, [
+    chartIds,
+    chartCustomizations,
+    nativeFilters,
+    chartLayoutItemMap,
+    dispatch,
+  ]);
 
   const childIds: string[] = useMemo(
     () => (topLevelTabs ? topLevelTabs.children : [DASHBOARD_GRID_ID]),
@@ -284,8 +355,15 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
       prevRenderedChartIds.current = renderedChartIds;
       dispatch(updateDashboardLabelsColor(newRenderedChartIds));
       // new data may have appeared in the map (data changes)
-      // or new slices may have appeared while changing tabs
-      dispatch(ensureSyncedLabelsColorMap(dashboardInfo.metadata));
+      // or new slices may have appeared while changing tabs.
+      // once all charts have rendered, drop labels no chart renders anymore,
+      // unless a filter is applied: filtered-out labels are still in use
+      dispatch(
+        ensureSyncedLabelsColorMap(
+          dashboardInfo.metadata,
+          shouldForceFreshSharedLabelsColors && !hasActiveFilters,
+        ),
+      );
 
       if (!shouldForceFreshSharedLabelsColors) {
         dispatch(ensureSyncedSharedLabelsColors(dashboardInfo.metadata));
@@ -297,6 +375,7 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
     dashboardLabelsColorInitiated,
     dashboardInfo.metadata,
     shouldForceFreshSharedLabelsColors,
+    hasActiveFilters,
   ]);
 
   useEffect(() => {
@@ -317,12 +396,7 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
   }, [dashboardInfo?.id, dispatch]);
 
   useEffect(() => {
-    // 'beforeunload' event interferes with Cypress data cleanup process.
-    // This code prevents 'beforeunload' from triggering in Cypress tests,
-    // as it is not required for end-to-end testing scenarios.
-    if (!(window as any).Cypress) {
-      window.addEventListener('beforeunload', onBeforeUnload);
-    }
+    window.addEventListener('beforeunload', onBeforeUnload);
 
     return () => {
       window.removeEventListener('beforeunload', onBeforeUnload);

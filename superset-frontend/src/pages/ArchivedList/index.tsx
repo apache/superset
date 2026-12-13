@@ -16,10 +16,16 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { useHistory } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useHistory, useLocation } from 'react-router-dom';
+import { getItem, LocalStorageKeys } from 'src/utils/localStorageHelpers';
 import { useAppSelector } from 'src/views/store';
-import { getClientErrorObject, SupersetClient } from '@superset-ui/core';
+import {
+  FeatureFlag,
+  getClientErrorObject,
+  isFeatureEnabled,
+  SupersetClient,
+} from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
 import {
@@ -42,6 +48,8 @@ import withToasts from 'src/components/MessageToasts/withToasts';
 import { recoveredToast } from 'src/utils/softDeleteCopy';
 import { findPermission } from 'src/utils/findPermission';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
 import {
   ARCHIVED_TYPES,
   ARCHIVED_TYPE_CONFIG,
@@ -93,7 +101,14 @@ const TYPE_LABELS: Record<ArchivedType, () => string> = {
   chart: () => t('Chart'),
   dashboard: () => t('Dashboard'),
   dataset: datasetLabel,
+  semantic_view: () => t('Semantic view'),
 };
+
+/** Semantic views are archivable only where semantic layers are enabled. */
+const typesForEnabledFeatures = (): readonly ArchivedType[] =>
+  isFeatureEnabled(FeatureFlag.SemanticLayers)
+    ? ARCHIVED_TYPES
+    : ARCHIVED_TYPES.filter(option => option !== 'semantic_view');
 
 interface ToastProps {
   addDangerToast: (msg: string) => void;
@@ -437,27 +452,41 @@ function ArchivedListBody({
           // is recovered. Both audiences get told why: editors are prompted
           // to recover; readers, who cannot recover, learn the precondition.
           return (
-            <Tooltip
-              title={
-                canWrite
-                  ? t('Recover this item to open it')
-                  : t(
-                      'Archived items must be recovered before they can be opened.',
-                    )
-              }
-            >
-              <span>{name}</span>
-            </Tooltip>
+            <>
+              <Tooltip
+                title={
+                  canWrite
+                    ? t('Recover this item to open it')
+                    : t(
+                        'Archived items must be recovered before they can be opened.',
+                      )
+                }
+              >
+                <span>{name}</span>
+              </Tooltip>
+              {/* The live list's own location, so an extension marking up
+                  asset rows need not register twice. `archived` is the only
+                  way the component can tell the two lists apart. Semantic
+                  views have no list-view location yet, so they get no slot. */}
+              {type !== 'semantic_view' && (
+                <ViewListExtension
+                  viewId={ViewLocations.listView[type].nameCell}
+                  viewProps={{ assetId: original.id, archived: true }}
+                />
+              )}
+            </>
           );
         },
         accessor: config.nameField,
         Header: t('Name'),
         id: config.nameField,
+        layout: 'title',
       },
       {
         Cell: () => TYPE_LABELS[type](),
         Header: t('Type'),
         id: 'type',
+        layout: 'status',
         disableSortBy: true,
       },
       {
@@ -472,6 +501,7 @@ function ArchivedListBody({
           String(original.deleted_at_delta_humanized ?? ''),
         Header: t('Archived'),
         id: 'deleted_at',
+        layout: 'dateRelative',
       },
       {
         // Archiving user, from changed_by. Non-sortable — there is no backend
@@ -487,6 +517,7 @@ function ArchivedListBody({
         },
         Header: t('Archived by'),
         id: 'archived_by',
+        layout: 'text',
         disableSortBy: true,
       },
       {
@@ -504,7 +535,7 @@ function ArchivedListBody({
         id: 'actions',
         hidden: !canWrite,
         disableSortBy: true,
-        size: 'sm',
+        layout: 'actions',
       },
     ],
     [
@@ -614,6 +645,7 @@ function ArchivedListBody({
  */
 function ArchivedList({ addDangerToast, addSuccessToast }: ToastProps) {
   const history = useHistory();
+  const location = useLocation();
   const roles = useAppSelector(
     state =>
       (state.user as UserWithPermissionsAndRoles | undefined)?.roles ??
@@ -631,7 +663,7 @@ function ArchivedList({ addDangerToast, addSuccessToast }: ToastProps) {
     // let the APIs answer — the same behaviour as before this filter existed.
     // Narrowing on missing information would hide the whole page instead.
     if (!roles) {
-      return ARCHIVED_TYPES;
+      return typesForEnabledFeatures();
     }
     // A viewer whose roles resolve to NO readable type is refused by the
     // server-side shell admission with a 403 before this component ever
@@ -639,7 +671,7 @@ function ArchivedList({ addDangerToast, addSuccessToast }: ToastProps) {
     // viewers. This client-side filter exists for the partial case
     // (some-but-not-all types readable): offering a type whose API answers
     // 403 turns a permissions fact into what reads like a broken page.
-    return ARCHIVED_TYPES.filter(option =>
+    return typesForEnabledFeatures().filter(option =>
       findPermission(
         'can_read',
         ARCHIVED_TYPE_CONFIG[option].permissionResource,
@@ -653,11 +685,28 @@ function ArchivedList({ addDangerToast, addSuccessToast }: ToastProps) {
   // SET_USER action exists precisely because that is not guaranteed). A
   // once-only useState initializer would leave a Select showing a value its
   // options no longer contain, fetching an API that answers 403.
-  const [chosenType, setType] = useState<ArchivedType | undefined>(undefined);
+  const chosenType = new URLSearchParams(location.search).get(
+    'type',
+  ) as ArchivedType | null;
+  const rememberedType = getItem(LocalStorageKeys.LastArchivedType, null);
+  const defaultType =
+    rememberedType && availableTypes.includes(rememberedType)
+      ? rememberedType
+      : availableTypes[0];
   const type =
     chosenType && availableTypes.includes(chosenType)
       ? chosenType
-      : availableTypes[0];
+      : chosenType
+        ? availableTypes[0]
+        : defaultType;
+
+  useEffect(() => {
+    if (chosenType && chosenType !== type && type) {
+      const params = new URLSearchParams(location.search);
+      params.set('type', type);
+      history.replace({ search: params.toString() });
+    }
+  }, [chosenType, type, location.search, history]);
 
   // ListView persists sort (`sortColumn`/`sortOrder`) and pagination
   // (`pageIndex`) in the shared URL and replays them on every mount. The
@@ -673,11 +722,11 @@ function ArchivedList({ addDangerToast, addSuccessToast }: ToastProps) {
   const handleTypeChange = useCallback(
     (value: unknown) => {
       const params = new URLSearchParams(history.location.search);
+      params.set('type', String(value));
       params.delete('sortColumn');
       params.delete('sortOrder');
       params.delete('pageIndex');
-      history.replace({ search: params.toString() });
-      setType(value as ArchivedType);
+      history.push({ search: params.toString() });
     },
     [history],
   );
@@ -690,7 +739,7 @@ function ArchivedList({ addDangerToast, addSuccessToast }: ToastProps) {
   if (!type) {
     return (
       <>
-        <SubMenu name={t('Recently archived')} />
+        <SubMenu name={t('Recently Archived')} />
         <EmptyStateRow data-test="archived-no-readable-types">
           {t('You do not have permission to view any archived object types.')}
         </EmptyStateRow>
@@ -700,7 +749,7 @@ function ArchivedList({ addDangerToast, addSuccessToast }: ToastProps) {
 
   return (
     <>
-      <SubMenu name={t('Recently archived')} />
+      <SubMenu name={t('Recently Archived')} />
       <TypeSelectRow>
         <Select
           ariaLabel={t('Type')}

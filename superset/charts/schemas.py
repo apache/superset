@@ -29,6 +29,7 @@ from marshmallow import (
     Schema,
     validate,
     validates,
+    validates_schema,
     ValidationError,
 )
 from marshmallow.validate import Length, NoneOf, Range
@@ -36,8 +37,10 @@ from marshmallow_union import Union
 
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
 from superset.common.chart_data_timing import CHART_DATA_TIMING_VERSION
+from superset.constants import SemanticCacheStatus
 from superset.db_engine_specs.base import builtin_time_grains
-from superset.subjects.schemas import SubjectResponseSchema
+from superset.semantic_layers.bundle_schemas import SemanticViewReferenceSchema
+from superset.subjects.schemas import SubjectReferenceField, SubjectResponseSchema
 from superset.tags.models import TagType
 from superset.utils import pandas_postprocessing, schema as utils
 from superset.utils.core import (
@@ -47,6 +50,13 @@ from superset.utils.core import (
     FilterOperator,
     PostProcessingBoxplotWhiskerType,
     PostProcessingContributionOrientation,
+)
+from superset.utils.pandas_postprocessing.density import (
+    DENSITY_BANDWIDTH_DEFAULT,
+    DENSITY_BANDWIDTH_MAX,
+    DENSITY_BANDWIDTH_MIN,
+    DENSITY_POINTS_MAX,
+    DENSITY_POINTS_MIN,
 )
 from superset.utils.pandas_postprocessing.utils import PROPHET_TIME_GRAIN_MAP
 
@@ -139,6 +149,13 @@ def validate_prophet_periods(value: int) -> None:
 MAX_VIZ_TYPE_ORDER_LENGTH = 256
 MAX_VIZ_TYPE_LENGTH = 250
 
+
+def validate_chart_name(value: str) -> None:
+    """Reject chart names that contain only whitespace."""
+    if value and not value.replace("\ufeff", "").strip():
+        raise ValidationError([_("Name cannot consist of whitespace only.")])
+
+
 chart_get_list_schema = {
     **get_list_schema,
     "properties": {
@@ -151,6 +168,15 @@ chart_get_list_schema = {
             "description": (
                 "Visualization type slugs in display-name order. Used only when "
                 "order_column is viz_type."
+            ),
+        },
+        "include_archived_dashboards": {
+            "type": "boolean",
+            "default": False,
+            "description": (
+                "Append archived dashboards the caller may enumerate to each "
+                "returned chart's dashboards, marked archived. Ignored unless "
+                "soft delete is enabled."
             ),
         },
     },
@@ -195,13 +221,17 @@ get_fav_star_ids_schema = {
 #
 id_description = "The id of the chart."
 slice_name_description = "The name of the chart."
+localized_name_description = (
+    "The chart name resolved for the viewer's locale (read-only). "
+    "Falls back to slice_name when no translation applies."
+)
 description_description = "A description of the chart propose."
 viz_type_description = "The type of chart visualization used."
 editors_description = (
-    "A list of subject IDs (users, roles, or groups) that can alter the chart."
+    "Subject IDs or explicit principal references that can alter the chart."
 )
 viewers_description = (
-    "A list of subject IDs (users, roles, or groups) that can view the chart."
+    "Subject IDs or explicit principal references that can view the chart."
 )
 params_description = (
     "Parameters are generated dynamically when clicking the save "
@@ -274,6 +304,11 @@ class ChartEntityResponseSchema(Schema):
 
     id = fields.Integer(metadata={"description": id_description})
     slice_name = fields.String(metadata={"description": slice_name_description})
+    localized_name = fields.String(
+        dump_only=True,
+        allow_none=True,
+        metadata={"description": localized_name_description},
+    )
     cache_timeout = fields.Integer(metadata={"description": cache_timeout_description})
     changed_on = fields.DateTime(metadata={"description": changed_on_description})
     description = fields.String(metadata={"description": description_description})
@@ -296,7 +331,7 @@ class ChartPostSchema(Schema):
     slice_name = fields.String(
         metadata={"description": slice_name_description},
         required=True,
-        validate=Length(1, 250),
+        validate=[Length(1, 250), validate_chart_name],
     )
     description = fields.String(
         metadata={"description": description_description}, allow_none=True
@@ -308,8 +343,12 @@ class ChartPostSchema(Schema):
         },
         validate=Length(0, 250),
     )
-    editors = fields.List(fields.Integer(metadata={"description": editors_description}))
-    viewers = fields.List(fields.Integer(metadata={"description": viewers_description}))
+    editors = fields.List(
+        SubjectReferenceField(metadata={"description": editors_description})
+    )
+    viewers = fields.List(
+        SubjectReferenceField(metadata={"description": viewers_description})
+    )
     params = fields.String(
         metadata={"description": params_description},
         allow_none=True,
@@ -318,7 +357,7 @@ class ChartPostSchema(Schema):
     query_context = fields.String(
         metadata={"description": query_context_description},
         allow_none=True,
-        validate=utils.validate_json,
+        validate=utils.validate_query_context_metadata,
     )
     query_context_generation = fields.Boolean(
         metadata={"description": query_context_generation_description}, allow_none=True
@@ -359,7 +398,7 @@ class ChartPutSchema(utils.DiscardIsManagedExternallyMixin, Schema):
     slice_name = fields.String(
         metadata={"description": slice_name_description},
         allow_none=True,
-        validate=Length(0, 250),
+        validate=[Length(0, 250), validate_chart_name],
     )
     description = fields.String(
         metadata={"description": description_description}, allow_none=True
@@ -372,8 +411,12 @@ class ChartPutSchema(utils.DiscardIsManagedExternallyMixin, Schema):
         allow_none=True,
         validate=Length(0, 250),
     )
-    editors = fields.List(fields.Integer(metadata={"description": editors_description}))
-    viewers = fields.List(fields.Integer(metadata={"description": viewers_description}))
+    editors = fields.List(
+        SubjectReferenceField(metadata={"description": editors_description})
+    )
+    viewers = fields.List(
+        SubjectReferenceField(metadata={"description": viewers_description})
+    )
     params = fields.String(
         metadata={"description": params_description},
         allow_none=True,
@@ -382,7 +425,7 @@ class ChartPutSchema(utils.DiscardIsManagedExternallyMixin, Schema):
     query_context = fields.String(
         metadata={"description": query_context_description},
         allow_none=True,
-        validate=utils.validate_json,
+        validate=utils.validate_query_context_metadata,
     )
     query_context_generation = fields.Boolean(
         metadata={"description": query_context_generation_description}, allow_none=True
@@ -886,6 +929,26 @@ class ChartDataBoxplotOptionsSchema(ChartDataPostProcessingOperationOptionsSchem
     Boxplot operation config.
     """
 
+    density_points = fields.Integer(
+        strict=True,
+        allow_none=True,
+        validate=Range(min=DENSITY_POINTS_MIN, max=DENSITY_POINTS_MAX),
+        metadata={
+            "description": "Number of density curve points per group and metric. "
+            "Omit or use null to keep ordinary boxplot output. "
+            "Violin chart requests use 100 points.",
+            "example": 100,
+        },
+    )
+    density_bandwidth = fields.Float(
+        validate=Range(min=DENSITY_BANDWIDTH_MIN, max=DENSITY_BANDWIDTH_MAX),
+        metadata={
+            "description": "Multiplier on the automatically chosen density bandwidth. "
+            "Defaults to 1.0 and is used only when density_points is supplied.",
+            "example": DENSITY_BANDWIDTH_DEFAULT,
+        },
+    )
+
     groupby = fields.List(
         fields.String(
             metadata={"description": "Columns by which to group the query."},
@@ -1168,9 +1231,11 @@ class ChartDataFilterSchema(Schema):
     )
     grain = fields.String(
         metadata={
-            "description": "Optional time grain for temporal filters",
+            "description": "Optional time grain for temporal filters. Omit it to "
+            "use the dimension's default; null compares the native value.",
             "example": "PT1M",
         },
+        allow_none=True,
     )
     isExtra = fields.Boolean(  # noqa: N815
         metadata={
@@ -1181,6 +1246,19 @@ class ChartDataFilterSchema(Schema):
 
 
 class ChartDataExtrasSchema(Schema):
+    dimension_grains: fields.Dict = fields.Dict(
+        keys=fields.String(),
+        values=fields.String(allow_none=True),
+        metadata={
+            "description": "Explicit semantic dimension grains; null selects native."
+        },
+    )
+    semantic_selection_version: fields.String = fields.String(
+        allow_none=True,
+        metadata={
+            "description": "Identity encoding used for semantic member selections."
+        },
+    )
     relative_start = fields.String(
         metadata={
             "description": "Start time for relative time deltas. "
@@ -1364,6 +1442,7 @@ class ChartDataDatasourceSchema(Schema):
     )
     type = fields.String(
         metadata={"description": "Datasource type"},
+        required=True,
         validate=validate.OneOf(choices=[ds.value for ds in DatasourceType]),
     )
 
@@ -1610,6 +1689,16 @@ class ChartDataQueryObjectSchema(Schema):
         metadata={"description": "Should the rowcount of the actual query be returned"},
         allow_none=True,
     )
+    is_window_totals = fields.Boolean(
+        metadata={
+            "description": "Return the sum of each metric over the first "
+            "`row_limit` rows of the query. Used as the denominator of "
+            "percentages over the row limit when the chart is paged; see the "
+            "`window_row_limit` option of the `contribution` post-processing "
+            "operation."
+        },
+        allow_none=True,
+    )
     time_offsets = fields.List(
         fields.String(),
         allow_none=True,
@@ -1657,10 +1746,29 @@ class ChartDataQueryObjectSchema(Schema):
     )
 
 
+class ChartDataStopSchema(Schema):
+    """Request body for POST /api/v1/chart/data/stop."""
+
+    client_id = fields.String(
+        required=True,
+        validate=Length(min=1, max=64),
+        metadata={
+            "description": "The `client_id` sent with the chart-data request whose "
+            "query should be cancelled. Resolved within the requesting user's own "
+            "in-flight queries only."
+        },
+    )
+
+
 class ChartDataQueryContextSchema(Schema):
     query_context_factory: QueryContextFactory | None = None
-    datasource = fields.Nested(ChartDataDatasourceSchema)
-    queries = fields.List(fields.Nested(ChartDataQueryObjectSchema))
+    # Both fields are required: QueryContextFactory.create() takes them as
+    # required keyword-only arguments, so a payload missing either one cannot
+    # build a QueryContext. Declaring them required makes schema.load() raise
+    # a ValidationError (HTTP 400) instead of letting the post_load hook raise
+    # a raw TypeError (HTTP 500).
+    datasource = fields.Nested(ChartDataDatasourceSchema, required=True)
+    queries = fields.List(fields.Nested(ChartDataQueryObjectSchema), required=True)
     custom_cache_timeout = fields.Integer(
         metadata={"description": "Override the default cache timeout"},
         required=False,
@@ -1687,6 +1795,18 @@ class ChartDataQueryContextSchema(Schema):
         },
         required=False,
         allow_none=True,
+    )
+
+    client_id = fields.String(
+        metadata={
+            "description": "Client-generated id identifying this chart query run. "
+            "When the database supports query cancellation, it lets the client "
+            "stop the running query via POST /api/v1/chart/data/stop. Scoped to "
+            "the requesting user, so it can never address another user's query."
+        },
+        required=False,
+        allow_none=True,
+        validate=Length(max=64),
     )
 
     result_type = fields.Enum(ChartDataResultType, by_value=True)
@@ -1829,6 +1949,17 @@ class ChartDataResponseResult(Schema):
         metadata={"description": "Is the result cached"},
         required=True,
         allow_none=None,
+    )
+    semantic_cache_status: fields.String = fields.String(
+        metadata={
+            "description": "Semantic containment cache provenance of this "
+            "query: HIT when every semantic query behind it was served from "
+            "containment, MISS when none was, MIXED when only some were "
+            "(for example a time-comparison offset)."
+        },
+        validate=validate.OneOf([status.value for status in SemanticCacheStatus]),
+        required=False,
+        allow_none=True,
     )
     query = fields.String(
         metadata={
@@ -2020,11 +2151,22 @@ class ImportV1ChartSchema(Schema):
     cache_timeout = fields.Integer(allow_none=True)
     uuid = fields.UUID(required=True)
     version = fields.String(required=True)
-    dataset_uuid = fields.UUID(required=True)
+    dataset_uuid: fields.UUID = fields.UUID()
+    datasource_ref: fields.Nested = fields.Nested(SemanticViewReferenceSchema)
     is_managed_externally = fields.Boolean(allow_none=True, dump_default=False)
     external_url = fields.String(allow_none=True, validate=utils.validate_external_url)
     tags = fields.List(fields.String(), allow_none=True)
     extra = fields.Dict(allow_none=True, load_only=True)
+
+    @validates_schema
+    def validate_datasource_reference(
+        self, data: dict[str, Any], **kwargs: Any
+    ) -> None:
+        """Require exactly one legacy table or typed semantic reference."""
+        if ("dataset_uuid" in data) == ("datasource_ref" in data):
+            raise ValidationError(
+                "Specify exactly one of dataset_uuid and datasource_ref."
+            )
 
 
 class ChartCacheWarmUpRequestSchema(Schema):
@@ -2092,6 +2234,7 @@ class ChartGetResponseSchema(Schema):
     description = fields.String()
     params = fields.String()
     slice_name = fields.String()
+    localized_name = fields.String(dump_only=True, allow_none=True)
     thumbnail_url = fields.String()
     viz_type = fields.String()
     query_context = fields.String()

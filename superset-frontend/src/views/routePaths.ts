@@ -19,6 +19,8 @@
 
 export const RoutePaths = {
   REDIRECT: '/redirect/',
+  FORGOT_PASSWORD: '/login/forgot_password/',
+  RESET_PASSWORD: '/login/reset_password/',
   LOGIN: '/login/',
   REGISTER_ACTIVATION: '/register/activation/:activationHash',
   REGISTER: '/register/',
@@ -34,6 +36,8 @@ export const RoutePaths = {
   SAVED_QUERIES: '/savedqueryview/list/',
   CSS_TEMPLATES: '/csstemplatemodelview/list/',
   THEMES: '/theme/list/',
+  CANVAS_LIST: '/canvas/list/',
+  CANVAS: '/canvas/:idOrSlug/',
   ANNOTATION_LAYERS: '/annotationlayer/list/',
   ANNOTATION_LIST: '/annotationlayer/:annotationLayerId/annotation/',
   QUERY_HISTORY: '/sqllab/history/',
@@ -57,4 +61,5 @@ export const RoutePaths = {
   USERS: '/users/',
   GROUPS: '/list_groups/',
   EXTENSIONS: '/extensions/list/',
+  EXTENSION_PAGE: '/extensions/pages/:pageId',
 } as const;

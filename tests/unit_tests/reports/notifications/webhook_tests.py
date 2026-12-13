@@ -18,8 +18,12 @@
 
 import pandas as pd
 import pytest
+import requests
 from freezegun import freeze_time
 from pytest_mock import MockerFixture
+from urllib3.connection import HTTPConnection
+from urllib3.connectionpool import HTTPConnectionPool
+from urllib3.exceptions import MaxRetryError, NewConnectionError, ProtocolError
 
 from superset.reports.notifications.exceptions import (
     NotificationParamException,
@@ -167,7 +171,7 @@ def test_send_redacts_failure_diagnostics(
         return_value=True,
     )
     requester = mocker.patch(
-        "superset.reports.notifications.webhook._get_requester"
+        "superset.reports.notifications.webhook.get_ssrf_safe_requester"
     ).return_value
     requester.post.return_value.status_code = 200
 
@@ -580,94 +584,6 @@ def test_send_max_time_does_not_abandon_recovering_target(
     assert len(post_calls) == 3
 
 
-def test_peer_validating_connection_blocks_rebound_peer() -> None:
-    """
-    The webhook POST validates the connected peer address, so a hostname that
-    passes ``is_safe_host`` at validation time and then re-resolves to an
-    internal address by the time the connection is opened (DNS rebinding) is
-    rejected before any request bytes are sent -- mirrors the equivalent test
-    for the dataset-import data-URI fetch path.
-    """
-    from unittest.mock import MagicMock, patch
-
-    from urllib3.connection import HTTPConnection
-
-    from superset.reports.notifications.exceptions import NotificationParamException
-    from superset.reports.notifications.webhook import _PeerValidatingHTTPConnection
-
-    sock = MagicMock()
-    sock.getpeername.return_value = ("169.254.169.254", 80)
-
-    with patch.object(
-        HTTPConnection, "connect", lambda self: setattr(self, "sock", sock)
-    ):
-        conn = _PeerValidatingHTTPConnection("rebinder.example.com")
-        with pytest.raises(NotificationParamException):
-            conn.connect()
-
-
-def test_peer_validating_connection_allows_public_peer() -> None:
-    """A connection whose actual peer resolves to a public address is allowed
-    through unmodified."""
-    from unittest.mock import MagicMock, patch
-
-    from urllib3.connection import HTTPConnection
-
-    from superset.reports.notifications.webhook import _PeerValidatingHTTPConnection
-
-    sock = MagicMock()
-    sock.getpeername.return_value = ("93.184.216.34", 80)  # example.com, public
-
-    with patch.object(
-        HTTPConnection, "connect", lambda self: setattr(self, "sock", sock)
-    ):
-        conn = _PeerValidatingHTTPConnection("example.com")
-        conn.connect()  # should not raise
-
-
-def test_get_requester_returns_plain_requests_when_internal_hosts_allowed(
-    monkeypatch,
-) -> None:
-    """
-    When the operator opts into internal webhook targets via
-    ``ALERT_REPORTS_WEBHOOK_ALLOW_INTERNAL_HOSTS``, ``_get_requester`` must
-    return the plain ``requests`` module (no peer pinning), preserving the
-    documented escape hatch for internal automation targets.
-    """
-    import requests
-
-    from superset.reports.notifications.webhook import _get_requester
-
-    monkeypatch.setattr(
-        "superset.reports.notifications.webhook.current_app", _allow_internal_app()
-    )
-
-    assert _get_requester() is requests
-
-
-def test_get_requester_pins_peer_when_internal_hosts_disallowed(monkeypatch) -> None:
-    """
-    By default (``ALERT_REPORTS_WEBHOOK_ALLOW_INTERNAL_HOSTS`` unset/False),
-    ``_get_requester`` returns a session whose adapters validate the
-    connected peer address rather than the plain ``requests`` module.
-    """
-    from superset.reports.notifications.webhook import (
-        _get_requester,
-        _PeerValidatingHTTPAdapter,
-    )
-
-    class MockCurrentApp:
-        config = {"ALERT_REPORTS_WEBHOOK_ALLOW_INTERNAL_HOSTS": False}
-
-    monkeypatch.setattr(
-        "superset.reports.notifications.webhook.current_app", MockCurrentApp
-    )
-
-    requester = _get_requester()
-    assert isinstance(requester.get_adapter("http://x/"), _PeerValidatingHTTPAdapter)
-    assert isinstance(requester.get_adapter("https://x/"), _PeerValidatingHTTPAdapter)
-
-
 def test_send_rejects_rebound_peer_despite_passed_hostname_check(
     monkeypatch, mock_header_data
 ) -> None:
@@ -735,6 +651,7 @@ def test_send_rejects_rebound_peer_despite_passed_hostname_check(
             "superset.reports.notifications.webhook.is_safe_host",
             lambda host: True,
         )
+        monkeypatch.setattr("time.sleep", lambda *a, **k: None)
 
         with pytest.raises(
             (NotificationParamException, NotificationUnprocessableException)
@@ -777,3 +694,82 @@ def test_send_error_message_omits_response_body(monkeypatch, mock_header_data) -
 
     assert leaked_response_content not in str(excinfo.value)
     assert "502" in str(excinfo.value)
+
+
+def _count_posts_raising(monkeypatch, mock_header_data, error: Exception) -> int:
+    webhook_notification = _make_webhook(mock_header_data)
+    post_calls: list[int] = []
+
+    def fake_post(*args, **kwargs):
+        post_calls.append(1)
+        raise error
+
+    monkeypatch.setattr(
+        "superset.reports.notifications.webhook.current_app", _allow_internal_app()
+    )
+    monkeypatch.setattr(
+        "superset.reports.notifications.webhook.feature_flag_manager.is_feature_enabled",
+        lambda flag: True,
+    )
+    monkeypatch.setattr(
+        "superset.reports.notifications.webhook.requests.post", fake_post
+    )
+    monkeypatch.setattr("time.sleep", lambda *a, **k: None)
+
+    with freeze_time("2020-01-01"):
+        with pytest.raises(NotificationUnprocessableException):
+            webhook_notification.send()
+    return len(post_calls)
+
+
+def test_send_read_timeout_is_not_reposted(monkeypatch, mock_header_data) -> None:
+    """
+    A read timeout means the POST was sent and the reply was lost: the target may
+    already have the report, so it is not posted again.
+    """
+    calls = _count_posts_raising(
+        monkeypatch, mock_header_data, requests.exceptions.ReadTimeout("read timed out")
+    )
+    assert calls == 1
+
+
+def test_send_dropped_connection_is_not_reposted(monkeypatch, mock_header_data) -> None:
+    """A connection dropped mid-request may have delivered the POST: no re-post."""
+    calls = _count_posts_raising(
+        monkeypatch,
+        mock_header_data,
+        requests.exceptions.ConnectionError(
+            ProtocolError("Connection aborted.", ConnectionResetError())
+        ),
+    )
+    assert calls == 1
+
+
+def test_send_refused_connection_is_retried(monkeypatch, mock_header_data) -> None:
+    """A connection that was never opened delivered nothing, so it is retried."""
+    refused = requests.exceptions.ConnectionError(
+        MaxRetryError(
+            pool=HTTPConnectionPool("localhost"),
+            url="/webhook",
+            reason=NewConnectionError(
+                HTTPConnection("localhost"), "Connection refused"
+            ),
+        )
+    )
+    calls = _count_posts_raising(monkeypatch, mock_header_data, refused)
+    assert calls > 1
+
+
+def test_send_truncated_response_is_not_reposted(monkeypatch, mock_header_data) -> None:
+    """
+    A response body cut off while it was read means the target already accepted
+    the POST, so it is not posted again.
+    """
+    calls = _count_posts_raising(
+        monkeypatch,
+        mock_header_data,
+        requests.exceptions.ChunkedEncodingError(
+            ProtocolError("Response ended prematurely")
+        ),
+    )
+    assert calls == 1

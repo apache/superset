@@ -63,6 +63,44 @@ UNSUPPORTED_FRONTEND_PRESETS: frozenset[str] = frozenset(
     }
 )
 
+# Deprecated or mistyped format strings that the frontend registry answers with
+# another formatter (``superset-frontend/src/setup/setupFormatters.ts``), so a
+# saved chart using one renders with the replacement format, not as d3 reads it.
+LEGACY_FORMAT_SHIMS: dict[str, str] = {
+    ",0": ",.4~f",
+    "null": ",.4~f",
+    "%": ".0%",
+    ".": ".4~f",
+    ",f": ",d",
+    ",r": ",.4f",
+    "0f": ",d",
+    ",#": ",.4~f",
+    "$,f": "$,d",
+    "0%": ".0%",
+    "f": ",d",
+    ",.": ",.4~f",
+    ".1%f": ".1%",
+    "1%": ".0%",
+    "3%": ".0%",
+    ",%": ",.0%",
+    ".r": ".4~f",
+    "$,.0": "$,d",
+    "$,.1": "$,.1~f",
+    ",0s": ",.4~f",
+    "%%%": ".0%",
+    ",0f": ",d",
+    "+,%": "+,.0%",
+    "$f": "$,d",
+    "+,": "+,d",
+    ",2f": ",.4~f",
+    ",g": ",.4~f",
+    "int": ",d",
+    ".0%f": ".1%",
+    "$,0": "$,.4f",
+    "$,0f": "$,.4f",
+    "$,.f": "$,.4f",
+}
+
 DEFAULT_LOCALE: str = "en"
 CURRENCY_SYMBOL_LOCALE: str = "en_US"
 
@@ -216,10 +254,12 @@ def format_numeric(d3_format: str, value: float) -> str:
 
     Delegates to the port of ``createSmartNumberFormatter.ts`` for the two smart
     pseudo-formats and to the port of ``d3-format/src/locale.js`` for d3
-    specifiers. Registered frontend-only factories are rejected explicitly.
+    specifiers. Registered frontend-only factories are rejected explicitly, and
+    a legacy shim is replaced by the format the frontend registers for it.
 
     :return: a formatted number string
     """
+    d3_format = LEGACY_FORMAT_SHIMS.get(d3_format, d3_format)
     if d3_format in UNSUPPORTED_FRONTEND_PRESETS:
         raise ValueError(f"Frontend preset {d3_format!r} is not available in reports")
     if d3_format in (SMART_NUMBER, SMART_NUMBER_SIGNED):
@@ -327,12 +367,16 @@ def apply_sign(formatted: str, value: float, sign_mode: str) -> str:
 
     Negative values get a leading ``-`` (or wrapping parentheses for the ``(``
     accounting mode); positive values get a ``+`` or a leading space only for the
-    ``+`` and space modes respectively. Mirrors the sign decoration in
-    ``d3-format/src/locale.js``.
+    ``+`` and space modes respectively. A negative value (including ``-0.0``)
+    whose formatted magnitude rounds to zero is shown unsigned unless the ``+``
+    mode is requested. Mirrors the sign decoration in ``d3-format/src/locale.js``.
 
     :return: the signed or accounting-decorated string
     """
-    if value < 0:
+    negative = math.copysign(1.0, value) < 0
+    if negative and sign_mode != "+" and not re.search(r"[1-9]", formatted):
+        negative = False
+    if negative:
         return f"({formatted})" if sign_mode == "(" else f"-{formatted}"
     if sign_mode == "+":
         return f"+{formatted}"
@@ -391,7 +435,8 @@ def format_smart_number(value: float, signed: bool = False) -> str:
 
     The notation is chosen by magnitude: SI prefixes (with ``G`` shown as ``B``)
     for ``abs(value) >= 1000``, two decimals down to ``1``, four decimals down to
-    ``0.001``, a micro (``µ``) suffix down to ``1e-6``, and SI prefixes again
+    ``0.001`` (and for values that would round to ``1000µ``), a micro (``µ``)
+    suffix down to ``1e-6``, and SI prefixes again
     below that. When ``signed`` is set, positive values are prefixed with ``+``.
     Mirrors ``number-format/factories/createSmartNumberFormatter.ts``.
 
@@ -405,7 +450,7 @@ def format_smart_number(value: float, signed: bool = False) -> str:
             body = format_si(value, 3, trim=True, billions=True)
         elif absolute >= 1:
             body = trim_trailing_zeros(format(quantize_half_up(value, 2), ".2f"))
-        elif absolute >= 0.001:
+        elif absolute >= 0.001 or round_to_significant(absolute * 1000000, 3) >= 1000:
             body = trim_trailing_zeros(format(quantize_half_up(value, 4), ".4f"))
         elif absolute > 0.000001:
             body = format_si(value * 1000000, 3, trim=True) + "µ"
@@ -605,3 +650,69 @@ def raw_string(value: float) -> str:
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     return str(value)
+
+
+# ---------------------------------------------------------------------------
+# Server-side validation of a user-supplied ``d3format`` string.
+#
+# Distinct from ``D3_FORMAT_RE`` above (which parses the subset the report-table
+# path renders and rejects padding): this matches the full d3-format grammar for
+# *acceptance* and also allows the named formats the frontend registers, so the
+# dataset API accepts exactly what the UI can render and nothing else.
+# ---------------------------------------------------------------------------
+
+OVER_MAX_HIDDEN: str = "OVER_MAX_HIDDEN"
+
+# Full d3-format specifier, matched against the whole string:
+#   [[fill]align][sign][symbol][0][width][,][.precision][~][type]
+# A fill character is allowed only when followed by an align character; type is
+# case-sensitive. See https://github.com/d3/d3-format.
+D3_FORMAT_VALIDATION_RE: re.Pattern[str] = re.compile(
+    r"(?:.?[<>=^])?"  # [[fill]align]
+    r"[-+ (]?"  # [sign]
+    r"[$#]?"  # [symbol]
+    r"0?"  # [0] zero-pad flag
+    r"\d*"  # [width]
+    r",?"  # [,] group separator
+    r"(?:\.\d+)?"  # [.precision]
+    r"~?"  # [~] trim insignificant zeros
+    r"[efgrspbodxXcn%]?"  # [type]
+)
+
+# Named number formats (and deprecated/typo shims) the frontend accepts as
+# ``d3format`` values but that are not plain d3 specifiers. Kept in one constant
+# so the backend stays in sync with what the UI renders. Sources:
+#   - superset-frontend/packages/superset-ui-core/src/number-format/
+#     NumberFormats.ts (SMART_NUMBER, SMART_NUMBER_SIGNED, OVER_MAX_HIDDEN)
+#   - superset-frontend/src/setup/setupFormatters.ts (the registered named
+#     formatters -- already enumerated by UNSUPPORTED_FRONTEND_PRESETS, plus the
+#     throughput formatters -- and the "deprecated or common typo" shims in
+#     LEGACY_FORMAT_SHIMS)
+#   - superset-frontend/src/explore/controls.tsx (D3_FORMAT_OPTIONS)
+NAMED_NUMBER_FORMATS: frozenset[str] = (
+    UNSUPPORTED_FRONTEND_PRESETS
+    | frozenset(
+        {
+            SMART_NUMBER,
+            SMART_NUMBER_SIGNED,
+            OVER_MAX_HIDDEN,
+            "NETWORK_THROUGHPUT",
+            "NETWORK_THROUGHPUT_FROM_BYTES",
+        }
+    )
+    | frozenset(LEGACY_FORMAT_SHIMS)
+)
+
+
+def is_valid_d3_format(value: str | None) -> bool:
+    """Return whether ``value`` is an acceptable ``d3format`` string.
+
+    ``None`` and the empty string (unset) are accepted, as are the supported
+    named formats and any well-formed d3-format specifier. Length is enforced
+    separately by the schema.
+    """
+    if not value:
+        return True
+    if value in NAMED_NUMBER_FORMATS:
+        return True
+    return D3_FORMAT_VALIDATION_RE.fullmatch(value) is not None

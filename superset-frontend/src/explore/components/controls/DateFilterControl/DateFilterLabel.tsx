@@ -18,6 +18,7 @@
  */
 import { ReactNode, useState, useEffect, useMemo, useRef } from 'react';
 import { t } from '@apache-superset/core/translation';
+import { Alert } from '@apache-superset/core/components';
 import {
   NO_TIME_RANGE,
   useCSSTextTruncation,
@@ -35,8 +36,10 @@ import {
   Divider,
   Tooltip,
   Select,
+  Flex,
 } from '@superset-ui/core/components';
 import ControlHeader from 'src/explore/components/ControlHeader';
+import PartitionPruningIndicator from 'src/explore/components/PartitionPruningIndicator';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { useDebouncedEffect } from 'src/explore/exploreUtils';
 import { noOp } from 'src/utils/common';
@@ -78,16 +81,16 @@ const ContentStyleWrapper = styled.div`
     }
 
     .control-label {
-      font-size: ${theme.fontSizeSM}px;
-      line-height: 16px;
+      font-size: ${theme.fontSizeSM / theme.fontSize}em;
+      line-height: 1.2;
       margin: 8px 0;
     }
 
     .section-title {
       font-style: normal;
       font-weight: ${theme.fontWeightStrong};
-      font-size: 15px;
-      line-height: 24px;
+      font-size: 1em;
+      line-height: 1.5;
       margin-bottom: 8px;
     }
 
@@ -149,18 +152,25 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     isOverflowingFilterBar = false,
     hovered: isControlHovered = false,
     displayFormat,
+    customTimePresets,
   } = props;
   const defaultTimeFilter = useDefaultTimeFilter();
 
   const value = props.value ?? defaultTimeFilter;
+  const placeholder = props.value == null ? props.placeholder : undefined;
   const [actualTimeRange, setActualTimeRange] = useState<string>(value);
 
   const [show, setShow] = useState<boolean>(false);
-  const guessedFrame = useMemo(() => guessFrame(value), [value]);
+  const guessedFrame = useMemo(
+    () => guessFrame(value, customTimePresets),
+    [value, customTimePresets],
+  );
   const [frame, setFrame] = useState<FrameType>(guessedFrame);
   const [lastFetchedTimeRange, setLastFetchedTimeRange] = useState(value);
   const [timeRangeValue, setTimeRangeValue] = useState(value);
   const [validTimeRange, setValidTimeRange] = useState<boolean>(false);
+  // The last evaluated range whose start and end resolved to the same instant.
+  const [emptyTimeRange, setEmptyTimeRange] = useState<string | null>(null);
   const [evalResponse, setEvalResponse] = useState<string>(value);
   const [tooltipTitle, setTooltipTitle] = useState<ReactNode | null>(t(value));
   const [isDescriptionHovered, setIsDescriptionHovered] = useState(false);
@@ -190,8 +200,11 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     latestValueRequestId.current += 1;
     const requestId = latestValueRequestId.current;
     fetchTimeRange(value, 'col', undefined, displayFormat).then(
-      ({ value: actualRange, error }) => {
+      ({ value: actualRange, error, isEmpty }) => {
         if (requestId !== latestValueRequestId.current) return;
+        setEmptyTimeRange(prev =>
+          !error && isEmpty ? value : prev === value ? null : prev,
+        );
         if (error) {
           setEvalResponse(error || '');
           setValidTimeRange(false);
@@ -244,8 +257,15 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
         latestDraftRequestId.current += 1;
         const requestId = latestDraftRequestId.current;
         fetchTimeRange(timeRangeValue, 'col', undefined, displayFormat).then(
-          ({ value: actualRange, error }) => {
+          ({ value: actualRange, error, isEmpty }) => {
             if (requestId !== latestDraftRequestId.current) return;
+            setEmptyTimeRange(prev =>
+              !error && isEmpty
+                ? timeRangeValue
+                : prev === timeRangeValue
+                  ? null
+                  : prev,
+            );
             if (error) {
               setEvalResponse(error || '');
               setValidTimeRange(false);
@@ -308,7 +328,11 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
       />
       {frame !== 'No filter' && <Divider />}
       {frame === 'Common' && (
-        <CommonFrame value={timeRangeValue} onChange={setTimeRangeValue} />
+        <CommonFrame
+          value={timeRangeValue}
+          onChange={setTimeRangeValue}
+          customTimePresets={customTimePresets}
+        />
       )}
       {frame === 'Calendar' && (
         <CalendarFrame value={timeRangeValue} onChange={setTimeRangeValue} />
@@ -343,6 +367,13 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
             <Icons.ExclamationCircleOutlined iconColor={theme.colorError} />
             <span className="text error">{evalResponse}</span>
           </IconWrapper>
+        )}
+        {validTimeRange && emptyTimeRange === timeRangeValue && (
+          <Alert type="warning" closable={false}>
+            {t(
+              'This time range is empty. Choose an end time later than the start time.',
+            )}
+          </Alert>
         )}
       </div>
       <Divider />
@@ -404,9 +435,9 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
             name={name}
             aria-labelledby={`filter-name-${props.name}`}
             aria-describedby={`date-label-${props.name}`}
-            label={actualTimeRange}
+            label={placeholder ?? actualTimeRange}
             isActive={show}
-            isPlaceholder={actualTimeRange === NO_TIME_RANGE}
+            isPlaceholder={!!placeholder || actualTimeRange === NO_TIME_RANGE}
             ref={labelRef}
           />
         </span>
@@ -420,7 +451,26 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
         {...props}
         onDescriptionHoverChange={setIsDescriptionHovered}
       />
-      {popoverContent}
+      {/* The glyph sits outside the popover trigger so clicking it opens the
+          tooltip rather than the time-range editor. Only with a mapping: the
+          wrapper makes the trigger a flex item, so without one the markup stays
+          exactly what it was and the Time Range box keeps filling its
+          container. With one, the trigger is told to fill the row too. */}
+      {props.partitionMapping ? (
+        <Flex align="center" gap={theme.sizeUnit}>
+          <div
+            css={css`
+              flex: 1;
+              min-width: 0;
+            `}
+          >
+            {popoverContent}
+          </div>
+          <PartitionPruningIndicator mapping={props.partitionMapping} />
+        </Flex>
+      ) : (
+        popoverContent
+      )}
     </>
   );
 }

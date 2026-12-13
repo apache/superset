@@ -265,7 +265,7 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
         id_column = getattr(cls.model_cls, cls.id_column_name)
         uuid_column = getattr(cls.model_cls, cls.uuid_column_name)
 
-        if model_id_or_uuid.isdigit():
+        if model_id_or_uuid.isdecimal():
             filter = id_column == int(model_id_or_uuid)
         else:
             filter = uuid_column == model_id_or_uuid
@@ -316,6 +316,17 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
                     return uuid_lib.UUID(value)
                 except (ValueError, AttributeError):
                     return None
+        if (
+            hasattr(column.type, "python_type")
+            and column.type.python_type is int
+            and isinstance(value, str)
+        ):
+            # Reject non-numeric strings (e.g. the JS literal "undefined" sent
+            # by a buggy client) before they reach the database, where they'd
+            # raise a DataError/InvalidTextRepresentation instead of cleanly
+            # resolving to "not found".
+            # isdecimal() (not bare int()) so "1_0" isn't coerced to 10.
+            return int(value) if value.isdecimal() else None
         return value
 
     @classmethod
@@ -883,11 +894,16 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
         search_columns: Optional[List[str]] = None,
         custom_filters: Optional[Dict[str, BaseFilter]] = None,
         columns: Optional[List[str]] = None,
+        with_count: bool = True,
     ) -> Tuple[List[Any], int]:
         """
         Generic list method for filtered, sorted, and paginated results.
         If columns is specified, returns a list of tuples (one per row),
         otherwise returns model instances.
+
+        When ``with_count`` is False the total-count query is skipped and the
+        returned count is -1; callers that paginate by keyset or lookahead
+        can use this to avoid a second statement per page.
         """
         data_model = SQLAInterface(cls.model_cls, db.session)
 
@@ -943,7 +959,7 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
 
         # Count before adding relationship joins to avoid inflated counts
         # with one-to-many or many-to-many relationships
-        total_count = query.count()
+        total_count = query.count() if with_count else -1
 
         # Add relationship joins after counting
         if relationship_loads:
@@ -956,7 +972,6 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
                 query = query.order_by(desc(column))
             else:
                 query = query.order_by(asc(column))
-        page = page
         # Clamp the page size to a sane range: at least 1, and no larger than
         # the configured upper bound, to keep result sets bounded.
         # Normalize the configured maximum to a positive integer so that a

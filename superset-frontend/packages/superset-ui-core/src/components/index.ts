@@ -24,6 +24,7 @@
  */
 export * from './Input';
 export { AntdThemeProvider } from './AntdThemeProvider';
+export { useNonTextContrastColor } from './AntdThemeProvider/NonTextContrastProvider';
 export {
   ConfirmStatusChange,
   type ConfirmStatusChangeProps,
@@ -65,7 +66,11 @@ export { Badge, type BadgeProps } from './Badge';
 export { Button, type ButtonProps, type OnClickHandler } from './Button';
 export { ButtonGroup, type ButtonGroupProps } from './ButtonGroup';
 export { Breadcrumb, type BreadcrumbProps } from './Breadcrumb';
-export { CachedLabel, type CacheLabelProps } from './CachedLabel';
+export {
+  CachedLabel,
+  type CacheLabelProps,
+  type CacheSource,
+} from './CachedLabel';
 export { Card } from './Card';
 export {
   Checkbox,
@@ -107,6 +112,7 @@ export {
 } from './DropdownContainer';
 export {
   DynamicEditableTitle,
+  DYNAMIC_EDITABLE_TITLE_MAX_LENGTH,
   type DynamicEditableTitleProps,
 } from './DynamicEditableTitle';
 export { EditableTitle, type EditableTitleProps } from './EditableTitle';

@@ -16,6 +16,7 @@
 # under the License.
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import redis
@@ -33,6 +34,25 @@ if redis.call('get', KEYS[1]) == ARGV[1] then
 else
     return 0
 end
+"""
+
+_COMPARE_AND_EXPIRE_SCRIPT: str = """
+if redis.call('get', KEYS[1]) == ARGV[1] then
+  return redis.call('expire', KEYS[1], ARGV[2])
+end
+return 0
+"""
+
+_COMPARE_AND_SET_LUA: str = """
+if redis.call('get', KEYS[1]) ~= ARGV[1] then
+    return 0
+end
+if tonumber(ARGV[3]) > 0 then
+    redis.call('set', KEYS[2], ARGV[2], 'EX', ARGV[3])
+else
+    redis.call('set', KEYS[2], ARGV[2])
+end
+return 1
 """
 
 
@@ -104,6 +124,35 @@ class RedisCommandsMixin:
         :returns: 1 if the key was deleted, 0 otherwise
         """
         return int(self._cache.eval(_COMPARE_AND_DELETE_LUA, 1, name, expected))
+
+    def acquire_owner_token(
+        self,
+        key: str,
+        owner_token: str,
+        lease_seconds: int,
+    ) -> bool:
+        """Acquire an expiring lease only when the key is unowned."""
+        return bool(self._cache.set(key, owner_token, nx=True, ex=lease_seconds))
+
+    def compare_owner_and_set(
+        self,
+        lease_key: str,
+        owner_token: str,
+        key: str,
+        value: bytes,
+        timeout: int,
+    ) -> bool:
+        """Fence a serialized value write on this client's lease atomically."""
+        evaluate: Callable[..., object] = self._cache.eval
+        return bool(
+            evaluate(
+                _COMPARE_AND_SET_LUA, 2, lease_key, key, owner_token, value, timeout
+            )
+        )
+
+    def release_owner_token(self, key: str, owner_token: str) -> bool:
+        """Release the lease only when the caller still owns it."""
+        return bool(self.compare_and_delete(key, owner_token))
 
     def publish(self, channel: str, message: str) -> int:
         """
@@ -183,6 +232,23 @@ class RedisCommandsMixin:
         """Set a TTL (seconds) on a key; used to bound signal-stream growth."""
         return bool(self._cache.expire(name, seconds))
 
+    def refresh_owner_token(
+        self,
+        key: str,
+        owner_token: str,
+        lease_seconds: int,
+    ) -> bool:
+        """Extend an expiring lease only while the caller still owns it."""
+        return bool(
+            self._cache.eval(
+                _COMPARE_AND_EXPIRE_SCRIPT,
+                1,
+                key,
+                owner_token,
+                lease_seconds,
+            )
+        )
+
 
 class RedisCacheBackend(RedisCommandsMixin, RedisCache):
     def __init__(  # pylint: disable=too-many-arguments
@@ -200,6 +266,7 @@ class RedisCacheBackend(RedisCommandsMixin, RedisCache):
         ssl_ca_certs: str | None = None,
         socket_timeout: float | None = None,
         socket_connect_timeout: float | None = None,
+        ssl_check_hostname: bool = True,
         **kwargs: Any,
     ) -> None:
         super().__init__(
@@ -229,6 +296,7 @@ class RedisCacheBackend(RedisCommandsMixin, RedisCache):
             "ssl_keyfile": ssl_keyfile,
             "ssl_cert_reqs": ssl_cert_reqs,
             "ssl_ca_certs": ssl_ca_certs,
+            "ssl_check_hostname": ssl_check_hostname,
             "socket_timeout": socket_timeout,
             "socket_connect_timeout": socket_connect_timeout,
             "protocol": 2,
@@ -250,6 +318,7 @@ class RedisCacheBackend(RedisCommandsMixin, RedisCache):
             "ssl_keyfile": config.get("CACHE_REDIS_SSL_KEYFILE", None),
             "ssl_cert_reqs": config.get("CACHE_REDIS_SSL_CERT_REQS", "required"),
             "ssl_ca_certs": config.get("CACHE_REDIS_SSL_CA_CERTS", None),
+            "ssl_check_hostname": config.get("CACHE_REDIS_SSL_CHECK_HOSTNAME", True),
             "socket_timeout": config.get("CACHE_REDIS_SOCKET_TIMEOUT", None),
             "socket_connect_timeout": config.get(
                 "CACHE_REDIS_SOCKET_CONNECT_TIMEOUT", None
@@ -261,6 +330,28 @@ class RedisCacheBackend(RedisCommandsMixin, RedisCache):
             kwargs["username"] = configured_username
 
         return cls(**kwargs)
+
+
+def _tls_kwargs(
+    certfile: str | None,
+    keyfile: str | None,
+    cert_reqs: str,
+    ca_certs: str | None,
+    check_hostname: bool,
+) -> dict[str, Any]:
+    """redis-py keyword arguments enabling TLS, omitting unset certificate paths."""
+    return {
+        k: v
+        for k, v in {
+            "ssl": True,
+            "ssl_certfile": certfile,
+            "ssl_keyfile": keyfile,
+            "ssl_cert_reqs": cert_reqs,
+            "ssl_ca_certs": ca_certs,
+            "ssl_check_hostname": check_hostname,
+        }.items()
+        if v is not None
+    }
 
 
 class RedisSentinelCacheBackend(RedisCommandsMixin, RedisSentinelCache):
@@ -280,12 +371,29 @@ class RedisSentinelCacheBackend(RedisCommandsMixin, RedisSentinelCache):
         ssl_ca_certs: str | None = None,
         socket_timeout: float | None = None,
         socket_connect_timeout: float | None = None,
+        force_master_ip: str | None = None,
+        sentinel_ssl: bool = False,
+        username: str | None = None,
+        ssl_check_hostname: bool = True,
         **kwargs: Any,
     ) -> None:
-        # Sentinel dont directly support SSL
-        # Initialize Sentinel without SSL parameters
+        # ``ssl`` secures the connection to the resolved master and
+        # ``sentinel_ssl`` the connections to the sentinel nodes; both use the
+        # same certificate, key, CA and verification (including hostname
+        # checking) settings.
+        tls_kwargs = _tls_kwargs(
+            ssl_certfile, ssl_keyfile, ssl_cert_reqs, ssl_ca_certs, ssl_check_hostname
+        )
+
+        # Sentinel keyword arguments never include the SSL settings that
+        # configure the master connection (those are passed to ``master_for``).
         self._sentinel = Sentinel(
             sentinels,
+            **(
+                {"force_master_ip": force_master_ip}
+                if force_master_ip is not None
+                else {}
+            ),
             # See the matching comment in RedisCacheBackend.__init__: pin the
             # pre-redis-py-8 defaults (no socket timeout, RESP2) explicitly
             # for the sentinel-node connections too, so this bump doesn't
@@ -295,6 +403,7 @@ class RedisSentinelCacheBackend(RedisCommandsMixin, RedisSentinelCache):
                 "socket_timeout": socket_timeout,
                 "socket_connect_timeout": socket_connect_timeout,
                 "protocol": 2,
+                **(tls_kwargs if sentinel_ssl else {}),
             },
             **{
                 k: v
@@ -310,31 +419,26 @@ class RedisSentinelCacheBackend(RedisCommandsMixin, RedisSentinelCache):
             },
         )
 
-        # Prepare SSL-related arguments for master_for method
         master_kwargs: dict[str, Any] = {
-            "password": password,
-            "ssl": ssl,
-            "ssl_certfile": ssl_certfile if ssl else None,
-            "ssl_keyfile": ssl_keyfile if ssl else None,
-            "ssl_cert_reqs": ssl_cert_reqs if ssl else None,
-            "ssl_ca_certs": ssl_ca_certs if ssl else None,
+            k: v
+            for k, v in {
+                "password": password,
+                **(tls_kwargs if ssl else {}),
+            }.items()
+            if v is not None
         }
-
-        # If SSL is False, remove all SSL-related keys
-        # SSL_* are expected only if SSL is True
-        if not ssl:
-            master_kwargs = {
-                k: v for k, v in master_kwargs.items() if not k.startswith("ssl")
-            }
-
-        # Filter out None values from master_kwargs
-        master_kwargs = {k: v for k, v in master_kwargs.items() if v is not None}
 
         # Added after the None-filtering above: these must be forwarded even
         # when None (that's the explicit override), unlike the SSL args.
         master_kwargs["socket_timeout"] = socket_timeout
         master_kwargs["socket_connect_timeout"] = socket_connect_timeout
         master_kwargs["protocol"] = 2
+
+        # The coordination commands run on this master connection rather than
+        # on the flask-caching client, so the DB and ACL user must be set here.
+        master_kwargs["db"] = db
+        if username:
+            master_kwargs["username"] = username
 
         # Initialize Redis master connection
         self._cache = self._sentinel.master_for(master, **master_kwargs)
@@ -357,6 +461,7 @@ class RedisSentinelCacheBackend(RedisCommandsMixin, RedisSentinelCache):
             "master": config.get("CACHE_REDIS_SENTINEL_MASTER", "mymaster"),
             "password": config.get("CACHE_REDIS_PASSWORD", None),
             "sentinel_password": config.get("CACHE_REDIS_SENTINEL_PASSWORD", None),
+            "sentinel_ssl": config.get("CACHE_REDIS_SENTINEL_SSL", False),
             "key_prefix": config.get("CACHE_KEY_PREFIX", ""),
             "db": config.get("CACHE_REDIS_DB", 0),
             "ssl": config.get("CACHE_REDIS_SSL", False),
@@ -364,9 +469,14 @@ class RedisSentinelCacheBackend(RedisCommandsMixin, RedisSentinelCache):
             "ssl_keyfile": config.get("CACHE_REDIS_SSL_KEYFILE", None),
             "ssl_cert_reqs": config.get("CACHE_REDIS_SSL_CERT_REQS", "required"),
             "ssl_ca_certs": config.get("CACHE_REDIS_SSL_CA_CERTS", None),
+            "ssl_check_hostname": config.get("CACHE_REDIS_SSL_CHECK_HOSTNAME", True),
             "socket_timeout": config.get("CACHE_REDIS_SOCKET_TIMEOUT", None),
             "socket_connect_timeout": config.get(
                 "CACHE_REDIS_SOCKET_CONNECT_TIMEOUT", None
             ),
         }
+
+        if configured_username := config.get("CACHE_REDIS_USER"):
+            kwargs["username"] = configured_username
+
         return cls(**kwargs)

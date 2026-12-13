@@ -19,7 +19,7 @@ import logging
 from typing import Any
 
 from superset import db, security_manager
-from superset.commands.exceptions import ImportFailedError
+from superset.commands.exceptions import ForbiddenError, ImportFailedError
 from superset.commands.importers.v1.utils import (
     apply_extra_import_fields,
     find_existing_for_import,
@@ -68,6 +68,29 @@ def build_uuid_to_id_map(position: dict[str, Any]) -> dict[str, int]:
     }
 
 
+def _resolve_target_dataset_id(
+    target: dict[str, Any],
+    dataset_info: dict[str, dict[str, Any]],
+    target_label: str,
+) -> None:
+    """Resolve a filter or control target's datasetUuid to its destination ID."""
+    dataset_uuid = target.pop("datasetUuid", None)
+    if not dataset_uuid:
+        return
+    if info := dataset_info.get(dataset_uuid):
+        target["datasetId"] = info["datasource_id"]
+    else:
+        # UUID present but unresolvable — remove stale integer ID
+        # so the filter/control fails visibly rather than binding to
+        # whatever dataset happens to own that ID in this environment
+        target.pop("datasetId", None)
+        logger.warning(
+            "%s references unknown dataset UUID %s; datasetId will not be restored",
+            target_label,
+            dataset_uuid,
+        )
+
+
 def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
     config: dict[str, Any],
     chart_ids: dict[str, int],
@@ -87,40 +110,43 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
     metadata = fixed.get("metadata", {})
     if "timed_refresh_immune_slices" in metadata:
         metadata["timed_refresh_immune_slices"] = [
-            id_map[old_id] for old_id in metadata["timed_refresh_immune_slices"]
+            new_id
+            for old_id in metadata["timed_refresh_immune_slices"]
+            if (new_id := _remap_legacy_chart_id(old_id, id_map)) is not None
         ]
 
     if "filter_scopes" in metadata:
         # in filter_scopes the key is the chart ID as a string; we need to update
         # them to be the new ID as a string:
         metadata["filter_scopes"] = {
-            str(id_map[int(old_id)]): columns
+            str(new_id): columns
             for old_id, columns in metadata["filter_scopes"].items()
-            if int(old_id) in id_map
+            if (new_id := _remap_legacy_chart_id(old_id, id_map)) is not None
         }
 
         # now update columns to use new IDs:
         for columns in metadata["filter_scopes"].values():
             for attributes in columns.values():
                 attributes["immune"] = [
-                    id_map[old_id]
+                    new_id
                     for old_id in attributes["immune"]
-                    if old_id in id_map
+                    if (new_id := _remap_legacy_chart_id(old_id, id_map)) is not None
                 ]
 
     if "expanded_slices" in metadata:
         metadata["expanded_slices"] = {
-            str(id_map[int(old_id)]): value
+            str(new_id): value
             for old_id, value in metadata["expanded_slices"].items()
+            if (new_id := _remap_legacy_chart_id(old_id, id_map)) is not None
         }
 
     if "default_filters" in metadata:
         default_filters = json.loads(metadata["default_filters"])
         metadata["default_filters"] = json.dumps(
             {
-                str(id_map[int(old_id)]): value
+                str(new_id): value
                 for old_id, value in default_filters.items()
-                if int(old_id) in id_map
+                if (new_id := _remap_legacy_chart_id(old_id, id_map)) is not None
             }
         )
 
@@ -136,15 +162,11 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
             child["meta"]["chartId"] = chart_ids[child["meta"]["uuid"]]
 
     # fix native filter references
-    native_filter_configuration = fixed.get("metadata", {}).get(
-        "native_filter_configuration", []
-    )
-    for native_filter in native_filter_configuration:
-        targets = native_filter.get("targets", [])
-        for target in targets:
-            dataset_uuid = target.pop("datasetUuid", None)
-            if dataset_uuid:
-                target["datasetId"] = dataset_info[dataset_uuid]["datasource_id"]
+    for native_filter in (
+        fixed.get("metadata", {}).get("native_filter_configuration") or []
+    ):
+        for target in native_filter.get("targets") or []:
+            _resolve_target_dataset_id(target, dataset_info, "Native filter target")
 
         scope_excluded = native_filter.get("scope", {}).get("excluded", [])
         if scope_excluded:
@@ -163,24 +185,28 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
         fixed.get("metadata", {}).get("chart_customization_config") or []
     ):
         for target in customization.get("targets") or []:
-            dataset_uuid = target.pop("datasetUuid", None)
-            if dataset_uuid:
-                info = dataset_info.get(dataset_uuid)
-                if info:
-                    target["datasetId"] = info["datasource_id"]
-                else:
-                    # UUID present but unresolvable — remove stale integer ID
-                    # so the control fails visibly rather than binding to
-                    # whatever dataset happens to own that ID in this environment
-                    target.pop("datasetId", None)
-                    logger.warning(
-                        "Display control target references unknown dataset UUID %s; "
-                        "datasetId will not be restored",
-                        dataset_uuid,
-                    )
+            _resolve_target_dataset_id(target, dataset_info, "Display control target")
 
     fixed = update_cross_filter_scoping(fixed, id_map, uuid_to_new_id)
     return fixed
+
+
+def _remap_legacy_chart_id(old_id: Any, id_map: dict[int, int]) -> int | None:
+    """Map one legacy integer chart ID to its new ID, or ``None``.
+
+    The legacy metadata fields can hold a string rather than an int, or a key
+    that is not a chart ID at all, and can name a chart that is not in the
+    bundle: nothing prunes them when a chart is deleted or leaves a dashboard,
+    and a chart in the layout is skipped at import when its dataset is
+    unresolvable. Returning ``None`` lets the caller drop an unresolvable
+    reference rather than fail the whole import. The exporter coerces the same
+    fields the same way; see
+    ``superset.commands.dashboard.export._stabilize_chart_ids``.
+    """
+    try:
+        return id_map.get(int(old_id))
+    except (TypeError, ValueError):
+        return None
 
 
 def _remap_chart_ids(
@@ -357,7 +383,7 @@ def import_dashboard(  # noqa: C901
                 # without write permission — that would let a dependent import
                 # (e.g. a dashboard zip referencing this dashboard) reattach to
                 # a deleted dashboard.
-                raise ImportFailedError(
+                raise ForbiddenError(
                     "Dashboard was deleted and re-import requires can_write "
                     "permission to restore it"
                 )
@@ -372,7 +398,7 @@ def import_dashboard(  # noqa: C901
                     and not security_manager.is_admin()
                 )
             ):
-                raise ImportFailedError(
+                raise ForbiddenError(
                     "A dashboard already exists and user doesn't have "
                     "permissions to restore it"
                 )
@@ -441,13 +467,13 @@ def import_dashboard(  # noqa: C901
                     and not security_manager.is_admin()
                 )
             ):
-                raise ImportFailedError(
+                raise ForbiddenError(
                     "A dashboard already exists and user doesn't have "
                     "permissions to overwrite it"
                 )
             config["id"] = existing.id
     elif not can_write:
-        raise ImportFailedError(
+        raise ForbiddenError(
             "Dashboard doesn't exist and user doesn't "
             "have permission to create dashboards"
         )

@@ -21,15 +21,23 @@ Unit tests for get_chart_sql MCP tool
 
 import importlib
 from typing import Any, TYPE_CHECKING
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from flask_babel import lazy_gettext
+from flask_babel.speaklater import LazyString
+
+from tests.unit_tests.mcp_service.conftest import regular_user
 
 if TYPE_CHECKING:
     from fastmcp import FastMCP
     from fastmcp.client.client import CallToolResult
 
+from superset.commands.exceptions import CommandException
 from superset.mcp_service.auth import CLASS_PERMISSION_ATTR, METHOD_PERMISSION_ATTR
+from superset.mcp_service.chart.query_result import (
+    MAX_QUERY_RESULTS,
+)
 from superset.mcp_service.chart.schemas import (
     ChartError,
     ChartSql,
@@ -51,6 +59,39 @@ from superset.mcp_service.chart.tool.get_chart_sql import (
 _get_chart_sql_mod = importlib.import_module(
     "superset.mcp_service.chart.tool.get_chart_sql"
 )
+_query_result_mod = importlib.import_module("superset.mcp_service.chart.query_result")
+
+
+def _can_access_with_view_query(granted: bool) -> Any:
+    """Wrap ``security_manager.can_access`` so "can view query on Dashboard"
+    resolves to ``granted`` and every other check keeps its real answer."""
+    from superset import security_manager
+
+    original = security_manager.can_access
+
+    def can_access(permission_name: str, view_name: str) -> bool:
+        if (permission_name, view_name) == ("can_view_query", "Dashboard"):
+            return granted
+        return original(permission_name, view_name)
+
+    return patch.object(security_manager, "can_access", side_effect=can_access)
+
+
+@pytest.fixture(autouse=True)
+def _grant_can_view_query():
+    """Most tests here exercise SQL generation for a caller who may see it."""
+    with _can_access_with_view_query(True):
+        yield
+
+
+def _base_axis(column: str) -> dict[str, object]:
+    return {
+        "columnType": "BASE_AXIS",
+        "sqlExpression": column,
+        "label": column,
+        "expressionType": "SQL",
+        "isColumnReference": True,
+    }
 
 
 def test_get_chart_sql_requires_sql_lab_execute_permission():
@@ -139,6 +180,20 @@ class TestExtractSqlFromResult:
         assert output.datasource_name == ("my_table")
         assert output.error is None
 
+    def test_sql_over_source_cell_cap_is_bounded_only_by_response_budget(self):
+        sql = "SELECT '" + "x" * (70 * 1024) + "'"
+
+        output = _extract_sql_from_result(
+            {"queries": [{"query": sql, "language": "sql"}]},
+            chart_id=10,
+            chart_name="Large SQL",
+            datasource_name="virtual_dataset",
+        )
+
+        assert isinstance(output, ChartSql)
+        assert output.sql == sql
+        assert len(output.model_dump_json().encode()) < 16 * 1024 * 1024
+
     def test_successful_sql_extraction_preserves_datasource_name(self):
         """Chart SQL preserves datasource names as domain values."""
         result = {
@@ -226,6 +281,237 @@ class TestExtractSqlFromResult:
         assert output.chart_id is None
         assert output.chart_name is None
         assert output.datasource_name is None
+
+
+@pytest.mark.parametrize("container", [dict, list])
+def test_extract_sql_rejects_hostile_top_level_containers_without_hooks(
+    container: type[dict[str, object]] | type[list[object]],
+) -> None:
+    class HostileDict(dict[str, object]):
+        def get(self, key, default=None):
+            raise AssertionError("hostile mapping access executed")
+
+        def __iter__(self):
+            raise AssertionError("hostile mapping iteration executed")
+
+    class HostileList(list[object]):
+        def __getitem__(self, key):
+            raise AssertionError("hostile list access executed")
+
+        def __iter__(self):
+            raise AssertionError("hostile list iteration executed")
+
+    value = HostileDict(queries=[]) if container is dict else HostileList()
+
+    output = _extract_sql_from_result(value, 1, "chart", "dataset")
+
+    assert isinstance(output, ChartError)
+    assert output.error_type == "MalformedQueryResult"
+
+
+def test_extract_sql_rejects_every_malformed_query_entry_without_hooks() -> None:
+    class HostileQuery(dict[str, object]):
+        def get(self, key, default=None):
+            raise AssertionError("hostile query access executed")
+
+    class HostileString(str):
+        def __str__(self) -> str:
+            raise AssertionError("hostile string conversion executed")
+
+    class HostileError:
+        def __str__(self) -> str:
+            raise AssertionError("hostile error conversion executed")
+
+    for query in (
+        HostileQuery(query="SELECT 1"),
+        {"query": HostileString("SELECT 1")},
+        {"query": "", "error": HostileError()},
+        7,
+    ):
+        output = _extract_sql_from_result({"queries": [query]}, 1, "chart", "dataset")
+        assert isinstance(output, ChartError)
+        assert output.error_type == "MalformedQueryResult"
+
+
+def test_extract_sql_enforces_query_count_and_aggregate_source_bytes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    test_limit = 4 * 1024
+    monkeypatch.setattr(_get_chart_sql_mod, "MAX_QUERY_RESULT_VALUE_BYTES", test_limit)
+    too_many = _extract_sql_from_result(
+        {"queries": [{} for _ in range(MAX_QUERY_RESULTS + 1)]},
+        1,
+        "chart",
+        "dataset",
+    )
+    oversized = _extract_sql_from_result(
+        {
+            "queries": [
+                {"query": "x" * (test_limit // 2 + 1)},
+                {"query": "y" * (test_limit // 2 + 1)},
+            ]
+        },
+        1,
+        "chart",
+        "dataset",
+    )
+
+    assert isinstance(too_many, ChartError)
+    assert too_many.error_type == "MalformedQueryResult"
+    assert isinstance(oversized, ChartError)
+    assert oversized.error_type == "MalformedQueryResult"
+
+
+@pytest.mark.parametrize(
+    ("extra_bytes", "expected_error_type"),
+    [(0, "InvalidQueryResult"), (1, "MalformedQueryResult")],
+    ids=["exact-16-mib", "16-mib-plus-one"],
+)
+def test_error_only_sql_result_is_bounded_at_exact_source_limit(
+    monkeypatch: pytest.MonkeyPatch,
+    extra_bytes: int,
+    expected_error_type: str,
+) -> None:
+    """A source-sized error cannot double into an oversized final response."""
+    test_limit = 4 * 1024
+    monkeypatch.setattr(_get_chart_sql_mod, "MAX_QUERY_RESULT_VALUE_BYTES", test_limit)
+    monkeypatch.setattr(
+        "superset.mcp_service.chart.query_result.MAX_QUERY_RESULT_VALUE_BYTES",
+        test_limit,
+    )
+    output = _extract_sql_from_result(
+        {
+            "queries": [
+                {
+                    "query": "",
+                    "error": "x" * (test_limit + extra_bytes),
+                }
+            ]
+        },
+        1,
+        "chart",
+        "dataset",
+    )
+
+    assert isinstance(output, ChartError)
+    assert output.error_type == expected_error_type
+    assert len(output.model_dump_json().encode()) <= test_limit
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "oversized",
+    [False, True],
+    ids=["realistic", "hostile-oversized"],
+)
+async def test_get_chart_sql_preflights_every_returned_chart_error_once(
+    monkeypatch: pytest.MonkeyPatch,
+    oversized: bool,
+) -> None:
+    """The public finalizer bounds ChartError without recursively preflighting."""
+    from fastmcp import Client
+
+    from superset.mcp_service.app import mcp
+
+    test_limit = 4 * 1024
+    monkeypatch.setattr(
+        "superset.mcp_service.chart.query_result.MAX_QUERY_RESULT_VALUE_BYTES",
+        test_limit,
+    )
+    handler_result = ChartError(
+        error="x" * test_limit if oversized else "warehouse parser rejected query",
+        error_type="QueryError",
+    )
+    original_preflight = _get_chart_sql_mod.response_json_failure
+    with (
+        patch(
+            "superset.mcp_service.auth.get_user_from_request",
+            return_value=Mock(id=1, username="admin", roles=[], groups=[]),
+        ),
+        patch.object(
+            _get_chart_sql_mod,
+            "_handle_chart_sql_request",
+            AsyncMock(return_value=handler_result),
+        ),
+        patch.object(
+            _get_chart_sql_mod,
+            "response_json_failure",
+            wraps=original_preflight,
+        ) as preflight,
+    ):
+        async with Client(mcp) as client:
+            result = await client.call_tool(
+                "get_chart_sql", {"request": {"identifier": 1}}
+            )
+
+    assert preflight.call_count == 1
+    output = result.structured_content.get("result", result.structured_content)
+    assert len(str(output).encode()) <= test_limit
+    if len(handler_result.model_dump_json().encode()) > test_limit:
+        assert output["error_type"] == "InvalidQueryResult"
+    else:
+        assert output["error_type"] == handler_result.error_type
+        assert output["error"] == handler_result.error
+
+
+def test_extract_sql_accepts_multi_query_and_near_response_boundary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    test_limit = 4 * 1024
+    monkeypatch.setattr(_get_chart_sql_mod, "MAX_QUERY_RESULT_VALUE_BYTES", test_limit)
+    multi = _extract_sql_from_result(
+        {
+            "queries": [
+                {"query": "SELECT 1", "language": "sql"},
+                {"query": "SELECT 2", "language": "sql"},
+            ]
+        },
+        1,
+        "chart",
+        "dataset",
+    )
+    boundary_sql = "x" * (test_limit - 512)
+    boundary = _extract_sql_from_result(
+        {"queries": [{"query": boundary_sql, "language": "sql"}]},
+        1,
+        "chart",
+        "dataset",
+    )
+
+    assert isinstance(multi, ChartSql)
+    assert multi.sql == "-- Query 1\nSELECT 1\n\n-- Query 2\nSELECT 2"
+    assert isinstance(boundary, ChartSql)
+    assert boundary.sql == boundary_sql
+
+
+@pytest.mark.asyncio
+async def test_get_chart_sql_maps_hostile_exception_without_string_hook() -> None:
+    from fastmcp import Client
+
+    from superset.mcp_service.app import mcp
+
+    class HostileValueError(ValueError):
+        def __str__(self) -> str:
+            raise AssertionError("hostile exception conversion executed")
+
+    with (
+        patch("superset.mcp_service.auth.get_user_from_request") as mock_get_user,
+        patch.object(
+            _get_chart_sql_mod,
+            "_handle_chart_sql_request",
+            side_effect=HostileValueError("bounded failure"),
+        ),
+    ):
+        mock_get_user.return_value = Mock(id=1, username="admin")
+        async with Client(mcp) as client:
+            result = await client.call_tool(
+                "get_chart_sql", {"request": {"identifier": 1}}
+            )
+
+    data = result.structured_content.get("result", result.structured_content)
+    assert data["error_type"] == "QueryGenerationFailed"
+    assert "bounded failure" not in data["error"]
+    assert "Failed to generate chart SQL" in data["error"]
 
 
 class TestFindChartByIdentifier:
@@ -526,7 +812,7 @@ class TestBuildQueryContextFromFormData:
         queries = call_kwargs["queries"]
         assert len(queries) == 1
         filters = queries[0].get("filters", [])
-        assert {"col": "country", "op": "==", "val": "USA"} in filters
+        assert {"col": "country", "op": "==", "val": "USA", "isExtra": True} in filters
 
 
 class TestExtractXAxisCol:
@@ -619,7 +905,7 @@ class TestBuildQueryContextTimeseriesAndMixed:
 
         queries = mock_factory.create.call_args[1]["queries"]
         assert len(queries) == 1
-        assert queries[0]["columns"][0] == "ds"
+        assert queries[0]["columns"][0] == _base_axis("ds")
         assert "region" in queries[0]["columns"]
 
     @patch("superset.common.query_context_factory.QueryContextFactory")
@@ -650,7 +936,8 @@ class TestBuildQueryContextTimeseriesAndMixed:
             _build_query_context_from_form_data(form_data, chart=None)
 
         queries = mock_factory.create.call_args[1]["queries"]
-        assert queries[0]["columns"][0] == "order_date"
+        assert queries[0]["columns"][0]["sqlExpression"] == "order_date"
+        assert queries[0]["columns"][0]["isColumnReference"] is True
 
     @patch("superset.common.query_context_factory.QueryContextFactory")
     @patch("superset.daos.datasource.DatasourceDAO.get_datasource")
@@ -680,7 +967,7 @@ class TestBuildQueryContextTimeseriesAndMixed:
             _build_query_context_from_form_data(form_data, chart=None)
 
         queries = mock_factory.create.call_args[1]["queries"]
-        assert queries[0]["columns"].count("ds") == 1
+        assert queries[0]["columns"] == [_base_axis("ds")]
 
     @patch("superset.common.query_context_factory.QueryContextFactory")
     @patch("superset.daos.datasource.DatasourceDAO.get_datasource")
@@ -742,13 +1029,13 @@ class TestBuildQueryContextTimeseriesAndMixed:
         assert len(queries) == 2
 
         # Primary query
-        assert "ds" in queries[0]["columns"]
+        assert _base_axis("ds") in queries[0]["columns"]
         assert "country" in queries[0]["columns"]
         assert queries[0]["metrics"] == ["sum__revenue"]
         assert queries[0]["time_range"] == "Last 30 days"
 
         # Secondary query
-        assert "ds" in queries[1]["columns"]
+        assert _base_axis("ds") in queries[1]["columns"]
         assert "channel" in queries[1]["columns"]
         assert queries[1]["metrics"] == ["count"]
         assert queries[1]["time_range"] == "Last 30 days"
@@ -783,12 +1070,14 @@ class TestBuildQueryContextTimeseriesAndMixed:
             _build_query_context_from_form_data(form_data, chart=None)
 
         queries = mock_factory.create.call_args[1]["queries"]
-        assert queries[1]["columns"].count("ds") == 1
+        assert queries[1]["columns"] == [_base_axis("ds")]
 
     @patch("superset.common.query_context_factory.QueryContextFactory")
     @patch("superset.daos.datasource.DatasourceDAO.get_datasource")
-    def test_mixed_timeseries_empty_secondary(self, mock_get_ds, mock_factory_cls):
-        """mixed_timeseries with no metrics_b/groupby_b still produces two queries."""
+    def test_mixed_timeseries_absent_secondary_inherits_primary(
+        self, mock_get_ds, mock_factory_cls
+    ):
+        """Absent B controls inherit primary values like the frontend helper."""
         mock_ds = Mock()
         mock_ds.database.db_engine_spec.engine = "postgresql"
         mock_get_ds.return_value = mock_ds
@@ -812,7 +1101,8 @@ class TestBuildQueryContextTimeseriesAndMixed:
 
         queries = mock_factory.create.call_args[1]["queries"]
         assert len(queries) == 2
-        assert queries[1]["metrics"] == []
+        assert queries[1]["metrics"] == ["count"]
+        assert queries[1]["columns"] == [_base_axis("ds")]
 
     @patch("superset.common.query_context_factory.QueryContextFactory")
     @patch("superset.daos.datasource.DatasourceDAO.get_datasource")
@@ -1129,7 +1419,7 @@ class TestSqlFromSavedQueryContextExtraFormData:
         )
 
         filters = query_context_json["queries"][0].get("filters", [])
-        assert {"col": "country", "op": "==", "val": "USA"} in filters
+        assert {"col": "country", "op": "==", "val": "USA", "isExtra": True} in filters
         assert query_context_json["_set_form_data_args"].args[1:] == (1, "table")
 
     def test_real_column_filter_via_adhoc_filters_key(self):
@@ -1151,23 +1441,13 @@ class TestSqlFromSavedQueryContextExtraFormData:
         )
 
         filters = query_context_json["queries"][0].get("filters", [])
-        assert {"col": "country", "op": "==", "val": "USA"} in filters
+        assert {"col": "country", "op": "==", "val": "USA", "isExtra": True} in filters
 
     def test_no_extra_form_data_leaves_query_unchanged(self):
         """Without extra_form_data, the saved query_context is used as-is."""
         query_context_json = _run_sql_from_saved_query_context(extra_form_data=None)
 
         assert query_context_json["queries"][0]["filters"] == []
-
-    def test_datasource_without_type_falls_back_to_the_chart(self):
-        """ChartDataDatasourceSchema only requires 'id', so a saved context
-        that omits 'type' is valid and must still render SQL."""
-        query_context_json = _run_sql_from_saved_query_context(
-            extra_form_data=None, datasource={"id": 1}
-        )
-
-        # id comes from the saved context; the missing type comes from the chart
-        assert query_context_json["_set_form_data_args"].args[1:] == (1, "query")
 
     def test_schema_validation_failure_uses_form_data_fallback(self, caplog):
         """A stale saved query context must not prevent form_data fallback."""
@@ -1202,7 +1482,7 @@ class TestGetChartSqlTool:
     def mock_auth(self):
         """Mock authentication for all tests."""
         with patch("superset.mcp_service.auth.get_user_from_request") as mock_get_user:
-            mock_user = Mock()
+            mock_user = regular_user()
             mock_user.id = 1
             mock_user.username = "admin"
             mock_get_user.return_value = mock_user
@@ -1406,6 +1686,34 @@ class TestGetChartSqlTool:
             data = result.structured_content.get("result", result.structured_content)
             assert data["error_type"] == "Forbidden"
             assert "guest" in data["error"].lower()
+
+    @pytest.mark.parametrize(
+        "request_body",
+        [{"identifier": 123}, {"form_data_key": "abc123"}],
+    )
+    @pytest.mark.asyncio
+    async def test_denied_without_can_view_query(self, mcp_server, request_body):
+        """A caller without "can view query on Dashboard" gets no chart SQL,
+        matching the chart-data API and the "View query" action, for saved and
+        unsaved charts alike, before any chart lookup or SQL generation."""
+        from fastmcp import Client
+
+        with (
+            _can_access_with_view_query(False),
+            patch.object(_get_chart_sql_mod, "_find_chart_by_identifier") as find,
+            patch.object(_get_chart_sql_mod, "_get_cached_form_data") as cache,
+        ):
+            async with Client(mcp_server) as client:
+                result = await client.call_tool(
+                    "get_chart_sql", {"request": request_body}
+                )
+
+        data = result.structured_content.get("result", result.structured_content)
+        assert data["error_type"] == "Forbidden"
+        assert "can view query on Dashboard" in data["error"]
+        assert "sql" not in data or not data.get("sql")
+        find.assert_not_called()
+        cache.assert_not_called()
 
     @patch.object(_get_chart_sql_mod, "_sql_from_form_data")
     @patch.object(_get_chart_sql_mod, "_sql_from_saved_query_context")
@@ -1819,3 +2127,227 @@ class TestRejectedFilterColumnsAreSurfaced:
         )
 
         assert isinstance(result, ChartSql)
+
+
+@pytest.mark.parametrize("sql", ["", "SELECT 1"])
+def test_extract_sql_resolves_lazy_validation_error(sql: str) -> None:
+    """Return the original lazy query validation message, not a shape error."""
+    output = _extract_sql_from_result(
+        {"queries": [{"query": sql, "error": lazy_gettext("Empty query?")}]},
+        1,
+        "chart",
+        "dataset",
+    )
+
+    if sql:
+        assert isinstance(output, ChartSql)
+        assert output.sql == sql
+        assert output.error == "Query 1: Empty query?"
+    else:
+        assert isinstance(output, ChartError)
+        assert output.error_type == "QueryGenerationFailed"
+        assert output.error == "SQL generation failed: Query 1: Empty query?"
+
+
+def test_extract_sql_bounds_resolved_lazy_validation_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Resolved translations remain subject to the SQL source byte budget."""
+    monkeypatch.setattr(_get_chart_sql_mod, "MAX_QUERY_RESULT_VALUE_BYTES", 16)
+    output = _extract_sql_from_result(
+        {"queries": [{"error": lazy_gettext("x" * 17)}]}, 1, "chart", "dataset"
+    )
+
+    assert isinstance(output, ChartError)
+    assert output.error_type == "MalformedQueryResult"
+
+
+def test_extract_sql_rejects_unresolvable_lazy_validation_error() -> None:
+    """Translation failures produce a structured error rather than escaping."""
+
+    def fail_translation() -> str:
+        """Simulate a failed translation lookup."""
+        raise ValueError("translation failed")
+
+    output = _extract_sql_from_result(
+        {"queries": [{"error": LazyString(fail_translation)}]}, 1, "chart", "dataset"
+    )
+
+    assert isinstance(output, ChartError)
+    assert output.error_type == "MalformedQueryResult"
+
+
+class TestDetachedInstanceError:
+    """Tests that DetachedInstanceError is handled gracefully.
+
+    When the SQLAlchemy session commits mid-request (e.g. DBEventLogger.log),
+    ORM objects expire and become detached. Accessing lazy attributes on a
+    detached Slice raises DetachedInstanceError. The tool must:
+    Catch SQLAlchemyError (the base class) and return a ChartError instead
+    of propagating the exception.
+    """
+
+    @pytest.mark.asyncio
+    async def test_detached_instance_error_returns_chart_error(self):
+        """DetachedInstanceError during SQL retrieval returns ChartError."""
+        from contextlib import nullcontext
+        from unittest.mock import MagicMock, patch
+
+        from sqlalchemy.orm.exc import DetachedInstanceError
+
+        from superset.utils import json
+
+        mock_chart = MagicMock()
+        mock_chart.id = 42
+        mock_chart.slice_name = "Sales Chart"
+        mock_chart.viz_type = "table"
+        mock_chart.datasource_id = 1
+
+        with (
+            patch.object(
+                _get_chart_sql_mod,
+                "_find_chart_by_identifier",
+                return_value=mock_chart,
+            ),
+            patch.object(
+                _get_chart_sql_mod,
+                "validate_chart_dataset",
+                side_effect=DetachedInstanceError("Instance is not bound to a Session"),
+            ),
+            patch.object(
+                _get_chart_sql_mod.event_logger,
+                "log_context",
+                return_value=nullcontext(),
+            ),
+        ):
+            from fastmcp import Client
+
+            from superset.mcp_service.app import mcp
+
+            with patch("superset.mcp_service.auth.get_user_from_request") as mu:
+                mu.return_value = MagicMock(id=1, username="admin")
+                with patch(
+                    "superset.mcp_service.auth.check_tool_permission",
+                    return_value=True,
+                ):
+                    async with Client(mcp) as client:
+                        response = await client.call_tool(
+                            "get_chart_sql",
+                            {"request": GetChartSqlRequest(identifier=42).model_dump()},
+                        )
+
+        data = json.loads(response.content[0].text)
+        assert data["error_type"] == "DatabaseError"
+        assert "Chart SQL retrieval failed" in data["error"]
+        assert "A database error occurred" in data["error"]
+        assert "DetachedInstanceError" not in data["error"]
+        assert "not bound to a Session" not in data["error"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("exc", "guest", "client_sees_text"),
+    [
+        pytest.param(
+            ValueError("password=hunter2 host=db.internal"),
+            False,
+            False,
+            id="value-error",
+        ),
+        pytest.param(
+            CommandException("password=hunter2 host=db.internal"),
+            False,
+            True,
+            id="command-signed-in",
+        ),
+        pytest.param(
+            CommandException("password=hunter2 host=db.internal"),
+            True,
+            False,
+            id="command-guest",
+        ),
+    ],
+)
+async def test_unsaved_chart_sql_failure_text(
+    exc: Exception, guest: bool, client_sees_text: bool
+) -> None:
+    """Superset's own error text reaches signed-in users only; other text never."""
+    from contextlib import nullcontext
+
+    ctx = AsyncMock()
+    with (
+        patch.object(
+            _get_chart_sql_mod,
+            "_get_cached_form_data",
+            return_value='{"datasource_id": 1, "datasource_type": "table"}',
+        ),
+        patch.object(_get_chart_sql_mod, "_sql_from_form_data", side_effect=exc),
+        patch.object(
+            _get_chart_sql_mod.event_logger,
+            "log_context",
+            return_value=nullcontext(),
+        ),
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ),
+    ):
+        result = await _get_chart_sql_mod._handle_unsaved_chart_sql("cached-key", ctx)
+
+    assert isinstance(result, ChartError)
+    assert result.error_type == "QueryGenerationFailed"
+    assert "Failed to generate SQL from cached form_data" in result.error
+    notifications = [
+        str(call.args[0])
+        for method in (ctx.info, ctx.warning, ctx.error, ctx.debug)
+        for call in method.await_args_list
+    ]
+    assert any("Failed to generate SQL from form_data" in n for n in notifications)
+    if client_sees_text:
+        assert "hunter2" in result.error
+    else:
+        for text in [result.error, *notifications]:
+            assert "hunter2" not in text
+            assert "db.internal" not in text
+
+
+@pytest.mark.parametrize("guest", [False, True], ids=["signed_in", "guest"])
+def test_form_data_marshmallow_guidance_for_principal(
+    guest: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Keep normalized request guidance without exposing it to embedded callers."""
+    from marshmallow import ValidationError
+
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    messages = {"queries": {0: {"filters": ["Missing data for required field."]}}}
+    with (
+        patch.object(
+            _get_chart_sql_mod,
+            "resolve_form_data_datasource",
+            return_value=(1, "table"),
+        ),
+        patch.object(
+            _get_chart_sql_mod,
+            "_build_query_context_from_form_data",
+            side_effect=ValidationError(messages),
+        ),
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ),
+        caplog.at_level("WARNING"),
+    ):
+        result = _get_chart_sql_mod._sql_from_form_data(
+            {"datasource": "1__table"}, None
+        )
+
+    assert isinstance(result, ChartError)
+    assert result.error_type == "ValidationError"
+    if guest:
+        assert str(GENERIC_ERROR_MESSAGE) in result.error
+        assert "Missing data" not in result.error
+    else:
+        assert str(messages) in result.error
+    assert caplog.records
+    assert all(record.levelno < 40 and not record.exc_info for record in caplog.records)

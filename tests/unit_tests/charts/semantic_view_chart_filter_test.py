@@ -373,10 +373,12 @@ def test_list_all_datasource_access_lists_everything(
 @pytest.mark.parametrize(
     "grant", ["datasource_access", "schema_access", "catalog_access"]
 )
-def test_hard_deleted_dataset_retains_only_schema_catalog_list_access(
+def test_hard_deleted_dataset_hides_orphaned_chart_for_every_grant(
     chart_fixtures: SimpleNamespace, grant: str
 ) -> None:
-    """ORM deletion removes the dataset grant but leaves broader list grants."""
+    """sc-119912: ORM deletion removes the dataset grant, and the orphaned
+    chart's perm columns are cleared, so no grant lists it; the list stays
+    consistent with the object gate, which denies it."""
     from flask_appbuilder.security.sqla.models import PermissionView, Role, User
 
     from superset import security_manager
@@ -444,9 +446,9 @@ def test_hard_deleted_dataset_retains_only_schema_catalog_list_access(
         is not None
     )
     assert session.get(Slice, chart_id) is chart
-    assert chart.perm == dataset_perm
-    assert chart.schema_perm == schema_perm
-    assert chart.catalog_perm == catalog_perm
+    assert chart.perm is None
+    assert chart.schema_perm is None
+    assert chart.catalog_perm is None
     assert chart.resolved_datasource is None
 
     with (
@@ -471,7 +473,7 @@ def test_hard_deleted_dataset_retains_only_schema_catalog_list_access(
         schema_perms=schema_perms,
         catalog_perms=catalog_perms,
     )
-    assert ("retained chart" in names) is (grant != "datasource_access")
+    assert "retained chart" not in names
     with (
         patch.object(security_manager, "is_admin", return_value=False),
         patch.object(security_manager, "is_editor", return_value=False),
@@ -482,3 +484,41 @@ def test_hard_deleted_dataset_retains_only_schema_catalog_list_access(
         pytest.raises(SupersetSecurityException),
     ):
         security_manager.raise_for_access(chart=chart)
+
+
+def _search_chart_names(session: Session, value: str) -> set[str]:
+    """Run the chart list's all-text search and return matching chart names.
+
+    The outer join mirrors the list API, which joins ``Slice.table`` for its
+    ``table.table_name`` column.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.charts.filters import ChartAllTextFilter
+    from superset.models.slice import Slice
+
+    query: ORMQuery = session.query(Slice).outerjoin(Slice.table)
+    return {
+        chart.slice_name
+        for chart in ChartAllTextFilter("slice_name", MagicMock()).apply(query, value)
+    }
+
+
+def test_chart_all_text_matches_semantic_view_name(
+    chart_fixtures: SimpleNamespace,
+) -> None:
+    """Searching by a semantic view's name finds the charts built on it."""
+    assert _search_chart_names(chart_fixtures.session, "view_2") == {"semantic chart 2"}
+
+
+def test_chart_all_text_semantic_view_name_is_type_guarded(
+    chart_fixtures: SimpleNamespace,
+) -> None:
+    """Match each name only on its own datasource type.
+
+    The table and the semantic view share id 1, so an untyped join would leak.
+    """
+    assert _search_chart_names(chart_fixtures.session, "test_view") == {
+        "semantic chart",
+        "semantic chart 2",
+    }
+    assert _search_chart_names(chart_fixtures.session, "birth_names") == {"table chart"}

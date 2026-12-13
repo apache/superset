@@ -91,6 +91,9 @@ class TestExportDatasetsCommand(SupersetTestCase):
         metadata["columns"] = sorted(metadata["columns"], key=itemgetter("column_name"))
         metadata["metrics"] = sorted(metadata["metrics"], key=itemgetter("metric_name"))
 
+        # the partition mapping fields are absent: this dataset has no mapping, and
+        # they are only exported when set, so older Superset versions can import it
+
         # types are different depending on the backend
         type_map = {
             column.column_name: str(column.type) for column in example_dataset.columns

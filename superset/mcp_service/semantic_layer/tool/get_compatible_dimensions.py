@@ -24,6 +24,7 @@ import logging
 
 from fastmcp import Context
 from superset_core.mcp.decorators import tool, ToolAnnotations
+from superset_core.semantic_layers.types import Dimension
 
 from superset.extensions import event_logger
 from superset.mcp_service.privacy import (
@@ -31,13 +32,26 @@ from superset.mcp_service.privacy import (
     requires_data_model_metadata_access,
     user_can_view_data_model_metadata,
 )
+from superset.mcp_service.semantic_layer.compatibility_errors import (
+    compatibility_error_response,
+)
 from superset.mcp_service.semantic_layer.schemas import (
     CompatibleDimensionsResponse,
     DimensionInfo,
     GetCompatibleDimensionsRequest,
     SemanticLayerError,
 )
-from superset.mcp_service.utils.query_utils import validate_names
+from superset.mcp_service.utils.query_utils import (
+    validate_names,
+    validate_selection_names,
+)
+from superset.semantic_layers.access import (
+    is_semantic_layers_enabled,
+    SemanticLayersDisabledError,
+)
+from superset.semantic_layers.dimension_resolution import (
+    dimension_support,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +87,8 @@ async def get_compatible_dimensions(
     rejected with a ValidationError.
 
     For external semantic views, delegates to the view's
-    ``get_compatible_dimensions`` implementation.
+    ``get_compatible_dimensions`` implementation after rejecting unknown
+    selected metric and dimension names with a ValidationError.
 
     Example:
     ```json
@@ -95,28 +110,46 @@ async def get_compatible_dimensions(
         )
     )
 
+    if request.view_id is not None and not is_semantic_layers_enabled():
+        return SemanticLayerError.create(
+            error=SemanticLayersDisabledError.message,
+            error_type="SemanticLayersDisabledError",
+        )
+
     if not user_can_view_data_model_metadata():
         return SemanticLayerError.create(
             error="You don't have permission to access dataset details for your role.",
             error_type=DATA_MODEL_METADATA_ERROR_TYPE,
         )
 
-    if request.dataset_id is None and request.view_id is None:
+    if (request.dataset_id is None) == (request.view_id is None):
         return SemanticLayerError.create(
-            error="Provide either dataset_id (built-in) or view_id (external).",
-            error_type="ValidationError",
-        )
-    if request.dataset_id is not None and request.view_id is not None:
-        return SemanticLayerError.create(
-            error="Provide only one of dataset_id or view_id, not both.",
+            error=(
+                "Provide either dataset_id (built-in) or view_id (external)."
+                if request.dataset_id is None
+                else "Provide only one of dataset_id or view_id, not both."
+            ),
             error_type="ValidationError",
         )
 
+    return await _resolve_compatible_dimensions(request, ctx)
+
+
+async def _resolve_compatible_dimensions(
+    request: GetCompatibleDimensionsRequest,
+    ctx: Context,
+) -> CompatibleDimensionsResponse | SemanticLayerError:
+    """Resolve members after the tool validates availability and source selection."""
     try:
         # ------------------------------------------------------------------
         # Built-in dataset path
         # ------------------------------------------------------------------
         if request.dataset_id is not None:
+            if request.dimension_grains:
+                return SemanticLayerError.create(
+                    error="dimension_grains is only supported for semantic views.",
+                    error_type="ValidationError",
+                )
             from sqlalchemy.orm import subqueryload
 
             from superset.connectors.sqla.models import SqlaTable
@@ -206,10 +239,29 @@ async def get_compatible_dimensions(
                 error_type="AccessDenied",
             )
 
-        compatible_names: list[str] = view.get_compatible_dimensions(
+        selection_errors: list[str] = validate_selection_names(
             request.selected_metrics,
             request.selected_dimensions,
+            {m.metric_name for m in view.metrics},
+            {col.column_name for col in view.columns},
         )
+        if selection_errors:
+            return SemanticLayerError.create(
+                error="; ".join(selection_errors), error_type="ValidationError"
+            )
+
+        compatible: dict[str, Dimension] = {
+            dimension.name: dimension
+            for dimension in view.get_compatible_dimension_metadata(
+                request.selected_metrics,
+                request.selected_dimensions,
+                **(
+                    {"dimension_grains": request.dimension_grains}
+                    if request.dimension_grains
+                    else {}
+                ),
+            )
+        }
 
         # Enrich with full column metadata
         all_cols: dict[str, ColumnMetadata] = {
@@ -225,8 +277,9 @@ async def get_compatible_dimensions(
                 groupby=all_cols[name].groupby if name in all_cols else True,
                 filterable=all_cols[name].filterable if name in all_cols else True,
                 source="external",
+                **dimension_support(compatible[name]),
             )
-            for name in compatible_names
+            for name in sorted(compatible)
         ]
 
         await ctx.info(
@@ -238,14 +291,5 @@ async def get_compatible_dimensions(
             source="external",
         )
 
-    except Exception as exc:
-        logger.exception(
-            "Unexpected error in get_compatible_dimensions: %s: %s",
-            type(exc).__name__,
-            str(exc),
-        )
-        await ctx.error("Unexpected error: %s: %s" % (type(exc).__name__, str(exc)))
-        return SemanticLayerError.create(
-            error=f"Internal error in get_compatible_dimensions: {exc}",
-            error_type="InternalError",
-        )
+    except Exception as exc:  # noqa: BLE001
+        return await compatibility_error_response(exc, ctx, "dimensions")

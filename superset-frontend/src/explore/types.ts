@@ -25,6 +25,7 @@ import {
   LatestQueryFormData,
 } from '@superset-ui/core';
 import {
+  SemanticDimensionSupport,
   ColumnMeta,
   ControlStateMapping,
   Dataset,
@@ -61,6 +62,8 @@ export interface ChartState {
   latestQueryFormData: LatestQueryFormData;
   sliceFormData: QueryFormData | null;
   queryController: AbortController | null;
+  /** Client-generated id of the in-flight query, used to cancel it server-side. */
+  latestQueryId?: string;
   queriesResponse: QueryData[] | null;
   triggerQuery: boolean;
 }
@@ -70,6 +73,8 @@ export type OptionSortType = Partial<
 >;
 
 export type Datasource = Dataset & {
+  /** A dataset-scoped validation error from dashboard metadata loading. */
+  metadata_error?: string;
   database?: DatabaseObject;
   /** The parent resource that owns this datasource (database or semantic layer). */
   parent?: { name: string };
@@ -152,7 +157,12 @@ export interface ColumnPickerCapabilities {
 export type CompatibilityResult =
   | { status: 'idle' }
   | { status: 'loading' }
-  | { status: 'verified'; metrics: string[]; dimensions: string[] }
+  | {
+      status: 'verified';
+      metrics: string[];
+      dimensions: string[];
+      dimensionSupport?: Record<string, SemanticDimensionSupport>;
+    }
   | { status: 'failed' };
 
 export interface ExplorePageState {

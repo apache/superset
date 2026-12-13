@@ -19,14 +19,33 @@
 
 from __future__ import annotations
 
+import os
 import uuid
-from typing import Any
-from unittest.mock import MagicMock, patch
+from collections.abc import Hashable, Iterator
+from dataclasses import replace
+from datetime import date, datetime, timezone
+from itertools import permutations
+from pathlib import Path
+from typing import Any, cast
+from unittest.mock import ANY, MagicMock, patch, PropertyMock
 
 import pyarrow as pa
 import pytest
+from flask import Flask
+from flask.testing import FlaskClient
+from pytest_mock import MockerFixture
+from sqlalchemy import inspect, select
+from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+from superset_core.semantic_layers.context import ExecutionMethod
+from superset_core.semantic_layers.errors import SemanticResultCompletenessReason
 from superset_core.semantic_layers.types import (
     Dimension,
+    DimensionSelection,
+    Filter,
+    Grain,
+    GrainDefault,
     Grains,
     Metric,
     Operator,
@@ -35,7 +54,12 @@ from superset_core.semantic_layers.types import (
     SemanticResult,
 )
 from superset_core.semantic_layers.view import SemanticViewFeature
+from werkzeug.test import TestResponse
 
+from superset.common.query_context_factory import QueryContextFactory
+from superset.common.query_object import QueryObject
+from superset.common.tabular_query import _resolve_time_column
+from superset.exceptions import QueryObjectValidationError
 from superset.semantic_layers.models import (
     ColumnMetadata,
     get_column_type,
@@ -43,11 +67,95 @@ from superset.semantic_layers.models import (
     SemanticLayer,
     SemanticView,
 )
+from superset.superset_typing import ExplorableData
 from superset.utils.core import GenericDataType
 
 # =============================================================================
 # get_column_type tests
 # =============================================================================
+
+
+@pytest.fixture
+def explicit_model_namespace(app: Flask, mocker: MockerFixture) -> Iterator[None]:
+    """Give transient model tests an identity without a metadata-store fixture."""
+    mocker.patch.dict(
+        app.config, {"SEMANTIC_LAYER_CACHE_NAMESPACE": "model-unit-tests"}
+    )
+    durable_lookup: MagicMock = mocker.patch(
+        "superset.semantic_layers.models.metadata_namespace"
+    )
+    yield
+    durable_lookup.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "grains, expected",
+    [
+        ((None, Grains.DAY, Grains.HOUR), None),
+        ((Grains.DAY, Grains.HOUR, Grains.MONTH), Grains.HOUR),
+        ((Grain("Custom B", "P5D"), Grain("Custom A", "P2D")), Grain("A", "P2D")),
+    ],
+)
+def test_column_metadata_preserves_declared_default(
+    grains: tuple[Grain | None, ...], expected: Grain | None
+) -> None:
+    """Metadata preserves the declared native, standard or custom default."""
+    dimension: Dimension = Dimension(
+        "event_time",
+        "event_time",
+        pa.timestamp("us"),
+        grains=frozenset(grain for grain in grains if grain is not None),
+        allows_default_grain=None in grains,
+        omitted_grain=expected or GrainDefault.NATIVE,
+        ungrained_filter=expected or GrainDefault.NATIVE,
+    )
+    dimensions: tuple[Dimension, ...] = (dimension,)
+    implementation: MagicMock = MagicMock()
+    view: SemanticView = SemanticView()
+    with patch.object(
+        SemanticView,
+        "implementation",
+        new_callable=PropertyMock,
+        return_value=implementation,
+    ):
+        for ordering in permutations(dimensions):
+            implementation.get_dimensions.return_value = ordering
+            implementation.get_compatible_dimensions.side_effect = (
+                lambda selected_metrics,
+                selected_dimensions: implementation.get_dimensions()
+            )
+            assert len(view._unique_dimensions) == 1
+            assert view._unique_dimensions[0].omitted_grain == (
+                expected or GrainDefault.NATIVE
+            )
+
+
+def test_column_metadata_rejects_ambiguous_grain_ids() -> None:
+    """Metadata must not hide an ambiguity that prevents query mapping."""
+    implementation: MagicMock = MagicMock()
+    implementation.get_dimensions.return_value = {
+        Dimension(
+            "a", "event_time", pa.timestamp("us"), grains=frozenset({Grains.MONTH})
+        ),
+        Dimension(
+            "b", "event_time", pa.timestamp("us"), grains=frozenset({Grains.MONTH})
+        ),
+        Dimension("raw", "event_time", pa.timestamp("us")),
+    }
+    implementation.get_compatible_dimensions.side_effect = (
+        lambda selected_metrics, selected_dimensions: implementation.get_dimensions()
+    )
+    view: SemanticView = SemanticView()
+    with (
+        patch.object(
+            SemanticView,
+            "implementation",
+            new_callable=PropertyMock,
+            return_value=implementation,
+        ),
+        pytest.raises(QueryObjectValidationError, match="ambiguous"),
+    ):
+        _columns: list[ColumnMetadata] = view.columns
 
 
 def test_get_column_type_temporal_date() -> None:
@@ -230,35 +338,90 @@ def test_semantic_layer_repr_without_name() -> None:
     assert repr(layer) == str(test_uuid)
 
 
-def test_semantic_layer_implementation_not_implemented() -> None:
+def test_semantic_layer_implementation_not_implemented(mocker: MockerFixture) -> None:
     """Test that implementation raises KeyError for unregistered type."""
-    layer = SemanticLayer()
+    mocker.patch(
+        "superset.semantic_layers.execution.semantic_namespace", return_value="test"
+    )
+    layer: SemanticLayer = SemanticLayer()
     with pytest.raises(KeyError):
         _ = layer.implementation
 
 
-def test_semantic_layer_implementation() -> None:
-    """Test that implementation returns a configured semantic layer."""
-    layer = SemanticLayer()
-    layer.type = "test_type"
-    layer.configuration = '{"key": "value"}'
+def test_semantic_layer_implementation_is_scoped_to_owning_session(
+    session: Session, mocker: MockerFixture
+) -> None:
+    """The same identity reuses bindings within, but never across, ORM sessions."""
+    from flask import current_app
+    from flask_appbuilder.security.sqla.models import User
 
-    mock_class = MagicMock()
-    mock_impl = MagicMock()
-    mock_class.from_configuration.return_value = mock_impl
+    from superset.utils.core import override_user
+    from tests.unit_tests.semantic_layers.conftest import LegacyLayer
 
-    with patch.dict(
-        "superset.semantic_layers.models.registry",
-        {"test_type": mock_class},
+    engine: Engine = cast(Engine, session.get_bind())
+    SemanticLayer.metadata.create_all(engine)
+    layer_id: uuid.UUID = uuid.uuid4()
+    session.add(
+        SemanticLayer(
+            uuid=layer_id, name="Session scoped", type="test", configuration="{}"
+        )
+    )
+    session.commit()
+    mocker.patch.dict(
+        current_app.config, {"SEMANTIC_LAYER_CACHE_NAMESPACE": "session-test"}
+    )
+    mocker.patch.dict("superset.semantic_layers.models.registry", {"test": LegacyLayer})
+    factory: MagicMock = mocker.spy(LegacyLayer, "from_configuration")
+    first_session: Session
+    second_session: Session
+    with (
+        override_user(User(id=7)),
+        Session(engine) as first_session,
+        Session(engine) as second_session,
     ):
-        # Clear cached property if it exists
-        if "implementation" in layer.__dict__:
-            del layer.__dict__["implementation"]
+        first_layer: SemanticLayer | None = first_session.get(SemanticLayer, layer_id)
+        second_layer: SemanticLayer | None = second_session.get(SemanticLayer, layer_id)
+        assert first_layer is not None
+        assert second_layer is not None
+        assert first_layer is not second_layer
+        first: LegacyLayer = cast(LegacyLayer, first_layer.implementation)
+        assert first_layer.implementation is first
+        second: LegacyLayer = cast(LegacyLayer, second_layer.implementation)
+        assert second_layer.implementation is second
+        assert first_layer.implementation is first
+        assert first.context == second.context
+        assert first.context.principal_id == "7"
+        assert first is not second
+        assert factory.call_count == 2
 
-        result = layer.implementation
 
-    mock_class.from_configuration.assert_called_once_with({"key": "value"})
-    assert result == mock_impl
+@pytest.mark.usefixtures("explicit_model_namespace")
+def test_semantic_layer_implementation(mocker: MockerFixture) -> None:
+    """Test that implementation returns a configured semantic layer."""
+    from superset.semantic_layers.execution import current_host_execution_context
+
+    mocker.patch(
+        "superset.semantic_layers.execution.semantic_namespace", return_value="test"
+    )
+    layer: SemanticLayer = SemanticLayer(
+        type="test_type", configuration='{"key": "value"}'
+    )
+    mock_class: MagicMock = MagicMock(
+        supported_execution_methods={ExecutionMethod.CONNECTION}
+    )
+    mock_impl: MagicMock = mock_class.from_configuration.return_value
+    with patch.dict(
+        "superset.semantic_layers.models.registry", {"test_type": mock_class}
+    ):
+        assert layer.implementation is mock_impl
+        assert layer.implementation is mock_impl
+    mock_class.from_configuration.assert_called_once_with(
+        {"key": "value"},
+        cache_token=layer.metadata_generation,
+        context=current_host_execution_context(),
+        credentials=None,
+        transport=ANY,
+    )
 
 
 # =============================================================================
@@ -276,7 +439,10 @@ def mock_dimensions() -> list[Dimension]:
             type=pa.date32(),
             definition="orders.order_date",
             description="Date of the order",
-            grain=Grains.DAY,
+            grains=frozenset({Grains.DAY}),
+            allows_default_grain=False,
+            omitted_grain=Grains.DAY,
+            ungrained_filter=Grains.DAY,
             verbose_name="Order date",
         ),
         Dimension(
@@ -285,7 +451,6 @@ def mock_dimensions() -> list[Dimension]:
             type=pa.utf8(),
             definition="products.category",
             description="Product category",
-            grain=None,
             verbose_name="Category",
         ),
     ]
@@ -324,14 +489,20 @@ def mock_implementation(
     """Create a mock implementation."""
     impl = MagicMock()
     impl.get_dimensions.return_value = mock_dimensions
+    impl.get_compatible_dimensions.side_effect = (
+        lambda selected_metrics, selected_dimensions: impl.get_dimensions()
+    )
     impl.get_metrics.return_value = mock_metrics
     impl.uid.return_value = "semantic_view_uid_123"
     impl.features = frozenset()
+    impl.preferred_temporal_dimension = None
     return impl
 
 
 @pytest.fixture
-def semantic_view(mock_implementation: MagicMock) -> SemanticView:
+def semantic_view(
+    mock_implementation: MagicMock, mocker: MockerFixture
+) -> SemanticView:
     """Create a SemanticView with mocked implementation."""
     layer = SemanticLayer()
     layer.name = "Test Layer"
@@ -349,8 +520,12 @@ def semantic_view(mock_implementation: MagicMock) -> SemanticView:
     view.configuration = "{}"
     view.perm = "[Test Layer].[Orders View](id:1)"
 
-    # Persist mocked implementation on this instance
-    view.__dict__["implementation"] = mock_implementation
+    mocker.patch.object(
+        SemanticView,
+        "implementation",
+        new_callable=PropertyMock,
+        return_value=mock_implementation,
+    )
 
     return view
 
@@ -410,17 +585,162 @@ def test_semantic_view_query_language() -> None:
 
 
 def test_semantic_view_get_query_str() -> None:
-    """Test SemanticView get_query_str method."""
-    view = SemanticView()
-    result = view.get_query_str({})
-    assert result == "Not implemented for semantic layers"
+    """Reject query previews that cannot provide a semantic provider request."""
+    view: SemanticView = SemanticView()
+    with pytest.raises(
+        QueryObjectValidationError, match="produced when the chart runs"
+    ):
+        view.get_query_str({})
 
 
-def test_semantic_view_get_extra_cache_keys() -> None:
-    """Test SemanticView get_extra_cache_keys method."""
-    view = SemanticView()
-    result = view.get_extra_cache_keys({})
-    assert result == []
+def test_semantic_query_placeholder_is_absent() -> None:
+    """Keep the retired placeholder out of backend and frontend source."""
+    root: Path = Path(__file__).resolve().parents[3]
+    directory: Path
+    current: str
+    directories: list[str]
+    filenames: list[str]
+    filename: str
+    for directory in (root / "superset", root / "superset-frontend" / "src"):
+        for current, directories, filenames in os.walk(directory):
+            directories[:] = sorted(set(directories) - {"static", "__pycache__"})
+            for filename in filenames:
+                source: Path = Path(current) / filename
+                if source.suffix in {".py", ".ts", ".tsx", ".js", ".jsx"}:
+                    assert (
+                        b"Not implemented for semantic layers"
+                        not in source.read_bytes()
+                    ), str(source)
+
+
+def test_semantic_view_query_endpoint_returns_error(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """Return a semantic query validation error in the chart-data envelope."""
+    view: SemanticView = SemanticView(id=1)
+    implementation: MagicMock = MagicMock()
+    implementation.get_dimensions.return_value = []
+    implementation.get_compatible_dimensions.side_effect = (
+        lambda selected_metrics, selected_dimensions: implementation.get_dimensions()
+    )
+    implementation.get_metrics.return_value = []
+    mocker.patch.object(
+        SemanticView,
+        "implementation",
+        new_callable=PropertyMock,
+        return_value=implementation,
+    )
+    mocker.patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=view
+    )
+    mocker.patch.object(SemanticView, "raise_for_access")
+
+    response: TestResponse = client.post(
+        "/api/v1/chart/data",
+        json={
+            "datasource": {"id": 1, "type": "semantic_view"},
+            "queries": [{}],
+            "result_type": "query",
+            "result_format": "json",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json["result"][0]["error"]
+    assert response.json["result"][0]["language"] is None
+    assert "query" not in response.json["result"][0]
+
+
+@pytest.mark.parametrize("version", [None, "producer-v1", "producer-v2"])
+@pytest.mark.usefixtures("explicit_model_namespace")
+def test_semantic_view_get_extra_cache_keys(version: str | None) -> None:
+    """Keep NULL normalization and producer guarantees in the result identity."""
+    from superset.common.query_object import QueryObject
+
+    provider: MagicMock = MagicMock()
+    provider.result_cache_version = version
+    view: SemanticView = SemanticView(semantic_layer=SemanticLayer(type="fixture"))
+    query: QueryObject = QueryObject(
+        columns=["category"],
+        filters=[{"col": "category", "op": "NOT IN", "val": ["a"]}],
+    )
+    with patch.dict("superset.semantic_layers.models.registry", {"fixture": provider}):
+        composed_key: str = query.cache_key(
+            extra_cache_keys=view.get_extra_cache_keys({})
+        )
+        expected: list[Hashable] = [
+            view.metadata_generation,
+            "semantic-null-filters-v2",
+            "semantic-grain-selection-v2",
+        ]
+        if version is not None:
+            expected.append(("semantic-result-version", "fixture", version))
+        assert composed_key != query.cache_key(
+            extra_cache_keys=[expected[0], "semantic-null-filters-v1", *expected[2:]]
+        )
+        assert view.get_extra_cache_keys({}) == expected
+        assert composed_key != query.cache_key(extra_cache_keys=expected[1:])
+        assert composed_key != query.cache_key(
+            extra_cache_keys=[expected[0], *expected[2:]]
+        )
+        assert composed_key != query.cache_key(
+            extra_cache_keys=[
+                key for key in expected if key != "semantic-grain-selection-v2"
+            ]
+        )
+        assert composed_key != query.cache_key(extra_cache_keys=[])
+        if version is not None:
+            assert composed_key != query.cache_key(
+                extra_cache_keys=[("semantic-result-version", "fixture", version)]
+            )
+            assert composed_key != query.cache_key(
+                extra_cache_keys=["semantic-null-filters-v2"]
+            )
+        assert composed_key == query.cache_key(
+            extra_cache_keys=view.get_extra_cache_keys({})
+        )
+    provider.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("overrides", "marked"),
+    [
+        ({}, True),
+        ({"series_limit_metric": None}, True),
+        ({"series_limit_metric": "total_sales"}, False),
+        ({"series_limit": 0}, False),
+        ({"series_columns": []}, False),
+        ({"columns": []}, False),
+        ({"metrics": []}, False),
+    ],
+)
+def test_semantic_view_cache_keys_mark_default_series_rank(
+    overrides: dict[str, Any], marked: bool, explicit_model_namespace: None
+) -> None:
+    """
+    A series limit without a Sort by metric now ranks by the first metric, so its
+    chart-data cache entries must not be shared with results ranked by name.
+    """
+    from superset.superset_typing import QueryObjectDict
+
+    query_obj: dict[str, Any] = {
+        "metrics": ["total_sales"],
+        "columns": ["category"],
+        "series_columns": ["category"],
+        "series_limit": 5,
+        **overrides,
+    }
+    provider: MagicMock = MagicMock()
+    provider.result_cache_version = None
+    view: SemanticView = SemanticView(semantic_layer=SemanticLayer(type="fixture"))
+    with patch.dict("superset.semantic_layers.models.registry", {"fixture": provider}):
+        keys: list[Hashable] = view.get_extra_cache_keys(
+            cast(QueryObjectDict, query_obj)
+        )
+
+    assert ("semantic-series-rank-first-metric-v1" in keys) is marked
 
 
 def test_semantic_view_perm() -> None:
@@ -611,6 +931,7 @@ def test_semantic_view_data(
     """Test SemanticView data property."""
     from superset.semantic_layers.models import SemanticLayer
 
+    mock_implementation.configure_mock(selection_identity_version="cube-member-id-v1")
     layer = SemanticLayer()
     layer.name = "My Semantic Layer"
     layer.uuid = uuid.UUID("87654321-4321-8765-4321-876543218765")
@@ -636,6 +957,7 @@ def test_semantic_view_data(
         assert data["id"] == 1
         assert data["uid"] == "semantic_view_uid_123"
         assert data["type"] == "semantic_view"
+        assert data["semantic_selection_version"] == "cube-member-id-v1"
         assert data["name"] == "Orders View"
         assert data["description"] == "View of order data"
         assert data["cache_timeout"] == 3600
@@ -711,6 +1033,98 @@ def test_semantic_view_abc_features_default_empty() -> None:
     assert SemanticViewABC.features == frozenset()
 
 
+def test_semantic_view_abc_preferred_temporal_dimension_is_optional() -> None:
+    """Existing providers inherit no preferred temporal dimension."""
+    from superset_core.semantic_layers.view import SemanticView as SemanticViewABC
+
+    assert SemanticViewABC.preferred_temporal_dimension is None
+
+
+@pytest.mark.parametrize(
+    ("preferred", "expected"),
+    [
+        ("metric_time", "metric_time"),
+        (None, None),
+        ("missing_time", None),
+        ("", None),
+        (42, None),
+        ("entity_name", None),
+    ],
+)
+def test_semantic_view_data_honors_exposed_temporal_preference(
+    mock_implementation: MagicMock,
+    semantic_view: SemanticView,
+    preferred: object,
+    expected: str | None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Backend and Explore use the same exposed temporal preference."""
+    mock_implementation.get_dimensions.return_value = [
+        Dimension(id="entity.time", name="entity_time", type=pa.date32()),
+        Dimension(id="entity.name", name="entity_name", type=pa.string()),
+        Dimension(id="metric.time", name="metric_time", type=pa.timestamp("us")),
+    ]
+    mock_implementation.get_compatible_dimensions.side_effect = (
+        lambda selected_metrics,
+        selected_dimensions: mock_implementation.get_dimensions()
+    )
+    mock_implementation.preferred_temporal_dimension = preferred
+
+    assert semantic_view.main_dttm_col == expected
+    data: ExplorableData = semantic_view.data
+
+    assert data["columns"][0]["column_name"] == "entity_time"
+    assert data["columns"][0]["is_dttm"] is True
+    assert data["main_dttm_col"] == expected
+    assert data["granularity_sqla"] == [
+        ("entity_time", "entity_time"),
+        ("metric_time", "metric_time"),
+    ]
+    if expected is not None:
+        assert _resolve_time_column(semantic_view, semantic_view.name, None, True) == (
+            expected
+        )
+    assert any(
+        "preferred_temporal_dimension" in record.message for record in caplog.records
+    ) is (preferred is not None and expected is None)
+
+
+def test_semantic_view_preference_supplies_filter_granularity(
+    mock_implementation: MagicMock,
+    semantic_view: SemanticView,
+) -> None:
+    """A bounded ad-hoc axis uses the view's preferred time dimension for filters."""
+    mock_implementation.get_dimensions.return_value = [
+        Dimension(id="entity.time", name="entity_time", type=pa.date32()),
+        Dimension(id="metric.time", name="metric_time", type=pa.timestamp("us")),
+    ]
+    mock_implementation.get_compatible_dimensions.side_effect = (
+        lambda selected_metrics,
+        selected_dimensions: mock_implementation.get_dimensions()
+    )
+    mock_implementation.preferred_temporal_dimension = "metric_time"
+    axis: dict[str, str] = {
+        "expressionType": "SQL",
+        "sqlExpression": "amount / 10",
+        "label": "amount_bucket",
+    }
+    query_object: MagicMock = MagicMock(spec=QueryObject)
+    query_object.granularity = None
+    query_object.from_dttm = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    query_object.to_dttm = datetime(2024, 1, 31, tzinfo=timezone.utc)
+    query_object.time_range = "2024-01-01 : 2024-01-31"
+    query_object.columns = [axis]
+    query_object.post_processing = []
+    query_object.filter = []
+
+    QueryContextFactory()._apply_granularity(
+        query_object, {"x_axis": axis}, semantic_view
+    )
+
+    assert query_object.granularity == "metric_time"
+    assert query_object.columns == [axis]
+
+
 def test_semantic_view_data_features_empty(
     mock_implementation: MagicMock,
     semantic_view: SemanticView,
@@ -718,7 +1132,7 @@ def test_semantic_view_data_features_empty(
     """A view with no declared features serializes an empty feature list."""
     mock_implementation.features = frozenset()
 
-    data = semantic_view.data
+    data: ExplorableData = semantic_view.data
 
     assert data["semantic_view_features"] == []
 
@@ -735,10 +1149,9 @@ def test_semantic_view_data_features_declared(
         }
     )
 
-    data = semantic_view.data
+    data: ExplorableData = semantic_view.data
 
     assert data["semantic_view_features"] == [
-        "ADHOC_COLUMN_EXPRESSIONS",
         "GROUP_LIMIT",
     ]
     # Declaring features must not change the expression-less dimension
@@ -750,39 +1163,33 @@ def test_semantic_view_data_features_tolerates_raw_string(
     mock_implementation: MagicMock,
     semantic_view: SemanticView,
 ) -> None:
-    """A provider may hand back a raw string instead of a SemanticViewFeature
-    member; the payload degrades to the string value rather than 500-ing
-    Explore for that datasource (new providers stay safe by default)."""
+    """Raw strings are ignored, while valid enum grants survive."""
     mock_implementation.features = frozenset(
         {SemanticViewFeature.GROUP_LIMIT, "CUSTOM_PROVIDER_FEATURE"}
     )
 
-    data = semantic_view.data
+    data: ExplorableData = semantic_view.data
 
     assert data["semantic_view_features"] == [
-        "CUSTOM_PROVIDER_FEATURE",
         "GROUP_LIMIT",
     ]
 
 
-def test_semantic_view_data_features_coerces_non_string_member(
+def test_semantic_view_data_features_ignores_non_string_member(
     mock_implementation: MagicMock,
     semantic_view: SemanticView,
 ) -> None:
-    """A feature that is neither a SemanticViewFeature nor a string is coerced
-    to its string form (the ``str(value)`` fallback in ``_feature_value``),
-    keeping ``sorted`` from raising on a mixed-type comparison rather than
-    500-ing Explore."""
+    """Non-enum values are ignored instead of serialized into capabilities."""
     mock_implementation.features = frozenset({SemanticViewFeature.GROUP_LIMIT, 7})
 
-    data = semantic_view.data
+    data: ExplorableData = semantic_view.data
 
-    assert data["semantic_view_features"] == ["7", "GROUP_LIMIT"]
+    assert data["semantic_view_features"] == ["GROUP_LIMIT"]
 
 
 @pytest.fixture
-def mock_grain_variant_dimensions() -> list[Dimension]:
-    """Time column exposed as multiple Dimension variants, one per grain."""
+def mock_grain_catalog_dimensions() -> list[Dimension]:
+    """One temporal catalog member declares its supported grains and default."""
     base = {
         "id": "orders.created_at",
         "name": "created_at",
@@ -791,26 +1198,32 @@ def mock_grain_variant_dimensions() -> list[Dimension]:
         "description": "Order timestamp",
     }
     return [
-        Dimension(**base, grain=Grains.HOUR),
-        Dimension(**base, grain=Grains.DAY),
-        Dimension(**base, grain=Grains.MONTH),
+        Dimension(
+            **base,
+            grains=frozenset({Grains.HOUR, Grains.DAY, Grains.MONTH}),
+            allows_default_grain=False,
+            omitted_grain=Grains.HOUR,
+            ungrained_filter=Grains.HOUR,
+        ),
         Dimension(
             id="products.category",
             name="category",
             type=pa.utf8(),
             definition="products.category",
             description="Product category",
-            grain=None,
         ),
     ]
 
 
-def test_semantic_view_columns_dedupes_grain_variants(
-    mock_grain_variant_dimensions: list[Dimension],
+def test_semantic_view_columns_keep_one_grain_capable_member(
+    mock_grain_catalog_dimensions: list[Dimension],
 ) -> None:
-    """Multiple grain variants of the same time column collapse to one column."""
+    """A time column with multiple supported grains is exposed once."""
     impl = MagicMock()
-    impl.get_dimensions.return_value = mock_grain_variant_dimensions
+    impl.get_dimensions.return_value = mock_grain_catalog_dimensions
+    impl.get_compatible_dimensions.side_effect = (
+        lambda selected_metrics, selected_dimensions: impl.get_dimensions()
+    )
     view = SemanticView()
 
     with patch.object(
@@ -825,19 +1238,25 @@ def test_semantic_view_columns_dedupes_grain_variants(
 
 
 def test_semantic_view_get_time_grains_dedupes_across_dimensions(
-    mock_grain_variant_dimensions: list[Dimension],
+    mock_grain_catalog_dimensions: list[Dimension],
 ) -> None:
     """Grains shared across multiple time dimensions are returned once each."""
-    extra_dim = Dimension(
+    extra_dim: Dimension = Dimension(
         id="shipments.shipped_at",
         name="shipped_at",
         type=pa.timestamp("us"),
         definition="shipments.shipped_at",
         description=None,
-        grain=Grains.DAY,
+        grains=frozenset({Grains.DAY}),
+        allows_default_grain=False,
+        omitted_grain=Grains.DAY,
+        ungrained_filter=Grains.DAY,
     )
     impl = MagicMock()
-    impl.get_dimensions.return_value = mock_grain_variant_dimensions + [extra_dim]
+    impl.get_dimensions.return_value = mock_grain_catalog_dimensions + [extra_dim]
+    impl.get_compatible_dimensions.side_effect = (
+        lambda selected_metrics, selected_dimensions: impl.get_dimensions()
+    )
     view = SemanticView()
 
     with patch.object(
@@ -852,14 +1271,17 @@ def test_semantic_view_get_time_grains_dedupes_across_dimensions(
 
 
 def test_semantic_view_data_populates_time_grain_sqla(
-    mock_grain_variant_dimensions: list[Dimension],
+    mock_grain_catalog_dimensions: list[Dimension],
     mock_metrics: list[Metric],
 ) -> None:
     """``data['time_grain_sqla']`` mirrors ``get_time_grains`` for the explore UI."""
     from superset.semantic_layers.models import SemanticLayer
 
     impl = MagicMock()
-    impl.get_dimensions.return_value = mock_grain_variant_dimensions
+    impl.get_dimensions.return_value = mock_grain_catalog_dimensions
+    impl.get_compatible_dimensions.side_effect = (
+        lambda selected_metrics, selected_dimensions: impl.get_dimensions()
+    )
     impl.get_metrics.return_value = mock_metrics
     impl.uid.return_value = "semantic_view_uid_123"
     impl.features = frozenset()
@@ -1047,6 +1469,50 @@ def test_semantic_view_get_query_result_wraps_post_processing_type_error(
         view.get_query_result(query_object)
 
 
+def test_semantic_view_get_query_result_leaves_a_custom_operation_fault_unwrapped(
+    mock_implementation: MagicMock,
+) -> None:
+    """
+    A fault inside a custom operation must not be reported as a bad request.
+
+    An operation registered through ``EXTRA_PANDAS_POSTPROCESSING_OPS`` is the
+    operator's own code. ``exec_post_processing`` leaves its exceptions alone,
+    and this path must not convert them either, or a bug in that operation
+    answers 400 and tells the caller their request was malformed.
+    """
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+    from superset.exceptions import QueryObjectValidationError
+
+    def _raise_type_error(df: pd.DataFrame, **options: Any) -> pd.DataFrame:
+        raise TypeError("a fault inside the operator's own code")
+
+    view = SemanticView()
+    mock_result = MagicMock()
+    mock_result.df = pd.DataFrame({"metric": [1.0, 2.0]})
+
+    query_object = QueryObject(
+        row_limit=10,
+        post_processing=[{"operation": "_raise_type_error"}],
+    )
+
+    with (
+        patch(
+            "superset.semantic_layers.models.get_results",
+            return_value=mock_result,
+        ),
+        patch.dict(
+            "superset.common.query_object.current_app.config",
+            {"EXTRA_PANDAS_POSTPROCESSING_OPS": [_raise_type_error]},
+        ),
+        pytest.raises(TypeError, match="operator's own code") as excinfo,
+    ):
+        view.get_query_result(query_object)
+
+    assert not isinstance(excinfo.value, QueryObjectValidationError)
+
+
 def test_semantic_view_get_query_result_skips_post_processing_on_empty_df(
     mock_implementation: MagicMock,
 ) -> None:
@@ -1138,30 +1604,44 @@ def test_semantic_view_explore_url() -> None:
     )
 
 
-def test_semantic_view_implementation() -> None:
-    """Test SemanticView implementation property."""
-    view = SemanticView()
-    view.name = "Test View"
-    view.configuration = '{"key": "value"}'
+@pytest.mark.usefixtures("explicit_model_namespace")
+def test_semantic_view_implementation(mocker: MockerFixture) -> None:
+    """Views share the layer binding and canonicalize equivalent configuration."""
+    from superset.semantic_layers.execution import SemanticBindingMemo
 
-    mock_semantic_layer = MagicMock()
-    mock_semantic_view_impl = MagicMock()
-    mock_semantic_layer.implementation.get_semantic_view.return_value = (
-        mock_semantic_view_impl
+    view: SemanticView = SemanticView(
+        name="Test View", configuration='{"tenant": "A", "key": "value"}'
     )
-    view.semantic_layer = mock_semantic_layer
-
-    # Clear cached property if it exists
-    if "implementation" in view.__dict__:
-        del view.__dict__["implementation"]
-
-    result = view.implementation
-
-    mock_semantic_layer.implementation.get_semantic_view.assert_called_once_with(
-        "Test View",
-        {"key": "value"},
+    view.semantic_layer = SemanticLayer()
+    equivalent: SemanticView = SemanticView(
+        name="Test View",
+        configuration='{"key": "value", "tenant": "A"}',
+        semantic_layer=view.semantic_layer,
     )
-    assert result == mock_semantic_view_impl
+    different: SemanticView = SemanticView(
+        name="Test View",
+        configuration='{"tenant": "B", "key": "value"}',
+        semantic_layer=view.semantic_layer,
+    )
+    provider: MagicMock = MagicMock()
+    first: MagicMock = MagicMock()
+    second: MagicMock = MagicMock()
+    provider.get_semantic_view.side_effect = [first, second]
+    memo: SemanticBindingMemo = SemanticBindingMemo()
+    mocker.patch.object(SemanticBindingMemo, "for_layer", return_value=memo)
+    mocker.patch.object(memo, "bind", return_value=(provider, {}))
+    assert view.implementation is first
+    assert view.implementation is first
+    assert equivalent.implementation is first
+    provider.get_semantic_view.assert_called_once_with(
+        "Test View", {"tenant": "A", "key": "value"}
+    )
+    assert different.implementation is second
+    assert different.implementation is not first
+    assert provider.get_semantic_view.call_count == 2
+    provider.get_semantic_view.assert_called_with(
+        "Test View", {"tenant": "B", "key": "value"}
+    )
 
 
 def test_semantic_view_get_compatible_metrics(
@@ -1179,15 +1659,15 @@ def test_semantic_view_get_compatible_metrics(
         "implementation",
         new_callable=lambda: property(lambda s: mock_implementation),
     ):
-        result = view.get_compatible_metrics(
+        result: list[str] = view.get_compatible_metrics(
             selected_metrics=["revenue", "missing_metric"],
-            selected_dimensions=["order_date", "missing_dimension"],
+            selected_dimensions=["order_date"],
         )
 
     assert result == ["revenue"]
     args = mock_implementation.get_compatible_metrics.call_args.args
     assert args[0] == {mock_metrics[0]}
-    assert args[1] == {mock_dimensions[0]}
+    assert args[1] == {DimensionSelection(mock_dimensions[0], Grains.DAY)}
 
 
 def test_semantic_view_get_compatible_dimensions(
@@ -1198,6 +1678,7 @@ def test_semantic_view_get_compatible_dimensions(
     """Test SemanticView get_compatible_dimensions maps names to objects and back."""
     view = SemanticView()
 
+    mock_implementation.get_compatible_dimensions.side_effect = None
     mock_implementation.get_compatible_dimensions.return_value = {mock_dimensions[1]}
 
     with patch.object(
@@ -1205,15 +1686,15 @@ def test_semantic_view_get_compatible_dimensions(
         "implementation",
         new_callable=lambda: property(lambda s: mock_implementation),
     ):
-        result = view.get_compatible_dimensions(
+        result: list[str] = view.get_compatible_dimensions(
             selected_metrics=["order_count", "missing_metric"],
-            selected_dimensions=["category", "missing_dimension"],
+            selected_dimensions=["category"],
         )
 
     assert result == ["category"]
     args = mock_implementation.get_compatible_dimensions.call_args.args
     assert args[0] == {mock_metrics[1]}
-    assert args[1] == {mock_dimensions[1]}
+    assert args[1] == {DimensionSelection(mock_dimensions[1])}
 
 
 # =============================================================================
@@ -1221,25 +1702,78 @@ def test_semantic_view_get_compatible_dimensions(
 # =============================================================================
 
 
-def test_semantic_view_compatible_dimensions_collapse_grains(
+def test_semantic_layer_loads_all_semantic_views(session: Session) -> None:
+    """A reloaded layer exposes every stored view as a collection."""
+    assert inspect(SemanticLayer).relationships.semantic_views.uselist is True
+    SemanticView.metadata.create_all(session.get_bind())
+    layer: SemanticLayer = SemanticLayer(
+        uuid=uuid.uuid4(), name="Orders", type="test", configuration="{}"
+    )
+    views: list[SemanticView] = [
+        SemanticView(name=name, semantic_layer=layer, configuration="{}")
+        for name in ("Daily", "Monthly")
+    ]
+    session.add_all([layer, *views])
+    session.flush()
+    session.expire(layer, ["semantic_views"])
+
+    assert isinstance(layer.semantic_views, list)
+    assert {view.name for view in layer.semantic_views} == {"Daily", "Monthly"}
+
+
+@pytest.mark.parametrize("load_before_delete", [True, False])
+def test_semantic_layer_delete_keeps_its_views(
+    session: Session, load_before_delete: bool
+) -> None:
+    """The database refuses a layer delete, loaded views or not, and keeps them."""
+    engine: Engine = cast(Engine, session.get_bind())
+    connection: Connection
+    with engine.connect() as connection:
+        connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+    SemanticView.metadata.create_all(engine)
+    layer: SemanticLayer = SemanticLayer(
+        uuid=uuid.uuid4(), name="Orders", type="test", configuration="{}"
+    )
+    views: list[SemanticView] = [
+        SemanticView(name=name, semantic_layer=layer, configuration="{}")
+        for name in ("Daily", "Monthly")
+    ]
+    session.add_all([layer, *views])
+    session.commit()
+    view_ids: set[int] = {view.id for view in views}
+    session.expire(layer, ["semantic_views"])
+    if load_before_delete:
+        assert {view.id for view in layer.semantic_views} == view_ids
+
+    session.delete(layer)
+    with pytest.raises(IntegrityError):
+        session.flush()
+    session.rollback()
+
+    assert set(session.scalars(select(SemanticView.id)).all()) == view_ids
+
+
+def test_semantic_view_compatible_dimensions_sort_names(
     mock_implementation: MagicMock,
 ) -> None:
-    """Return sorted unique names regardless of grain-variant encounter order."""
+    """Compatibility returns sorted names while catalogs carry grain capabilities."""
     variants: list[Dimension] = [
         Dimension(
-            id="orders.created_at",
-            name="created_at",
-            type=pa.timestamp("us"),
-            definition="orders.created_at",
-            grain=grain,
+            "orders.created_at",
+            "created_at",
+            pa.timestamp("us"),
+            grains=frozenset({Grains.DAY, Grains.MONTH, Grains.YEAR}),
         )
-        for grain in (Grains.DAY, Grains.MONTH, Grains.YEAR)
     ]
     category: Dimension = Dimension(
         id="category", name="category", type=pa.utf8(), definition="category"
     )
     view: SemanticView = SemanticView()
     mock_implementation.get_dimensions.return_value = set(variants + [category])
+    mock_implementation.get_compatible_dimensions.side_effect = (
+        lambda selected_metrics,
+        selected_dimensions: mock_implementation.get_dimensions()
+    )
     mock_implementation.get_compatible_dimensions.side_effect = [
         set(variants + [category]),
         set([category] + list(reversed(variants))),
@@ -1884,6 +2418,56 @@ def test_semantic_layer_rename_cascades_to_slice_perms(app: Any) -> None:
         db.session.rollback()
 
 
+def test_semantic_layer_rename_then_chart_write_keeps_slice_perm(app: Any) -> None:
+    """A chart written after a layer rename gets the view's new perm.
+
+    The rename rewrites the view and chart perms through the connection. The
+    chart's update hook then copies the perm from the view instance loaded
+    before the rename, so that instance must hold the new perm.
+    """
+    from superset.extensions import db
+    from superset.models.slice import Slice
+    from superset.utils.core import DatasourceType
+
+    layer = SemanticLayer()
+    layer.name = "Old Write Layer"
+    layer.uuid = uuid.UUID("eeee1111-2222-3333-4444-555566667777")
+    layer.type = "test"
+
+    view = SemanticView()
+    view.name = "Write View"
+    view.semantic_layer_uuid = layer.uuid
+
+    db.session.add(layer)
+    db.session.add(view)
+    db.session.flush()
+
+    chart = Slice(
+        slice_name="On write view",
+        datasource_type=DatasourceType.SEMANTIC_VIEW,
+        datasource_id=view.id,
+        datasource_name="Write View",
+        viz_type="table",
+        params="{}",
+    )
+    db.session.add(chart)
+    db.session.flush()
+
+    try:
+        layer.name = "New Write Layer"
+        db.session.flush()
+
+        # The chart loads after the rename; the view stays loaded from before.
+        db.session.expire(chart)
+        chart.slice_name = "On write view (edited)"
+        db.session.flush()
+
+        db.session.refresh(chart)
+        assert chart.perm == f"[New Write Layer].[Write View](id:{view.id})"
+    finally:
+        db.session.rollback()
+
+
 # =============================================================================
 # build_semantic_view_query dual perm tests
 # =============================================================================
@@ -2034,7 +2618,9 @@ def test_values_for_column_delegates_to_get_values_sorted_and_limited(
     ):
         assert view.values_for_column("category", limit=2) == ["Books", "Clothing"]
 
-    mock_implementation.get_values.assert_called_once_with(mock_dimensions[1], None)
+    mock_implementation.get_values.assert_called_once_with(
+        DimensionSelection(mock_dimensions[1]), None
+    )
     mock_implementation.get_table.assert_not_called()
 
 
@@ -2150,27 +2736,23 @@ def test_values_for_column_ambiguous_result_is_a_server_error(
 
 
 @pytest.mark.parametrize("reverse", [False, True])
-def test_values_for_column_uses_grain_collapsed_dimensions(
+def test_values_for_column_uses_declared_omitted_grain(
     mock_implementation: MagicMock,
     mock_dimensions: list[Dimension],
     reverse: bool,
 ) -> None:
-    """Grain variants share a name; the values fetch uses the same collapsed
-    dimension that columns/column_names present to the picker, and the pick
-    must not depend on ``get_dimensions()`` iteration order — the ABC returns
-    a set. The least-aggregated variant wins: DAY-truncated values beat
-    MONTH-truncated ones as suggestions. Both orders assert the same pick."""
-    variant = Dimension(
-        id="orders.order_date",
-        name="order_date",
-        type=pa.date32(),
-        definition="orders.order_date",
-        grain=Grains.MONTH,
+    """Suggestions use the declared DAY fallback regardless of catalog order."""
+    dimension: Dimension = replace(
+        mock_dimensions[0], grains=frozenset({Grains.DAY, Grains.MONTH})
     )
-    dims = [*mock_dimensions, variant]
+    dims: list[Dimension] = [dimension, mock_dimensions[1]]
     if reverse:
         dims = list(reversed(dims))
     mock_implementation.get_dimensions.return_value = dims
+    mock_implementation.get_compatible_dimensions.side_effect = (
+        lambda selected_metrics,
+        selected_dimensions: mock_implementation.get_dimensions()
+    )
     mock_implementation.get_values.return_value = _values_result([], name="order_date")
     view = SemanticView()
 
@@ -2181,36 +2763,33 @@ def test_values_for_column_uses_grain_collapsed_dimensions(
     ):
         view.values_for_column("order_date")
 
-    assert mock_implementation.get_values.call_args.args[0] == mock_dimensions[0]
+    assert mock_implementation.get_values.call_args.args[0] == DimensionSelection(
+        dimension, Grains.DAY
+    )
 
 
 @pytest.mark.parametrize("reverse", [False, True])
-def test_values_for_column_prefers_the_unaggregated_variant(
+def test_values_for_column_uses_declared_native_default(
     mock_implementation: MagicMock,
     mock_dimensions: list[Dimension],
     reverse: bool,
 ) -> None:
-    """When a name has an unaggregated variant (``grain is None``) alongside
-    grained ones, the unaggregated one is the suggestion source, whatever
-    order the provider's set iterates in."""
-    unaggregated = Dimension(
-        id="orders.order_date",
-        name="order_date",
-        type=pa.date32(),
-        definition="orders.order_date",
-        grain=None,
+    """Suggestions honor an explicit native default regardless of supported buckets."""
+    unaggregated: Dimension = replace(
+        mock_dimensions[0],
+        grains=frozenset({Grains.DAY, Grains.MONTH}),
+        allows_default_grain=True,
+        omitted_grain=GrainDefault.NATIVE,
+        ungrained_filter=GrainDefault.NATIVE,
     )
-    monthly = Dimension(
-        id="orders.order_date",
-        name="order_date",
-        type=pa.date32(),
-        definition="orders.order_date",
-        grain=Grains.MONTH,
-    )
-    dims = [*mock_dimensions, monthly, unaggregated]
+    dims: list[Dimension] = [unaggregated, mock_dimensions[1]]
     if reverse:
         dims = list(reversed(dims))
     mock_implementation.get_dimensions.return_value = dims
+    mock_implementation.get_compatible_dimensions.side_effect = (
+        lambda selected_metrics,
+        selected_dimensions: mock_implementation.get_dimensions()
+    )
     mock_implementation.get_values.return_value = _values_result([], name="order_date")
     view = SemanticView()
 
@@ -2221,7 +2800,9 @@ def test_values_for_column_prefers_the_unaggregated_variant(
     ):
         view.values_for_column("order_date")
 
-    assert mock_implementation.get_values.call_args.args[0] == unaggregated
+    assert mock_implementation.get_values.call_args.args[0] == DimensionSelection(
+        unaggregated
+    )
 
 
 def test_values_for_column_sorts_struct_values_without_error(
@@ -2369,36 +2950,520 @@ def test_values_for_column_search_narrows_at_the_provider(
         assert view.values_for_column("category", search="oo%k_") == ["Books"]
 
     dimension, filters = mock_implementation.get_values.call_args.args
-    assert dimension == mock_dimensions[1]
+    assert dimension == DimensionSelection(mock_dimensions[1])
     (narrowing,) = filters
     assert narrowing.type is PredicateType.WHERE
-    assert narrowing.column == mock_dimensions[1]
+    assert narrowing.column == DimensionSelection(mock_dimensions[1])
     assert narrowing.operator is Operator.LIKE
     assert narrowing.value == "%oo%k_%"
 
 
-def test_values_for_column_search_rejection_falls_back_unfiltered(
+@pytest.mark.parametrize("rejected", [False, True])
+def test_values_search_failure_never_retries_without_filter(
     mock_implementation: MagicMock,
-    caplog: pytest.LogCaptureFixture,
+    rejected: bool,
 ) -> None:
-    """A provider that rejects the narrowing filter degrades to the bounded
-    unfiltered page — logged, never an error and never silent."""
-    view = SemanticView()
-    mock_implementation.get_values.side_effect = [
-        RuntimeError("LIKE unsupported on this dimension"),
-        _values_result(["Books", "Clothing"]),
-    ]
+    """Both deliberate rejections and operational faults keep the search constraint."""
+    from superset_core.semantic_layers.errors import SemanticQueryRejectedError
 
+    from superset.semantic_layers.exceptions import (
+        SemanticLayerExecutionError,
+        SemanticLayerQueryRejectedError,
+    )
+
+    view: SemanticView = SemanticView()
+    failure: Exception = (
+        SemanticQueryRejectedError("INVALID_FILTER")
+        if rejected
+        else RuntimeError("private-provider-fault")
+    )
+    expected: type[Exception] = (
+        SemanticLayerQueryRejectedError if rejected else SemanticLayerExecutionError
+    )
+    mock_implementation.get_values.side_effect = [failure, _values_result(["Books"])]
     with patch.object(
         SemanticView,
         "implementation",
         new_callable=lambda: property(lambda s: mock_implementation),
     ):
-        with caplog.at_level("WARNING"):
-            values = view.values_for_column("category", search="oo")
+        with pytest.raises(expected):
+            view.values_for_column("category", search="oo")
 
-    assert values == ["Books", "Clothing"]
-    assert mock_implementation.get_values.call_count == 2
-    assert mock_implementation.get_values.call_args.args[1] is None
-    assert "rejected the value-search filter" in caplog.text
+    mock_implementation.get_values.assert_called_once()
+    assert mock_implementation.get_values.call_args.args[1] is not None
+
+
+@pytest.mark.parametrize(
+    "method", ["get_compatible_metrics", "get_compatible_dimensions"]
+)
+@pytest.mark.parametrize("ambiguous", [False, True])
+def test_compatibility_resolves_selections_and_rejects_duplicate_names(
+    method: str, ambiguous: bool
+) -> None:
+    """Compatibility composes native selections and rejects name collisions."""
+    raw: Dimension = Dimension(
+        "event_time", "event_time", pa.timestamp("us"), grains=frozenset({Grains.MONTH})
+    )
+    duplicate: Dimension = replace(raw, id="duplicate")
+    catalog: tuple[Dimension, ...] = (raw, duplicate) if ambiguous else (raw,)
+    implementation: MagicMock = MagicMock()
+    implementation.get_metrics.return_value = set()
+    provider_method: MagicMock = getattr(implementation, method)
+    provider_method.return_value = set()
+    view: SemanticView = SemanticView()
+    with patch.object(
+        SemanticView,
+        "implementation",
+        new_callable=PropertyMock,
+        return_value=implementation,
+    ):
+        for ordering in permutations(catalog):
+            implementation.get_dimensions.return_value = ordering
+            if ambiguous:
+                with pytest.raises(QueryObjectValidationError, match="ambiguous"):
+                    getattr(view, method)([], ["event_time"])
+                provider_method.assert_not_called()
+            else:
+                assert getattr(view, method)([], ["event_time"]) == []
+                assert provider_method.call_args.args[1] == {DimensionSelection(raw)}
+
+
+def test_semantic_view_data_row_offset_capability(
+    mock_implementation: MagicMock,
+    semantic_view: SemanticView,
+) -> None:
+    """Expose the optional bounded-offset contract through existing metadata."""
+    declared: frozenset[SemanticViewFeature] = frozenset(
+        {SemanticViewFeature.ROW_OFFSET, SemanticViewFeature.GROUP_LIMIT}
+    )
+    mock_implementation.features = declared
+
+    data: ExplorableData = semantic_view.data
+
+    assert data["semantic_view_features"] == ["GROUP_LIMIT", "ROW_OFFSET"]
+    assert SemanticViewFeature.ROW_OFFSET.value == "ROW_OFFSET"
+
+
+@pytest.mark.parametrize("reason", ["incomplete", "unverified"])
+def test_values_search_translates_provider_completeness_error(
+    mock_implementation: MagicMock,
+    reason: SemanticResultCompletenessReason,
+) -> None:
+    """A search failure retains the provider's fail-closed completeness error."""
+    from superset_core.semantic_layers import errors as core_errors
+
+    from superset.exceptions import SemanticResultCompletenessError
+
+    view: SemanticView = SemanticView()
+    failure: core_errors.SemanticResultCompletenessError = (
+        core_errors.SemanticResultCompletenessError(reason)
+    )
+    mock_implementation.get_values.side_effect = failure
+    captured: pytest.ExceptionInfo[SemanticResultCompletenessError]
+    with patch.object(
+        SemanticView,
+        "implementation",
+        new_callable=lambda: property(lambda s: mock_implementation),
+    ):
+        with pytest.raises(SemanticResultCompletenessError) as captured:
+            view.values_for_column("category", search="oo")
+
+    assert captured.value.reason == reason
+    assert captured.value.__cause__ is failure
+    mock_implementation.get_values.assert_called_once()
+    assert mock_implementation.get_values.call_args.args[1] is not None
+
+
+@pytest.mark.parametrize("version", [None, "metricflow-completeness-v1"])
+@pytest.mark.usefixtures("explicit_model_namespace")
+def test_result_generation_reads_class_without_provider_construction(
+    version: str | None,
+) -> None:
+    provider: MagicMock = MagicMock()
+    provider.result_cache_version = version
+    view: SemanticView = SemanticView(semantic_layer=SemanticLayer(type="fixture"))
+    with patch.dict("superset.semantic_layers.models.registry", {"fixture": provider}):
+        assert view.result_cache_version == version
+        expected: list[Hashable] = [
+            view.metadata_generation,
+            "semantic-null-filters-v2",
+            "semantic-grain-selection-v2",
+        ]
+        if version is not None:
+            expected.append(("semantic-result-version", "fixture", version))
+        assert view.get_extra_cache_keys({}) == expected
+    provider.assert_not_called()
+
+
+@pytest.mark.parametrize("version", ["", " ", True, 1])
+def test_invalid_result_generation_fails_configuration(version: Any) -> None:
+    provider: MagicMock = MagicMock()
+    provider.result_cache_version = version
+    view: SemanticView = SemanticView(semantic_layer=SemanticLayer(type="fixture"))
+    with patch.dict("superset.semantic_layers.models.registry", {"fixture": provider}):
+        with pytest.raises(
+            QueryObjectValidationError, match="Invalid semantic result cache version"
+        ):
+            assert view.result_cache_version is None
+
+
+def test_completeness_failure_does_not_retry_unfiltered_values(
+    mock_implementation: MagicMock,
+) -> None:
+    from superset.exceptions import SemanticResultCompletenessError
+
+    view: SemanticView = SemanticView()
+    error: SemanticResultCompletenessError = SemanticResultCompletenessError(
+        "incomplete"
+    )
+    mock_implementation.get_values.side_effect = [error, _values_result(["Books"])]
+    with patch.object(
+        SemanticView,
+        "implementation",
+        new_callable=lambda: property(lambda s: mock_implementation),
+    ):
+        with pytest.raises(SemanticResultCompletenessError):
+            view.values_for_column("category", search="oo")
+    assert mock_implementation.get_values.call_count == 1
+
+
+def test_unregistered_provider_cannot_use_guarded_result_cache() -> None:
+    """An absent provider declaration cannot downgrade to legacy cache identity."""
+    view: SemanticView = SemanticView(semantic_layer=SemanticLayer(type="fixture"))
+    with patch.dict("superset.semantic_layers.models.registry", {}, clear=True):
+        with pytest.raises(QueryObjectValidationError, match="unavailable"):
+            view.get_extra_cache_keys({})
+
+
+def test_view_delete_keeps_permission_another_resource_owns(session: Any) -> None:
+    """Deleting a view preserves permissions owned by a live resource."""
+    from flask_appbuilder.security.sqla.models import PermissionView, Role
+    from sqlalchemy import text
+
+    from superset import security_manager
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    session.execute(text("PRAGMA foreign_keys=ON"))
+    SemanticLayer.metadata.create_all(session.get_bind())
+    database: Database = Database(database_name="shared", sqlalchemy_uri="sqlite://")
+    dataset: SqlaTable = SqlaTable(id=1, table_name="orders", database=database)
+    session.add(dataset)
+    session.flush()
+    layer: SemanticLayer = SemanticLayer(
+        uuid=uuid.uuid4(), name="shared", type="test", configuration="{}"
+    )
+    session.add(layer)
+    session.flush()
+    view: SemanticView = SemanticView(
+        id=1, name="orders", semantic_layer_uuid=layer.uuid, configuration="{}"
+    )
+    session.add(view)
+    session.flush()
+    assert view.perm == dataset.perm
+    key: str = dataset.perm
+    pvm: PermissionView | None = security_manager.find_permission_view_menu(
+        "datasource_access", key
+    )
+    assert pvm is not None
+    role: Role = Role(name="orders reader", permissions=[pvm])
+    session.add(role)
+    session.commit()
+    role_id: int = role.id
+
+    session.delete(view)
+    session.commit()
+    session.expire_all()
+
+    assert session.query(SemanticView).count() == 0
+    assert session.get(SqlaTable, 1) is not None
+    assert security_manager.find_permission_view_menu("datasource_access", key)
+    assert [p.view_menu.name for p in session.get(Role, role_id).permissions] == [key]
+
+
+def test_dataset_delete_keeps_permission_a_semantic_view_owns(session: Any) -> None:
+    """Deleting a dataset retains grants still used by a semantic view."""
+    from flask_appbuilder.security.sqla.models import PermissionView, Role
+
+    from superset import security_manager
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    SemanticLayer.metadata.create_all(session.get_bind())
+    database: Database = Database(database_name="shared", sqlalchemy_uri="sqlite://")
+    dataset: SqlaTable = SqlaTable(id=1, table_name="orders", database=database)
+    session.add(dataset)
+    session.flush()
+    layer: SemanticLayer = SemanticLayer(
+        uuid=uuid.uuid4(), name="shared", type="test", configuration="{}"
+    )
+    session.add(layer)
+    session.flush()
+    view: SemanticView = SemanticView(
+        id=1, name="orders", semantic_layer_uuid=layer.uuid, configuration="{}"
+    )
+    session.add(view)
+    session.flush()
+    assert view.perm == dataset.perm
+    key: str = view.perm
+    pvm: PermissionView | None = security_manager.find_permission_view_menu(
+        "datasource_access", key
+    )
+    assert pvm is not None
+    role: Role = Role(name="shared permission reader", permissions=[pvm])
+    session.add(role)
+    session.commit()
+    role_id: int = role.id
+
+    session.delete(dataset)
+    session.commit()
+    session.expire_all()
+
+    assert session.get(SemanticView, view.id) is not None
+    assert security_manager.find_permission_view_menu("datasource_access", key)
+    assert [p.view_menu.name for p in session.get(Role, role_id).permissions] == [key]
+
+
+@pytest.mark.parametrize("reason", ["incomplete", "unverified"])
+@pytest.mark.parametrize("search", ["oo", None], ids=["search", "page"])
+def test_public_completeness_error_in_values_is_host_error_without_retry(
+    mock_implementation: MagicMock,
+    search: str | None,
+    reason: SemanticResultCompletenessReason,
+) -> None:
+    """A docs-following provider's error must not trigger the unfiltered retry."""
+    from superset_core.semantic_layers import errors as core_errors
+
+    from superset.exceptions import SemanticResultCompletenessError
+
+    view: SemanticView = SemanticView()
+    failure: core_errors.SemanticResultCompletenessError = (
+        core_errors.SemanticResultCompletenessError(reason)
+    )
+    mock_implementation.get_values.side_effect = [failure, _values_result(["Books"])]
+    with patch.object(
+        SemanticView,
+        "implementation",
+        new_callable=lambda: property(lambda s: mock_implementation),
+    ):
+        with pytest.raises(SemanticResultCompletenessError) as excinfo:
+            view.values_for_column("category", search=search)
+    assert excinfo.value.reason == reason
+    assert excinfo.value.__cause__ is failure
+    assert mock_implementation.get_values.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "data_type",
+    [
+        pa.int64(),
+        pa.date32(),
+        pa.string(),
+        pa.large_string(),
+        pa.string_view(),
+        pa.dictionary(pa.int32(), pa.string()),
+        pa.dictionary(pa.int32(), pa.large_string()),
+        pa.dictionary(pa.int32(), pa.string_view()),
+        pa.dictionary(pa.int32(), pa.int64()),
+    ],
+)
+def test_values_search_only_narrows_text_dimensions(
+    mock_implementation: MagicMock,
+    data_type: pa.DataType,
+) -> None:
+    """Non-text pickers receive a bounded page without an invalid LIKE request."""
+    dimension: Dimension = Dimension("category", "category", data_type)
+    view: SemanticView = SemanticView()
+    mock_implementation.get_dimensions.return_value = {dimension}
+    mock_implementation.get_compatible_dimensions.side_effect = (
+        lambda selected_metrics,
+        selected_dimensions: mock_implementation.get_dimensions()
+    )
+    value_type: pa.DataType = (
+        data_type.value_type if pa.types.is_dictionary(data_type) else data_type
+    )
+    values: list[Any] = (
+        [date(2026, 1, 12), date(2026, 1, 2), date(2026, 1, 1)]
+        if pa.types.is_date(value_type)
+        else [12, 2, 1]
+        if pa.types.is_integer(value_type)
+        else ["12", "212", "112"]
+    )
+    mock_implementation.get_values.return_value = SemanticResult(
+        requests=[],
+        results=pa.table(
+            {
+                "category": pa.array(values, type=value_type).dictionary_encode()
+                if pa.types.is_dictionary(data_type)
+                else pa.array(values, type=data_type)
+            }
+        ),
+    )
+    with patch.object(
+        SemanticView,
+        "implementation",
+        new_callable=lambda: property(lambda s: mock_implementation),
+    ):
+        assert (
+            view.values_for_column("category", search="12", limit=2)
+            == sorted(values)[:2]
+        )
+    mock_implementation.get_values.assert_called_once()
+    filters: set[Filter] | None = mock_implementation.get_values.call_args.args[1]
+    if (
+        pa.types.is_string(value_type)
+        or pa.types.is_large_string(value_type)
+        or pa.types.is_string_view(value_type)
+    ):
+        assert filters is not None
+        assert len(filters) == 1
+        assert next(iter(filters)).value == "%12%"
+    else:
+        assert filters is None
+
+
+def test_values_rejection_logs_view_and_dimension(
+    mock_implementation: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Log the host-selected search rejection without provider diagnostics."""
+    from superset_core.semantic_layers.errors import SemanticQueryRejectedError
+
+    from superset.semantic_layers.exceptions import SemanticLayerQueryRejectedError
+
+    view: SemanticView = SemanticView(uuid=uuid.uuid4())
+    mock_implementation.get_values.side_effect = SemanticQueryRejectedError(
+        "INVALID_FILTER"
+    )
+    with patch.object(
+        SemanticView,
+        "implementation",
+        new_callable=lambda: property(lambda s: mock_implementation),
+    ):
+        with caplog.at_level("WARNING"), pytest.raises(SemanticLayerQueryRejectedError):
+            view.values_for_column("category", search="private-search")
+    assert str(view.uuid) in caplog.text
     assert "category" in caplog.text
+    assert "INVALID_FILTER" in caplog.text
+    assert "private-search" not in caplog.text
+    mock_implementation.get_values.assert_called_once()
+
+
+def test_time_grains_display_known_fineness_before_custom_durations(
+    mock_implementation: MagicMock,
+) -> None:
+    view: SemanticView = SemanticView()
+    mock_implementation.get_dimensions.return_value = [
+        Dimension(
+            "time",
+            "time",
+            pa.timestamp("us"),
+            grains=frozenset(
+                {
+                    Grains.HOUR,
+                    Grains.DAY,
+                    Grains.WEEK,
+                    Grains.MONTH,
+                    Grains.QUARTER,
+                    Grains.YEAR,
+                    Grains.get("P2M"),
+                }
+            ),
+        )
+    ]
+    with patch.object(
+        SemanticView,
+        "implementation",
+        new_callable=lambda: property(lambda s: mock_implementation),
+    ):
+        assert [grain["duration"] for grain in view.get_time_grains()] == [
+            "PT1H",
+            "P1D",
+            "P1W",
+            "P1M",
+            "P3M",
+            "P1Y",
+            "P2M",
+        ]
+
+
+@pytest.mark.parametrize(
+    "declarations", [None, 7, "GROUP_LIMIT", {"GROUP_LIMIT": True}]
+)
+def test_semantic_view_data_ignores_malformed_features(
+    mock_implementation: MagicMock,
+    semantic_view: SemanticView,
+    declarations: object,
+) -> None:
+    """Invalid feature containers grant nothing and cannot break metadata."""
+    mock_implementation.features = declarations
+    data: ExplorableData = semantic_view.data
+    assert data["semantic_view_features"] == []
+
+
+@pytest.mark.parametrize(
+    "declarations",
+    [
+        None,
+        [
+            "GROUP_LIMIT",
+            7,
+            SemanticViewFeature.ADHOC_COLUMN_EXPRESSIONS,
+            SemanticViewFeature.GROUP_LIMIT,
+        ],
+    ],
+)
+def test_semantic_view_api_and_model_feature_parity(
+    mock_implementation: MagicMock,
+    semantic_view: SemanticView,
+    declarations: object,
+) -> None:
+    """Datasource info advertises exactly the model's supported grants."""
+    from inspect import unwrap
+
+    from superset.datasource.api import DatasourceRestApi
+
+    mock_implementation.features = declarations
+    api: DatasourceRestApi = DatasourceRestApi()
+    resolved: MagicMock = MagicMock(explorable=semantic_view)
+    with (
+        patch.object(api, "_resolve_for_query", return_value=resolved),
+        patch.object(api, "response") as response,
+    ):
+        unwrap(DatasourceRestApi.datasource_info)(api, "semantic_view", 1)
+    assert response.call_args.args == (200,)
+    payload: dict[str, Any] = response.call_args.kwargs["result"]
+    assert payload["capabilities"]["features"] == payload["semantic_view_features"]
+    assert payload["semantic_view_features"] == (
+        [] if declarations is None else ["GROUP_LIMIT"]
+    )
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_temporal_preference_survives_catalog_order(
+    mock_implementation: MagicMock,
+    semantic_view: SemanticView,
+    reverse: bool,
+) -> None:
+    """The exposed default and choices do not depend on catalog variant order."""
+    dimensions: list[Dimension] = [
+        Dimension(id="ship", name="ship_date", type=pa.date32()),
+        Dimension(
+            id="order",
+            name="order_date",
+            type=pa.date32(),
+            grains=frozenset({Grains.WEEK}),
+        ),
+    ]
+    mock_implementation.get_dimensions.return_value = (
+        list(reversed(dimensions)) if reverse else dimensions
+    )
+    mock_implementation.preferred_temporal_dimension = "order_date"
+
+    data: ExplorableData = semantic_view.data
+
+    assert data["main_dttm_col"] == "order_date"
+    assert sorted(data["granularity_sqla"]) == [
+        ("order_date", "order_date"),
+        ("ship_date", "ship_date"),
+    ]

@@ -23,11 +23,13 @@ import {
 } from '@superset-ui/core';
 import {
   LegendFormData,
+  HighlightFormData,
   BaseTransformedProps,
-  CrossFilterTransformedProps,
 } from '../types';
+import type { TimeseriesCustomLegend } from '../Timeseries/types';
 
 export type EchartsBubbleFormData = QueryFormData &
+  HighlightFormData &
   LegendFormData & {
     series?: string;
     entity: string;
@@ -41,7 +43,6 @@ export type EchartsBubbleFormData = QueryFormData &
     colorScheme?: string;
     defaultValue?: string[] | null;
     dateFormat: string;
-    emitFilter: boolean;
     tooltipFormat: string;
     x: string;
     y: string;
@@ -53,4 +54,6 @@ export interface EchartsBubbleChartProps extends ChartProps<EchartsBubbleFormDat
 }
 
 export type BubbleChartTransformedProps =
-  BaseTransformedProps<EchartsBubbleFormData> & CrossFilterTransformedProps;
+  BaseTransformedProps<EchartsBubbleFormData> & {
+    customLegend?: TimeseriesCustomLegend;
+  };

@@ -49,6 +49,7 @@ from superset.versioning.baseline.collection import (
 )
 from superset.versioning.baseline.dirty import force_parent_dirty_on_child_change
 from superset.versioning.baseline.insertion import insert_baseline_and_children
+from superset.versioning.unit_of_work import capture_for_write
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +72,29 @@ def _emit_baseline_error_metric() -> None:
 # ``db.session`` (every flush would otherwise run the baseline pass
 # twice).
 _REGISTERED_SENTINEL = "_versioning_baseline_listener_registered"
+
+
+def _promote_parents_and_lock(session: Session) -> None:
+    """Promote parents of child-only edits, then lock what the flush versions.
+
+    The parent promotion makes Continuum and the lock see the parent as
+    dirty. The lock comes before baseline counting, so a concurrent first save
+    waits and then sees the other's baseline instead of minting a second one.
+    A promotion failure is logged like a baseline failure; lock failures
+    (deadlocks) propagate and fail the save.
+    """
+    try:
+        force_parent_dirty_on_child_change(session)
+    except Exception:  # pylint: disable=broad-except
+        logger.warning(
+            "versioning: parent promotion failed during before_flush; "
+            "the save proceeds without it.",
+            exc_info=True,
+        )
+        _emit_baseline_error_metric()
+    unit: Any = versioning_manager.unit_of_work(session)
+    if unit.is_modified(session):
+        unit.lock_changed_rows(session)
 
 
 def register_baseline_listener() -> None:
@@ -101,13 +125,12 @@ def register_baseline_listener() -> None:
         # its own ``version_transaction`` row via direct SQL — so without this
         # guard a detached/kill-switched session would still write baselines.
         # ``_remove_continuum_write_listeners`` flips this option off.
-        if not versioning_manager.options["versioning"]:
+        if not versioning_manager.options["versioning"] or not capture_for_write(
+            session
+        ):
             return
+        _promote_parents_and_lock(session)
         try:
-            # Make sure a child-only edit promotes the parent to
-            # ``session.dirty`` before Continuum's before_flush reads the
-            # dirty set.
-            force_parent_dirty_on_child_change(session)
             for obj in collect_parents_to_baseline(session).values():
                 if type(obj) not in VERSIONED_MODELS:
                     continue

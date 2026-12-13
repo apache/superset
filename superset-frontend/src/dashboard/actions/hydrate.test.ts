@@ -27,6 +27,7 @@ import {
   TAB_TYPE,
 } from '../util/componentTypes';
 import { DASHBOARD_GRID_ID, DASHBOARD_ROOT_ID } from '../util/constants';
+import { FilterBarOrientation } from '../types';
 
 /**
  * Regression guard for the follow-up to PR #39417 / PR #41832: the default
@@ -52,6 +53,7 @@ const layoutItem = (
 const buildDashboard = (
   positionData: Record<string, unknown>,
   title = 'Test dashboard',
+  metadata: Record<string, unknown> = {},
 ) => ({
   id: 1,
   dashboard_title: title,
@@ -59,29 +61,41 @@ const buildDashboard = (
   published: true,
   changed_on: '2024-01-01T00:00:00.000Z',
   owners: [],
-  metadata: {},
+  metadata,
   position_data: positionData,
 });
+
+/** A user with dashboard-editor privileges, for editMode/permission tests. */
+const editorUser = {
+  userId: 1,
+  username: 'editor',
+  permissions: {},
+  roles: { Admin: [['can_write', 'Dashboard']] },
+};
 
 const hydrate = (
   positionData: Record<string, unknown>,
   overrides: {
     activeTabs?: string[] | null;
     dashboardState?: Record<string, unknown>;
+    user?: Record<string, unknown>;
+    metadata?: Record<string, unknown>;
+    charts?: unknown[];
+    dispatch?: jest.Mock;
   } = {},
 ) => {
-  const dispatch = jest.fn((action: unknown) => action);
+  const dispatch = overrides.dispatch ?? jest.fn((action: unknown) => action);
   const getState = () =>
     ({
-      user: { roles: {}, userId: 1 },
+      user: overrides.user ?? { roles: {}, userId: 1 },
       common: { conf: {} },
       dashboardState: overrides.dashboardState ?? {},
     }) as any;
   const action = (
     hydrateDashboard({
       history: { replace: jest.fn() },
-      dashboard: buildDashboard(positionData),
-      charts: [],
+      dashboard: buildDashboard(positionData, undefined, overrides.metadata),
+      charts: overrides.charts ?? [],
       dataMask: {},
       activeTabs: overrides.activeTabs ?? null,
       chartStates: null,
@@ -229,6 +243,65 @@ test('a permalink activeTabs param suppresses the layout default', () => {
   expect(action.data.dashboardState.activeTabs).toEqual(['TAB-2']);
 });
 
+test('a permalink activeTabs param drops tabs missing from the layout', () => {
+  const action = hydrate(flatTabsPositionData, {
+    activeTabs: ['TAB-2', 'TAB-deleted'],
+  });
+
+  expect(action.data.dashboardState.activeTabs).toEqual(['TAB-2']);
+});
+
+const namedTabsPositionData = () => ({
+  ...flatTabsPositionData,
+  'TAB-1': {
+    ...flatTabsPositionData['TAB-1'],
+    meta: { text: 'Sales Overview' },
+  },
+  'TAB-2': {
+    ...flatTabsPositionData['TAB-2'],
+    meta: { text: 'Regions', urlName: 'regions', previousUrlNames: ['geo'] },
+  },
+});
+
+test('an activeTabs param resolves tab URL names and previous names', () => {
+  expect(
+    hydrate(namedTabsPositionData(), { activeTabs: ['regions'] }).data
+      .dashboardState.activeTabs,
+  ).toEqual(['TAB-2']);
+  expect(
+    hydrate(namedTabsPositionData(), { activeTabs: ['geo'] }).data
+      .dashboardState.activeTabs,
+  ).toEqual(['TAB-2']);
+});
+
+test('stores the URL name of tabs that have none so a rename keeps it', () => {
+  const action = hydrate(namedTabsPositionData());
+
+  expect(action.data.dashboardLayout.present['TAB-1'].meta.urlName).toBe(
+    'sales-overview',
+  );
+  expect(action.data.dashboardLayout.present['TAB-1'].meta.text).toBe(
+    'Sales Overview',
+  );
+});
+
+test('a link to a missing tab opens the first tab and explains why', () => {
+  const dispatch = jest.fn((action: unknown) => action);
+  const action = hydrate(namedTabsPositionData(), {
+    activeTabs: ['deleted-tab'],
+    dispatch,
+  });
+
+  expect(action.data.dashboardState.activeTabs).toEqual([]);
+  expect(dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({
+      payload: expect.objectContaining({
+        text: 'The tab in this link no longer exists, so the dashboard opened on its first tab.',
+      }),
+    }),
+  );
+});
+
 test('a non-empty stored redux activeTabs value suppresses the layout default', () => {
   const action = hydrate(flatTabsPositionData, {
     dashboardState: { activeTabs: ['TAB-2'] },
@@ -356,4 +429,221 @@ test('rebuilds stale parents from the layout children', () => {
     DASHBOARD_GRID_ID,
     'ROW-a',
   ]);
+});
+
+// The following tests read the `edit`/regular query params off
+// window.location via extractUrlParams, so each restores the original URL.
+const originalLocationHref = window.location.href;
+
+afterEach(() => {
+  window.history.replaceState(null, '', originalLocationHref);
+});
+
+const buildChart = (urlParams: Record<string, unknown> = {}) => ({
+  slice_id: 7,
+  slice_url: '/explore/?slice_id=7',
+  slice_name: 'Test chart',
+  form_data: {
+    slice_id: 7,
+    viz_type: 'table',
+    datasource: '1__table',
+    url_params: urlParams,
+  },
+  description: '',
+  description_markeddown: '',
+  editors: [],
+  modified: '',
+  changed_on: '2024-01-01T00:00:00.000Z',
+});
+
+// hydrate.ts derives editMode from the reserved `edit` URL param
+// (extractUrlParams('reserved')), gated on whether the viewer may edit the
+// dashboard at all.
+test('?edit=true hydrates editMode true for a user who can edit', () => {
+  window.history.replaceState(null, '', '/superset/dashboard/1/?edit=true');
+
+  const action = hydrate(flatTabsPositionData, { user: editorUser });
+
+  expect(action.data.dashboardState.editMode).toBe(true);
+});
+
+test('editMode is false with no edit param, even for a user who can edit', () => {
+  window.history.replaceState(null, '', '/superset/dashboard/1/');
+
+  const action = hydrate(flatTabsPositionData, { user: editorUser });
+
+  expect(action.data.dashboardState.editMode).toBe(false);
+});
+
+test('?edit=true does not hydrate editMode for a user without edit permission', () => {
+  window.history.replaceState(null, '', '/superset/dashboard/1/?edit=true');
+
+  const action = hydrate(flatTabsPositionData, {
+    user: { roles: {}, userId: 1 },
+  });
+
+  expect(action.data.dashboardState.editMode).toBe(false);
+});
+
+// The charts endpoint withholds `form_data` for a chart whose datasource the
+// viewer cannot access, serving only its identifying fields. Hydration must
+// keep the dashboard usable (it used to throw reading `slice_id` of
+// undefined, blanking the whole page) and leave that chart to be denied by the
+// server when it requests its data.
+const buildInaccessibleChart = (id: number) => ({
+  id,
+  slice_url: `/explore/?slice_id=${id}`,
+  slice_name: 'Restricted chart',
+  description: '',
+  description_markeddown: '',
+  changed_on: '2024-01-01T00:00:00.000Z',
+});
+
+test('hydrates a chart served without form_data, keyed by its id', () => {
+  const action = hydrate(flatTabsPositionData, {
+    charts: [buildChart(), buildInaccessibleChart(9)],
+  });
+
+  expect(Object.keys(action.data.charts).sort()).toEqual(['7', '9']);
+  expect(action.data.sliceEntities.slices[9]).toMatchObject({
+    slice_id: 9,
+    slice_name: 'Restricted chart',
+  });
+});
+
+test('an inaccessible chart keeps only its slice_id as form_data, leaving others untouched', () => {
+  window.history.replaceState(null, '', '/superset/dashboard/1/?foo=bar');
+
+  const action = hydrate(flatTabsPositionData, {
+    charts: [buildChart(), buildInaccessibleChart(9)],
+  });
+
+  expect(action.data.charts[9].form_data).toEqual({
+    slice_id: 9,
+    url_params: { foo: 'bar' },
+  });
+  expect(action.data.charts[7].form_data).toMatchObject({
+    slice_id: 7,
+    viz_type: 'table',
+  });
+});
+
+// hydrate.ts merges the non-reserved ("regular") URL query params into every
+// chart's form_data.url_params so drill-through/native-filter query params
+// carried on the dashboard URL reach each chart's query.
+test('a regular url param is merged into the chart form_data url_params', () => {
+  window.history.replaceState(null, '', '/superset/dashboard/1/?foo=bar');
+
+  const action = hydrate(flatTabsPositionData, {
+    charts: [buildChart()],
+  });
+
+  expect(action.data.charts[7].form_data.url_params).toEqual({
+    foo: 'bar',
+  });
+});
+
+test('a regular url param overrides a same-key param already on the chart', () => {
+  window.history.replaceState(null, '', '/superset/dashboard/1/?foo=fromUrl');
+
+  const action = hydrate(flatTabsPositionData, {
+    charts: [buildChart({ foo: 'fromChart', keep: 'chartOnly' })],
+  });
+
+  expect(action.data.charts[7].form_data.url_params).toEqual({
+    foo: 'fromUrl',
+    keep: 'chartOnly',
+  });
+});
+
+test('reserved edit and standalone params are not merged into chart form_data url_params', () => {
+  window.history.replaceState(
+    null,
+    '',
+    '/superset/dashboard/1/?foo=bar&edit=true&standalone=1',
+  );
+
+  const action = hydrate(flatTabsPositionData, {
+    charts: [buildChart()],
+  });
+
+  expect(action.data.charts[7].form_data.url_params).toEqual({ foo: 'bar' });
+});
+
+// hydrate.ts reads filterBarOrientation back from dashboard.metadata
+// (metadata.filter_bar_orientation), falling back to Vertical when absent.
+test('reads filter_bar_orientation from dashboard metadata', () => {
+  const action = hydrate(flatTabsPositionData, {
+    metadata: { filter_bar_orientation: FilterBarOrientation.Horizontal },
+  });
+
+  expect(action.data.dashboardInfo.filterBarOrientation).toBe(
+    FilterBarOrientation.Horizontal,
+  );
+});
+
+test('falls back to vertical when metadata has no filter_bar_orientation', () => {
+  const action = hydrate(flatTabsPositionData, { metadata: {} });
+
+  expect(action.data.dashboardInfo.filterBarOrientation).toBe(
+    FilterBarOrientation.Vertical,
+  );
+});
+
+test('legacy null permalink entries do not crash nested-tab hydration', () => {
+  const layout = namedTabsPositionData();
+  const nestedLayout = {
+    ...layout,
+    'TAB-2': { ...layout['TAB-2'], children: ['TABS-nested'] },
+    'TABS-nested': layoutItem('TABS-nested', TABS_TYPE, ['TAB-2-2'], []),
+    'TAB-2-2': layoutItem('TAB-2-2', TAB_TYPE, [], []),
+  };
+  expect(
+    hydrate(nestedLayout, {
+      activeTabs: [null, 'TAB-2', 'TAB-2-2'] as unknown as string[],
+    }).data.dashboardState.activeTabs,
+  ).toEqual(['TAB-2', 'TAB-2-2']);
+});
+
+test('a partially missing tab link explains the closest available tab', () => {
+  window.history.replaceState({}, '', '/?active_tabs=regions/deleted');
+  const dispatch = jest.fn((action: unknown) => action);
+  const action = hydrate(namedTabsPositionData(), {
+    activeTabs: ['regions/deleted'],
+    dispatch,
+  });
+  expect(action.data.dashboardState.activeTabs).toEqual(['TAB-2']);
+  expect(dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({
+      payload: expect.objectContaining({
+        text: 'The tab in this link no longer exists, so the dashboard opened on the closest available tab.',
+      }),
+    }),
+  );
+});
+
+test('permalink stale IDs do not warn when the intended tab resolves', () => {
+  window.history.replaceState({}, '', '/');
+  const dispatch = jest.fn((action: unknown) => action);
+  const action = hydrate(namedTabsPositionData(), {
+    activeTabs: ['TAB-2', 'TAB-other-dashboard'],
+    dispatch,
+  });
+  expect(action.data.dashboardState.activeTabs).toEqual(['TAB-2']);
+  expect(dispatch).not.toHaveBeenCalledWith(
+    expect.objectContaining({
+      payload: expect.objectContaining({
+        text: expect.stringContaining('no longer exists'),
+      }),
+    }),
+  );
+});
+
+test.each([2024, false, {}])('hydrates a non-string tab title: %p', title => {
+  const layout = namedTabsPositionData();
+  const action = hydrate({
+    ...layout,
+    'TAB-2': { ...layout['TAB-2'], meta: { text: title } },
+  });
+  expect(action.data.dashboardLayout.present['TAB-2'].meta.urlName).toBe('tab');
 });
