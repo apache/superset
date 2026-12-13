@@ -96,7 +96,7 @@ test.each([
       ),
     );
     await userEvent.click(screen.getByLabelText('Enable pre-run warnings'));
-    await userEvent.click(screen.getByRole('button', { name: 'Finish' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(fetchMock.callHistory.calls('database-update')).toHaveLength(1),
     );
@@ -188,15 +188,15 @@ test.each([
     await userEvent.click(await screen.findByText('SQL Lab'));
     const amount = await screen.findByLabelText(label);
     if (engine === 'postgresql') {
-      expect(screen.getByRole('button', { name: 'Finish' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
       expect(screen.getByText(error)).toBeInTheDocument();
     }
     fireEvent.change(amount, { target: { value: invalid } });
-    expect(screen.getByRole('button', { name: 'Finish' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(screen.getByText(error)).toBeInTheDocument();
     fireEvent.change(amount, { target: { value: valid } });
-    expect(screen.getByRole('button', { name: 'Finish' })).toBeEnabled();
-    await userEvent.click(screen.getByRole('button', { name: 'Finish' }));
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(fetchMock.callHistory.calls('database-update')).toHaveLength(1),
     );
@@ -239,7 +239,7 @@ test('saving untouched settings leaves an absent warning rule absent', async () 
   await userEvent.click(await screen.findByRole('tab', { name: 'Advanced' }));
   await userEvent.click(await screen.findByText('SQL Lab'));
   expect(screen.getByLabelText('Enable pre-run warnings')).not.toBeChecked();
-  await userEvent.click(screen.getByRole('button', { name: 'Finish' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() =>
     expect(fetchMock.callHistory.calls('database-update')).toHaveLength(1),
   );

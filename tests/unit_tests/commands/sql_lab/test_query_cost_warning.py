@@ -223,6 +223,7 @@ def test_warning_api_audience_and_permissions(
         access.assert_any_call(
             database=database,
             sql="SELECT * FROM public.sales",
+            rendered_sql="SELECT * FROM public.sales",
             catalog="test",
             schema="public",
             template_params={},
@@ -317,9 +318,7 @@ def _make_command(
         "superset.commands.sql_lab.estimate.DatabaseDAO.find_by_id",
         return_value=database,
     )
-    mocker.patch(
-        "superset.commands.sql_lab.estimate.security_manager", new_callable=MagicMock
-    )
+    mocker.patch("superset.security_manager", new_callable=MagicMock)
     mocker.patch(
         "superset.commands.sql_lab.estimate.is_feature_enabled",
         side_effect=lambda name: name == "ESTIMATE_QUERY_COST",
@@ -605,9 +604,7 @@ def test_estimation_flag_off_still_checks_access(mocker: MockerFixture) -> None:
     )
     assert _run_warning(command) == {"action": "proceed"}
     _estimator(command).assert_not_called()
-    manager = mocker.patch(
-        "superset.commands.sql_lab.estimate.security_manager", new_callable=MagicMock
-    )
+    manager = mocker.patch("superset.security_manager", new_callable=MagicMock)
     access = manager.raise_for_access
     access.side_effect = SupersetSecurityException(
         SupersetError(
@@ -786,7 +783,7 @@ def test_warning_rejects_configured_sql_mutator(tmp_path: Path) -> None:
                     app.app_context(),
                     patch("superset.commands.sql_lab.estimate.DatabaseDAO.find_by_id",
                           return_value=database),
-                    patch("superset.commands.sql_lab.estimate.security_manager",
+                    patch("superset.security_manager",
                           new_callable=MagicMock),
                     patch("superset.commands.sql_lab.estimate.is_feature_enabled",
                           side_effect=lambda name: name == "ESTIMATE_QUERY_COST"),

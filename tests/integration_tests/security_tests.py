@@ -2155,6 +2155,8 @@ class TestSecurityManager(SupersetTestCase):
         ``executed_sql`` (the rendered SQL that actually ran) when it is set
         to keep the table set aligned with the execute-time check.
         """
+        from superset.sql.parse import JinjaSQLResult, SQLScript
+
         query = Mock(
             database=get_example_database(),
             schema="bar",
@@ -2162,19 +2164,22 @@ class TestSecurityManager(SupersetTestCase):
             executed_sql="SELECT * FROM bar.foo",
             catalog=None,
         )
-        mock_query_datasources.return_value = [Mock(perm="allowed")]
-        mock_can_access.side_effect = (
-            lambda permission, _view: permission == "datasource_access"
+        mock_process_jinja.return_value = JinjaSQLResult(
+            script=SQLScript("SELECT * FROM bar.foo", "postgresql"),
+            tables=set(),
         )
+        mock_query_datasources.return_value = []
+        mock_can_access.return_value = False
         mock_is_editor.return_value = False
 
         security_manager.raise_for_access(query=query, force_dataset_match=True)
-        assert mock_query_datasources.call_args.args[1] == "foo"
-        assert mock_query_datasources.call_args.kwargs["schema"] == "bar"
-        mock_query_datasources.return_value = []
-        with self.assertRaises(SupersetSecurityException):  # noqa: PT027
-            security_manager.raise_for_access(query=query, force_dataset_match=True)
-        mock_process_jinja.assert_not_called()
+
+        # executed_sql is checked as already-rendered text, not re-rendered
+        assert (
+            mock_process_jinja.call_args.kwargs["rendered_sql"]
+            == "SELECT * FROM bar.foo"
+        )
+        assert mock_process_jinja.call_args.args[2] is None
 
     @patch("superset.connectors.sqla.models.SqlaTable.query_datasources_by_name")
     @patch("superset.security.SupersetSecurityManager.is_editor")

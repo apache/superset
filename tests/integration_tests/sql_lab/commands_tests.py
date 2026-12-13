@@ -71,8 +71,8 @@ class TestQueryEstimationCommand(SupersetTestCase):
                 "check_warning": True,
             }
         )
-        command._database = database
         with override_user(security_manager.find_user("admin")):
+            command.validate()
             sql, reason = command._prepare_warning_sql()
         assert reason is None
         assert sql is not None

@@ -87,7 +87,7 @@ def preparation(app: Flask, session: Session, mocker: MockerFixture) -> Iterator
     )
     session.add(database)
     session.commit()
-    mocker.patch("superset.commands.sql_lab.estimate.security_manager.raise_for_access")
+    mocker.patch("superset.security_manager.raise_for_access")
     mocker.patch(
         "superset.commands.sql_lab.estimate.is_feature_enabled", return_value=True
     )
@@ -197,6 +197,9 @@ def test_prepare_confirm_retains_render_and_is_hidden(
     render = mocker.spy(command._sql_query_render, "render")
     response = command.prepare_warning()
     query = session.query(Query).one()
+    command._access_validator.validate.assert_called_once_with(
+        query, {"amount": 42}, rendered_sql="SELECT 42"
+    )
     assert response["result"]["action"] == "confirm"
     assert query.status == QueryStatus.PREPARED
     assert "42" in estimate.call_args.args[3]
@@ -216,6 +219,9 @@ def test_prepare_confirm_retains_render_and_is_hidden(
         side_effect=AssertionError("must not render again")
     )
     resume.run()
+    resume._access_validator.validate.assert_called_once_with(
+        query, {"amount": 42}, rendered_sql="SELECT 42"
+    )
     assert query.status == QueryStatus.PENDING
     executed_sql = "SELECT 42 LIMIT 1001"
     columns = [{"name": "answer"}]
@@ -224,8 +230,11 @@ def test_prepare_confirm_retains_render_and_is_hidden(
     query.status = QueryStatus.SUCCESS
     session.commit()
 
-    def validate_existing_query(checked: Query, template_params: Any) -> None:
-        assert checked.executed_sql == "SELECT 42"
+    def validate_existing_query(
+        checked: Query, template_params: Any, rendered_sql: str
+    ) -> None:
+        assert rendered_sql == "SELECT 42"
+        assert checked.executed_sql == executed_sql
         # Access-check lookups must not flush temporary SQL into the saved record.
         assert (
             session.query(Query.executed_sql).filter_by(id=checked.id).scalar()

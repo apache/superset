@@ -243,7 +243,10 @@ def test_cte_query_parsing(original: types.TypeEngine, expected: str) -> None:
         # Temporal
         ("DATE", types.Date, None, GenericDataType.TEMPORAL, True),
         ("TIMESTAMP", types.TIMESTAMP, None, GenericDataType.TEMPORAL, True),
-        ("TIME", types.Time, None, GenericDataType.TEMPORAL, True),
+        ("DATETIME", types.DateTime, None, GenericDataType.TEMPORAL, True),
+        # Time of day only: no date part, so not usable as a time column
+        ("TIME", types.Time, None, GenericDataType.STRING, False),
+        ("TIME WITH TIME ZONE", types.Time, None, GenericDataType.STRING, False),
         # Boolean
         ("BOOLEAN", types.Boolean, None, GenericDataType.BOOLEAN, False),
     ],

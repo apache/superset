@@ -1937,6 +1937,25 @@ test('updates the tab state in the backend', async () => {
   }
 });
 
+test('clears the closed tab northPane localStorage entry', async () => {
+  setupAsyncActions();
+  setupBackendSync();
+  try {
+    const key = `sqllab.northPaneView.${queryEditor.id}`;
+    localStorage.setItem(key, 'some-extension.panel');
+
+    const store = mockStore({});
+    store.dispatch(actions.removeQueryEditor(queryEditor));
+
+    expect(localStorage.getItem(key)).toBeNull();
+  } finally {
+    teardownBackendHistory();
+    teardownBackendFlag();
+    teardownDatasourceRoutes();
+    teardownAsyncHistory();
+  }
+});
+
 test('removeQuery removes the deleted query from the editorQueries cache', async () => {
   setupAsyncActions();
   setupBackendSync();

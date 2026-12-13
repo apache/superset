@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-from typing import Any, Optional, TYPE_CHECKING
+from typing import Any, cast, Optional, TYPE_CHECKING
 from uuid import uuid4
 
 from flask_babel import gettext as __
@@ -52,7 +52,11 @@ from superset.sqllab.query_preparation import (
     preparation_error,
     PREPARATION_KEY,
 )
-from superset.sqllab.utils import set_query_limit
+from superset.sqllab.utils import (
+    get_allowed_partition_tables,
+    has_partition_macros,
+    set_query_limit,
+)
 from superset.utils.dates import now_as_float
 from superset.utils.decorators import transaction
 
@@ -168,7 +172,6 @@ class ExecuteSqlCommand(BaseCommand):
         try:
             logger.info("Triggering query_id: %i", query.id)
 
-            self._validate_access(query, self._execution_context.template_params)
             rendered_query = self._render_query(query)
             self._query_dao.update(
                 query, {"limit": self._execution_context.query.limit}
@@ -197,7 +200,6 @@ class ExecuteSqlCommand(BaseCommand):
         from superset.commands.sql_lab.estimate import QueryEstimationCommand
 
         context = self._execution_context
-        context.set_database(self._get_the_query_db())
         if not context.client_id or context.select_as_cta or context.prepared_query_id:
             raise preparation_error()
         estimator = QueryEstimationCommand(
@@ -211,7 +213,7 @@ class ExecuteSqlCommand(BaseCommand):
                 "check_warning": True,
             }
         )
-        estimator.validate()
+        context.set_database(estimator.load_database())
         enabled = estimator.get_enabled_check()
         if enabled is None:
             return {"result": {"action": "proceed"}}
@@ -269,6 +271,7 @@ class ExecuteSqlCommand(BaseCommand):
 
     def _render_query(self, query: Query) -> str:
         """Use the existing access checks and renderer for execution and assessment."""
+        self._validate_partition_macro_access(query)
         self._execution_context.set_query(query)
         rendered = self._sql_query_render.render(self._execution_context)
         self._validate_rendered_access(query, rendered)
@@ -409,31 +412,45 @@ class ExecuteSqlCommand(BaseCommand):
 
         db.session.commit()  # pylint: disable=consider-using-transaction
 
-    def _validate_access(
-        self, query: Query, template_params: Optional[dict[str, Any]] = None
-    ) -> None:
+    def _validate_partition_macro_access(self, query: Query) -> None:
+        """
+        Check the tables named in partition macros, without rendering.
+
+        Partition macros query the table they name while the template renders,
+        so those tables are checked before rendering runs them. An empty
+        ``rendered_sql`` checks only those tables; the full rendered text is
+        checked by ``_validate_rendered_access`` once it exists. The render
+        then refuses a partition macro call on any table not checked here.
+        """
+        database = cast(Database, self._execution_context.database)
+        self._execution_context.allowed_partition_tables = get_allowed_partition_tables(
+            query.sql, database
+        )
+        if not has_partition_macros(query.sql, database):
+            return
         try:
-            self._access_validator.validate(query, template_params)
+            self._access_validator.validate(
+                query, self._execution_context.template_params, rendered_sql=""
+            )
         except Exception as ex:
             raise QueryIsForbiddenToAccessException(self._execution_context, ex) from ex
 
     def _validate_rendered_access(self, query: Query, rendered_query: str) -> None:
         """
-        Re-authorize the exact SQL that is about to execute.
+        Authorize the exact SQL that is about to execute.
 
-        Pins ``query.executed_sql`` to the literal, already-rendered text so
-        ``security_manager.raise_for_access``'s "prefer executed_sql" path
-        authorizes that exact SQL directly, with no further Jinja
-        re-render (see its docstring). Restore the previous value without
-        flushing temporary SQL, including when rechecking an existing query.
+        The already-rendered text is handed to the access check as
+        ``rendered_sql``, so it is checked as-is with no further Jinja render,
+        even when it is empty.
         """
-        previous_sql = query.executed_sql
-        with db.session.no_autoflush:
-            query.executed_sql = rendered_query
-            try:
-                self._validate_access(query, self._execution_context.template_params)
-            finally:
-                query.executed_sql = previous_sql
+        try:
+            self._access_validator.validate(
+                query,
+                self._execution_context.template_params,
+                rendered_sql=rendered_query,
+            )
+        except Exception as ex:
+            raise QueryIsForbiddenToAccessException(self._execution_context, ex) from ex
 
     def _validate_query_has_statements(self, rendered_query: str) -> None:
         """
@@ -487,7 +504,10 @@ class ExecuteSqlCommand(BaseCommand):
 
 class CanAccessQueryValidator:
     def validate(
-        self, query: Query, template_params: Optional[dict[str, Any]] = None
+        self,
+        query: Query,
+        template_params: Optional[dict[str, Any]] = None,
+        rendered_sql: Optional[str] = None,
     ) -> None:
         raise NotImplementedError()
 

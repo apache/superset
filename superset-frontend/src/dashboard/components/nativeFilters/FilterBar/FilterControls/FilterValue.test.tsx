@@ -23,6 +23,7 @@ import {
   act,
   userEvent,
 } from 'spec/helpers/testing-library';
+import { getSelectExtraFormData } from 'src/filters/utils';
 import { Provider } from 'react-redux';
 import { createStore } from 'redux';
 import createMockStore from 'redux-mock-store';
@@ -685,7 +686,7 @@ test('guard: fetches once the parent emits the clauses for its selection', async
 });
 
 test('guard: a cleared parent does not block the fetch', async () => {
-  // null, [] and [null, null] are cleared states, not pending selections.
+  // null and [] are cleared states, not pending selections.
   mockRequestChartData.mockResolvedValue([{ data: [] }]);
   mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
   mockUseFilterDependencies.mockReturnValue({});
@@ -695,7 +696,7 @@ test('guard: a cleared parent does not block the fetch', async () => {
       filter: guardChildFilter,
       dataMaskSelected: {
         'NATIVE_FILTER-PARENT': {
-          filterState: { value: [null, null] },
+          filterState: { value: [] },
           extraFormData: {},
         },
       },
@@ -854,6 +855,66 @@ test('does not load an off-screen filter whose saved value has clauses', () => {
   });
 
   expect(mockRequestChartData).not.toHaveBeenCalled();
+});
+
+const autoSelectParentFilter = createMockFilter({
+  id: 'NATIVE_FILTER-PARENT',
+  filterType: 'filter_select',
+  controlValues: { autoSelectSingleValue: true },
+});
+const stateWithAutoSelectParent = {
+  nativeFilters: {
+    filters: {
+      'NATIVE_FILTER-CHILD': guardChildFilter,
+      'NATIVE_FILTER-PARENT': autoSelectParentFilter,
+    },
+    filterSets: {},
+  },
+};
+
+test('guard: does not fetch while an auto-select parent is settling after its own parent changed', () => {
+  mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
+  mockUseFilterDependencies.mockReturnValue({});
+
+  renderFilterValue(
+    {
+      filter: guardChildFilter,
+      dataMaskSelected: {
+        'NATIVE_FILTER-PARENT': {
+          filterState: { value: undefined, autoSelectPending: true },
+          extraFormData: {},
+        },
+      },
+    },
+    stateWithAutoSelectParent,
+  );
+
+  expect(mockRequestChartData).not.toHaveBeenCalled();
+});
+
+test('guard: does not wait on an auto-select parent that has nothing pending', async () => {
+  // On load an auto-select parent with several options keeps no value; its
+  // dependents must still load.
+  mockRequestChartData.mockResolvedValue([{ data: [] }]);
+  mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
+  mockUseFilterDependencies.mockReturnValue({});
+
+  renderFilterValue(
+    {
+      filter: guardChildFilter,
+      dataMaskSelected: {
+        'NATIVE_FILTER-PARENT': {
+          filterState: { value: null, autoSelectEvaluated: true },
+          extraFormData: {},
+        },
+      },
+    },
+    stateWithAutoSelectParent,
+  );
+
+  await waitFor(() => {
+    expect(mockRequestChartData).toHaveBeenCalled();
+  });
 });
 
 test('skips data fetch when cascade parent filters have no values selected', () => {
@@ -1459,6 +1520,311 @@ test('preserves an explicitly disabled request timeout', async () => {
       requestParams: expect.objectContaining({ timeout: 0 }),
     }),
   );
+});
+
+test.each([false, true])(
+  'a failed pending auto-select fetch settles so descendants can fetch (required: %s)',
+  async enableEmptyFilter => {
+    mockUseTransitiveParentIds.mockReturnValue([]);
+    mockUseFilterDependencies.mockReturnValue({});
+    mockRequestChartData.mockRejectedValue(new TypeError('Failed to fetch'));
+    const onFilterSelectionChange = jest.fn();
+    renderFilterValue({
+      filter: {
+        ...createMockFilter({
+          controlValues: { autoSelectSingleValue: true, enableEmptyFilter },
+        }),
+        dataMask: { filterState: { autoSelectPending: true } },
+      },
+      onFilterSelectionChange,
+    });
+    await screen.findByText('Network error');
+    expect(onFilterSelectionChange).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        filterState: expect.objectContaining({
+          value: null,
+          autoSelectPending: undefined,
+          autoSelectEvaluated: true,
+        }),
+      }),
+    );
+    expect(onFilterSelectionChange.mock.lastCall[1].extraFormData).toEqual(
+      getSelectExtraFormData('country', null, enableEmptyFilter),
+    );
+  },
+);
+
+test('guard: waits on the initial evaluation of an auto-select parent', async () => {
+  mockRequestChartData.mockResolvedValue([{ data: [] }]);
+  mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
+  mockUseFilterDependencies.mockReturnValue({});
+  renderFilterValue(
+    {
+      filter: guardChildFilter,
+      dataMaskSelected: {
+        'NATIVE_FILTER-PARENT': { filterState: {}, extraFormData: {} },
+      },
+    },
+    stateWithAutoSelectParent,
+  );
+  await act(async () => {});
+  expect(mockRequestChartData).not.toHaveBeenCalled();
+});
+
+test('an earlier scope error does not settle a newly pending automatic selection', async () => {
+  mockRenderSelectPlugin = true;
+  mockUseTransitiveParentIds.mockReturnValue([]);
+  mockUseFilterDependencies.mockReturnValue({});
+  let resolveNew: (
+    data: {
+      data: { country: string }[];
+      colnames: string[];
+      coltypes: number[];
+    }[],
+  ) => void = () => {};
+  mockRequestChartData
+    .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    .mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveNew = resolve;
+        }),
+    );
+  const onFilterSelectionChange = jest.fn();
+  const filter = {
+    ...createMockFilter({ controlValues: { autoSelectSingleValue: true } }),
+    dataMask: { filterState: { value: null } },
+  };
+  const store = mockStore(getDefaultStoreState());
+  const { rerender } = render(
+    <Provider store={store}>
+      <FilterValue
+        {...defaultProps}
+        filter={filter}
+        onFilterSelectionChange={onFilterSelectionChange}
+      />
+    </Provider>,
+  );
+  await screen.findByText('Network error');
+  onFilterSelectionChange.mockClear();
+  mockUseFilterDependencies.mockReturnValue({
+    filters: [{ col: 'region', op: 'IN', val: ['new'] }],
+  });
+  rerender(
+    <Provider store={store}>
+      <FilterValue
+        {...defaultProps}
+        filter={{
+          ...filter,
+          dataMask: { filterState: { autoSelectPending: true } },
+        }}
+        onFilterSelectionChange={onFilterSelectionChange}
+      />
+    </Provider>,
+  );
+  await waitFor(() => expect(mockRequestChartData).toHaveBeenCalledTimes(2));
+  expect(
+    onFilterSelectionChange.mock.calls.every(
+      ([, mask]) =>
+        mask.filterState?.value === undefined &&
+        mask.filterState?.autoSelectPending,
+    ),
+  ).toBe(true);
+  await act(async () => {
+    resolveNew([
+      { data: [{ country: 'US' }], colnames: ['country'], coltypes: [1] },
+    ]);
+  });
+  await waitFor(() =>
+    expect(onFilterSelectionChange).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        filterState: expect.objectContaining({
+          value: ['US'],
+          autoSelected: true,
+        }),
+      }),
+    ),
+  );
+});
+
+test('an out-of-view auto-select ancestor initializes for its descendants', async () => {
+  mockUseTransitiveParentIds.mockReturnValue([]);
+  mockUseFilterDependencies.mockReturnValue({});
+  mockRequestChartData.mockResolvedValue([{ data: [{ country: 'US' }] }]);
+  const filter = createMockFilter({
+    controlValues: {
+      autoSelectSingleValue: true,
+      defaultToFirstItem: false,
+    },
+  });
+  renderFilterValue(
+    { filter, inView: false },
+    {
+      nativeFilters: {
+        filters: {
+          [filter.id]: filter,
+          child: createMockFilter({
+            id: 'child',
+            cascadeParentIds: [filter.id],
+          }),
+        },
+      },
+    },
+  );
+  await waitFor(() => expect(mockRequestChartData).toHaveBeenCalledTimes(1));
+  expect(screen.getByTestId('mock-super-chart')).toBeInTheDocument();
+});
+
+test('an out-of-view first-item ancestor initializes for its descendants', async () => {
+  mockUseTransitiveParentIds.mockReturnValue([]);
+  mockUseFilterDependencies.mockReturnValue({});
+  mockRequestChartData.mockResolvedValue([{ data: [{ country: 'US' }] }]);
+  const filter = createMockFilter({
+    controlValues: {
+      autoSelectSingleValue: false,
+      defaultToFirstItem: true,
+    },
+  });
+  renderFilterValue(
+    { filter, inView: false },
+    {
+      nativeFilters: {
+        filters: {
+          [filter.id]: filter,
+          child: createMockFilter({
+            id: 'child',
+            cascadeParentIds: [filter.id],
+          }),
+        },
+      },
+    },
+  );
+  await waitFor(() => expect(mockRequestChartData).toHaveBeenCalledTimes(1));
+  expect(screen.getByTestId('mock-super-chart')).toBeInTheDocument();
+});
+
+test('an out-of-view automatic leaf retains lazy initialization', async () => {
+  mockUseTransitiveParentIds.mockReturnValue([]);
+  mockUseFilterDependencies.mockReturnValue({});
+  const filter = createMockFilter({
+    controlValues: { autoSelectSingleValue: true },
+  });
+  renderFilterValue({ filter, inView: false });
+  await act(async () => {});
+  expect(mockRequestChartData).not.toHaveBeenCalled();
+});
+
+test.each(['success', 'error'])(
+  'a superseded in-flight scope %s cannot settle the new scope',
+  async outcome => {
+    mockUseTransitiveParentIds.mockReturnValue([]);
+    mockUseFilterDependencies.mockReturnValue({});
+    let finishOld: () => void = () => {};
+    let finishNew: () => void = () => {};
+    mockRequestChartData
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            finishOld = () =>
+              outcome === 'error'
+                ? reject(new TypeError('Failed to fetch'))
+                : resolve([{ data: [{ country: 'old' }] }]);
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            finishNew = () => resolve([{ data: [{ country: 'new' }] }]);
+          }),
+      );
+    const filter = {
+      ...createMockFilter({ controlValues: { autoSelectSingleValue: true } }),
+      dataMask: { filterState: { autoSelectPending: true } },
+    };
+    const onFilterSelectionChange = jest.fn();
+    const store = mockStore(getDefaultStoreState());
+    const { rerender } = render(
+      <Provider store={store}>
+        <FilterValue
+          {...defaultProps}
+          filter={filter}
+          onFilterSelectionChange={onFilterSelectionChange}
+        />
+      </Provider>,
+    );
+    mockUseFilterDependencies.mockReturnValue({
+      filters: [{ col: 'region', op: 'IN', val: ['new'] }],
+    });
+    rerender(
+      <Provider store={store}>
+        <FilterValue
+          {...defaultProps}
+          filter={{ ...filter }}
+          onFilterSelectionChange={onFilterSelectionChange}
+        />
+      </Provider>,
+    );
+    await act(async () => {
+      finishOld();
+    });
+    await waitFor(() => expect(mockRequestChartData).toHaveBeenCalledTimes(2));
+    expect(onFilterSelectionChange).not.toHaveBeenCalled();
+    expect(
+      mockSuperChartProps.mock.calls.some(([props]) =>
+        JSON.stringify(props.queriesData).includes('old'),
+      ),
+    ).toBe(false);
+    await act(async () => {
+      finishNew();
+    });
+    expect(screen.getByTestId('mock-super-chart')).toHaveAttribute(
+      'data-queries',
+      JSON.stringify([{ data: [{ country: 'new' }] }]),
+    );
+  },
+);
+
+test('a current-scope failure preserves a selection made while loading', async () => {
+  mockUseTransitiveParentIds.mockReturnValue([]);
+  mockUseFilterDependencies.mockReturnValue({});
+  let rejectRequest: () => void = () => {};
+  mockRequestChartData.mockImplementation(
+    () =>
+      new Promise((_resolve, reject) => {
+        rejectRequest = () => reject(new TypeError('Failed to fetch'));
+      }),
+  );
+  const filter = {
+    ...createMockFilter({ controlValues: { autoSelectSingleValue: true } }),
+    dataMask: { filterState: {} },
+  };
+  const onFilterSelectionChange = jest.fn();
+  const store = mockStore(getDefaultStoreState());
+  const { rerender } = render(
+    <Provider store={store}>
+      <FilterValue
+        {...defaultProps}
+        filter={filter}
+        onFilterSelectionChange={onFilterSelectionChange}
+      />
+    </Provider>,
+  );
+  rerender(
+    <Provider store={store}>
+      <FilterValue
+        {...defaultProps}
+        filter={{ ...filter, dataMask: { filterState: { value: ['chosen'] } } }}
+        onFilterSelectionChange={onFilterSelectionChange}
+      />
+    </Provider>,
+  );
+  await act(async () => {
+    rejectRequest();
+  });
+  await screen.findByText('Network error');
+  expect(onFilterSelectionChange).not.toHaveBeenCalled();
 });
 
 // The two-signal contract the re-initialization rests on: while the rows on
