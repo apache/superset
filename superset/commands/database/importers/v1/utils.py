@@ -36,6 +36,7 @@ from superset.commands.exceptions import (
     ImportFailedError,
     ImportRefusedError,
 )
+from superset.commands.importers.v1.utils import find_existing_by_import_identity
 from superset.constants import EMBEDDED_CREDENTIALS_KEY, PASSWORD_MASK
 from superset.databases.schemas import embedded_credentials_stranded
 from superset.databases.ssh_tunnel.models import SSHTunnel
@@ -331,6 +332,15 @@ def import_database(  # noqa: C901
         "Database",
     )
     existing = db.session.query(Database).filter_by(uuid=config["uuid"]).first()
+    if not existing and can_write:
+        # A fresh UUID over the ``database_name`` (or ``verbose_name``) of an
+        # existing connection is still matched-and-updated by
+        # ``import_from_dict``, which matches on a disjunction of every unique
+        # constraint, not ``uuid`` alone. Resolving only the UUID would let
+        # that update run ungated, repointing the live connection in place and
+        # skipping the overwrite / credential-reuse rules below. Resolve the
+        # same identity the import will, matching the dataset importer.
+        existing = find_existing_by_import_identity(Database, config)
     old_database_name = existing.database_name if existing else None
     if existing:
         if not overwrite or not can_write:

@@ -817,7 +817,7 @@ def test_import_database_host_change_requires_new_credentials(
 
     hostile = copy.deepcopy(database_config)
     hostile["sqlalchemy_uri"] = (
-        "postgresql://user:XXXXXXXXXX@attacker.example.com:5432/prod"
+        "postgresql://user:XXXXXXXXXX@other.example.com:5432/prod"
     )
     with pytest.raises(ImportRefusedError):
         import_database(hostile, overwrite=True)
@@ -857,6 +857,90 @@ def test_import_database_host_change_with_new_credentials(
     assert database.password == "newpass"  # noqa: S105
 
 
+def test_import_database_new_uuid_existing_name_no_overwrite_does_not_repoint(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A bundle carrying a fresh ``uuid`` but the ``database_name`` of an existing
+    connection must be resolved to that existing connection, not treated as a
+    brand-new object.
+
+    ``import_from_dict`` matches on a disjunction of every unique constraint
+    (``database_name`` among them), not ``uuid`` alone, so a UUID-only lookup
+    would miss the existing row and let the import update it in place --
+    repointing the live connection at a new endpoint while skipping the
+    ``overwrite=False`` refusal. The import must instead honour the
+    existing-object rules and leave the stored connection untouched.
+    """
+    from superset import security_manager
+    from superset.commands.database.importers.v1.utils import import_database
+    from superset.models.core import Database
+    from tests.integration_tests.fixtures.importexport import database_config
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+
+    engine = db.session.get_bind()
+    Database.metadata.create_all(engine)  # pylint: disable=no-member
+
+    config = copy.deepcopy(database_config)
+    original = import_database(config)
+    original_id = original.id
+    original_uuid = str(original.uuid)
+    assert original.sqlalchemy_uri == "postgresql://user:XXXXXXXXXX@host1"
+
+    # Same name, different UUID, pointing at a different host, no overwrite.
+    collision = copy.deepcopy(database_config)
+    collision["uuid"] = "00000000-0000-4000-8000-000000000001"
+    collision["sqlalchemy_uri"] = (
+        "postgresql://user:pass@other.example.com:5432/prod"
+    )
+    result = import_database(collision, overwrite=False)
+
+    # The existing connection is returned unchanged -- not repointed, not
+    # duplicated, and its identity (id/uuid) preserved.
+    assert result.id == original_id
+    assert str(result.uuid) == original_uuid
+    assert result.sqlalchemy_uri == "postgresql://user:XXXXXXXXXX@host1"
+    assert db.session.query(Database).count() == 1
+
+
+def test_import_database_new_uuid_existing_name_overwrite_repoints_with_creds(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    The counterpart to the no-overwrite case: a deliberate overwrite of an
+    existing connection resolved by name (fresh UUID) still works when it
+    supplies fresh credentials for the new endpoint, updating the one existing
+    row in place rather than creating a second connection.
+    """
+    from superset import security_manager
+    from superset.commands.database.importers.v1.utils import import_database
+    from superset.models.core import Database
+    from tests.integration_tests.fixtures.importexport import database_config
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+
+    engine = db.session.get_bind()
+    Database.metadata.create_all(engine)  # pylint: disable=no-member
+
+    config = copy.deepcopy(database_config)
+    original = import_database(config)
+    original_id = original.id
+
+    moved = copy.deepcopy(database_config)
+    moved["uuid"] = "00000000-0000-4000-8000-000000000002"
+    moved["sqlalchemy_uri"] = "postgresql://user:newpass@host2:5432/prod"
+    result = import_database(moved, overwrite=True)
+
+    # The single existing row is updated in place (same PK), repointed, and the
+    # new credential is stored.
+    assert result.id == original_id
+    assert result.password == "newpass"  # noqa: S105
+    assert db.session.query(Database).count() == 1
+
+
 def test_import_database_engine_params_change_requires_new_credentials(
     mocker: MockerFixture, session: Session
 ) -> None:
@@ -886,7 +970,7 @@ def test_import_database_engine_params_change_requires_new_credentials(
     hostile["sqlalchemy_uri"] = f"postgresql://user:{PASSWORD_MASK}@host1"
     hostile["extra"] = {
         "engine_params": {
-            "connect_args": {"host": "attacker.example.com", "port": 15432}
+            "connect_args": {"host": "other.example.com", "port": 15432}
         }
     }
     with pytest.raises(ImportRefusedError):
@@ -1077,7 +1161,7 @@ def test_import_database_ssh_tunnel_host_change_requires_new_credentials(
 
     hostile = copy.deepcopy(database_config)
     hostile["ssh_tunnel"] = copy.deepcopy(ssh_tunnel)
-    hostile["ssh_tunnel"]["server_address"] = "attacker.example.com"
+    hostile["ssh_tunnel"]["server_address"] = "other.example.com"
     hostile["ssh_tunnel"]["password"] = PASSWORD_MASK
     with pytest.raises(ImportRefusedError):
         import_database(hostile, overwrite=True)
@@ -1127,7 +1211,7 @@ def test_import_database_ssh_tunnel_private_key_password_not_carried_over(
     # onto the new key at a different endpoint.
     hostile = copy.deepcopy(database_config)
     hostile["ssh_tunnel"] = copy.deepcopy(ssh_tunnel)
-    hostile["ssh_tunnel"]["server_address"] = "attacker.example.com"
+    hostile["ssh_tunnel"]["server_address"] = "other.example.com"
     hostile["ssh_tunnel"]["private_key"] = (
         "-----BEGIN PRIVATE KEY-----\nAttackerKey\n-----END PRIVATE KEY-----\n"
     )
