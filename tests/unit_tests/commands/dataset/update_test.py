@@ -631,6 +631,39 @@ def test_update_virtual_dataset_schema_derived_from_edited_sql(
     assert raise_for_access.call_args.kwargs["schema"] == "sales"
 
 
+@pytest.mark.parametrize(
+    ("payload", "allow_multi_catalog"),
+    [({"database_id": 2}, False), ({"catalog": "warehouse"}, True)],
+)
+def test_update_virtual_dataset_repoint_rederives_stale_schema(
+    mocker: MockerFixture, payload: dict[str, Any], allow_multi_catalog: bool
+) -> None:
+    """
+    Repointing a legacy virtual dataset whose stored schema doesn't match its
+    SQL, to another connection or catalog, rebinds it to the SQL's schema and
+    authorizes the SQL there rather than against the stale one.
+    """
+    mock_dataset_dao, dataset, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker, allow_multi_catalog=allow_multi_catalog
+    )
+    other_database = mock_dataset_dao.get_database_by_id.return_value
+    other_database.backend = "postgresql"
+    other_database.db_engine_spec.engine = "postgresql"
+    dataset.sql = "SELECT * FROM sales.orders"
+    dataset.schema = "public"
+
+    UpdateDatasetCommand(1, payload).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "sales"
+    sql_checks = [
+        call.kwargs
+        for call in raise_for_access.call_args_list
+        if call.kwargs.get("sql")
+    ]
+    assert sql_checks
+    assert all(check["schema"] == "sales" for check in sql_checks)
+
+
 def test_update_virtual_dataset_derived_schema_beats_conflicting_submitted_schema(
     mocker: MockerFixture,
 ) -> None:

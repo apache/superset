@@ -235,7 +235,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         new_db_connection = self._get_new_database_connection(database_id, exceptions)
         db = new_db_connection or self._model.database
         database_changed = new_db_connection is not None
-        self._derive_location_from_sql(db)
+        self._derive_location_from_sql(db, database_changed)
 
         # Detect a caller-supplied change to the source binding, inspected
         # before the catalog normalization below injects derived values. The
@@ -290,7 +290,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
 
         self._validate_sql_access(db, catalog, schema, location_changed, exceptions)
 
-    def _derive_location_from_sql(self, db: Database) -> None:
+    def _derive_location_from_sql(self, db: Database, database_changed: bool) -> None:
         """
         Reconcile a virtual dataset's catalog and schema with its SQL.
 
@@ -298,8 +298,8 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         reads is qualified with one ``(catalog, schema)``, that location wins
         over the submitted (or stored) one, so the dataset is bound where its
         SQL actually reads. Only asked when the request changes the SQL, its
-        template params or the schema; anything the derivation can't settle
-        keeps the values as sent.
+        template params, the database, the catalog or the schema; anything the
+        derivation can't settle keeps the values as sent.
         Runs before the move detection, so a derived schema that differs from
         the stored one counts as a move.
         """
@@ -312,13 +312,23 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         schema_changed = "schema" in self._properties and (
             (self._properties["schema"] or None) != (model.schema or None)
         )
+        # A repoint can carry a stored schema the SQL doesn't read from.
+        catalog_changed = "catalog" in self._properties and (
+            (self._properties["catalog"] or None) != (model.catalog or None)
+        )
         # A params-only edit can repoint a templated table reference.
         params_changed = "template_params" in self._properties and (
             _template_params_differ(
                 self._properties["template_params"], model.template_params
             )
         )
-        if not (sql_changed or schema_changed or params_changed):
+        if not (
+            sql_changed
+            or schema_changed
+            or params_changed
+            or catalog_changed
+            or database_changed
+        ):
             return
 
         try:
