@@ -751,9 +751,7 @@ def test_color_scale_invalid_bound_does_not_emit_num_none() -> None:
 
 def test_write_explore_xlsx_dates_default_left_like_the_chart() -> None:
     """Temporal columns align left when Text align is left only as the UI default."""
-    frame = pd.DataFrame(
-        {"order_date": pd.to_datetime(["2024-01-02", "2024-01-03"])}
-    )
+    frame = pd.DataFrame({"order_date": pd.to_datetime(["2024-01-02", "2024-01-03"])})
     payload = write_explore_xlsx(
         frame,
         {
