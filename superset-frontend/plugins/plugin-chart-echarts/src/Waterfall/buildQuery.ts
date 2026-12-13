@@ -75,11 +75,20 @@ export default function buildQuery(formData: QueryFormData) {
             hasCustomLabel: true,
           } as AdhocMetricSimple);
 
+    // A sort key that is itself a grouping column must not reappear as a
+    // tiebreaker: `ORDER BY stage DESC, stage ASC` is rejected by some engines
+    // (e.g. SQL Server) and is redundant everywhere else.
+    const tiebreakers = isGroupedColumn
+      ? baseOrderby.filter(
+          ([column]) => getColumnLabel(column as QueryFormColumn) !== x_axis_sort,
+        )
+      : baseOrderby;
+
     return [
       {
         ...baseQueryObject,
         columns,
-        orderby: [[sortBy, ascending], ...baseOrderby],
+        orderby: [[sortBy, ascending], ...tiebreakers],
       },
     ];
   });

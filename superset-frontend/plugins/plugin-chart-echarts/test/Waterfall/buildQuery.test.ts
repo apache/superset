@@ -121,6 +121,12 @@ describe('Waterfall buildQuery', () => {
     const [query] = queryContext.queries;
     // already in the GROUP BY, so order by the column itself
     expect(query.orderby?.[0]).toEqual(['bar', false]);
+    // and it must not repeat as an ascending tiebreaker: `ORDER BY bar DESC,
+    // bar ASC` is rejected by SQL Server.
+    expect(query.orderby).toEqual([
+      ['bar', false],
+      ['baz', true],
+    ]);
     expect(query.columns).toHaveLength(2);
   });
 
@@ -131,7 +137,10 @@ describe('Waterfall buildQuery', () => {
       x_axis_sort_asc: true,
     } as unknown as SqlaFormData);
     const [query] = queryContext.queries;
-    expect(query.orderby?.[0]).toEqual(['baz', true]);
+    expect(query.orderby).toEqual([
+      ['baz', true],
+      ['bar', true],
+    ]);
     expect(query.columns).toHaveLength(2);
   });
 
@@ -147,8 +156,11 @@ describe('Waterfall buildQuery', () => {
       x_axis_sort_asc: true,
     } as unknown as SqlaFormData);
     const [query] = queryContext.queries;
-    // matched by label, so it must not be aggregate-wrapped
-    expect(query.orderby?.[0]).toEqual(['derived', true]);
+    // matched by label, so it must not be aggregate-wrapped, nor repeated
+    expect(query.orderby).toEqual([
+      ['derived', true],
+      ['baz', true],
+    ]);
     expect(query.columns).toHaveLength(2);
   });
 });
