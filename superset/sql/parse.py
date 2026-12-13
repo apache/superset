@@ -592,29 +592,39 @@ class RLSAsPredicateTransformer(RLSTransformer):
             column.set("table", qualifier.copy())
 
         if isinstance(target.parent, exp.From):
-            select = target.parent.parent
-            if where := select.args.get("where"):
-                predicate = exp.And(
-                    this=predicate,
-                    expression=exp.Paren(this=where.this),
-                )
-            select.set("where", exp.Where(this=predicate))
-
+            self._add_to_where(target.parent.parent, predicate)
         elif isinstance(target.parent, exp.Join):
-            join = target.parent
-            if on := join.args.get("on"):
-                predicate = exp.And(
-                    this=predicate,
-                    expression=exp.Paren(this=on),
-                )
-            join.set("on", predicate)
-
+            self._apply_to_join(target.parent, predicate)
         else:
             raise ValueError(
                 "Cannot apply a predicate to a table read outside FROM or JOIN"
             )
 
         return node
+
+    @staticmethod
+    def _add_to_where(select: exp.Expression, predicate: exp.Expression) -> None:
+        """AND ``predicate`` onto ``select``'s WHERE, or add one if absent."""
+        if where := select.args.get("where"):
+            predicate = exp.And(this=predicate, expression=exp.Paren(this=where.this))
+        select.set("where", exp.Where(this=predicate))
+
+    def _apply_to_join(self, join: exp.Join, predicate: exp.Expression) -> None:
+        """Attach ``predicate`` to a joined table, honouring the join side.
+
+        On a RIGHT or FULL outer join the joined table is on the preserved side:
+        its rows survive even when the ON clause evaluates false, so placing the
+        predicate in ON does not actually constrain them. Attach it to the
+        enclosing SELECT's WHERE instead, so non-matching rows of the joined table
+        are excluded. INNER and LEFT joins already constrain the joined table
+        through ON, so they keep that placement.
+        """
+        if join.side in ("RIGHT", "FULL"):
+            self._add_to_where(join.parent, predicate)
+            return
+        if on := join.args.get("on"):
+            predicate = exp.And(this=predicate, expression=exp.Paren(this=on))
+        join.set("on", predicate)
 
 
 class RLSAsSubqueryTransformer(RLSTransformer):
