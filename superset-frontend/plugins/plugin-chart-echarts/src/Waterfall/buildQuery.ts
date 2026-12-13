@@ -80,7 +80,8 @@ export default function buildQuery(formData: QueryFormData) {
     // (e.g. SQL Server) and is redundant everywhere else.
     const tiebreakers = isGroupedColumn
       ? baseOrderby.filter(
-          ([column]) => getColumnLabel(column as QueryFormColumn) !== x_axis_sort,
+          ([column]) =>
+            getColumnLabel(column as QueryFormColumn) !== x_axis_sort,
         )
       : baseOrderby;
 
