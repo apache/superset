@@ -184,6 +184,37 @@ def test_epoch_templates_convert_values_before_the_epoch(
 
 
 @pytest.mark.parametrize(
+    "cast,value,expected",
+    [
+        # ``0 * 1000 - 1000000`` on BIGINT UNSIGNED raised ERROR 1690.
+        ("UNSIGNED", 0, datetime(1970, 1, 1)),
+        ("UNSIGNED", 1500, datetime(1970, 1, 1, 0, 0, 1, 500000)),
+        # ``v * 1000`` overflowed BIGINT (ERROR 1690); out of DATETIME range,
+        # so NULL instead of a failed query.
+        ("SIGNED", -9223372036854776, None),
+        ("SIGNED", -9223372036854775808, None),
+        ("SIGNED", -62135596800000, datetime(1, 1, 1)),
+        ("DECIMAL(20, 1)", -1500.5, datetime(1969, 12, 31, 23, 59, 58, 499500)),
+    ],
+)
+def test_epoch_ms_template_handles_unsigned_and_extreme_values(
+    engine: Engine, cast: str, value: float, expected: datetime | None
+) -> None:
+    """
+    The pre-epoch branch scales a DECIMAL copy of the value, so neither an
+    unsigned zero nor a very negative BIGINT fails the whole query.
+    """
+    template = MySQLEngineSpec.epoch_ms_to_dttm()
+    sql = (
+        f"SELECT {template.format(col='v')} "  # noqa: S608
+        f"FROM (SELECT CAST({value} AS {cast}) AS v) AS t"
+    )
+    with engine.connect() as conn:
+        conn.execute(text("SET time_zone = '+00:00'"))
+        assert conn.execute(text(sql)).scalar() == expected
+
+
+@pytest.mark.parametrize(
     "value,expected",
     [
         (-1, datetime(1970, 1, 1, 4, 59, 59, 999000)),
