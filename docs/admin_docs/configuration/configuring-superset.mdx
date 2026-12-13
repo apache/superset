@@ -1108,12 +1108,12 @@ them in `superset_config.py`:
 
 | Setting | Default | Applies to | Past the limit |
 | ------- | ------- | ---------- | -------------- |
-| `UPLOAD_MAX_FILE_SIZE_BYTES` | `100 * 1024 * 1024` (100 MB) | CSV, Excel and columnar file uploads to a database | The upload is rejected with HTTP 413 before the file contents are read. Set to `None` to turn the check off. |
+| `UPLOAD_MAX_FILE_SIZE_BYTES` | `100 * 1024 * 1024` (100 MB) | CSV, Excel and columnar file uploads to a database | The upload is rejected with HTTP 413 before Superset parses the file; the request body has already been received by then. Set to `None` to turn the check off. |
 | `ZIPPED_FILE_MAX_SIZE` | `100 * 1024 * 1024` (100 MB) | Each file inside a ZIP archive: zipped columnar uploads, asset import bundles and extension bundles. Also caps the bytes read from a dataset's example data URI, before and after gzip decompression. | The archive is rejected. |
 | `ZIP_FILE_MAX_TOTAL_SIZE` | `1024 * 1024 * 1024` (1 GB) | The total uncompressed size of all files in one of those ZIP archives | The archive is rejected. |
 | `ZIP_FILE_MAX_COMPRESS_RATIO` | `200.0` | The ratio of total uncompressed size to total compressed size of one of those ZIP archives | The archive is rejected. |
-| `SQLALCHEMY_DAO_MAX_PAGE_SIZE` | `1000` | The page size of list queries that go through Superset's DAO layer, such as the MCP service's `list_*` tools. The `/api/v1/<resource>/` list endpoints are bounded by Flask-AppBuilder's `FAB_API_MAX_PAGE_SIZE` instead. | The page size is lowered to the limit; the request still succeeds. Values that are not a positive integer fall back to `1000`. |
-| `MAX_PROPHET_PERIODS` | `10000` | The `periods` of the Prophet forecast post-processing operation in chart data requests | The request fails validation. Values that are not a positive integer fall back to `10000`. |
+| `SQLALCHEMY_DAO_MAX_PAGE_SIZE` | `1000` | The page size of list queries that go through Superset's DAO layer. The MCP service's `list_*` and `get_catalog` tools cap their own pages at 100 rows first, so only a value of 100 or less can change them. Most `/api/v1/<resource>/` list endpoints are bounded by Flask-AppBuilder's `FAB_API_MAX_PAGE_SIZE` instead; `/api/v1/database/` has no page-size cap. | The page size is lowered to the limit; the request still succeeds. A value that cannot be converted to an integer falls back to `1000`; `0` or a negative value caps pages at `1`. |
+| `MAX_PROPHET_PERIODS` | `10000` | The `periods` of the Prophet forecast post-processing operation in chart data requests | The forecast step fails with an error; the database query has already run by then. Values that are not a positive integer fall back to `10000`. |
 
 ```python
 # superset_config.py

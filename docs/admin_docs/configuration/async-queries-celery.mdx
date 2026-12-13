@@ -140,7 +140,7 @@ has it, set it in `CELERY_CONFIG` instead of connecting the receiver.
 
 ### Log files with the Docker Compose setup
 
-The `worker` and `beat` services of the Docker Compose files start Celery through
+The `superset-worker` and `superset-worker-beat` services of the Docker Compose files start Celery through
 `docker/docker-bootstrap.sh`, which logs to standard error. To write the logs to a file
 instead, set `WORKER_LOG_FILE` (for `celery worker`) or `BEAT_LOG_FILE` (for `celery beat`),
 for example in `docker/.env-local`:
