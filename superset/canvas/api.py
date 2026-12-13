@@ -1201,6 +1201,57 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                                   type: array
                                   items:
                                     type: object
+                                coltypes:
+                                  type: object
+                                  description: >-
+                                    Each column's generic data type, by name;
+                                    temporal values arrive as epoch
+                                    milliseconds
+                                truncated:
+                                  type: boolean
+                                  description: >-
+                                    Whether the query's row limit, after the
+                                    server's maximum is applied, was reached,
+                                    so rows may have been cut off
+                                column_formats:
+                                  type: object
+                                  description: >-
+                                    The d3 number format the dataset saves
+                                    for each metric among the columns, by name
+                                currency_formats:
+                                  type: object
+                                  description: >-
+                                    The currency the dataset saves for each
+                                    metric among the columns, by name, as
+                                    `{symbol, symbolPosition}`
+                                from_dttm:
+                                  type: integer
+                                  nullable: true
+                                  description: >-
+                                    Start of the time range the query used,
+                                    in epoch milliseconds
+                                to_dttm:
+                                  type: integer
+                                  nullable: true
+                                  description: >-
+                                    End of the time range the query used, in
+                                    epoch milliseconds
+                                applied_filters:
+                                  type: array
+                                  items:
+                                    type: object
+                                  description: >-
+                                    The query's filters the datasource
+                                    applied, as chart data reports them
+                                rejected_filters:
+                                  type: array
+                                  items:
+                                    type: object
+                                  description: >-
+                                    The query's filters the datasource
+                                    dropped, as chart data reports them;
+                                    empty, since a query with a dropped
+                                    filter fails instead
                                 query:
                                   type: string
                                 language:
@@ -1250,6 +1301,13 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             "row_count": len(data.rows),
             "inline_data": data.rows,
             "coltypes": data.coltypes,
+            "truncated": data.truncated,
+            "column_formats": data.column_formats,
+            "currency_formats": data.currency_formats,
+            "from_dttm": data.from_dttm,
+            "to_dttm": data.to_dttm,
+            "applied_filters": data.applied_filters,
+            "rejected_filters": data.rejected_filters,
         }
         # Classic charts gate "View query" on the same permission.
         if data.query and security_manager.can_access("can_view_query", "Dashboard"):

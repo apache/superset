@@ -18830,6 +18830,30 @@
                         "datasets": {
                           "items": {
                             "properties": {
+                              "applied_filters": {
+                                "description": "The query's filters the datasource applied, as chart data reports them",
+                                "items": {
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "coltypes": {
+                                "description": "Each column's generic data type, by name; temporal values arrive as epoch milliseconds",
+                                "type": "object"
+                              },
+                              "column_formats": {
+                                "description": "The d3 number format the dataset saves for each metric among the columns, by name",
+                                "type": "object"
+                              },
+                              "currency_formats": {
+                                "description": "The currency the dataset saves for each metric among the columns, by name, as `{symbol, symbolPosition}`",
+                                "type": "object"
+                              },
+                              "from_dttm": {
+                                "description": "Start of the time range the query used, in epoch milliseconds",
+                                "nullable": true,
+                                "type": "integer"
+                              },
                               "inline_data": {
                                 "items": {
                                   "type": "object"
@@ -18845,8 +18869,24 @@
                               "query": {
                                 "type": "string"
                               },
+                              "rejected_filters": {
+                                "description": "The query's filters the datasource dropped, as chart data reports them; empty, since a query with a dropped filter fails instead",
+                                "items": {
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
                               "row_count": {
                                 "type": "integer"
+                              },
+                              "to_dttm": {
+                                "description": "End of the time range the query used, in epoch milliseconds",
+                                "nullable": true,
+                                "type": "integer"
+                              },
+                              "truncated": {
+                                "description": "Whether the query's row limit, after the server's maximum is applied, was reached, so rows may have been cut off",
+                                "type": "boolean"
                               }
                             },
                             "type": "object"

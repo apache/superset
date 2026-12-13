@@ -26,7 +26,8 @@ This stands in for SIP-231's ``build_queries`` until widgets declare their own.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from datetime import datetime
+from typing import Any, TYPE_CHECKING
 
 from pydantic import (
     BaseModel,
@@ -44,6 +45,9 @@ from superset.widgets.controls import (
     parse_binding_filters,
     parse_time_range,
 )
+
+if TYPE_CHECKING:
+    from superset.explorables.base import Explorable
 
 # The query object spells equality differently from the binding.
 QUERY_OPERATOR = {"=": "=="}
@@ -94,6 +98,18 @@ class PlacementData:
     # Each column's ``GenericDataType``, by name: rows carry temporal values as
     # epoch milliseconds, which only the type tells apart from a number.
     coltypes: dict[str, int] = field(default_factory=dict)
+    # Whether the row limit cut rows off, by Explore's "row limit reached" rule.
+    truncated: bool = False
+    # The d3 format and currency the dataset saves for each metric among the
+    # columns, by name, in the shapes Explore reads them in.
+    column_formats: dict[str, str | None] = field(default_factory=dict)
+    currency_formats: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # The time range and filter status the query ran with, as chart data
+    # reports them.
+    from_dttm: datetime | None = None
+    to_dttm: datetime | None = None
+    applied_filters: list[dict[str, Any]] = field(default_factory=list)
+    rejected_filters: list[dict[str, Any]] = field(default_factory=list)
 
 
 def binding_dataset_id(props: dict[str, Any]) -> int | None:
@@ -277,6 +293,10 @@ def run_binding(
             + ", ".join(sorted(set(rejected)))
             + ", which the chart filters on"
         )
+    colnames = result.get("colnames") or []
+    column_formats, currency_formats = _metric_formats(
+        query_context.datasource, colnames
+    )
     return PlacementData(
         rows=result.get("data") or [],
         query=result.get("query") or None,
@@ -284,9 +304,51 @@ def run_binding(
         coltypes={
             name: int(coltype)
             for name, coltype in zip(
-                result.get("colnames") or [],
+                colnames,
                 result.get("coltypes") or [],
                 strict=False,
             )
+        },
+        truncated=_row_limit_reached(result, query_context.queries[0].row_limit),
+        column_formats=column_formats,
+        currency_formats=currency_formats,
+        from_dttm=result.get("from_dttm"),
+        to_dttm=result.get("to_dttm"),
+        applied_filters=result.get("applied_filters") or [],
+        rejected_filters=result.get("rejected_filters") or [],
+    )
+
+
+def _row_limit_reached(result: dict[str, Any], row_limit: int | None) -> bool:
+    """
+    Explore's and the dashboard's "row limit reached" rule (``RowCountLabel``),
+    against the limit the query ran with: the query object factory clamps the
+    binding's limit to ``SQL_MAX_ROW``, and rows cut off there would pass for
+    all of them against the binding's.
+    """
+    rowcount = result.get("sql_rowcount")
+    if rowcount is None:
+        rowcount = result.get("rowcount") or 0
+    return bool(row_limit and rowcount >= row_limit)
+
+
+def _metric_formats(
+    datasource: Explorable, names: list[str]
+) -> tuple[dict[str, str | None], dict[str, dict[str, Any]]]:
+    """
+    The d3 format and the currency saved on each metric among ``names``, as a
+    dataset's ``column_formats`` and the ``currency_formats`` of Explore and
+    ``get_datasource_currency_formats`` derive them from its metrics. Read off
+    the metrics rather than through ``datasource.data``, which would build the
+    whole dataset payload on every widget query.
+    """
+    wanted = set(names)
+    metrics = [metric for metric in datasource.metrics if metric.metric_name in wanted]
+    return (
+        {metric.metric_name: metric.d3format for metric in metrics if metric.d3format},
+        {
+            metric.metric_name: metric.currency
+            for metric in metrics
+            if isinstance(metric.currency, dict) and metric.currency.get("symbol")
         },
     )

@@ -19,6 +19,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterator
 from copy import deepcopy
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -115,6 +116,13 @@ def test_returns_rows_and_the_query_that_ran(
             "row_count": 1,
             "inline_data": [{"country": "FR", "count": 3}],
             "coltypes": {},
+            "truncated": False,
+            "column_formats": {},
+            "currency_formats": {},
+            "from_dttm": None,
+            "to_dttm": None,
+            "applied_filters": [],
+            "rejected_filters": [],
             "query": "SELECT country ...",
             "language": "sql",
         }
@@ -123,6 +131,43 @@ def test_returns_rows_and_the_query_that_ran(
     assert binding == BINDING
     assert filters == [RuntimeFilter(datasetId=13, column="country", values=["FR"])]
     can_view_query.assert_any_call("can_view_query", "Dashboard")
+
+
+def test_the_answer_says_how_the_query_ran(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    run_binding: MagicMock,
+) -> None:
+    run_binding.return_value = PlacementData(
+        [{"country": "FR", "count": 3}],
+        None,
+        None,
+        coltypes={"country": 1, "count": 0},
+        truncated=True,
+        column_formats={"count": ",d"},
+        currency_formats={"count": {"symbol": "EUR", "symbolPosition": "suffix"}},
+        from_dttm=datetime(2024, 1, 1),
+        to_dttm=datetime(2024, 2, 1),
+        applied_filters=[{"column": "country"}, {"column": "order_date"}],
+    )
+
+    dataset = client.post(URL.format("chart"), json={}).json["result"]["datasets"][0]
+
+    assert dataset["coltypes"] == {"country": 1, "count": 0}
+    assert dataset["truncated"] is True
+    assert dataset["column_formats"] == {"count": ",d"}
+    assert dataset["currency_formats"] == {
+        "count": {"symbol": "EUR", "symbolPosition": "suffix"}
+    }
+    # Epoch milliseconds, as the chart data API serializes them.
+    assert dataset["from_dttm"] == 1704067200000
+    assert dataset["to_dttm"] == 1706745600000
+    assert dataset["applied_filters"] == [
+        {"column": "country"},
+        {"column": "order_date"},
+    ]
+    assert dataset["rejected_filters"] == []
 
 
 def test_the_query_needs_view_query(
@@ -702,6 +747,86 @@ def test_preview_and_page_execute_the_same_aggregate_query(
             assert list(rows) == AGGREGATE_ROWS
 
 
+@pytest.mark.parametrize(
+    "row_limit, max_rows, row_count, truncated",
+    [
+        (5, 1000, 5, True),
+        # Explore's rule: reaching the limit may have cut rows off.
+        (7, 1000, 7, True),
+        (10, 1000, 7, False),
+        # Cut at the server's maximum, under the binding's own limit.
+        (10, 3, 3, True),
+    ],
+    ids=["cut", "at-the-limit", "under-the-limit", "clamped"],
+)
+def test_truncated_says_whether_the_row_limit_was_reached(
+    client: Any,
+    full_api_access: None,
+    aggregate_canvas: Canvas,
+    session: Session,
+    app: Any,
+    mocker: MockerFixture,
+    row_limit: int,
+    max_rows: int,
+    row_count: int,
+    truncated: bool,
+) -> None:
+    """The seven categories, against the limit the query ran with."""
+    mocker.patch.dict(app.config, {"SQL_MAX_ROW": max_rows})
+    widget = session.query(Widget).one()
+    props = deepcopy(widget.props)
+    props["dataBinding"]["rowLimit"] = row_limit
+    widget.props = props
+    session.commit()
+
+    response = client.post(
+        f"/api/v1/canvas/{aggregate_canvas.id}/placement/amounts/data", json={}
+    )
+
+    assert response.status_code == 200
+    dataset = response.json["result"]["datasets"][0]
+    assert dataset["row_count"] == row_count
+    assert dataset["truncated"] is truncated
+
+
+def test_the_formats_of_the_metrics_among_the_columns(
+    full_api_access: None, aggregate_table: SqlaTable, session: Session
+) -> None:
+    """As the dataset saves them; a currency without a symbol formats nothing."""
+    from superset.canvas.data import run_binding
+
+    aggregate_table.metrics[0].d3format = ",.2f"
+    aggregate_table.metrics[0].currency = {"symbol": "EUR", "symbolPosition": "suffix"}
+    aggregate_table.metrics += [
+        SqlMetric(
+            metric_name="largest_amount",
+            expression="MAX(amount)",
+            d3format=",d",
+            currency={"symbolPosition": "prefix"},
+        ),
+        SqlMetric(
+            metric_name="smallest_amount",
+            expression="MIN(amount)",
+            d3format=".1%",
+            currency={"symbol": "USD", "symbolPosition": "prefix"},
+        ),
+    ]
+    session.commit()
+
+    data = run_binding(
+        {
+            "datasetId": aggregate_table.id,
+            "metrics": ["total_amount", "largest_amount"],
+            "dimensions": ["category"],
+        }
+    )
+
+    assert data.column_formats == {"total_amount": ",.2f", "largest_amount": ",d"}
+    assert data.currency_formats == {
+        "total_amount": {"symbol": "EUR", "symbolPosition": "suffix"}
+    }
+
+
 def test_replaced_draft_dimension_queries_effective_widget_props(
     client: Any,
     full_api_access: None,
@@ -975,6 +1100,42 @@ def test_a_monthly_grain_returns_one_row_per_month(
 
     assert [row["total"] for row in data.rows] == [3, 4]
     assert len({row["sold_on"] for row in data.rows}) == 2
+
+
+def test_the_time_range_and_filters_the_query_used(
+    full_api_access: None, sales_table: SqlaTable
+) -> None:
+    from superset.canvas.data import run_binding
+
+    data = run_binding(
+        {"datasetId": sales_table.id, "metrics": ["total"], "dimensions": ["region"]},
+        [
+            RuntimeFilter(datasetId=sales_table.id, column="region", values=["east"]),
+            RuntimeFilter(
+                datasetId=sales_table.id,
+                column="sold_on",
+                timeRange="2024-01-01 : 2024-02-01",
+            ),
+        ],
+    )
+
+    assert data.rows == [{"region": "east", "total": 3}]
+    assert data.from_dttm == datetime(2024, 1, 1)
+    assert data.to_dttm == datetime(2024, 2, 1)
+    assert data.applied_filters == [{"column": "region"}, {"column": "sold_on"}]
+    assert data.rejected_filters == []
+
+
+def test_without_a_time_range_the_query_used_none(
+    full_api_access: None, sales_table: SqlaTable
+) -> None:
+    from superset.canvas.data import run_binding
+
+    data = run_binding({"datasetId": sales_table.id, "metrics": ["total"]})
+
+    assert data.from_dttm is None
+    assert data.to_dttm is None
+    assert data.applied_filters == []
 
 
 def test_a_time_grain_on_a_column_that_is_not_temporal_is_an_error(
