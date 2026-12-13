@@ -58,6 +58,7 @@ import { produce } from 'immer';
 import { isEmpty, isEqual, debounce } from 'lodash-es';
 import { getInitialDataMask } from 'src/dataMask/reducer';
 import { URL_PARAMS } from 'src/constants';
+import { setReadableSearchParam } from 'src/dashboard/util/tabUrlNames';
 import { applicationRoot } from 'src/utils/getBootstrapData';
 import { getUrlParam } from 'src/utils/urlUtils';
 import { useTabId } from 'src/hooks/useTabId';
@@ -219,8 +220,19 @@ const publishDataMask = debounce(
       if (appRoot !== '/' && replacementPathname.startsWith(appRoot)) {
         replacementPathname = replacementPathname.substring(appRoot.length);
       }
+      // the tabs may have changed while the filter key was being created
+      // read from the address bar, which stays current even when the router
+      // location is stale after a save
+      const latestActiveTabs = new URLSearchParams(window.location.search).get(
+        URL_PARAMS.activeTabs.name,
+      );
       // Manually reconstruct the search string to preserve Rison filter encoding
-      let searchString = newParams.toString();
+      // and the readable separators of active_tabs
+      let searchString = setReadableSearchParam(
+        newParams.toString(),
+        URL_PARAMS.activeTabs.name,
+        latestActiveTabs,
+      );
       if (rawRisonFilterValue) {
         const separator = searchString ? '&' : '';
         searchString = `${searchString}${separator}f=${rawRisonFilterValue}`;

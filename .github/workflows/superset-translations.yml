@@ -73,6 +73,7 @@ jobs:
   # branch protection for every PR until .asf.yaml is updated to match.
   babel-extract:
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
