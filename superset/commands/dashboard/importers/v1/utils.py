@@ -56,6 +56,63 @@ def find_native_filter_datasets(metadata: dict[str, Any]) -> set[str]:
     return uuids
 
 
+def _component_theme_metas(position: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the ``meta`` dicts of layout components carrying a theme ref."""
+    return [
+        child["meta"]
+        for child in position.values()
+        if isinstance(child, dict)
+        and isinstance(child.get("meta"), dict)
+        and ("themeId" in child["meta"] or "themeUuid" in child["meta"])
+    ]
+
+
+def find_component_theme_ids(position: dict[str, Any]) -> set[int]:
+    """Collect the theme IDs assigned to individual dashboard components."""
+    return {
+        meta["themeId"]
+        for meta in _component_theme_metas(position)
+        if isinstance(meta.get("themeId"), int)
+        and not isinstance(meta.get("themeId"), bool)
+    }
+
+
+def find_component_theme_uuids(position: dict[str, Any]) -> set[str]:
+    """Collect the theme UUIDs referenced by individual dashboard components."""
+    return {
+        str(meta["themeUuid"])
+        for meta in _component_theme_metas(position)
+        if meta.get("themeUuid")
+    }
+
+
+def update_component_theme_refs(
+    position: dict[str, Any], theme_ids: dict[str, int] | None = None
+) -> None:
+    """
+    Remap per-component theme references in an imported dashboard layout.
+
+    Exports store ``meta.themeUuid`` next to the source environment's
+    ``meta.themeId``. The integer ID is only meaningful in the source
+    environment, so it is replaced with the ID of the theme carrying that UUID
+    in this environment (imported in the same bundle or already present), or
+    cleared when no such theme exists so the component inherits its parent's
+    theme instead of picking up an unrelated one.
+    """
+    from superset.models.core import Theme
+
+    theme_ids = theme_ids or {}
+    for meta in _component_theme_metas(position):
+        theme_uuid = meta.pop("themeUuid", None)
+        new_id: int | None = None
+        if theme_uuid:
+            new_id = theme_ids.get(str(theme_uuid))
+            if new_id is None:
+                theme = db.session.query(Theme).filter_by(uuid=str(theme_uuid)).first()
+                new_id = theme.id if theme else None
+        meta["themeId"] = new_id
+
+
 def build_uuid_to_id_map(position: dict[str, Any]) -> dict[str, int]:
     return {
         child["meta"]["uuid"]: child["meta"]["chartId"]

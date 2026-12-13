@@ -250,7 +250,19 @@ export class Theme {
     );
   }
 
-  SupersetThemeProvider({ children }: { children: React.ReactNode }) {
+  SupersetThemeProvider({
+    children,
+    withGlobalStyles = true,
+  }: {
+    children: React.ReactNode;
+    /**
+     * Whether to inject the page-wide global styles (body background, font,
+     * link color, ...). Pass `false` for providers scoped to part of the page,
+     * such as a single dashboard component, so their tokens don't leak into
+     * the rest of the document.
+     */
+    withGlobalStyles?: boolean;
+  }) {
     if (!this.theme || !this.antdConfig) {
       throw new Error('Theme is not initialized.');
     }
@@ -302,7 +314,7 @@ export class Theme {
     return (
       <EmotionCacheProvider value={themeState.emotionCache}>
         <ThemeProvider theme={themeState.theme}>
-          <GlobalStyles />
+          {withGlobalStyles && <GlobalStyles />}
           <ConfigProvider theme={themeState.antdConfig}>
             {children}
           </ConfigProvider>
