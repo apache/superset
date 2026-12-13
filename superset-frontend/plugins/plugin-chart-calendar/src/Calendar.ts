@@ -164,6 +164,13 @@ function Calendar(element: HTMLElement, props: CalendarProps) {
   const granularity = (['min', 'hour', 'day', 'week', 'month'] as const).find(
     value => value === subdomainGranularity,
   );
+  // The database can return weekly buckets that start on Sunday or Monday.
+  const weekStartsOnSunday =
+    granularity === 'week' &&
+    Object.values(metricsData).some(timestamps => {
+      const [firstBucket] = Object.keys(timestamps);
+      return new Date(Number(firstBucket) * 1000).getUTCDay() === 0;
+    });
   const domainGranularityValue = (
     ['hour', 'day', 'week', 'month', 'year'] as const
   ).find(value => value === domainGranularity);
@@ -194,8 +201,9 @@ function Calendar(element: HTMLElement, props: CalendarProps) {
     if (granularity === 'week') {
       // Include the week that starts before the selected month or year.
       const firstCell = new Date(start);
+      const weekStart = weekStartsOnSunday ? 0 : 1;
       firstCell.setUTCDate(
-        firstCell.getUTCDate() - ((firstCell.getUTCDay() + 6) % 7),
+        firstCell.getUTCDate() - ((firstCell.getUTCDay() + 7 - weekStart) % 7),
       );
       return [firstCell.getTime(), end];
     }
@@ -323,6 +331,8 @@ function Calendar(element: HTMLElement, props: CalendarProps) {
       tooltip: true,
       domain: domainGranularity,
       subDomain: subdomainGranularity,
+      weekStartOnMonday: !weekStartsOnSunday,
+      subDomainDateFormat: weekStartsOnSunday ? '%B Week #%U' : undefined,
       range: data.range,
       browsing: true,
       legend,

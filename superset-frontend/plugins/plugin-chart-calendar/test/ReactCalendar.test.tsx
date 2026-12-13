@@ -39,6 +39,7 @@ interface MockCalHeatMapConfig {
   afterLoadPreviousDomain: () => void;
   onClick: ((date: Date) => void) | null;
   highlightRange: readonly [number, number] | null;
+  weekStartOnMonday: boolean;
   dateFormatter?: (date: Date, format: string) => string;
   subDomainTextFormat?: ((date: Date, value: number | null) => string) | null;
 }
@@ -690,6 +691,52 @@ test.each<[CalendarGranularity, number]>([
         granularity: props.subdomainGranularity,
         temporalColumn: props.temporalColumn,
         filterState,
+      }),
+    );
+  },
+);
+
+test.each([
+  ['2025-03-09', '2025-03-16', false],
+  ['2025-03-10', '2025-03-17', true],
+] as const)(
+  'weekly cells and click ranges start on %s',
+  (start, end, monday) => {
+    const props = createCalendarProps('weekly');
+    const timestamp = Date.parse(`${start}T00:00:00Z`);
+    const setDataMask = jest.fn();
+
+    render(
+      <ReactCalendar
+        {...props}
+        data={{
+          ...props.data,
+          data: { weekly: { [timestamp / 1000]: 12 } },
+          subdomain: 'week',
+        }}
+        subdomainGranularity="week"
+        temporalColumn="ds"
+        emitCrossFilters
+        setDataMask={setDataMask}
+      />,
+    );
+
+    const config: MockCalHeatMapConfig =
+      mockCalHeatmapSettings.mock.calls.at(-1)[0];
+    expect(config.weekStartOnMonday).toBe(monday);
+    config.onClick?.(new Date(timestamp));
+    expect(setDataMask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        extraFormData: {
+          filters: [
+            {
+              col: 'ds',
+              op: 'TEMPORAL_RANGE',
+              val: `${start}T00:00:00 : ${end}T00:00:00`,
+            },
+          ],
+          time_range: `${start}T00:00:00 : ${end}T00:00:00`,
+        },
       }),
     );
   },

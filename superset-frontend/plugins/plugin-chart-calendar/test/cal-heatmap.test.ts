@@ -576,6 +576,31 @@ test.each([
   },
 );
 
+test.each([1, 3])(
+  'positions year/week cells in order with %i row(s)',
+  rowLimit => {
+    const calendar = new CalHeatMap();
+    Object.assign(calendar.options, {
+      domain: 'year',
+      subDomain: 'week',
+      weekStartOnMonday: true,
+      rowLimit,
+    });
+    const cells = calendar.getSubDomain(new Date(Date.UTC(2025, 0)));
+    const positions = cells.map((date, i) => {
+      const cell = { t: date.getTime(), i };
+      return [
+        calendar.positionSubDomainX(cell),
+        calendar.positionSubDomainY(cell),
+      ];
+    });
+    expect(positions[0]).toEqual([0, 0]);
+    expect(new Set(positions.map(position => position.join(','))).size).toBe(
+      cells.length,
+    );
+  },
+);
+
 test('range highlighting includes the start, excludes the end and overrides explicit dates', () => {
   const calendar = new CalHeatMap();
   const start = Date.parse('2024-01-01T00:00:00Z');

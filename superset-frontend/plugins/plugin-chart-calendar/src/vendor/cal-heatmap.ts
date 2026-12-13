@@ -606,20 +606,16 @@ var CalHeatMap = function () {
         x: function (d, i) {
           switch (self.options.domain) {
             case 'year':
-              return Math.floor(
-                self.getWeekNumber(d) / self._domainType.week.row(d),
-              );
             case 'month':
-              // Position by index within the block's own cell list rather
-              // than by a week-number difference against the cell's own
-              // month: a month block also renders the tail (or head) of an
-              // adjacent month's week, and that borrowed cell's "own month"
-              // is not the block it is being drawn into.
+              // A block can include weeks from adjacent blocks. A year can
+              // also have two cells with the same week number.
               return Math.floor(i / self._domainType.week.row(d));
           }
         },
-        y: function (d) {
-          return self.getWeekNumber(d) % self._domainType.week.row(d);
+        y: function (d, i) {
+          var position =
+            self.options.domain === 'year' ? i : self.getWeekNumber(d);
+          return position % self._domainType.week.row(d);
         },
       },
       format: {
