@@ -67,6 +67,7 @@ class ImportV1ThemeSchema(Schema):
 
     @validates("json_data")
     def validate_json_data(self, value: dict[str, Any], **kwargs: Any) -> None:
+        sanitized_json_context.set(None)
         # Convert dict to JSON string for validation
         if isinstance(value, dict):
             json_str = json.dumps(value)
@@ -90,6 +91,21 @@ class ImportV1ThemeSchema(Schema):
                 value.update(sanitized_config)
             else:
                 sanitized_json_context.set(json.dumps(sanitized_config))
+
+    @post_load
+    def apply_sanitized_json_data(
+        self, data: dict[str, Any], **kwargs: Any
+    ) -> dict[str, Any]:
+        del kwargs
+        # The dict shape is sanitized in place during validation; the
+        # string shape carries its sanitized form in the context variable,
+        # the same hand-off ThemePostSchema/ThemePutSchema consume here.
+        # Without this, an imported string config was stored unsanitized.
+        if isinstance(data.get("json_data"), str):
+            data["json_data"] = _consume_sanitized_json_data(data["json_data"])
+        else:
+            sanitized_json_context.set(None)
+        return data
 
 
 editors_description = (

@@ -280,3 +280,67 @@ def test_import_theme_no_overwrite_returns_existing(mock_db, mock_security_manag
     result = import_theme(config, overwrite=False)
 
     assert result is existing
+
+
+def _load_imported_theme(json_data):
+    from superset.themes.schemas import ImportV1ThemeSchema
+    from superset.utils import json as superset_json
+
+    loaded = ImportV1ThemeSchema().load(
+        {
+            "theme_name": "imported",
+            "json_data": json_data,
+            "uuid": "12345678-1234-5678-1234-567812345678",
+            "version": "1.0.0",
+        }
+    )
+    result = loaded["json_data"]
+    return superset_json.loads(result) if isinstance(result, str) else result
+
+
+@pytest.mark.parametrize("as_string", [False, True], ids=["dict", "string"])
+def test_import_schema_sanitizes_json_data(as_string):
+    """Both json_data shapes an import bundle may carry must be sanitized.
+
+    The dict form was sanitized in place, but the string form only stashed
+    the sanitized config in a context variable that nothing consumed, so
+    the original unsanitized string was stored.
+    """
+    from copy import deepcopy
+
+    from superset.utils import json as superset_json
+
+    config = {
+        "token": {
+            "brandSpinnerSvg": (
+                '<svg onload="alert(1)"><script>alert(2)</script></svg>'
+            ),
+            "brandSpinnerUrl": "javascript:alert(3)",
+        }
+    }
+    json_data = superset_json.dumps(config) if as_string else deepcopy(config)
+
+    result = _load_imported_theme(json_data)
+
+    assert "script" not in result["token"]["brandSpinnerSvg"].lower()
+    assert "onload" not in result["token"]["brandSpinnerSvg"].lower()
+    assert result["token"]["brandSpinnerUrl"] == ""
+
+
+def test_import_schema_keeps_clean_string_json_data():
+    """A string config that needs no sanitization is loaded unchanged."""
+    from superset.themes.schemas import ImportV1ThemeSchema
+    from superset.utils import json as superset_json
+
+    json_data = superset_json.dumps({"token": {"colorPrimary": "#123456"}})
+
+    loaded = ImportV1ThemeSchema().load(
+        {
+            "theme_name": "imported",
+            "json_data": json_data,
+            "uuid": "12345678-1234-5678-1234-567812345678",
+            "version": "1.0.0",
+        }
+    )
+
+    assert loaded["json_data"] == json_data
