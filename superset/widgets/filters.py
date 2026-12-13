@@ -28,6 +28,7 @@ from superset.subjects.models import widget_editors, widget_viewers
 from superset.utils.core import get_user_id
 from superset.views.base import BaseFilter
 from superset.widgets.models import Widget
+from superset.widgets.registry import unavailable_widget_types
 
 
 class WidgetFilter(BaseFilter):  # pylint: disable=too-few-public-methods
@@ -36,12 +37,17 @@ class WidgetFilter(BaseFilter):  # pylint: disable=too-few-public-methods
 
     Admins see every widget; other users see the widgets where one of their
     subjects (user, role or group) is an editor or a viewer. Embedded guests see
-    none, because no embedded surface exposes saved widgets.
+    none, because no embedded surface exposes saved widgets. Nobody sees a
+    widget whose type isn't available to the request (``Widget.is_available``),
+    so it reads everywhere as one the caller can't read.
     """
 
     def apply(self, query: Query, value: Any) -> Query:
         if security_manager.is_guest_user():
             return query.filter(false())
+
+        if unavailable := unavailable_widget_types():
+            query = query.filter(Widget.widget_type.notin_(unavailable))
 
         if security_manager.is_admin():
             return query

@@ -97,7 +97,7 @@ def test_create_refuses_what_a_canvas_would_refuse(
     assert tables.query(Widget).count() == 0
 
 
-def test_a_widget_type_unavailable_to_the_user_can_be_neither_saved_nor_changed(
+def test_a_widget_type_unavailable_to_the_user_can_be_neither_saved_nor_found(
     tables: Session, make_user: MakeUser, make_widget: MakeWidget
 ) -> None:
     from superset.widgets.registry import registry
@@ -119,11 +119,13 @@ def test_a_widget_type_unavailable_to_the_user_can_be_neither_saved_nor_changed(
                     "props": {"content": "Hi"},
                 }
             ).run()
-        with pytest.raises(WidgetInvalidError) as changed:
+        # Its saved widgets read as ones the user can't read.
+        with pytest.raises(WidgetNotFoundError):
             UpdateWidgetCommand(str(widget.uuid), {"props": {"content": "Bye"}}).run()
+        with pytest.raises(WidgetNotFoundError):
+            DeleteWidgetCommand(str(widget.uuid)).run()
 
     assert "widget_type" in created.value.normalized_messages()
-    assert "widget_type" in changed.value.normalized_messages()
     tables.refresh(widget)
     assert (widget.props, widget.revision) == ({"content": "Notes"}, 1)
     assert tables.query(Widget).count() == 1

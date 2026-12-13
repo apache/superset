@@ -18,6 +18,7 @@
 
 from flask_appbuilder.security.sqla.models import Role
 from flask_login import AnonymousUserMixin
+from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
 from superset.daos.widget import WidgetDAO
@@ -84,3 +85,19 @@ def test_anonymous_users_see_nothing(
 
     with override_user(AnonymousUserMixin()):
         assert _visible_names() == set()
+
+
+def test_nobody_sees_a_widget_of_a_type_unavailable_to_the_request(
+    make_user: MakeUser, make_widget: MakeWidget, mocker: MockerFixture
+) -> None:
+    from superset.widgets.registry import registry
+
+    admin, _ = make_user("admin", "Admin")
+    alice_user, alice = make_user("alice", "Gamma")
+    make_widget("notes", editors=[alice])
+    make_widget("tile", editors=[alice], widget_type="metric-tile")
+    mocker.patch.object(registry["markdown"], "is_available", return_value=False)
+
+    for user in (admin, alice_user):
+        with override_user(user):
+            assert _visible_names() == {"tile"}

@@ -173,10 +173,11 @@ def test_a_widget_without_a_bound_dataset_is_unbound(
 
 
 @pytest.mark.parametrize(
-    ("widget_type", "unavailable"),
+    ("widget_type", "unavailable", "error"),
     [
-        ("extensions.acme.kpis.board", frozenset()),
-        ("markdown", frozenset({"markdown"})),
+        ("extensions.acme.kpis.board", frozenset(), WidgetTypeUnavailableError),
+        # A widget of a type unavailable here reads as one the caller can't read.
+        ("markdown", frozenset({"markdown"}), WidgetNotFoundError),
     ],
 )
 def test_a_widget_of_a_type_unavailable_here_has_no_data(
@@ -187,6 +188,7 @@ def test_a_widget_of_a_type_unavailable_here_has_no_data(
     mocker: MockerFixture,
     widget_type: str,
     unavailable: frozenset[str],
+    error: type[Exception],
 ) -> None:
     alice_user, alice = make_user("alice", "Gamma")
     widget = make_widget(
@@ -200,7 +202,7 @@ def test_a_widget_of_a_type_unavailable_here_has_no_data(
     for name in unavailable:
         mocker.patch.object(registry[name], "is_available", return_value=False)
 
-    with override_user(alice_user), pytest.raises(WidgetTypeUnavailableError):
+    with override_user(alice_user), pytest.raises(error):
         GetWidgetDataCommand(widget.uuid, []).run()
     run_binding.assert_not_called()
 
