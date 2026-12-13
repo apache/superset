@@ -783,6 +783,8 @@ def test_apply_translation_plural_cldr_keys_two_forms() -> None:
     "response",
     [
         {"one": "файл", "few": "файла", "many": "файлов"},
+        # "other" stands in for the "many" the model left out.
+        {"one": "файл", "few": "файла", "other": "файлов"},
     ],
 )
 def test_apply_translation_plural_cldr_keys_three_forms(
@@ -797,6 +799,7 @@ def test_apply_translation_plural_cldr_keys_three_forms(
 
 _TWO_FORMS = "nplurals=2; plural=(n != 1);"
 _CS_PLURAL_FORMS = "nplurals=3; plural=(n==1) ? 0 : (n>=2 && n<=4) ? 1 : 2;"
+_ONE_FORM = "nplurals=1; plural=0;"
 
 
 def _apply_cldr_response(
@@ -844,6 +847,79 @@ def test_apply_translation_plural_drops_a_fraction_only_category(lang: str) -> N
         3,
         {"one": "soubor", "few": "soubory", "many": "souboru", "other": "souborů"},
     ) == {0: "soubor", 1: "soubory", 2: "souborů"}
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh", "zh_TW", "ko", "th"])
+def test_apply_translation_plural_single_form_takes_other(lang: str) -> None:
+    """A one-form catalog's form serves every count, so it takes "other", never
+    the singular "one"."""
+    assert _apply_cldr_response(
+        lang, _ONE_FORM, 1, {"one": "単数", "other": "複数"}
+    ) == {0: "複数"}
+
+
+@pytest.mark.parametrize("lang", ["ja", "zh", "zh_TW", "ko", "th"])
+def test_apply_translation_plural_single_form_rejects_a_lone_singular(
+    lang: str,
+) -> None:
+    assert _apply_cldr_response(lang, _ONE_FORM, 1, {"one": "単数"}) == {0: ""}
+
+
+@pytest.mark.parametrize(
+    ("lang", "plural_forms", "nplurals", "response", "expected"),
+    [
+        # Spanish CLDR "many" is for millions; the model used it for "other".
+        (
+            "es",
+            _TWO_FORMS,
+            2,
+            {"one": "uno", "many": "varios"},
+            {0: "uno", 1: "varios"},
+        ),
+        # Czech and Slovak "many" is for fractions; same mix-up.
+        (
+            "cs",
+            _CS_PLURAL_FORMS,
+            3,
+            {"one": "soubor", "few": "soubory", "many": "souborů"},
+            {0: "soubor", 1: "soubory", 2: "souborů"},
+        ),
+        (
+            "sk",
+            _CS_PLURAL_FORMS,
+            3,
+            {"one": "súbor", "few": "súbory", "many": "súborov"},
+            {0: "súbor", 1: "súbory", 2: "súborov"},
+        ),
+    ],
+)
+def test_apply_translation_plural_many_stands_in_for_a_missing_other(
+    lang: str,
+    plural_forms: str,
+    nplurals: int,
+    response: dict[str, str],
+    expected: dict[int, str],
+) -> None:
+    assert _apply_cldr_response(lang, plural_forms, nplurals, response) == expected
+
+
+@pytest.mark.parametrize(
+    ("lang", "plural_forms", "nplurals", "response"),
+    [
+        # No plural text at all: "few" is the 2-4 form, not the 5+ one.
+        ("cs", _CS_PLURAL_FORMS, 3, {"one": "soubor", "few": "soubory"}),
+        # Russian "few" is missing; "other" can't fill the 2-4 form.
+        ("ru", _RU_PLURAL_FORMS, 3, {"one": "файл", "many": "файлов", "other": "x"}),
+        # Two forms missing.
+        ("cs", _CS_PLURAL_FORMS, 3, {"one": "soubor", "many": "souborů"}),
+    ],
+)
+def test_apply_translation_plural_leaves_an_unfillable_gap_untranslated(
+    lang: str, plural_forms: str, nplurals: int, response: dict[str, str]
+) -> None:
+    assert _apply_cldr_response(
+        lang, plural_forms, nplurals, response
+    ) == dict.fromkeys(range(nplurals), "")
 
 
 def test_apply_translation_plural_empty_mapping_leaves_entry_untranslated() -> None:
@@ -908,6 +984,62 @@ def test_process_batches_skips_a_bad_entry_and_keeps_the_language(
     assert bad.msgstr_plural == {0: "", 1: ""}
     assert "fuzzy" not in bad.flags
     assert not bad.tcomment
+
+
+@pytest.mark.parametrize(
+    ("lang", "response", "expected"),
+    [
+        (
+            "ru",
+            {"many": "файлов", "few": "файла", "one": "файл"},
+            ["файл", "файла", "файлов"],
+        ),
+        # lv's catalog puts the "zero" form last, CLDR lists it first.
+        (
+            "lv",
+            {"zero": "failu", "one": "fails", "other": "faili"},
+            ["fails", "faili", "failu"],
+        ),
+        (
+            "ja",
+            {"one": "ファイル1件", "other": "%(n)s 件のファイル"},
+            ["%(n)s 件のファイル"],
+        ),
+    ],
+)
+def test_process_batches_places_cldr_keys_in_a_committed_catalog(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    lang: str,
+    response: dict[str, str],
+    expected: list[str],
+) -> None:
+    """A category-keyed answer lands in the forms the catalog's own
+    ``Plural-Forms`` header orders, and the saved catalog keeps them."""
+    _, po = _copy_committed_catalog(tmp_path, lang)
+    cat = polib.pofile(str(po))
+    target = next(e for e in cat if e.msgid_plural and not e.obsolete)
+    target.msgstr_plural = dict.fromkeys(target.msgstr_plural, "")
+    monkeypatch.setattr(
+        backfill_po, "_resilient_translate", lambda *_a: {0: json.dumps(response)}
+    )
+
+    translated, failed = backfill_po._process_batches(
+        [target],
+        index={},
+        lang=lang,
+        batch_size=50,
+        model="claude-test",
+        dry_run=False,
+        mark_fuzzy=True,
+        cat=cat,
+        po_path=po,
+    )
+
+    assert (translated, failed) == (1, 0)
+    saved = polib.pofile(str(po)).find(target.msgid, msgctxt=target.msgctxt)
+    assert saved is not None
+    assert [saved.msgstr_plural[k] for k in sorted(saved.msgstr_plural)] == expected
 
 
 def test_build_prompt_includes_plural_note_when_plural_is_not_first() -> None:
