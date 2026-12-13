@@ -967,7 +967,9 @@ The **Connect a database** modal can show your own notices: a line on the connec
 lists the network addresses to allow (for example, the egress IPs your users need to allow in
 their database firewalls), and a message on the first step with a contact link. Set them under
 `DB_CONNECTION_ALERTS` in `superset_text.yml` at the root of the repository. The frontend reads
-this file when it is built, so rebuild the frontend (or your image) after changing it.
+this file when it is built, so rebuild the frontend after changing it. The repository's `Dockerfile`
+doesn't copy the file into its frontend build stage, so to bake it into an image, add
+`COPY superset_text.yml /app/superset_text.yml` to that stage before the frontend build runs.
 
 ```yaml
 DB_CONNECTION_ALERTS:
@@ -996,14 +998,16 @@ DB_CONNECTION_ALERTS:
 - When there are no addresses, the line shows only the first of `lead`, `description` or
   `message` that is set.
 - Without `DEFAULT`, nothing is shown on the connection step, and `REGIONAL_IPS` is not used.
-- The line isn't shown when connecting a Google Sheets database.
+- The line isn't shown when connecting a Google Sheets database, when editing a database, or on
+  the SQLAlchemy URI form (used by databases without a dynamic form, and by "Other").
 
 `REGIONAL_IPS` maps hostname patterns to addresses. Every key, `default` included, is a regular
 expression matched against the hostname Superset is served from. Keys are checked in order and
 the **last** matching key wins. The `default` entry is also the fallback when no key matches, but
 as a pattern it can still win over an earlier match on a hostname containing `default`. A value can be a
-string or a YAML list. Addresses in a string are separated by ` / `, commas or new lines, and CIDR
-ranges such as `198.51.100.0/24` stay whole.
+string or a YAML list. Addresses in a string are separated by a slash with spaces around it
+(`203.0.113.10 / 203.0.113.11`), commas or new lines, and CIDR ranges such as `198.51.100.0/24`
+stay whole.
 
 `ADD_DATABASE` replaces the built-in "Any database with a SQLAlchemy URI can be added." message
 below the database type picker on the first step with `message`, a `contact_link` labeled `contact_description_link`, and

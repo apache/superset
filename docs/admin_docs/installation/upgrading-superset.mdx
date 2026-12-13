@@ -51,9 +51,9 @@ recommend upgrading in a staging environment and upgrading production finally du
 ## Migrating Charts to Newer Chart Types
 
 The `superset migrate-viz` command rewrites saved charts from a legacy chart type to its
-replacement, and can revert them. Most of these migrations already run on their own as part of
-`superset db upgrade` when a release retires a legacy chart type; the command is there for
-migrations that are opt-in, for charts imported after the database migration ran, and for
+replacement, and can revert them. Every type below except `table` is migrated automatically by
+`superset db upgrade` (and imported charts are migrated on import), so in practice the command is
+for the opt-in `table` migration, for charts that failed to migrate earlier, and for
 reverting.
 
 ```bash
@@ -94,7 +94,9 @@ How it behaves:
   migrated are left alone and the command is safe to rerun. Each migrated chart keeps a copy of
   its original parameters (`form_data_bak`) and query context.
 - **Downgrade** restores that copy, and only for charts that still carry a backup made by the
-  same migration. Charts created directly in the newer type are not touched.
+  same migration. Charts created directly in the newer type are not touched. `--viz_type line`
+  only reverts charts that are now `echarts_timeseries_line`; revert `line` charts that became
+  `echarts_timeseries_smooth` or `echarts_timeseries_step` with `--id`.
 - A chart that fails to migrate is logged and skipped; the rest of the run continues.
 - Back up the metadata database first, and try `--id` on a few charts before migrating a whole
   type.
@@ -104,9 +106,10 @@ How it behaves:
 Moving `table` charts to Table V2 (`ag-grid-table`) is opt-in: no database migration does it, so
 run `superset migrate-viz upgrade --viz_type table` when you're ready. Table V2 charts only render
 with the `AG_GRID_TABLE_ENABLED` [feature flag](/admin-docs/configuration/feature-flags) turned on,
-so enable it before migrating. Two differences to expect: Matrixify settings on a `table` chart are
-dropped, since Table V2 doesn't support them, and metric columns are placed after dimension
-columns.
+so enable it before migrating. With the flag on, importing a `table` chart also converts it, and
+the import keeps no backup, so `migrate-viz downgrade` can't revert it. Two differences to expect:
+Matrixify settings on a `table` chart are dropped, since Table V2 doesn't support them, and metric
+columns are placed after dimension columns.
 
 ## Breaking Changes
 
