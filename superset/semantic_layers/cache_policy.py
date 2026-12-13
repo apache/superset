@@ -27,7 +27,7 @@ from __future__ import annotations
 import re
 
 from superset_core.semantic_layers.types import (
-    Dimension,
+    DimensionSelection,
     Filter,
     FilterExpression,
     Metric,
@@ -308,7 +308,7 @@ def _filter_decision(
         dimension.name for dimension in entry.dimensions if dimension.grain is not None
     }
     if any(
-        not isinstance(leftover.column, Dimension)
+        not isinstance(leftover.column, DimensionSelection)
         or leftover.column.grain is not None
         or leftover.column.name in grained_columns
         or leftover.column not in entry.dimensions
@@ -320,15 +320,22 @@ def _filter_decision(
 
 
 def _reuse_mode(query: SemanticQuery, entry: CachedEntry) -> ReuseMode | None:
-    requested_dimensions: frozenset[Dimension] = frozenset(query.dimensions)
+    # Compare selections by identity and grain, not by the narrowed grain
+    # support the metric context gave each catalog dimension.
+    requested_dimensions: frozenset[str] = frozenset(
+        map(SemanticCacheIdentityFactory.dimension, query.dimensions)
+    )
+    cached_dimensions: frozenset[str] = frozenset(
+        map(SemanticCacheIdentityFactory.dimension, entry.dimensions)
+    )
     requested_metrics: frozenset[Metric] = frozenset(query.metrics)
     if not requested_metrics.issubset(entry.metrics):
         return None
-    if requested_dimensions == entry.dimensions:
+    if requested_dimensions == cached_dimensions:
         return (
             ReuseMode.EXACT if requested_metrics == entry.metrics else ReuseMode.PROJECT
         )
-    if not requested_dimensions < entry.dimensions:
+    if not requested_dimensions < cached_dimensions:
         return None
     return (
         ReuseMode.ROLLUP

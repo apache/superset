@@ -120,6 +120,7 @@ function ThemesList({
     hasDevOverride,
     getAppliedThemeId,
     refreshSystemThemes,
+    canSetMode,
   } = useThemeContext();
   const [themeModalOpen, setThemeModalOpen] = useState<boolean>(false);
   const [currentTheme, setCurrentTheme] = useState<ThemeObject | null>(null);
@@ -153,6 +154,10 @@ function ThemesList({
 
   const canSetSystemThemes =
     canEdit && (themeData as any)?.enableUiThemeAdministration;
+
+  // No dark theme in the configuration means no dark mode at all, so a theme
+  // designated as the system dark theme would never be served.
+  const darkModeAvailable = canSetMode();
 
   const [themeCurrentlyDeleting, setThemeCurrentlyDeleting] =
     useState<ThemeObject | null>(null);
@@ -599,9 +604,14 @@ function ThemesList({
             canSetSystemThemes && !original.is_system_dark
               ? {
                   label: 'set-dark-action',
-                  tooltip: t('Set as default dark theme'),
+                  tooltip: darkModeAvailable
+                    ? t('Set as default dark theme')
+                    : t(
+                        'Dark mode is turned off by the THEME_DARK configuration setting, so a system dark theme would have no effect',
+                      ),
                   placement: 'bottom',
                   icon: 'MoonOutlined',
+                  disabled: !darkModeAvailable,
                   onClick: () => handleSetSystemDark(original),
                 }
               : null,
@@ -650,6 +660,7 @@ function ThemesList({
       hasDevOverride,
       appliedThemeId,
       canSetSystemThemes,
+      darkModeAvailable,
       addDangerToast,
       handleThemeApply,
       handleBulkThemeExport,
@@ -674,7 +685,7 @@ function ThemesList({
           title={t('Import themes')}
           placement="bottomRight"
         >
-          <Icons.DownloadOutlined
+          <Icons.Import
             iconSize="l"
             data-test="import-button"
             aria-label={t('Import themes')}

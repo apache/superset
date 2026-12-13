@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 import logging
-import re
 from types import SimpleNamespace
 from typing import Any, cast, TYPE_CHECKING
 
@@ -74,15 +73,12 @@ from superset.tasks.utils import get_executor
 from superset.utils import json
 from superset.utils.core import get_user, override_user
 from superset.utils.filters import is_excluded_by_extra_access
+from superset.utils.jinja_blocks import contains_jinja_block
 
 if TYPE_CHECKING:
     from flask_appbuilder.security.sqla.models import User
 
 logger = logging.getLogger(__name__)
-
-# Matches balanced Jinja blocks so templated alert SQL can be recognized and
-# its static validation deferred to execution time.
-_JINJA_BLOCK_RE = re.compile(r"\{\{.*?\}\}|\{%.*?%\}|\{#.*?#\}", re.DOTALL)
 
 
 def resolve_save_time_executor(
@@ -147,7 +143,7 @@ class BaseReportScheduleCommand(BaseCommand):
         only parses after rendering is validated at execution time on the
         rendered query.
         """
-        contains_jinja = bool(_JINJA_BLOCK_RE.search(sql))
+        contains_jinja = contains_jinja_block(sql)
         try:
             script = SQLScript(sql, engine=database.backend)
         except SupersetParseError as ex:

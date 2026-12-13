@@ -2401,3 +2401,23 @@ def test_connect_df_to_sql_passes_catalog_and_schema_to_engine(
     upload_mocks.get_engine.assert_called_once_with(
         database, catalog="my_catalog", schema="my_schema"
     )
+
+
+def test_get_function_names_unreachable_database_logs_warning() -> None:
+    """
+    An unreachable database yields no function names and a warning, not an error.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from superset.db_engine_specs.clickhouse import ClickHouseEngineSpec
+
+    database = Mock()
+    database.get_df.side_effect = OperationalError(
+        "SELECT name FROM system.functions", {}, Exception("HTTP status 503")
+    )
+
+    with patch("superset.db_engine_specs.clickhouse.logger") as logger:
+        assert ClickHouseEngineSpec.get_function_names(database) == []
+
+    assert logger.warning.called
+    assert not logger.error.called
