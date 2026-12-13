@@ -475,6 +475,7 @@ httpx==0.28.1
     # via
     #   apache-superset
     #   microsoft-teams-common
+    #   sqlalchemy-cf-analytics-engine
     #   testcontainers
 httpx2==2.15.1
     # via
@@ -1099,6 +1100,7 @@ sqlalchemy==2.0.58
     #   shillelagh
     #   snowflake-sqlalchemy
     #   sqlalchemy-bigquery
+    #   sqlalchemy-cf-analytics-engine
     #   sqlalchemy-cockroachdb
     #   sqlalchemy-continuum
     #   sqlalchemy-cratedb
@@ -1110,6 +1112,8 @@ sqlalchemy==2.0.58
     #   testcontainers
     #   ydb-sqlalchemy
 sqlalchemy-bigquery==1.18.0
+    # via apache-superset
+sqlalchemy-cf-analytics-engine==0.0.4
     # via apache-superset
 sqlalchemy-cockroachdb==2.0.4
     # via apache-superset
@@ -1138,6 +1142,7 @@ sqlglot==30.31.0
     #   -c requirements/base-constraint.txt
     #   apache-superset
     #   apache-superset-core
+    #   sqlalchemy-cf-analytics-engine
     #   ydb-sqlglot-plugin
 sqloxide==0.1.51
     # via apache-superset
