@@ -1647,5 +1647,5 @@ def test_hive_keeps_the_generic_epoch_templates() -> None:
     """
     from superset.db_engine_specs.hive import HiveEngineSpec
 
-    assert HiveEngineSpec.epoch_ms_to_dttm() == "from_unixtime(({col}/1000))"
-    assert HiveEngineSpec.epoch_us_to_dttm() == "from_unixtime((({col}/1000)/1000))"
+    assert HiveEngineSpec.epoch_ms_to_dttm() == "from_unixtime((({col})/1000))"
+    assert HiveEngineSpec.epoch_us_to_dttm() == "from_unixtime((((({col})/1000))/1000))"

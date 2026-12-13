@@ -423,7 +423,7 @@ class DorisEngineSpec(MySQLEngineSpec):
         # ``MySQLEngineSpec``'s millisecond template is verified against
         # MySQL only, so keep the generic one until it is confirmed on
         # Doris.
-        return cls.epoch_to_dttm().replace("{col}", "({col}/1000)")
+        return cls.epoch_to_dttm().replace("{col}", "(({col})/1000)")
 
     @classmethod
     def build_sqlalchemy_uri(

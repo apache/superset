@@ -1256,15 +1256,17 @@ def test_ssl_request_unsupported_driver_fails_closed(driver: str) -> None:
 def test_epoch_ms_to_dttm_handles_values_before_the_epoch() -> None:
     """
     ``FROM_UNIXTIME`` returns NULL for negative values (and MariaDB for 0), so
-    millisecond epochs up to the epoch are added to ``FROM_UNIXTIME(1)`` as a
-    microsecond interval, so both branches follow the session time zone.
+    millisecond epochs up to the epoch are added to ``FROM_UNIXTIME(1)`` (less
+    one second) as a microsecond interval, so both branches follow the session
+    time zone. The value is cast to DECIMAL first so a BIGINT UNSIGNED 0 can't
+    go negative and a very negative BIGINT can't overflow.
     """
     from superset.db_engine_specs.mysql import MySQLEngineSpec
 
     assert MySQLEngineSpec.epoch_ms_to_dttm() == (
         "CASE WHEN ({col}) <= 0 "
-        "THEN TIMESTAMPADD(MICROSECOND, ({col}) * 1000 - 1000000, "
-        "FROM_UNIXTIME(1)) "
+        "THEN TIMESTAMPADD(MICROSECOND, CAST(({col}) AS DECIMAL(65, 3)) * 1000, "
+        "FROM_UNIXTIME(1) - INTERVAL 1 SECOND) "
         "ELSE FROM_UNIXTIME(({col}) / 1000) END"
     )
 
@@ -1276,17 +1278,18 @@ def test_epoch_ms_to_dttm_handles_values_before_the_epoch() -> None:
         (
             "epoch_ms",
             "DATE(CASE WHEN (ts) <= 0 "
-            "THEN TIMESTAMPADD(MICROSECOND, (ts) * 1000 - 1000000, "
-            "FROM_UNIXTIME(1)) "
+            "THEN TIMESTAMPADD(MICROSECOND, CAST((ts) AS DECIMAL(65, 3)) * 1000, "
+            "FROM_UNIXTIME(1) - INTERVAL 1 SECOND) "
             "ELSE FROM_UNIXTIME((ts) / 1000) END)",
         ),
         # The default microsecond template routes through epoch_ms_to_dttm.
         (
             "epoch_us",
-            "DATE(CASE WHEN ((ts/1000)) <= 0 "
-            "THEN TIMESTAMPADD(MICROSECOND, ((ts/1000)) * 1000 - 1000000, "
-            "FROM_UNIXTIME(1)) "
-            "ELSE FROM_UNIXTIME(((ts/1000)) / 1000) END)",
+            "DATE(CASE WHEN (((ts)/1000)) <= 0 "
+            "THEN TIMESTAMPADD(MICROSECOND, "
+            "CAST((((ts)/1000)) AS DECIMAL(65, 3)) * 1000, "
+            "FROM_UNIXTIME(1) - INTERVAL 1 SECOND) "
+            "ELSE FROM_UNIXTIME((((ts)/1000)) / 1000) END)",
         ),
     ],
 )
@@ -1317,5 +1320,5 @@ def test_mysql_compatible_engines_keep_the_generic_epoch_ms_template(
 
     module_name, class_name = spec_path.rsplit(".", 1)
     spec = getattr(import_module(module_name), class_name)
-    assert spec.epoch_ms_to_dttm() == "from_unixtime(({col}/1000))"
-    assert spec.epoch_us_to_dttm() == "from_unixtime((({col}/1000)/1000))"
+    assert spec.epoch_ms_to_dttm() == "from_unixtime((({col})/1000))"
+    assert spec.epoch_us_to_dttm() == "from_unixtime((((({col})/1000))/1000))"

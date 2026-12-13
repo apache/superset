@@ -98,7 +98,7 @@ class OceanBaseEngineSpec(MySQLEngineSpec):
         # ``MySQLEngineSpec``'s millisecond template is verified against
         # MySQL only, so keep the generic one until it is confirmed on
         # OceanBase.
-        return cls.epoch_to_dttm().replace("{col}", "({col}/1000)")
+        return cls.epoch_to_dttm().replace("{col}", "(({col})/1000)")
 
     metadata = {
         "description": "OceanBase is a distributed relational database.",
