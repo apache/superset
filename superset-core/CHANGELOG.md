@@ -65,9 +65,6 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 - `metadata_only` on `superset_core.mcp.tool`: a tool that reads only Superset's metadata
   database declares it, so that its calls take no warehouse slot. See the
   [MCP guide](../docs/developer_docs/extensions/mcp.md).
-- `superset_core.mcp.instructions.contribute_instructions`: an extension adds guidance
-  on its own tools to the MCP server's instructions, as text or as a callable asked as
-  each session starts. See the [MCP guide](../docs/developer_docs/extensions/mcp.md).
 - `meta` and `app` on `superset_core.mcp.decorators.tool`: entries for the tool's
   `_meta`, and its MCP Apps settings (FastMCP's `AppConfig` or its dict), which link
   the tool to a View and name its audience (`visibility`). A `ui` entry in `meta` is
