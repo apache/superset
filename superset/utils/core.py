@@ -336,6 +336,8 @@ class ExtraFiltersTimeColumnType(StrEnum):
 class ExtraFiltersReasonType(StrEnum):
     NO_TEMPORAL_COLUMN = "no_temporal_column"
     COL_NOT_IN_DATASOURCE = "not_in_datasource"
+    # A canvas runtime filter on another dataset than the query's.
+    NOT_THIS_DATASET = "not_this_dataset"
 
 
 class FilterOperator(StrEnum):

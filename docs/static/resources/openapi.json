@@ -18855,6 +18855,27 @@
                                 "nullable": true,
                                 "type": "integer"
                               },
+                              "ignored_filters": {
+                                "description": "The runtime filters the query left out, each with the reason: not_this_dataset for a filter on another dataset than the binding's",
+                                "items": {
+                                  "properties": {
+                                    "column": {
+                                      "type": "string"
+                                    },
+                                    "datasetId": {
+                                      "type": "integer"
+                                    },
+                                    "reason": {
+                                      "enum": [
+                                        "not_this_dataset"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
                               "inline_data": {
                                 "items": {
                                   "type": "object"

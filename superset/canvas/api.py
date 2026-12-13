@@ -1255,6 +1255,23 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                                     dropped, as chart data reports them;
                                     empty, since a query with a dropped
                                     filter fails instead
+                                ignored_filters:
+                                  type: array
+                                  items:
+                                    type: object
+                                    properties:
+                                      datasetId:
+                                        type: integer
+                                      column:
+                                        type: string
+                                      reason:
+                                        type: string
+                                        enum: [not_this_dataset]
+                                  description: >-
+                                    The runtime filters the query left out,
+                                    each with the reason: not_this_dataset
+                                    for a filter on another dataset than the
+                                    binding's
                                 query:
                                   type: string
                                 language:
@@ -1311,6 +1328,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             "to_dttm": data.to_dttm,
             "applied_filters": data.applied_filters,
             "rejected_filters": data.rejected_filters,
+            "ignored_filters": data.ignored_filters,
         }
         # Classic charts gate "View query" on the same permission.
         if data.query and security_manager.can_access("can_view_query", "Dashboard"):

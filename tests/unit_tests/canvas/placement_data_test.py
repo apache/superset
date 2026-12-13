@@ -37,6 +37,7 @@ from superset.exceptions import SupersetSecurityException
 from superset.models.canvas import Canvas
 from superset.models.core import Database
 from superset.utils import json
+from superset.utils.core import ExtraFiltersReasonType
 from superset.widgets.models import Widget
 from tests.unit_tests.canvas.fixtures import FakeResolver
 
@@ -123,6 +124,7 @@ def test_returns_rows_and_the_query_that_ran(
             "to_dttm": None,
             "applied_filters": [],
             "rejected_filters": [],
+            "ignored_filters": [],
             "query": "SELECT country ...",
             "language": "sql",
         }
@@ -150,6 +152,13 @@ def test_the_answer_says_how_the_query_ran(
         from_dttm=datetime(2024, 1, 1),
         to_dttm=datetime(2024, 2, 1),
         applied_filters=[{"column": "country"}, {"column": "order_date"}],
+        ignored_filters=[
+            {
+                "datasetId": 14,
+                "column": "country",
+                "reason": ExtraFiltersReasonType.NOT_THIS_DATASET,
+            }
+        ],
     )
 
     dataset = client.post(URL.format("chart"), json={}).json["result"]["datasets"][0]
@@ -168,6 +177,9 @@ def test_the_answer_says_how_the_query_ran(
         {"column": "order_date"},
     ]
     assert dataset["rejected_filters"] == []
+    assert dataset["ignored_filters"] == [
+        {"datasetId": 14, "column": "country", "reason": "not_this_dataset"}
+    ]
 
 
 def test_the_query_needs_view_query(
@@ -815,6 +827,41 @@ def test_truncated_says_whether_the_row_limit_was_reached(
     assert dataset["truncated"] is truncated
 
 
+def test_the_answer_lists_a_filter_on_another_dataset_as_ignored(
+    client: Any,
+    full_api_access: None,
+    aggregate_canvas: Canvas,
+    aggregate_table: SqlaTable,
+    can_view_query: MagicMock,
+) -> None:
+    """It narrows nothing, and the answer says why."""
+    url = f"/api/v1/canvas/{aggregate_canvas.id}/placement/amounts/data"
+    own = {"datasetId": aggregate_table.id, "column": "category", "values": ["B", "C"]}
+    other = aggregate_table.id + 1
+    elsewhere = [
+        {"datasetId": other, "column": "category", "values": ["A"]},
+        {"datasetId": other, "column": "order_date", "timeRange": "Last year"},
+    ]
+
+    def answer(runtime_filters: list[dict[str, Any]]) -> dict[str, Any]:
+        response = client.post(url, json={"runtime_filters": runtime_filters})
+        assert response.status_code == 200
+        return response.json["result"]["datasets"][0]
+
+    dataset, own_only = answer([own, *elsewhere]), answer([own])
+
+    assert dataset["inline_data"] == own_only["inline_data"]
+    assert dataset["inline_data"] == [
+        {"category": "B", "total_amount": 100},
+        {"category": "C", "total_amount": 20},
+    ]
+    assert dataset["ignored_filters"] == [
+        {"datasetId": other, "column": "category", "reason": "not_this_dataset"},
+        {"datasetId": other, "column": "order_date", "reason": "not_this_dataset"},
+    ]
+    assert own_only["ignored_filters"] == []
+
+
 def test_the_formats_of_the_metrics_among_the_columns(
     full_api_access: None, aggregate_table: SqlaTable, session: Session
 ) -> None:
@@ -1150,6 +1197,35 @@ def test_the_time_range_and_filters_the_query_used(
     assert data.to_dttm == datetime(2024, 2, 1)
     assert data.applied_filters == [{"column": "region"}, {"column": "sold_on"}]
     assert data.rejected_filters == []
+    assert data.ignored_filters == []
+
+
+def test_a_runtime_filter_on_another_dataset_is_ignored_with_the_reason(
+    full_api_access: None, sales_table: SqlaTable
+) -> None:
+    from superset.canvas.data import run_binding
+
+    binding = {
+        "datasetId": sales_table.id,
+        "metrics": ["total"],
+        "dimensions": ["region"],
+    }
+    own = RuntimeFilter(datasetId=sales_table.id, column="region", values=["east"])
+    other = sales_table.id + 1
+    elsewhere = [
+        RuntimeFilter(datasetId=other, column="region", values=["west"]),
+        RuntimeFilter(datasetId=other, column="sold_on", timeRange="Last year"),
+    ]
+
+    data = run_binding(binding, [own, *elsewhere])
+
+    assert data.rows == run_binding(binding, [own]).rows
+    assert data.rows == [{"region": "east", "total": 3}]
+    assert data.applied_filters == [{"column": "region"}]
+    assert data.ignored_filters == [
+        {"datasetId": other, "column": "region", "reason": "not_this_dataset"},
+        {"datasetId": other, "column": "sold_on", "reason": "not_this_dataset"},
+    ]
 
 
 def test_without_a_time_range_the_query_used_none(

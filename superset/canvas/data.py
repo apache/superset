@@ -39,6 +39,7 @@ from pydantic import (
 )
 
 from superset.exceptions import QueryObjectValidationError
+from superset.utils.core import ExtraFiltersReasonType
 from superset.widgets.controls import (
     ColumnFilter,
     FilterScalar,
@@ -111,6 +112,32 @@ class PlacementData:
     to_dttm: datetime | None = None
     applied_filters: list[dict[str, Any]] = field(default_factory=list)
     rejected_filters: list[dict[str, Any]] = field(default_factory=list)
+    # The runtime filters left out of the query, each with the reason, so a
+    # widget can tell why it didn't react to one.
+    ignored_filters: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _narrows(binding: dict[str, Any], runtime: RuntimeFilter) -> bool:
+    """Whether ``runtime`` narrows the binding's query: a runtime filter only
+    narrows the binding's own dataset. The query and its ignored filters both
+    ask this, so a filter left out of one is listed in the other."""
+    return runtime.dataset_id == binding["datasetId"]
+
+
+def _ignored_filters(
+    binding: dict[str, Any], runtime_filters: list[RuntimeFilter] | None
+) -> list[dict[str, Any]]:
+    """The runtime filters the binding's query leaves out, with the reason:
+    the "ignore" policy SIP-231 has the data manifest report."""
+    return [
+        {
+            "datasetId": runtime.dataset_id,
+            "column": runtime.column,
+            "reason": ExtraFiltersReasonType.NOT_THIS_DATASET,
+        }
+        for runtime in runtime_filters or []
+        if not _narrows(binding, runtime)
+    ]
 
 
 def binding_dataset_id(props: dict[str, Any]) -> int | None:
@@ -150,7 +177,7 @@ def query_context_payload(
             clauses = having if fixed_filter.clause == "HAVING" else where
             clauses.append(f"({fixed_filter.sql})")
     for runtime in runtime_filters or []:
-        if runtime.dataset_id != binding["datasetId"]:
+        if not _narrows(binding, runtime):
             continue
         if runtime.time_range is not None:
             filters.append(
@@ -317,6 +344,7 @@ def run_binding(
         to_dttm=result.get("to_dttm"),
         applied_filters=result.get("applied_filters") or [],
         rejected_filters=result.get("rejected_filters") or [],
+        ignored_filters=_ignored_filters(binding, runtime_filters),
     )
 
 
