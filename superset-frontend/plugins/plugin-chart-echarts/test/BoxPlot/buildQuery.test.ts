@@ -79,6 +79,60 @@ describe('BoxPlot buildQuery', () => {
     expect(semanticQuery.series_limit).toBe(0);
     expect(sqlQuery.series_limit).toBe(2);
   });
+
+  test('marks a grained semantic-view time column as a column reference', () => {
+    const [query] = buildQuery({
+      ...formData,
+      datasource: '5__semantic_view',
+      temporal_columns_lookup: { ds: true },
+    }).queries;
+
+    expect(query.columns).toEqual([
+      {
+        timeGrain: 'P1Y',
+        columnType: 'BASE_AXIS',
+        sqlExpression: 'ds',
+        label: 'ds',
+        expressionType: 'SQL',
+        isColumnReference: true,
+      },
+      'bar',
+    ]);
+  });
+
+  test('marks a grained semantic-view distribute-across column', () => {
+    const [query] = buildQuery({
+      ...formData,
+      columns: ['ds'],
+      datasource: '5__semantic_view',
+      granularity_sqla: undefined,
+      temporal_columns_lookup: { ds: true },
+    }).queries;
+
+    expect(query.columns?.[0]).toMatchObject({
+      sqlExpression: 'ds',
+      timeGrain: 'P1Y',
+      isColumnReference: true,
+    });
+  });
+
+  test('keeps the grained time column of an ordinary dataset unchanged', () => {
+    const [query] = buildQuery({
+      ...formData,
+      temporal_columns_lookup: { ds: true },
+    }).queries;
+
+    expect(query.columns).toEqual([
+      {
+        timeGrain: 'P1Y',
+        columnType: 'BASE_AXIS',
+        sqlExpression: 'ds',
+        label: 'ds',
+        expressionType: 'SQL',
+      },
+      'bar',
+    ]);
+  });
 });
 
 test('Box Plot query forwards raw violin settings as numeric density options', () => {
