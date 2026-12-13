@@ -82,11 +82,14 @@ class UpdateAnnotationCommand(BaseCommand):
         else:
             self._properties["layer"] = self._model.layer
 
-        # validate date time sanity against the effective range, so a
-        # partial update cannot invert the stored start/end dates.
-        # Payload datetimes may be tz-aware while stored values are naive
-        # UTC; normalize before comparing (and persisting) so the
-        # comparison cannot raise TypeError.
+        # Validate date time sanity against the effective range, so a
+        # partial update cannot invert the stored start/end dates. Only
+        # run the range check when one of the dates is actually in the
+        # payload, so an unrelated update is not blocked by a
+        # pre-existing inverted stored range. Payload datetimes may be
+        # tz-aware while stored values are naive UTC; normalize before
+        # comparing (and persisting) so the comparison cannot raise
+        # TypeError.
         for field in ("start_dttm", "end_dttm"):
             if self._properties.get(field) is not None:
                 self._properties[field] = to_naive_utc(self._properties[field])
@@ -97,7 +100,11 @@ class UpdateAnnotationCommand(BaseCommand):
             self._properties.get("end_dttm") or self._model.end_dttm
         )
 
-        if start_dttm and end_dttm and end_dttm < start_dttm:
+        dates_changed = any(
+            self._properties.get(field) is not None
+            for field in ("start_dttm", "end_dttm")
+        )
+        if dates_changed and start_dttm and end_dttm and end_dttm < start_dttm:
             exceptions.append(AnnotationDatesValidationError())
 
         if exceptions:

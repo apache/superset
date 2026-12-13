@@ -805,6 +805,50 @@ class TestAnnotationLayerApi(SupersetTestCase):
         assert remaining == len(annotations_ids)
 
     @pytest.mark.usefixtures("create_annotation_layers")
+    def test_bulk_delete_annotation_mixed_layers(self):
+        """
+        Annotation Api: Test bulk delete mixing annotations from the URL
+        layer and another layer deletes neither
+        """
+        layer = self.get_layer_with_annotation()
+        other_layer = (
+            db.session.query(AnnotationLayer)
+            .filter(AnnotationLayer.name == "name0")
+            .one_or_none()
+        )
+        annotation = (
+            db.session.query(Annotation)
+            .filter(Annotation.short_descr == "short_descr1")
+            .one_or_none()
+        )
+        other_annotation = Annotation(
+            layer=other_layer,
+            short_descr="other_layer_annotation",
+            long_descr="long_descr_other",
+            start_dttm=annotation.start_dttm,
+            end_dttm=annotation.end_dttm,
+        )
+        db.session.add(other_annotation)
+        db.session.commit()
+        annotation_id = annotation.id
+        other_annotation_id = other_annotation.id
+        try:
+            self.login(ADMIN_USERNAME)
+            uri = (
+                f"api/v1/annotation_layer/{layer.id}/annotation/"
+                f"?q={rison.dumps([annotation_id, other_annotation_id])}"
+            )
+            rv = self.client.delete(uri)
+            assert rv.status_code == 404
+            assert db.session.query(Annotation).get(annotation_id) is not None
+            assert db.session.query(Annotation).get(other_annotation_id) is not None
+        finally:
+            remaining = db.session.query(Annotation).get(other_annotation_id)
+            if remaining is not None:
+                db.session.delete(remaining)
+                db.session.commit()
+
+    @pytest.mark.usefixtures("create_annotation_layers")
     def test_update_annotation_wrong_layer(self):
         """
         Annotation Api: Test update annotation via a different layer
@@ -946,3 +990,41 @@ class TestAnnotationLayerApi(SupersetTestCase):
             },
         )
         assert rv.status_code == 422
+
+    @pytest.mark.usefixtures("create_annotation_layers")
+    def test_update_annotation_description_only_with_inverted_stored_range(self):
+        """
+        Annotation Api: Test a description-only update succeeds when the
+        stored date range is already inverted
+        """
+        layer = self.get_layer_with_annotation()
+        annotation = (
+            db.session.query(Annotation)
+            .filter(Annotation.short_descr == "short_descr2")
+            .one_or_none()
+        )
+        annotation_id = annotation.id
+        stored_start = annotation.start_dttm
+        stored_end = annotation.end_dttm
+        stored_long_descr = annotation.long_descr
+        # Simulate a pre-existing inverted range stored before partial
+        # date updates were validated.
+        annotation.start_dttm = stored_end
+        annotation.end_dttm = stored_start
+        db.session.commit()
+        try:
+            self.login(ADMIN_USERNAME)
+            uri = f"api/v1/annotation_layer/{layer.id}/annotation/{annotation_id}"
+            rv = self.client.put(uri, json={"long_descr": "updated description"})
+            assert rv.status_code == 200
+            updated_model = db.session.query(Annotation).get(annotation_id)
+            assert updated_model.long_descr == "updated description"
+            assert updated_model.start_dttm == stored_end
+            assert updated_model.end_dttm == stored_start
+        finally:
+            restored = db.session.query(Annotation).get(annotation_id)
+            if restored is not None:
+                restored.start_dttm = stored_start
+                restored.end_dttm = stored_end
+                restored.long_descr = stored_long_descr
+                db.session.commit()
