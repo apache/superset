@@ -291,11 +291,6 @@ MCP_GUEST_ALLOWED_TOOLS: set[str] = {
     "get_chart_info",
     "get_chart_data",
     "get_chart_preview",
-    # MCP Apps chart widget: same data + guest scoping as get_chart_data, just
-    # rendered interactively. render_chart_requery is the widget's drill/zoom.
-    "render_chart",
-    "render_chart_requery",
-    "render_dashboard",
 }
 
 # Hook to restrict which MCP tools a principal may call, independent of RBAC.
