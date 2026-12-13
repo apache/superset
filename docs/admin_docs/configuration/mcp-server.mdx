@@ -966,9 +966,9 @@ MCP_SERVICE_HOST = "0.0.0.0"
 MCP_SERVICE_PORT = 5008
 MCP_DEV_USERNAME = "admin"  # or enable JWT auth
 
-# If behind a reverse proxy, set the public-facing URL so
+# If behind a reverse proxy, set the public-facing base URL so
 # MCP-generated links (chart previews, SQL Lab URLs) resolve correctly:
-MCP_SERVICE_URL = "https://superset.example.com"
+WEBDRIVER_BASEURL_USER_FRIENDLY = "https://superset.example.com"
 ```
 
 **Start both processes:**
@@ -1097,7 +1097,7 @@ supersetMcp:
 
 configOverrides:
   mcp: |
-    MCP_SERVICE_URL = "https://superset.example.com"
+    WEBDRIVER_BASEURL_USER_FRIENDLY = "https://superset.example.com"
     MCP_STORE_CONFIG = {
         "enabled": True,
         # CACHE_REDIS_URL is set earlier in the generated config from the
@@ -1141,7 +1141,7 @@ All MCP settings go in `superset_config.py`. Defaults are defined in `superset/m
 | -------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `MCP_SERVICE_HOST`   | `"localhost"` | Host the MCP server binds to                                                                                                                                                                                                                                                 |
 | `MCP_SERVICE_PORT`   | `5008`        | Port the MCP server binds to                                                                                                                                                                                                                                                 |
-| `MCP_SERVICE_URL`    | `None`        | Public base URL for MCP-generated links (set this when behind a reverse proxy)                                                                                                                                                                                               |
+| `WEBDRIVER_BASEURL_USER_FRIENDLY` | `"http://0.0.0.0:8080/"` | Base URL used for links the MCP tools return (chart previews, SQL Lab URLs); set it to the public URL when behind a reverse proxy |
 | `MCP_DEBUG`          | `False`       | Enable debug logging                                                                                                                                                                                                                                                         |
 | `MCP_DEV_USERNAME`   | --            | Superset username for development mode (no auth)                                                                                                                                                                                                                             |
 | `MCP_STATELESS_HTTP` | `True`        | Streamable-HTTP session mode. `True` gives each request a fresh, ephemeral transport, torn down as soon as that request completes; a client disconnecting mid-tool-call can crash not just its own session but other concurrent sessions on the same worker. `False` keeps the transport alive for the session's lifetime, avoiding that crash, but requires session-affinity routing on `Mcp-Session-Id` for multi-pod deployments (see [Multi-Pod (Kubernetes)](#multi-pod-kubernetes)). |
