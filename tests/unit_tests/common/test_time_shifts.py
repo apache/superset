@@ -401,6 +401,53 @@ def test_join_offset_dfs_week_grain_sub_week_offset_year_boundary(
     assert result["B"].tolist() == expected
 
 
+@mark.parametrize(
+    ("main_dates", "offset_dates"),
+    [
+        # Spring forward: Sun 2024-03-17 shifted back 3 days is Thu
+        # 2024-03-14 (EDT), whose Sunday bucket is 2024-03-10. Counting
+        # 24-hour periods back from Thu midnight lands on Sat 2024-03-09
+        # 23:00 EST, keying into the 2024-03-03 bucket instead.
+        (["2024-03-17", "2024-03-24"], ["2024-03-10", "2024-03-17"]),
+        # Fall back: Sun 2024-11-10 shifted back 3 days is Thu
+        # 2024-11-07 (EST), whose Sunday bucket is 2024-11-03.
+        (["2024-11-10", "2024-11-17"], ["2024-11-03", "2024-11-10"]),
+    ],
+)
+def test_join_offset_dfs_week_grain_sub_week_offset_dst(
+    main_dates: list[str],
+    offset_dates: list[str],
+) -> None:
+    """
+    A sub-week offset across a DST change must key by calendar day.
+
+    On tz-aware timestamps a timedelta step counts 24-hour periods
+    rather than calendar days, so the bucket date for a week containing
+    a spring-forward transition lands an hour short, in the previous
+    week, and the comparison joins the wrong bucket.
+    """
+    expected = [100 * (i + 1) for i in range(len(main_dates))]
+    df = DataFrame(
+        {
+            "ds": [Timestamp(d, tz="America/New_York") for d in main_dates],
+            "D": list(range(len(main_dates))),
+        }
+    )
+    offset_df = DataFrame(
+        {
+            "ds": [Timestamp(d, tz="America/New_York") for d in offset_dates],
+            "B": expected,
+        }
+    )
+    offset_dfs = {"3 days ago": offset_df}
+
+    result = query_context_processor.join_offset_dfs(
+        df, offset_dfs, TimeGrain.WEEK_STARTING_SUNDAY, join_keys=["ds"]
+    )
+
+    assert result["B"].tolist() == expected
+
+
 def test_join_offset_dfs_week_grain_multi_year_offset_is_injective() -> None:
     """
     Rounding each row's calendar-shift span independently is not injective:

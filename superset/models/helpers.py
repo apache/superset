@@ -4844,7 +4844,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         therefore produces a week-00 key that no bucket row ever carries,
         and the year-boundary comparison value silently joins to nothing.
         Bucket-aligned values are their own bucket date, so this only
-        changes keys in those boundary windows.
+        changes keys in those boundary windows. The bucket step is done
+        on the wall-clock value so tz-aware timestamps key by calendar
+        day across DST transitions.
         """
         if time_grain == TimeGrain.WEEK_STARTING_SUNDAY:
             fmt, delta = "%Y-W%U", -((value.weekday() - 6) % 7)
@@ -4855,8 +4857,13 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         else:  # WEEK and WEEK_STARTING_MONDAY
             fmt, delta = "%Y-W%W", -value.weekday()
 
+        # Bucket arithmetic must be wall-clock: on tz-aware values a
+        # timedelta counts 24-hour periods rather than calendar days, so
+        # a week containing a DST change lands an hour short and keys
+        # into the previous week.
+        naive = value.replace(tzinfo=None) if getattr(value, "tzinfo", None) else value
         try:
-            bucket = value + timedelta(days=delta)
+            bucket = naive + timedelta(days=delta)
         except (OverflowError, ValueError):
             # Bucket date is outside the representable range (e.g. the
             # first days of year 1); keep the direct key for those values.
