@@ -36,6 +36,14 @@ logger = logging.getLogger(__name__)
 
 @tool(
     tags=["core"],
+    class_permission_name="User",
+    # FAB's user API views register can_get/can_info/... but never
+    # can_read, so the default "read" method permission can never be
+    # granted on User, not even to Admin. Mirror the method name the
+    # sibling user-directory tools (list_users, get_user_info) declare so
+    # find_users is gated behind the same permission instead of resolving
+    # names for any authenticated caller.
+    method_permission_name="get",
     annotations=ToolAnnotations(
         title="Find users",
         readOnlyHint=True,
