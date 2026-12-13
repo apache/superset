@@ -266,7 +266,11 @@ class ExecuteSqlCommand(BaseCommand):
 
             # End the failed transaction before saving cancellation independently.
             db.session.rollback()  # pylint: disable=consider-using-transaction
-            discard_preparation(context.client_id_or_short_id)
+            try:
+                discard_preparation(context.client_id_or_short_id)
+            except SQLAlchemyError:
+                db.session.rollback()  # pylint: disable=consider-using-transaction
+                logger.exception("Failed to discard SQL Lab preparation")
             raise
 
     def _render_query(self, query: Query) -> str:
@@ -346,7 +350,11 @@ class ExecuteSqlCommand(BaseCommand):
     def _record_pending_query_failure(query: Query, ex: Exception) -> None:
         """Save a pending query failure without replacing a worker or stop outcome."""
         # Read identity without loading expired fields from a failed transaction.
-        query_id = inspect(query).identity[0]
+        identity = inspect(query).identity
+        if identity is None:
+            # A transient query has no persisted row to mark as failed.
+            return
+        query_id = identity[0]
         try:
             # The pending row was committed for the worker. Roll back partial
             # changes before saving its failure outside the failing transaction.

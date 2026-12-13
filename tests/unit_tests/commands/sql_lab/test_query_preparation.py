@@ -290,6 +290,27 @@ def test_render_error_stops_before_assessment(
     assert session.query(Query).one().status == QueryStatus.DISCARDED
 
 
+def test_discard_failure_preserves_preparation_error(
+    preparation: Any, session: Session, mocker: MockerFixture
+) -> None:
+    """A failed cleanup must not replace the error that prevented assessment."""
+    make, _, estimate = preparation
+    command = make()
+
+    def fail_render(_: Any) -> None:
+        mocker.patch.object(
+            session, "commit", side_effect=SQLAlchemyError("save failed")
+        )
+        raise RuntimeError("render failed")
+
+    command._sql_query_render.render = fail_render
+    with pytest.raises(RuntimeError, match="render failed"):
+        command.prepare_warning()
+    assert session.query(Query).one().status == QueryStatus.PREPARING
+    estimate.assert_not_called()
+    command._sql_json_executor.execute.assert_not_called()
+
+
 def test_statementless_render_discards_preparation(
     preparation: Any, session: Session
 ) -> None:
