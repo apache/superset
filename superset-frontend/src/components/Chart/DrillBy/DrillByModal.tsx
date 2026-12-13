@@ -18,6 +18,8 @@
  */
 
 import {
+  type MouseEventHandler,
+  type ReactNode,
   useCallback,
   useContext,
   useEffect,
@@ -174,6 +176,42 @@ export interface DrillByModalProps {
 }
 
 type DrillByConfigs = (ContextMenuFilters['drillBy'] & { column?: Column })[];
+
+interface DrillByBreadcrumbItem {
+  title?: ReactNode;
+  onClick?: MouseEventHandler<HTMLButtonElement>;
+}
+
+function renderDrillByBreadcrumbItem(
+  route: DrillByBreadcrumbItem,
+  _: unknown,
+  routes: DrillByBreadcrumbItem[],
+  paths: string[],
+) {
+  const isLastElement = routes.indexOf(route) === routes.length - 1;
+  return isLastElement ? (
+    <span data-test="drill-by-breadcrumb-item">
+      {route.title}
+      {paths}
+    </span>
+  ) : (
+    <button
+      type="button"
+      data-test="drill-by-breadcrumb-item"
+      onClick={route.onClick}
+      css={css`
+        appearance: none;
+        border: none;
+        background: none;
+        padding: 0;
+        font: inherit;
+        cursor: pointer;
+      `}
+    >
+      {route.title}
+    </button>
+  );
+}
 
 export default function DrillByModal({
   column,
@@ -561,31 +599,7 @@ export default function DrillByModal({
             margin-bottom: ${theme.sizeUnit * 2}px;
           `}
           items={breadcrumbItems}
-          itemRender={(route, _, routes, paths) => {
-            const isLastElement = routes.indexOf(route) === routes.length - 1;
-            return isLastElement ? (
-              <span data-test="drill-by-breadcrumb-item">
-                {route.title}
-                {paths}
-              </span>
-            ) : (
-              <button
-                type="button"
-                data-test="drill-by-breadcrumb-item"
-                onClick={route.onClick}
-                css={css`
-                  appearance: none;
-                  border: none;
-                  background: none;
-                  padding: 0;
-                  font: inherit;
-                  cursor: pointer;
-                `}
-              >
-                {route.title}
-              </button>
-            );
-          }}
+          itemRender={renderDrillByBreadcrumbItem}
         />
         {displayModeToggle}
         {isChartDataLoading && <Loading />}
