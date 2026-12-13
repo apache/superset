@@ -469,30 +469,34 @@ def test_execute_sql_statements_resolves_schema_from_rendered_query(
     mocker: MockerFixture, app: SupersetApp
 ) -> None:
     """
-    The default schema used by the denylist and RLS is resolved from the
-    rendered text that runs, read as-is, not from the query's Jinja source.
+    The default schema used by the denylist and RLS is resolved through
+    ``Database.resolve_query_default_schema(..., rendered=True)`` from the
+    rendered text that runs, passing a real transient ``Query`` probe to
+    ``get_default_schema_for_query`` rather than a ``SimpleNamespace``.
     """
+    from superset.models.core import Database
+    from superset.models.sql_lab import Query
 
     class StopHereError(Exception):
         pass
 
+    database = Database(database_name="sqlite_db", sqlalchemy_uri="sqlite://")
     query = mocker.MagicMock()
     query.sql = "SELECT {{ 1 + 1 }} AS n FROM t"
     query.schema = "main"
     query.catalog = "cat"
     query.status = "RUNNING"
     query.select_as_cta = False
-    query.database.allow_run_async = False
-    query.database.db_engine_spec.engine = "sqlite"
-    query.database.db_engine_spec.get_disallowed_sql_functions.return_value = set()
-    probes: list[tuple[str, str, str, Any]] = []
+    query.database = database
+
+    probes: list[tuple[Any, dict[str, Any]]] = []
 
     def capture(probe: Any, *args: Any, **kwargs: Any) -> str:
-        probes.append((probe.sql, probe.schema, probe.catalog, kwargs))
+        probes.append((probe, kwargs))
         raise StopHereError
 
-    query.database.get_default_schema_for_query.side_effect = capture
-
+    resolve_spy = mocker.spy(database, "resolve_query_default_schema")
+    mocker.patch.object(database, "get_default_schema_for_query", side_effect=capture)
     mocker.patch("superset.sql_lab.get_query", return_value=query)
     mocker.patch("superset.sql_lab.commit_query_unless_stopped", return_value=True)
     mocker.patch.dict(app.config, {"DISALLOWED_SQL_TABLES": {"sqlite": {"secret"}}})
@@ -508,7 +512,20 @@ def test_execute_sql_statements_resolves_schema_from_rendered_query(
             log_params={},
         )
 
-    assert probes == [("SELECT 2 AS n FROM t", "main", "cat", {"rendered": True})]
+    resolve_spy.assert_called_once_with(
+        "SELECT 2 AS n FROM t",
+        "main",
+        "cat",
+        rendered=True,
+    )
+    assert len(probes) == 1
+    probe, kwargs = probes[0]
+    assert isinstance(probe, Query)
+    assert probe.sql == "SELECT 2 AS n FROM t"
+    assert probe.schema == "main"
+    assert probe.catalog == "cat"
+    assert probe.database is database
+    assert kwargs == {"rendered": True}
 
 
 def test_execute_sql_statements_postgres_schema_without_template_params(

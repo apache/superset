@@ -124,7 +124,7 @@ from superset.security.guest_token import (
     GuestUser,
     incr_security_metric,
 )
-from superset.sql.parse import process_jinja_sql, Table
+from superset.sql.parse import JinjaSQLResult, process_jinja_sql, SQLScript, Table
 from superset.tasks.utils import get_current_user
 from superset.utils import json
 from superset.utils.core import (
@@ -6592,12 +6592,15 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 # ``search_path`` detection).
                 typed_query = cast(Query, query)
                 executed_sql = getattr(typed_query, "executed_sql", None)
-                if (
-                    rendered_sql is None
+                stored_executed_sql: str | None = (
+                    executed_sql
+                    if rendered_sql is None
                     and isinstance(executed_sql, str)
                     and executed_sql
-                ):
-                    rendered_sql = executed_sql
+                    else None
+                )
+                if stored_executed_sql is not None:
+                    rendered_sql = stored_executed_sql
                 # Already-rendered text is checked as-is, never rendered again,
                 # so the text checked here is the text that runs.
                 use_rendered_sql = rendered_sql is not None
@@ -6617,12 +6620,29 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     parse_template_params,
                     rendered=use_rendered_sql,
                 )
-                parse_result = process_jinja_sql(
-                    typed_query.sql or "",
-                    database,
-                    parse_template_params,
-                    rendered_sql=rendered_sql,
-                )
+                if stored_executed_sql is not None:
+                    # A stored ``executed_sql`` already ran; parse it directly
+                    # without reading ``query.sql`` as a Jinja template (which
+                    # fails with ``TemplateError`` when the query ran with
+                    # templating off).
+                    parsed_script = SQLScript(
+                        stored_executed_sql,
+                        engine=database.db_engine_spec.engine,
+                    )
+                    parsed_tables: set[Table] = set()
+                    for parsed_statement in parsed_script.statements:
+                        parsed_tables |= parsed_statement.tables
+                    parse_result = JinjaSQLResult(
+                        script=parsed_script,
+                        tables=parsed_tables,
+                    )
+                else:
+                    parse_result = process_jinja_sql(
+                        typed_query.sql or "",
+                        database,
+                        parse_template_params,
+                        rendered_sql=rendered_sql,
+                    )
                 # Under strict scoping, refuse any statement the parser
                 # could not fully model: sqlglot ``exp.Command`` nodes
                 # (e.g. dynamic SQL inside a stored-procedure call) and

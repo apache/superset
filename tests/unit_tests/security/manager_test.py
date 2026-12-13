@@ -1382,6 +1382,73 @@ def test_raise_for_access_checks_executed_sql_as_is(
 
 
 @with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_raise_for_access_executed_sql_skips_jinja_parse_of_source(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    Re-validating a stored query's ``executed_sql`` (e.g. results fetch or CSV
+    export) does not Jinja-parse ``query.sql``. A stored query that ran with
+    templating off and contains non-Jinja syntax surfaces the normal access
+    error rather than a raw ``TemplateError``.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[PostgreSQL].[public]")
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    get_table_access_error_object = mocker.patch.object(
+        sm, "get_table_access_error_object"
+    )
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+
+    database = mocker.MagicMock()
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "public"
+    database.db_engine_spec.engine = "postgresql"
+    query = mocker.MagicMock()
+    query.catalog = None
+    query.database = database
+    query.sql = "SELECT '{{1,2},{3,4}}'::int[] FROM ab_user"
+    query.executed_sql = query.sql
+
+    with pytest.raises(SupersetSecurityException):
+        sm.raise_for_access(query=query)
+
+    get_table_access_error_object.assert_called_with({Table("ab_user", "public", None)})
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_raise_for_access_executed_sql_allows_authorized_non_jinja_source(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    An authorized user re-validating a stored query whose ``query.sql`` is not
+    valid Jinja (it ran with templating off) is allowed through without a
+    ``TemplateError``.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[PostgreSQL].[public]")
+    mocker.patch.object(sm, "can_access", return_value=True)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+
+    database = mocker.MagicMock()
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "public"
+    database.db_engine_spec.engine = "postgresql"
+    query = mocker.MagicMock()
+    query.catalog = None
+    query.database = database
+    query.sql = "SELECT '{{1,2},{3,4}}'::int[] FROM ab_user"
+    query.executed_sql = query.sql
+
+    sm.raise_for_access(query=query)
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
 def test_raise_for_access_schema_gate_reads_rendered_sql_as_is(
     mocker: MockerFixture, app_context: None
 ) -> None:
