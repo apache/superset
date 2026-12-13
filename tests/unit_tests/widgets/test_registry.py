@@ -22,7 +22,7 @@ import pytest
 from pydantic import BaseModel, Field
 from superset_core.widgets import Widget, widget
 
-from superset.widgets.registry import registry
+from superset.widgets.registry import available_widgets, is_available, registry
 from tests.unit_tests.widgets.series_widget import (
     series_widget,  # noqa: F401
     SeriesControls,
@@ -41,6 +41,43 @@ def _block(widget_type: str) -> type[Widget]:
 def test_registry_lists_built_in_widget_types() -> None:
     ids = {cls.widget_type for cls in registry.values()}
     assert {"metric-tile", "ag-grid-table", "echarts"} <= ids
+
+
+def test_a_widget_type_is_available_unless_it_says_otherwise() -> None:
+    @widget(widget_type="availability-test-widget", name="Sometimes")
+    class Sometimes(Widget):
+        controls_class = SeriesControls
+        answer = True
+
+        @classmethod
+        def is_available(cls) -> bool:
+            return cls.answer
+
+    try:
+        assert Widget.is_available() is True
+        assert "availability-test-widget" in available_widgets()
+        Sometimes.answer = False
+        # Still registered, so it can come back without registering again.
+        assert "availability-test-widget" in registry
+        assert "availability-test-widget" not in available_widgets()
+    finally:
+        registry.pop("availability-test-widget", None)
+
+
+def test_a_widget_type_whose_check_raises_is_unavailable() -> None:
+    @widget(widget_type="failing-check-test-widget", name="Failing")
+    class Failing(Widget):
+        controls_class = SeriesControls
+
+        @classmethod
+        def is_available(cls) -> bool:
+            raise RuntimeError("flag service unavailable")
+
+    try:
+        assert is_available(Failing) is False
+        assert "failing-check-test-widget" not in available_widgets()
+    finally:
+        registry.pop("failing-check-test-widget", None)
 
 
 def test_core_contract_is_importable() -> None:

@@ -112,7 +112,7 @@ class CanvasPlacementUnboundError(CommandException):
 
 
 class WidgetTypeUnavailableError(CommandException):
-    """A widget type that isn't registered here, or that the host turned off."""
+    """A placement's widget type isn't registered here, or isn't available."""
 
     status = 404
     message = _("This widget is unavailable.")

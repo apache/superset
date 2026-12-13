@@ -29,16 +29,11 @@ from typing import Any
 
 from superset_core.widgets import Widget
 
-from superset.canvas.definition.registry import widget_type_enabled
-from superset.widgets.registry import registry
+from superset.widgets.registry import available_widgets
 
 
 def valid_widget_types() -> list[str]:
-    return sorted(
-        cls.widget_type
-        for cls in registry.values()
-        if widget_type_enabled(cls.widget_type)
-    )
+    return sorted(available_widgets())
 
 
 def unknown_widget_type_error(widget_type: str) -> dict[str, Any]:
@@ -56,9 +51,8 @@ def unknown_widget_type_error(widget_type: str) -> dict[str, Any]:
 
 
 def resolve_widget(widget_type: str) -> type[Widget] | None:
-    """The registered widget type, unless the host has it turned off."""
-    widget = registry.get(widget_type)
-    return widget if widget is not None and widget_type_enabled(widget_type) else None
+    """The registered widget type, if it is available to the request."""
+    return available_widgets().get(widget_type)
 
 
 def unknown_node_error(node_id: str) -> dict[str, Any]:

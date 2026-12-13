@@ -27,7 +27,13 @@ from superset.commands.canvas.exceptions import (
 )
 from superset.exceptions import SupersetSecurityException
 from superset.utils import json
-from tests.unit_tests.canvas.fixtures import canvas, FakeResolver, inline, node
+from tests.unit_tests.canvas.fixtures import (
+    canvas,
+    FakeResolver,
+    inline,
+    node,
+    unavailable,
+)
 
 
 @pytest.fixture
@@ -93,31 +99,32 @@ def test_create_reveals_nothing_about_a_widget_placed_where_it_cannot_go(
     }
 
 
-def test_create_refuses_a_type_turned_off(
-    create_deps: None, mocker: MockerFixture
+def test_create_refuses_a_widget_type_unavailable_to_the_author(
+    create_deps: None,
 ) -> None:
-    mocker.patch.dict(
-        "superset.canvas.definition.registry.current_app.config",
-        {"CANVAS_DISABLED_WIDGET_TYPES": frozenset({"chart", "group"})},
-    )
-    command = create_command(
+    placed = create_command(
         {
             "title": "x",
-            "definition": canvas(
-                {"a": node("chart-1"), "g": inline("group"), "k": node("xchart-1")}
-            ),
+            "definition": canvas({"a": node("chart-1"), "k": node("xchart-1")}),
         }
     )
+    inlined = create_command(
+        {"title": "x", "definition": canvas({"g": inline("group")})}
+    )
 
-    with pytest.raises(CanvasInvalidError) as excinfo:
-        command.validate()
+    with unavailable("chart", "group"):
+        with pytest.raises(CanvasInvalidError) as by_id:
+            placed.validate()
+        with pytest.raises(CanvasInvalidError) as by_type:
+            inlined.validate()
 
-    assert excinfo.value.normalized_messages() == {
-        "definition": {
-            "/nodes/a/widgetId": ["this widget type is turned off"],
-            "/nodes/g/widgetType": ["this widget type is turned off"],
-        }
+    assert by_id.value.normalized_messages() == {
+        "definition": {"/nodes/a/widgetId": ["this widget's type is unavailable here"]}
     }
+    # As a type the host doesn't know.
+    assert list(by_type.value.normalized_messages()["definition"]) == [
+        "/nodes/g/widgetType"
+    ]
 
 
 def test_create_refuses_a_binding_to_a_dataset_the_author_cannot_read(

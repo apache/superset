@@ -18,65 +18,66 @@
 Where the canvas looks up widget types and persisted widgets.
 
 Widget types come from the registry, which built-ins and extensions register
-into with ``@widget``; widget entities through a ``WidgetResolver``. The host
-may turn a registered type off (``widget_type_enabled``).
+into with ``@widget``; widget entities through a ``WidgetResolver``. A canvas
+sees only the types the request may use (``Widget.is_available``): one that
+isn't available reads as one that isn't registered, so its placements are
+unresolved placeholders, kept exactly as stored.
 """
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Mapping
 
-from flask import current_app, has_app_context
 from superset_core.canvas import WidgetResolver
 from superset_core.widgets import Widget
 
-logger = logging.getLogger(__name__)
-
 WidgetTypes = Mapping[str, type[Widget]]
 
-TYPE_TURNED_OFF = "this widget type is turned off"
+UNAVAILABLE_TYPE = "this widget's type is unavailable here"
 
 
 def get_widget_types() -> WidgetTypes:
-    from superset.widgets.registry import registry
+    """The registered widget types the current request may use."""
+    from superset.widgets.registry import available_widgets
 
-    return registry
-
-
-def widget_type_enabled(widget_type: str) -> bool:
-    """
-    Whether the host has ``widget_type`` on, asked on every call:
-    ``CANVAS_WIDGET_TYPE_ENABLED_FUNC`` when it is set, otherwise
-    ``CANVAS_DISABLED_WIDGET_TYPES``. Every type is on outside an app.
-
-    A check that raises turns the type off, so a failed lookup never turns on
-    a type the host meant to keep off.
-    """
-    if not has_app_context():
-        return True
-    config = current_app.config
-    if (enabled := config.get("CANVAS_WIDGET_TYPE_ENABLED_FUNC")) is not None:
-        try:
-            return bool(enabled(widget_type))
-        except Exception:  # pylint: disable=broad-except
-            logger.warning(
-                "CANVAS_WIDGET_TYPE_ENABLED_FUNC raised for widget_type=%r; "
-                "turning it off",
-                widget_type,
-                exc_info=True,
-            )
-            return False
-    return widget_type not in (config.get("CANVAS_DISABLED_WIDGET_TYPES") or ())
+    return available_widgets()
 
 
 def widget_type_available(widget_type: str) -> bool:
+    """Whether ``widget_type`` is registered here and available to this request."""
+    from superset.widgets.registry import is_available, registry
+
+    widget = registry.get(widget_type)
+    return widget is not None and is_available(widget)
+
+
+def widget_type_unavailable(widget_type: str) -> bool:
     """
-    Whether a placement of ``widget_type`` may render and serve its data: the
-    type is registered here and the host has it on. What a type this host
-    doesn't know stored was never checked by it, and no page renders it.
+    Whether ``widget_type`` is registered here but not available to this
+    request, as opposed to one this host doesn't know at all.
     """
-    return widget_type in get_widget_types() and widget_type_enabled(widget_type)
+    from superset.widgets.registry import is_available, registry
+
+    widget = registry.get(widget_type)
+    return widget is not None and not is_available(widget)
+
+
+def unavailable_widgets(resolver: WidgetResolver, widget_ids: set[str]) -> set[str]:
+    """
+    The saved widgets among ``widget_ids`` whose type is registered here but
+    not available to the request.
+    """
+    types = resolver.widget_types(widget_ids) if widget_ids else {}
+    unavailable = {
+        widget_type
+        for widget_type in set(types.values())
+        if widget_type_unavailable(widget_type)
+    }
+    return {
+        widget_id
+        for widget_id, widget_type in types.items()
+        if widget_type in unavailable
+    }
 
 
 _resolver: WidgetResolver | None = None

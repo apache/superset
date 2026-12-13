@@ -302,14 +302,15 @@ def _preview_widget_impl(
                 "error_type": "WidgetNotFoundError",
             }, None
         widget_type, props = widget.widget_type, widget.props
-    result.update(placement_id=placement_id, widget_type=widget_type)
     if widget_type is None or not widget_type_available(widget_type):
         return {
             **result,
-            "error": "This widget is unavailable: its widget type isn't "
-            "registered here, or is turned off",
+            "placement_id": placement_id,
+            "error": "This widget is unavailable: its type isn't registered "
+            "here, or isn't available to you",
             "error_type": "WidgetTypeUnavailableError",
         }, None
+    result.update(placement_id=placement_id, widget_type=widget_type)
     if widget_type == "echarts" and (
         found := javascript_functions(props.get("echartsOptions"))
     ):

@@ -1172,7 +1172,9 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             With the `X-Canvas-Draft` header, reads the placement from the
             caller's draft of this canvas; with `X-Canvas-Version`, from that
             version of it, which only its editors can read. Each dataset
-            includes the query that ran when the caller can view queries.
+            includes the query that ran when the caller can view queries. A
+            placement whose widget type isn't registered, or isn't available
+            to the caller, answers 404.
           parameters:
           - in: path
             schema:

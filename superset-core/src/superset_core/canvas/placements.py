@@ -81,8 +81,8 @@ def load_placed_widget(
     :raises PlacementNotFoundError: If the caller can't read the canvas, the
         draft or the version, the canvas has no such placement, the placement
         shows no saved widget (a container or text stores its own content), or
-        the widget's type isn't available: not registered, or turned off by
-        the host.
+        the widget's type isn't available: not registered, or not available
+        to the request (``Widget.is_available``).
     """
     raise NotImplementedError("Function will be replaced during initialization")
 

@@ -16,8 +16,10 @@
 # under the License.
 from __future__ import annotations
 
-from collections.abc import Callable, Container, Iterable
+from collections.abc import Callable, Container, Iterable, Iterator
+from contextlib import contextmanager, ExitStack
 from typing import Any
+from unittest.mock import patch
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 from superset_core.canvas import StoredWidget
@@ -194,3 +196,16 @@ def sequential_widget_ids(prefix: str = "w") -> Callable[[], str]:
     """Widget UUIDs ``w0``, ``w1``, ... for widgets operations create."""
     count = iter(range(1_000_000))
     return lambda: f"{prefix}{next(count)}"
+
+
+@contextmanager
+def unavailable(*widget_types: str) -> Iterator[None]:
+    """While open, the registered ``widget_types`` answer they aren't available."""
+    from superset.widgets.registry import registry
+
+    with ExitStack() as stack:
+        for widget_type in widget_types:
+            stack.enter_context(
+                patch.object(registry[widget_type], "is_available", return_value=False)
+            )
+        yield

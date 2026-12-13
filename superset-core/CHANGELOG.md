@@ -68,6 +68,11 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 - `Widget.save_notes(props, *, widget_id)`: plain-text notes a widget type gives the editor,
   read-only, before they save a canvas that changed a widget of that type, such
   as what it asks of viewers. None by default.
+- `Widget.is_available()`, a class method a widget type overrides to answer that
+  it can't be used for the current request, as a chart type plugin answers
+  `is_available`. The host then treats the type as one that isn't registered:
+  its lists leave it out, nothing can add it, its placements show as
+  unavailable and its data isn't served. The default answers `True`.
 
 ### Compatibility
 

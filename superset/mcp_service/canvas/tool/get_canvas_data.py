@@ -30,7 +30,7 @@ from superset.canvas.data import run_binding, RuntimeFilter
 from superset.canvas.definition.registry import (
     get_widget_resolver,
     widget_type_available,
-    widget_type_enabled,
+    widget_type_unavailable,
 )
 from superset.canvas.definition.render import render_context
 from superset.canvas.definition.versions import DefinitionVersionError
@@ -165,18 +165,19 @@ def _unread(
 
 
 def _shown(
-    node: dict[str, Any], widgets: dict[str, StoredWidget]
+    node: dict[str, Any], widgets: dict[str, StoredWidget], unavailable: set[str]
 ) -> tuple[str | None, dict[str, Any]] | None:
     """
     The widget type and props a placement shows, or ``None`` when it shows
-    nothing to read: its saved widget is gone, or the host turned its type off.
+    nothing to read: its saved widget is gone, or its type is unavailable to
+    the caller, which leaves it out as if it weren't placed.
     """
     widget_type, props = node.get("widgetType"), node.get("props") or {}
     if widget_id := node.get("widgetId"):
         if (widget := widgets.get(widget_id)) is None:
             return None
         widget_type, props = widget.widget_type, widget.props
-    if widget_type is not None and not widget_type_enabled(widget_type):
+    if widget_type in unavailable:
         return None
     return widget_type, props
 
@@ -201,6 +202,10 @@ def _get_canvas_data_impl(
     widgets = resolver.widgets(
         {node["widgetId"] for node in nodes.values() if node.get("widgetId")}
     )
+    types = {node["widgetType"] for node in nodes.values() if "widgetType" in node}
+    types |= {widget.widget_type for widget in widgets.values()}
+    available = {t for t in types if widget_type_available(t)}
+    unavailable = {t for t in types if widget_type_unavailable(t)}
     entries: list[dict[str, Any]] = []
     skipped: list[str] = []
     unread: list[dict[str, Any]] = []
@@ -210,12 +215,12 @@ def _get_canvas_data_impl(
         if wanted and node_id not in wanted:
             continue
         node = nodes[node_id]
-        if (shown := _shown(node, widgets)) is None:
+        if (shown := _shown(node, widgets, unavailable)) is None:
             continue
         widget_type, props = shown
         # As the placement data route answers: what a type this host doesn't
         # know stored was never checked by it.
-        if widget_type is None or not widget_type_available(widget_type):
+        if widget_type is None or widget_type not in available:
             unread.extend(_unread(node_id, node, widget_type))
             continue
         request = BindingRequest(
@@ -326,7 +331,7 @@ def get_canvas_data(
     ``max_rows`` rows (at most 500); a type that builds several has each in
     ``datasets``. Rows are trimmed further, marked ``truncated``, to keep the
     response small. Placements without a query (containers, text, filters,
-    and widgets of a type turned off here) are left out; extension widgets
+    and widgets of a type unavailable here) are left out; extension widgets
     without one are listed in ``unread``.
     ``placement_ids`` limits it to those placements; ``max_widgets`` (at most
     50) caps how many queries run, and the rest are listed in ``skipped``, as

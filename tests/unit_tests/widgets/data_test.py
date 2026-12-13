@@ -173,7 +173,7 @@ def test_a_widget_without_a_bound_dataset_is_unbound(
 
 
 @pytest.mark.parametrize(
-    ("widget_type", "turned_off"),
+    ("widget_type", "unavailable"),
     [
         ("extensions.acme.kpis.board", frozenset()),
         ("markdown", frozenset({"markdown"})),
@@ -186,7 +186,7 @@ def test_a_widget_of_a_type_unavailable_here_has_no_data(
     run_binding: MagicMock,
     mocker: MockerFixture,
     widget_type: str,
-    turned_off: frozenset[str],
+    unavailable: frozenset[str],
 ) -> None:
     alice_user, alice = make_user("alice", "Gamma")
     widget = make_widget(
@@ -195,10 +195,10 @@ def test_a_widget_of_a_type_unavailable_here_has_no_data(
         widget_type=widget_type,
         props={"dataBinding": BINDING},
     )
-    mocker.patch.dict(
-        "superset.canvas.definition.registry.current_app.config",
-        {"CANVAS_DISABLED_WIDGET_TYPES": turned_off},
-    )
+    from superset.widgets.registry import registry
+
+    for name in unavailable:
+        mocker.patch.object(registry[name], "is_available", return_value=False)
 
     with override_user(alice_user), pytest.raises(WidgetTypeUnavailableError):
         GetWidgetDataCommand(widget.uuid, []).run()

@@ -38,7 +38,7 @@ from superset.models.canvas import Canvas
 from superset.models.core import Database
 from superset.utils import json
 from superset.widgets.models import Widget
-from tests.unit_tests.canvas.fixtures import FakeResolver
+from tests.unit_tests.canvas.fixtures import FakeResolver, unavailable
 
 pytestmark = pytest.mark.parametrize(
     "app", [{"FEATURE_FLAGS": {"CANVAS": True}}], indirect=True
@@ -232,24 +232,14 @@ def test_a_widget_type_the_host_doesnt_know_has_no_data(
     run_binding.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    "config",
-    [
-        {"CANVAS_DISABLED_WIDGET_TYPES": frozenset({"chart"})},
-        {"CANVAS_WIDGET_TYPE_ENABLED_FUNC": lambda widget_type: widget_type != "chart"},
-    ],
-)
-def test_a_widget_type_turned_off_has_no_data(
+def test_a_widget_type_unavailable_to_the_caller_has_no_data(
     client: Any,
     full_api_access: None,
     canvas: Any,
     run_binding: MagicMock,
-    mocker: MockerFixture,
-    config: dict[str, Any],
 ) -> None:
-    mocker.patch.dict("superset.canvas.definition.registry.current_app.config", config)
-
-    response = client.post(URL.format("chart"), json={})
+    with unavailable("chart"):
+        response = client.post(URL.format("chart"), json={})
 
     assert response.status_code == 404
     assert response.json["message"] == "This widget is unavailable."

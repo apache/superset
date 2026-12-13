@@ -31,7 +31,7 @@ from sqlalchemy.orm.session import Session
 from superset_core.canvas import StoredWidget
 
 from superset.utils import json
-from tests.unit_tests.canvas.fixtures import FakeResolver, ops
+from tests.unit_tests.canvas.fixtures import FakeResolver, ops, unavailable
 
 pytestmark = pytest.mark.parametrize(
     "app", [{"FEATURE_FLAGS": {"CANVAS": True}}], indirect=True
@@ -409,8 +409,8 @@ def test_publishing_a_draft_resolves_layout_once_per_request(
     assert rows == {"a": 1, "b": 5}
 
 
-def test_a_type_turned_off_after_a_draft_added_it_stops_the_commit(
-    canvas: Any, session: Session, draft_cache: SimpleCache, mocker: MockerFixture
+def test_a_type_unavailable_after_a_draft_added_it_stops_the_commit(
+    canvas: Any, session: Session, draft_cache: SimpleCache
 ) -> None:
     from superset.commands.canvas.draft import (
         ApplyCanvasDraftOperationsCommand,
@@ -425,17 +425,13 @@ def test_a_type_turned_off_after_a_draft_added_it_stops_the_commit(
     draft, _ = ApplyCanvasDraftOperationsCommand(
         draft.token, 0, ops({"op": "add", "id": "sales", "widgetType": "chart"})
     ).run()
-    mocker.patch.dict(
-        "superset.canvas.definition.registry.current_app.config",
-        {"CANVAS_DISABLED_WIDGET_TYPES": frozenset({"chart"})},
-    )
 
     # Publishing the draft adds the type to the canvas, as an add would.
-    with pytest.raises(DefinitionInvalidError) as excinfo:
+    with unavailable("chart"), pytest.raises(DefinitionInvalidError) as excinfo:
         CommitCanvasDraftCommand(draft.token, draft.revision).run()
 
     assert [issue.message for issue in excinfo.value.issues] == [
-        "this widget type is turned off"
+        "this widget's type is unavailable here"
     ]
     assert canvas.revision == 1
     assert session.query(Widget).count() == 0

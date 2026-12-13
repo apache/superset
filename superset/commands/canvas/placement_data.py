@@ -118,7 +118,7 @@ class GetPlacementDataCommand(BaseCommand):
     widget type builds them (``widget_bindings``); the caller only adds runtime
     filters. Reading needs access to the canvas and to each query's dataset,
     which the chart data pipeline checks. A placement whose widget type isn't
-    registered here, or that the host turned off, serves no data.
+    registered here, or isn't available to the request, serves no data.
     """
 
     def __init__(
@@ -183,9 +183,9 @@ def widget_bindings(
     bound yet and is left out.
 
     Raises ``WidgetTypeUnavailableError`` for a type that isn't registered
-    here, such as one whose extension was removed, or that the host turned
-    off: what such a type stored was never checked by this host, and no page
-    renders it. Raises ``CanvasQueryFailedError``: as a dataset the caller
+    here, such as one whose extension was removed, or that isn't available to
+    the request: what such a type stored was never checked by this host, and
+    no page renders it. Raises ``CanvasQueryFailedError``: as a dataset the caller
     can't read, for a built binding whose dataset doesn't exist or that they
     can't read; and as a server error for built bindings this host won't run
     (``checked_bindings``).

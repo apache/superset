@@ -180,13 +180,17 @@ def test_a_canvas_full_of_unread_widgets_stays_within_the_size_budget() -> None:
     assert len(json.dumps(result)) < MAX_RESPONSE_BYTES
 
 
-def test_leaves_out_types_turned_off() -> None:
-    with patch.dict(
-        "superset.canvas.definition.registry.current_app.config",
-        {"CANVAS_DISABLED_WIDGET_TYPES": frozenset({"echarts"})},
-    ):
-        result, run = _run()
+def test_a_widget_type_unavailable_to_the_caller_is_left_out() -> None:
+    from superset.widgets.registry import registry
 
+    definition = _canvas()
+    definition["root"]["children"].append("ext")
+    definition["nodes"]["ext"] = {"widgetType": "markdown", "props": {}}
+
+    with patch.object(registry["echarts"], "is_available", return_value=False):
+        result, run = _run(definition=definition)
+
+    # Neither read nor listed as unread: the caller learns nothing of them.
     assert result["widgets"] == []
     assert "unread" not in result
     run.assert_not_called()

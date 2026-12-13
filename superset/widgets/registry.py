@@ -27,6 +27,36 @@ mirroring ``superset.semantic_layers.registry``.
 
 from __future__ import annotations
 
+import logging
+
 from superset_core.widgets.base import Widget
 
+logger = logging.getLogger(__name__)
+
 registry: dict[str, type[Widget]] = {}
+
+
+def is_available(widget: type[Widget]) -> bool:
+    """
+    ``widget.is_available()``, where a check that raises makes the type
+    unavailable, so a failing lookup never offers a type its owner meant to
+    hide. Mirrors how the MCP chart registry asks a chart type plugin.
+    """
+    try:
+        return bool(widget.is_available())
+    except Exception:  # pylint: disable=broad-except
+        logger.warning(
+            "Availability check failed for widget_type=%r; treating it as unavailable",
+            widget.widget_type,
+            exc_info=True,
+        )
+        return False
+
+
+def available_widgets() -> dict[str, type[Widget]]:
+    """The registered widget types the current request may use."""
+    return {
+        widget_type: widget
+        for widget_type, widget in registry.items()
+        if is_available(widget)
+    }
