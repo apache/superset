@@ -1298,3 +1298,60 @@ def test_warmed_query_without_dashboard_defaults_has_the_live_cache_key(
         warmed_key = warmed.query_cache_key(warmed.queries[0])
         live_key = live.query_cache_key(live.queries[0])
     assert warmed_key == live_key
+
+
+@pytest.mark.parametrize(
+    ("filters", "time_range", "expected_range", "expected_filters"),
+    [
+        # a dashboard range: ds is bounded by the inferred granularity only;
+        # another column's filter keeps its own range
+        ([("updated_at", R2)], R, R, [("updated_at", R2)]),
+        ([("ds", NF)], R, R, []),
+        # no time range: the dropped ds range is carried as the time range
+        ([("ds", R2)], None, R2, []),
+    ],
+)
+def test_custom_sql_axis_over_the_main_column_infers_it_once(
+    app_context: None,
+    filters: list[tuple[str, str]],
+    time_range: str | None,
+    expected_range: str,
+    expected_filters: list[tuple[str, str]],
+) -> None:
+    """A Custom SQL x-axis reading the main datetime column infers it, as master.
+
+    The inferred granularity bounds ds; no filter on ds is added next to it.
+    """
+    axis = {"sqlExpression": "DATE(ds)", "label": "x"}
+    case = Case(AXES["none"], "none", (None, None, None), "none", False)
+    with _patched(case.dataset()):
+        query_object = (
+            QueryContextFactory()
+            .create(
+                datasource={"id": 1, "type": "table"},
+                queries=[
+                    {
+                        "columns": [{"columnType": "BASE_AXIS", **axis}],
+                        "metrics": [COUNT],
+                        "filters": [
+                            {"col": col, "op": TR, "val": val} for col, val in filters
+                        ],
+                        **({"time_range": time_range} if time_range else {}),
+                    }
+                ],
+                form_data={
+                    "x_axis": {"expressionType": "SQL", **axis},
+                    **(
+                        {"extra_form_data": {"time_range": time_range}}
+                        if time_range
+                        else {}
+                    ),
+                },
+            )
+            .queries[0]
+        )
+    assert query_object.granularity == "ds"
+    assert query_object.time_range == expected_range
+    assert [
+        (flt["col"], flt["val"]) for flt in query_object.filter if flt["op"] == TR
+    ] == expected_filters

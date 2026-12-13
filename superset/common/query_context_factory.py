@@ -587,6 +587,11 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             query_object.time_range_filter_columns,
         )
         indices, inserts = select_time_range_filters(identifiers, scope, time_range)
+        if getattr(query_object, "granularity_inferred", False):
+            # The inferred granularity bounds its column (a Custom SQL x-axis
+            # reading the main datetime column); a filter on it would bound it
+            # twice.
+            inserts = [column for column in inserts if column != granularity]
         targets: list[QueryObjectFilterClause] = [temporal_filters[i] for i in indices]
         for position, column in enumerate(inserts):
             added: QueryObjectFilterClause = {

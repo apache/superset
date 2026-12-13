@@ -574,9 +574,11 @@ def infers_main_time_column(
     """Whether a query takes the main datetime column as its time column.
 
     That is a Custom SQL x-axis whose datetime column is not known (it cannot
-    be read with certainty, or its filter was declined): with a time range and
-    no granularity, the query context factory infers the dataset's main
-    datetime column as granularity and bounds it.
+    be read with certainty, or its filter was declined), or is the main
+    datetime column itself: with a time range and no granularity, the query
+    context factory infers the dataset's main datetime column as granularity
+    and bounds it. An x-axis reading another datetime column is bounded on
+    that column instead.
 
     :param filter_columns: the columns of the chart's own ``TEMPORAL_RANGE``
         filters (see ``get_own_filter_columns``)
@@ -586,7 +588,7 @@ def infers_main_time_column(
         and isinstance(main_dttm_col, str)
         and column_types.get(main_dttm_col)
         and get_usable_axis_column(x_axis, column_types, declined, filter_columns)
-        is None
+        in (None, main_dttm_col)
     )
 
 
