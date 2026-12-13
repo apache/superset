@@ -715,3 +715,54 @@ When saving or adding a chart to a dashboard from Explore, you can select which 
 - [Dashboard Customization](https://docs.preset.io/docs/dashboard-customization) - Advanced dashboard styling and layout options
 - [Blog: BI Dashboard Best Practices](https://preset.io/blog/bi-dashboard-best-practices/)
   :::
+
+
+### Sharing a dashboard tab
+
+Switching tabs updates the dashboard address with `active_tabs`, including nested
+tabs (for example, `?active_tabs=regions/emea`). Reloading the page or bookmarking
+that address opens the same tabs. Multiple visible tab groups are separated by
+commas. Existing links containing tab IDs continue to work. Links to a tab or
+chart using `#<component ID>` take precedence over `active_tabs`, including when
+clicked within the open dashboard. The address then reflects the selected tabs.
+
+In the dashboard's **Share** menu, choose **Copy link to this tab** to share a
+readable tab link without capturing filters. Choose **Copy link with current
+filters** to create a permalink that captures the filter and tab state. Tab links
+do not grant access: recipients still need permission to view the dashboard.
+
+![Sharing a nested dashboard tab](/img/dashboard-tab-sharing.png)
+
+In edit mode, open **Tab settings** beside a tab's title to change its **URL
+name**. Names start from the title and use lowercase letters, numbers and single
+hyphens, up to 64 characters. They must be unique within the enclosing tab;
+previous names are reserved so older links keep working. Renaming a tab's title
+does not change its stored URL name. A new tab derives its URL name from its title
+when the dashboard is saved, unless you set the name explicitly in Tab settings.
+When moving tabs into another tab's scope, existing tabs keep their URL names and
+incoming tabs receive a numeric suffix if needed. A colliding name stays reserved
+for its existing owner rather than becoming an alias of the incoming tab. Incoming
+historical names that conflict with destination names or history are discarded.
+Save the dashboard to persist these changes.
+
+![Editing a tab URL name](/img/dashboard-tab-url-settings.png)
+
+If a linked nested tab has been deleted, the dashboard keeps the closest available
+parent selected. If no part of the link can be matched, it opens the first tab.
+A warning explains the fallback instead of failing to load when no tab resolves
+or a missing tab was requested in the address bar. Stale IDs in filter permalinks
+do not trigger a warning if another tab resolves. Older filter permalinks
+can contain off-screen nested tab IDs; these do not override the explicitly
+selected tab in the same tab group.
+
+Dashboard slugs remain optional. Dashboard properties offers a suggestion derived
+from the title; use it to make the dashboard portion of the link readable too.
+
+For MCP clients, `get_dashboard_layout` returns each tab's `url_name` path and
+`url`. Use `tabs_only=true` for a compact tab tree containing URL names. Both
+`get_dashboard_layout` and `get_dashboard_info` accept a `tab` selector (ID,
+URL-name path, or exact title). IDs take precedence. URL-name paths are
+case-insensitive and exact titles are case-sensitive; a title and URL name that
+identify different tabs return an ambiguity error, as do duplicate titles.
+`get_dashboard_info` returns
+`tab_url` for a requested tab, or for the active tabs in a shared permalink.
