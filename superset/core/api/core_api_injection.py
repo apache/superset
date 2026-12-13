@@ -24,6 +24,7 @@ to be used with direct imports while maintaining loose coupling.
 """
 
 from typing import Any, Callable, TYPE_CHECKING, TypeVar
+from uuid import UUID
 
 from sqlalchemy.orm import scoped_session
 
