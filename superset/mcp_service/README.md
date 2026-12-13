@@ -332,6 +332,8 @@ sequenceDiagram
 
 The simplest approach is to extend the existing Superset Helm chart to include the MCP service as a sidecar or separate deployment.
 
+> **Note:** This example needs Superset 7.0.0 or later. Earlier `apache/superset` images don't include the `fastmcp` extra, so `superset mcp run` won't start in them.
+
 #### Step 1: Add the Superset Helm Repository
 
 ```bash
@@ -452,6 +454,8 @@ kubectl get svc -n superset
 ### Option 2: Dedicated MCP Service Deployment
 
 For production environments requiring independent scaling and isolation, deploy the MCP service as a separate Kubernetes deployment.
+
+> **Note:** This example needs Superset 7.0.0 or later. Earlier `apache/superset` images don't include the `fastmcp` extra, so `superset mcp run` won't start in them.
 
 #### Step 1: Create MCP Deployment Manifest
 

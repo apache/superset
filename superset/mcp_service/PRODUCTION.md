@@ -676,9 +676,13 @@ supervisorctl status superset-mcp
 ```dockerfile
 FROM apache/superset:latest
 
-# The default image already includes the fastmcp extra. For an image that
-# lacks it (e.g. apache/superset:latest-lean), add:
-# RUN uv pip install fastmcp
+# The default image includes the fastmcp extra from Superset 7.0.0. For an
+# image that lacks it (e.g. apache/superset:latest-lean), install the extra's
+# packages (fastmcp, authlib, httpx; see the fastmcp extra in pyproject.toml
+# for version bounds):
+# USER root
+# RUN uv pip install fastmcp authlib httpx
+# USER superset
 
 # Copy production config
 COPY superset_config.py /app/pythonpath/
