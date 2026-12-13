@@ -1121,7 +1121,9 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             table_info = get_table_metadata(database, Table(table_name, schema_name))
         except (SQLAlchemyError, ShillelaghError) as ex:
             self.incr_stats("error", self.table_metadata_deprecated.__name__)
-            return self.response_422(error_msg_from_exception(ex))
+            return self.response_422(
+                sanitize_error_message(error_msg_from_exception(ex), 422)
+            )
         except SupersetException as ex:
             return self.response(ex.status, message=ex.message)
 
@@ -1420,7 +1422,9 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                 ex,
             )
             self.incr_stats("error", self.table_extra_metadata.__name__)
-            return self.response_422(error_msg_from_exception(ex))
+            return self.response_422(
+                sanitize_error_message(error_msg_from_exception(ex), 422)
+            )
 
         return self.response(200, **payload)
 
