@@ -122,6 +122,7 @@ PATTERNS = {
         r"^superset/initialization/",
         r"^superset/middleware/",
         r"^superset/templates/",
+        r"^superset/extensions/__init__\.py$",
         r"^superset/utils/urls\.py$",
         r"^superset/views/(base|pwa_manifest)\.py$",
         r"^superset-frontend/package(-lock)?\.json$",
@@ -130,7 +131,9 @@ PATTERNS = {
         # The leg runs the whole suite, so any test, page object or helper
         # change can break it under the prefix.
         r"^superset-frontend/playwright/",
-        r"^superset-frontend/src/(preamble\.ts|setup/|views/)",
+        r"^superset-frontend/src/(preamble\.ts|setup/|views/|embedded/)",
+        r"^superset-frontend/src/pages/Login/",
+        r"^superset-frontend/src/utils/navigationUtils\.ts$",
         r"^superset-frontend/src/utils/(pathUtils|getBootstrapData)\.ts$",
         r"^superset-frontend/packages/superset-ui-core/src/connection/",
     ],
