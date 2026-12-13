@@ -2482,3 +2482,221 @@ def test_discovery_metadata_bounding_uses_configured_list_limit(app: Any) -> Non
     assert len(response["charts"]) == 2
     assert response["native_filters"][0]["available_values"]["values"] == ["France"]
     assert len(info.charts) == 8
+
+
+TAB_BASE_URL = "https://bi.example.test"
+TAB_DASHBOARD_URL = f"{TAB_BASE_URL}/superset/dashboard/sales/"
+
+
+def _tabbed_dashboard() -> Mock:
+    """A dashboard whose second tab holds nested tabs with stored URL names."""
+    dashboard = _minimal_dashboard()
+    dashboard.url = "/superset/dashboard/sales/"
+    dashboard.position_json = json.dumps(
+        {
+            "ROOT_ID": {"type": "ROOT", "children": ["TABS-1"]},
+            "TABS-1": {"type": "TABS", "children": ["TAB-1", "TAB-2"]},
+            "TAB-1": {"type": "TAB", "meta": {"text": "Overview"}, "children": []},
+            "TAB-2": {
+                "type": "TAB",
+                "meta": {
+                    "text": "Regions",
+                    "urlName": "regions",
+                    "previousUrlNames": ["markets"],
+                },
+                "children": ["TABS-2"],
+            },
+            "TABS-2": {"type": "TABS", "children": ["TAB-3", "TAB-4"]},
+            "TAB-3": {"type": "TAB", "meta": {"text": "EMEA"}, "children": []},
+            "TAB-4": {"type": "TAB", "meta": {"text": "Overview"}, "children": []},
+        }
+    )
+    return dashboard
+
+
+async def _call_dashboard_info_with_tabs(
+    mcp_server: Any, request: dict[str, Any], permalink: Any = None
+) -> dict[str, Any]:
+    with (
+        patch(
+            "superset.mcp_service.dashboard.schemas.get_superset_base_url",
+            return_value=TAB_BASE_URL,
+        ),
+        patch(
+            "superset.mcp_service.dashboard.schemas.user_can_view_data_model_metadata",
+            return_value=True,
+        ),
+        patch(
+            "superset.mcp_service.dashboard.permalink."
+            "user_can_view_data_model_metadata",
+            return_value=True,
+        ),
+        patch(
+            "superset.mcp_service.dashboard.permalink.get_dashboard_permalink",
+            return_value=permalink,
+        ),
+    ):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool("get_dashboard_info", {"request": request})
+    return cast(dict[str, Any], json.loads(result.content[0].text))
+
+
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+@pytest.mark.parametrize(
+    "tab, active_tabs",
+    [
+        ("TAB-3", "regions/emea"),
+        ("regions/emea", "regions/emea"),
+        ("Regions/EMEA", "regions/emea"),
+        ("MARKETS/EMEA", "regions/emea"),
+        ("Regions", "regions"),
+        ("REGIONS", "regions"),
+        ("markets/emea", "regions/emea"),
+        ("regions", "regions"),
+        ("EMEA", "regions/emea"),
+        ("overview", "overview"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_get_dashboard_info_tab_returns_readable_tab_url(
+    mock_info: Mock, mcp_server: Any, tab: str, active_tabs: str
+) -> None:
+    """A tab selector returns the link opening the dashboard on that tab, even
+    with the default select_columns."""
+    mock_info.return_value = _tabbed_dashboard()
+    data = await _call_dashboard_info_with_tabs(
+        mcp_server, {"identifier": 1, "tab": tab}
+    )
+    assert data["tab_url"] == f"{TAB_DASHBOARD_URL}?active_tabs={active_tabs}"
+    assert data["url"] == TAB_DASHBOARD_URL
+
+
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+@pytest.mark.asyncio
+async def test_get_dashboard_info_tab_url_survives_explicit_select_columns(
+    mock_info: Mock, mcp_server: Any
+) -> None:
+    """An explicitly requested tab returns its link under any projection."""
+    mock_info.return_value = _tabbed_dashboard()
+    data = await _call_dashboard_info_with_tabs(
+        mcp_server,
+        {"identifier": 1, "tab": "regions", "select_columns": ["id"]},
+    )
+    assert data == {"id": 1, "tab_url": f"{TAB_DASHBOARD_URL}?active_tabs=regions"}
+
+
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+@pytest.mark.parametrize(
+    "tab, error_type",
+    [
+        ("Missing", "tab_not_found"),
+        ("emea", "tab_not_found"),
+        ("", "tab_not_found"),
+        ("Overview", "ambiguous_tab"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_get_dashboard_info_unknown_tab_points_to_layout_tool(
+    mock_info: Mock, mcp_server: Any, tab: str, error_type: str
+) -> None:
+    """An unknown or ambiguous tab is an actionable error, not a silent default."""
+    mock_info.return_value = _tabbed_dashboard()
+    data = await _call_dashboard_info_with_tabs(
+        mcp_server, {"identifier": 1, "tab": tab}
+    )
+    assert data["error_type"] == error_type
+    assert "get_dashboard_layout" in data["error"]
+    assert "tabs_only=true" in data["error"]
+    assert "tab_url" not in data
+
+
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+@pytest.mark.asyncio
+async def test_get_dashboard_info_tab_on_untabbed_dashboard(
+    mock_info: Mock, mcp_server: Any
+) -> None:
+    mock_info.return_value = _minimal_dashboard()
+    data = await _call_dashboard_info_with_tabs(
+        mcp_server, {"identifier": 1, "tab": "TAB-1"}
+    )
+    assert data["error_type"] == "tab_not_found"
+
+
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+@pytest.mark.parametrize(
+    "active_tabs, expected",
+    [
+        (["TAB-2", "TAB-3"], f"{TAB_DASHBOARD_URL}?active_tabs=regions/emea"),
+        (["TAB-1"], f"{TAB_DASHBOARD_URL}?active_tabs=overview"),
+        # A stale nested ID does not change the explicitly selected top-level tab.
+        (["TAB-1", "TAB-3"], f"{TAB_DASHBOARD_URL}?active_tabs=overview"),
+        # A nested tab whose enclosing tab is not active is not on screen.
+        (["TAB-3"], None),
+        ("TAB-1", None),
+    ],
+)
+@pytest.mark.asyncio
+async def test_get_dashboard_info_permalink_active_tabs_give_tab_url(
+    mock_info: Mock, mcp_server: Any, active_tabs: Any, expected: str | None
+) -> None:
+    """A shared permalink's active tabs are returned as a readable link."""
+    mock_info.return_value = _tabbed_dashboard()
+    data = await _call_dashboard_info_with_tabs(
+        mcp_server,
+        {"identifier": 1, "permalink_key": "shared-key"},
+        permalink=(
+            "shared-key",
+            {"dashboardId": "1", "state": {"activeTabs": active_tabs}},
+        ),
+    )
+    assert data["filter_state"]["activeTabs"] == active_tabs
+    assert data.get("tab_url") == expected
+
+
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+@pytest.mark.asyncio
+async def test_get_dashboard_info_requested_tab_wins_over_permalink_tabs(
+    mock_info: Mock, mcp_server: Any
+) -> None:
+    mock_info.return_value = _tabbed_dashboard()
+    data = await _call_dashboard_info_with_tabs(
+        mcp_server,
+        {"identifier": 1, "permalink_key": "shared-key", "tab": "TAB-1"},
+        permalink=(
+            "shared-key",
+            {"dashboardId": "1", "state": {"activeTabs": ["TAB-2", "TAB-3"]}},
+        ),
+    )
+    assert data["tab_url"] == f"{TAB_DASHBOARD_URL}?active_tabs=overview"
+
+
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+@pytest.mark.asyncio
+async def test_get_dashboard_info_without_tab_omits_tab_url(
+    mock_info: Mock, mcp_server: Any
+) -> None:
+    """The default response shape is unchanged when no tab is involved."""
+    mock_info.return_value = _tabbed_dashboard()
+    data = await _call_dashboard_info_with_tabs(mcp_server, {"identifier": 1})
+    assert "tab_url" not in data
+
+
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+@pytest.mark.parametrize("selector", ["sales", "Sales"])
+@pytest.mark.asyncio
+async def test_get_dashboard_info_title_and_other_tabs_url_name_are_ambiguous(
+    mock_info: Mock, mcp_server: Any, selector: str
+) -> None:
+    """Conflicting exact titles and URL names must not return another tab's URL."""
+    dashboard = _tabbed_dashboard()
+    position = json.loads(dashboard.position_json)
+    position["TAB-1"]["meta"].update(text="revenue", urlName="sales")
+    position["TAB-2"]["meta"].update(text=selector, urlName="sales-2")
+    dashboard.position_json = json.dumps(position)
+    mock_info.return_value = dashboard
+    data = await _call_dashboard_info_with_tabs(
+        mcp_server, {"identifier": 1, "tab": selector}
+    )
+    assert data["error_type"] == "ambiguous_tab"
+    assert "Multiple tabs match this selector" in data["error"]
+    assert "tab_url" not in data

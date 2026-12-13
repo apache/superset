@@ -38,3 +38,9 @@ For updates that include `datasource_id`, `datasource_type`, or `query_context`,
 a concurrent datasource change after validation causes HTTP 422 with
 "Chart changed; reload before retrying." Reload the chart and rebuild the update
 against its datasource before retrying.
+
+When a save supplies `params`, `viz_type`, and `query_context`, Superset writes
+those values together even if some match the values loaded before a concurrent
+save. This keeps the supplied chart settings and saved query paired. An explicit
+value takes precedence over a concurrent update; omitted settings are not copied
+from the earlier chart snapshot.
