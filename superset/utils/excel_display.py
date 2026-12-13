@@ -170,16 +170,33 @@ def attach_datasource_formats(
 
 
 def _header_aliases(header: str, verbose_map: Mapping[str, Any] | None) -> list[str]:
-    """Raw and verbose names so dataset formats still match renamed headers."""
-    aliases = [header]
+    """Config keys for an exported header.
+
+    After ``get_data`` renames columns, the header is a verbose label. The raw
+    column that maps to it comes first, so a label that equals another column's
+    raw name does not pick up that column's format. A header that was not
+    renamed still matches itself, then its verbose label.
+    """
     if not verbose_map:
+        return [header]
+    sources = [
+        str(raw)
+        for raw, label in verbose_map.items()
+        if str(label) == header and str(raw) != header
+    ]
+    if sources:
+        aliases: list[str] = []
+        for raw in sources:
+            if raw not in aliases:
+                aliases.append(raw)
+        # The verbose label is a config key only when it is not another column.
+        if header not in verbose_map and header not in aliases:
+            aliases.append(header)
         return aliases
+    aliases = [header]
     verbose = verbose_map.get(header)
     if verbose is not None and str(verbose) not in aliases:
         aliases.append(str(verbose))
-    for raw, label in verbose_map.items():
-        if str(label) == header and str(raw) not in aliases:
-            aliases.append(str(raw))
     return aliases
 
 

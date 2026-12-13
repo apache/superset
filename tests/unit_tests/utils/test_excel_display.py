@@ -106,6 +106,24 @@ def test_styles_from_table_form_data_column_config_overrides_dataset() -> None:
     assert styles["revenue"].number_format == "#,##0"
 
 
+def test_styles_from_table_form_data_verbose_label_collides_with_raw_name() -> None:
+    """A verbose label equal to another column's raw name keeps its own config."""
+    styles = styles_from_table_form_data(
+        ["count", "Order count"],
+        {
+            "column_config": {
+                "sales": {"horizontalAlign": "right", "d3NumberFormat": ",.0f"},
+                "count": {"horizontalAlign": "left", "d3NumberFormat": ",.2f"},
+            }
+        },
+        verbose_map={"sales": "count", "count": "Order count"},
+    )
+    assert styles["count"].alignment == "right"
+    assert styles["count"].number_format == "#,##0"
+    assert styles["Order count"].alignment == "left"
+    assert styles["Order count"].number_format == "#,##0.00"
+
+
 def test_styles_from_table_form_data_verbose_dataset_format() -> None:
     """Formats keyed by the physical column still match a verbose header."""
     styles = styles_from_table_form_data(

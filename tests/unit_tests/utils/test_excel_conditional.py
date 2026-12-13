@@ -16,6 +16,7 @@
 # under the License.
 
 import io
+from datetime import datetime
 from typing import Any
 
 import pandas as pd
@@ -746,6 +747,78 @@ def test_color_scale_invalid_bound_does_not_emit_num_none() -> None:
     assert float(scale.colorScale.cfvo[0].val) == 0
     assert scale.colorScale.cfvo[1].type == "max"
     assert scale.colorScale.cfvo[1].val is None
+
+
+def test_write_explore_xlsx_dates_default_left_like_the_chart() -> None:
+    """Temporal columns align left when Text align is left only as the UI default."""
+    frame = pd.DataFrame(
+        {"order_date": pd.to_datetime(["2024-01-02", "2024-01-03"])}
+    )
+    payload = write_explore_xlsx(
+        frame,
+        {
+            "viz_type": "table",
+            "show_cell_bars": False,
+            "conditional_formatting": [],
+            "column_config": {"order_date": {"d3TimeFormat": "smart_date"}},
+        },
+        include_index=False,
+        number_format=None,
+        export_kwargs={"index": False},
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert sheet["A2"].alignment.horizontal == "left"
+    assert sheet["A3"].alignment.horizontal == "left"
+
+
+def test_write_explore_xlsx_dates_keep_explicit_right_align() -> None:
+    """An explicit Text align on a date column overrides the left default."""
+    frame = pd.DataFrame({"order_date": pd.to_datetime(["2024-01-02"])})
+    payload = write_explore_xlsx(
+        frame,
+        {
+            "viz_type": "table",
+            "show_cell_bars": False,
+            "conditional_formatting": [],
+            "column_config": {"order_date": {"horizontalAlign": "right"}},
+        },
+        include_index=False,
+        number_format=None,
+        export_kwargs={"index": False},
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert sheet["A2"].alignment.horizontal == "right"
+
+
+def test_write_explore_xlsx_stamps_date_alignment_without_rules() -> None:
+    """Date cells keep Text align and d3TimeFormat when openpyxl is not reloaded."""
+    frame = pd.DataFrame(
+        {
+            "when": [datetime(2024, 1, 15, 8, 30), datetime(2024, 2, 1, 9, 0)],
+            "region": ["west", "east"],
+        }
+    )
+    payload = write_explore_xlsx(
+        frame,
+        {
+            "viz_type": "table",
+            "show_cell_bars": False,
+            "conditional_formatting": [],
+            "column_config": {
+                "when": {"d3TimeFormat": "%Y-%m-%d", "horizontalAlign": "center"},
+            },
+        },
+        include_index=False,
+        number_format=None,
+        export_kwargs={"index": False},
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert sheet["A2"].alignment.horizontal == "center"
+    assert sheet["A3"].alignment.horizontal == "center"
+    assert "yyyy-mm-dd" in sheet["A2"].number_format.lower()
+    assert "hh" not in sheet["A2"].number_format.lower()
+    assert sheet["A2"].value == datetime(2024, 1, 15, 8, 30)
+    assert sheet["B2"].alignment.horizontal is None
 
 
 def test_polish_explore_xlsx_table_cf_on_xlsxwriter_workbook() -> None:

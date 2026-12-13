@@ -48,6 +48,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from superset.constants import SHOW_VALUES_AS_PERCENT_MODES
 from superset.utils.excel_display import (
+    ExcelColumnDisplay,
     refresh_sheet_bounds,
     stamp_column_display,
     styles_from_pivot_form_data,
@@ -1070,6 +1071,45 @@ def _series_is_bar_numeric(series: pd.Series) -> bool:
     return False
 
 
+def _series_is_temporal(series: pd.Series) -> bool:
+    """True when Table treats the column as a date and aligns it left."""
+    if pd.api.types.is_datetime64_any_dtype(series) or isinstance(
+        series.dtype, pd.DatetimeTZDtype
+    ):
+        return True
+    if not (
+        pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series)
+    ):
+        return False
+    for value in series:
+        if value is None or value is pd.NaT:
+            continue
+        return isinstance(value, (datetime, date)) and not isinstance(value, bool)
+    return False
+
+
+def _with_chart_date_alignment(
+    df: pd.DataFrame, styles: dict[str, Any]
+) -> dict[str, Any]:
+    """Match Table: dates align left unless ``horizontalAlign`` says otherwise.
+
+    Excel's own date format is right-aligned. The column control shows left as
+    the temporal default without writing it into ``column_config``.
+    """
+    for column in df.columns:
+        if not _series_is_temporal(df[column]):
+            continue
+        header = str(column)
+        style = styles.get(header)
+        if style is not None and style.alignment:
+            continue
+        number_format = style.number_format if style is not None else None
+        styles[header] = ExcelColumnDisplay(
+            number_format=number_format, alignment="left"
+        )
+    return styles
+
+
 def _display_styles(
     df: pd.DataFrame,
     form_data: Mapping[str, Any],
@@ -1078,7 +1118,10 @@ def _display_styles(
     """Number formats and alignment keyed by column header."""
     headers = [str(column) for column in df.columns]
     if form_data.get("viz_type") == "table":
-        return styles_from_table_form_data(headers, form_data, verbose_map=verbose_map)
+        styles = styles_from_table_form_data(
+            headers, form_data, verbose_map=verbose_map
+        )
+        return _with_chart_date_alignment(df, styles)
     return styles_from_pivot_form_data(headers, form_data)
 
 
