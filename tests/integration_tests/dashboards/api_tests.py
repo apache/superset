@@ -43,7 +43,8 @@ import yaml
 
 from flask import g
 from freezegun import freeze_time
-from sqlalchemy import and_, event, func
+from sqlalchemy import and_, event, false, func, select
+from sqlalchemy.sql import Select
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.orm.exc import StaleDataError
 from superset import db, security_manager  # noqa: F401
@@ -10027,6 +10028,37 @@ class TestAlphaRoleViewAccess(SupersetTestCase):
             assert response.status_code == 200
             result = json.loads(response.data.decode("utf-8"))["result"]
             assert [c["id"] for c in result] == []
+
+    def test_extra_access_query_filters_for_published_dashboards_view(self):
+        """
+        Situation: an ``EXTRA_ACCESS_QUERY_FILTERS["dashboards"]`` hook grants
+        alpha_user1 the unpublished dashboard, which admin edits.
+
+        - Without the hook, alpha_user1 does not see the draft: the
+          all_published_dashboards_view path only adds drafts they edit.
+        - With the hook, alpha_user1 sees it, as the hook is OR'd into that path.
+        - gamma_user2 is not named by the hook and still does not see it.
+        """
+        draft = (
+            db.session.query(Dashboard).filter_by(slug=UNPUBLISHED_DASHBOARD_SLUG).one()
+        )
+        draft_id = draft.id
+        alpha_id = self.get_user(ALPHA_USER1).id
+
+        def extra_dashboards(user_id: int) -> Select:
+            if user_id == alpha_id:
+                return select(Dashboard.id).where(Dashboard.id == draft_id)
+            return select(Dashboard.id).where(false())
+
+        assert UNPUBLISHED_DASHBOARD_SLUG not in self._list_dashboard_slugs(ALPHA_USER1)
+        with patch.dict(
+            current_app.config,
+            {"EXTRA_ACCESS_QUERY_FILTERS": {"dashboards": extra_dashboards}},
+        ):
+            assert UNPUBLISHED_DASHBOARD_SLUG in self._list_dashboard_slugs(ALPHA_USER1)
+            assert UNPUBLISHED_DASHBOARD_SLUG not in self._list_dashboard_slugs(
+                GAMMA_USER2
+            )
 
     def test_viewer_access_list_view(self):
         """
