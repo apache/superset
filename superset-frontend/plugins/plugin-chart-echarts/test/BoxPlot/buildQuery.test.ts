@@ -116,6 +116,22 @@ describe('BoxPlot buildQuery', () => {
     });
   });
 
+  test('leaves a semantic-view column bare without a grain or temporal lookup', () => {
+    const semantic = { ...formData, datasource: '5__semantic_view' };
+    const [noGrain] = buildQuery({
+      ...semantic,
+      time_grain_sqla: undefined,
+      temporal_columns_lookup: { ds: true },
+    }).queries;
+    const [notTemporal] = buildQuery({
+      ...semantic,
+      temporal_columns_lookup: { other: true },
+    }).queries;
+
+    expect(noGrain.columns).toEqual(['ds', 'bar']);
+    expect(notTemporal.columns).toEqual(['ds', 'bar']);
+  });
+
   test('keeps the grained time column of an ordinary dataset unchanged', () => {
     const [query] = buildQuery({
       ...formData,

@@ -1696,6 +1696,45 @@ def test_sunburst_grained_level_and_cross_filter_on_semantic_view(
     assert filter_columns == {"category"}
 
 
+def test_box_plot_grained_time_column_on_semantic_view(
+    mocker: MockerFixture,
+) -> None:
+    """
+    The server-built Box Plot query distributes across a semantic view's time
+    dimension at the saved grain instead of refusing it as custom SQL.
+    """
+    from superset.common.form_data_query_context import (
+        build_query_objects_from_form_data,
+    )
+
+    datasource: MagicMock = _make_grain_catalog_datasource(
+        mocker, granularity_dim_grain=Grains.DAY
+    )
+    [query] = build_query_objects_from_form_data(
+        {
+            "datasource": "1__semantic_view",
+            "viz_type": "box_plot",
+            "columns": ["order_date"],
+            "groupby": ["category"],
+            "metrics": ["total_sales"],
+            "time_grain_sqla": "P1D",
+            "temporal_columns_lookup": {"order_date": True},
+            "whiskerOptions": "Tukey / Outliers",
+        }
+    )
+    query_object = ValidatedQueryObject(
+        datasource=datasource,
+        metrics=query["metrics"],
+        columns=query["columns"],
+        extras=query.get("extras") or {},
+    )
+
+    assert validate_query_object(query_object)
+    [semantic_query] = map_query_object(query_object)
+    grains = {dim.name: dim.grain for dim in semantic_query.dimensions}
+    assert grains == {"order_date": Grains.DAY, "category": None}
+
+
 def test_sunburst_dormant_grain_on_categorical_levels_on_semantic_view(
     mocker: MockerFixture,
 ) -> None:

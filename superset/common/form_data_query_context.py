@@ -671,6 +671,13 @@ def _box_temporalized_columns(
     temporal_lookup = form_data.get("temporal_columns_lookup")
     if not time_grain or not isinstance(temporal_lookup, Mapping):
         return columns
+    # A semantic view accepts only its own dimensions, so mark the grained
+    # column as a reference to one rather than custom SQL.
+    reference: dict[str, bool] = (
+        {"isColumnReference": True}
+        if str(form_data.get("datasource") or "").endswith("__semantic_view")
+        else {}
+    )
     return [
         {
             "timeGrain": time_grain,
@@ -678,6 +685,7 @@ def _box_temporalized_columns(
             "sqlExpression": column,
             "label": column,
             "expressionType": "SQL",
+            **reference,
         }
         if isinstance(column, str) and temporal_lookup.get(column) is True
         else column
