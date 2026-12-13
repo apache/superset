@@ -75,14 +75,14 @@ BUSY_MESSAGE = "MCP server busy: all tool workers are occupied. Retry later."
 # that does reach a warehouse must still take a warehouse slot first (see
 # WorkerCall.admit_warehouse), so a wrong entry cannot overdraw the pool. A
 # tool this list can't name, such as an extension's, declares it with
-# ``@tool(metadata_only=True)``.
+# ``@tool(metadata_only=True)``. get_dashboard_info stays out: asked for a
+# native filter's values, it runs them through the chart data pipeline.
 METADATA_ONLY_TOOLS = frozenset(
     {
         "find_users",
         "get_annotation_layer_info",
         "get_chart_info",
         "get_chart_type_schema",
-        "get_dashboard_info",
         "get_database_info",
         "get_dataset_info",
         "get_instance_info",

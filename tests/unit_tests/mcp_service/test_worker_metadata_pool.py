@@ -754,6 +754,25 @@ def test_metadata_only_tools_are_registered_tools() -> None:
     )
 
 
+def test_no_tool_that_reads_data_or_writes_is_metadata_only() -> None:
+    """
+    What core tags as reading data or writing stays in the warehouse bound, and
+    so does get_dashboard_info, whose request can ask for a native filter's
+    values: it runs them through the chart data pipeline.
+    """
+    from superset.mcp_service.app import mcp
+    from superset.mcp_service.dashboard.schemas import GetDashboardInfoRequest
+    from superset.mcp_service.worker import METADATA_ONLY_TOOLS
+
+    tools = {tool.name: tool for tool in asyncio.run(mcp.list_tools())}
+    assert tools["get_chart_data"].tags & {"data"}
+    assert not {
+        name for name in METADATA_ONLY_TOOLS if tools[name].tags & {"data", "mutate"}
+    }
+    assert "include_filter_values" in GetDashboardInfoRequest.model_fields
+    assert "get_dashboard_info" not in METADATA_ONLY_TOOLS
+
+
 @pytest.fixture
 def default_pool_engine(app: Any, tmp_path: Path) -> Iterator[Engine]:
     """SQLAlchemy's default 5 + 10 metadata pool, failing fast if exhausted."""
