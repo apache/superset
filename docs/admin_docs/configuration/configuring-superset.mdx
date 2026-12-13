@@ -115,9 +115,10 @@ does not clear inherited entries.
 ## Configuring disallowed SQL tables
 
 `DISALLOWED_SQL_TABLES` maps engine names to sets of table names that queries
-can't reference. SQL Lab queries, cost estimates, virtual dataset SQL and adhoc
-chart expressions are checked against it, and a query that references a listed
-table is rejected with an error naming the table it matched.
+can't reference. SQL Lab queries, cost estimates, the SQL of every chart query
+(physical and virtual datasets, adhoc expressions included) and SQL run through
+the MCP `execute_sql` tool are checked against it, and a query that references a
+listed table is rejected with an error naming the table it matched.
 
 Entries come in two forms:
 
@@ -133,13 +134,16 @@ Entries come in two forms:
   is taken to be in any schema on the path (or any schema at all, if the path
   is unknown) and can match this entry. Qualify the table name to avoid that.
 
-The defaults in `superset/config.py` cover system catalog tables for
-`postgresql` (including the `information_schema` views), `mysql`, `mariadb`
+The defaults in `superset/config.py` list selected system catalog tables for
+`postgresql` (a set of `pg_*` tables and the main `information_schema` views;
+check the file for the exact list), `mysql`, `mariadb`
 and `mssql`. Unlike `DISALLOWED_SQL_FUNCTIONS`, entries are looked up by the
 engine's own name only and are not inherited from parent engine specs, which is
-why the default configuration copies the `mysql` entry to `mariadb`.
+why the default configuration copies the `mysql` entry to `mariadb`. That copy
+is a separate set, so a change to `mysql` doesn't reach `mariadb`, and other
+derived engines, such as `cockroachdb`, get no default entries.
 
-To extend or relax the list, change the set for that engine in
+To extend or relax the list, change the set for each engine in
 `superset_config.py`:
 
 ```python
