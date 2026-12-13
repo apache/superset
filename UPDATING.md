@@ -629,9 +629,10 @@ assists people when migrating to a new version.
   does. Explore opened from a dashboard reads the chart's time columns from the
   new `time_scope` field of the Explore payload (`GET /api/v1/explore/`),
   computed with the rules the query uses, and adds the dashboard's Time Column
-  override and cross-filtered columns; for datasources other than SQL datasets
-  the payload has no `time_scope`, and Explore shows the dashboard range on
-  every time filter. A time x-axis or Sunburst cross-filter's range lands on the
+  override and cross-filtered columns. For a semantic view it is computed from
+  the view's dimensions, as its dashboard tile is scoped; for other datasources,
+  such as saved queries, the payload has no `time_scope`, and Explore shows the
+  dashboard range on every time filter. A time x-axis or Sunburst cross-filter's range lands on the
   cross-filtered column and on the target chart's time columns. A Custom SQL
   x-axis that reads exactly one datetime column is bounded on that column
   instead of the main datetime column; the main column stays bounded when the

@@ -17,6 +17,7 @@
 import contextlib
 import logging
 from abc import ABC
+from types import SimpleNamespace
 from typing import Any, cast, Optional, TYPE_CHECKING
 
 from flask import request
@@ -262,9 +263,21 @@ class GetExploreCommand(BaseCommand, ABC):
             result["chartState"] = permalink_chart_state
         if datasource and datasource.type == utils.DatasourceType.TABLE:
             # Explore opened from a dashboard applies the dashboard time range
-            # to the chart's time columns, as the query does. Other datasources
-            # leave it to every time filter, as before.
+            # to the chart's time columns, as the query does.
             result["time_scope"] = get_explore_time_scope(form_data, datasource)
+        elif datasource and datasource.type == utils.DatasourceType.SEMANTIC_VIEW:
+            # The same rules over the semantic view's dimensions, read from its
+            # datasource data rather than from the semantic layer a second time.
+            result["time_scope"] = get_explore_time_scope(
+                form_data,
+                SimpleNamespace(
+                    columns=datasource_data.get("columns") or [],
+                    main_dttm_col=datasource_data.get("main_dttm_col"),
+                    always_filter_main_dttm=bool(
+                        datasource_data.get("always_filter_main_dttm")
+                    ),
+                ),
+            )
         return result
 
     def validate(self) -> None:

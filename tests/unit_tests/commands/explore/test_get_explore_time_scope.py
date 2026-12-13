@@ -80,3 +80,91 @@ def test_explore_returns_the_chart_time_scope(mocker: MockerFixture) -> None:
         "time_column": None,
         "axis_time_column": "created_at",
     }
+
+
+def _explore_semantic_view(
+    mocker: MockerFixture, form_data: dict[str, Any], data: dict[str, Any]
+) -> dict[str, Any] | None:
+    """Run Explore on a semantic view whose datasource data is ``data``."""
+    from superset.semantic_layers.models import SemanticView
+
+    view: SemanticView = SemanticView(id=42, name="orders_view")
+    mocker.patch.object(
+        SemanticView, "data", new_callable=PropertyMock, return_value=data
+    )
+    # The scope comes from the dimensions in the datasource data: reading the
+    # view's columns again would query the semantic layer a second time.
+    mocker.patch.object(
+        SemanticView,
+        "columns",
+        new_callable=PropertyMock,
+        side_effect=AssertionError("columns read"),
+    )
+    mocker.patch(
+        "superset.commands.explore.get.get_form_data", return_value=(form_data, None)
+    )
+    mocker.patch(
+        "superset.commands.explore.get.get_datasource_info",
+        side_effect=lambda id, kind, form: (id, kind),
+    )
+    mocker.patch(
+        "superset.commands.explore.get.utils.convert_legacy_filters_into_adhoc"
+    )
+    mocker.patch("superset.commands.explore.get.utils.merge_extra_filters")
+    mocker.patch("superset.commands.explore.get.utils.merge_request_params")
+    mocker.patch("superset.commands.explore.get.request", new=MagicMock())
+    mocker.patch(
+        "superset.commands.explore.get.sanitize_datasource_data",
+        side_effect=lambda data: data,
+    )
+    mocker.patch(
+        "superset.commands.explore.get.security_manager"
+    ).can_access.return_value = True
+    mocker.patch(
+        "superset.commands.explore.get.DatasourceDAO.get_datasource",
+        return_value=view,
+    )
+    return GetExploreCommand(
+        CommandParameters(None, None, 42, "semantic_view", None)
+    ).run()
+
+
+def test_explore_returns_a_semantic_view_time_scope(mocker: MockerFixture) -> None:
+    """A semantic view's time scope comes from its time dimensions.
+
+    Its tile query applies a dashboard time range to the chart's time columns
+    only, as for a SQL dataset with the same columns, so Explore opened from
+    the dashboard shows the same ranges.
+    """
+    result = _explore_semantic_view(
+        mocker,
+        {"x_axis": "created_at"},
+        {
+            "name": "orders_view",
+            "columns": [
+                {"column_name": "ds", "is_dttm": True},
+                {"column_name": "created_at", "is_dttm": True},
+                {"column_name": "country", "is_dttm": False},
+            ],
+            "main_dttm_col": "ds",
+            "always_filter_main_dttm": False,
+        },
+    )
+    assert result is not None
+    assert result["time_scope"] == {
+        "known": True,
+        "columns": ["created_at", "ds"],
+        "time_column": None,
+        "axis_time_column": "created_at",
+    }
+
+
+def test_explore_semantic_view_without_dimensions_has_an_unknown_scope(
+    mocker: MockerFixture,
+) -> None:
+    """Without dimension data, every time filter takes the range, as before."""
+    result = _explore_semantic_view(
+        mocker, {"x_axis": "created_at"}, {"name": "orders_view"}
+    )
+    assert result is not None
+    assert result["time_scope"]["known"] is False
