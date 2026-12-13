@@ -28,7 +28,11 @@ from fastmcp.server.transforms.search import BM25SearchTransform, RegexSearchTra
 from fastmcp.tools import Tool
 from flask import Flask, g
 
-from superset.mcp_service.auth import CLASS_PERMISSION_ATTR, METHOD_PERMISSION_ATTR
+from superset.mcp_service.auth import (
+    _setup_user_context,
+    CLASS_PERMISSION_ATTR,
+    METHOD_PERMISSION_ATTR,
+)
 from superset.mcp_service.mcp_config import MCP_TOOL_SEARCH_CONFIG
 from superset.mcp_service.privacy import requires_data_model_metadata_access
 from superset.mcp_service.server import (
@@ -747,6 +751,92 @@ def test_tool_search_permission_filter_denies_all_on_invalid_credentials() -> No
             result = _filter_tools_by_current_user_permission([protected, public])
 
     assert result == []
+
+
+@pytest.mark.parametrize(
+    ("source", "error"),
+    [
+        ("_resolve_user_from_jwt_context", ValueError("Rejected JWT")),
+        ("_resolve_user_from_api_key", PermissionError("Invalid API key")),
+    ],
+)
+def test_tool_search_permission_filter_ignores_middleware_user_on_rejected_token(
+    source: str, error: Exception
+) -> None:
+    """A rejected token denies search even when external middleware set g.user.
+
+    Tool calls resolve the user from the presented token before falling back to
+    ``g.user``, so a rejected token is denied there. Search must apply the same
+    resolution instead of listing the middleware user's tools.
+    """
+    app = Flask(__name__)
+    app.config["MCP_RBAC_ENABLED"] = True
+
+    def protected_tool():
+        pass
+
+    setattr(protected_tool, CLASS_PERMISSION_ATTR, "Dataset")
+    setattr(protected_tool, METHOD_PERMISSION_ATTR, "read")
+
+    protected = SimpleNamespace(fn=protected_tool)
+    public = SimpleNamespace(fn=lambda: None)
+
+    with app.test_request_context():
+        g.user = SimpleNamespace(username="middleware_admin")
+        with (
+            patch(
+                "superset.mcp_service.auth._resolve_user_from_jwt_context",
+                return_value=None,
+            ),
+            patch(f"superset.mcp_service.auth.{source}", side_effect=error),
+            patch(
+                "superset.mcp_service.auth.security_manager", new_callable=Mock
+            ) as security_manager,
+        ):
+            security_manager.can_access.return_value = True
+            result = _filter_tools_by_current_user_permission([protected, public])
+            g.user = SimpleNamespace(username="middleware_admin")
+            # The tool-call path denies the same request.
+            with pytest.raises(type(error)):
+                _setup_user_context()
+
+    assert result == []
+
+
+def test_tool_search_permission_filter_uses_middleware_user_without_token() -> None:
+    """With no token presented, search falls back to the middleware's g.user."""
+    app = Flask(__name__)
+    app.config["MCP_RBAC_ENABLED"] = True
+
+    def protected_tool():
+        pass
+
+    setattr(protected_tool, CLASS_PERMISSION_ATTR, "Dataset")
+    setattr(protected_tool, METHOD_PERMISSION_ATTR, "read")
+
+    protected = SimpleNamespace(fn=protected_tool)
+
+    with app.test_request_context():
+        middleware_user = SimpleNamespace(username="middleware_viewer")
+        g.user = middleware_user
+        with (
+            patch(
+                "superset.mcp_service.auth._resolve_user_from_jwt_context",
+                return_value=None,
+            ),
+            patch(
+                "superset.mcp_service.auth._resolve_user_from_api_key",
+                return_value=None,
+            ),
+            patch(
+                "superset.mcp_service.auth.security_manager", new_callable=Mock
+            ) as security_manager,
+        ):
+            security_manager.can_access.return_value = True
+            result = _filter_tools_by_current_user_permission([protected])
+            assert g.user is middleware_user
+
+    assert result == [protected]
 
 
 def test_tool_search_filter_hides_metadata_tools_without_access() -> None:

@@ -389,6 +389,8 @@ to see which columns are calculated.
 | `generate_explore_link` | Generate an Explore URL for interactive visualization                                                                                             |
 | `delete_chart`          | Delete a chart by ID or UUID (soft-deletes to trash when `SOFT_DELETE` is enabled; fails if alerts/reports are still attached, checked before editorship; otherwise returns `permission_denied` if the caller isn't an editor of the chart — owners, Admins, and explicitly granted editors qualify)   |
 | `restore_chart`         | Restore a soft-deleted chart from trash by ID or UUID; not gated on `SOFT_DELETE`, so rows trashed while it was enabled stay recoverable, but only soft-deleted charts can be restored — permanently deleted charts are unrecoverable; returns `permission_denied` if the caller can see the chart but isn't an editor of it, or `NotFound` if the chart is outside the caller's RBAC visibility entirely |
+| `list_chart_versions`   | List a chart's saved versions, newest first, with who made each change and a short summary of what changed (paged; up to 10 changes per version). Editors only, and only when the `VERSION_HISTORY` feature flag is on; returns `Forbidden` with `permission_denied` for a viewer who cannot edit the chart, `NotFound` outside RBAC visibility, `GuestNotAllowed` for embedded guests and `VersionHistoryDisabled` when the flag is off |
+| `restore_chart_version` | Restore a chart to an earlier version, recorded as a new version so it can be undone; takes a `version_uuid` from `list_chart_versions`. Same gating as `list_chart_versions`, plus `CaptureDisabled` while change capture is off, `AlreadyCurrent` for the live version, `VersionNotFound` for an unknown version, and `RestoreRefused` when that version cannot be restored (for example its dataset was deleted) |
 
 ### Dashboards
 
@@ -401,6 +403,20 @@ to see which columns are calculated.
 | `add_chart_to_existing_dashboard` | Add a chart to an existing dashboard                                                                                                                                                 |
 | `delete_dashboard`                | Delete a dashboard by ID, UUID, or slug; leaves its charts intact (soft-deletes to trash when `SOFT_DELETE` is enabled; fails if alerts/reports are still attached, checked before editorship; otherwise returns `permission_denied` if the caller isn't an editor of the dashboard — owners, Admins, and explicitly granted editors qualify) |
 | `restore_dashboard`               | Restore a soft-deleted dashboard from trash by ID or UUID (slug lookup does not cover trashed dashboards); not gated on `SOFT_DELETE`, so rows trashed while it was enabled stay recoverable, but only soft-deleted dashboards can be restored — permanently deleted dashboards are unrecoverable; returns `permission_denied` if the caller can see the dashboard but isn't an editor of it, or `NotFound` if the dashboard is outside the caller's RBAC visibility entirely |
+| `list_dashboard_versions`         | List a dashboard's saved versions, newest first; same shape and gating as `list_chart_versions` |
+| `restore_dashboard_version`       | Restore a dashboard's settings and chart membership to an earlier version (chart content is not changed); reports the chart ids removed, re-attached, and skipped because they no longer exist. Same refusals as `restore_chart_version`, plus `RetryableConflict` (with `retryable`) if a chart was deleted during the restore |
+
+Chart and dashboard version lists fit within the configured MCP response-size limit.
+`returned_count` tells you how many versions arrived; `truncated` is true when the
+byte budget cut the page or a version's change details. Use the returned
+`next_offset` as `offset` in the next call, keeping the same `page_size`, until
+`next_offset` is null. This continues from the last returned version even when a
+page is shorter than requested. `offset` takes precedence over `page`; if
+`total_count` changes between calls, restart from page 1 without `offset`.
+An individually oversized version keeps its identity and restore handles, with
+omitted change details counted in `changes_omitted`. These are positional pages,
+not a snapshot: concurrent saves and retention pruning can shift positions.
+De-duplicate by `version_uuid` when combining pages.
 
 ### Dashboard text components
 
@@ -447,7 +463,88 @@ fields, invalid layouts, and conflicting update/removal operations return errors
 without saving partial changes. Markdown uses the dashboard's existing renderer
 and HTML sanitization configuration. Concurrent layout edits are last-write-wins;
 avoid simultaneous edits from the UI and MCP clients. This tool does not reorder
-or move existing components; use the dashboard editor for those operations.
+or move existing components; use `move_dashboard_component` for those operations.
+
+### Reading and moving dashboard components
+
+`get_dashboard_layout` with `include_components=true` populates a `components`
+page of rendered `CHART`,
+`MARKDOWN`, `HEADER`, and `DIVIDER`. Each entry contains its layout `id`, type,
+nearest tab and row, row index within that row's parent (which may be a column),
+enclosing column ID, direct parent and
+`column_index`, stored width/height, and the first 200 characters of markdown
+source or header text. `text_truncated=true` marks longer content; the stored
+source is unchanged. Absent optional placement fields (including unsized bands'
+width/height) and a false `text_truncated` are omitted. The reserved dashboard-title `HEADER_ID`
+is metadata, not a rendered tile. `tab`, `tabs_only`, and `untabbed_only` scope
+components as well as charts; `tabs_only` omits both lists. Components are empty
+by default, preserving the compact chart-position response. Opt-in component
+responses remain subject to the response byte limit. Use `components_limit`
+(1–100, default 100) and `components_offset` (default 0) to page within the selected
+scope. `components_total` counts its placements; pass `components_next_offset`
+until it is null to discover every component. Reduce `components_limit` or omit
+`include_components` if a page is too large. These controls do not paginate chart
+positions. Default chart positions
+always include `component_id` for moves, with absent optional fields omitted.
+
+Use `move_dashboard_component` for both charts and tiles:
+
+```json
+{
+  "request": {
+    "dashboard_id": 42,
+    "component_id": "MARKDOWN-note",
+    "placement": {"beside": "CHART-summary"},
+    "width": 4
+  }
+}
+```
+
+A `placement` selects `target_tab` by ID or label (`GRID_ID` for a reachable
+untabbed grid), `row` by existing ROW/COLUMN ID or zero-based tab/grid child
+index, and `column` by zero-based insertion index within that container.
+Indices refer to the destination **after removing the moved component**.
+When `target_tab` is omitted, a move stays in its existing tab or untabbed grid
+unless a row ID or `beside` anchor selects another section. New additions still
+default to the first tab, or the grid without tabs.
+An integer `row` always inserts a **new ROW** at that tab/grid child index for
+charts and markdown; use a ROW/COLUMN ID to join an existing container. Omit
+`row` to append a new row. For bands, an integer `row` inserts a band at that
+index; `column` alone selects the band index when `row` is omitted. Do not
+combine an integer `row` with `column` for bands. Discovery `row_index` is local
+to the nearest row's parent, not necessarily the tab/grid; use `row_id` to
+address a row nested in a column.
+Alternatively, `beside` selects an existing chart or tile layout ID; insertion
+is after it unless `before=true`. A supplied target tab must match the selected
+row or beside component. Nested containers can be selected by their ROW/COLUMN
+IDs. Charts and markdown tiles support optional width/height changes; a move
+that overflows its row or enclosing column is rejected without a write. Width
+checks follow the dashboard editor's row sums: a chart or markdown tile with no
+stored width adds 0 columns to its row. Stored widths may be integers,
+integer strings, or whole-number floats such as `4.0`; any other value, such as
+`4.5`, is reported as an invalid width.
+Headers/dividers cannot be resized or inserted into a ROW: beside a chart,
+they are inserted next to its containing row instead. Charts or markdown
+placed beside a band in a TAB/GRID get a new ROW next to that band.
+
+Each `manage_dashboard_markdown` add spec also accepts this same `placement`,
+for example:
+
+```json
+{
+  "component_type": "markdown",
+  "code": "Note",
+  "placement": {"target_tab": "Details", "row": "ROW-summary", "column": 0}
+}
+```
+
+Omitting placement preserves the default append behavior. Legacy `target_tab`
+remains supported but must not conflict with `placement.target_tab`.
+Moves require Dashboard write permission and editorship, and externally managed
+dashboards refuse changes. Chart definitions and dashboard chart associations
+are not changed; empty source ROW/COLUMN wrappers are pruned, retaining tabs.
+Concurrent layout edits are **last-write-wins** with no optimistic locking;
+avoid simultaneous edits from the UI and MCP clients.
 
 ### SQL
 

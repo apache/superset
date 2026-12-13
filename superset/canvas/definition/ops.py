@@ -206,6 +206,28 @@ class WidgetContentError(ValueError):
         )
 
 
+def checked_props(
+    widget: type[Widget], props: dict[str, Any], version: int | None
+) -> dict[str, Any]:
+    """
+    ``props`` written at ``version``, upgraded to ``widget``'s current schema
+    version and checked by its own ``validate_control_values``. Raises
+    ``WidgetContentError`` naming what it refuses.
+    """
+    try:
+        upgraded = current_props(widget, props, version)
+    except ValueError as ex:
+        raise WidgetContentError("props", {"/props": [str(ex)]}) from ex
+    messages: dict[str, list[str]] = {}
+    for error in widget.validate_control_values(upgraded):
+        messages.setdefault(pointer("props", *error["loc"]), []).append(
+            error["message"]
+        )
+    if messages:
+        raise WidgetContentError("props", messages)
+    return upgraded
+
+
 def entity_props(
     widget_type: str,
     props: dict[str, Any],
@@ -226,17 +248,7 @@ def entity_props(
         raise WidgetContentError(
             "widget_type", {"/widgetType": [f"unknown widget {widget_type!r}"]}
         )
-    try:
-        upgraded = current_props(widget, props, version)
-    except ValueError as ex:
-        raise WidgetContentError("props", {"/props": [str(ex)]}) from ex
-    messages: dict[str, list[str]] = {}
-    for error in widget.validate_control_values(upgraded):
-        messages.setdefault(pointer("props", *error["loc"]), []).append(
-            error["message"]
-        )
-    if messages:
-        raise WidgetContentError("props", messages)
+    upgraded = checked_props(widget, props, version)
     try:
         denied = newly_unreadable(upgraded, previous)
     except ValueError as ex:
@@ -543,6 +555,12 @@ class _Applier:
         if not self.node(op.id).get("widgetId"):
             raise ValueError(f"{op.id!r} holds no widget entity, which has a name")
         widget_id, stored = self.widget_of(op.id)
+        widget = self.widget_types.get(stored.widget_type)
+        if widget is None:
+            raise ValueError(f"{op.id!r} does not hold a registered widget")
+        # Its commit saves the widget by its type, so refuse here what that
+        # would refuse, against the operation instead.
+        current_props(widget, stored.props, stored.schema_version)
         if widget_id not in self.resolver.editable({widget_id}):
             raise ValueError(
                 f"you may not change widget {widget_id!r}, which {op.id!r} holds"

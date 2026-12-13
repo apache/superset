@@ -22,25 +22,7 @@ import {
   formatBubbleValue,
   getBubbleCrossFilterDataMask,
   getBubbleCrossFilterKey,
-  getSelectedBubbleKeys,
 } from '../../src/Bubble/crossFilter';
-
-test('getSelectedBubbleKeys reads the array form', () => {
-  expect(getSelectedBubbleKeys(['["a"]', '["b"]'])).toEqual(['["a"]', '["b"]']);
-});
-
-test('getSelectedBubbleKeys reads the object form', () => {
-  expect(getSelectedBubbleKeys({ 0: '["a"]', 1: '["b"]' })).toEqual([
-    '["a"]',
-    '["b"]',
-  ]);
-});
-
-test('getSelectedBubbleKeys returns an empty list for empty input', () => {
-  expect(getSelectedBubbleKeys(null)).toEqual([]);
-  expect(getSelectedBubbleKeys(undefined)).toEqual([]);
-  expect(getSelectedBubbleKeys('a')).toEqual([]);
-});
 
 test('getBubbleCrossFilterKey distinguishes null, empty string, and "null"', () => {
   const keys = [null, '', 'null'].map(value =>
@@ -63,7 +45,9 @@ test('getBubbleCrossFilterKey keeps entity and series unambiguous', () => {
 });
 
 test('getBubbleCrossFilterKey serializes bigint and Date values', () => {
-  expect(getBubbleCrossFilterKey(BigInt(10), undefined, false)).toBe('["10"]');
+  expect(getBubbleCrossFilterKey(BigInt(10), undefined, false)).toBe(
+    '[{"bigint":"10"}]',
+  );
   expect(
     getBubbleCrossFilterKey(
       new Date('2024-01-02T03:04:05.000Z'),

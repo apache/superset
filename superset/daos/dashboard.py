@@ -78,7 +78,8 @@ DASHBOARD_CUSTOM_FIELDS = {
 # Keys ``DashboardDAO.set_dash_metadata`` recomputes or overrides itself,
 # rather than passing straight through from the incoming payload: either
 # because they're structurally transformed (positions, filter_scopes,
-# default_filters), reset to a default when absent (color_namespace, the
+# default_filters), cleared when absent (color_namespace), kept at their
+# stored value when absent and given a default only when never set (the
 # metadata_defaults fields), or always derived and never sent by the
 # frontend (shared_label_colors, map_label_colors, color_scheme_domain).
 # Excluded from the generic merge so that dedicated handling stays
@@ -638,6 +639,15 @@ class DashboardDAO(BaseDAO[Dashboard]):
     # field is empty.
     title_column = "dashboard_title"
 
+    @staticmethod
+    def unreadable_new_chart_ids(
+        charts: list[Slice], allowed_chart_ids: set[int]
+    ) -> set[int]:
+        """IDs of the *charts* that would be newly linked to a dashboard and
+        that the caller cannot read; ids in *allowed_chart_ids* are accepted
+        without a check. Shared by dashboard saves and version restores."""
+        return _unreadable_new_chart_ids(charts, allowed_chart_ids)
+
     @classmethod
     def apply_column_operators(
         cls,
@@ -1017,9 +1027,11 @@ class DashboardDAO(BaseDAO[Dashboard]):
         membership from ``data["positions"]`` when present.
 
         A chart the layout adds is linked only if the caller can read it, it
-        is already a member, or it is in *allowed_chart_ids*: a copy passes the
-        source's members, or its new clones when it duplicates charts. Any
-        other chart's tile becomes the missing-chart placeholder.
+        is already a member, or it is in *allowed_chart_ids*. A copy passes
+        only the charts it cloned, so a copy that does not duplicate charts
+        passes none; ``copy_dashboard`` refuses a source chart the caller
+        cannot read before this call. Any other chart's tile becomes the
+        missing-chart placeholder.
         """
         new_filter_scopes = {}
         md = dashboard.params_dict

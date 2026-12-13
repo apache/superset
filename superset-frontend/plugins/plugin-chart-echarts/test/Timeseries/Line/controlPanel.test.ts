@@ -17,13 +17,57 @@
  * under the License.
  */
 import { GenericDataType } from '@apache-superset/core/common';
+import {
+  isCustomControlItem,
+  type ControlPanelState,
+} from '@superset-ui/chart-controls';
+import { VizType } from '@superset-ui/core';
+import bubbleControlPanel from '../../../src/Bubble/controlPanel';
 import controlPanel from '../../../src/Timeseries/Regular/Line/controlPanel';
+import scatterControlPanel from '../../../src/Timeseries/Regular/Scatter/controlPanel';
 import { getControl, mockControls } from '../helpers';
 
 const config = controlPanel;
 
 const timeFormatControl = getControl(config, 'x_axis_time_format')!;
 const numberFormatControl = getControl(config, 'x_axis_number_format')!;
+
+test.each([
+  [VizType.Line, controlPanel],
+  [VizType.Scatter, scatterControlPanel],
+  [VizType.Bubble, bubbleControlPanel],
+])(
+  '%s uses legend names while retaining saved highlight choices',
+  (vizType, panel) => {
+    const picker = panel.controlPanelSections
+      .flatMap(section => section?.controlSetRows.flat() ?? [])
+      .filter(isCustomControlItem)
+      .find(control => control.name === 'highlight_deselected_series');
+    if (!picker?.config.mapStateToProps) {
+      throw new Error('Expected a legend-backed Deselected series picker');
+    }
+    const exploreState: ControlPanelState = {
+      slice: { slice_id: 1 },
+      form_data: { datasource: '1__table', viz_type: vizType },
+      datasource: null,
+      controls: {},
+      common: {},
+    };
+    const saved = { ...picker.config, value: ['West'] };
+
+    expect(picker.config.mapStateToProps(exploreState, saved).choices).toEqual([
+      ['West', 'West'],
+    ]);
+    expect(
+      picker.config.mapStateToProps(exploreState, saved, {
+        legendNames: ['East'],
+      }).choices,
+    ).toEqual([
+      ['East', 'East'],
+      ['West', 'West (missing)'],
+    ]);
+  },
+);
 
 test('should include x_axis_time_format control', () => {
   expect(timeFormatControl).toBeDefined();

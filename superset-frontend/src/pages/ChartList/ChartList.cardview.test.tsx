@@ -154,7 +154,7 @@ test('displays chart data correctly', async () => {
     expect(screen.getByText(mockCharts[0].slice_name)).toBeInTheDocument();
   });
 
-  const testChart = mockCharts[0];
+  const [testChart] = mockCharts;
 
   // 1. Verify chart name appears
   expect(screen.getByText(testChart.slice_name)).toBeInTheDocument();

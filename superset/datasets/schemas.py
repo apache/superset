@@ -92,10 +92,12 @@ def validate_python_date_format(dt_format: str) -> bool:
 def validate_d3format(value: str | None) -> None:
     if not is_valid_d3_format(value):
         raise ValidationError(
-            _(
-                "Invalid number format: must be a d3-format specifier or a "
-                "supported named format"
-            )
+            [
+                _(
+                    "Invalid number format: must be a d3-format specifier or a "
+                    "supported named format"
+                )
+            ]
         )
 
 
@@ -322,7 +324,7 @@ class DatasetPutSchema(DiscardIsManagedExternallyMixin, Schema):
     partition_mapped_column = fields.String(allow_none=True, validate=Length(0, 250))
     normalize_columns = fields.Boolean(allow_none=True, dump_default=False)
     always_filter_main_dttm = fields.Boolean(load_default=False)
-    offset = fields.Integer(allow_none=True)
+    offset = fields.Float(allow_none=True)
     default_endpoint = fields.String(allow_none=True)
     cache_timeout = fields.Integer(allow_none=True)
     is_sqllab_view = fields.Boolean(allow_none=True)
@@ -595,7 +597,7 @@ class ImportV1DatasetSchema(Schema):
     currency_code_column = fields.String(allow_none=True)
     description = fields.String(allow_none=True)
     default_endpoint = fields.String(allow_none=True)
-    offset = fields.Integer()
+    offset = fields.Float()
     cache_timeout = fields.Integer(allow_none=True)
     schema = fields.String(allow_none=True)
     catalog = fields.String(allow_none=True)
@@ -612,7 +614,10 @@ class ImportV1DatasetSchema(Schema):
     metrics = fields.List(fields.Nested(ImportV1MetricSchema))
     version = fields.String(required=True)
     database_uuid = fields.UUID(required=True)
-    data = fields.URL()
+    # Dataset import fetches remote data through http/https openers only, so
+    # constrain the accepted schemes here to match (the default also admits
+    # ftp/ftps).
+    data = fields.URL(schemes={"http", "https"})
     is_managed_externally = fields.Boolean(allow_none=True, dump_default=False)
     external_url = fields.String(allow_none=True)
     normalize_columns = fields.Boolean(load_default=False)
