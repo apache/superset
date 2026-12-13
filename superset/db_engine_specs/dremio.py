@@ -99,7 +99,8 @@ class DremioEngineSpec(BaseEngineSpec):
 
     @classmethod
     def epoch_to_dttm(cls) -> str:
-        return "TO_DATE({col})"
+        # TO_DATE drops the time of day; TO_TIMESTAMP keeps it
+        return "TO_TIMESTAMP({col})"
 
     @classmethod
     def get_allows_alias_in_select(cls, database: Database) -> bool:

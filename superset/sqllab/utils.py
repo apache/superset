@@ -16,14 +16,22 @@
 # under the License.
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 import pyarrow as pa
+from flask_babel import gettext as __
+from jinja2.exceptions import TemplateError
 
 from superset import db, is_feature_enabled
 from superset.common.db_query_status import QueryStatus
 from superset.daos.database import DatabaseDAO
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+from superset.exceptions import SupersetErrorException, SupersetParseError
 from superset.models.sql_lab import TabState
+from superset.sql.parse import process_jinja_sql, SQLScript, Table
+
+if TYPE_CHECKING:
+    from superset.models.core import Database
 
 DATABASE_KEYS = [
     "allow_file_upload",
@@ -117,3 +125,127 @@ def bootstrap_sqllab_data(user_id: int | None) -> dict[str, Any]:
         "active_tab": active_tab.to_dict() if active_tab else None,
         "databases": databases,
     }
+
+
+def is_export_sql_read_only(sql: str, engine: str) -> bool:
+    """Reject detected writes and opaque scripting bodies unsafe to rerun."""
+    try:
+        script = SQLScript(sql, engine)
+        # Opaque control flow can hide writes on any SQL engine. BigQuery
+        # parsing can also omit branches and trailing statements, so keep its
+        # stricter policy for every unparseable statement. Metadata and KQL
+        # reads on other engines do not become unsafe just for lacking an AST.
+        return not (
+            (engine == "bigquery" and script.has_unparseable_statement)
+            or script.has_opaque_scripting_body()
+            or script.has_mutation()
+        )
+    except SupersetParseError:
+        # Unsupported BigQuery scripting syntax may hide writes. Other engines
+        # retain their export fallback rather than treating a parse failure as
+        # proof of mutation (e.g. dialect-specific metadata commands).
+        return engine != "bigquery"
+
+
+def validate_export_sql(sql: str, engine: str) -> None:
+    """Reject export re-execution of scripts that can repeat writes."""
+    if not is_export_sql_read_only(sql, engine):
+        raise SupersetErrorException(
+            SupersetError(
+                message=__(
+                    "Export cannot re-execute scripts that modify data or schema, "
+                    "opaque control-flow blocks on any engine, or BigQuery statements "
+                    "that cannot be fully parsed. Export stored results instead; "
+                    "if unavailable, run a standalone read-only query to export "
+                    "the data."
+                ),
+                error_type=SupersetErrorType.RESULTS_BACKEND_ERROR,
+                level=ErrorLevel.ERROR,
+            ),
+            status=400,
+        )
+
+
+def has_partition_macros(sql: str, database: Database) -> bool:
+    """
+    Whether ``sql`` names a table in a partition macro, read without rendering.
+
+    A macro whose table cannot be read statically counts too, so the access
+    check decides how to treat it. With templating off nothing renders, so
+    there is nothing to check.
+    """
+    try:
+        return bool(process_jinja_sql(sql, database, rendered_sql="").tables)
+    except (SupersetParseError, TemplateError):
+        return True
+
+
+def get_allowed_partition_tables(sql: str, database: Database) -> set[Table]:
+    """
+    The tables partition macros may read while ``sql`` renders.
+
+    These are the tables named in partition macros that are read from the
+    template without rendering, which is what the access check authorizes
+    before rendering. Rendering with this set (see
+    ``BaseTemplateProcessor.set_allowed_partition_tables``) refuses any other
+    partition macro call, such as one the static read could not see.
+    """
+    try:
+        return process_jinja_sql(sql, database, rendered_sql="").tables
+    except (SupersetParseError, TemplateError):
+        return set()
+
+
+def render_and_authorize_sql(
+    database: Database,
+    sql: str,
+    template_params: dict[str, Any],
+    catalog: str | None,
+    schema: str | None,
+) -> str:
+    """
+    Render templated SQL once and check access on the rendered text.
+
+    The returned text is exactly the text the access check parsed. Callers run
+    it (or estimate it, or inspect it) as-is, without rendering it again, so
+    the checked text and the executed text are the same string even when a
+    template renders differently from one call to the next.
+
+    Partition macros (e.g. ``latest_partition``) query the table they name
+    while the template renders, so those tables are checked first, before
+    rendering, and the render refuses a partition macro call on any table that
+    check did not cover.
+
+    :param database: The database the SQL runs against
+    :param sql: The SQL, possibly templated
+    :param template_params: Parameters to render the template with
+    :param catalog: Catalog the query runs in, if any
+    :param schema: Schema the query runs in, if any
+    :returns: The rendered SQL
+    :raises SupersetSecurityException: If the user cannot access the SQL
+    :raises jinja2.exceptions.TemplateError: If the template could not be rendered
+    :raises SupersetParseError: If the SQL could not be parsed for the check
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset import security_manager
+    from superset.jinja_context import get_template_processor
+
+    access_kwargs: dict[str, Any] = {
+        "database": database,
+        "sql": sql,
+        "catalog": catalog,
+        "schema": schema,
+        "template_params": template_params,
+        "force_dataset_match": True,
+    }
+    if has_partition_macros(sql, database):
+        security_manager.raise_for_access(**access_kwargs, rendered_sql="")
+
+    # Unqualified tables in partition macros resolve where the access check
+    # resolved them, and partition macros only read the tables it covered.
+    processor = get_template_processor(database=database)
+    processor.set_default_location(catalog, schema)
+    processor.set_allowed_partition_tables(get_allowed_partition_tables(sql, database))
+    rendered_sql = processor.process_template(sql, **template_params)
+    security_manager.raise_for_access(**access_kwargs, rendered_sql=rendered_sql)
+    return rendered_sql

@@ -17,8 +17,17 @@
  * under the License.
  */
 import { isFeatureEnabled } from '@superset-ui/core';
-import { versionSessionLogMiddleware } from './sessionLogMiddleware';
 import {
+  applyMiddleware,
+  combineReducers,
+  legacy_createStore as createStore,
+  type Reducer,
+} from 'redux';
+import explore from 'src/explore/reducers/exploreReducer';
+import { setControlValue } from 'src/explore/actions/exploreActions';
+import { versionSessionLogMiddleware } from './sessionLogMiddleware';
+import versionHistory, {
+  selectVersionSessionLog,
   APPEND_VERSION_SESSION_LOG,
   CLEAR_VERSION_SESSION_LOG,
   INVALIDATE_CHART_NORMALIZATION_CONTROLS,
@@ -36,8 +45,15 @@ const buildStore = (state: object = {}) => ({
   dispatch: jest.fn(),
 });
 
-const run = (store: ReturnType<typeof buildStore>, action: object) => {
-  const next = jest.fn(value => value);
+const run = (
+  store: ReturnType<typeof buildStore>,
+  action: object,
+  nextState?: object,
+) => {
+  const next = jest.fn(value => {
+    if (nextState) store.getState.mockReturnValue(nextState);
+    return value;
+  });
   versionSessionLogMiddleware(store)(next)(action);
   return next;
 };
@@ -52,7 +68,17 @@ test('logs a session entry with the control label on SET_FIELD_VALUE', () => {
     user: { firstName: 'Ada', lastName: 'Lovelace' },
     explore: { controls: { metrics: { label: 'Metrics' } } },
   });
-  run(store, { type: 'SET_FIELD_VALUE', controlName: 'metrics', value: [] });
+  run(
+    store,
+    { type: 'SET_FIELD_VALUE', controlName: 'metrics', value: ['count'] },
+    {
+      ...store.getState(),
+      explore: {
+        controls: { metrics: { label: 'Metrics', value: ['count'] } },
+        form_data: { metrics: ['count'] },
+      },
+    },
+  );
   expect(store.dispatch).toHaveBeenCalledWith(
     expect.objectContaining({
       type: APPEND_VERSION_SESSION_LOG,
@@ -67,7 +93,13 @@ test('logs a session entry with the control label on SET_FIELD_VALUE', () => {
 
 test('falls back to a humanized control name when no label exists', () => {
   const store = buildStore({ explore: { controls: {} } });
-  run(store, { type: 'SET_FIELD_VALUE', controlName: 'row_limit', value: 10 });
+  run(
+    store,
+    { type: 'SET_FIELD_VALUE', controlName: 'row_limit', value: 10 },
+    {
+      explore: { controls: {}, form_data: { row_limit: 10 } },
+    },
+  );
   expect(store.dispatch).toHaveBeenCalledWith(
     expect.objectContaining({
       entry: expect.objectContaining({
@@ -89,7 +121,11 @@ test('programmatic writes invalidate normalization without logging an edit', asy
   const store = buildStore({
     explore: { controls: { metrics: { label: 'Metrics' } } },
   });
-  run(store, setControlValue('metrics', [], undefined, { programmatic: true }));
+  run(
+    store,
+    setControlValue('metrics', ['sum'], undefined, { programmatic: true }),
+    { explore: { form_data: { metrics: ['sum'] } } },
+  );
   expect(store.dispatch).toHaveBeenCalledTimes(1);
   expect(store.dispatch).toHaveBeenCalledWith({
     type: INVALIDATE_CHART_NORMALIZATION_CONTROLS,
@@ -98,7 +134,9 @@ test('programmatic writes invalidate normalization without logging an edit', asy
 
   // The same creator without the mark still logs.
   store.dispatch.mockClear();
-  run(store, setControlValue('metrics', []));
+  run(store, setControlValue('metrics', ['count']), {
+    explore: { form_data: { metrics: ['count'] } },
+  });
   expect(store.dispatch).toHaveBeenCalledWith(
     expect.objectContaining({ type: APPEND_VERSION_SESSION_LOG }),
   );
@@ -263,4 +301,142 @@ test('inlined action-type literals match the real explore constants', async () =
     exploreActions.SET_EXPLORE_CONTROLS,
   );
   expect(middleware.HYDRATE_EXPLORE).toBe(hydrateExplore.HYDRATE_EXPLORE);
+});
+
+test.each([
+  ['missing to undefined', {}, { x_axis_sort: undefined }],
+  ['undefined to missing', { x_axis_sort: undefined }, {}],
+  ['null to empty string', { x_axis_sort: null }, { x_axis_sort: '' }],
+  ['empty array to empty object', { x_axis_sort: [] }, { x_axis_sort: {} }],
+  ['same scalar', { x_axis_sort: 'name' }, { x_axis_sort: 'name' }],
+  [
+    'equal objects',
+    { x_axis_sort: { column: 'name' } },
+    { x_axis_sort: { column: 'name' } },
+  ],
+])('does not log an unchanged control value: %s', (_label, before, after) => {
+  const store = buildStore({ explore: { form_data: before } });
+  run(
+    store,
+    { type: 'SET_FIELD_VALUE', controlName: 'x_axis_sort' },
+    {
+      explore: { form_data: after },
+    },
+  );
+  expect(store.dispatch).not.toHaveBeenCalledWith(
+    expect.objectContaining({ type: APPEND_VERSION_SESSION_LOG }),
+  );
+  expect(store.dispatch).toHaveBeenCalledWith({
+    type: INVALIDATE_CHART_NORMALIZATION_CONTROLS,
+    controls: ['x_axis_sort'],
+  });
+});
+
+test('logs a dependent-control change even when the named value stays equal', () => {
+  const store = buildStore({
+    explore: { form_data: { x_axis: 'date', x_axis_sort: 'name' } },
+  });
+  run(
+    store,
+    { type: 'SET_FIELD_VALUE', controlName: 'x_axis', value: 'date' },
+    {
+      explore: { form_data: { x_axis: 'date', x_axis_sort: undefined } },
+    },
+  );
+  expect(store.dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({ type: APPEND_VERSION_SESSION_LOG }),
+  );
+});
+
+test('chart-triggered control writes skip no-ops but record real changes', async () => {
+  const { setControlValue } =
+    await import('src/explore/actions/exploreActions');
+  const store = buildStore({ explore: { form_data: {} } });
+  // Explore's chart hook calls this action creator with just name and value.
+  run(store, setControlValue('x_axis_sort', undefined), {
+    explore: { form_data: { x_axis_sort: undefined } },
+  });
+  expect(store.dispatch).not.toHaveBeenCalledWith(
+    expect.objectContaining({ type: APPEND_VERSION_SESSION_LOG }),
+  );
+  run(store, setControlValue('x_axis_sort', 'name'), {
+    explore: { form_data: { x_axis_sort: 'name' } },
+  });
+  expect(store.dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({ type: APPEND_VERSION_SESSION_LOG }),
+  );
+});
+
+test.each([
+  {
+    label: 'clearing a control holding its default',
+    before: 10,
+    formData: {},
+    value: '',
+    expected: 1,
+  },
+  {
+    label: 're-picking after Back/Forward',
+    before: 100,
+    formData: { row_limit: 500 },
+    value: 500,
+    expected: 1,
+  },
+  {
+    label: 'echoing a default absent from form data',
+    before: 10,
+    formData: {},
+    value: 10,
+    expected: 0,
+  },
+  {
+    label: 'resolving an undefined write to the same default',
+    before: 10,
+    formData: {},
+    value: undefined,
+    expected: 0,
+  },
+])(
+  '$label uses reducer-resolved control values',
+  ({ before, formData, value, expected }) => {
+    const reducer = combineReducers({ explore, versionHistory }) as Reducer;
+    const store = createStore(
+      reducer,
+      {
+        explore: {
+          form_data: { viz_type: 'table', ...formData },
+          controls: { row_limit: { value: before, default: 10 } },
+        },
+      },
+      applyMiddleware(versionSessionLogMiddleware),
+    );
+    store.dispatch(setControlValue('row_limit', value));
+    expect(selectVersionSessionLog(store.getState())).toHaveLength(expected);
+  },
+);
+
+test('logs a reducer-derived sibling change with unchanged form data', () => {
+  const reducer = combineReducers({ explore, versionHistory }) as Reducer;
+  const store = createStore(
+    reducer,
+    {
+      explore: {
+        form_data: {
+          viz_type: 'table',
+          row_limit: 100,
+          time_format: 'smart_date',
+        },
+        controls: {
+          row_limit: { value: 100, rerender: ['time_format'] },
+          time_format: {
+            value: '',
+            mapStateToProps: () => ({ value: 'smart_date' }),
+          },
+        },
+      },
+    },
+    applyMiddleware(versionSessionLogMiddleware),
+  );
+  store.dispatch(setControlValue('row_limit', 100));
+  expect(selectVersionSessionLog(store.getState())).toHaveLength(1);
 });

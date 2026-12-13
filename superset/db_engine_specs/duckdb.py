@@ -297,6 +297,10 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
         None: "{col}",
         TimeGrain.SECOND: "DATE_TRUNC('second', {col})",
         TimeGrain.MINUTE: "DATE_TRUNC('minute', {col})",
+        TimeGrain.FIVE_MINUTES: "TIME_BUCKET(INTERVAL 5 MINUTE, {col})",
+        TimeGrain.TEN_MINUTES: "TIME_BUCKET(INTERVAL 10 MINUTE, {col})",
+        TimeGrain.FIFTEEN_MINUTES: "TIME_BUCKET(INTERVAL 15 MINUTE, {col})",
+        TimeGrain.THIRTY_MINUTES: "TIME_BUCKET(INTERVAL 30 MINUTE, {col})",
         TimeGrain.HOUR: "DATE_TRUNC('hour', {col})",
         TimeGrain.DAY: "DATE_TRUNC('day', {col})",
         TimeGrain.WEEK: "DATE_TRUNC('week', {col})",
@@ -326,6 +330,18 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
         if isinstance(sqla_type, (types.String, types.DateTime)):
             return f"""'{dttm.isoformat(sep=" ", timespec="microseconds")}'"""
         return None
+
+    @classmethod
+    def register_engine_events(cls, engine: sa.Engine) -> None:
+        # duckdb-engine subclasses the psycopg2 PostgreSQL dialect, whose
+        # class-level _backslash_escapes default is True. Unlike PostgreSQL,
+        # DuckDB never runs the _set_backslash_escapes probe (there is no
+        # standard_conforming_strings knob), so every literal compiled with
+        # literal_binds doubles its backslashes: a filter value like
+        # name\email is rendered as 'name\\email', which DuckDB reads as a
+        # literal double backslash and the query silently matches zero rows.
+        # DuckDB has no escape character at all, so the flag is simply wrong.
+        engine.dialect._backslash_escapes = False
 
     @classmethod
     def get_table_names(

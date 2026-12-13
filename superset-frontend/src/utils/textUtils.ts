@@ -20,8 +20,14 @@ export interface SupersetTextConfig {
   DB_IMAGES?: Record<string, string>;
   DB_CONNECTION_ALERTS?: {
     DEFAULT?: {
+      /** Popover title and text when `popover_*` aren't set. */
       message?: string;
       description?: string;
+      /** The quiet step 2 line and the link that opens the IP list. */
+      lead?: string;
+      link?: string;
+      popover_title?: string;
+      popover_description?: string;
     };
     ADD_DATABASE?: {
       message?: string;
@@ -29,7 +35,13 @@ export interface SupersetTextConfig {
       contact_link?: string;
       contact_description_link?: string;
     };
-    REGIONAL_IPS?: Record<string, string>;
+    /**
+     * Addresses to allow, keyed by a regular expression matched against the
+     * hostname; the first matching pattern wins (`default` otherwise). Values
+     * accept strings or lists. Separate addresses with " / ", commas or new
+     * lines; CIDR ranges are kept whole.
+     */
+    REGIONAL_IPS?: Record<string, string | string[]>;
     [key: string]: unknown;
   };
   DB_CONNECTION_DOC_LINKS?: Record<string, string> & {

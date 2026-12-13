@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-02 06:18+0000\n"
+"POT-Creation-Date: 2026-12-10 10:36+0100\n"
 "PO-Revision-Date: 2026-07-17 09:44+0100\n"
 "Last-Translator: Daniel Checheta\n"
 "Language: ru\n"
@@ -218,11 +218,13 @@ msgstr "% от итога по строке"
 msgid "% of total"
 msgstr "% итого"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
-# ja, pt, pt_BR, sl, zh]
-#, fuzzy, python-format
-msgid "%(alertType)s \"%(alertName)s\" triggered successfully"
-msgstr "Запуск %(alertType)s «%(alertName)s» выполнен успешно"
+#, python-format
+msgid "%(children)s of %(parent)s %(id)s"
+msgstr ""
+
+#, python-format
+msgid "%(children)s shown per %(parent)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -260,6 +262,16 @@ msgstr ""
 "%(dialect)s не может использоваться в качестве источника данных по "
 "соображениям безопасности"
 
+#, python-format
+msgid ""
+"%(engine)s doesn't support partition filter mapping, so charts won't "
+"mirror filters onto the partition column."
+msgstr ""
+
+#, python-format
+msgid "%(file)s (database \"%(name)s\")"
+msgstr ""
+
 #. i18n: %(firstSuggestions)s is a comma-separated list of every suggested
 #. parameter name except the last one, which is %(lastSuggestion)s.
 #, python-format
@@ -273,6 +285,10 @@ msgstr ""
 #, python-format
 msgid "%(label)s file"
 msgstr "Файл %(label)s"
+
+#, python-format
+msgid "%(loaded)s of %(total)s %(children)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
@@ -345,6 +361,10 @@ msgstr[1] "%(num)d секунды"
 msgstr[2] "%(num)d секунд"
 
 #, python-format
+msgid "%(number)s %(name)s"
+msgstr ""
+
+#, python-format
 msgid "%(object)s does not exist in this database."
 msgstr "%(object)s не существует в этой базе данных"
 
@@ -362,6 +382,12 @@ msgstr ""
 
 #, python-format
 msgid ""
+"%(reason)s Ask the asset owner or an administrator for the required "
+"access, then retry."
+msgstr ""
+
+#, python-format
+msgid ""
 "%(report_type)s schedule frequency exceeding limit. Please configure a "
 "schedule with a minimum interval of %(minimum_interval)d minutes per "
 "execution."
@@ -374,10 +400,24 @@ msgstr ""
 msgid "%(rows)d rows returned"
 msgstr "Получено строк: %(rows)d"
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
 msgstr "%(suggestion)s вместо \"%(undefinedParameter)s\"?"
+
+#, python-format
+msgid "%(total)s %(children)s"
+msgstr ""
+
+#, python-format
+msgid ""
+"%(username)s is named in %(setting)s; change that setting before deleting"
+" the account."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -393,10 +433,34 @@ msgstr ""
 msgid "%s %s"
 msgstr "%s %s"
 
+#, python-format
+msgid "%s (Bot installation required)"
+msgstr ""
+
+#, python-format
+msgid "%s (Draft)"
+msgstr ""
+
+#, python-format
+msgid "%s (Unavailable)"
+msgstr ""
+
+#, python-format
+msgid "%s (already added)"
+msgstr ""
+
+#, python-format
+msgid "%s (archived)"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s (copy from %s)"
 msgstr "%s (копия %s)"
+
+#, python-format
+msgid "%s (semantic view, not selectable)"
+msgstr ""
 
 #, python-format
 msgid "%s ENCRYPTED EXTRA"
@@ -492,6 +556,10 @@ msgstr[2] "%s затронутых диаграмм"
 msgid "%s aggregates(s)"
 msgstr "Агрегатных функций: %s"
 
+#, python-format
+msgid "%s change(s)"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s chart"
@@ -500,6 +568,13 @@ msgstr[0] "%s диаграмма"
 msgstr[1] "%s диаграммы"
 msgstr[2] "%s диаграмм"
 
+#, python-format
+msgid "%s chart has a cache timeout of 0, so its cached data never expires."
+msgid_plural "%s charts have a cache timeout of 0, so their cached data never expires."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s chart updated"
@@ -507,6 +582,17 @@ msgid_plural "%s charts updated"
 msgstr[0] "%s диаграмма обновлена"
 msgstr[1] "%s диаграммы обновлены"
 msgstr[2] "%s диаграмм обновлено"
+
+#, python-format
+msgid ""
+"%s chart, dashboard or filter uses this semantic view and will show an "
+"error until it is restored."
+msgid_plural ""
+"%s charts, dashboards or filters use this semantic view and will show an "
+"error until it is restored."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 #, python-format
 msgid "%s column"
@@ -564,6 +650,18 @@ msgstr[2] ""
 "%s зависимых ресурсов вам недоступны. Обратитесь за помощью к "
 "администратору."
 
+#, python-format
+msgid "%s details"
+msgstr ""
+
+#, python-format
+msgid "%s expired"
+msgstr ""
+
+#, python-format
+msgid "%s expires soon"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s field"
@@ -582,6 +680,10 @@ msgstr[2] "%s часов назад"
 #, python-format
 msgid "%s imported"
 msgstr "%s импортировано"
+
+#, python-format
+msgid "%s is required"
+msgstr ""
 
 #, python-format
 msgid "%s item"
@@ -611,6 +713,20 @@ msgstr[1] "%s ключа"
 msgstr[2] "%s ключей"
 
 #, python-format
+msgid "%s loaded chart freshly queried"
+msgid_plural "%s loaded charts freshly queried"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid "%s loaded chart served from cache"
+msgid_plural "%s loaded charts served from cache"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
 msgid "%s metric"
 msgid_plural "%s metrics"
 msgstr[0] "%s мера"
@@ -623,24 +739,6 @@ msgid_plural "%s min ago"
 msgstr[0] "%s мин. назад"
 msgstr[1] "%s мин. назад"
 msgstr[2] "%s мин. назад"
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid ""
-"%s of the selected items is a semantic view, which cannot be archived: it"
-" will be deleted permanently and cannot be recovered."
-msgid_plural ""
-"%s of the selected items are semantic views, which cannot be archived: "
-"they will be deleted permanently and cannot be recovered."
-msgstr[0] ""
-"%s из выбранных элементов — семантическое представление, которое нельзя "
-"архивировать: оно будет удалено навсегда и не подлежит восстановлению."
-msgstr[1] ""
-"%s из выбранных элементов — семантические представления, которые нельзя "
-"архивировать: они будут удалены навсегда и не подлежат восстановлению."
-msgstr[2] ""
-"%s из выбранных элементов — семантические представления, которые нельзя "
-"архивировать: они будут удалены навсегда и не подлежат восстановлению."
 
 #, python-format
 msgid "%s operator(s)"
@@ -730,6 +828,14 @@ msgstr "%s вкладка выбрана"
 #, python-format
 msgid "%s updated"
 msgstr "Обновлено: %s"
+
+#, python-format
+msgid "%s · ascending"
+msgstr ""
+
+#, python-format
+msgid "%s · descending"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -862,6 +968,9 @@ msgstr ""
 "сохранены, если вы очистите куки или смените браузер.\n"
 "\n"
 
+msgid "-----BEGIN PRIVATE KEY-----"
+msgstr ""
+
 #, python-format
 msgid "... and %d more"
 msgstr "... и еще %d"
@@ -892,6 +1001,12 @@ msgstr "... и еще %s других"
 
 msgid "0 Selected"
 msgstr "0 выбрано"
+
+msgid "0.5 (more detail)"
+msgstr ""
+
+msgid "1 (default)"
+msgstr ""
 
 msgid "1 calendar day frequency"
 msgstr "Дневная частота"
@@ -993,6 +1108,9 @@ msgstr "1М"
 
 msgid "1T"
 msgstr "1МИН"
+
+msgid "2 (smoother)"
+msgstr ""
 
 msgid "2 years"
 msgstr "2 года"
@@ -1248,6 +1366,9 @@ msgstr ""
 msgid "A comma-separated list of schemas that files are allowed to upload to."
 msgstr "Разделенный запятыми список схем, в которые можно загружать файлы."
 
+msgid "A configured Teams destination key is required"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -1264,6 +1385,12 @@ msgstr ""
 "фильтров или элементов управления сбросьте и заново выберите поля или "
 "сохранённые значения. Если он нацелен на другое семантическое "
 "представление, удалите эту диаграмму из его области действия."
+
+msgid ""
+"A database operation failed. Test the destination database connection and"
+" check its credentials and permissions. If it still fails, contact an "
+"administrator with the reference below."
+msgstr ""
 
 msgid "A database port is required when connecting via SSH Tunnel."
 msgstr "При подключении через туннель SSH нужно указать порт базы данных"
@@ -1287,6 +1414,9 @@ msgstr ""
 "по умолчанию. Пример: {\"user_id\":\"int\"}. Чтобы узнать о "
 "поддерживаемых типах данных, обратитесь к документации библиотеки Python "
 "Pandas."
+
+msgid "A download reason is required"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -1489,8 +1619,17 @@ msgstr ""
 msgid "A readable URL for your dashboard"
 msgstr "Читаемый URL-адрес для дашборда"
 
+msgid "A reason is required to download data."
+msgstr ""
+
 msgid "A reference to the [Time] configuration, taking granularity into account"
 msgstr "Ссылка на настройку [Время] с учетом периодичности"
+
+msgid ""
+"A referenced database, schema, or table is unavailable. Check that it "
+"exists in the destination connection and that the database account can "
+"access it, then retry."
+msgstr ""
 
 #, python-format
 msgid "A report named \"%(name)s\" already exists"
@@ -1504,6 +1643,14 @@ msgstr "Переиспользуемый датасет будет сохран�
 msgid "A rule with this name already exists."
 msgstr "Правило с таким названием уже существует."
 
+msgid "A saved query with this name already exists"
+msgstr ""
+
+msgid ""
+"A semantic layer cannot be deleted while it contains semantic views. Its "
+"semantic views could not be listed."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -1512,6 +1659,11 @@ msgid ""
 msgstr ""
 "Семантический фильтр запроса недопустим. Проверьте оператор и значения и "
 "повторите попытку."
+
+msgid ""
+"A semantic view with the same name and definition already exists in this "
+"semantic layer. Delete or rename it before restoring this one."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -1624,6 +1776,12 @@ msgstr ""
 msgid "A-Z"
 msgstr "по алфавиту А-Я"
 
+msgid "AI"
+msgstr ""
+
+msgid "AI assistant"
+msgstr ""
+
 msgid "AND"
 msgstr "И"
 
@@ -1658,6 +1816,21 @@ msgstr "Асинхронные запросы"
 msgid "AUG"
 msgstr "АВГ"
 
+msgid "AWS Access Key ID"
+msgstr ""
+
+msgid "AWS Secret Access Key"
+msgstr ""
+
+msgid "AWS access key ID"
+msgstr ""
+
+msgid "AWS region, e.g. us-east-1"
+msgstr ""
+
+msgid "AWS secret access key"
+msgstr ""
+
 msgid "Aborted"
 msgstr "Отменен"
 
@@ -1678,6 +1851,9 @@ msgstr "Доступ"
 msgid "Access token"
 msgstr "Токен доступа"
 
+msgid "Accessible"
+msgstr ""
+
 msgid "Account"
 msgstr "Аккаунт"
 
@@ -1695,6 +1871,12 @@ msgstr "Действия"
 
 msgid "Active"
 msgstr "Активен"
+
+msgid ""
+"Active alerts and reports may stop delivering if their execution account "
+"is not an Admin or dashboard editor. Check the accounts running those "
+"schedules before unpublishing."
+msgstr ""
 
 msgid "Actual Values"
 msgstr "Фактические значения"
@@ -1770,6 +1952,9 @@ msgstr "Добавить плагин"
 msgid "Add a dataset"
 msgstr "Создать датасет"
 
+msgid "Add a datasource"
+msgstr ""
+
 msgid "Add a new tab"
 msgstr "Новая вкладка"
 
@@ -1807,6 +1992,9 @@ msgstr "Добавить слой аннотации"
 msgid "Add another notification method"
 msgstr "Добавить другой способ уведомления"
 
+msgid "Add at least one level."
+msgstr ""
+
 msgid "Add calculated columns to dataset in \"Edit datasource\" modal"
 msgstr "Добавьте новые вычисляемые столбцы в датасет в настройках датасета"
 
@@ -1832,6 +2020,9 @@ msgstr ""
 "Добавьте столбцы для фильтрации. При вводе или вставке значений фильтра "
 "запятые разделяют значения на несколько записей. Чтобы включить запятую в"
 " значение, заключите его в двойные кавычки: \"San Francisco, CA\""
+
+msgid "Add condition"
+msgstr ""
 
 msgid "Add cross-filter"
 msgstr "Добавить кросс-фильтр"
@@ -1884,8 +2075,14 @@ msgstr "Добавить папку"
 msgid "Add group"
 msgstr "Добавить группу"
 
+msgid "Add interval bounds above to configure colors here."
+msgstr ""
+
 msgid "Add item"
 msgstr "Добавить запись"
+
+msgid "Add level"
+msgstr ""
 
 msgid "Add metric"
 msgstr "Добавить меру"
@@ -1913,6 +2110,9 @@ msgstr "Добавить/изменить параметры отображен�
 
 msgid "Add or edit filters and controls"
 msgstr "Добавить/изменить фильтры и элементы управления"
+
+msgid "Add ranges above to configure their colors here."
+msgstr ""
 
 msgid "Add report"
 msgstr "Добавить отчет"
@@ -1965,6 +2165,13 @@ msgstr "Добавлено"
 #, fuzzy, python-format
 msgid "Added %s '%s'"
 msgstr "Добавлено: %s '%s'"
+
+#, python-format
+msgid "Added %s widget"
+msgid_plural "Added %s widgets"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -2095,11 +2302,6 @@ msgstr "Связанные дашборды"
 msgid "Affected Datasets"
 msgstr "Затронутые наборы данных"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "Affected semantic views"
-msgstr "Затронутые семантические представления"
-
 msgid "After"
 msgstr "После"
 
@@ -2165,6 +2367,10 @@ msgstr ""
 msgid "Alert"
 msgstr "Оповещение"
 
+#, python-format
+msgid "Alert \"%(alertName)s\" triggered successfully"
+msgstr ""
+
 msgid "Alert Triggered, In Grace Period"
 msgstr "Оповещение сработало во время перерыва"
 
@@ -2176,6 +2382,9 @@ msgstr "Содержимое оповещения"
 
 msgid "Alert ended grace period."
 msgstr "У оповещения закончился перерыв"
+
+msgid "Alert execution failed. Contact the alert owner for details."
+msgstr ""
 
 msgid "Alert failed"
 msgstr "Оповещение не сработало"
@@ -2324,6 +2533,13 @@ msgstr "Все фильтры"
 msgid "All groupable columns"
 msgstr "Все столбцы, доступные для группировки"
 
+msgid ""
+"All levels come from this dataset. Each child row is linked to its "
+"parent. Parent columns must be the same on every row. Child level columns"
+" must be the same on every dataset row for one child ID; otherwise the "
+"count and Load more can disagree."
+msgstr ""
+
 msgid "All panels"
 msgstr "Все панели"
 
@@ -2421,12 +2637,10 @@ msgid ""
 "Also known as a box and whisker plot, this visualization compares the "
 "distributions of a related metric across multiple groups. The box in the "
 "middle emphasizes the mean, median, and inner 2 quartiles. The whiskers "
-"around each box visualize the min, max, range, and outer 2 quartiles."
+"around each box visualize the min, max, range, and outer 2 quartiles. "
+"Switch to the violin style to also show the full shape of each "
+"distribution."
 msgstr ""
-"Эта диаграмма позволяет сравнить распределения значений некоторой меры "
-"внутри нескольких групп. Ящик в центре показывает среднее, медиану и два "
-"внутренних квартиля. Усы визуализируют минимум, максимум, диапазон и два "
-"внешних квартиля."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -2459,6 +2673,16 @@ msgstr "Произошла ошибка"
 #, python-format
 msgid "An alert named \"%(name)s\" already exists"
 msgstr "Оповещение с именем \"%(name)s\" уже существует"
+
+msgid ""
+"An alert or report uses this semantic view. Remove or repoint it before "
+"archiving the view."
+msgstr ""
+
+msgid ""
+"An archived semantic view has the same name and definition. Restore it "
+"from Recently Archived, or delete it permanently."
+msgstr ""
 
 msgid ""
 "An enclosed time range (both start and end) must be specified when using "
@@ -2625,6 +2849,10 @@ msgstr "Произошла ошибка при получении значени
 msgid "An error occurred while fetching function names."
 msgstr "Произошла ошибка при получении имен функций"
 
+#, python-format
+msgid "An error occurred while fetching modifiers: %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
 #, fuzzy, python-format
@@ -2700,6 +2928,10 @@ msgstr ""
 #, python-format
 msgid "An error occurred while importing %s: %s"
 msgstr "Произошла ошибка при попытке импортировать %s: %s"
+
+#, python-format
+msgid "An error occurred while importing CSS templates: %s"
+msgstr ""
 
 msgid ""
 "An error occurred while loading SQL Lab. This may be caused by a "
@@ -2801,6 +3033,11 @@ msgstr "Экспорт этого дашборда уже выполняется
 
 msgid "An unexpected error occurred"
 msgstr "Произошла неожиданная ошибка"
+
+msgid ""
+"An unexpected error occurred. Contact an administrator with this "
+"reference and the time of the import."
+msgstr ""
 
 msgid "Anchor to"
 msgstr "Привязать к"
@@ -3028,6 +3265,9 @@ msgstr "Применить фильтр"
 msgid "Apply another dashboard filter"
 msgstr "Применить другой фильтр дашборда"
 
+msgid "Apply conditional color formatting to columns"
+msgstr ""
+
 msgid "Apply conditional color formatting to metric"
 msgstr "Применить условное цветовое форматирование к мере"
 
@@ -3044,11 +3284,17 @@ msgstr ""
 "Настройте внешний вид дашборда с помощью CSS. Используйте классы или "
 "селекторы для обращения к конкретным элементам."
 
+msgid "Apply date filter to children"
+msgstr ""
+
 msgid "Apply filters"
 msgstr "Применить"
 
 msgid "Apply metrics on"
 msgstr "Применить меры к"
+
+msgid "Apply the level 1 date range to this level's time column."
+msgstr ""
 
 msgid "April"
 msgstr "Апрель"
@@ -3081,6 +3327,20 @@ msgstr "Архивировать выбранные диаграммы?"
 msgid "Archive selected dashboards?"
 msgstr "Архивировать выбранные дашборды?"
 
+#, python-format
+msgid ""
+"Archive the other semantic view, %s? You can restore it from Recently "
+"Archived."
+msgid_plural ""
+"Archive the other semantic views, %s? You can restore them from Recently "
+"Archived."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+msgid "Archive the other semantic views?"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "Archived"
@@ -3091,17 +3351,23 @@ msgstr "В архиве"
 msgid "Archived %s item(s)"
 msgstr "Архивировано элементов: %s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid "Archived %s item(s); permanently deleted %s semantic view(s)"
-msgstr ""
-"Архивировано элементов: %s; безвозвратно удалено семантических "
-"представлений: %s"
+#, python-format
+msgid "Archived %s semantic view"
+msgid_plural "Archived %s semantic views"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "Archived by"
 msgstr "Кто архивировал"
+
+msgid ""
+"Archived charts and dashboards may still depend on this dataset, "
+"including assets you cannot view. Archiving or permanently deleting this "
+"dataset can prevent those assets from working after they are recovered."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3114,6 +3380,12 @@ msgstr ""
 #, fuzzy, python-format
 msgid "Archived: %s"
 msgstr "В архиве: %s"
+
+msgid ""
+"Archiving is blocked while an alert or report uses a selected semantic "
+"view. Charts and dashboards on archived semantic views show an error "
+"until the views are restored."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3144,6 +3416,9 @@ msgstr "Вы уверены, что хотите удалить выбранны
 
 msgid "Are you sure you want to delete the selected annotations?"
 msgstr "Вы уверены, что хотите удалить выбранные аннотации?"
+
+msgid "Are you sure you want to delete the selected canvases?"
+msgstr ""
 
 msgid "Are you sure you want to delete the selected charts?"
 msgstr "Вы уверены, что хотите удалить выбранные диаграммы?"
@@ -3250,6 +3525,13 @@ msgstr ""
 msgid "Arrow"
 msgstr "Стрелка"
 
+#, python-format
+msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
+msgstr ""
+
+msgid "Ask the chat to add widgets to it."
+msgstr ""
+
 msgid "Assign a set of parameters as"
 msgstr "Задайте набор параметров в формате"
 
@@ -3264,11 +3546,20 @@ msgstr "Связанные оповещения и отчёты"
 msgid "Asynchronous query execution"
 msgstr "Асинхронное выполнение запросов"
 
+msgid "Athena work group to run queries against"
+msgstr ""
+
 msgid "Attribution"
 msgstr "Атрибуция"
 
+msgid "Audit info"
+msgstr ""
+
 msgid "August"
 msgstr "Август"
+
+msgid "Authentication method"
+msgstr ""
 
 msgid "Authorization Request URI"
 msgstr "URI запроса авторизации"
@@ -3383,6 +3674,9 @@ msgstr "Назад"
 msgid "Back to all"
 msgstr "Вернуться ко всем"
 
+msgid "Back to current"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Back to sign in"
@@ -3418,6 +3712,9 @@ msgstr "Направление столбцов"
 
 msgid "Base"
 msgstr "Базовый"
+
+msgid "Base background"
+msgstr ""
 
 msgid "Base exponent"
 msgstr "Базовая экспонента"
@@ -3484,6 +3781,11 @@ msgstr "Карточка со сравнением периодов времен
 msgid "Big Number with Trendline"
 msgstr "Карточка с линией тренда"
 
+msgid ""
+"BigQuery quota exceeded while listing projects. Please retry later or "
+"request a quota increase from Google Cloud."
+msgstr ""
+
 msgid "Bins"
 msgstr "Бины"
 
@@ -3493,6 +3795,9 @@ msgstr "Ничего не найдено"
 #, python-format
 msgid "Block %(block_num)s out of %(block_count)s"
 msgstr "Блок %(block_num)s из %(block_count)s"
+
+msgid "Border"
+msgstr ""
 
 msgid "Border color"
 msgstr "Цвет границы"
@@ -3594,8 +3899,20 @@ msgstr ""
 "данных. Обратите внимание, что эта функция только расширит диапазон осей."
 " Она не изменит размер диаграммы."
 
+msgid "Box"
+msgstr ""
+
 msgid "Box Plot"
 msgstr "Ящик с усами"
+
+msgid ""
+"Box shows quartiles and whiskers. Violin also draws the shape of each "
+"distribution as a smoothed curve, which reveals clusters and multiple "
+"peaks that a box can hide."
+msgstr ""
+
+msgid "Break"
+msgstr ""
 
 msgid "Breakdowns"
 msgstr "Разбиения"
@@ -3723,11 +4040,20 @@ msgstr "CSS-шаблон"
 msgid "CSS template not found."
 msgstr "CSS-шаблон не найден"
 
+msgid "CSS template parameters are invalid."
+msgstr ""
+
 msgid "CSS templates"
 msgstr "CSS-шаблоны"
 
 msgid "CSS templates could not be deleted."
 msgstr "Не удалось удалить CSS-шаблоны"
+
+msgid "CSS templates could not be imported."
+msgstr ""
+
+msgid "CSS templates imported"
+msgstr ""
 
 msgid "CSV Export"
 msgstr "Экспорт в CSV"
@@ -3794,6 +4120,18 @@ msgstr "Добавлено в кэш"
 msgid "Cached %s"
 msgstr "Добавлено в кэш %s"
 
+#, python-format
+msgid "Cached %s, expires %s"
+msgstr ""
+
+#, python-format
+msgid "Cached %s, no expiry set"
+msgstr ""
+
+#, python-format
+msgid "Cached data: up to %s old"
+msgstr ""
+
 msgid "Calculate contribution per series or row"
 msgstr "Вычислить долю ряда или строки в общей сумме"
 
@@ -3820,6 +4158,11 @@ msgstr "Тип расчета"
 
 msgid "Calendar Heatmap"
 msgstr "Календарная тепловая карта"
+
+msgid ""
+"Calendar Heatmap is not yet supported on semantic views. Use a Line or "
+"Bar chart."
+msgstr ""
 
 msgid "Can not move top level tab into nested tabs"
 msgstr "Невозможно перенести вкладку верхнего уровня во вложенную вкладку"
@@ -3861,6 +4204,19 @@ msgstr ""
 msgid "Cannot access the query"
 msgstr "Нет доступа к запросу"
 
+msgid "Cannot archive semantic views"
+msgstr ""
+
+#, python-format
+msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
+msgstr ""
+
+#, python-format
+msgid ""
+"Cannot compute percentages over the row limit: the result has no "
+"%(columns)s column."
+msgstr ""
+
 msgid "Cannot delete a database that has datasets attached"
 msgstr "Невозможно удалить базу данных, для которой настроены датасеты"
 
@@ -3881,6 +4237,9 @@ msgstr ""
 " — и только после этого удаляйте базу данных. Восстановление наборов "
 "данных (POST /api/v1/dataset/<uuid>/restore) сохраняет их, но базу данных"
 " всё равно нельзя будет удалить."
+
+msgid "Cannot delete semantic views"
+msgstr ""
 
 msgid "Cannot delete system themes"
 msgstr "Невозможно удалить системные темы"
@@ -3915,6 +4274,24 @@ msgstr "Нельзя вкладывать папки в папки по умол
 msgid "Cannot parse time string [%(human_readable)s]"
 msgstr "Не удается разобрать временную строку [%(human_readable)s]"
 
+msgid "Canvas"
+msgstr ""
+
+msgid "Canvas could not be created."
+msgstr ""
+
+msgid "Canvas could not be deleted."
+msgstr ""
+
+msgid "Canvas could not be updated."
+msgstr ""
+
+msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvases"
+msgstr ""
+
 msgid "Captcha"
 msgstr "Капча"
 
@@ -3923,6 +4300,9 @@ msgstr "Картодиаграмма"
 
 msgid "Catalog"
 msgstr "Каталог"
+
+msgid "Catalog name"
+msgstr ""
 
 msgid "Categorical"
 msgstr "Категориальный"
@@ -4080,13 +4460,22 @@ msgstr "Кем изменено"
 msgid "Changed color palette"
 msgstr "Изменена цветовая палитра"
 
+msgid "Changed details"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Changed filter on '%s'"
 msgstr "Изменён фильтр для '%s'"
 
+msgid "Changed filter scopes"
+msgstr ""
+
 msgid "Changed on"
 msgstr "Дата изменения"
+
+msgid "Changed settings"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -4123,6 +4512,9 @@ msgstr ""
 
 msgid "Changing this Dashboard is forbidden"
 msgstr "Изменять этот дашборд запрещено"
+
+msgid "Changing this canvas is forbidden"
+msgstr ""
 
 msgid "Changing this chart is forbidden"
 msgstr "Изменять эту диаграмму запрещено"
@@ -4166,6 +4558,9 @@ msgstr "Изменять эту задачу запрещено"
 #, fuzzy
 msgid "Changing this theme is forbidden"
 msgstr "Изменение этой темы запрещено"
+
+msgid "Changing this widget is forbidden."
+msgstr ""
 
 msgid "Character to interpret as decimal point"
 msgstr "Символ десятичного разделителя"
@@ -4226,6 +4621,10 @@ msgstr "Диаграмма [%s] сохранена"
 #, python-format
 msgid "Chart [%s] was added to dashboard [%s]"
 msgstr "Диаграмма [%s] добавлена на дашборд [%s]"
+
+#, python-format
+msgid "Chart archived: %s"
+msgstr ""
 
 msgid "Chart cache timeout"
 msgstr "Время жизни кэша диаграммы"
@@ -4315,6 +4714,9 @@ msgstr "Заголовок диаграммы"
 msgid "Chart type"
 msgstr "Тип диаграммы"
 
+msgid "Chart type must be a string."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Chart updated: %s"
@@ -4365,6 +4767,12 @@ msgstr "Посмотреть диаграмму: "
 msgid "Check out this dashboard: "
 msgstr "Посмотреть дашборд: "
 
+msgid ""
+"Check the import file and destination connection settings. If the problem"
+" continues, contact an administrator with the error and time of the "
+"import."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Check the value transform →"
@@ -4388,6 +4796,9 @@ msgstr "Проверка диаграмм и дашбордов, использ�
 msgid "Checking for affected charts and dashboards…"
 msgstr "Проверка затронутых диаграмм и дашбордов…"
 
+msgid "Checking which charts will be removed…"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid ""
@@ -4410,6 +4821,9 @@ msgstr "Выберите диаграмму для отображения на �
 
 msgid "Choose a chart or dashboard not both"
 msgstr "Выберите либо диаграмму, либо дашборд"
+
+msgid "Choose a data connection to browse schemas, tables, and views."
+msgstr ""
 
 msgid "Choose a database..."
 msgstr "Выберите базу данных..."
@@ -4468,6 +4882,9 @@ msgstr ""
 msgid "Choose how many X-Axis labels to show"
 msgstr "Выберите количество меток на оси X"
 
+msgid "Choose how many children to load at a time for each parent."
+msgstr ""
+
 msgid "Choose index column"
 msgstr "Выберите индексный столбец"
 
@@ -4497,8 +4914,31 @@ msgstr "Выберите имя листа"
 msgid "Choose the annotation layer type"
 msgstr "Выбрать тип слоя аннотации"
 
+msgid "Choose the column at this level that matches the parent level's ID."
+msgstr ""
+
+msgid "Choose the column that identifies an item at this level."
+msgstr ""
+
+msgid "Choose the columns shown in this level's table."
+msgstr ""
+
+msgid ""
+"Choose the date or time column that \"Apply date filter to children\" "
+"uses for this level."
+msgstr ""
+
+msgid "Choose the date or time column used to filter this level."
+msgstr ""
+
+msgid "Choose the fields shown when an item is expanded."
+msgstr ""
+
 msgid "Choose the format for legend values"
 msgstr "Выберите формат значений легенды"
+
+msgid "Choose the initial row order for this level."
+msgstr ""
 
 msgid "Choose the position of the legend"
 msgstr "Выберите позицию легенды"
@@ -4719,6 +5159,9 @@ msgstr "Закрыть историю версий"
 msgid "Closing value for each period."
 msgstr "Значение закрытия за каждый период."
 
+msgid "Cluster"
+msgstr ""
+
 msgid "Cluster label aggregator"
 msgstr "Агрегатор меток кластера"
 
@@ -4853,6 +5296,20 @@ msgstr "Цвет столбцов в правой части диаграммы"
 msgid "Color for breakpoint"
 msgstr "Цвет порогового значения"
 
+msgid "Color for decrease"
+msgstr ""
+
+msgid "Color for increase"
+msgstr ""
+
+#, python-format
+msgid "Color for interval up to %s"
+msgstr ""
+
+#, python-format
+msgid "Color for range up to %s"
+msgstr ""
+
 msgid "Color metric"
 msgstr "Мера для цвета"
 
@@ -4869,6 +5326,16 @@ msgstr "Цветовая схема"
 #, fuzzy, python-format
 msgid "Color scheme: %s"
 msgstr "Цветовая схема: %s"
+
+msgid ""
+"Color used for the arrow and symbols when the metric decreased from the "
+"comparison value. Defaults to red."
+msgstr ""
+
+msgid ""
+"Color used for the arrow and symbols when the metric increased from the "
+"comparison value. Defaults to green."
+msgstr ""
 
 msgid ""
 "Color used when the close value is greater than or equal to the open "
@@ -5012,6 +5479,10 @@ msgid "Columns folder can only contain column items"
 msgstr "Папка столбцов может содержать только столбцы"
 
 #, python-format
+msgid "Columns mapped to the same target: %(columns)s"
+msgstr ""
+
+#, python-format
 msgid "Columns missing in dataset: %(invalid_columns)s"
 msgstr "В датасете отсутствуют столбцы: %(invalid_columns)s"
 
@@ -5053,15 +5524,6 @@ msgstr "Столбцы, по которым зрители могут групп
 
 msgid "Combine metrics"
 msgstr "Объединить меры"
-
-msgid ""
-"Comma-separated color picks for the intervals, e.g. 1,2,4. Integers "
-"denote colors from the chosen color scheme and are 1-indexed. Length must"
-" be matching that of interval bounds."
-msgstr ""
-"Номера цветов, разделенные запятой, например, 1,2,4. Целые числа задают "
-"цвета из выбранной цветовой схемы и начинаются с 1 (не с нуля). Длина "
-"должна соответствовать границам интервала."
 
 msgid ""
 "Comma-separated interval bounds, e.g. 2,4,5 for intervals 0-2, 2-4 and "
@@ -5235,6 +5697,9 @@ msgstr "Настройте этот дашборд, чтобы встроить 
 msgid "Configure your how you overlay is displayed here."
 msgstr "Настройка отображения слоя аннотации поверх диаграммы"
 
+msgid "Configured"
+msgstr ""
+
 msgid "Confirm"
 msgstr "Подтвердить"
 
@@ -5306,6 +5771,9 @@ msgstr "Соединение установлено успешно!"
 #, fuzzy
 msgid "Contact the report owner for error details."
 msgstr "Для получения сведений об ошибке обратитесь к владельцу отчёта."
+
+msgid "Container background"
+msgstr ""
 
 msgid "Contains"
 msgstr "Содержит"
@@ -5506,14 +5974,28 @@ msgstr ""
 "Не удалось проверить, какие диаграммы и дашборды зависят от выбранных "
 "объектов (%s). Их удаление может нарушить работу диаграмм и дашбордов."
 
+msgid ""
+"Could not check which charts and dashboards use this semantic view. "
+"Archiving it may make them unavailable."
+msgstr ""
+
+msgid ""
+"Could not check which charts will be removed. Restoring may remove charts"
+" added after this version."
+msgstr ""
+
+#, python-format
+msgid "Could not compute percentages over the row limit: %(error)s"
+msgstr ""
+
 #, python-format
 msgid "Could not connect to database: \"%(database)s\""
 msgstr "Не удалось подключиться к базе данных: \"%(database)s\""
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
-msgid "Could not delete semantic views %s: %s"
-msgstr "Не удалось удалить семантические представления %s: %s"
+msgid ""
+"Could not enrich the controls for this widget; showing the default form. "
+"See the server logs for details."
+msgstr ""
 
 msgid "Could not fetch all saved charts"
 msgstr "Не удалось получить все сохраненные диаграммы"
@@ -5522,6 +6004,10 @@ msgstr "Не удалось получить все сохраненные ди�
 #, fuzzy, python-format
 msgid "Could not find %s"
 msgstr "Не удалось найти %s"
+
+#, python-format
+msgid "Could not import %(asset)s. %(recovery)s Reference: %(reference)s"
+msgstr ""
 
 msgid "Could not load SQL Lab"
 msgstr "Не удалось загрузить SQL Lab"
@@ -5541,6 +6027,10 @@ msgid ""
 msgstr ""
 "Не удалось загрузить метаданные для этой конфигурации; отображается форма"
 " по умолчанию. Подробности см. в журналах сервера."
+
+#, python-format
+msgid "Could not load the stored secrets: %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -5575,6 +6065,9 @@ msgstr ""
 "подключение к базе данных. Запрос не был выполнен, так как это привело бы"
 " к подключению от имени неверного пользователя."
 
+msgid "Could not save this schedule"
+msgstr ""
+
 msgid "Could not validate the user in the current session."
 msgstr "Не удалось проверить пользователя в текущей сессии."
 
@@ -5584,6 +6077,10 @@ msgid ""
 "Could not verify which dimensions are compatible. All dimensions are "
 "shown."
 msgstr "Не удалось проверить, какие измерения совместимы. Показаны все измерения."
+
+#, python-format
+msgid "Couldn't load %s —"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -5640,6 +6137,9 @@ msgstr "Тип поля страны"
 
 msgid "Country Map"
 msgstr "Карта страны"
+
+msgid "Coverage"
+msgstr ""
 
 msgid "Create"
 msgstr "Создать"
@@ -5735,8 +6235,10 @@ msgstr "Малиновый"
 msgid "Cross-filter column"
 msgstr "Столбец кросс-фильтрации"
 
-msgid "Cross-filter will be applied to all of the charts that use this dataset."
-msgstr "Кросс-фильтр будет применен ко всем диаграммам, использующим этот датасет"
+msgid ""
+"Cross-filter will be applied to the charts in this chart's cross-"
+"filtering scope."
+msgstr ""
 
 msgid "Cross-filtering is not enabled for this dashboard."
 msgstr "Кросс-фильтрация отключена на этом дашборде"
@@ -5803,6 +6305,9 @@ msgstr "Текущий год"
 #, python-format
 msgid "Currently rendered: %s"
 msgstr "Сейчас отрисовано: %s"
+
+msgid "Curve smoothness"
+msgstr ""
 
 msgid "Custom"
 msgstr "Пользовательский"
@@ -6005,12 +6510,21 @@ msgstr "Темно-голубой"
 msgid "Dark mode"
 msgstr "Темная тема"
 
+msgid ""
+"Dark mode is turned off by the THEME_DARK configuration setting, so a "
+"system dark theme would have no effect"
+msgstr ""
+
 msgid "Dashboard"
 msgstr "Дашборд"
 
 #, python-format
 msgid "Dashboard %(dashboard_id)s not found"
 msgstr "Диаграмма %(dashboard_id)s не найдена"
+
+#, python-format
+msgid "Dashboard %(id)s not found"
+msgstr ""
 
 msgid "Dashboard Filter"
 msgstr "Фильтр дашборда"
@@ -6047,6 +6561,9 @@ msgstr "Не удалось обновить настройки диаграмм
 
 msgid "Dashboard color configuration could not be updated."
 msgstr "Не удалось обновить цветовую конфигурацию дашборда."
+
+msgid "Dashboard content"
+msgstr ""
 
 msgid "Dashboard could not be deleted."
 msgstr "Не удалось удалить дашборд"
@@ -6316,6 +6833,13 @@ msgid "Dataset"
 msgstr "Датасет"
 
 #, python-format
+msgid ""
+"Dataset \"%(name)s\" already exists in Recently Archived. Restore it to "
+"use the existing dataset, or delete it permanently before creating a new "
+"dataset with the same name."
+msgstr ""
+
+#, python-format
 msgid "Dataset %(table)s already exists"
 msgstr "Датасет %(table)s уже существует"
 
@@ -6533,6 +7057,9 @@ msgstr "Значение по умолчанию"
 msgid "Default color"
 msgstr "Цвет по умолчанию"
 
+msgid "Default column expansion depth"
+msgstr ""
+
 msgid "Default datetime column"
 msgstr "Столбец даты/времени по умолчанию"
 
@@ -6555,6 +7082,18 @@ msgstr ""
 "Минимальная ширина столбца (в пикселях). Реальная ширина по-прежнему "
 "может быть больше, чем указанная, если остальным столбцам не будет "
 "хватать места."
+
+msgid "Default row expansion depth"
+msgstr ""
+
+msgid "Default schema (database) to connect to"
+msgstr ""
+
+msgid "Default sort"
+msgstr ""
+
+msgid "Default time filter"
+msgstr ""
 
 msgid "Default value must be set when \"Filter has default value\" is checked"
 msgstr "Включив эту настройку, нужно выбрать значение фильтра по умолчанию"
@@ -6753,6 +7292,12 @@ msgstr "Удалить все токены"
 msgid "Delete annotation"
 msgstr "Удалить аннотацию"
 
+msgid "Delete canvas"
+msgstr ""
+
+msgid "Delete canvas?"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Delete component"
@@ -6807,6 +7352,16 @@ msgstr "Удалить выбранные"
 msgid "Delete template"
 msgstr "Удалить шаблон"
 
+#, python-format
+msgid "Delete the other semantic view, %s? This cannot be undone."
+msgid_plural "Delete the other semantic views, %s? This cannot be undone."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+msgid "Delete the other semantic views?"
+msgstr ""
+
 msgid "Delete theme"
 msgstr "Удалить тему"
 
@@ -6838,6 +7393,13 @@ msgid_plural "Deleted %(num)d annotation layers"
 msgstr[0] "Удален %(num)d слой аннотаций"
 msgstr[1] "Удалены %(num)d слоя аннотаций"
 msgstr[2] "Удалено %(num)d слоев аннотаций"
+
+#, python-format
+msgid "Deleted %(num)d canvas"
+msgid_plural "Deleted %(num)d canvases"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 #, python-format
 msgid "Deleted %(num)d chart"
@@ -6911,6 +7473,13 @@ msgid "Deleted %s item(s)"
 msgstr "Удалено %s элемент(ов)"
 
 #, python-format
+msgid "Deleted %s semantic view"
+msgid_plural "Deleted %s semantic views"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
 msgid "Deleted group: %s"
 msgstr "Удалена группа: %s"
 
@@ -6970,17 +7539,6 @@ msgstr ""
 "сохранятся, но могут перестать работать."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid ""
-"Deleting this semantic layer also permanently deletes any semantic views "
-"it contains. This cannot be undone. The affected views could not be "
-"listed."
-msgstr ""
-"Удаление этого семантического слоя также навсегда удалит все содержащиеся"
-" в нём семантические представления. Это действие нельзя отменить. Не "
-"удалось получить список затронутых представлений."
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
 "Deletion is blocked by %s dependent assets (%s archived). Remove or "
@@ -7015,6 +7573,9 @@ msgstr "Способ отправки"
 msgid "Density"
 msgstr "Концентрация"
 
+msgid "Density requires numeric values"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Dependencies"
@@ -7048,6 +7609,9 @@ msgstr "Описание, отображаемое под Карточкой"
 msgid "Deselect all"
 msgstr "Снять выделение"
 
+msgid "Deselect the items you cannot modify and try again."
+msgstr ""
+
 msgid "Design with"
 msgstr "Создайте дизайн в"
 
@@ -7055,6 +7619,9 @@ msgstr "Создайте дизайн в"
 #, fuzzy
 msgid "Detach or delete them first."
 msgstr "Сначала отсоедините или удалите их."
+
+msgid "Detail fields"
+msgstr ""
 
 msgid "Details"
 msgstr "Детали"
@@ -7324,6 +7891,9 @@ msgstr "Распределить по"
 msgid "Distribution"
 msgstr "Распределение"
 
+msgid "Distribution style"
+msgstr ""
+
 msgid "Divider"
 msgstr "Разделитель"
 
@@ -7375,6 +7945,9 @@ msgstr "Сохранить как изображение"
 msgid "Download is on the way"
 msgstr "Идет загрузка"
 
+msgid "Download reason"
+msgstr ""
+
 msgid "Download to CSV"
 msgstr "Сохранить в CSV"
 
@@ -7391,6 +7964,18 @@ msgstr ""
 
 msgid "Draft"
 msgstr "Черновик"
+
+msgid "Draft dashboard access"
+msgstr ""
+
+msgid "Draft discarded"
+msgstr ""
+
+msgid "Draft published"
+msgstr ""
+
+msgid "Draft. Only you can see these changes."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -7436,6 +8021,11 @@ msgstr "Рисует разделительные линии для неболь
 #, fuzzy
 msgid "Draw split lines for the main value axis ticks."
 msgstr "Рисовать разделительные линии для делений основной оси значений."
+
+msgid ""
+"Draws a narrow box plot inside each violin to mark the median and "
+"quartiles."
+msgstr ""
 
 msgid "Drill by"
 msgstr "Детализировать"
@@ -7497,6 +8087,9 @@ msgstr[2] "Перетащите сюда меры или столбцы"
 msgid "Drop a temporal column here or click"
 msgstr "Перетащите сюда временной столбец"
 
+msgid "Drop a widget here"
+msgstr ""
+
 msgid "Drop columns/metrics here or click"
 msgstr "Перетащите сюда меру или столбец"
 
@@ -7549,13 +8142,18 @@ msgstr ""
 "умолчанию из основной конфигурации."
 
 msgid ""
-"Duration (in seconds) of the caching timeout for this chart. Set to -1 to"
-" bypass the cache. Note this defaults to the dataset's timeout if "
-"undefined."
+"Duration (in seconds) of the caching timeout for charts of this dataset. "
+"A timeout of 0 indicates that the cache never expires, and -1 bypasses "
+"the cache. Note this defaults to the database's timeout, then the global "
+"timeout if undefined."
 msgstr ""
-"Продолжительность (в секундах) таймаута кэша для этой диаграммы. Обратите"
-" внимание, что если значение не задано, применяется значение таймаута "
-"датасета."
+
+msgid ""
+"Duration (in seconds) of the caching timeout for this chart. A timeout of"
+" 0 indicates that the cache never expires, and -1 bypasses the cache. "
+"Note this defaults to the dataset's timeout, then the database's timeout,"
+" then the global timeout if undefined."
+msgstr ""
 
 msgid ""
 "Duration (in seconds) of the metadata caching timeout for schemas of this"
@@ -7602,7 +8200,9 @@ msgstr "Динамическое название раздела"
 msgid "Dynamic group by"
 msgstr "Динамическая группировка"
 
-msgid "Dynamic group by is not supported on semantic views. Remove this display control to stop storing it."
+msgid ""
+"Dynamic group by is not supported on semantic views. Remove this display "
+"control to stop storing it."
 msgstr ""
 
 msgid "Dynamic section description"
@@ -7635,6 +8235,9 @@ msgstr "ОШИБКА"
 #, fuzzy, python-format
 msgid "ERROR: %s"
 msgstr "ОШИБКА: %s"
+
+msgid "Each level needs an id_column"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -7706,6 +8309,9 @@ msgstr "Редактировать слой аннотации"
 msgid "Edit annotation layer properties"
 msgstr "Редактировать свойства слоя аннотаций"
 
+msgid "Edit canvas"
+msgstr ""
+
 msgid "Edit chart"
 msgstr "Редактировать диаграмму"
 
@@ -7769,6 +8375,16 @@ msgstr "Редактируемый"
 msgid "Edited"
 msgstr "Отредактировано"
 
+#, python-format
+msgid "Edited %s widget"
+msgid_plural "Edited %s widgets"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+msgid "Edited widget content"
+msgstr ""
+
 msgid "Editing 1 filter:"
 msgstr "Редактирование 1 фильтра:"
 
@@ -7795,14 +8411,6 @@ msgstr "Неверное или несуществующее имя базы д�
 msgid "Either the username \"%(username)s\" or the password is incorrect."
 msgstr "Неверное имя пользователя \"%(username)s\" или пароль"
 
-#, python-format
-msgid ""
-"Either the username \"%(username)s\", password, or database name "
-"\"%(database)s\" is incorrect."
-msgstr ""
-"Неверное имя пользователя \"%(username)s\", пароль или имя базы данных "
-"\"%(database)s\""
-
 msgid "Either the username or the password is wrong."
 msgstr "Неверное имя пользователя или пароль"
 
@@ -7811,6 +8419,9 @@ msgstr "Время выполнения"
 
 msgid "Elevation"
 msgstr "Высота"
+
+msgid "Elevation Scale"
+msgstr ""
 
 msgid "Email"
 msgstr "Email"
@@ -7856,6 +8467,26 @@ msgstr ""
 
 msgid "Embedded dashboard could not be deleted."
 msgstr "Не удалось удалить встроенный дашборд."
+
+msgid "Embedded guest credentials"
+msgstr ""
+
+msgid ""
+"Embedded guest credentials are invalid or incomplete. Provide all "
+"required fields or clear them to leave embedded viewers unconfigured."
+msgstr ""
+
+msgid ""
+"Embedded guest credentials can't be added or changed while the embedded "
+"credential fallback is turned off. Leave the stored credentials unchanged"
+" or clear them."
+msgstr ""
+
+msgid ""
+"Embedded guest credentials only apply to connections that use OAuth2 with"
+" \"Impersonate logged in user\" turned on. Configure OAuth2 client "
+"information and turn on impersonation, or clear the embedded credentials."
+msgstr ""
 
 msgid "Embedding deactivated."
 msgstr "Встраивание отключено"
@@ -7997,6 +8628,10 @@ msgid "Ends With"
 msgstr "Заканчивается на"
 
 #, python-format
+msgid "Ends with %s."
+msgstr ""
+
+#, python-format
 msgid "Ends with (ILIKE %x)"
 msgstr "Заканчивается на (ILIKE %x)"
 
@@ -8085,6 +8720,12 @@ msgstr "Введите имя группы"
 #, python-format
 msgid "Enter the required %(dbModelName)s credentials"
 msgstr "Введите обязательные данные для %(dbModelName)s"
+
+msgid ""
+"Enter the scopes allowed by your Snowflake integration, for example "
+"session:role:ANALYST refresh_token. Without a role scope, Snowflake uses "
+"the user's default role."
+msgstr ""
 
 msgid "Enter the unique project id for your database."
 msgstr "Введите уникальный идентификатор проекта для вашей базы данных."
@@ -8397,6 +9038,10 @@ msgstr "Расширить"
 msgid "Expand %s"
 msgstr "Развернуть %s"
 
+#, python-format
+msgid "Expand %s level(s)"
+msgstr ""
+
 msgid "Expand All"
 msgstr "Развернуть все"
 
@@ -8407,6 +9052,9 @@ msgstr "Развернуть JSON"
 
 msgid "Expand all"
 msgstr "Расширить все"
+
+msgid "Expand all to level"
+msgstr ""
 
 msgid "Expand data panel"
 msgstr "Расширить панель данных"
@@ -8420,6 +9068,10 @@ msgstr "Развернуть строку"
 
 msgid "Expand settings"
 msgstr "Развернуть настройки"
+
+#, python-format
+msgid "Expand to %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -8444,6 +9096,14 @@ msgstr "Экспериментальный"
 msgid "Expired"
 msgstr "Истек"
 
+#, python-format
+msgid "Expired %s"
+msgstr ""
+
+#, python-format
+msgid "Expires %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Expires on"
@@ -8464,9 +9124,8 @@ msgstr ""
 msgid "Explore"
 msgstr "Исследовать"
 
-#, python-format
-msgid "Explore - %(table)s"
-msgstr "Исследовать - %(table)s"
+msgid "Explore chart"
+msgstr ""
 
 msgid "Explore the result set in the data exploration view"
 msgstr "Создать диаграмму на основе этих данных"
@@ -8504,6 +9163,13 @@ msgstr "Экспортировать как PDF"
 
 msgid "Export cancelled"
 msgstr "Экспорт отменен"
+
+msgid ""
+"Export cannot re-execute scripts that modify data or schema, opaque "
+"control-flow blocks on any engine, or BigQuery statements that cannot be "
+"fully parsed. Export stored results instead; if unavailable, run a "
+"standalone read-only query to export the data."
+msgstr ""
 
 msgid "Export dashboards?"
 msgstr "Экспортировать дашборды?"
@@ -8617,6 +9283,9 @@ msgstr "Выражение не может быть пустым"
 msgid "Expression evaluated — data not checked"
 msgstr "Выражение вычислено — данные не проверены"
 
+msgid "Expression is nested too deeply"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
 msgid ""
@@ -8681,6 +9350,9 @@ msgstr "Дополнительные url параметры для запрос�
 msgid "Extruded"
 msgstr "Экструдирование"
 
+msgid "Extruded (3D)"
+msgstr ""
+
 msgid "FEB"
 msgstr "ФЕВ"
 
@@ -8718,6 +9390,10 @@ msgstr "Не удалось скопировать ошибку в буфер о
 
 msgid "Failed to create API key"
 msgstr "Не удалось создать ключ API"
+
+#, python-format
+msgid "Failed to create API key: %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -8871,9 +9547,6 @@ msgstr "Не удалось получить расширенный тип"
 msgid "Failed to revoke API key"
 msgstr "Не удалось отозвать ключ API"
 
-msgid "Failed to save chart customization"
-msgstr "Не удалось сохранить настройку диаграммы"
-
 msgid "Failed to save cross-filter scoping"
 msgstr "Не удалось сохранить область действия кросс-фильтра"
 
@@ -8903,11 +9576,13 @@ msgstr "Не удалось сохранить результаты запрос
 msgid "Failed to tag items"
 msgstr "Не удалось применить теги"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
-# ja, pt, pt_BR, sl, zh]
-#, fuzzy, python-format
-msgid "Failed to trigger %(alertType)s \"%(alertName)s\": %(error)s"
-msgstr "Не удалось запустить %(alertType)s «%(alertName)s»: %(error)s"
+#, python-format
+msgid "Failed to trigger alert \"%(alertName)s\": %(error)s"
+msgstr ""
+
+#, python-format
+msgid "Failed to trigger report \"%(alertName)s\": %(error)s"
+msgstr ""
 
 msgid "Failed to update report"
 msgstr "Не удалось обновить отчет"
@@ -8973,6 +9648,12 @@ msgstr "Поле не может быть пустым."
 
 msgid "Field is required"
 msgstr "Поле обязательно к заполнению"
+
+#, python-format
+msgid ""
+"Fields missing in semantic view: %(invalid_columns)s. Reselect them from "
+"the semantic view; they may have been renamed or removed."
+msgstr ""
 
 msgid "File extension is not allowed."
 msgstr "Расширение файла не поддерживается."
@@ -9263,6 +9944,11 @@ msgid "Fix the Extra JSON to edit certification"
 msgstr "Исправьте Extra JSON, чтобы изменить сертификацию"
 
 msgid ""
+"Fix the JSON errors below to edit colors here; your changes sync "
+"automatically once the JSON is valid again."
+msgstr ""
+
+msgid ""
 "Fix the trend line to the full time range specified in case filtered "
 "results do not include the start or end dates"
 msgstr ""
@@ -9308,11 +9994,11 @@ msgid "Font size for the smallest value in the list"
 msgstr "Размер шрифта для наименьшего значения в списке"
 
 msgid ""
-"For Bigquery, Presto and Postgres, shows a button to compute cost before "
-"running a query."
+"For Bigquery, Presto, Postgres and Oracle, shows a button to compute cost"
+" before running a query."
 msgstr ""
 "Показывать кнопку подсчета стоимости запроса перед его выполнением (для "
-"Bigquery, Presto и Postgres)"
+"Bigquery, Presto и Postgres и Oracle)"
 
 msgid ""
 "For Trino, describe full schemas of nested ROW types, expanding them with"
@@ -9515,6 +10201,9 @@ msgstr "Полное имя"
 msgid "Fullscreen is not supported in this browser."
 msgstr "Детализация еще не поддерживается этой диаграммой"
 
+msgid "Fully expanded"
+msgstr ""
+
 msgid "Funnel Chart"
 msgstr "Воронка"
 
@@ -9604,6 +10293,9 @@ msgstr ""
 "архивированные объекты и заново привязать их, либо удалить их навсегда, "
 "или обратитесь за помощью к администратору."
 
+msgid "Go to Secure extra"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Go to Welcome Page"
@@ -9691,6 +10383,12 @@ msgstr "Имя группы"
 msgid "Group remaining as \"Others\""
 msgstr "Группировать остальное в \"Другое\""
 
+msgid ""
+"Group remaining as \"Others\" cannot be calculated for this metric on a "
+"semantic view. Turn it off, or choose a sum, count, minimum, or maximum "
+"metric."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Groupable columns"
@@ -9722,8 +10420,20 @@ msgstr "Гостевой пользователь не имеет доступа
 msgid "Guest user cannot modify chart payload"
 msgstr "Гость не может изменять данные диаграммы"
 
+msgid "H3"
+msgstr ""
+
+msgid "H3 Column"
+msgstr ""
+
 msgid "HTTP Path"
 msgstr "Путь HTTP"
+
+msgid "HTTPS will be used to connect to the Druid SQL endpoint."
+msgstr ""
+
+msgid "HTTPS will be used to connect to the Trino coordinator."
+msgstr ""
 
 #. do-not-translate
 msgid "Handlebars"
@@ -9758,6 +10468,12 @@ msgstr "Высота каждой строки (пиксели)"
 
 msgid "Height of the sparkline"
 msgstr "Высота спарклайна"
+
+msgid "Hexagon"
+msgstr ""
+
+msgid "Hexagon size multiplier (0-1)"
+msgstr ""
 
 msgid "Hidden"
 msgstr "Скрыто"
@@ -9807,7 +10523,15 @@ msgstr "Максимальное значение за каждый период
 msgid "Histogram"
 msgstr "Гистограмма"
 
-msgid "Hive requires a partition filter for this table. Add a filter on the partition column, or a time range on a column with a working partition mapping, and try again."
+msgid ""
+"Histogram is not yet supported on semantic views. Use a Bar or Table "
+"chart with an explicit count metric."
+msgstr ""
+
+msgid ""
+"Hive requires a partition filter for this table. Add a filter on the "
+"partition column, or a time range on a column with a working partition "
+"mapping, and try again."
 msgstr ""
 
 msgid "Home"
@@ -9815,6 +10539,9 @@ msgstr "Главная"
 
 msgid "Horizon Chart"
 msgstr "Горизонтальная диаграмма"
+
+msgid "Horizon is not yet supported on semantic views. Use a Line or Bar chart."
+msgstr ""
 
 msgid "Horizontal"
 msgstr "Горизонтально"
@@ -9851,11 +10578,29 @@ msgstr "Смещение времени"
 msgid "How do you want to enter service account credentials?"
 msgstr "Как вы хотите ввести логин и пароль сервисного аккаунта?"
 
+msgid ""
+"How labels wider than the max width are shortened. \"Truncate\" cuts the "
+"label and adds an ellipsis. \"Break\" wraps the label onto additional "
+"lines."
+msgstr ""
+
 msgid "How many buckets should the data be grouped in."
 msgstr "Какое количество сегментов использовать для группировки."
 
+msgid ""
+"How many column group levels to show expanded on initial load. Select "
+"\"Fully expanded\" (0) to show all levels. Select \"1\" to show only top-"
+"level columns (children collapsed)."
+msgstr ""
+
 msgid "How many periods into the future do we want to predict"
 msgstr "Количество будущих периодов, на которые должен распространяться прогноз"
+
+msgid ""
+"How many row group levels to show expanded on initial load. Select "
+"\"Fully expanded\" (0) to show all levels. Select \"1\" to show only top-"
+"level rows (children collapsed)."
+msgstr ""
 
 msgid "How many top values to select"
 msgstr "Сколько топовых значений выбрать"
@@ -9871,6 +10616,9 @@ msgstr ""
 
 msgid "Huge"
 msgstr "Огромный"
+
+msgid "ID column"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9900,8 +10648,6 @@ msgstr "ID"
 msgid "Id of root node of the tree."
 msgstr "ID корневой вершины дерева"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
 "If Presto or Trino, all the queries in SQL Lab are going to be executed "
 "as the currently logged on user who must have permission to run them. If "
@@ -9910,20 +10656,10 @@ msgid ""
 "hive.server2.proxy.user property. If Databricks, uses OAuth2 to "
 "authenticate as the currently logged on user. If Snowflake or Google "
 "Sheets, and OAuth authentication is configured for the database, will run"
-" the queries as the currently logged on user via their own OAuth "
-"credentials."
+" the queries as the currently logged on user via their own OAuth2 "
+"credentials. Snowflake OAuth2 connections also require it for embedded "
+"guest credentials."
 msgstr ""
-"Если используется Presto или Trino, все запросы в SQL Lab будут "
-"выполняться от имени текущего авторизованного пользователя, у которого "
-"должно быть разрешение на их выполнение. Если используется Hive и включен"
-" параметр hive.server2.enable.doAs, запросы будут выполняться от имени "
-"служебной учетной записи с имитацией текущего авторизованного "
-"пользователя через свойство hive.server2.proxy.user. Если используется "
-"Databricks, для аутентификации от имени текущего авторизованного "
-"пользователя применяется OAuth2. Если используется Snowflake или Google "
-"Sheets и для базы данных настроена аутентификация OAuth, запросы будут "
-"выполняться от имени текущего авторизованного пользователя с "
-"использованием его собственных учетных данных OAuth."
 
 msgid "If a metric is specified, sorting will be done based on the metric value"
 msgstr "Если выбрать меру, список значений фильтров будет отсортирован по ней"
@@ -9992,6 +10728,9 @@ msgstr "Игнорировать пустые локации"
 msgid "Ignore time"
 msgstr "Игнорировать время"
 
+msgid "Ignore unrecognized fields and import the rest"
+msgstr ""
+
 msgid "Image (PNG) embedded in email"
 msgstr "Изображение (PNG), встроенное в email"
 
@@ -10015,6 +10754,9 @@ msgstr "Импорт"
 #, python-format
 msgid "Import %s"
 msgstr "Импортировать %s"
+
+msgid "Import CSS templates"
+msgstr ""
 
 msgid "Import Error"
 msgstr "Ошибка импорта"
@@ -10058,6 +10800,19 @@ msgstr "Импортировать темы"
 #, fuzzy
 msgid "Imported"
 msgstr "Импортировано"
+
+#, python-format
+msgid "Imported %(num)d CSS template"
+msgid_plural "Imported %(num)d CSS templates"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid ""
+"Imported, but skipped fields not recognized by this version of Superset: "
+"%s"
+msgstr ""
 
 msgid "In"
 msgstr "In"
@@ -10216,6 +10971,11 @@ msgstr "Внутри сверху слева"
 msgid "Inside top right"
 msgstr "Внутри сверху справа"
 
+msgid ""
+"Install the notification bot in the approved team before delivery. You "
+"can save this alert, but delivery requires an active installation."
+msgstr ""
+
 msgid "Intensity"
 msgstr "Насыщенность"
 
@@ -10241,6 +11001,9 @@ msgstr "Столбец с концом интервала"
 
 msgid "Interval bounds"
 msgstr "Граница интервала"
+
+msgid "Interval bounds as percentages"
+msgstr ""
 
 msgid "Interval colors"
 msgstr "Цвета интервала"
@@ -10281,6 +11044,15 @@ msgstr ""
 msgid "Invalid SQL: %(error)s"
 msgstr "Некорректный SQL: %(error)s"
 
+msgid "Invalid Teams deployment configuration"
+msgstr ""
+
+msgid "Invalid Teams recipient configuration"
+msgstr ""
+
+msgid "Invalid Tree export parent ID column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Invalid ad-hoc metric %(label)s: `expressionType` is missing"
@@ -10295,6 +11067,10 @@ msgstr "Неверный сертификат"
 
 msgid "Invalid color"
 msgstr "Некорректный цвет"
+
+#, python-format
+msgid "Invalid column or metric name: %(column)s"
+msgstr ""
 
 msgid ""
 "Invalid connection string, a valid string usually follows: "
@@ -10330,8 +11106,16 @@ msgstr "Некорректная агрегатная функция: %(operator
 msgid "Invalid currency code in saved metrics"
 msgstr "Некорректный код валюты в сохраненных мерах"
 
+#, python-format
+msgid "Invalid dashboard id: %(id)s"
+msgstr ""
+
 msgid "Invalid date/timestamp format"
 msgstr "Недопустимый формат даты-времени"
+
+#, python-format
+msgid "Invalid default time filter: %(range)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -10374,6 +11158,10 @@ msgstr "Недопустимые долгота/широта"
 #, python-format
 msgid "Invalid metric object: %(metric)s"
 msgstr "Некорректная мера: %(metric)s"
+
+#, python-format
+msgid "Invalid metric or column: %(error)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10433,6 +11221,10 @@ msgstr "Недопустимое значение временного филь�
 #, fuzzy, python-format
 msgid "Invalid time range boundary for resample: %(value)s"
 msgstr "Недопустимая граница временного диапазона для ресемплирования: %(value)s"
+
+#, python-format
+msgid "Invalid time range for %(column)s: %(message)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10505,6 +11297,9 @@ msgstr "Ошибка 1000 - Источник данных слишком вел�
 
 msgid "Issue 1001 - The database is under an unusual load."
 msgstr "Ошибка 1001 - Нетипичная загрузка базы данных"
+
+msgid "It was published, discarded or expired, or it belongs to someone else."
+msgstr ""
 
 msgid ""
 "It won't be removed even if empty. It won't be shown in chart editing "
@@ -10581,6 +11376,9 @@ msgstr ""
 "Преобразование выполняется в ином контексте и в иное время, чем запрос "
 "диаграммы, поэтому шаблон был бы обработан иначе."
 
+msgid "Join"
+msgstr ""
+
 msgid "July"
 msgstr "Июль"
 
@@ -10602,6 +11400,9 @@ msgstr "Ключ"
 #, fuzzy
 msgid "Key Prefix"
 msgstr "Префикс"
+
+msgid "Key pair"
+msgstr ""
 
 msgid "Keyboard shortcuts"
 msgstr "Горячие клавиши"
@@ -10627,6 +11428,12 @@ msgstr "Содержимое метки"
 
 msgid "Label Line"
 msgstr "Выноска"
+
+msgid "Label Max Width"
+msgstr ""
+
+msgid "Label Overflow"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es]
 #, fuzzy
@@ -10963,6 +11770,27 @@ msgstr "Меньше или равно (<=)"
 msgid "Less than (<)"
 msgstr "Меньше (<)"
 
+#, python-format
+msgid "Level %(number)s"
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s is missing: %(fields)s."
+msgstr ""
+
+#, python-format
+msgid "Level %(number)s: %(field)s can't be the level's own ID column."
+msgstr ""
+
+#, python-format
+msgid ""
+"Level %(number)s: with \"Apply date filter to children\" on, its time "
+"column must be one of its Columns or Detail fields."
+msgstr ""
+
+msgid "Levels"
+msgstr ""
+
 msgid "Liberty (OpenFreeMap)"
 msgstr "Liberty (OpenFreeMap)"
 
@@ -11096,11 +11924,21 @@ msgstr "Столбец с линиями"
 msgid "Lines encoding"
 msgstr "Кодирование линий"
 
+msgid "Link"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
 #, fuzzy
 msgid "Link Copied!"
 msgstr "Ссылка скопирована!"
+
+#, python-format
+msgid "Linked to %(parent)s by"
+msgstr ""
+
+msgid "Linked to parent by"
+msgstr ""
 
 msgid "List"
 msgstr "Список"
@@ -11141,6 +11979,15 @@ msgstr "Список обновлен"
 msgid "List view"
 msgstr "Список пользователей"
 
+msgid "Literal filters require scalar values"
+msgstr ""
+
+msgid "Literal membership filters require a non-empty list of scalar values"
+msgstr ""
+
+msgid "Literal substring filters require a string column and value"
+msgstr ""
+
 msgid "Live render"
 msgstr "Мгновенная отрисовка"
 
@@ -11166,6 +12013,10 @@ msgstr "Загружено из семантического кэша"
 msgid "Loading"
 msgstr "Загрузка"
 
+#, python-format
+msgid "Loading %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Loading dependent semantic views"
@@ -11189,6 +12040,9 @@ msgstr "Загрузка типов семантических слоёв…"
 #, fuzzy
 msgid "Loading semantic layers…"
 msgstr "Загрузка семантических слоёв…"
+
+msgid "Loading the view shared with you…"
+msgstr ""
 
 msgid "Loading timezones..."
 msgstr "Загрузка часовых поясов..."
@@ -11234,9 +12088,6 @@ msgstr "Логарифмическая ось X"
 
 msgid "Logarithmic y-axis"
 msgstr "Логарифмическая ось Y"
-
-msgid "Login"
-msgstr "Вход в систему"
 
 msgid "Login count"
 msgstr "Количество входов"
@@ -11330,6 +12181,9 @@ msgstr "Основной"
 msgid "Main navigation"
 msgstr "Навигация"
 
+msgid "Make draft"
+msgstr ""
+
 msgid ""
 "Make sure that the controls are configured properly and the datasource "
 "contains data for the selected time range"
@@ -11339,6 +12193,9 @@ msgstr ""
 
 msgid "Make the x-axis categorical"
 msgstr "Сделать ось X категориальной"
+
+msgid "Make this dashboard a draft?"
+msgstr ""
 
 msgid ""
 "Malformed request. slice_id or table_name and db_name arguments are "
@@ -11373,9 +12230,6 @@ msgstr ""
 "Управляйте фильтрами и настройками для задания области применения, "
 "описаний и ограничений. Создавайте новые элементы для более глубокого "
 "анализа дашборда."
-
-msgid "Manage your databases"
-msgstr "Управляйте своими базами данных"
 
 msgid "Mandatory"
 msgstr "Обязательно"
@@ -11478,6 +12332,17 @@ msgstr ""
 "Помечает диаграммы, созданные через географический контракт MCP, чтобы "
 "Explore сохранял их проверки валидации."
 
+msgid ""
+"Marks the column as a time column for time range filters and time grains."
+" If the column type in the database is not a date or timestamp, set a "
+"Datetime format below: for strings it sets how time range filter values "
+"are written, and for epoch numbers (epoch_s, epoch_ms, epoch_us) it "
+"converts them to timestamps. A Datetime format does not convert a string "
+"column, so on some databases a time grain on it can fail or return wrong "
+"results; a calculated column that casts the value to a timestamp avoids "
+"this."
+msgstr ""
+
 msgid "Markup type"
 msgstr "Тип разметки"
 
@@ -11498,6 +12363,9 @@ msgid_plural "Matched %(rows)s sampled rows across %(partitions)s partitions"
 msgstr[0] "Найдено совпадений в %(rows)s выбранной строке в %(partitions)s партиции"
 msgstr[1] "Найдено совпадений в %(rows)s выбранных строках в %(partitions)s партициях"
 msgstr[2] "Найдено совпадений в %(rows)s выбранных строках в %(partitions)s партициях"
+
+msgid "Materialize cluster to run queries on."
+msgstr ""
 
 msgid "Matrixify"
 msgstr "Матричное расположение"
@@ -11522,6 +12390,9 @@ msgstr "Верхняя граница должна быть больше ниж�
 #, fuzzy
 msgid "Max bound should be greater than target value"
 msgstr "Верхняя граница должна быть больше целевого значения"
+
+msgid "Max from metric"
+msgstr ""
 
 msgid "Max value"
 msgstr "Максимум"
@@ -11572,8 +12443,15 @@ msgstr ""
 msgid "Maximum value"
 msgstr "Максимум"
 
-msgid "Maximum value on the gauge axis"
-msgstr "Максимальное значение индикатора"
+msgid ""
+"Maximum value on the gauge axis. Ignored when Max from metric returns a "
+"value."
+msgstr ""
+
+msgid ""
+"Maximum width (in pixels) of each line of a slice label. Set to 0 for no "
+"limit."
+msgstr ""
 
 #, fuzzy
 msgid "Maximum width size of the path, in pixels or meters."
@@ -11710,6 +12588,9 @@ msgstr "Показатель, отображаемый в правой част�
 msgid "Metric factor change from `since` to `until`"
 msgstr "Коэффициент изменения меры с `до` до `после`"
 
+msgid "Metric for hexagon elevation/color"
+msgstr ""
+
 msgid "Metric for node values"
 msgstr "Мера для значений элементов"
 
@@ -11819,6 +12700,9 @@ msgstr "Нижняя граница должна быть меньше верх�
 msgid "Min bound should be smaller than target value"
 msgstr "Нижняя граница должна быть меньше целевого значения"
 
+msgid "Min from metric"
+msgstr ""
+
 msgid "Min periods"
 msgstr "Минимальный период"
 
@@ -11900,8 +12784,10 @@ msgstr "Минимум"
 msgid "Minimum value for label to be displayed on graph."
 msgstr "Минимальное значение метки для отображения на диаграмме"
 
-msgid "Minimum value on the gauge axis"
-msgstr "Минимальное значение индикатора"
+msgid ""
+"Minimum value on the gauge axis. Ignored when Min from metric returns a "
+"value."
+msgstr ""
 
 #, fuzzy
 msgid "Minimum width size of the path, in pixels or meters."
@@ -12031,6 +12917,12 @@ msgstr "Переместить сопоставление на этот стол
 msgid "Move only"
 msgstr "Только перемещение"
 
+msgid "Move widget"
+msgstr ""
+
+msgid "Moved"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Moved %s '%s'"
@@ -12083,6 +12975,16 @@ msgstr ""
 
 msgid "Multiplier"
 msgstr "Мультипликатор"
+
+msgid "Multiplier for hexagon elevation"
+msgstr ""
+
+#, python-format
+msgid ""
+"Multiplies the automatically chosen kernel bandwidth. Higher values give "
+"a smoother curve; lower values follow the data more closely. Must be "
+"between %s and %s."
+msgstr ""
 
 msgid ""
 "Must be a chart editor to overwrite this chart. Save as a new chart "
@@ -12139,6 +13041,12 @@ msgstr "Числовой (NUMERIC/DECIMAL)"
 msgid "Name"
 msgstr "Имя"
 
+msgid "Name a group of items at this level."
+msgstr ""
+
+msgid "Name cannot consist of whitespace only."
+msgstr ""
+
 msgid "Name is required"
 msgstr "Имя обязательно"
 
@@ -12166,6 +13074,9 @@ msgstr "Имя конечных вершин"
 msgid "Name of your tag"
 msgstr "Назовите тег"
 
+msgid "Name one item at this level."
+msgstr ""
+
 msgid ""
 "Name used for the candlestick series in the legend and tooltip when no "
 "series dimension is set."
@@ -12178,6 +13089,11 @@ msgstr "Назовите базу данных"
 
 msgid "Name your folder and to edit it later, click on the folder name"
 msgstr "Назовите папку, а для редактирования позже нажмите на ее имя"
+
+msgid ""
+"Named instances can't be entered as the host. Enter only the host and the"
+" port the instance listens on, or connect with a SQLAlchemy URI instead."
+msgstr ""
 
 msgid "Native filter column is required"
 msgstr "Столбец для встроенного фильтра обязателен"
@@ -12254,8 +13170,21 @@ msgstr "Диаграмма Найтингейл"
 msgid "Nightingale Rose Chart"
 msgstr "Диаграмма \"Роза Найтингейл\""
 
+msgid ""
+"Nightingale Rose is not yet supported on semantic views. Use a Line or "
+"Bar chart."
+msgstr ""
+
 msgid "No"
 msgstr "Нет"
+
+#, python-format
+msgid "No %s"
+msgstr ""
+
+#, python-format
+msgid "No %s in the selected range"
+msgstr ""
 
 #, python-format
 msgid "No %s yet"
@@ -12303,6 +13232,9 @@ msgstr "Пока нет аннотаций"
 
 msgid "No applied filters"
 msgstr "Фильтры не применены"
+
+msgid "No approved Teams destinations are configured. Contact your administrator."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -12369,17 +13301,17 @@ msgstr "Данные не найдены"
 msgid "No data in file"
 msgstr "В файле нет данных"
 
-msgid "No databases available"
-msgstr "Нет доступных баз данных"
-
-msgid "No databases match your search"
-msgstr "Нет баз данных, удовлетворяющих вашему поиску"
-
 msgid "No description available."
 msgstr "Описание отсутствует"
 
+msgid "No ending is available for this secret."
+msgstr ""
+
 msgid "No entities have this tag currently assigned"
 msgstr "Нет объектов, помеченных этим тегом"
+
+msgid "No extension provides a page with this name."
+msgstr ""
 
 msgid "No filter"
 msgstr "Без фильтрации"
@@ -12536,6 +13468,14 @@ msgstr ""
 "Вам не доступны семантические слои. Попросите администратора настроить "
 "семантический слой или предоставить вам доступ к нему."
 
+#, python-format
+msgid "No semantic views were archived because alerts or reports depend on %s."
+msgstr ""
+
+#, python-format
+msgid "No semantic views were deleted because other assets depend on %s."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "No sort (original order)"
@@ -12684,8 +13624,14 @@ msgstr "Не добавлено ни на один дашборд"
 msgid "Not all required fields are complete. Please provide the following:"
 msgstr "Заполнены не все обязательные поля:"
 
+msgid "Not authorized"
+msgstr ""
+
 msgid "Not available"
 msgstr "Не доступно"
+
+msgid "Not available while editing. Save or discard your changes to export."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -12709,6 +13655,10 @@ msgstr "Not in"
 msgid "Not in this dataset, so viewers will not see: %s"
 msgstr "Отсутствует в этом наборе данных, поэтому зрители не увидят: %s"
 
+#, python-format
+msgid "Not in this dataset: %s."
+msgstr ""
+
 msgid "Not null"
 msgstr "Не пусто"
 
@@ -12728,6 +13678,9 @@ msgstr "Не актуально"
 
 msgid "Nothing here yet"
 msgstr "Здесь пока ничего нет"
+
+msgid "Nothing to save yet"
+msgstr ""
 
 msgid "Nothing triggered"
 msgstr "Не срабатывало"
@@ -13017,6 +13970,11 @@ msgstr ""
 msgid "Only exact match is available for non-string columns."
 msgstr "Для нетекстовых столбцов доступно только точное совпадение."
 
+msgid ""
+"Only needed when the server uses a private CA or a self-signed "
+"certificate. Paste the CA_BUNDLE contents."
+msgstr ""
+
 msgid "Only proceed if you trust the destination or its source."
 msgstr "Продолжайте только если вы доверяете назначению или его источнику."
 
@@ -13032,6 +13990,10 @@ msgstr "Поддерживаются только одиночные запро�
 
 msgid "Only the default catalog is supported for this connection"
 msgstr "Для этого подключения поддерживается только каталог по умолчанию"
+
+#, python-format
+msgid "Only the ending of secrets with at least %s characters is shown."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -13117,6 +14079,12 @@ msgstr "Открыть в SQL Lab"
 msgid "Open in SQL lab"
 msgstr "Открыть в SQL Lab"
 
+msgid "Open in Superset"
+msgstr ""
+
+msgid "Open page"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, ja]
 #, fuzzy
 msgid "Open price"
@@ -13127,6 +14095,9 @@ msgstr "Открыть в SQL Lab"
 
 msgid "Opening value for each period."
 msgstr "Значение открытия за каждый период."
+
+msgid "Opens a page contributed by an extension."
+msgstr ""
 
 msgid ""
 "Operate the database in asynchronous mode, meaning that the queries are "
@@ -13146,12 +14117,23 @@ msgstr "Оператор"
 msgid "Operator undefined for aggregator: %(name)s"
 msgstr "Оператор не определен для агрегатора: %(name)s"
 
+#, python-format
+msgid ""
+"Opteryx rejected the client credentials: %(detail)s. Check the client ID "
+"and secret."
+msgstr ""
+
 msgid ""
 "Optional CA_BUNDLE contents to validate HTTPS requests. Only available on"
 " certain database engines."
 msgstr ""
 "Необязательное содержимое CA_BUNDLE для валидации HTTPS запросов. "
 "Доступно только в определенных драйверах баз данных."
+
+msgid ""
+"Optional custom color for each range band, e.g. to match a brand palette."
+" Bands left unset use the default shading."
+msgstr ""
 
 msgid "Optional d3 date format string"
 msgstr "Формат временной строки"
@@ -13166,6 +14148,14 @@ msgstr ""
 "Необязательное измерение, которое разбивает график на несколько свечных "
 "рядов."
 
+msgid "Optional if your workgroup sets a result location."
+msgstr ""
+
+msgid ""
+"Optional metric drawn as a target tick on each row, using that row's own "
+"value, e.g. a per-region quota."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid ""
@@ -13175,6 +14165,18 @@ msgstr ""
 "Необязательный показатель, используемый для масштабирования размера "
 "каждой точки. Площади точек масштабируются линейно между минимальным и "
 "максимальным размером точки."
+
+msgid ""
+"Optional metric whose value sets the end of the gauge axis, e.g. a target"
+" or capacity. Overrides Max when it returns a number. With Group by, all "
+"gauges share one axis, so the largest value across groups is used."
+msgstr ""
+
+msgid ""
+"Optional metric whose value sets the start of the gauge axis. Overrides "
+"Min when it returns a number. With Group by, the smallest value across "
+"groups is used."
+msgstr ""
 
 msgid "Optional name of the data column."
 msgstr "Столбец с именами элементов (необязательно)"
@@ -13198,6 +14200,9 @@ msgstr ""
 "один цвет усиливается и ослабевает. Для «% от столбца» с «Суммой столбца»"
 " вычисленный центр должен по-прежнему попадать в диапазон цветов; в "
 "противном случае правило использует свой единственный цвет."
+
+msgid "Optional: CA certificate (PEM)"
+msgstr ""
 
 msgid "Options"
 msgstr "Опции"
@@ -13407,8 +14412,16 @@ msgstr "Размер страницы"
 msgid "Page navigation"
 msgstr "Навигация"
 
+msgid "Page not found"
+msgstr ""
+
 msgid "Paired t-test Table"
 msgstr "Таблица парного t-теста"
+
+msgid ""
+"Paired t-test is not yet supported on semantic views. Use a Table chart "
+"to inspect the metric by time."
+msgstr ""
 
 msgid "Pandas resample method"
 msgstr "Метод ресемплирования данных библиотеки Pandas"
@@ -13494,6 +14507,11 @@ msgstr ""
 "преобразования его значения для проверки."
 
 msgid ""
+"Partition time-series options are not yet supported on semantic views. "
+"Choose \"Not Time Series\" or use a Line or Bar chart."
+msgstr ""
+
+msgid ""
 "Partitions whose height to parent height proportions are below this value"
 " are pruned"
 msgstr ""
@@ -13521,6 +14539,9 @@ msgstr "Вставить"
 
 msgid "Paste Private Key here"
 msgstr "Вставьте сюда приватный ключ"
+
+msgid "Paste a new token into Secure extra and click Finish."
+msgstr ""
 
 msgid "Paste content of service credentials JSON file here"
 msgstr "Скопировать и вставить JSON-файл сервисного аккаунта сюда"
@@ -13595,6 +14616,33 @@ msgstr "Процентный порог"
 msgid "Percentages"
 msgstr "Проценты"
 
+msgid "Percentages over the row limit do not support rollups."
+msgstr ""
+
+#, python-format
+msgid ""
+"Percentages over the row limit need the totals of the first %(row_limit)s"
+" rows, and none were computed."
+msgstr ""
+
+msgid ""
+"Percentages over the row limit of a paged table are not supported on this"
+" database."
+msgstr ""
+
+#, python-format
+msgid ""
+"Percentages over the row limit of a paged table can be computed for at "
+"most %(max_rows)s rows on this datasource. Lower the row limit, or "
+"compute percentages over all records."
+msgstr ""
+
+msgid ""
+"Percentages over the row limit of a paged table cannot be combined with "
+"time comparison. Compute percentages over all records, or turn off server"
+" pagination."
+msgstr ""
+
 msgid "Performance"
 msgstr "Производительность"
 
@@ -13641,6 +14689,12 @@ msgstr "Физический"
 
 msgid "Physical (table or view)"
 msgstr "Физический (таблица или представление)"
+
+msgid ""
+"Pick a color for each interval band defined above by its upper bound. "
+"Charts saved with the legacy 1-indexed \"Interval colors\" text field "
+"keep following the chosen color scheme until an interval color is edited."
+msgstr ""
 
 msgid "Pick a dimension from which categorical colors are defined"
 msgstr "Выберите измерение, на основе которого определяются категориальные цвета"
@@ -13701,6 +14755,22 @@ msgstr "Режим сводной таблицы"
 msgid "Pivot Table"
 msgstr "Сводная таблица"
 
+msgid ""
+"Pivot Table has too many rollup levels for a semantic view. Remove row or"
+" column dimensions and try again."
+msgstr ""
+
+msgid ""
+"Pivot Table level reached the row limit on a semantic view; it may be "
+"complete or truncated. Add filters or remove row or column dimensions and"
+" try again."
+msgstr ""
+
+msgid ""
+"Pivot Table pagination is not supported on semantic views. Clear the row "
+"offset and try again."
+msgstr ""
+
 msgid "Pivot operation must include at least one aggregate"
 msgstr "Для операции pivot нужен хотя бы один агрегат"
 
@@ -13723,6 +14793,9 @@ msgstr "Высота каждого ряда (в пикселях)"
 
 msgid "Pixels"
 msgstr "Пиксели"
+
+msgid "Placements you edited were changed since your revision."
+msgstr ""
 
 msgid "Plain"
 msgstr "Простой"
@@ -13819,11 +14892,6 @@ msgstr "Укажите обе границы времени (С и По)"
 msgid "Please re-enter the password."
 msgstr "Пожалуйста, введите пароль еще раз"
 
-msgid "Please re-export your file and try importing again"
-msgstr ""
-"Пожалуйста, экспортируйте файл снова и попробуйте импортировать его еще "
-"раз"
-
 msgid "Please reach out to the Chart Editor for assistance."
 msgid_plural "Please reach out to the Chart Editors for assistance."
 msgstr[0] "Обратитесь к редактору графика за помощью."
@@ -13877,6 +14945,9 @@ msgstr ""
 
 msgid "Plugins"
 msgstr "Плагины"
+
+msgid "Plural name"
+msgstr ""
 
 #, fuzzy
 msgid "Point Cluster Map"
@@ -14080,6 +15151,12 @@ msgstr "Приватный ключ и пароль"
 msgid "Private Key Password"
 msgstr "Пароль приватного ключа"
 
+msgid "Private key (PEM)"
+msgstr ""
+
+msgid "Private key passphrase (optional)"
+msgstr ""
+
 msgid "Proceed"
 msgstr "Продолжить"
 
@@ -14240,6 +15317,9 @@ msgstr "Поля ввода диапазона"
 msgid "Range Type"
 msgstr "Тип диапазона"
 
+msgid "Range colors"
+msgstr ""
+
 msgid "Range filter"
 msgstr "Диапазон"
 
@@ -14254,6 +15334,10 @@ msgstr "Тип диапазона"
 
 msgid "Ranges"
 msgstr "Диапазоны"
+
+#, no-python-format
+msgid "Ranges as % of target"
+msgstr ""
 
 msgid "Ranking"
 msgstr "Ранжирование"
@@ -14276,6 +15360,14 @@ msgstr ""
 msgid "Raw records"
 msgstr "Сырые записи"
 
+msgid "Re-enter the access token when changing the connection destination."
+msgstr ""
+
+msgid ""
+"Re-export the assets from a compatible Superset version, then retry with "
+"the new file."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Re-pick fields"
@@ -14286,10 +15378,26 @@ msgstr "Выбрать поля заново"
 msgid "Re-pick fields for this chart"
 msgstr "Выбрать поля для этой диаграммы заново"
 
+msgid "Read from the token's exp claim."
+msgstr ""
+
+msgid ""
+"Read interval bounds as percentages of the axis range, e.g. 50,80,100, so"
+" the colored intervals follow a min or max that comes from a metric."
+msgstr ""
+
+msgid ""
+"Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
+"bands scale with each row. Requires Target from metric."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Rearranged layout"
 msgstr "Макет перестроен"
+
+msgid "Rearranged the layout"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -14340,6 +15448,9 @@ msgstr "Прямоугольник"
 
 msgid "Recurring (every)"
 msgstr "Повторяющееся"
+
+msgid "Redo"
+msgstr ""
 
 msgid "Redo the action"
 msgstr "Повторить действие"
@@ -14397,6 +15508,9 @@ msgstr "Обновление диаграмм"
 
 msgid "Refreshing columns"
 msgstr "Обновление столбцов"
+
+msgid "Region"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -14485,6 +15599,9 @@ msgstr "Удалить системную светлую тему"
 msgid "Remove color mapping"
 msgstr "Удалить сопоставление цветов"
 
+msgid "Remove condition"
+msgstr ""
+
 msgid "Remove cross-filter"
 msgstr "Удалить кросс-фильтр"
 
@@ -14496,6 +15613,9 @@ msgstr "Удалить настройку"
 #, fuzzy
 msgid "Remove dependency"
 msgstr "Удалить зависимость"
+
+msgid "Remove embedded guest credentials"
+msgstr ""
 
 msgid "Remove filter"
 msgstr "Удалить фильтр"
@@ -14510,6 +15630,13 @@ msgstr "Удалить группу"
 
 msgid "Remove item"
 msgstr "Удалить элемент"
+
+msgid "Remove level"
+msgstr ""
+
+#, python-format
+msgid "Remove level %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -14538,10 +15665,23 @@ msgstr "Удалить запрос из истории"
 msgid "Remove sheet"
 msgstr "Удалить лист"
 
+msgid "Remove widget"
+msgstr ""
+
+msgid "Removed"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Removed %s '%s'"
 msgstr "Удалён %s «%s»"
+
+#, python-format
+msgid "Removed %s widget"
+msgid_plural "Removed %s widgets"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -14593,6 +15733,10 @@ msgstr "Переименовать вкладку"
 msgid "Renamed chart"
 msgstr "Диаграмма переименована"
 
+#, python-format
+msgid "Renamed to “%s”"
+msgstr ""
+
 msgid "Render HTML"
 msgstr "Отрисовать HTML"
 
@@ -14620,6 +15764,10 @@ msgstr ""
 
 msgid "Report"
 msgstr "Отчет"
+
+#, python-format
+msgid "Report \"%(alertName)s\" triggered successfully"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -14861,6 +16009,11 @@ msgstr ""
 "Требуется для зеркалирования фильтров диапазона, включая временной "
 "диапазон."
 
+msgid ""
+"Requires an OAuth2 client ID and secret, and “Impersonate logged in user”"
+" (Advanced → Security)."
+msgstr ""
+
 msgid "Resample"
 msgstr "Ресемплирование (изменение частоты данных)"
 
@@ -14910,6 +16063,9 @@ msgstr "Сброс пароля"
 msgid "Reset state"
 msgstr "Сбросить текущее состояние"
 
+msgid "Reset to default datetime column"
+msgstr ""
+
 msgid "Reset to default folders?"
 msgstr "Сбросить папки к значениям по умолчанию?"
 
@@ -14920,6 +16076,16 @@ msgstr "Сброс пароля %(app_name)s"
 
 msgid "Resize"
 msgstr "Изменить размер"
+
+msgid "Resize column"
+msgstr ""
+
+#, python-format
+msgid "Resize widget from the %s corner"
+msgstr ""
+
+msgid "Resized"
+msgstr ""
 
 msgid "Resource already has an attached report."
 msgstr "Для этого компонента уже создан отчет"
@@ -14943,6 +16109,24 @@ msgstr "Восстановить эту версию"
 msgid "Restore this version?"
 msgstr "Восстановить эту версию?"
 
+#, python-format
+msgid "Restored %s"
+msgstr ""
+
+#, python-format
+msgid ""
+"Restored %s; %s widget no longer exists or is no longer yours to place, "
+"so it was left out."
+msgid_plural ""
+"Restored %s; %s widgets no longer exist or are no longer yours to place, "
+"so they were left out."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+msgid "Restored an earlier version"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Restored to '%s' version"
@@ -14958,6 +16142,10 @@ msgstr "Восстановлена версия %s"
 msgid "Restored version"
 msgstr "Восстановленная версия"
 
+#, python-format
+msgid "Restored version %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Restored version · %s"
@@ -14971,6 +16159,27 @@ msgid ""
 msgstr ""
 "При восстановлении создаётся новая версия. История существующих версий "
 "сохранится."
+
+msgid ""
+"Restoring saves a new version, so no history is lost. Drafts started "
+"before the restore can no longer be published."
+msgstr ""
+
+#, python-format
+msgid ""
+"Restoring will remove %s chart added after this version from this "
+"dashboard. The chart itself will not be deleted."
+msgid_plural ""
+"Restoring will remove %s charts added after this version from this "
+"dashboard. The charts themselves will not be deleted."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+msgid ""
+"Result aggregation is not supported for Pivot Tables on semantic views. "
+"Set Aggregation function to \"Use metric definition\"."
+msgstr ""
 
 msgid "Results"
 msgstr "Результаты"
@@ -14993,6 +16202,9 @@ msgstr "Повторить"
 
 msgid "Retry fetching results"
 msgstr "Повторить запрос"
+
+msgid "Retry filter"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -15202,6 +16414,12 @@ msgstr "Вертикальное расположение (строки)"
 msgid "Rows per page, 0 means no pagination"
 msgstr "Строчек на странице, 0 означает все строки"
 
+msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows shown per parent"
+msgstr ""
+
 msgid "Rows subtotal position"
 msgstr "Расположение подытогов для строк"
 
@@ -15275,6 +16493,15 @@ msgstr "Выполняется"
 #, python-format
 msgid "Running block %(block_num)s out of %(block_count)s"
 msgstr "Выполняется блок %(block_num)s из %(block_count)s"
+
+msgid ""
+"S3 location where Athena query results are stored, e.g. s3://my-bucket"
+"/athena-results/. Can be left empty when the work group defines a query "
+"result location or uses managed query results."
+msgstr ""
+
+msgid "S3 query results location"
+msgstr ""
 
 msgid "SAT"
 msgstr "СБ"
@@ -15573,6 +16800,13 @@ msgstr "Сохраненный запрос не найден"
 msgid "Saved query parameters are invalid."
 msgstr "Сохраненные параметры запроса недопустимы"
 
+msgid ""
+"Saved semantic selections use a different identity format. Reset the "
+"chart selections, explicitly reselect its metrics and dimensions, and "
+"save the chart. Display titles cannot be automatically mapped to member "
+"IDs."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -15588,6 +16822,9 @@ msgstr ""
 " автоматически. Для API-запросов выберите текущие идентификаторы "
 "элементов и передайте semantic_selection_version из метаданных источника "
 "данных или MCP list_metrics."
+
+msgid "Saving your changes…"
+msgstr ""
 
 msgid "Saving..."
 msgstr "Сохранение..."
@@ -15758,14 +16995,23 @@ msgstr "Поиск столбцов..."
 msgid "Search editors"
 msgstr "Искать редакторов"
 
+msgid "Search groups"
+msgstr ""
+
 msgid "Search in filters"
 msgstr "Поиск в фильтрах"
 
 msgid "Search metrics by key or label"
 msgstr "Поиск мер по ключу или имени"
 
+msgid "Search rules"
+msgstr ""
+
 msgid "Search tags"
 msgstr "Поиск тегов"
+
+msgid "Search users"
+msgstr ""
 
 msgid "Search viewers"
 msgstr "Искать наблюдателей"
@@ -15779,8 +17025,26 @@ msgstr "Поиск..."
 msgid "Searches all text fields: Name, Description, Database & Schema"
 msgstr "Поиск по всем текстовым полям: название, описание, база данных и схема"
 
+msgid "Searches first name, last name, username and email"
+msgstr ""
+
+msgid "Searches name, description, group key and clause"
+msgstr ""
+
+msgid "Searches name, label and description"
+msgstr ""
+
+msgid "Searches username, first name, last name and email"
+msgstr ""
+
 msgid "Second"
 msgstr "Секунда"
+
+msgid "Second column"
+msgstr ""
+
+msgid "Second operator"
+msgstr ""
 
 msgid "Secondary"
 msgstr "Вторичная"
@@ -15790,6 +17054,9 @@ msgstr "Вторичная мера"
 
 msgid "Secondary currency format"
 msgstr "Формат валюты вторичной оси"
+
+msgid "Secondary text"
+msgstr ""
 
 msgid "Secondary y-axis Bounds"
 msgstr "Границы вторичной оси Y"
@@ -15806,6 +17073,10 @@ msgstr "Секунд %s"
 
 msgid "Secure extra"
 msgstr "Безопасность"
+
+#, python-format
+msgid "Secure extra isn't valid JSON, so the new %s can't be saved yet."
+msgstr ""
 
 msgid "Security"
 msgstr "Безопасность"
@@ -15883,6 +17154,9 @@ msgstr "Выберите столбец"
 
 msgid "Select a dashboard"
 msgstr "Выбрать дашборд"
+
+msgid "Select a data connection"
+msgstr ""
 
 msgid "Select a database"
 msgstr "Выберите базу данных"
@@ -15964,6 +17238,9 @@ msgstr "Выбрать все данные"
 
 msgid "Select all items"
 msgstr "Выбрать все записи"
+
+msgid "Select an approved Teams channel"
+msgstr ""
 
 msgid "Select catalog or type to search catalogs"
 msgstr "Выберите каталог или введите его имя"
@@ -16053,6 +17330,9 @@ msgstr "Выбрать редакторов"
 
 msgid "Select file"
 msgstr "Выбрать файл"
+
+msgid "Select files"
+msgstr ""
 
 msgid "Select filter"
 msgstr "Селектор"
@@ -16310,6 +17590,9 @@ msgstr "Представления аннотаций"
 msgid "Semantic cache"
 msgstr "Семантический кэш"
 
+msgid "Semantic colors"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
@@ -16370,11 +17653,17 @@ msgstr[2] ""
 "Семантический источник используется %(count)s зависимыми объектами и не "
 "может быть удалён."
 
+msgid "Semantic view"
+msgstr ""
+
 msgid "Semantic view could not be created."
 msgstr "Не удалось создать представление аннотаций"
 
 msgid "Semantic view could not be deleted."
 msgstr "Не удалось удалить представление аннотаций"
+
+msgid "Semantic view could not be restored."
+msgstr ""
 
 msgid "Semantic view could not be updated."
 msgstr "Не удалось обновить представление аннотаций"
@@ -16406,6 +17695,9 @@ msgid "Semantic views cannot enforce guest row-level security rules."
 msgstr ""
 "Семантические представления не могут применять гостевые правила "
 "безопасности на уровне строк."
+
+msgid "Semantic views in this layer"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -16818,6 +18110,9 @@ msgstr ""
 msgid "Show info tooltip"
 msgstr "Показать подсказку"
 
+msgid "Show inner box"
+msgstr ""
+
 msgid "Show label"
 msgstr "Показывать метку"
 
@@ -16912,6 +18207,9 @@ msgstr "Показывать основные деления на осях."
 #, fuzzy
 msgid "Show the numbers along the value axis."
 msgstr "Показывать числа вдоль оси значений."
+
+msgid "Show the published canvas"
+msgstr ""
 
 msgid "Show total"
 msgstr "Показать общий итог"
@@ -17057,6 +18355,9 @@ msgstr "Требуется кол-во пропуска строк"
 msgid "Skip spaces after delimiter"
 msgstr "Пропускать пробелы после разделителя"
 
+msgid "Skip to main content"
+msgstr ""
+
 #, python-format
 msgid "Skipped %d system themes that cannot be deleted"
 msgstr "Пропущено %d системных тем, которые нельзя удалить"
@@ -17193,6 +18494,9 @@ msgstr ""
 " после того, как вы его открыли. Сохранение отменило бы эти изменения, "
 "поэтому оно было отменено. Скопируйте свои правки, закройте это окно и "
 "снова откройте датасет, чтобы применить их повторно."
+
+msgid "Something went wrong"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -17379,6 +18683,9 @@ msgstr "Спарклайн"
 
 msgid "Spatial"
 msgstr "Пространственный"
+
+msgid "Spatial Index"
+msgstr ""
 
 msgid "Specific Date/Time"
 msgstr "Конкретная дата/время"
@@ -17585,6 +18892,10 @@ msgstr ""
 "Ключ хранилища превышает максимально допустимую длину в %(max_length)d "
 "символов."
 
+#, python-format
+msgid "Stored at %s. Edits to Secure extra above are not reflected until saved."
+msgstr ""
+
 msgid "Stream"
 msgstr "Поток"
 
@@ -17747,6 +19058,11 @@ msgstr "Документация Superset Embedded SDK."
 msgid "Superset chart"
 msgstr "Диаграмма Superset"
 
+msgid ""
+"Superset could not reach the database. Check the host, port, network "
+"access, and database availability, then retry the import."
+msgstr ""
+
 msgid "Superset docs link"
 msgstr "Ссылка на документацию Superset"
 
@@ -17755,6 +19071,11 @@ msgstr "Superset столкнулся с ошибкой во время выпо
 
 msgid "Superset encountered an unexpected error."
 msgstr "Superset столкнулся с неожиданной ошибкой"
+
+msgid ""
+"Superset needs at least one active administrator, and this is the last "
+"one."
+msgstr ""
 
 msgid "Supported databases"
 msgstr "Поддерживаемые базы данных"
@@ -17986,6 +19307,9 @@ msgstr "Целевой цвет"
 msgid "Target category"
 msgstr "Целевая категория"
 
+msgid "Target from metric"
+msgstr ""
+
 msgid "Target value"
 msgstr "Целевое значение"
 
@@ -18029,6 +19353,32 @@ msgstr "Задачи"
 # sr_Latn]
 msgid "Tasks will appear here as background operations are executed."
 msgstr "Задачи появятся здесь по мере выполнения фоновых операций."
+
+msgid ""
+"Teams delivery is unavailable. Contact your administrator to check the "
+"integration configuration and optional Teams dependency."
+msgstr ""
+
+msgid "Teams delivery requires an alert with attachments disabled."
+msgstr ""
+
+msgid "Teams deployment is not configured"
+msgstr ""
+
+msgid "Teams destination"
+msgstr ""
+
+msgid "Teams destination is not approved"
+msgstr ""
+
+msgid "Teams destination keys must be unique within a schedule"
+msgstr ""
+
+msgid "Teams recipients require an alert schedule"
+msgstr ""
+
+msgid "Teams recipients require disabled attachments (NONE format)"
+msgstr ""
 
 msgid "Template"
 msgstr "Шаблон"
@@ -18106,18 +19456,26 @@ msgstr "Выравнивание текста"
 msgid "Text embedded in email"
 msgstr "Текст, включенный в email"
 
+msgid "That change could not be saved."
+msgstr ""
+
+msgid "That change could not be undone."
+msgstr ""
+
+msgid "That draft could not be started."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "The %(aggregate)s aggregate is not supported on this database"
 msgstr "Агрегат %(aggregate)s не поддерживается этой базой данных"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
-# ja, pt, pt_BR, sl, zh]
-#, fuzzy, python-format
-msgid "The %(key)s in metadata_cache_timeout must be a non-negative integer."
+#, python-format
+msgid ""
+"The %(key)s in metadata_cache_timeout must be a non-negative integer, but"
+" received %(value)s. Enter a whole number of seconds (0 or greater) under"
+" Advanced > Performance."
 msgstr ""
-"Значение %(key)s в metadata_cache_timeout должно быть неотрицательным "
-"целым числом."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -18168,17 +19526,6 @@ msgstr ""
 "CTAS (CREATE TABLE AS SELECT) не содержит SELECT в конце. Проверьте "
 "запрос и попробуйте повторно выполнить его."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid ""
-"The Custom SQL metric \"%(metric)s\" is not an aggregate and can't be "
-"combined with a GROUP BY. Wrap it in an aggregate function, e.g. "
-"%(example)s."
-msgstr ""
-"Пользовательская SQL-метрика «%(metric)s» не является агрегатной и не "
-"может использоваться с GROUP BY. Оберните её в агрегатную функцию, "
-"например %(example)s."
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -18218,6 +19565,22 @@ msgstr ""
 msgid "The Length filter requires a numeric value."
 msgstr "Фильтр длины требует числового значения."
 
+#, python-format
+msgid ""
+"The PDF shows %s of %s columns. Use CSV or Excel export to get all the "
+"data."
+msgstr ""
+
+#, python-format
+msgid ""
+"The PDF shows %s of %s rows and %s of %s columns. Use CSV or Excel export"
+" to get all the data."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s rows. Use CSV or Excel export to get all the data."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "The SQL query mutator removed all executable statements from this query."
@@ -18243,8 +19606,32 @@ msgstr ""
 "соответствующей меры,\n"
 "          что обеспечивает наглядность распределения значений."
 
+msgid ""
+"The Snowflake connection could not be established. Check the account "
+"identifier, connection address, network access, and authentication "
+"settings, then retry the import."
+msgstr ""
+
+msgid ""
+"The Trino catalog to connect to (e.g. hive, iceberg). To also set a "
+"default schema, enter it as catalog/schema (e.g. hive/sales)."
+msgstr ""
+
+msgid ""
+"The Trino server's SSL certificate could not be verified. If it was "
+"issued by a private CA or is self-signed, add the CA certificate under "
+"Root certificate."
+msgstr ""
+
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "В URL отсутствуют параметры dataset_id или slice_id."
+
+msgid ""
+"The X-axis is a SQL expression, so time range filtering is not applied "
+"automatically. Without a time filter, queries may scan the entire table. "
+"Add a filter on your dataset's time column in the Filters section to "
+"limit the rows read."
+msgstr ""
 
 msgid "The X-axis is not on the filters list"
 msgstr "Ось X отсутствует в списке фильтров"
@@ -18261,6 +19648,16 @@ msgstr ""
 #, fuzzy, python-format
 msgid "The `%(field)s` field must be a string."
 msgstr "Поле `%(field)s` должно быть строкой."
+
+#, python-format
+msgid "The `%(operation)s` post-processing operation failed: %(message)s"
+msgstr ""
+
+#, python-format
+msgid ""
+"The `%(operation)s` post-processing operation references a column or "
+"level that is not in the query result: %(name)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -18282,8 +19679,40 @@ msgstr "Аннотация сохранена"
 msgid "The annotation has been updated"
 msgstr "Аннотация обновлена"
 
+msgid ""
+"The asset configuration is invalid. Review this file's fields and "
+"references. Re-export the assets from a compatible Superset version, then"
+" retry with the new file."
+msgstr ""
+
 msgid "The background color of the charts."
 msgstr "Цвет фона диаграмм."
+
+#, python-format
+msgid ""
+"The bundle is missing a %(asset_type)s required by an imported asset. Re-"
+"export the dashboard with its dependencies from a compatible Superset "
+"version, then retry."
+msgstr ""
+
+msgid "The canvas changed since this draft started; start a new draft."
+msgstr ""
+
+msgid "The canvas changed too much since your revision; reload it."
+msgstr ""
+
+#, python-format
+msgid "The canvas will be restored to %s."
+msgstr ""
+
+#, python-format
+msgid ""
+"The catalog '%(catalog)s' does not exist on this Trino server. Check the "
+"Catalog name."
+msgstr ""
+
+msgid "The catalog does not exist on this Trino server. Check the Catalog name."
+msgstr ""
 
 msgid ""
 "The category of source nodes used to assign colors. If a node is "
@@ -18291,6 +19720,9 @@ msgid ""
 msgstr ""
 "Категория исходных вершин предназначена для задания цветов. Если вершина "
 "связана более, чем с одной категорией, только первая будет использована."
+
+msgid "The chart could not be loaded."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -18372,6 +19804,13 @@ msgstr ""
 "настройками цветов в связанном дашборде.\n"
 "    Проверьте метаданные JSON в расширенных настройках."
 
+#, python-format
+msgid "The column \"%(column)s\" does not exist."
+msgstr ""
+
+msgid "The column containing H3 hexagon indices"
+msgstr ""
+
 msgid "The column header label"
 msgstr "Заголовок столбца"
 
@@ -18420,6 +19859,13 @@ msgid ""
 "unavailable."
 msgstr "Не удалось определить текущую версию. Восстановление временно недоступно."
 
+#, python-format
+msgid ""
+"The custom SQL expression %(expression)s could not be run against this "
+"dataset's database: %(error)s. Check that it only uses columns and "
+"functions this database supports."
+msgstr ""
+
 msgid "The dashboard has been saved"
 msgstr "Дашборд сохранен"
 
@@ -18449,11 +19895,32 @@ msgstr ""
 "Данные, на которых основана эта версия, больше недоступны, поэтому "
 "предварительный просмотр невозможен"
 
+msgid ""
+"The database TLS connection failed. Ask an administrator to check the "
+"certificate and connection security settings, then retry."
+msgstr ""
+
+msgid ""
+"The database account does not have the required permissions. Ask a "
+"database administrator to grant access to the required database, schema, "
+"and tables, then retry."
+msgstr ""
+
 msgid "The database columns that contains lines information"
 msgstr "Столбцы базы данных, содержащие информацию о линиях"
 
+msgid ""
+"The database connection timed out. Check database availability and "
+"network access, then retry the import."
+msgstr ""
+
 msgid "The database could not be found"
 msgstr "Не удалось найти базу данных"
+
+msgid ""
+"The database driver could not be loaded. Ask an administrator to install "
+"the required driver, then retry the import."
+msgstr ""
 
 msgid "The database is currently running too many queries."
 msgstr "В настоящий момент база данных обрабатывает слишком много запросов"
@@ -18468,6 +19935,17 @@ msgstr ""
 "База данных, указанная в этом запросе, не найдена. Обратитесь к своему "
 "администратору или попробуйте еще раз."
 
+msgid ""
+"The database rejected the connection credentials or required connection "
+"details are missing. Check the database authentication settings and test "
+"the connection, then retry the import."
+msgstr ""
+
+msgid ""
+"The database requires authorization. Open the database connection, sign "
+"in with its authentication provider, then retry the import."
+msgstr ""
+
 msgid "The database returned an unexpected error."
 msgstr "База данных вернула неожиданную ошибку"
 
@@ -18479,6 +19957,12 @@ msgstr "База данных была удалена"
 
 msgid "The database was not found."
 msgstr "Не удалось найти базу данных"
+
+#, python-format
+msgid ""
+"The dataset \"%(table)s\" does not exist or is not visible to this "
+"client. Datasets are named workspace.collection.dataset."
+msgstr ""
 
 msgid "The dataset associated with this chart no longer exists"
 msgstr "Датасет, связанный с этой диаграммой, больше не существует"
@@ -18517,6 +20001,12 @@ msgstr ""
 
 msgid "The dataset has been saved"
 msgstr "Датасет сохранен"
+
+msgid ""
+"The dataset uses a catalog that this connection does not allow. Use the "
+"connection's default catalog, or ask an administrator to enable access to"
+" the required catalog."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -18562,15 +20052,20 @@ msgstr "Отображаемое название вашего дашборда"
 msgid "The distance between cells, in pixels"
 msgstr "Расстояние между ячейками (в пикселях)"
 
-msgid ""
-"The duration of time in seconds before the cache is invalidated. Set to "
-"-1 to bypass the cache."
+msgid "The draft changed since your revision; reload it."
 msgstr ""
-"Количество секунд до истечения срока действия кэша. Значение -1 отключает"
-" кэш."
+
+msgid ""
+"The embedded guest private key could not be read. Provide a PEM private "
+"key and its correct passphrase (leave the passphrase empty for an "
+"unencrypted key)."
+msgstr ""
 
 msgid "The encoding format of the lines"
 msgstr "Формат кодирования линий"
+
+msgid "The ending is hidden because the secret is too short."
+msgstr ""
 
 msgid ""
 "The engine_params object gets unpacked into the sqlalchemy.create_engine "
@@ -18587,6 +20082,11 @@ msgid "The extension %(id)s could not be loaded."
 msgstr "Не удалось загрузить расширение %(id)s."
 
 msgid ""
+"The extension may not be installed, may be switched off, or may have "
+"failed to load. Check the browser console and the Extensions screen."
+msgstr ""
+
+msgid ""
 "The extent of the map on application start. FIT DATA automatically sets "
 "the extent so that all data points are included in the viewport. CUSTOM "
 "allows users to define the extent manually."
@@ -18597,6 +20097,16 @@ msgstr ""
 
 msgid "The feature property to use for point labels"
 msgstr "Свойство объекта, используемое для подписей точек"
+
+msgid ""
+"The filters from the link you opened could not be loaded, so this link "
+"shares the default view."
+msgstr ""
+
+msgid ""
+"The filters from this link have expired, so you’re seeing the default "
+"view."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -18609,6 +20119,12 @@ msgid ""
 "The following charts were omitted because an error occurred while "
 "exporting them:"
 msgstr "Следующие диаграммы были пропущены из-за ошибки при экспорте:"
+
+msgid ""
+"The following charts were omitted because their chart type is not yet "
+"supported on semantic views. To include them, switch each chart to a "
+"supported type such as Table, Bar or Line."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -18756,6 +20272,10 @@ msgstr "Ссылка создана, но не может быть скопир�
 msgid "The lower limit of the threshold range of the Isoband"
 msgstr "Нижняя граница диапазона порогов для изополосы"
 
+#, python-format
+msgid "The mapping returns to the default datetime column (%(column)s)."
+msgstr ""
+
 msgid ""
 "The maximum number of subdivisions of each group; lower values are pruned"
 " first"
@@ -18816,6 +20336,25 @@ msgstr "Название слоя, как указано в GetCapabilities"
 msgid "The name of the rule must be unique"
 msgstr "Имя правила должно быть уникальным"
 
+#, python-format
+msgid "The new %s expires on %s. Click Finish to save it."
+msgstr ""
+
+#, python-format
+msgid "The new, unsaved %s expired on %s."
+msgstr ""
+
+#, python-format
+msgid "The new, unsaved %s expires in %s day (%s)."
+msgid_plural "The new, unsaved %s expires in %s days (%s)."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid "The new, unsaved %s expires today at %s."
+msgstr ""
+
 msgid "The number color \"steps\""
 msgstr "Количество цветов в цветовой схеме"
 
@@ -18851,6 +20390,22 @@ msgid ""
 "The number of rows displayed is limited to %(rows)d by the query and "
 "limit dropdown."
 msgstr "Количество отображаемых строк ограничено: не более %(rows)d."
+
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints."
+msgstr ""
+
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints. CSV downloads rerun eligible read-only queries up to the "
+"query limit. Scripts with writes, opaque control-flow blocks on any "
+"engine, and BigQuery statements that cannot be fully parsed export only "
+"stored rows, which may remain memory-capped. Without stored results, "
+"their downloads fail."
+msgstr ""
 
 msgid "The number of seconds before expiring the cache"
 msgstr "Количество секунд до истечения срока действия кэша"
@@ -18904,54 +20459,31 @@ msgstr "Сброс пароля выполнен успешно"
 
 msgid ""
 "The passwords for the databases below are needed in order to import them "
-"together with the charts. Please note that the \"Secure Extra\" and "
-"\"Certificate\" sections of the database configuration are not present in"
-" export files, and should be added manually after the import if they are "
-"needed."
+"together with the charts. Please note that the \"Certificate\" section of"
+" the database configuration is not present in export files, and should be"
+" added manually after the import if it is needed."
 msgstr ""
-"Для баз данных нужны пароли, чтобы импортировать их вместе с диаграммами."
-" Пожалуйста, обратите внимание, что разделы \"Безопасность\" и "
-"\"Утверждение\" в настройках конфигурации базы данных отсутствуют в "
-"экспортируемых файлов и должны быть добавлены вручную после импорта, если"
-" необходимо."
 
 msgid ""
 "The passwords for the databases below are needed in order to import them "
-"together with the dashboards. Please note that the \"Secure Extra\" and "
-"\"Certificate\" sections of the database configuration are not present in"
-" export files, and should be added manually after the import if they are "
-"needed."
+"together with the dashboards. Please note that the \"Certificate\" "
+"section of the database configuration is not present in export files, and"
+" should be added manually after the import if it is needed."
 msgstr ""
-"Для баз данных нужны пароли, чтобы импортировать их вместе с дашбордами. "
-"Пожалуйста, обратите внимание, что разделы \"Безопасность\" и "
-"\"Утверждение\" в настройках конфигурации базы данных отсутствуют в "
-"экспортируемых файлах и должны быть добавлены вручную после импорта, если"
-" необходимо."
 
 msgid ""
 "The passwords for the databases below are needed in order to import them "
-"together with the datasets. Please note that the \"Secure Extra\" and "
-"\"Certificate\" sections of the database configuration are not present in"
-" export files, and should be added manually after the import if they are "
-"needed."
+"together with the datasets. Please note that the \"Certificate\" section "
+"of the database configuration is not present in export files, and should "
+"be added manually after the import if it is needed."
 msgstr ""
-"Пароли к базам данных требуются, чтобы импортировать их вместе с "
-"датасетами. Пожалуйста, обратите внимание, что разделы \"Безопасность\" и"
-" \"Утверждение\" конфигурации базы данных отсутствуют в экспортируемых "
-"файлах и должны быть добавлены после импорта вручную, если необходимо."
 
 msgid ""
 "The passwords for the databases below are needed in order to import them "
-"together with the saved queries. Please note that the \"Secure Extra\" "
-"and \"Certificate\" sections of the database configuration are not "
-"present in export files, and should be added manually after the import if"
-" they are needed."
+"together with the saved queries. Please note that the \"Certificate\" "
+"section of the database configuration is not present in export files, and"
+" should be added manually after the import if it is needed."
 msgstr ""
-"Для баз данных нужны пароли, чтобы импортировать их вместе с сохраненными"
-" запросами. Пожалуйста, обратите внимание, что разделы \"Безопасность\" и"
-" \"Утверждение\" в настройках конфигурации базы данных отсутствуют в "
-"экспортируемых файлах и должны быть добавлены вручную после импорта, если"
-" необходимо."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -19050,6 +20582,14 @@ msgstr ""
 "Запрос, связанный с этими данными, не был найден. Запустите исходный "
 "запрос заново."
 
+msgid "The query contains no executable statements."
+msgstr ""
+
+msgid ""
+"The query contains no executable statements. Please write a query and try"
+" again."
+msgstr ""
+
 msgid "The query contains one or more malformed template parameters."
 msgstr ""
 "В запросе обнаружен один или несколько некорректно сформированных "
@@ -19092,6 +20632,11 @@ msgstr "Запрос имеет синтаксическую ошибку"
 msgid "The query returned no data"
 msgstr "Запрос не вернул данных"
 
+msgid ""
+"The query used a function (e.g. sequence()) that generated more entries "
+"than the engine allows. Reduce the range or step size."
+msgstr ""
+
 #, python-format
 msgid ""
 "The query was killed after %(sqllab_timeout)s seconds. It might be too "
@@ -19123,11 +20668,6 @@ msgid ""
 msgstr ""
 "Радиус точки в единице измерения, указанной ниже. Итоговый размер может "
 "быть изменен множителем."
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid "The remaining %s will be moved to Recently Archived."
-msgstr "Остальные %s будут перемещены в «Недавно архивированные»."
 
 msgid "The report has been created"
 msgstr "Рассылка создана"
@@ -19239,16 +20779,12 @@ msgstr "Скриншот загружен."
 msgid "The screenshot is being generated. Please, do not leave the page."
 msgstr "Скриншот формируется. Пожалуйста, не покидайте страницу."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid ""
-"The selected %(type)s are linked to %(charts)s on %(dashboards)s. "
+"The selected %(type)s are linked to %(charts)s and %(dashboards)s. "
 "Archiving them will make dependent charts unavailable until they are "
 "recovered."
 msgstr ""
-"Выбранные %(type)s связаны с %(charts)s на %(dashboards)s. Если их "
-"архивировать, зависимые диаграммы будут недоступны, пока их не "
-"восстановят."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -19259,14 +20795,17 @@ msgstr ""
 "Выбранные %(type)s используются в %(charts)s. Если их архивировать, "
 "зависимые диаграммы будут недоступны, пока их не восстановят."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid ""
-"The selected %s are linked to %s on %s. Deleting them will break those "
+"The selected %s are linked to %s and %s. Deleting them will break those "
 "objects."
 msgstr ""
-"Выбранные %s связаны с %s на %s. Их удаление приведёт к нарушению работы "
-"этих объектов."
+
+msgid ""
+"The selected metrics, dimensions and filters can't be combined in one "
+"query because the semantic view doesn't relate them. Remove a field or "
+"filter, or chart the metrics separately, then try again."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -19321,6 +20860,21 @@ msgid "The slope to compute all sizes from. \"LINEAR\" only"
 msgstr ""
 "Наклон, используемый для вычисления всех размеров. Доступно только для "
 "\"LINEAR\""
+
+#, python-format
+msgid "The stored %s expired on %s."
+msgstr ""
+
+#, python-format
+msgid "The stored %s expires in %s day (%s)."
+msgid_plural "The stored %s expires in %s days (%s)."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid "The stored %s expires today at %s."
+msgstr ""
 
 msgid "The submitted payload failed validation."
 msgstr "Не удалось проверить формат загруженных данных"
@@ -19418,6 +20972,14 @@ msgstr ""
 msgid "The time unit used for the grouping of blocks"
 msgstr "Единица времени для группировки блоков"
 
+#, python-format
+msgid "The token expired on %s."
+msgstr ""
+
+#, python-format
+msgid "The token expires on %s."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -19486,7 +21048,11 @@ msgid "The transform matched the sampled rows, not the entire dataset."
 msgstr "Преобразование соответствовало строкам выборки, а не всему набору данных."
 
 #, python-format
-msgid "The transform returned %(returned)s for %(column)s, which is %(kind)s. Mirrored filters on this mapping would fail at the database. Return a value compatible with %(type)s; use an explicit CAST in the transform if appropriate."
+msgid ""
+"The transform returned %(returned)s for %(column)s, which is %(kind)s. "
+"Mirrored filters on this mapping would fail at the database. Return a "
+"value compatible with %(type)s; use an explicit CAST in the transform if "
+"appropriate."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -19500,7 +21066,9 @@ msgstr ""
 "не может записать в запрос как значение типа %(type)s без изменения. "
 "Фильтры для этого сопоставления не будут отражаться."
 
-msgid "The transform returned NULL for one or more preview values, so no partition filter was generated."
+msgid ""
+"The transform returned NULL for one or more preview values, so no "
+"partition filter was generated."
 msgstr ""
 
 msgid "The two passwords that you entered do not match!"
@@ -19598,11 +21166,15 @@ msgstr ""
 "сеансе, а результат кэшируется, поэтому сформированный предикат "
 "зафиксировал бы снимок этого момента."
 
-msgid "The value transform could not be parsed. Fix the expression to preview it. Filters will not be mirrored while it is invalid."
+msgid ""
+"The value transform could not be parsed. Fix the expression to preview "
+"it. Filters will not be mirrored while it is invalid."
 msgstr ""
 
 #, python-format
-msgid "The value transform could not be parsed: %(detail)s Fix the expression to preview it. Filters will not be mirrored while it is invalid."
+msgid ""
+"The value transform could not be parsed: %(detail)s Fix the expression to"
+" preview it. Filters will not be mirrored while it is invalid."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -19639,11 +21211,27 @@ msgstr "Версия используемого сервиса"
 msgid "The view configuration must be a JSON object."
 msgstr "Конфигурация представления должна быть объектом JSON."
 
+msgid ""
+"The virtual dataset query could not be safely parsed, so the tables it "
+"references cannot be resolved. Qualify tables explicitly and avoid "
+"dynamic SQL or statements that change the default schema (e.g. USE, "
+"search_path)."
+msgstr ""
+
 msgid "The visible title of the layer"
 msgstr "Отображаемое название слоя"
 
 msgid "The way the ticks are laid out on the X-axis"
 msgstr "Способ расположения делений по оси X"
+
+#, python-format
+msgid ""
+"The widget was changed by someone else. Reload it and apply your change "
+"to revision %(revision)s."
+msgstr ""
+
+msgid "The widget's query failed"
+msgstr ""
 
 msgid "The width of the Isoline in pixels"
 msgstr "Толщина изолинии (пиксели)"
@@ -19681,6 +21269,9 @@ msgstr "Не удалось создать тему."
 #, fuzzy
 msgid "Theme could not be updated."
 msgstr "Не удалось обновить тему."
+
+msgid "Theme does not exist"
+msgstr ""
 
 msgid "Theme imported"
 msgstr "Тема импортирована"
@@ -19735,6 +21326,9 @@ msgstr ""
 "С этим компонентом не связана ни одна диаграмма. Возможно, диаграмму "
 "удалили?"
 
+msgid "There is no chart to draw: the form data does not name a chart type."
+msgstr ""
+
 msgid ""
 "There is not enough space for this component. Try decreasing its width, "
 "or increasing the destination width."
@@ -19751,6 +21345,9 @@ msgid ""
 msgstr ""
 "При обновлении вашего дашборда возникла проблема. Мы повторим попытку "
 "через %s, как запланировано."
+
+msgid "There was an error connecting to the database"
+msgstr ""
 
 msgid "There was an error creating the group. Please, try again."
 msgstr "Произошла ошибка при создании группы. Пожалуйста, попробуйте еще раз."
@@ -19866,6 +21463,10 @@ msgid "There was an issue cancelling the task: %s"
 msgstr "Произошла ошибка при удалении задачи %s"
 
 #, python-format
+msgid "There was an issue creating the canvas: %s"
+msgstr ""
+
+#, python-format
 msgid "There was an issue deleting %s"
 msgstr "Произошла ошибка при удалении %s"
 
@@ -19892,6 +21493,10 @@ msgstr "Произошла ошибка при удалении выбранны
 #, python-format
 msgid "There was an issue deleting the selected annotations: %s"
 msgstr "Произошла ошибка при удалении выбранных аннотаций: %s"
+
+#, python-format
+msgid "There was an issue deleting the selected canvases: %s"
+msgstr ""
 
 #, python-format
 msgid "There was an issue deleting the selected charts: %s"
@@ -19951,6 +21556,12 @@ msgstr "Возникла проблема при экспорте выбранн
 #, fuzzy
 msgid "There was an issue exporting the selected queries"
 msgstr "Возникла проблема при экспорте выбранных запросов"
+
+msgid "There was an issue exporting the selected template"
+msgstr ""
+
+msgid "There was an issue exporting the selected templates"
+msgstr ""
 
 msgid "There was an issue exporting the selected themes"
 msgstr "Возникла проблема при экспорте выбранных тем"
@@ -20037,14 +21648,11 @@ msgstr ""
 "Только администраторы могут изменять его содержимое; укажите в поле "
 "«Выполнять от имени» свою учётную запись, чтобы внести это изменение."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
+#, python-format
 msgid ""
-"This %(type)s is linked to %(charts)s on %(dashboards)s. Archiving it "
+"This %(type)s is linked to %(charts)s and %(dashboards)s. Archiving it "
 "will make dependent charts unavailable until it is recovered."
 msgstr ""
-"Этот объект (%(type)s) связан с %(charts)s на %(dashboards)s. Его "
-"архивация сделает зависимые диаграммы недоступными до восстановления."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -20157,10 +21765,26 @@ msgid ""
 "mydatabase.com)."
 msgstr "IP-адрес (например, 127.0.0.1) или доменное имя (например, mydatabase.com)"
 
+msgid ""
+"This can be either an IP address (e.g. 127.0.0.1) or a domain name (e.g. "
+"mydatabase.com). For a named instance (host\\INSTANCE), enter only the "
+"host here and the port the instance listens on below, or connect with a "
+"SQLAlchemy URI instead."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "This cannot be undone."
 msgstr "Это действие нельзя отменить."
+
+msgid "This canvas changed while you were editing, so your change was undone."
+msgstr ""
+
+msgid "This canvas does not exist, or you do not have access to it"
+msgstr ""
+
+msgid "This canvas is empty"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy, python-format
@@ -20183,8 +21807,25 @@ msgstr ""
 "Эта диаграмма применяет кросс-фильтрацию к другим диаграммам, содержащим "
 "столбцы с такими же названиями"
 
+msgid ""
+"This chart can't be shown here because its database connection isn't set "
+"up for embedded dashboards. Please contact the dashboard's owner."
+msgstr ""
+
+#, python-format
+msgid "This chart could not be drawn: %s"
+msgstr ""
+
 msgid "This chart has been moved to a different filter scope."
 msgstr "Эта диаграмма была перемещена в другой набор фильтров"
+
+msgid "This chart is archived or unavailable."
+msgstr ""
+
+msgid ""
+"This chart is archived or unavailable. An editor can restore archived "
+"charts from Recently Archived."
+msgstr ""
 
 msgid "This chart is managed externally and can't be overwritten in Superset."
 msgstr ""
@@ -20215,6 +21856,16 @@ msgstr "Эта диаграмма больше не существует."
 #, fuzzy
 msgid "This chart only"
 msgstr "Только эта диаграмма"
+
+msgid ""
+"This chart uses legacy color positions past the end of the selected color"
+" scheme, so its band colors cannot be previewed or edited here."
+msgstr ""
+
+msgid ""
+"This chart uses the Tree query mode, which is not enabled on this "
+"Superset instance."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -20263,6 +21914,9 @@ msgstr "Эта диаграмма была обновлена для испол�
 msgid "This chart will be restored to the following version:"
 msgstr "Этот график будет восстановлен до следующей версии:"
 
+msgid "This chart's cross-filtering scope doesn't include any other charts."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "This column holds the mapping instead of the default datetime column."
@@ -20279,6 +21933,15 @@ msgstr "Эта диаграмма может быть несовместима �
 
 msgid "This column must contain date/time information."
 msgstr "В этом столбце должны быть данные в формате дата/время"
+
+msgid "This comparison time range is empty."
+msgstr ""
+
+msgid ""
+"This connection stores embedded guest credentials, which only apply with "
+"\"Impersonate logged in user\" turned on. Clear the embedded credentials "
+"before turning impersonation off."
+msgstr ""
 
 msgid ""
 "This control filters the whole chart based on the selected time range. "
@@ -20329,6 +21992,27 @@ msgstr ""
 "В этом дашборде слишком много данных для прямой загрузки. Попросите "
 "администратора включить фоновый экспорт или уменьшите лимиты строк его "
 "графиков."
+
+msgid ""
+"This dashboard is a draft. The execution account must be an Admin or "
+"dashboard editor. Publish the dashboard when it is ready to share, or ask"
+" an administrator to add the execution account as a dashboard editor. If "
+"Run as is available, select an authorized account."
+msgstr ""
+
+msgid ""
+"This dashboard is a draft. The execution account must be an Admin or "
+"dashboard editor. Publish the dashboard when it is ready to share, or ask"
+" an administrator to identify the execution account and add it as a "
+"dashboard editor."
+msgstr ""
+
+#, python-format
+msgid ""
+"This dashboard is a draft. The schedule runs as \"%s\". Publish the "
+"dashboard when it is ready to share, or add \"%s\" as a dashboard editor."
+" Draft dashboards require an Admin or dashboard editor."
+msgstr ""
 
 msgid "This dashboard is managed externally, and can't be edited in Superset"
 msgstr "Этот дашборд управляется извне, и не может быть отредактирован в Superset"
@@ -20439,6 +22123,9 @@ msgstr ""
 msgid "This defines the element to be plotted on the chart"
 msgstr "Элемент, который будет отражен на диаграмме"
 
+msgid "This deletes the canvas for everyone. The widgets on it are not deleted."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -20447,6 +22134,12 @@ msgid ""
 msgstr ""
 "Это измерение несовместимо с текущим выбором. Выберите совместимое "
 "измерение."
+
+msgid "This draft is no longer available"
+msgstr ""
+
+msgid "This draft was published, discarded or expired elsewhere."
+msgstr ""
 
 msgid ""
 "This email is already associated with an account. Please choose another "
@@ -20492,8 +22185,19 @@ msgstr ""
 "Это поле используется как уникальный идентификатор меры при добавлении ее"
 " на диаграммы. Также оно используется в качестве алиаса в SQL-запросе."
 
+msgid "This file contains fields this version of Superset does not recognize"
+msgstr ""
+
+msgid ""
+"This file is not a supported dashboard export. Re-export the dashboard "
+"from a compatible Superset version, then retry with the new ZIP file."
+msgstr ""
+
 msgid "This filter already exist on the report"
 msgstr "Этот фильтр уже существует в отчете"
+
+msgid "This filter cannot be saved until you start field selection."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -20644,6 +22348,16 @@ msgstr "Эта метрика несовместима с текущим выб�
 msgid "This metric might be incompatible with current %s"
 msgstr "Эта мера может быть несовместима с %s"
 
+msgid ""
+"This metric needs its date in the chart. Add the date to the chart, for "
+"example by month, then try again."
+msgstr ""
+
+msgid ""
+"This metric requires a time range. Choose a time range with a start and "
+"end date, then try again."
+msgstr ""
+
 msgid "This name is already taken. Please choose another one."
 msgstr "Это имя уже занято. Пожалуйста, выберите другое."
 
@@ -20685,16 +22399,20 @@ msgstr ""
 "отличаться от прежних. Проверьте их, затем подтвердите это уведомление "
 "или сохраните график."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
-#, fuzzy, python-format
+msgid "This placement has no data binding."
+msgstr ""
+
+#, python-format
 msgid ""
 "This report runs as %(username)s, who cannot access this %(kind)s. Choose"
-" a %(kind)s that user can access, or a different user to run the report "
-"as."
+" a %(kind)s that user can access, or ask an administrator to update the "
+"execution account's access."
 msgstr ""
-"Этот отчет выполняется от имени %(username)s, у которого нет доступа к "
-"этому объекту (%(kind)s). Выберите объект (%(kind)s), к которому у этого "
-"пользователя есть доступ, или другого пользователя для запуска отчета."
+
+msgid ""
+"This saved Teams destination is unavailable. Ask your administrator to "
+"restore it or choose another destination."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -20705,6 +22423,12 @@ msgstr ""
 "Это сохраненное состояние фильтра было создано до появления формата "
 "идентификаторов элементов. Сбросьте его и снова явно выберите его "
 "значения."
+
+msgid ""
+"This schedule runs with your permissions. You must be an Admin or an "
+"editor of this draft dashboard. Publish the dashboard when it is ready to"
+" share, or ask an administrator to give you dashboard editor access."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -20733,14 +22457,74 @@ msgstr ""
 msgid "This section contains validation errors"
 msgstr "В этом разделе есть ошибки"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
+#, python-format
 msgid ""
-"This semantic layer has no dependent semantic views. This cannot be "
-"undone."
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic view. Open Recently Archived and delete it permanently "
+"first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic views. Open Recently Archived and delete them "
+"permanently first."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic view. Delete it first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic views. Delete them first."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+msgid "This semantic layer contains no semantic views. This cannot be undone."
 msgstr ""
-"У этого семантического слоя нет зависимых семантических представлений. "
-"Это действие нельзя отменить."
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Open"
+" Recently Archived and delete it permanently before deleting the semantic"
+" layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Open Recently Archived and delete them permanently before deleting the "
+"semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Turn"
+" soft delete back on to delete it permanently from Recently Archived "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Turn soft delete back on to delete them permanently from Recently "
+"Archived before deleting the semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s semantic view. Delete it "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s semantic views. Delete them "
+"before deleting the semantic layer."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
+msgid ""
+"This semantic layer still contains semantic views. Delete them before "
+"deleting the semantic layer."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -20822,6 +22606,9 @@ msgstr ""
 " с темным алгоритмом, поэтому ее цвета могут выглядеть не так, как "
 "задумано."
 
+msgid "This time range is empty. Choose an end time later than the start time."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -20872,29 +22659,14 @@ msgstr[0] "Причина срабатывания:"
 msgstr[1] "Причина срабатывания:"
 msgstr[2] "Причина срабатывания:"
 
+msgid "This widget is unavailable"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, python-format
 msgid "This will abort (stop) the task for all %s subscriber(s)."
 msgstr "Это прервет (остановит) задачу для всех %s подписчиков."
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
-msgid ""
-"This will also permanently delete its %s semantic view. This cannot be "
-"undone."
-msgid_plural ""
-"This will also permanently delete its %s semantic views. This cannot be "
-"undone."
-msgstr[0] ""
-"Это также безвозвратно удалит связанное с ним семантическое представление"
-" (%s). Это действие нельзя отменить."
-msgstr[1] ""
-"Это также безвозвратно удалит связанные с ним семантические представления"
-" (%s). Это действие нельзя отменить."
-msgstr[2] ""
-"Это также безвозвратно удалит связанные с ним семантические представления"
-" (%s). Это действие нельзя отменить."
 
 msgid ""
 "This will be applied to the whole table. Arrows (↑ and ↓) will be added "
@@ -21005,6 +22777,11 @@ msgid "Time comparison"
 msgstr "Столбец с датой"
 
 msgid ""
+"Time comparison is not yet supported on semantic views. Remove the time "
+"shift and try again."
+msgstr ""
+
+msgid ""
 "Time delta in natural language\n"
 "                  (example:  24 hours, 7 days, 56 weeks, 365 days)"
 msgstr ""
@@ -21057,6 +22834,11 @@ msgstr "Временной лаг"
 msgid "Time range"
 msgstr "Временной интервал"
 
+msgid ""
+"Time range of the time filters Explore adds for this dataset, such as on "
+"new charts."
+msgstr ""
+
 msgid "Time ratio"
 msgstr "Соотношение времени"
 
@@ -21083,8 +22865,18 @@ msgstr ""
 msgid "Time-series Period Pivot"
 msgstr "Сводная таблица временных периодов"
 
+msgid ""
+"Time-series Period Pivot is not yet supported on semantic views. Use a "
+"Line or Bar chart."
+msgstr ""
+
 msgid "Time-series Table"
 msgstr "Таблица временных рядов"
+
+msgid ""
+"Time-series Table is not yet supported on semantic views. Use a Table "
+"chart with an explicit time dimension."
+msgstr ""
 
 #, fuzzy
 msgid "Timed Out"
@@ -21182,6 +22974,9 @@ msgstr ""
 msgid "Token Request URI"
 msgstr "URI запроса токена"
 
+msgid "Tokens expired or expiring soon"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -21213,6 +23008,12 @@ msgid ""
 msgstr ""
 "Слишком много представлений в одном запросе: указано %(count)s, "
 "допускается не более %(limit)s."
+
+msgid "Too short"
+msgstr ""
+
+msgid "Too short to show safely"
+msgstr ""
 
 msgid "Tool Panel"
 msgstr "Панель инструментов"
@@ -21311,11 +23112,20 @@ msgstr "Транспонировать таблицу"
 msgid "Treat values as categorical."
 msgstr "Интерпретировать как категории"
 
+msgid "Tree"
+msgstr ""
+
 msgid "Tree Chart"
 msgstr "Дерево"
 
+msgid "Tree export parent query failed"
+msgstr ""
+
 msgid "Tree layout"
 msgstr "Способ отрисовки дерева"
+
+msgid "Tree mode is turned off"
+msgstr ""
 
 msgid "Tree orientation"
 msgstr "Ориентация дерева"
@@ -21348,8 +23158,19 @@ msgstr "Оповестить, если..."
 msgid "Trigger now"
 msgstr "Запустить сейчас"
 
+msgid "Trino denied access. Check that the username and password are correct."
+msgstr ""
+
+msgid ""
+"Trino requires an encrypted connection when a password is used. Turn on "
+"SSL and check that the port serves HTTPS (usually 443)."
+msgstr ""
+
 msgid "True"
 msgstr "Истина"
+
+msgid "Truncate"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -21619,6 +23440,10 @@ msgid "Unable to fetch semantic views. Check the layer configuration."
 msgstr "Не удалось получить представления аннотаций. Проверьте конфигурацию слоя."
 
 #, python-format
+msgid "Unable to find such a country: [%(country)s]"
+msgstr ""
+
+#, python-format
 msgid "Unable to find such a holiday: [%(holiday)s]"
 msgstr "Не удалось найти такой праздник: [%(holiday)s]"
 
@@ -21648,6 +23473,9 @@ msgid ""
 msgstr ""
 "Не удалось интерпретировать временное смещение: %(offset)s. Используйте "
 "относительное время, например \"1 month ago\"."
+
+msgid "Unable to load Teams destinations. Try reopening this dialog."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21920,6 +23748,9 @@ msgstr "Безымянный датасет"
 msgid "Untitled Query"
 msgstr "Безымянный запрос"
 
+msgid "Untitled canvas"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Untitled chart"
@@ -21938,8 +23769,15 @@ msgstr "Набор данных без названия"
 msgid "Untitled query"
 msgstr "Безымянный запрос"
 
+msgid "Untitled tab"
+msgstr ""
+
 msgid "Unverified"
 msgstr "Не проверено"
+
+#, python-format
+msgid "Up to %s"
+msgstr ""
 
 msgid "Update"
 msgstr "Обновить"
@@ -22047,6 +23885,9 @@ msgstr "Использовать логарифмическую шкалу"
 msgid "Use a log scale for the Y-axis"
 msgstr "Использовать логарифмическую шкалу для оси Y"
 
+msgid "Use a logarithmic scale for the Y axis"
+msgstr ""
+
 msgid "Use an encrypted connection to the database"
 msgstr "Использовать зашифрованное соединение к базе данных"
 
@@ -22069,6 +23910,9 @@ msgstr "Использовать текущий масштаб"
 
 msgid "Use date formatting even when metric value is not a timestamp"
 msgstr "Отформатировать как дату, даже если мера представлена другим типом данных"
+
+msgid "Use default"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22099,6 +23943,9 @@ msgstr ""
 msgid "Use gradient"
 msgstr "Использовать градиент"
 
+msgid "Use instance default"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Use metric definition"
@@ -22109,6 +23956,9 @@ msgstr "Использовать меры как группы верхнего �
 
 msgid "Use only a single value."
 msgstr "Используйте только одно значение"
+
+msgid "Use scheme colors"
+msgstr ""
 
 msgid "Use the Advanced Analytics options below"
 msgstr "Используйте настройки Расширенной аналитики ниже"
@@ -22130,6 +23980,14 @@ msgid ""
 msgstr ""
 "Используется внутри системы для идентификации плагина. Должно совпадать с"
 " именем пакета из package.json"
+
+msgid ""
+"Used only when a dashboard is viewed through an embedded guest token. "
+"Every embedded viewer of this connection queries as this one user, so it "
+"should be a dedicated account with the narrowest access those dashboards "
+"need. Logged-in users are unaffected and continue to authenticate "
+"individually via OAuth2."
+msgstr ""
 
 msgid ""
 "Used to summarize a set of data by grouping together multiple statistics "
@@ -22374,6 +24232,10 @@ msgstr "Фильтр будет учитывать значения, выбра�
 msgid "Version"
 msgstr "Версия"
 
+#, python-format
+msgid "Version %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Version history"
@@ -22445,6 +24307,9 @@ msgstr "Наблюдатель"
 msgid "Viewers"
 msgstr "Наблюдатели"
 
+msgid "Viewers cannot be added while the ENABLE_VIEWERS feature flag is disabled"
+msgstr ""
+
 msgid ""
 "Viewers is a list of subjects who can view the dashboard. If no viewers "
 "are defined, the dashboard is accessible to all users with appropriate "
@@ -22454,6 +24319,10 @@ msgstr ""
 "Если наблюдатели не заданы, дашборд доступен всем пользователям с "
 "соответствующими правами на источник данных."
 
+#, python-format
+msgid "Viewing %s"
+msgstr ""
+
 msgid "Viewport"
 msgstr "Область просмотра"
 
@@ -22461,6 +24330,12 @@ msgstr "Область просмотра"
 #, fuzzy
 msgid "Views must be a list of objects"
 msgstr "Представления должны быть списком объектов"
+
+msgid "Violin"
+msgstr ""
+
+msgid "Violin style"
+msgstr ""
 
 msgid "Virtual"
 msgstr "Виртуальный"
@@ -22481,6 +24356,9 @@ msgstr "Запрос виртуального датасета должен бы
 #, fuzzy, python-format
 msgid "Virtual dataset template error: %(msg)s"
 msgstr "Ошибка шаблона виртуального набора данных: %(msg)s"
+
+msgid "Visual"
+msgstr ""
 
 msgid "Visual Tweaks"
 msgstr "Визуальные настройки"
@@ -22514,6 +24392,11 @@ msgid ""
 msgstr ""
 "Визуализирует гео-данные, такие как 3D-здания, ландшафты или объекты в "
 "виде сетки"
+
+msgid ""
+"Visualize geospatial data using H3 hexagonal indexing system with "
+"optional elevation"
+msgstr ""
 
 msgid ""
 "Visualize multiple levels of hierarchy using a familiar tree-like "
@@ -22666,6 +24549,11 @@ msgstr "Не удалось обнаружить столбец \"%(column_name)
 msgid "We can't seem to resolve the column \"%(column_name)s\"."
 msgstr "Не удалось определить столбец \"%(column_name)s\"."
 
+msgid ""
+"We couldn’t load the filters from this link, so you’re seeing the default"
+" view."
+msgstr ""
+
 #, python-format
 msgid "We have the following keys: %s"
 msgstr "У нас есть следующие ключи: %s"
@@ -22816,6 +24704,11 @@ msgid "When enabled, users are able to visualize SQL Lab results in Explore."
 msgstr ""
 "Если этот параметр включен, пользователи могут смотреть ответ запросов "
 "SQL Lab в режиме исследования"
+
+msgid ""
+"When grouping by a column, sort the rows by the first time series column,"
+" descending (otherwise ascending), when the table first loads."
+msgstr ""
 
 msgid "When only a primary metric is provided, a categorical color scale is used."
 msgstr ""
@@ -23011,6 +24904,9 @@ msgstr "Включить возможность изменения положе�
 msgid "Whether to enable node dragging in force layout mode."
 msgstr "Включить перемещение вершин в режиме силового алгоритма."
 
+msgid "Whether to extrude hexagons in 3D"
+msgstr ""
+
 msgid "Whether to fill the objects"
 msgstr "Использовать заливку для объектов"
 
@@ -23088,8 +24984,26 @@ msgstr "Элементы, которые нужно подсвечивать п�
 msgid "Whisker/outlier options"
 msgstr "Настройки усов/выбросов"
 
+msgid "Why are you downloading this data?"
+msgstr ""
+
 msgid "Why do I need to create a database?"
 msgstr "Зачем мне нужно создавать базу данных?"
+
+msgid "Widget could not be created."
+msgstr ""
+
+msgid "Widget could not be deleted."
+msgstr ""
+
+msgid "Widget could not be updated."
+msgstr ""
+
+msgid "Widget parameters are invalid."
+msgstr ""
+
+msgid "Widgets this draft changes were changed since; start a new draft."
+msgstr ""
 
 msgid "Width"
 msgstr "Ширина"
@@ -23114,11 +25028,27 @@ msgstr "Окно не должно превышать %(max)s"
 msgid "With a subheader"
 msgstr "С подзаголовком"
 
+msgid ""
+"With server pagination, \"Row limit\" percentages can't be combined with "
+"time comparison, so this chart will show an error. Turn off time "
+"comparison or server pagination, or calculate percentages over all "
+"records."
+msgstr ""
+
+msgid ""
+"With server pagination, percentages are calculated over all rows within "
+"the row limit, not just the current page. Some data sources and databases"
+" can't compute this, and the chart will then show an error."
+msgstr ""
+
 msgid "Word Cloud"
 msgstr "Облако слов"
 
 msgid "Word Rotation"
 msgstr "Поворот текста"
+
+msgid "Work Group"
+msgstr ""
 
 msgid "Working"
 msgstr "Обрабатывается"
@@ -23204,6 +25134,9 @@ msgstr "Формат Оси Y"
 msgid "Y Axis Label"
 msgstr "Метка оси Y"
 
+msgid "Y Axis Log Scale"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Y Axis Minimum Interval"
@@ -23278,9 +25211,22 @@ msgstr "Да, отменить"
 msgid "Yes, overwrite changes"
 msgstr "Да, перезаписать изменения"
 
+msgid "You"
+msgstr ""
+
 #, python-format
 msgid "You are adding tags to %s %ss"
 msgstr "Вы применяете теги к %s %s"
+
+msgid ""
+"You are already subscribed to this chart. Your existing report has been "
+"opened for editing."
+msgstr ""
+
+msgid ""
+"You are already subscribed to this dashboard. Your existing report has "
+"been opened for editing."
+msgstr ""
 
 msgid "You are editing a query from the virtual dataset "
 msgstr "Вы редактируете запрос из виртуального датасета "
@@ -23375,6 +25321,9 @@ msgstr "Вы можете добавить компоненты в режиме 
 msgid "You can also just click on the chart to apply cross-filter."
 msgstr "Также вы можете нажать на диаграмму, чтобы применить кросс-фильтр"
 
+msgid "You can also select an authorized account in Run as."
+msgstr ""
+
 msgid ""
 "You can choose to display all charts that you have access to or only the "
 "ones you own.\n"
@@ -23436,6 +25385,9 @@ msgstr ""
 "Нельзя удалить последний временной фильтр, так как он используется для "
 "фильтрации по временным интервалам в дашбордах."
 
+msgid "You cannot delete your own account."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "You do not have access to the data behind this chart (tables: %s)."
@@ -23451,6 +25403,9 @@ msgstr "У вас нет доступа к следующим таблицам: 
 msgid "You do not have permission to access this datasource"
 msgstr "У вас нет прав для доступа к этому источнику данных"
 
+msgid "You do not have permission to change this layout."
+msgstr ""
+
 #, python-format
 msgid "You do not have permission to edit this %s"
 msgstr "Недостаточно прав на редактирование %s"
@@ -23460,6 +25415,17 @@ msgstr "Недостаточно прав на редактирование эт
 
 msgid "You do not have permission to edit this dashboard"
 msgstr "Недостаточно на редактирование этого дашборда"
+
+msgid ""
+"You do not have permission to import this asset. Ask its owner or an "
+"administrator for the required access, then retry."
+msgstr ""
+
+msgid "You do not have permission to modify this semantic view."
+msgstr ""
+
+msgid "You do not have permission to open this page."
+msgstr ""
 
 msgid "You do not have permission to perform this operation"
 msgstr "Недостаточно прав на выполнение этой операции"
@@ -23541,6 +25507,9 @@ msgstr "Недостаточно прав для экспорта данных"
 
 msgid "You don't have permission to export images"
 msgstr "Недостаточно прав для экспорта изображений"
+
+msgid "You don't have permission to import CSS templates."
+msgstr ""
 
 msgid "You don't have permission to modify the value."
 msgstr "Недостаточно прав для редактирования этого значения"
@@ -23740,15 +25709,13 @@ msgstr ""
 "Вы изменили датасеты. Все элементы управления с данными (столбцами, "
 "мерами), которые соответствуют новому датасету, были сохранены."
 
-msgid "Your account is activated. You can log in with your credentials."
-msgstr ""
-"Ваша учетная запись активирована. Вы можете войти, используя свои учетные"
-" данные."
-
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr ""
 "Ваша учетная запись активирована. Вы можете войти, используя свои учетные"
 " данные."
+
+msgid "Your changes were accepted but are not live yet."
+msgstr ""
 
 msgid "Your changes will be lost if you leave without saving."
 msgstr "Ваши изменения будут потеряны, если вы уйдете без сохранения."
@@ -23786,6 +25753,10 @@ msgstr ""
 "разделите его на несколько дашбордов) или увеличьте значение параметра "
 "конфигурации SUPERSET_DASHBOARD_POSITION_DATA_LIMIT."
 
+#, python-format
+msgid "Your display control changes were not saved: %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -23819,6 +25790,10 @@ msgstr "Не удалось завершить экспорт «%(title)s»."
 #, fuzzy, python-format
 msgid "Your export of \"%(title)s\" is ready."
 msgstr "Экспорт «%(title)s» готов."
+
+#, python-format
+msgid "Your filter changes were not saved: %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23884,6 +25859,9 @@ msgstr "по алфавиту Я-А"
 
 msgid "ZIP file contains multiple file types"
 msgstr "ZIP-архив содержит файлы разных типов"
+
+msgid "ZIP file contains no data files"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -24088,6 +26066,12 @@ msgstr "иконка для типа `boolean`"
 msgid "bottom"
 msgstr "снизу"
 
+msgid "bottom left"
+msgstr ""
+
+msgid "bottom right"
+msgstr ""
+
 msgid "button (cmd + z) until you save your changes."
 msgstr "(CTRL + Z), пока вы не сохраните изменения."
 
@@ -24104,6 +26088,13 @@ msgstr[2] "нельзя удалить, так как к нему всё ещё 
 
 msgid "cannot be empty"
 msgstr "не может быть пустым"
+
+#, python-format
+msgid "cannot exceed %s"
+msgstr ""
+
+msgid "canvases"
+msgstr ""
 
 #, fuzzy
 msgid "cell bar"
@@ -24136,9 +26127,6 @@ msgstr "код ISO 3166-1 alpha-3 (cca3)"
 msgid "code International Olympic Committee (cioc)"
 msgstr "код Международного Олимпийского Комитета (cioc)"
 
-msgid "color scheme for comparison"
-msgstr "цветовая схема для сравнения"
-
 msgid "color type"
 msgstr "расцветка"
 
@@ -24163,6 +26151,9 @@ msgstr "создать"
 
 msgid "create a new chart"
 msgstr "создать новую диаграмму"
+
+msgid "create a semantic view"
+msgstr ""
 
 msgid "create dataset from SQL query"
 msgstr "создайте датасет из SQL-запроса"
@@ -24195,6 +26186,10 @@ msgstr "подключения"
 
 msgid "database"
 msgstr "база данных"
+
+#, python-format
+msgid "database \"%(name)s\" (%(file)s)"
+msgstr ""
 
 msgid "databases"
 msgstr "базы данных"
@@ -24242,6 +26237,9 @@ msgstr ""
 msgid "deck.gl Grid"
 msgstr "Deck.gl - Сетка"
 
+msgid "deck.gl H3 Hexagon"
+msgstr ""
+
 msgid "deck.gl Heatmap"
 msgstr "Deck.gl - Тепловая карта"
 
@@ -24268,6 +26266,14 @@ msgstr "карта deckGL"
 
 msgid "default"
 msgstr "по умолчанию"
+
+#, python-format
+msgid "density_bandwidth must be a number between %(min)s and %(max)s"
+msgstr ""
+
+#, python-format
+msgid "density_points must be an integer between %(min)s and %(max)s"
+msgstr ""
 
 msgid "descendant"
 msgstr "потомок"
@@ -24299,8 +26305,20 @@ msgstr "например, ********"
 msgid "e.g. 127.0.0.1"
 msgstr "например, 127.0.0.1"
 
+msgid "e.g. 1433"
+msgstr ""
+
 msgid "e.g. 5432"
 msgstr "например, 5432"
+
+msgid "e.g. 8080 (443 for HTTPS)"
+msgstr ""
+
+msgid "e.g. 8082 (8888 for the router)"
+msgstr ""
+
+msgid "e.g. AKIAIOSFODNN7EXAMPLE"
+msgstr ""
 
 msgid "e.g. AccountAdmin"
 msgstr "например, AccountAdmin"
@@ -24314,14 +26332,32 @@ msgstr "например, compute_wh"
 msgid "e.g. default"
 msgstr "например, default"
 
+msgid "e.g. embedded_viewer"
+msgstr ""
+
+msgid "e.g. hive or hive/sales"
+msgstr ""
+
 msgid "e.g. hive_metastore"
 msgstr "например, hive_metastore"
 
 msgid "e.g. param1=value1&param2=value2"
 msgstr "например, параметр1=значение1&параметр2=значение2"
 
+msgid "e.g. primary"
+msgstr ""
+
+msgid "e.g. quickstart"
+msgstr ""
+
+msgid "e.g. s3://my-bucket/athena-results/"
+msgstr ""
+
 msgid "e.g. sql/protocolv1/o/12345"
 msgstr "например, sql/protocolv1/o/12345"
+
+msgid "e.g. us-east-1"
+msgstr ""
 
 msgid "e.g. world_population"
 msgstr "например, world_population"
@@ -24438,6 +26474,9 @@ msgstr "зелёный — рост / красный — снижение"
 msgid "greeting"
 msgstr "приветствие"
 
+msgid "groupby must contain at least one column"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "header"
@@ -24488,6 +26527,12 @@ msgstr "ложно"
 
 #, python-format
 msgid ""
+"is linked to %s charts and %s dashboards. Are you sure you want to "
+"continue? Deleting the dataset will break those objects."
+msgstr ""
+
+#, python-format
+msgid ""
 "is linked to %s charts that appear on %s dashboards and users have %s SQL"
 " Lab tabs using this database open. Are you sure you want to continue? "
 "Deleting the database will break those objects."
@@ -24495,15 +26540,6 @@ msgstr ""
 "привязана к %s диаграмме(ам) на %s дашборде(ах), и пользователи имеют %s "
 "открытую(ых) вкладку(ок) в SQL Lab. Вы уверены, что хотите продолжить? "
 "Удаление базы данных приведет к неработоспособности этих объектов."
-
-#, python-format
-msgid ""
-"is linked to %s charts that appear on %s dashboards. Are you sure you "
-"want to continue? Deleting the dataset will break those objects."
-msgstr ""
-"привязан к %s диаграмме(ам) на %s дашборде(ах). Вы уверены, что хотите "
-"продолжить? Удаление датасета приведет к неработоспособности этих "
-"объектов."
 
 msgid "is not"
 msgstr "не содержит"
@@ -24601,8 +26637,15 @@ msgstr "более {max} {name}"
 msgid "multi-value type icon"
 msgstr "значок типа с несколькими значениями"
 
+#, python-format
+msgid "must be at least %s"
+msgstr ""
+
 msgid "must have a value"
 msgstr "значение обязательно"
+
+msgid "n must be a positive integer"
+msgstr ""
 
 msgid "name"
 msgstr "имя"
@@ -24742,6 +26785,13 @@ msgstr "запросы"
 msgid "query"
 msgstr "запрос"
 
+#, python-format
+msgid "query_context is invalid: %(details)s"
+msgstr ""
+
+msgid "query_context is required"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "query_context must be a JSON object"
@@ -24823,6 +26873,9 @@ msgstr "секунд"
 #, fuzzy
 msgid "semantic layer"
 msgstr "семантический слой"
+
+msgid "semantic view"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -24944,6 +26997,9 @@ msgstr "документацию по графикам Handlebars"
 msgid "theme"
 msgstr "тема"
 
+msgid "this dashboard is unavailable or you no longer have access."
+msgstr ""
+
 msgid "timestamp"
 msgstr "метка времени"
 
@@ -24952,6 +27008,12 @@ msgstr "к"
 
 msgid "top"
 msgstr "сверху"
+
+msgid "top left"
+msgstr ""
+
+msgid "top right"
+msgstr ""
 
 msgid "undo"
 msgstr "отмены"
@@ -25033,6 +27095,9 @@ msgstr "y: значения нормированны внутри каждой �
 
 msgid "year"
 msgstr "год"
+
+msgid "you do not have permission to edit this dashboard."
+msgstr ""
 
 # Не переводить
 #. do-not-translate

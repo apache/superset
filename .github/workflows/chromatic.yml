@@ -1,0 +1,94 @@
+name: Chromatic (weekly Storybook snapshots)
+
+# Publishes Storybook to Chromatic once a week instead of on every push and
+# pull request. Every master build was hitting the plan's "Billed snapshot
+# limit reached". Weekly, even a full build of the ~280 stories stays around
+# 1.1-1.2k snapshots a month, and TurboSnap usually brings it under that.
+# It runs on its own, off the frontend workflow, so a scheduled run doesn't
+# start that workflow's other jobs; it builds the CI image itself.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TAG: apache/superset:chromatic-${{ github.run_id }}
+
+permissions:
+  contents: read
+
+jobs:
+  chromatic:
+    # Publishing needs the project's Chromatic token, so forks and mirrors
+    # skip the job entirely, scheduled or dispatched.
+    if: github.repository == 'apache/superset'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      CHROMATIC_PROJECT_TOKEN: ${{ secrets.CHROMATIC_PROJECT_TOKEN }}
+    steps:
+      - name: Check for the Chromatic project token
+        if: env.CHROMATIC_PROJECT_TOKEN == ''
+        run: echo "::notice::CHROMATIC_PROJECT_TOKEN is not set; skipping the Chromatic publish."
+
+      # Chromatic walks the git history to find the baseline build for this
+      # commit, and TurboSnap diffs against it, hence the deep checkout.
+      # History stays capped at 500 commits (a few weeks of master): with the
+      # full history the Chromatic CLI walked back to an old baseline and
+      # failed with E2BIG.
+      - name: Checkout Code
+        if: env.CHROMATIC_PROJECT_TOKEN != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 500
+
+      - name: Build Docker Image
+        if: env.CHROMATIC_PROJECT_TOKEN != ''
+        run: |
+          docker buildx build \
+            -t "$TAG" \
+            --cache-from=type=registry,ref=apache/superset-cache:3.12-slim-trixie \
+            --target superset-node-ci \
+            .
+
+      - name: Build Storybook
+        id: build-storybook
+        if: env.CHROMATIC_PROJECT_TOKEN != ''
+        run: |
+          mkdir -p ${{ github.workspace }}/superset-frontend/storybook-static
+          docker run \
+          -v ${{ github.workspace }}/superset-frontend/storybook-static:/app/superset-frontend/storybook-static \
+          --rm "$TAG" \
+          bash -c "npm run build-storybook -- --webpack-stats-json"
+
+      # Only a complete static build is published.
+      # TurboSnap (onlyChanged) diffs this commit against the last published
+      # build and snapshots only the stories whose modules changed. It needs:
+      # - enough git history (the checkout above), so it can reach a
+      #   baseline commit from a week or more back;
+      # - `storybookBaseDir`, since Storybook is built in superset-frontend,
+      #   not the repository root. The webpack stats module names and the
+      #   index.json import paths are relative to that directory (for
+      #   example ./src/... and ./packages/...), and they line up with the
+      #   checkout because the image is built from the same commit; the
+      #   container's /app prefix never appears in them.
+      # Without the base dir it logged "TurboSnap 2.0 could not find your
+      # story files" and snapshotted every story.
+      - name: Publish to Chromatic
+        if: steps.build-storybook.outcome == 'success'
+        uses: chromaui/action@2f0d984e54aea2fabf88b41e3e0da424af44ede6 # v18.16.0
+        with:
+          projectToken: ${{ env.CHROMATIC_PROJECT_TOKEN }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+          workingDir: superset-frontend
+          storybookBuildDir: storybook-static
+          storybookBaseDir: superset-frontend
+          onlyChanged: true
+          exitZeroOnChanges: true
+          autoAcceptChanges: ${{ github.ref == 'refs/heads/master' }}
+          zip: true

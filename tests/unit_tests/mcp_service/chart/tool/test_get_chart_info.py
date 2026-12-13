@@ -391,6 +391,17 @@ class TestBuildAppliedDashboardFilters:
 
 
 @pytest.mark.asyncio
+async def test_get_chart_info_description_requests_form_data_before_write() -> None:
+    """The tool description tells callers to select form_data before editing."""
+    tool = next(t for t in await mcp.list_tools() if t.name == "get_chart_info")
+
+    assert "Before editing or copying a chart" in tool.description
+    assert "not returned by default" in tool.description
+    assert '"form_data"' in tool.description
+    assert "_response_truncated" in tool.description
+
+
+@pytest.mark.asyncio
 async def test_attach_dashboard_filters_warns_when_metadata_unreadable() -> None:
     """Unreadable filter config is reported to the caller, not just the log."""
     result = ChartInfo(id=1, slice_name="c")
@@ -869,3 +880,22 @@ async def test_validate_dataset_access_skips_perm_check_for_guest() -> None:
 
     assert outcome is None
     mock_validate.assert_not_called()
+
+
+def test_build_unsaved_chart_info_parse_error_hides_exception_text() -> None:
+    """A cached form_data parse failure returns a host message, not its text."""
+    with (
+        patch.object(
+            get_chart_info_module, "get_cached_form_data", return_value="{bad"
+        ),
+        patch(
+            "superset.utils.json.loads",
+            side_effect=ValueError("password=hunter2 host=db.internal"),
+        ),
+    ):
+        result = get_chart_info_module._build_unsaved_chart_info("cached-key")
+
+    assert result.error_type == "ParseError"
+    assert "hunter2" not in result.error
+    assert "db.internal" not in result.error
+    assert "Failed to parse cached form_data" in result.error

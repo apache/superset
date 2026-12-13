@@ -90,6 +90,10 @@ if TYPE_CHECKING:
 # Realtime stats logger, a StatsD implementation exists
 STATS_LOGGER = DummyStatsLogger()
 
+# When True, the existing chart_data.cache.* / chart_data.query.* metrics carry a
+# ``chart_id`` tag, only if the logger sets ``supports_tags``. No new metric names.
+STATS_LOGGER_CACHE_DETAIL = False
+
 # By default will log events to the metadata database with `DBEventLogger`
 # Note that you can use `StdOutEventLogger` for debugging
 # Note that you can write your own event logger by extending `AbstractEventLogger`
@@ -773,15 +777,20 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # keep using the ALERT_REPORTS_EXECUTORS resolution.
     # @lifecycle: development
     "ALERT_REPORT_DYNAMIC_EXECUTOR": False,
-    # Enables translation of user-authored asset metadata (chart names,
-    # dashboard titles, axis/metric labels) via the configurable
-    # ``TRANSLATION_HOOK``. Only takes effect when more than one language is
-    # configured in ``LANGUAGES``. See SIP-161.
+    # Enables translation of user-authored asset metadata (chart names and
+    # dashboard titles, plus SQL-templated strings wrapped in ``{{ i18n() }}``)
+    # via the configurable ``TRANSLATION_HOOK``. Only takes effect when more
+    # than one language is configured in ``LANGUAGES``. See SIP-161.
     # @lifecycle: development
     "ENABLE_I18N_ASSET_TRANSLATIONS": False,
     # Enables experimental tabs UI for Alerts and Reports
     # @lifecycle: development
     "ALERT_REPORT_TABS": False,
+    # Enables Canvas, the next generation of dashboards, and the Widget Framework
+    # it places: schema-driven, extension-delivered widgets and saved widget
+    # instances (SIPs: apache/superset#44989 and apache/superset#44875)
+    # @lifecycle: development
+    "CANVAS": False,
     # Enables experimental chart plugins
     # @lifecycle: development
     "CHART_PLUGINS_EXPERIMENTAL": False,
@@ -917,7 +926,8 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # @lifecycle: testing
     # @docs: https://superset.apache.org/user-docs/databases/supported/superset-meta-database
     "ENABLE_SUPERSET_META_DB": False,
-    # Enable query cost estimation. Supported in Presto, Postgres, and BigQuery.
+    # Enable query cost estimation.
+    # Supported in Presto, Postgres, BigQuery, and Oracle.
     # Requires `cost_estimate_enabled: true` in database `extra` attribute.
     # @lifecycle: testing
     "ESTIMATE_QUERY_COST": False,
@@ -1407,8 +1417,11 @@ def sync_theme_logo_href(
 
 
 # Theme behavior and user preference settings
-# To force a single theme on all users, set THEME_DARK = None
-# When both THEME_DEFAULT and THEME_DARK are defined:
+# To force a single theme on all users, set THEME_DARK = None (an empty
+# dict counts as unset too). A theme designated as the system dark theme
+# in the UI does not override this.
+# When both THEME_DEFAULT and THEME_DARK are defined (dark from here,
+# optionally replaced by a theme designated in the UI):
 # - Users can manually switch between themes
 # - OS preference detection is automatically enabled
 #
@@ -1417,6 +1430,23 @@ ENABLE_UI_THEME_ADMINISTRATION = True  # Allows admins to set system themes via 
 
 # Default theme mode for sessions without a saved user preference.
 THEME_DEFAULT_MODE: Literal["default", "dark", "system"] = "system"
+
+# Canvas widget previews (the ``preview_widget`` MCP tool) run the widget's
+# query on their own. With a renderer service set here, they also return the
+# resolved chart option, render warnings and an image: Superset POSTs the
+# widget's props, its rows, the theme and the canvas colors to
+# ``<url>/render/echarts`` and expects ``{"png": <base64>, "option": {...},
+# "warnings": [...]}`` back.
+CANVAS_WIDGET_RENDERER_URL: str | None = None
+
+# Canvas drafts expire after this long without a write. They are kept in the
+# Explore form-data cache (EXPLORE_FORM_DATA_CACHE_CONFIG), so a cache that
+# evicts under memory pressure can drop an idle draft sooner; size it with
+# drafts in mind, or use a non-evicting policy.
+CANVAS_DRAFT_TTL_SECONDS: int = 7 * 24 * 60 * 60
+# How often, in seconds, an open draft page checks for changes made elsewhere,
+# such as by an agent working in the same draft. 0 turns checking off.
+CANVAS_DRAFT_POLL_INTERVAL: int = 5
 
 # Maximum number of font URLs allowed per theme.
 THEME_FONTS_MAX_URLS: int = 15
@@ -1956,6 +1986,14 @@ DISPLAY_MAX_ROW = 10000
 # the SQL Lab UI
 DEFAULT_SQLLAB_LIMIT = 1000
 
+# Ask users for a reason before downloading data: chart CSV/XLSX exports
+# (Explore, dashboards, drill-by), SQL Lab CSV exports and the dashboard-wide
+# Excel export. Those endpoints reject requests without a ``download_reason``;
+# the event logger records it in ``logs.json`` (Security → Action Log).
+# Client-side exports of already-loaded data (Explore "current view") ask
+# for the reason too and record it through the frontend event log.
+REQUIRE_DOWNLOAD_REASON = False
+
 # Dataset datetime format detection settings
 # Auto-detect datetime formats on dataset creation/refresh
 DATASET_AUTO_DETECT_DATETIME_FORMATS = True
@@ -2271,8 +2309,13 @@ DEFAULT_DB_ID = None
 # Timeout duration for SQL Lab synchronous queries
 SQLLAB_TIMEOUT = int(timedelta(seconds=30).total_seconds())
 
-# BigQuery max fetch size in MB (limits memory usage when fetching large results)
-BQ_FETCH_MAX_MB = 200
+# BigQuery max fetch size in MB (limits memory usage when fetching large results
+# that are rendered in the browser). Rows past the estimated budget are dropped
+# and the chart or SQL Lab result reports the truncation. Chart CSV/XLSX/JSON
+# downloads and SQL Lab CSV re-execution bypass the cap. SQL Lab scripts unsafe
+# to re-execute export only stored rows, which may remain capped (see UPDATING.md).
+# Set to None (or 0) to disable the cap.
+BQ_FETCH_MAX_MB: int | None = 200
 
 # Timeout duration for SQL Lab query validation
 SQLLAB_VALIDATION_TIMEOUT = int(timedelta(seconds=10).total_seconds())
@@ -2580,11 +2623,13 @@ ENGINE_CONTEXT_MANAGER = engine_context_manager
 #   def DB_CONNECTION_MUTATOR(uri, params, username, security_manager, source):
 #       user = security_manager.find_user(username=username)
 #       if user and user.email:
-#           uri.username = user.email
+#           uri = uri.set(username=user.email)
 #       return uri, params
 #
-# Note that the returned uri and params are passed directly to sqlalchemy's
-# as such `create_engine(url, **params)`
+# SQLAlchemy's ``URL`` is immutable, so build a new one with ``uri.set(...)``
+# (or ``uri.update_query_dict(...)``) and return it; assigning to its
+# attributes raises an error. The returned uri and params are passed directly
+# to sqlalchemy as `create_engine(url, **params)`
 DB_CONNECTION_MUTATOR = None
 
 
@@ -2680,6 +2725,9 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "pg_logical_emit_message",
         "pg_create_restore_point",
         "pg_drop_replication_slot",
+        # Sequence functions that change state through a plain SELECT.
+        "setval",
+        "nextval",
     },
     # MySQL functions and variables that could reveal sensitive information
     "mysql": {
@@ -2740,6 +2788,28 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "getOSInformation",
         "getMacro",
         "getSetting",
+        # Table functions that read from locations outside the configured
+        # database (other servers, object storage, filesystems, other databases).
+        # Matching is by name and does not resolve aliases, so aliases are
+        # listed alongside their targets. This list is not exhaustive;
+        # restrict external reads at the source with ClickHouse's `SOURCES`
+        # grants.
+        "remote",
+        "remoteSecure",
+        "s3",
+        "s3Cluster",
+        "gcs",
+        "oss",
+        "urlCluster",
+        "file",
+        "fileCluster",
+        "hdfs",
+        "hdfsCluster",
+        "mysql",
+        "postgresql",
+        "mongodb",
+        "jdbc",
+        "odbc",
     },
     # Oracle functions that run a query handed to them as text. Same blind spot
     # as PostgreSQL's XML and full-text families above: the statement they
@@ -2749,10 +2819,9 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
     # subject to.
     #
     # Named bare rather than package-qualified: `DBMS_XMLGEN.GETXML(...)`
-    # parses as an anonymous function called `GETXML`, so the package prefix
-    # never reaches the matcher. `getclobval` and `extract` are deliberately
-    # absent -- they read an XMLType the caller already has rather than
-    # building one from a query.
+    # matches on the leaf `GETXML` whatever package or schema prefixes it.
+    # `getclobval` and `extract` are deliberately absent -- they read an XMLType
+    # the caller already has rather than building one from a query.
     "oracle": {
         "getxml",
         "getxmltype",
@@ -2767,6 +2836,15 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "geturi",
         "xdburitype",
         "httpuritype",
+        # File, network and LDAP packages, always called package-qualified
+        # (``UTL_HTTP.REQUEST(...)`` or, with no arguments, without
+        # parentheses); the entry names the whole package.
+        "utl_http",
+        "utl_tcp",
+        "utl_smtp",
+        "utl_file",
+        "utl_inaddr",
+        "dbms_ldap",
     },
 }
 
@@ -2812,6 +2890,8 @@ DISALLOWED_SQL_TABLES: dict[str, set[str]] = {
     },
     "mysql": {
         "mysql.user",
+        # MariaDB 10.4+ keeps credentials here; `mysql.user` is a view over it.
+        "mysql.global_priv",
         "performance_schema.threads",
         "performance_schema.processlist",
     },
@@ -2821,6 +2901,16 @@ DISALLOWED_SQL_TABLES: dict[str, set[str]] = {
         "sys.configurations",
     },
 }
+
+# These denylists are keyed by ``db_engine_spec.engine``. ``MariaDBEngineSpec``
+# and ``ClickHouseConnectEngineSpec`` derive from the MySQL and ClickHouse specs
+# but report ``"mariadb"`` and ``"clickhousedb"``, so mirror the parent defaults
+# onto them. Copied rather than aliased, so mutating one engine's set does not
+# change the other's. Deployments that replace these dicts wholesale should set
+# those keys explicitly.
+DISALLOWED_SQL_FUNCTIONS["mariadb"] = set(DISALLOWED_SQL_FUNCTIONS["mysql"])
+DISALLOWED_SQL_TABLES["mariadb"] = set(DISALLOWED_SQL_TABLES["mysql"])
+DISALLOWED_SQL_FUNCTIONS["clickhousedb"] = set(DISALLOWED_SQL_FUNCTIONS["clickhouse"])
 
 
 # A function that intercepts the SQL to be executed and can alter it.
@@ -3401,6 +3491,15 @@ PREVENT_UNSAFE_DB_CONNECTIONS = True
 # the hints.
 ENCRYPTED_EXTRA_HINT_CHARS = 0
 
+# Dialects blocked by default (sqlite, shillelagh, duckdb) that this deployment
+# chooses to permit, eg {"duckdb"} for duckdb/MotherDuck. These dialects can
+# resolve local filesystem paths at query time, so only allow one where the
+# users who can create or edit database connections are trusted with that
+# access. Matching is on the base dialect, case-insensitive, ignoring any
+# "+driver" suffix; any other name is ignored. No effect when
+# PREVENT_UNSAFE_DB_CONNECTIONS is False.
+ALLOWED_UNSAFE_DB_DIALECTS: set[str] = set()
+
 # If true all default urls on datasets will be handled as relative URLs by the frontend
 PREVENT_UNSAFE_DEFAULT_URLS_ON_DATASET = True
 
@@ -3727,6 +3826,8 @@ SUBJECTS_RELATED_TYPES_RLS: list[SubjectType] | None = [
 ]
 SUBJECTS_RELATED_TYPES_ALERT_REPORTS: list[SubjectType] | None = None
 SUBJECTS_RELATED_TYPES_THEMES: list[SubjectType] | None = None
+SUBJECTS_RELATED_TYPES_CANVASES: list[SubjectType] | None = None
+SUBJECTS_RELATED_TYPES_WIDGETS: list[SubjectType] | None = None
 
 
 # Extra dynamic query filters make it possible to limit which objects are shown
@@ -3750,16 +3851,20 @@ EXTRA_DYNAMIC_QUERY_FILTERS: ExtraDynamicQueryFilters = {}
 
 
 # Extra access query filters inject additional OR conditions into
-# ChartFilter and DashboardAccessFilter, enabling external systems
-# (e.g. folder permissions) to grant asset visibility.
+# ChartFilter, DashboardAccessFilter and CanvasAccessFilter, enabling external
+# systems (e.g. folder permissions) to grant asset visibility.
 # The callable receives the current user ID and returns a subquery of asset IDs.
+# Canvas applies this to single fetches as well as lists, since its DAO runs
+# CanvasAccessFilter as a base filter.
 class ExtraAccessQueryFilters(TypedDict, total=False):
     charts: Callable[[int], Query]
     dashboards: Callable[[int], Query]
+    canvases: Callable[[int], Query]
 
 
-# Extra access query exclusions inject an AND NOT condition into ChartFilter
-# and DashboardAccessFilter, letting a deployment *withhold* asset visibility.
+# Extra access query exclusions inject an AND NOT condition into ChartFilter,
+# DashboardAccessFilter and CanvasAccessFilter, letting a deployment *withhold*
+# asset visibility.
 # ``EXTRA_ACCESS_QUERY_FILTERS`` can only widen a result set, because its
 # conditions are OR'd with the role paths -- so a deployment that needs to keep
 # an asset out of the list, an export or a related-field lookup has no way to
@@ -3782,6 +3887,7 @@ ExclusionEntry = Callable[[int | None], Query | Select | Subquery]
 class ExtraAccessQueryExclusions(TypedDict, total=False):
     charts: ExclusionEntry
     dashboards: ExclusionEntry
+    canvases: ExclusionEntry
     # Narrower than the two above: assets selectable as the target of a
     # scheduled report, which renders as the configured executor rather than
     # as the user who created it. A deployment may hold assets a user can read
@@ -3791,7 +3897,7 @@ class ExtraAccessQueryExclusions(TypedDict, total=False):
 
 
 # Extension hooks for deployments to plug in custom access logic.
-# Additional query filters for chart/dashboard list views.
+# Additional query filters for chart/dashboard/canvas access.
 EXTRA_ACCESS_QUERY_FILTERS: ExtraAccessQueryFilters = {}
 # Asset IDs to withhold from chart/dashboard list views, exports and
 # related-field lookups. See ``ExtraAccessQueryExclusions`` above.
@@ -3804,7 +3910,8 @@ EXTRA_RAISE_FOR_ACCESS_BYPASS: Callable[..., bool] | None = None
 # Resolve additional editor subjects for a resource. Also used for editorship
 # checks and lockout-prevention logic.
 EXTRA_EDITORS_RESOLVER: Callable[..., list[Any]] | None = None
-# Post-create hook for charts/dashboards. Receives (model, asset_type).
+# Post-create hook for charts/dashboards/canvases. Receives
+# (model, asset_type), where asset_type is "chart", "dashboard" or "canvas".
 AFTER_ASSET_CREATE: Callable[[Any, str], None] | None = None
 # Contribute extra fields to a chart or dashboard export. Receives
 # (model, asset_type) and returns a mapping serialised under the "extra" key of
@@ -3886,6 +3993,16 @@ TASK_PROGRESS_UPDATE_THROTTLE_INTERVAL = 2  # seconds
 # CELERY_CONFIG.beat_schedule).
 GTF_TASK_HEARTBEAT_INTERVAL = 15  # seconds
 GTF_ORPHAN_TASK_TIMEOUT = 60  # seconds
+# The same reaper also fails PENDING tasks that no worker has picked up (NULL
+# heartbeat, no Celery id) this many seconds after creation, e.g. when the
+# Celery message was lost or never sent, so their dedup key is freed. Time a DAG
+# dependent spends waiting on prerequisites does not count. Set it above the
+# longest broker backlog you expect. created_on is stored in local time, so the
+# cutoff is converted to local time and a DST change never fails a task early
+# (after the clocks go back it can fail up to an hour late). Web and worker hosts
+# must share one timezone, since created_on is written by the host that creates
+# the task. None or 0 disables it.
+GTF_QUEUED_TASK_TIMEOUT: int | None = 60 * 60  # seconds
 
 # ---------------------------------------------------
 # Distributed Coordination Configuration
@@ -3938,6 +4055,11 @@ GTF_ORPHAN_TASK_TIMEOUT = 60  # seconds
 #     "CACHE_REDIS_SENTINEL_PASSWORD": None,
 #     "CACHE_REDIS_DB": 0,
 #     "CACHE_REDIS_PASSWORD": "",
+#     # TLS: ``CACHE_REDIS_SSL`` secures the connection to the master and
+#     # ``CACHE_REDIS_SENTINEL_SSL`` the connections to the sentinel nodes, both
+#     # using the CACHE_REDIS_SSL_* certificate/CA settings shown above.
+#     "CACHE_REDIS_SSL": False,
+#     "CACHE_REDIS_SENTINEL_SSL": False,
 # }
 DISTRIBUTED_COORDINATION_CONFIG: CacheConfig | None = None
 
@@ -3992,11 +4114,17 @@ def _config_fingerprint(source: bytes | None) -> str:
     "loading successfully". Logging the digest of the exact bytes that were
     executed (rather than reopening the file afterward, which can observe
     different bytes than the ones that were actually loaded) makes that skew
-    diagnosable: compare it against ``md5 <path>`` on the host.
+    diagnosable: compare it against ``shasum -a 256 <path>`` on the host.
+
+    SHA-256 rather than MD5 because this runs at import time, before any
+    config is in effect: an MD5 call aborts startup outright on a FIPS-enabled
+    host, and no ``superset_config`` setting can intervene. The digest carries
+    no security claim -- it is a checksum -- but it has no stored values to
+    reproduce either, so it can simply use an algorithm FIPS permits.
     """
     if source is None:
         return "unreadable"
-    return hashlib.md5(source).hexdigest()[:12]  # noqa: S324
+    return hashlib.sha256(source).hexdigest()[:12]
 
 
 _legacy_history_retention_override: bool = False
@@ -4040,7 +4168,7 @@ if CONFIG_PATH_ENV_VAR in os.environ:
 
         click.secho(
             f"Loaded your LOCAL configuration at [{cfg_path}] "
-            f"(md5:{_config_fingerprint(config_source)})",
+            f"(sha256:{_config_fingerprint(config_source)})",
             fg="cyan",
         )
     except Exception:
@@ -4077,7 +4205,7 @@ elif importlib.util.find_spec("superset_config"):
 
         click.secho(
             f"Loaded your LOCAL configuration at [{superset_config.__file__}] "
-            f"(md5:{_config_fingerprint(config_source)})",
+            f"(sha256:{_config_fingerprint(config_source)})",
             fg="cyan",
         )
     except Exception:

@@ -22,7 +22,7 @@ import enum
 import logging
 import re
 import urllib.parse
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
 from string import ascii_lowercase, ascii_uppercase
@@ -32,6 +32,7 @@ import sqlglot
 from flask import current_app, has_app_context
 from jinja2 import nodes, Template
 from sqlglot import exp
+from sqlglot.dialects.bigquery import BigQuery
 from sqlglot.dialects.dialect import (
     Dialect,
     Dialects,
@@ -49,7 +50,6 @@ from sqlglot.optimizer.scope import (
     Scope,
     ScopeType,
     traverse_scope,
-    walk_in_scope,
 )
 from sqlglot.tokens import Token, Tokenizer, TokenType
 
@@ -71,6 +71,73 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+
+class _BigQueryScriptTokenizer(BigQuery.Tokenizer):
+    """Expose scripting bodies instead of swallowing them as command strings."""
+
+    COMMANDS: set[TokenType] = set()
+
+    def statement_heads(  # noqa: C901
+        self, sql: str, at_statement_start: bool = True
+    ) -> Iterator[Token]:
+        """Yield possible statement heads, not CASE-expression branch values.
+
+        This is a mutation hint for opaque bodies, not proof that SQL is safe
+        to replay. Export safety must still reject bodies without a full AST.
+        CASE at a statement boundary has statement lists in its branches;
+        elsewhere it is an expression, including in control-flow predicates.
+        """
+        tokens = self.tokenize(sql)
+        expression_cases: list[bool] = []
+        expression_depth = 0
+        skip_next = False
+        for index, token in enumerate(tokens):
+            word = token.text.upper()
+            if skip_next:
+                skip_next = False
+                continue
+            if (
+                at_statement_start
+                and index + 1 < len(tokens)
+                and tokens[index + 1].token_type == TokenType.COLON
+            ):
+                # Labels prefix blocks/loops; they are not statements themselves.
+                skip_next = True
+                continue
+            if token.token_type in {TokenType.STRING, TokenType.IDENTIFIER} or (
+                index > 0 and tokens[index - 1].token_type == TokenType.DOT
+            ):
+                at_statement_start = False
+                continue
+            if word == "END":
+                suffix = tokens[index + 1] if index + 1 < len(tokens) else None
+                skip_next = bool(
+                    suffix
+                    and suffix.token_type
+                    not in {TokenType.STRING, TokenType.IDENTIFIER}
+                    and suffix.text.upper()
+                    in {"IF", "LOOP", "WHILE", "REPEAT", "FOR", "CASE"}
+                )
+                if expression_cases and (
+                    not skip_next or (suffix and suffix.text.upper() == "CASE")
+                ):
+                    expression_depth -= expression_cases.pop()
+                at_statement_start = False
+            elif word == "CASE":
+                expression_cases.append(not at_statement_start)
+                expression_depth += not at_statement_start
+                at_statement_start = False
+            elif token.token_type == TokenType.SEMICOLON:
+                at_statement_start = True
+            elif expression_depth == 0 and word in {"THEN", "ELSE", "DO"}:
+                at_statement_start = True
+            elif at_statement_start and word in {"BEGIN", "LOOP", "REPEAT"}:
+                continue
+            else:
+                if at_statement_start:
+                    yield token
+                at_statement_start = False
 
 
 def _check_script_length(script: str, engine: str | None) -> None:
@@ -117,6 +184,7 @@ SQLGLOT_DIALECTS = {
     "awsathena": Dialects.ATHENA,
     "bigquery": Dialects.BIGQUERY,
     "datastore": Dialects.BIGQUERY,
+    "cfwae": "cfwae",
     "clickhouse": Dialects.CLICKHOUSE,
     "clickhousedb": Dialects.CLICKHOUSE,
     "cockroachdb": Dialects.POSTGRES,
@@ -144,6 +212,7 @@ SQLGLOT_DIALECTS = {
     "impala": Dialects.HIVE,
     # "kustosql": ???
     # "kylin": ???
+    "materialize": Dialects.MATERIALIZE,
     "mariadb": Dialects.MYSQL,
     "motherduck": Dialects.DUCKDB,
     "mssql": Dialects.TSQL,
@@ -216,6 +285,20 @@ _CTE_ASCII_LOWER = str.maketrans(ascii_uppercase, ascii_lowercase)
 # Engines where a ``WITH RECURSIVE`` CTE body can read any CTE of its clause,
 # including one defined later, rather than only itself and the earlier ones.
 CTE_FORWARD_REFERENCE_ENGINES = {"postgres", "postgresql"}
+
+# Reserved words that a dialect evaluates as niladic functions when written
+# without parentheses, but that sqlglot parses as plain column references. Each
+# keyword maps to the names of the functions it is equivalent to, so a
+# disallowed-function entry for either spelling matches. Only unquoted,
+# unqualified references count; a quoted or table-qualified ``user`` is a column.
+NILADIC_FUNCTION_KEYWORDS: dict[Any, dict[str, set[str]]] = {
+    Dialects.ORACLE: {"USER": set()},
+    Dialects.POSTGRES: {
+        "USER": {"CURRENT_USER"},
+        "CURRENT_ROLE": {"CURRENT_USER"},
+    },
+    Dialects.TSQL: {"USER": {"USER_NAME"}},
+}
 
 
 @lru_cache(maxsize=None)
@@ -484,15 +567,32 @@ class RLSAsPredicateTransformer(RLSTransformer):
         if not predicate:
             return node
 
+        # A table in parentheses, ``(tbl)`` or ``((tbl)) AS t``, and the table heading
+        # a parenthesised join group, ``(tbl JOIN other ON ...)``, parse as a
+        # ``Subquery`` wrapping the table. Attach the predicate where the outermost
+        # wrapper sits, as for a bare table, qualified by the name visible there.
+        table_alias = node.args.get("alias")
+        target: exp.Expression = node
+        while isinstance(target.parent, exp.Subquery) and target.arg_key == "this":
+            target = target.parent
+            if wrapper_alias := target.args.get("alias"):
+                if node.args.get("joins"):
+                    # The alias names the whole join group and hides the table's
+                    # own name, so no qualifier reaches only this table's columns.
+                    raise ValueError(
+                        "Cannot apply a predicate to a table heading an aliased "
+                        "join group"
+                    )
+                table_alias = wrapper_alias
+
         # Qualify with the parsed alias node, not the ``node.alias`` string (which drops
         # quoting and could inject SQL); use the table when the alias has no name.
-        table_alias = node.args.get("alias")
         qualifier = (table_alias and table_alias.this) or node.this
         for column in predicate.find_all(exp.Column):
             column.set("table", qualifier.copy())
 
-        if isinstance(node.parent, exp.From):
-            select = node.parent.parent
+        if isinstance(target.parent, exp.From):
+            select = target.parent.parent
             if where := select.args.get("where"):
                 predicate = exp.And(
                     this=predicate,
@@ -500,14 +600,19 @@ class RLSAsPredicateTransformer(RLSTransformer):
                 )
             select.set("where", exp.Where(this=predicate))
 
-        elif isinstance(node.parent, exp.Join):
-            join = node.parent
+        elif isinstance(target.parent, exp.Join):
+            join = target.parent
             if on := join.args.get("on"):
                 predicate = exp.And(
                     this=predicate,
                     expression=exp.Paren(this=on),
                 )
             join.set("on", predicate)
+
+        else:
+            raise ValueError(
+                "Cannot apply a predicate to a table read outside FROM or JOIN"
+            )
 
         return node
 
@@ -771,7 +876,7 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
         """
         raise NotImplementedError()
 
-    def is_mutating(self) -> bool:
+    def is_mutating(self) -> bool:  # noqa: C901
         """
         Check if the statement mutates data (DDL/DML).
 
@@ -986,8 +1091,9 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
         :param schema: The default schema for non-qualified table names
         :param method: The method to use for applying the rules.
         :param subquery_predicates: The rules for tables read inside a sub-query
-            (scalar, ``IN`` or ``EXISTS``), whose rows don't reach the statement's
-            output. Defaults to ``predicates``.
+            (scalar, ``IN`` or ``EXISTS``, correlated or not) or a ``LATERAL``/
+            ``CROSS APPLY`` body, which the enclosing query's own predicates don't
+            reach. Defaults to ``predicates``.
         :param catalog_schemas: The schema a reference naming a catalog but no
             schema (``catalog..table``) is read from, by lower-cased catalog, or
             ``None`` when the catalog doesn't say. Without it such a reference
@@ -1285,6 +1391,34 @@ def _deduplicate_oracle_output_names(query: exp.Expression) -> None:
             projection.replace(exp.alias_(projection.copy(), alias))
 
 
+def _strip_db_link(name: str) -> str:
+    """Drop an Oracle database-link suffix (``REQUEST@lnk`` -> ``REQUEST``)."""
+    return name.split("@", 1)[0]
+
+
+def _is_dotted_call(function: exp.Expression) -> bool:
+    """Whether ``function`` is the call at the right end of an ``exp.Dot`` chain."""
+    parent = function.parent
+    return isinstance(parent, exp.Dot) and parent.expression is function
+
+
+def _call_path(node: exp.Expression) -> list[str]:
+    """
+    Return the upper-cased dotted path of a call, e.g. ``["SYS", "UTL_HTTP",
+    "REQUEST"]``.
+
+    The parser folds an Oracle database link (``REQUEST@lnk.example.com``) into
+    the chain, so the path is cut at the first part carrying ``@``.
+    """
+    parts = node.flatten() if isinstance(node, exp.Dot) else node.parts
+    names: list[str] = []
+    for part in parts:
+        names.append(_strip_db_link(part.name).upper())
+        if "@" in part.name:
+            break
+    return names
+
+
 def _flatten_and(condition: exp.Expression) -> list[exp.Expression]:
     """
     Return the leaves of a chain of `AND`s, looking through parentheses.
@@ -1306,6 +1440,90 @@ def _flatten_and(condition: exp.Expression) -> list[exp.Expression]:
         else:
             leaves.append(node)
     return leaves
+
+
+# Tokens that end a projection once all of its own tokens have been passed: the
+# separator before the next one, a parenthesis closing around the select list,
+# or the clause after it.
+_PROJECTION_BOUNDARIES = {
+    TokenType.COMMA,
+    TokenType.R_PAREN,
+    TokenType.FROM,
+    TokenType.WHERE,
+    TokenType.GROUP_BY,
+    TokenType.HAVING,
+    TokenType.ORDER_BY,
+    TokenType.LIMIT,
+    TokenType.OFFSET,
+    TokenType.FETCH,
+    TokenType.UNION,
+    TokenType.INTERSECT,
+    TokenType.EXCEPT,
+    TokenType.WINDOW,
+    TokenType.QUALIFY,
+    TokenType.INTO,
+    TokenType.SEMICOLON,
+}
+
+
+def _leading_depth(tokens: list[Token], index: int, is_subquery: bool) -> int:
+    """
+    Count the parentheses a projection opens before its first positioned token.
+
+    Those directly before it belong to the projection, and so does the
+    ``(SELECT [DISTINCT]`` opening a scalar subquery, whose keywords carry no
+    position of their own.
+    """
+    depth = 0
+    for token in reversed(tokens[:index]):
+        if token.token_type == TokenType.L_PAREN:
+            depth += 1
+        elif not (
+            is_subquery
+            and token.token_type
+            in (TokenType.SELECT, TokenType.DISTINCT, TokenType.ALL)
+        ):
+            break
+    return depth
+
+
+def _projection_end(tokens: list[Token], projection: exp.Expression) -> int | None:
+    """
+    Return the offset just past a projection in the text it was parsed from, or
+    None when its tokens can't be located.
+
+    The projection starts at its first positioned token (see ``_leading_depth``).
+    It ends before the comma that separates it from the next projection, before
+    the clause that follows the select list, or before a closing parenthesis it
+    didn't open, whichever comes first once all of its own positioned tokens
+    have been passed.
+    """
+    positioned = [node.meta for node in projection.walk() if "start" in node.meta]
+    if not positioned:
+        return None
+    first = min(meta["start"] for meta in positioned)
+    last = max(meta["end"] for meta in positioned)
+    index = next((i for i, token in enumerate(tokens) if token.start == first), None)
+    if index is None:
+        return None
+
+    is_subquery = isinstance(projection, exp.Subquery) or isinstance(
+        projection.unnest(), (exp.Subquery, exp.Select, exp.Exists)
+    )
+    depth = _leading_depth(tokens, index, is_subquery)
+    end: int | None = None
+    for token in tokens[index:]:
+        token_type = token.token_type
+        if depth == 0 and token.start > last and token_type in _PROJECTION_BOUNDARIES:
+            break
+        if token_type == TokenType.L_PAREN:
+            depth += 1
+        elif token_type == TokenType.R_PAREN:
+            if depth == 0:
+                return None
+            depth -= 1
+        end = token.end + 1
+    return end if depth == 0 else None
 
 
 class SQLStatement(BaseSQLStatement[exp.Expression]):
@@ -1353,6 +1571,27 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             "PG_LOGICAL_EMIT_MESSAGE",
             "PG_CREATE_RESTORE_POINT",
             "PG_DROP_REPLICATION_SLOT",
+            # pg_terminate_backend forcibly ends another session (same admin
+            # class as pg_cancel_backend, which cancels its current query).
+            "PG_TERMINATE_BACKEND",
+            # Advisory-lock functions acquire or release a server-side lock that
+            # outlives the statement and is visible to every other session, so
+            # the call changes shared state even though it reads like a boolean
+            # probe. The session-level forms hold until explicitly released (or
+            # the session ends); the pg_try_* forms differ only in returning
+            # instead of waiting; the _xact_ forms scope the lock to the current
+            # transaction. _shared takes the lock in shared mode.
+            "PG_ADVISORY_LOCK",
+            "PG_ADVISORY_LOCK_SHARED",
+            "PG_ADVISORY_UNLOCK",
+            "PG_ADVISORY_UNLOCK_SHARED",
+            "PG_ADVISORY_UNLOCK_ALL",
+            "PG_ADVISORY_XACT_LOCK",
+            "PG_ADVISORY_XACT_LOCK_SHARED",
+            "PG_TRY_ADVISORY_LOCK",
+            "PG_TRY_ADVISORY_LOCK_SHARED",
+            "PG_TRY_ADVISORY_XACT_LOCK",
+            "PG_TRY_ADVISORY_XACT_LOCK_SHARED",
         }
     )
 
@@ -2175,7 +2414,67 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         except SupersetParseError:
             return True
 
-    def is_mutating(self) -> bool:
+    # Control-flow commands can carry an unparsed body that hides writes.
+    # Keep this separate from mutation detection: an opaque read-only block
+    # is not a detected mutation, but still cannot safely be rerun for export.
+    _SCRIPTING_COMMAND_NAMES: frozenset[str] = frozenset(
+        {
+            "BEGIN",
+            "IF",
+            "ELSEIF",
+            "ELSE",
+            "WHILE",
+            "LOOP",
+            "REPEAT",
+            "FOR",
+            "EXCEPTION",
+        }
+    )
+
+    def has_opaque_scripting_body(self) -> bool:
+        """Check for control-flow bodies the AST cannot fully represent."""
+        return any(
+            command.name.upper() in self._SCRIPTING_COMMAND_NAMES
+            for command in self._parsed.find_all(exp.Command)
+        )
+
+    def _has_mutating_bigquery_script_body(self) -> bool:
+        """Inspect opaque control-flow bodies without mistaking quoted text for SQL."""
+        if self._dialect != Dialects.BIGQUERY:
+            return False
+        for command in self._parsed.find_all(exp.Command):
+            if command.name.upper() not in self._SCRIPTING_COMMAND_NAMES:
+                continue
+            body = command.expression
+            text = body.name if isinstance(body, exp.Literal) else str(body or "")
+            if self._bigquery_body_has_mutation(
+                text,
+                at_statement_start=command.name.upper()
+                not in {"IF", "ELSEIF", "WHILE", "FOR"},
+            ):
+                return True
+        return False
+
+    @classmethod
+    def _bigquery_body_has_mutation(
+        cls, sql: str, at_statement_start: bool = True
+    ) -> bool:
+        """Detect write heads without interpreting branch expressions as SQL."""
+        mutating_names = cls._MUTATING_COMMAND_NAMES | {
+            "INSERT",
+            "UPDATE",
+            "MERGE",
+            "TRUNCATE",
+            "COMMIT",
+        }
+        return any(
+            token.text.upper() in mutating_names
+            for token in _BigQueryScriptTokenizer().statement_heads(
+                sql, at_statement_start
+            )
+        )
+
+    def is_mutating(self) -> bool:  # noqa: C901
         """
         Check if the statement mutates data (DDL/DML).
 
@@ -2194,6 +2493,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # PostgreSQL and other dialects; without them an opaque exp.Command
             # check would still miss the structured-parse path.
             exp.Copy,  # COPY <table> FROM/TO (server-side file ingest)
+            exp.LoadData,  # LOAD DATA INTO/OVERWRITE ingests external files
             exp.Grant,
             exp.Revoke,
             # COMMENT ON TABLE/COLUMN/etc. writes to system catalog pg_description.
@@ -2226,10 +2526,41 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # nodes on SQLite, so the exp.Command fallback never sees them.
             exp.Attach,
             exp.Detach,
+            # INSTALL <extension> (DuckDB) fetches an extension and writes it
+            # into the local extension directory; it loads code rather than
+            # reading data and has no read-only form. sqlglot models it as a
+            # structured exp.Install, so the exp.Command fallback never sees
+            # it (unlike the sibling LOAD, which has no structured node and is
+            # caught by the "LOAD" entry in _MUTATING_COMMAND_NAMES below).
+            exp.Install,
+            # `LOAD DATA ... INTO TABLE` (Hive/Spark) writes rows into a table
+            # from a file. Structured as its own node, so the exp.Command
+            # fallback below never sees it.
+            exp.LoadData,
         )
 
         if self._parsed.find(*mutating_nodes):
             return True
+
+        if self._has_mutating_bigquery_script_body():
+            return True
+        # DuckDB `PRAGMA import_database('<dir>')` replays the CREATE/INSERT
+        # scripts written by `EXPORT DATABASE`, writing those tables into the
+        # current database. `PRAGMA copy_database(src, dst)` likewise copies the
+        # tables and data of one attached database into another. sqlglot models
+        # both as an `exp.Pragma` wrapping a function-call body (`exp.Anonymous`)
+        # rather than a structured write node, so they are matched by name here.
+        # The name is what matters, not the node type: argument-taking read-only
+        # pragmas such as `table_info('t')` parse to the same `exp.Anonymous`
+        # shape and must be left untouched, while bare read-only pragmas such as
+        # `database_list` parse their body as an `exp.Column` instead.
+        if isinstance(self._parsed, exp.Pragma):
+            pragma_body = self._parsed.this
+            if isinstance(pragma_body, exp.Anonymous) and pragma_body.name.upper() in {
+                "IMPORT_DATABASE",
+                "COPY_DATABASE",
+            }:
+                return True
 
         # `SELECT ... INTO new_table FROM ...` parses as `exp.Select` with an
         # `into` arg (Postgres-style CTAS variant). It creates a new table and
@@ -2453,7 +2784,13 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                     except AttributeError:
                         pass
             else:
-                present.add(function.name.upper())
+                if _is_dotted_call(function):
+                    present.add(_call_path(function.parent)[-1])
+                else:
+                    present.add(_strip_db_link(function.name).upper())
+
+        if self._dialect == Dialects.ORACLE:
+            present |= self._get_oracle_package_calls()
 
         # MySQL `@@<name>` syntax (also Oracle/SQL-Server `@@name`) parses as
         # `exp.SessionParameter`, which is *not* a subclass of `exp.Func`, so
@@ -2462,7 +2799,74 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         for param in self._parsed.find_all(exp.SessionParameter):
             present.add(param.name.upper())
 
+        present |= self._get_bare_function_names()
+
         return {function for function in functions if function.upper() in present}
+
+    def _get_bare_function_names(self) -> set[str]:
+        """
+        Return the names of functions referenced without call syntax.
+
+        Covers niladic functions written without parentheses and statement
+        forms that sqlglot does not parse into ``exp.Func`` nodes.
+
+        :return: Uppercased function names
+        """
+        names: set[str] = set()
+
+        # Niladic functions written without parentheses (e.g. ``SELECT user`` in
+        # Postgres) parse as column references, so match the dialect's reserved
+        # keywords when they appear unquoted and unqualified.
+        if keywords := NILADIC_FUNCTION_KEYWORDS.get(self._dialect):
+            for column in self._parsed.find_all(exp.Column):
+                identifier = column.this
+                if (
+                    isinstance(identifier, exp.Identifier)
+                    and not identifier.quoted
+                    and not column.table
+                    and (name := identifier.name.upper()) in keywords
+                ):
+                    names.add(name)
+                    names.update(keywords[name])
+
+        # Statements such as ``KILL 123`` parse to statement nodes, and syntax
+        # sqlglot does not model falls back to ``exp.Command``; neither is an
+        # ``exp.Func``, so match them by their leading keyword.
+        if self._parsed.find(exp.Kill):
+            names.add("KILL")
+        for command in self._parsed.find_all(exp.Command):
+            names.add(command.name.upper())
+
+        return names
+
+    def _get_oracle_package_calls(self) -> set[str]:
+        """
+        Return the package and ``PACKAGE.FUNCTION`` of each Oracle package call.
+
+        A call without parentheses (``UTL_INADDR.GET_HOST_NAME``) parses as a
+        column; it is told apart from a column reference by a qualifier that
+        names no table, alias or CTE in the statement.
+        """
+        sources = {
+            node.alias_or_name.upper()
+            for node in self._parsed.find_all(exp.Table, exp.TableAlias)
+        }
+        paths = [
+            _call_path(node.parent)
+            for node in self._parsed.find_all(exp.Anonymous)
+            if _is_dotted_call(node)
+        ]
+        paths += [
+            path
+            for column in self._parsed.find_all(exp.Column)
+            if len(path := _call_path(column)) > 1 and path[-2] not in sources
+        ]
+        return {
+            name
+            for *qualifiers, leaf in paths
+            if qualifiers and qualifiers[-1]
+            for name in (qualifiers[-1], f"{qualifiers[-1]}.{leaf}")
+        }
 
     def check_tables_present(
         self, tables: set[str], default_schema: str | None = None
@@ -3048,6 +3452,111 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         """
         return isinstance(self._parsed, exp.SetOperation)
 
+    @staticmethod
+    def _outermost_select(parsed: exp.Expression | None) -> exp.Select | None:
+        """
+        The SELECT whose projections name a statement's result columns: the
+        statement itself, or the left-most branch of a set operation.
+        """
+        while isinstance(parsed, (exp.SetOperation, exp.Subquery)):
+            parsed = parsed.this
+        return parsed if isinstance(parsed, exp.Select) else None
+
+    def alias_unnamed_projections(self, sql: str, prefix: str) -> str:
+        """
+        Give every unnamed projection of the outermost SELECT the positional name
+        the engine reports for it, as an explicit alias.
+
+        Engines like Presto and Trino label an unaliased expression such as
+        ``count(*)`` as ``_col0`` in the result set, but that label is for display
+        only: an outer query cannot reference it. Aliasing the expression as
+        ``<prefix><zero-based position>`` keeps the reported name and makes it
+        referenceable once the statement is wrapped in a subquery.
+
+        The aliases are inserted into the original text rather than regenerating
+        the statement, since a round trip through SQLGlot can change what an
+        expression means (Presto's ``log(10, x)`` comes back as ``LOG(x, 10)``).
+
+        Only the outermost SELECT is changed; for a set operation that is its
+        left-most branch, since the engine names the result columns from it. The
+        SQL is returned unchanged when its projections include a star (the
+        positions of the other expressions are then unknown), when it isn't a
+        plain SELECT or set operation of SELECTs, when it already uses a name
+        like ``<prefix><N>`` (which an added alias could shadow), or when the
+        aliases can't be placed in the text with certainty. A projection whose
+        place in the text can't be found (``NULL``, ``TRUE``, ``CURRENT_DATE``
+        carry no token positions) is left unaliased; the others still get theirs.
+
+        :param sql: The text this statement was parsed from
+        :param prefix: The prefix of the engine's positional column names
+        :return: The SQL with the aliases added, or ``sql`` unchanged
+        """
+        select = self._outermost_select(self._parsed)
+        if select is None or select.is_star:
+            return sql
+
+        positional_name = re.compile(re.escape(prefix) + r"\d+", re.IGNORECASE)
+        if any(
+            positional_name.fullmatch(identifier.name)
+            for identifier in self._parsed.find_all(exp.Identifier)
+        ):
+            return sql
+
+        unnamed = [
+            (position, projection)
+            for position, projection in enumerate(select.expressions)
+            # a column (possibly in parentheses) or a field access keeps its name
+            if not isinstance(projection, exp.Alias)
+            and not isinstance(projection.unnest(), (exp.Column, exp.Dot))
+        ]
+        if not unnamed:
+            return sql
+
+        try:
+            tokens = Dialect.get_or_raise(SQLGLOT_DIALECTS.get(self.engine)).tokenize(
+                sql
+            )
+        except (SqlglotError, ValueError):
+            return sql
+
+        aliases = {position: f"{prefix}{position}" for position, _ in unnamed}
+        insertions: list[tuple[int, str]] = []
+        for position, projection in unnamed:
+            end = _projection_end(tokens, projection)
+            if end is None:
+                # nothing to anchor an alias on (e.g. NULL, TRUE, CURRENT_DATE)
+                del aliases[position]
+                continue
+            insertions.append((end, aliases[position]))
+
+        aliased = sql
+        for end, alias in sorted(insertions, reverse=True):
+            aliased = f"{aliased[:end]} AS {alias}{aliased[end:]}"
+        return aliased if self._has_aliases(aliased, aliases) else sql
+
+    def _has_aliases(self, aliased: str, aliases: dict[int, str]) -> bool:
+        """
+        Whether ``aliased`` parses to this statement with the aliases applied, so
+        a misplaced alias can never change the query. The statements are compared
+        rendered, since an aliased subquery parses as a subquery with an alias
+        rather than as an alias of a subquery.
+        """
+        expected = self._parsed.copy()
+        expected_select = self._outermost_select(expected)
+        if expected_select is None:
+            return False
+        for position, alias in aliases.items():
+            projection = expected_select.expressions[position]
+            projection.replace(exp.alias_(projection.copy(), alias))
+        try:
+            reparsed = self._parse(aliased, self.engine)
+        except SupersetParseError:
+            return False
+        dialect = SQLGLOT_DIALECTS.get(self.engine)
+        return len(reparsed) == 1 and reparsed[0].sql(
+            dialect=dialect, comments=False
+        ) == expected.sql(dialect=dialect, comments=False)
+
     def get_unmodelled_functions(self) -> set[str]:
         """
         Return the names of function calls SQLGlot does not model.
@@ -3141,8 +3650,9 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         :param schema: The default schema for non-qualified table names
         :param method: The method to use for applying the rules.
         :param subquery_predicates: The rules for tables read inside a sub-query
-            (scalar, ``IN`` or ``EXISTS``), whose rows don't reach the statement's
-            output. Defaults to ``predicates``.
+            (scalar, ``IN`` or ``EXISTS``, correlated or not) or a ``LATERAL``/
+            ``CROSS APPLY`` body, which the enclosing query's own predicates don't
+            reach. Defaults to ``predicates``.
         :param catalog_schemas: The schema a reference naming a catalog but no
             schema (``catalog..table``) is read from, by lower-cased catalog, or
             ``None`` when the catalog doesn't say. Without it such a reference
@@ -3448,7 +3958,7 @@ class KustoKQLStatement(BaseSQLStatement[str]):
         """
         return not self._parsed.startswith(".")
 
-    def is_mutating(self) -> bool:
+    def is_mutating(self) -> bool:  # noqa: C901
         """
         Check if the statement mutates data (DDL/DML).
 
@@ -3603,6 +4113,13 @@ class SQLScript:
         statement_class = self.special_engines.get(engine, SQLStatement)
         self.engine = engine
         self.statements = statement_class.split_script(script, engine)
+        # BigQuery's AST can silently omit ELSE branches and trailing writes.
+        # Preserve the source for mutation hints, never for proving replay safe.
+        self._opaque_bigquery_source = (
+            script
+            if engine == "bigquery" and self.has_opaque_scripting_body()
+            else None
+        )
 
     def format(self, comments: bool = True) -> str:
         """
@@ -3644,6 +4161,14 @@ class SQLScript:
                 return True
         return False
 
+    def has_opaque_scripting_body(self) -> bool:
+        """Check for opaque SQL control flow, excluding metadata and KQL reads."""
+        return any(
+            isinstance(statement, SQLStatement)
+            and statement.has_opaque_scripting_body()
+            for statement in self.statements
+        )
+
     def get_settings(self) -> dict[str, str | bool]:
         """
         Return the settings for the SQL script.
@@ -3665,7 +4190,10 @@ class SQLScript:
 
         :return: True if the script contains mutating statements
         """
-        return any(statement.is_mutating() for statement in self.statements)
+        return any(statement.is_mutating() for statement in self.statements) or bool(
+            self._opaque_bigquery_source
+            and SQLStatement._bigquery_body_has_mutation(self._opaque_bigquery_source)
+        )
 
     def get_client_file_transfer_commands(self) -> list[str]:
         """
@@ -3889,6 +4417,11 @@ def _find_table_sources(
         # A `DESCRIBE` query has no sources in sqlglot, so we need to explicitly
         # query for all tables.
         return list(statement.find_all(exp.Table))
+    if isinstance(statement, exp.LoadData):
+        # `LOAD DATA ... INTO TABLE <t>` (Hive/Spark) writes rows into its
+        # target table but builds no SELECT scope for scope traversal to walk,
+        # so the target table is read directly off the node.
+        return list(statement.find_all(exp.Table))
     if isinstance(statement, exp.Command):
         # Commands, like `SHOW COLUMNS FROM foo`, have to be converted into a
         # `SELECT` statetement in order to extract tables.
@@ -4062,32 +4595,32 @@ def _count_weighted_table_references(statement: exp.Expression) -> int:
 
 def _find_subquery_scopes(scopes: list[Scope]) -> set[int]:
     """
-    Find the scopes whose rows only reach a statement through a sub-query.
+    Find the scopes whose rows the enclosing query's own predicates don't reach.
 
-    That is every uncorrelated ``SUBQUERY`` scope (a scalar, ``IN`` or ``EXISTS``
-    sub-query), every scope nested inside one, and every CTE one of them reads from,
-    including the scopes nested inside that CTE. Only a CTE named in the sub-query's
-    own ``FROM`` or joins counts, not every CTE in lexical scope (which
-    ``Scope.sources`` holds), so a CTE only joined in the main ``FROM`` keeps the
-    outer query's rules. A CTE read both from a sub-query and
+    That is every ``SUBQUERY`` scope -- a scalar, ``IN`` or ``EXISTS`` sub-query,
+    correlated or not, and the body of a ``LATERAL``/``CROSS APPLY`` (sqlglot wraps
+    it in a ``SUBQUERY`` scope under the ``UDTF``) -- every scope nested inside one,
+    and every CTE one of them reads from, including the scopes nested inside that
+    CTE. Only a CTE named in the sub-query's own ``FROM`` or joins counts, not every
+    CTE in lexical scope (which ``Scope.sources`` holds), so a CTE only joined in the
+    main ``FROM`` keeps the outer query's rules. A CTE read both from a sub-query and
     from the statement's ``FROM`` counts as a sub-query, so its reads get the stricter
-    rules. The body of a ``LATERAL`` or ``CROSS APPLY`` feeds the output like a join,
-    so it is left out. A correlated sub-query is left out too: it is typically a
-    lookup keyed to the enclosing rows, often over a table without the rule's
-    columns, which the rules would break the same way they would break a join. The
-    outer query doesn't scope such a sub-query's tables either (UPDATING.md).
+    rules. The wrapping ``UDTF`` scope itself is left out: it re-reads the enclosing
+    table a correlated ``LATERAL`` references, which the outer query already covers.
+
+    A correlated sub-query and a ``LATERAL`` body are included for the same reason as
+    an uncorrelated one: the enclosing query's predicate application targets the
+    tables read in its own ``FROM`` and joins, never a table read inside the nested
+    scope, so a rule keyed to a table referenced there is applied only when this set
+    routes it the completing predicates. A table that carries no rule of its own
+    receives nothing (``get_predicate`` returns ``None``), so a lookup table whose
+    columns a rule never names is left as written.
 
     :param scopes: The scopes of the statement, as returned by ``traverse_scope``
     :returns: The ``id`` of each scope found
     """
     found: set[int] = set()
-    pending = [
-        scope
-        for scope in scopes
-        if scope.scope_type == ScopeType.SUBQUERY
-        and not (scope.parent and scope.parent.scope_type == ScopeType.UDTF)
-        and not _is_correlated(scope)
-    ]
+    pending = [scope for scope in scopes if scope.scope_type == ScopeType.SUBQUERY]
     while pending:
         scope = pending.pop()
         if id(scope) in found:
@@ -4100,49 +4633,6 @@ def _find_subquery_scopes(scopes: list[Scope]) -> set[int]:
             if isinstance(source, Scope) and source.scope_type == ScopeType.CTE
         )
     return found
-
-
-def _is_correlated(scope: Scope) -> bool:
-    """
-    Does a sub-query reference a table of an enclosing query?
-
-    Only a column qualified with an enclosing table's name or alias counts, when the
-    sub-query has no table of its own under that name. An unqualified column can't
-    be told apart from one of the sub-query's own, so it is treated as local, which
-    errs toward the sub-query getting the stricter rules. (``Scope``'s own
-    ``is_correlated_subquery`` treats every unqualified column as external.) An
-    unaliased source, such as a derived table without an alias, is keyed ``''`` in
-    ``Scope.selected_sources``, the same as an unqualified column's table, so the
-    column must be qualified for the names to be compared at all.
-
-    Only the sub-query's own columns count, not those of a sub-query nested in it
-    (which ``Scope.columns`` includes): a nested correlated sub-query doesn't key the
-    wrapping sub-query's tables to the enclosing rows.
-
-    Names are the ones each query reads in its ``FROM`` and joins
-    (``Scope.selected_sources``), not every CTE in lexical scope, so a reference to
-    a CTE the enclosing query reads counts as external. They are compared ignoring
-    letter-case, since most engines fold unquoted names. On one that doesn't, a
-    qualifier matching only when case is ignored either names one of the
-    sub-query's own tables, which errs toward the stricter rules, or names no table
-    at all and the engine rejects the query.
-
-    :param scope: A ``SUBQUERY`` scope
-    :returns: True if the sub-query is correlated
-    """
-    enclosing: set[str] = set()
-    parent = scope.parent
-    while parent:
-        enclosing.update(name.lower() for name in parent.selected_sources)
-        parent = parent.parent
-    local = {name.lower() for name in scope.selected_sources}
-    return any(
-        isinstance(node, exp.Column)
-        and node.table
-        and node.table.lower() in enclosing
-        and node.table.lower() not in local
-        for node in walk_in_scope(scope.expression)
-    )
 
 
 def is_cte(
@@ -4261,6 +4751,20 @@ def remove_quotes(val: T) -> T:
     return val
 
 
+def partition_macro_table(name: str) -> Table:
+    """
+    The table a partition macro (e.g. ``latest_partition``) names.
+
+    The name is ``[[catalog.]schema.]table``; whitespace and quotes around each
+    part are removed. Unqualified parts are left unset for the caller to
+    resolve.
+
+    :param name: The table name passed to the macro
+    :returns: The table, as named
+    """
+    return Table(*[remove_quotes(part.strip()) for part in str(name).split(".")[::-1]])
+
+
 # Jinja macros that execute statements against the analytical database when
 # rendered; their table references are extracted before rendering, and the
 # macros are stubbed out during a validation-time render.
@@ -4272,8 +4776,36 @@ PARTITION_MACRO_NAMES = (
 )
 
 
+def _stub_partition_macros(context: dict[str, Any], stub: Callable[..., Any]) -> None:
+    """
+    Replace live partition macros in a template context with ``stub``.
+
+    A call that survives neutralization (e.g. via a subscript or dynamic
+    attribute lookup) then does not execute during a validation render. Every
+    namespace holding them is stubbed, not only the processor's own: some
+    processors expose the same macros under a second name (``presto`` on Trino,
+    ``hive`` on Spark).
+
+    :param context: The template context, updated in place
+    :param stub: The callable that replaces each partition macro
+    """
+    for name, value in list(context.items()):
+        if isinstance(value, dict) and any(
+            callable(value.get(key)) for key in PARTITION_MACRO_NAMES
+        ):
+            context[name] = {
+                key: (
+                    stub if key in PARTITION_MACRO_NAMES and callable(macro) else macro
+                )
+                for key, macro in value.items()
+            }
+
+
 def process_jinja_sql(
-    sql: str, database: Database, template_params: Optional[dict[str, Any]] = None
+    sql: str,
+    database: Database,
+    template_params: Optional[dict[str, Any]] = None,
+    rendered_sql: Optional[str] = None,
 ) -> JinjaSQLResult:
     """
     Process Jinja-templated SQL and extract table references.
@@ -4289,6 +4821,11 @@ def process_jinja_sql(
     :param sql: The Jinjafied SQL statement
     :param database: The database associated with the SQL statement
     :param template_params: Optional template parameters for Jinja templating
+    :param rendered_sql: The already-rendered text of ``sql``. When given, ``sql``
+        is not rendered again: the tables named in its partition macros are read
+        from the template, and ``rendered_sql`` is parsed as-is, so the result
+        describes exactly the text that is executed. An empty string yields only
+        the partition macro tables.
     :returns: JinjaSQLResult containing the processed script and table references
     :raises SupersetSecurityException: If SQLGlot is unable to parse the SQL statement
     :raises jinja2.exceptions.TemplateError: If the Jinjafied SQL could not be rendered
@@ -4302,7 +4839,13 @@ def process_jinja_sql(
     )
 
     processor = get_template_processor(database)
-    ast = processor.env.parse(sql)
+    # With templating off nothing renders, so no macro can run and the SQL is
+    # never read as a template: a literal such as ``'{{1,2}}'`` stays plain SQL.
+    ast = (
+        None
+        if isinstance(processor, NoOpTemplateProcessor)
+        else processor.env.parse(sql)
+    )
 
     tables = set()
 
@@ -4316,7 +4859,7 @@ def process_jinja_sql(
             ),
         )
 
-    for node in ast.find_all(nodes.Call):
+    for node in ast.find_all(nodes.Call) if ast is not None else ():
         if (
             isinstance(node.node, nodes.Getattr)
             and node.node.attr in PARTITION_MACRO_NAMES
@@ -4326,14 +4869,7 @@ def process_jinja_sql(
             try:
                 if len(node.args) != 1:
                     raise nodes.Impossible()
-                tables.add(
-                    Table(
-                        *[
-                            remove_quotes(part.strip())
-                            for part in node.args[0].as_const().split(".")[::-1]
-                        ]
-                    )
-                )
+                tables.add(partition_macro_table(node.args[0].as_const()))
             except nodes.Impossible:
                 raise_for_unresolvable_macro()
 
@@ -4345,32 +4881,23 @@ def process_jinja_sql(
     # Render the neutralized template once, using the same context
     # ``process_template`` builds at execution time, so the validated SQL
     # matches the executed SQL. A no-op processor runs the raw SQL at
-    # execution time, so validate that raw SQL directly.
-    if isinstance(processor, NoOpTemplateProcessor):
-        rendered_sql = processor.process_template(sql)
-    else:
-        code = processor.env.compile(ast)
-        template = Template.from_code(
-            processor.env,
-            code,
-            globals=processor.env.globals,
-        )
-        # Replace live partition macros with stubs so a call that survives
-        # neutralization (e.g. via a dynamic attribute lookup) does not
-        # execute during this render.
-        context = processor.get_template_context(**(template_params or {}))
-        if (engine := getattr(processor, "engine", None)) and isinstance(
-            context.get(engine), dict
-        ):
-            context[engine] = {
-                key: (
-                    (lambda *args, **kwargs: raise_for_unresolvable_macro())
-                    if key in PARTITION_MACRO_NAMES
-                    else value
-                )
-                for key, value in context[engine].items()
-            }
-        rendered_sql = template.render(context)
+    # execution time, so validate that raw SQL directly. SQL the caller
+    # already rendered is parsed as-is.
+    if rendered_sql is None:
+        if ast is None:
+            rendered_sql = processor.process_template(sql)
+        else:
+            code = processor.env.compile(ast)
+            template = Template.from_code(
+                processor.env,
+                code,
+                globals=processor.env.globals,
+            )
+            context = processor.get_template_context(**(template_params or {}))
+            _stub_partition_macros(
+                context, lambda *args, **kwargs: raise_for_unresolvable_macro()
+            )
+            rendered_sql = template.render(context)
 
     parsed_script = SQLScript(
         rendered_sql,

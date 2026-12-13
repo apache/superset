@@ -17,7 +17,7 @@
  * under the License.
  */
 import { NO_TIME_RANGE } from '@superset-ui/core';
-import { act, render } from 'spec/helpers/testing-library';
+import { act, render as rtlRender } from 'spec/helpers/testing-library';
 import TimeFilterPlugin from './TimeFilterPlugin';
 import { PluginFilterTimeProps } from './types';
 
@@ -71,6 +71,18 @@ const defaultProps: PluginFilterTimeProps = {
   unsetFocusedFilter: mockUnsetFocusedFilter,
   inputRef: { current: null },
 };
+
+const CUSTOM_PRESETS = ['Last 5 minutes', 'Last 2 hours'];
+
+// TimeFilterPlugin reads the dashboard's custom_time_presets from the store,
+// so every render needs a redux Provider.
+const render = (ui: Parameters<typeof rtlRender>[0]) =>
+  rtlRender(ui, {
+    useRedux: true,
+    initialState: {
+      dashboardInfo: { metadata: { custom_time_presets: CUSTOM_PRESETS } },
+    },
+  });
 
 beforeEach(() => {
   capturedProps.length = 0;
@@ -130,4 +142,11 @@ test('clearing the time range emits an empty value through setDataMask', () => {
     extraFormData: {},
     filterState: { value: undefined },
   });
+});
+
+test('passes the dashboard custom_time_presets through to the underlying date filter control', () => {
+  render(<TimeFilterPlugin {...defaultProps} />);
+
+  expect(capturedProps).toHaveLength(1);
+  expect(capturedProps[0]).toMatchObject({ customTimePresets: CUSTOM_PRESETS });
 });

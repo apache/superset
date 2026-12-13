@@ -23,9 +23,10 @@ import logging
 import os
 import re
 import traceback
+import unicodedata
 from datetime import datetime
 from typing import Any, Callable, cast
-from urllib.parse import SplitResult, urlsplit
+from urllib.parse import quote, SplitResult, urlsplit
 
 from flask import (
     abort,
@@ -76,6 +77,7 @@ from superset.themes.utils import (
 )
 from superset.translations.utils import get_language_pack_version
 from superset.utils import core as utils, json
+from superset.utils.file import sanitize_title
 from superset.utils.filters import get_dataset_access_filters
 from superset.utils.version import get_version_metadata, visible_version_metadata
 from superset.views.error_handling import json_error_response
@@ -98,7 +100,9 @@ FRONTEND_CONF_KEYS = (
     "SQLLAB_SAVE_WARNING_MESSAGE",
     "SQLLAB_DEFAULT_DBID",
     "DISPLAY_MAX_ROW",
+    "REQUIRE_DOWNLOAD_REASON",
     "GLOBAL_ASYNC_QUERIES_POLLING_DELAY",
+    "CANVAS_DRAFT_POLL_INTERVAL",
     "GLOBAL_ASYNC_QUERIES_POLLING_MAX_DELAY",
     "GLOBAL_ASYNC_QUERIES_POLLING_STALE_TIMEOUT",
     "GLOBAL_ASYNC_QUERIES_DEFAULT",
@@ -177,10 +181,28 @@ def data_payload_response(payload_json: str, has_error: bool = False) -> FlaskRe
 def generate_download_headers(
     extension: str, filename: str | None = None
 ) -> dict[str, Any]:
-    filename = filename if filename else datetime.now().strftime("%Y%m%d_%H%M%S")
-    content_disp = f"attachment; filename={filename}.{extension}"
-    headers = {"Content-Disposition": content_disp}
-    return headers
+    raw_name = filename if filename else datetime.now().strftime("%Y%m%d_%H%M%S")
+    # Strip C0/C1 control characters (including CR/LF) to prevent header injection.
+    clean_name = sanitize_title(raw_name) or "export"
+    full_name = f"{clean_name}.{extension}"
+
+    if full_name.isascii():
+        quoted_name = full_name.replace("\\", "\\\\").replace('"', '\\"')
+        content_disp = f'attachment; filename="{quoted_name}"'
+    else:
+        normalized = unicodedata.normalize("NFKD", clean_name)
+        ascii_fallback = (
+            normalized.encode("ascii", "ignore").decode("ascii").strip() or "export"
+        )
+        quoted_fallback = f"{ascii_fallback}.{extension}".replace("\\", "\\\\").replace(
+            '"', '\\"'
+        )
+        utf8_name = quote(full_name, safe="")
+        content_disp = (
+            f"attachment; filename=\"{quoted_fallback}\"; filename*=UTF-8''{utf8_name}"
+        )
+
+    return {"Content-Disposition": content_disp}
 
 
 def deprecated(
@@ -431,14 +453,23 @@ def get_theme_bootstrap_data() -> dict[str, Any]:
     if enable_ui_admin:
         # Try to load themes from database
         default_theme_model = ThemeDAO.find_system_default()
-        dark_theme_model = ThemeDAO.find_system_dark()
 
         # Parse theme JSON from database models
         default_theme = _load_theme_from_model(
             default_theme_model, config_theme_default, ThemeMode.DEFAULT
         )
-        dark_theme = _load_theme_from_model(
-            dark_theme_model, config_theme_dark, ThemeMode.DARK
+        # Leaving ``THEME_DARK`` unset (``None``, or empty like every other
+        # theme slot in this module) is the documented way to force a single
+        # theme on all users, so it also has to win over a system dark theme set
+        # through the UI: the frontend derives "dark mode is unavailable" from an
+        # empty dark slot, and a leftover system dark theme would otherwise keep
+        # the theme mode selector and OS preference detection alive.
+        dark_theme = (
+            _load_theme_from_model(
+                ThemeDAO.find_system_dark(), config_theme_dark, ThemeMode.DARK
+            )
+            if config_theme_dark
+            else None
         )
     else:
         # UI theme administration disabled - use config-based themes

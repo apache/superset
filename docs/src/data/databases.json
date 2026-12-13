@@ -1,19 +1,28 @@
 {
-  "generated": "2026-04-17T17:08:35.132Z",
+  "generated": "2026-12-10T07:41:13.421Z",
   "statistics": {
-    "totalDatabases": 81,
-    "withDocumentation": 81,
-    "withConnectionString": 81,
-    "withDrivers": 29,
+    "totalDatabases": 85,
+    "withDocumentation": 85,
+    "withConnectionString": 85,
+    "withDrivers": 27,
     "withAuthMethods": 5,
-    "supportsJoins": 75,
-    "supportsSubqueries": 78,
-    "supportsDynamicSchema": 29,
-    "supportsCatalog": 20,
-    "averageScore": 53,
+    "supportsJoins": 78,
+    "supportsSubqueries": 81,
+    "supportsDynamicSchema": 32,
+    "supportsCatalog": 21,
+    "averageScore": 54,
     "maxScore": 201,
     "byCategory": {
-      "Cloud - AWS": ["Amazon Athena", "Amazon DynamoDB", "Amazon Redshift"],
+      "Cloud - AWS": [
+        "Amazon Athena",
+        "Amazon DynamoDB",
+        "Amazon Redshift",
+        "Aurora MySQL",
+        "Aurora MySQL (Data API)",
+        "Aurora PostgreSQL",
+        "Aurora PostgreSQL (Data API)",
+        "Materialize"
+      ],
       "Query Engines": [
         "Amazon Athena",
         "Apache DataFusion",
@@ -21,9 +30,9 @@
         "Apache Hive",
         "Apache Impala",
         "Apache Spark SQL",
-        "Databricks Interactive Cluster",
         "Denodo",
         "Dremio",
+        "Opteryx",
         "Presto",
         "Trino"
       ],
@@ -33,13 +42,16 @@
         "Amazon Redshift",
         "Arc",
         "Azure Data Explorer",
+        "Azure Data Explorer (KQL)",
         "Azure Synapse",
-        "Databend",
+        "Databricks (legacy)",
+        "Databricks SQL Endpoint",
         "Denodo",
         "Dremio",
         "Exasol",
         "Firebolt",
         "Google BigQuery",
+        "Google Cloud Spanner",
         "Google Datastore",
         "Hologres",
         "IBM Db2",
@@ -47,6 +59,7 @@
         "IBM Netezza Performance Server",
         "Microsoft SQL Server",
         "MongoDB",
+        "ODPS (MaxCompute)",
         "Ocient",
         "Oracle",
         "SAP HANA",
@@ -64,6 +77,7 @@
         "Google Datastore",
         "MongoDB",
         "OpenObserve",
+        "OpenSearch (OpenDistro)",
         "Parseable"
       ],
       "Analytical Databases": [
@@ -72,16 +86,22 @@
         "Apache Kylin",
         "Apache Phoenix",
         "Azure Data Explorer",
+        "Azure Data Explorer (KQL)",
         "Azure Synapse",
         "ClickHouse",
+        "ClickHouse (sqlalchemy)",
         "Databend",
         "Databricks",
+        "Databricks (legacy)",
+        "Databricks Interactive Cluster",
+        "Databricks SQL Endpoint",
         "DuckDB",
         "Exasol",
         "Firebolt",
         "Google BigQuery",
         "Hologres",
         "MotherDuck",
+        "ODPS (MaxCompute)",
         "Ocient",
         "RisingWave",
         "SingleStore",
@@ -89,21 +109,6 @@
         "StarRocks",
         "TimescaleDB",
         "Vertica"
-      ],
-      "Apache Projects": [
-        "Apache DataFusion",
-        "Apache Doris",
-        "Apache Drill",
-        "Apache Druid",
-        "Apache Hive",
-        "Apache Impala",
-        "Apache IoTDB",
-        "Apache Kylin",
-        "Apache Phoenix",
-        "Apache Pinot",
-        "Apache Solr",
-        "Apache Spark SQL",
-        "Databricks Interactive Cluster"
       ],
       "Open Source": [
         "Apache DataFusion",
@@ -118,24 +123,23 @@
         "Apache Pinot",
         "Apache Solr",
         "Apache Spark SQL",
-        "Aurora MySQL",
-        "Aurora MySQL (Data API)",
-        "Aurora PostgreSQL",
-        "Aurora PostgreSQL (Data API)",
         "ClickHouse",
+        "ClickHouse (sqlalchemy)",
         "CockroachDB",
         "Couchbase",
         "CrateDB",
-        "Databricks Interactive Cluster",
+        "Databend",
         "DuckDB",
         "Elasticsearch",
         "Firebird",
         "Greenplum",
         "MariaDB",
+        "Materialize",
         "MonetDB",
         "MySQL",
         "OceanBase",
         "OpenObserve",
+        "OpenSearch (OpenDistro)",
         "Parseable",
         "PostgreSQL",
         "Presto",
@@ -149,41 +153,33 @@
         "YDB",
         "YugabyteDB"
       ],
+      "Apache Projects": [
+        "Apache DataFusion",
+        "Apache Doris",
+        "Apache Drill",
+        "Apache Druid",
+        "Apache Hive",
+        "Apache Impala",
+        "Apache IoTDB",
+        "Apache Kylin",
+        "Apache Phoenix",
+        "Apache Pinot",
+        "Apache Solr",
+        "Apache Spark SQL"
+      ],
       "Time Series Databases": [
         "Apache Druid",
         "Apache IoTDB",
         "Apache Pinot",
+        "Cloudflare Workers Analytics Engine",
         "CrateDB",
         "TDengine"
       ],
       "Other Databases": [
         "Arc",
-        "Azure Data Explorer (KQL)",
-        "ClickHouse (sqlalchemy)",
-        "Databend (legacy)",
-        "Databricks (legacy)",
-        "Databricks SQL Endpoint",
-        "OpenSearch (OpenDistro)",
         "Shillelagh",
         "Superset meta database",
         "base"
-      ],
-      "Cloud Data Warehouses": [
-        "Azure Synapse",
-        "Cloudflare D1",
-        "Databend",
-        "Databricks",
-        "Firebolt",
-        "Hologres",
-        "MotherDuck",
-        "Snowflake",
-        "YugabyteDB"
-      ],
-      "Hosted Open Source": [
-        "Cloudflare D1",
-        "Databricks",
-        "Google Sheets",
-        "MotherDuck"
       ],
       "Traditional RDBMS": [
         "Aurora MySQL",
@@ -198,6 +194,7 @@
         "IBM Db2 for i",
         "IBM Netezza Performance Server",
         "MariaDB",
+        "Materialize",
         "Microsoft SQL Server",
         "MonetDB",
         "MySQL",
@@ -211,8 +208,40 @@
         "YDB",
         "YugabyteDB"
       ],
-      "Cloud - Azure": ["Azure Data Explorer"],
-      "Cloud - Google": ["Google BigQuery", "Google Datastore", "Google Sheets"]
+      "Hosted Open Source": [
+        "Aurora MySQL",
+        "Aurora MySQL (Data API)",
+        "Aurora PostgreSQL",
+        "Aurora PostgreSQL (Data API)",
+        "Cloudflare D1",
+        "Databricks",
+        "Databricks Interactive Cluster",
+        "Google Sheets",
+        "MotherDuck",
+        "Opteryx"
+      ],
+      "Cloud - Azure": ["Azure Data Explorer", "Azure Data Explorer (KQL)"],
+      "Cloud Data Warehouses": [
+        "Azure Synapse",
+        "Cloudflare D1",
+        "Databend",
+        "Databricks",
+        "Databricks (legacy)",
+        "Databricks Interactive Cluster",
+        "Databricks SQL Endpoint",
+        "Firebolt",
+        "Hologres",
+        "MotherDuck",
+        "ODPS (MaxCompute)",
+        "Snowflake",
+        "YugabyteDB"
+      ],
+      "Cloud - Google": [
+        "Google BigQuery",
+        "Google Cloud Spanner",
+        "Google Datastore",
+        "Google Sheets"
+      ]
     }
   },
   "databases": {
@@ -239,6 +268,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.athena",
       "limit_method": 1,
@@ -325,7 +359,7 @@
       "engine": "awsathena",
       "engine_name": "Amazon Athena",
       "engine_aliases": [],
-      "default_driver": null,
+      "default_driver": "rest",
       "supports_file_upload": true,
       "supports_dynamic_schema": true,
       "supports_catalog": false,
@@ -355,13 +389,18 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.dynamodb",
       "limit_method": 1,
       "limit_clause": true,
       "joins": true,
       "subqueries": true,
       "alias_in_select": true,
-      "alias_in_orderby": true,
+      "alias_in_orderby": false,
       "time_groupby_inline": false,
       "alias_to_source_column": false,
       "order_by_not_in_select": true,
@@ -371,7 +410,7 @@
       "sql_comments": true,
       "escaped_colons": true,
       "masked_encrypted_extra": false,
-      "column_type_mapping": false,
+      "column_type_mapping": true,
       "function_names": false,
       "user_impersonation": false,
       "file_upload": true,
@@ -388,7 +427,7 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 32,
+      "score": 42,
       "max_score": 201,
       "documentation": {
         "description": "Amazon DynamoDB is a serverless NoSQL database with SQL via PartiQL.",
@@ -438,6 +477,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": true,
+        "STDDEV_SAMP": true,
+        "VAR_SAMP": true
       },
       "module": "superset.db_engine_specs.redshift",
       "limit_method": 1,
@@ -614,16 +658,106 @@
       "supports_catalog": false,
       "supports_dynamic_catalog": false
     },
+    "Apache DataFusion": {
+      "time_grains": {
+        "SECOND": true,
+        "FIVE_SECONDS": true,
+        "THIRTY_SECONDS": true,
+        "MINUTE": true,
+        "FIVE_MINUTES": true,
+        "TEN_MINUTES": true,
+        "FIFTEEN_MINUTES": true,
+        "THIRTY_MINUTES": true,
+        "HALF_HOUR": false,
+        "HOUR": true,
+        "SIX_HOURS": false,
+        "DAY": true,
+        "WEEK": true,
+        "WEEK_STARTING_SUNDAY": false,
+        "WEEK_STARTING_MONDAY": false,
+        "WEEK_ENDING_SATURDAY": false,
+        "WEEK_ENDING_SUNDAY": false,
+        "MONTH": true,
+        "QUARTER": true,
+        "QUARTER_YEAR": false,
+        "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
+      "module": "superset.db_engine_specs.datafusion",
+      "limit_method": 1,
+      "limit_clause": true,
+      "joins": true,
+      "subqueries": true,
+      "alias_in_select": true,
+      "alias_in_orderby": true,
+      "time_groupby_inline": false,
+      "alias_to_source_column": false,
+      "order_by_not_in_select": true,
+      "expressions_in_orderby": false,
+      "cte_in_subquery": true,
+      "max_column_name": null,
+      "sql_comments": true,
+      "escaped_colons": true,
+      "masked_encrypted_extra": false,
+      "column_type_mapping": false,
+      "function_names": false,
+      "user_impersonation": false,
+      "file_upload": false,
+      "get_extra_table_metadata": false,
+      "dbapi_exception_mapping": false,
+      "custom_errors": false,
+      "dynamic_schema": false,
+      "catalog": false,
+      "dynamic_catalog": false,
+      "ssh_tunneling": true,
+      "query_cancelation": false,
+      "get_metrics": false,
+      "where_latest_partition": false,
+      "expand_data": false,
+      "query_cost_estimation": false,
+      "sql_validation": false,
+      "score": 24,
+      "max_score": 201,
+      "documentation": {
+        "description": "DataFusion is a highly performant query engine",
+        "logo": "datafusion.png",
+        "homepage_url": "https://datafusion.apache.org/",
+        "categories": ["Query Engines", "Open Source", "Apache Projects"],
+        "pypi_packages": ["flightsql-dbapi"],
+        "connection_string": "datafusion://host:port",
+        "drivers": [
+          {
+            "name": "Arrow Flight SQL (Recommended)",
+            "pypi_package": "flightsql-dbapi",
+            "connection_string": "datafusion://host:port",
+            "is_recommended": true
+          }
+        ],
+        "category": "Apache Projects"
+      },
+      "engine": "datafusion",
+      "engine_name": "Apache DataFusion",
+      "engine_aliases": [],
+      "default_driver": "flightsql",
+      "supports_file_upload": false,
+      "supports_dynamic_schema": false,
+      "supports_catalog": false,
+      "supports_dynamic_catalog": false
+    },
     "Apache Doris": {
       "time_grains": {
         "SECOND": true,
         "FIVE_SECONDS": false,
         "THIRTY_SECONDS": false,
         "MINUTE": true,
-        "FIVE_MINUTES": false,
-        "TEN_MINUTES": false,
-        "FIFTEEN_MINUTES": false,
-        "THIRTY_MINUTES": false,
+        "FIVE_MINUTES": true,
+        "TEN_MINUTES": true,
+        "FIFTEEN_MINUTES": true,
+        "THIRTY_MINUTES": true,
         "HALF_HOUR": false,
         "HOUR": true,
         "SIX_HOURS": false,
@@ -637,6 +771,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.doris",
       "limit_method": 1,
@@ -682,10 +821,10 @@
           "Analytical Databases",
           "Open Source"
         ],
-        "pypi_packages": ["pydoris"],
+        "pypi_packages": ["mysqlclient", "pydoris"],
         "connection_string": "doris://{username}:{password}@{host}:{port}/{catalog}.{database}",
         "default_port": 9030,
-        "notes": "The SSL switch sets ssl_mode=VERIFY_CA. With MariaDB Connector/C, which mysqlclient uses in the Superset image, this also verifies the server hostname. Add ssl_ca=<path to the CA certificate> in Additional parameters and use a Doris FE certificate that matches the host. A Doris FE on its default self-signed certificate fails to connect once the switch is on.",
+        "notes": "The SSL switch sets ssl_mode=VERIFY_CA. With MariaDB Connector/C, which mysqlclient uses in the Superset image, this also verifies the server hostname. Add ssl_ca=<path to the CA certificate> in Additional parameters and use a Doris FE certificate that matches the host. A Doris FE on its default self-signed certificate fails to connect once the switch is on.\n\nCharts support 5, 10, 15, and 30 minute time grains using MINUTE_FLOOR(column, period). For the 15 minute grain, 12:14:59 falls in the 12:00:00 bucket and 12:15:00 starts the next bucket. NULL timestamps remain NULL. DATETIME values are bucketed as wall-clock values without time zone conversion.",
         "parameters": {
           "username": "User name",
           "password": "Password",
@@ -695,6 +834,40 @@
           "database": "Database name"
         },
         "category": "Apache Projects",
+        "compatible_databases": [
+          {
+            "name": "VeloDB",
+            "description": "VeloDB is a fully-managed cloud service and enterprise distribution built on Apache Doris. It provides real-time analytics and search with enterprise security and support. It provides SaaS and BYOC offers on AWS, GCP, and Azure.",
+            "logo": "velodb.svg",
+            "homepage_url": "https://velodb.io/",
+            "categories": [
+              "Analytical Databases",
+              "Search & NoSQL",
+              "Time Series Databases",
+              "Cloud Data Warehouses",
+              "Hosted Open Source"
+            ],
+            "pypi_packages": ["mysqlclient", "pydoris"],
+            "connection_string": "doris://{username}:{password}@{host}:{port}/{catalog}.{database}",
+            "docs_url": "https://docs.velodb.io/"
+          },
+          {
+            "name": "SelectDB",
+            "description": "SelectDB is a fully-managed cloud service and enterprise distribution built on Apache Doris. It provides real-time analytics and search with enterprise security and support. It provides SaaS and BYOC offers on Aliyun, Tencent Cloud, and Huawei Cloud.",
+            "logo": "selectdb.svg",
+            "homepage_url": "https://selectdb.com/",
+            "categories": [
+              "Analytical Databases",
+              "Search & NoSQL",
+              "Time Series Databases",
+              "Cloud Data Warehouses",
+              "Hosted Open Source"
+            ],
+            "pypi_packages": ["mysqlclient", "pydoris"],
+            "connection_string": "doris://{username}:{password}@{host}:{port}/{catalog}.{database}",
+            "docs_url": "https://docs.selectdb.com/"
+          }
+        ],
         "custom_errors": [
           {
             "regex_name": "CONNECTION_ACCESS_DENIED_REGEX",
@@ -739,13 +912,45 @@
             "category": "Query",
             "description": "SQL syntax error",
             "issue_codes": [1030]
+          },
+          {
+            "regex_name": "DORIS_SYNTAX_ERROR_REGEX",
+            "message_template": "Please check your query for syntax errors near \"%(server_error)s\". Then, try running your query again.",
+            "error_type": "SYNTAX_ERROR",
+            "category": "Query",
+            "description": "SQL syntax error",
+            "issue_codes": [1030]
+          },
+          {
+            "regex_name": "TABLE_DOES_NOT_EXIST_REGEX",
+            "message_template": "The table \"%(table_name)s\" does not exist.",
+            "error_type": "TABLE_DOES_NOT_EXIST_ERROR",
+            "category": "Query",
+            "description": "Table not found",
+            "issue_codes": [1003, 1005]
+          },
+          {
+            "regex_name": "SCHEMA_DOES_NOT_EXIST_REGEX",
+            "message_template": "The schema \"%(schema_name)s\" does not exist.",
+            "error_type": "SCHEMA_DOES_NOT_EXIST_ERROR",
+            "category": "Query",
+            "description": "Schema not found",
+            "issue_codes": [1003, 1016]
+          },
+          {
+            "regex_name": "COLUMN_DOES_NOT_EXIST_REGEX",
+            "message_template": "We can't seem to resolve the column \"%(column_name)s\".",
+            "error_type": "COLUMN_DOES_NOT_EXIST_ERROR",
+            "category": "Query",
+            "description": "Column not found",
+            "issue_codes": [1003, 1004]
           }
         ]
       },
       "engine": "pydoris",
       "engine_name": "Apache Doris",
       "engine_aliases": ["doris"],
-      "default_driver": "pydoris",
+      "default_driver": "mysqldb",
       "supports_file_upload": true,
       "supports_dynamic_schema": true,
       "supports_catalog": true,
@@ -774,6 +979,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.drill",
       "limit_method": 1,
@@ -882,6 +1092,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.druid",
       "limit_method": 1,
       "limit_clause": true,
@@ -972,7 +1187,7 @@
       "engine": "druid",
       "engine_name": "Apache Druid",
       "engine_aliases": [],
-      "default_driver": null,
+      "default_driver": "rest",
       "supports_file_upload": true,
       "supports_dynamic_schema": false,
       "supports_catalog": false,
@@ -1001,6 +1216,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.hive",
       "limit_method": 1,
@@ -1080,6 +1300,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.impala",
       "limit_method": 1,
       "limit_clause": true,
@@ -1157,6 +1382,11 @@
         "QUARTER": false,
         "QUARTER_YEAR": false,
         "YEAR": false
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.iotdb",
       "limit_method": 1,
@@ -1247,6 +1477,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.kylin",
       "limit_method": 1,
       "limit_clause": true,
@@ -1328,6 +1563,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.phoenix",
       "limit_method": 1,
@@ -1412,6 +1652,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.pinot",
       "limit_method": 1,
       "limit_clause": true,
@@ -1457,7 +1702,7 @@
           "Open Source"
         ],
         "pypi_packages": ["pinotdb"],
-        "version_requirements": "The Pinot extra requires pinotdb[sqlalchemy]>=8.0.0,<10.0.0. Earlier releases declare SQLAlchemy below 2 in their SQLAlchemy extra.",
+        "version_requirements": "The Pinot extra requires pinotdb[sqlalchemy]>=9.2.2,<10.0.0. Releases below 8.0.0 declare SQLAlchemy below 2 in their SQLAlchemy extra; releases below 9.2.1 compile TIMESTAMP columns as NUMERIC (startreedata/pinot-dbapi#224).",
         "connection_string": "pinot+http://{broker_host}:{broker_port}/query?controller=http://{controller_host}:{controller_port}/",
         "default_port": 8099,
         "connection_examples": [
@@ -1513,6 +1758,11 @@
         "QUARTER_YEAR": false,
         "YEAR": false
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.solr",
       "limit_method": 1,
       "limit_clause": true,
@@ -1556,6 +1806,14 @@
         "pypi_packages": ["sqlalchemy-solr"],
         "connection_string": "solr://{username}:{password}@{host}:{port}/{server_path}/{collection}[/?use_ssl=true|false]",
         "default_port": 8983,
+        "known_incompatibilities": [
+          {
+            "dependency": "SQLAlchemy 2.0",
+            "reason": "sqlalchemy-solr hard-pins sqlalchemy~=1.4.7 and has seen no activity beyond dependabot bumps since 2024.",
+            "tracking_url": "https://github.com/aadel/sqlalchemy-solr",
+            "since": "2026-10-27"
+          }
+        ],
         "category": "Apache Projects"
       },
       "engine": "solr",
@@ -1590,6 +1848,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.spark",
       "limit_method": 1,
@@ -1632,11 +1895,11 @@
         "homepage_url": "https://spark.apache.org/sql/",
         "categories": ["Apache Projects", "Query Engines", "Open Source"],
         "pypi_packages": ["pyhive"],
-        "connection_string": "hive://hive@{hostname}:{port}/{database}",
+        "connection_string": "spark://hive@{hostname}:{port}/{database}",
         "default_port": 10000,
         "category": "Apache Projects"
       },
-      "engine": "hive",
+      "engine": "spark",
       "engine_name": "Apache Spark SQL",
       "engine_aliases": [],
       "default_driver": null,
@@ -1668,6 +1931,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.arc",
       "limit_method": 1,
@@ -1709,6 +1977,7 @@
         "categories": ["Other Databases", "Proprietary"],
         "pypi_packages": ["arc-superset-arrow"],
         "connection_string": "arc+arrow://{api_key}@{hostname}:{port}/{database}",
+        "default_port": 8000,
         "parameters": {
           "api_key": "Arc API key",
           "hostname": "Arc hostname",
@@ -1766,6 +2035,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": true,
+        "VAR_SAMP": true
+      },
       "module": "superset.db_engine_specs.aurora",
       "limit_method": 1,
       "limit_clause": true,
@@ -1802,82 +2076,25 @@
       "score": 59,
       "max_score": 201,
       "documentation": {
-        "description": "MySQL is a popular open-source relational database.",
-        "logo": "mysql.png",
-        "homepage_url": "https://www.mysql.com/",
-        "categories": ["Traditional RDBMS", "Open Source"],
+        "description": "Amazon Aurora MySQL is a relational database engine that combines high-end commercial database speed with the simplicity of open-source MySQL.",
+        "logo": "aws-aurora.jpg",
+        "homepage_url": "https://aws.amazon.com/rds/aurora/",
+        "categories": [
+          "Cloud - AWS",
+          "Traditional RDBMS",
+          "Hosted Open Source"
+        ],
         "pypi_packages": ["mysqlclient"],
-        "connection_string": "mysql://{username}:{password}@{host}/{database}",
+        "connection_string": "mysql://{username}:{password}@{host}:{port}/{database}",
         "default_port": 3306,
         "parameters": {
           "username": "Database username",
           "password": "Database password",
-          "host": "localhost, 127.0.0.1, IP address, or hostname",
+          "host": "Aurora cluster endpoint",
+          "port": "Default 3306",
           "database": "Database name"
         },
-        "host_examples": [
-          {
-            "platform": "Localhost",
-            "host": "localhost or 127.0.0.1"
-          },
-          {
-            "platform": "Docker on Linux",
-            "host": "172.18.0.1"
-          },
-          {
-            "platform": "Docker on macOS",
-            "host": "docker.for.mac.host.internal"
-          },
-          {
-            "platform": "On-premise",
-            "host": "IP address or hostname"
-          }
-        ],
-        "drivers": [
-          {
-            "name": "mysqlclient",
-            "pypi_package": "mysqlclient",
-            "connection_string": "mysql://{username}:{password}@{host}/{database}",
-            "is_recommended": true,
-            "notes": "Recommended driver. May fail with caching_sha2_password auth."
-          },
-          {
-            "name": "mysql-connector-python",
-            "pypi_package": "mysql-connector-python",
-            "connection_string": "mysql+mysqlconnector://{username}:{password}@{host}/{database}",
-            "is_recommended": false,
-            "notes": "Required for newer MySQL databases using caching_sha2_password authentication."
-          }
-        ],
-        "compatible_databases": [
-          {
-            "name": "MariaDB",
-            "description": "MariaDB is a community-developed fork of MySQL, fully compatible with MySQL.",
-            "logo": "mariadb.png",
-            "homepage_url": "https://mariadb.org/",
-            "pypi_packages": ["mysqlclient"],
-            "connection_string": "mysql://{username}:{password}@{host}:{port}/{database}",
-            "categories": ["Open Source"]
-          },
-          {
-            "name": "Amazon Aurora MySQL",
-            "description": "Amazon Aurora MySQL is a fully managed, MySQL-compatible relational database with up to 5x the throughput of standard MySQL.",
-            "logo": "aws-aurora.jpg",
-            "homepage_url": "https://aws.amazon.com/rds/aurora/",
-            "pypi_packages": ["sqlalchemy-aurora-data-api"],
-            "connection_string": "mysql+auroradataapi://{aws_access_id}:{aws_secret_access_key}@/{database_name}?aurora_cluster_arn={aurora_cluster_arn}&secret_arn={secret_arn}&region_name={region_name}",
-            "parameters": {
-              "aws_access_id": "AWS Access Key ID",
-              "aws_secret_access_key": "AWS Secret Access Key",
-              "database_name": "Database name",
-              "aurora_cluster_arn": "Aurora cluster ARN",
-              "secret_arn": "Secrets Manager ARN for credentials",
-              "region_name": "AWS region (e.g., us-east-1)"
-            },
-            "notes": "Uses the Data API for serverless access. Standard MySQL connections also work with mysqlclient.",
-            "categories": ["Cloud - AWS", "Hosted Open Source"]
-          }
-        ],
+        "docs_url": "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/",
         "category": "Traditional RDBMS"
       },
       "engine": "mysql",
@@ -1913,6 +2130,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": true,
+        "VAR_SAMP": true
+      },
       "module": "superset.db_engine_specs.aurora",
       "limit_method": 1,
       "limit_clause": true,
@@ -1949,80 +2171,32 @@
       "score": 59,
       "max_score": 201,
       "documentation": {
-        "description": "MySQL is a popular open-source relational database.",
-        "logo": "mysql.png",
-        "homepage_url": "https://www.mysql.com/",
-        "categories": ["Traditional RDBMS", "Open Source"],
-        "pypi_packages": ["mysqlclient"],
-        "connection_string": "mysql://{username}:{password}@{host}/{database}",
+        "description": "Amazon Aurora MySQL accessed via the AWS Data API, allowing database queries over HTTP without managing persistent connections.",
+        "logo": "aws-aurora.jpg",
+        "homepage_url": "https://aws.amazon.com/rds/aurora/",
+        "categories": [
+          "Cloud - AWS",
+          "Traditional RDBMS",
+          "Hosted Open Source"
+        ],
+        "pypi_packages": ["sqlalchemy-aurora-data-api"],
+        "connection_string": "mysql+auroradataapi://{aws_access_id}:{aws_secret_access_key}@/{database_name}?aurora_cluster_arn={aurora_cluster_arn}&secret_arn={secret_arn}&region_name={region_name}",
         "default_port": 3306,
         "parameters": {
-          "username": "Database username",
-          "password": "Database password",
-          "host": "localhost, 127.0.0.1, IP address, or hostname",
-          "database": "Database name"
+          "aws_access_id": "AWS Access Key ID",
+          "aws_secret_access_key": "AWS Secret Access Key",
+          "database_name": "Database name",
+          "aurora_cluster_arn": "Aurora cluster ARN",
+          "secret_arn": "Secrets Manager ARN for credentials",
+          "region_name": "AWS region (e.g., us-east-1)"
         },
-        "host_examples": [
+        "docs_url": "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/",
+        "known_incompatibilities": [
           {
-            "platform": "Localhost",
-            "host": "localhost or 127.0.0.1"
-          },
-          {
-            "platform": "Docker on Linux",
-            "host": "172.18.0.1"
-          },
-          {
-            "platform": "Docker on macOS",
-            "host": "docker.for.mac.host.internal"
-          },
-          {
-            "platform": "On-premise",
-            "host": "IP address or hostname"
-          }
-        ],
-        "drivers": [
-          {
-            "name": "mysqlclient",
-            "pypi_package": "mysqlclient",
-            "connection_string": "mysql://{username}:{password}@{host}/{database}",
-            "is_recommended": true,
-            "notes": "Recommended driver. May fail with caching_sha2_password auth."
-          },
-          {
-            "name": "mysql-connector-python",
-            "pypi_package": "mysql-connector-python",
-            "connection_string": "mysql+mysqlconnector://{username}:{password}@{host}/{database}",
-            "is_recommended": false,
-            "notes": "Required for newer MySQL databases using caching_sha2_password authentication."
-          }
-        ],
-        "compatible_databases": [
-          {
-            "name": "MariaDB",
-            "description": "MariaDB is a community-developed fork of MySQL, fully compatible with MySQL.",
-            "logo": "mariadb.png",
-            "homepage_url": "https://mariadb.org/",
-            "pypi_packages": ["mysqlclient"],
-            "connection_string": "mysql://{username}:{password}@{host}:{port}/{database}",
-            "categories": ["Open Source"]
-          },
-          {
-            "name": "Amazon Aurora MySQL",
-            "description": "Amazon Aurora MySQL is a fully managed, MySQL-compatible relational database with up to 5x the throughput of standard MySQL.",
-            "logo": "aws-aurora.jpg",
-            "homepage_url": "https://aws.amazon.com/rds/aurora/",
-            "pypi_packages": ["sqlalchemy-aurora-data-api"],
-            "connection_string": "mysql+auroradataapi://{aws_access_id}:{aws_secret_access_key}@/{database_name}?aurora_cluster_arn={aurora_cluster_arn}&secret_arn={secret_arn}&region_name={region_name}",
-            "parameters": {
-              "aws_access_id": "AWS Access Key ID",
-              "aws_secret_access_key": "AWS Secret Access Key",
-              "database_name": "Database name",
-              "aurora_cluster_arn": "Aurora cluster ARN",
-              "secret_arn": "Secrets Manager ARN for credentials",
-              "region_name": "AWS region (e.g., us-east-1)"
-            },
-            "notes": "Uses the Data API for serverless access. Standard MySQL connections also work with mysqlclient.",
-            "categories": ["Cloud - AWS", "Hosted Open Source"]
+            "dependency": "SQLAlchemy 2.0",
+            "reason": "Neither our fork (preset-io/sqlalchemy-aurora-data-api, dormant since 2021) nor the more active community fork (cloud-utils/sqlalchemy-aurora-data-api) has resolved SQLAlchemy 2.0 compatibility.",
+            "tracking_url": "https://github.com/cloud-utils/sqlalchemy-aurora-data-api/issues/43",
+            "since": "2026-10-27"
           }
         ],
         "category": "Traditional RDBMS"
@@ -2060,6 +2234,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": true,
+        "STDDEV_SAMP": true,
+        "VAR_SAMP": true
+      },
       "module": "superset.db_engine_specs.aurora",
       "limit_method": 1,
       "limit_clause": true,
@@ -2096,158 +2275,25 @@
       "score": 94,
       "max_score": 201,
       "documentation": {
-        "description": "PostgreSQL is an advanced open-source relational database.",
-        "logo": "postgresql.svg",
-        "homepage_url": "https://www.postgresql.org/",
-        "categories": ["Traditional RDBMS", "Open Source"],
+        "description": "Amazon Aurora PostgreSQL is a relational database engine that combines high-end commercial database speed with the simplicity of open-source PostgreSQL.",
+        "logo": "aws-aurora.jpg",
+        "homepage_url": "https://aws.amazon.com/rds/aurora/",
+        "categories": [
+          "Cloud - AWS",
+          "Traditional RDBMS",
+          "Hosted Open Source"
+        ],
         "pypi_packages": ["psycopg2"],
         "connection_string": "postgresql://{username}:{password}@{host}:{port}/{database}",
         "default_port": 5432,
         "parameters": {
           "username": "Database username",
           "password": "Database password",
-          "host": "For localhost: localhost or 127.0.0.1. For AWS: endpoint URL",
+          "host": "Aurora cluster endpoint",
           "port": "Default 5432",
           "database": "Database name"
         },
-        "notes": "The psycopg2 library comes bundled with Superset Docker images.",
-        "connection_examples": [
-          {
-            "description": "Basic connection",
-            "connection_string": "postgresql://{username}:{password}@{host}:{port}/{database}"
-          },
-          {
-            "description": "With SSL required",
-            "connection_string": "postgresql://{username}:{password}@{host}:{port}/{database}?sslmode=require"
-          }
-        ],
-        "docs_url": "https://www.postgresql.org/docs/",
-        "sqlalchemy_docs_url": "https://docs.sqlalchemy.org/en/13/dialects/postgresql.html",
-        "compatible_databases": [
-          {
-            "name": "Hologres",
-            "description": "Alibaba Cloud real-time interactive analytics service, fully compatible with PostgreSQL 11.",
-            "logo": "hologres.png",
-            "homepage_url": "https://www.alibabacloud.com/product/hologres",
-            "pypi_packages": ["psycopg2"],
-            "connection_string": "postgresql+psycopg2://{username}:{password}@{host}:{port}/{database}",
-            "parameters": {
-              "username": "AccessKey ID of your Alibaba Cloud account",
-              "password": "AccessKey secret of your Alibaba Cloud account",
-              "host": "Public endpoint of the Hologres instance",
-              "port": "Port number of the Hologres instance",
-              "database": "Name of the Hologres database"
-            },
-            "categories": ["Proprietary"]
-          },
-          {
-            "name": "TimescaleDB",
-            "description": "Open-source relational database for time-series and analytics, built on PostgreSQL.",
-            "logo": "timescale.png",
-            "homepage_url": "https://www.timescale.com/",
-            "pypi_packages": ["psycopg2"],
-            "connection_string": "postgresql://{username}:{password}@{host}:{port}/{database}",
-            "connection_examples": [
-              {
-                "description": "Timescale Cloud (SSL required)",
-                "connection_string": "postgresql://{username}:{password}@{host}:{port}/{database}?sslmode=require"
-              }
-            ],
-            "notes": "psycopg2 comes bundled with Superset Docker images.",
-            "docs_url": "https://docs.timescale.com/",
-            "categories": ["Open Source"]
-          },
-          {
-            "name": "YugabyteDB",
-            "description": "Distributed SQL database built on top of PostgreSQL.",
-            "logo": "yugabyte.png",
-            "homepage_url": "https://www.yugabyte.com/",
-            "pypi_packages": ["psycopg2"],
-            "connection_string": "postgresql://{username}:{password}@{host}:{port}/{database}",
-            "notes": "psycopg2 comes bundled with Superset Docker images.",
-            "docs_url": "https://www.yugabyte.com/",
-            "categories": ["Open Source"]
-          },
-          {
-            "name": "Supabase",
-            "description": "Open-source Firebase alternative built on top of PostgreSQL, providing a full backend-as-a-service with a hosted Postgres database.",
-            "logo": "supabase.svg",
-            "homepage_url": "https://supabase.com/",
-            "pypi_packages": ["psycopg2"],
-            "connection_string": "postgresql://{username}:{password}@{host}:{port}/{database}",
-            "connection_examples": [
-              {
-                "description": "Supabase project (connection pooler)",
-                "connection_string": "postgresql://{username}.{project_ref}:{password}@aws-0-{region}.pooler.supabase.com:6543/{database}"
-              }
-            ],
-            "parameters": {
-              "username": "Database user (default: postgres)",
-              "password": "Database password",
-              "host": "Supabase project host (from project settings)",
-              "port": "Default 5432 (direct) or 6543 (pooler)",
-              "database": "Database name (default: postgres)",
-              "project_ref": "Supabase project reference (from project settings)",
-              "region": "Supabase project region (e.g., us-east-1)"
-            },
-            "notes": "Find connection details in your Supabase project dashboard under Settings > Database. Use the connection pooler (port 6543) for better connection management.",
-            "docs_url": "https://supabase.com/docs/guides/database/connecting-to-postgres",
-            "categories": ["Hosted Open Source"]
-          },
-          {
-            "name": "Google AlloyDB",
-            "description": "Google Cloud's PostgreSQL-compatible database service for demanding transactional and analytical workloads.",
-            "logo": "alloydb.png",
-            "homepage_url": "https://cloud.google.com/alloydb",
-            "pypi_packages": ["psycopg2"],
-            "connection_string": "postgresql://{username}:{password}@{host}:{port}/{database}",
-            "parameters": {
-              "username": "Database user (default: postgres)",
-              "password": "Database password",
-              "host": "AlloyDB instance IP or Auth Proxy address",
-              "port": "Default 5432",
-              "database": "Database name"
-            },
-            "notes": "For public IP connections, use the AlloyDB Auth Proxy for secure access. Private IP connections can connect directly.",
-            "docs_url": "https://cloud.google.com/alloydb/docs",
-            "categories": ["Cloud - Google", "Hosted Open Source"]
-          },
-          {
-            "name": "Neon",
-            "description": "Serverless PostgreSQL with branching, scale-to-zero, and bottomless storage.",
-            "logo": "neon.png",
-            "homepage_url": "https://neon.tech/",
-            "pypi_packages": ["psycopg2"],
-            "connection_string": "postgresql://{username}:{password}@{host}/{database}?sslmode=require",
-            "parameters": {
-              "username": "Neon role name",
-              "password": "Neon role password",
-              "host": "Neon hostname (e.g., ep-cool-name-123456.us-east-2.aws.neon.tech)",
-              "database": "Database name (default: neondb)"
-            },
-            "notes": "SSL is required for all connections. Find connection details in the Neon console under Connection Details.",
-            "docs_url": "https://neon.tech/docs/connect/connect-from-any-app",
-            "categories": ["Hosted Open Source"]
-          },
-          {
-            "name": "Amazon Aurora PostgreSQL",
-            "description": "Amazon Aurora PostgreSQL is a fully managed, PostgreSQL-compatible relational database with up to 5x the throughput of standard PostgreSQL.",
-            "logo": "aws-aurora.jpg",
-            "homepage_url": "https://aws.amazon.com/rds/aurora/",
-            "pypi_packages": ["sqlalchemy-aurora-data-api"],
-            "connection_string": "postgresql+auroradataapi://{aws_access_id}:{aws_secret_access_key}@/{database_name}?aurora_cluster_arn={aurora_cluster_arn}&secret_arn={secret_arn}&region_name={region_name}",
-            "parameters": {
-              "aws_access_id": "AWS Access Key ID",
-              "aws_secret_access_key": "AWS Secret Access Key",
-              "database_name": "Database name",
-              "aurora_cluster_arn": "Aurora cluster ARN",
-              "secret_arn": "Secrets Manager ARN for credentials",
-              "region_name": "AWS region (e.g., us-east-1)"
-            },
-            "notes": "Uses the Data API for serverless access. Standard PostgreSQL connections also work with psycopg2.",
-            "categories": ["Cloud - AWS", "Hosted Open Source"]
-          }
-        ],
+        "docs_url": "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/",
         "category": "Traditional RDBMS"
       },
       "engine": "postgresql",
@@ -2283,6 +2329,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": true,
+        "STDDEV_SAMP": true,
+        "VAR_SAMP": true
+      },
       "module": "superset.db_engine_specs.aurora",
       "limit_method": 1,
       "limit_clause": true,
@@ -2319,156 +2370,32 @@
       "score": 94,
       "max_score": 201,
       "documentation": {
-        "description": "PostgreSQL is an advanced open-source relational database.",
-        "logo": "postgresql.svg",
-        "homepage_url": "https://www.postgresql.org/",
-        "categories": ["Traditional RDBMS", "Open Source"],
-        "pypi_packages": ["psycopg2"],
-        "connection_string": "postgresql://{username}:{password}@{host}:{port}/{database}",
+        "description": "Amazon Aurora PostgreSQL accessed via the AWS Data API, allowing database queries over HTTP without managing persistent connections.",
+        "logo": "aws-aurora.jpg",
+        "homepage_url": "https://aws.amazon.com/rds/aurora/",
+        "categories": [
+          "Cloud - AWS",
+          "Traditional RDBMS",
+          "Hosted Open Source"
+        ],
+        "pypi_packages": ["sqlalchemy-aurora-data-api"],
+        "connection_string": "postgresql+auroradataapi://{aws_access_id}:{aws_secret_access_key}@/{database_name}?aurora_cluster_arn={aurora_cluster_arn}&secret_arn={secret_arn}&region_name={region_name}",
         "default_port": 5432,
         "parameters": {
-          "username": "Database username",
-          "password": "Database password",
-          "host": "For localhost: localhost or 127.0.0.1. For AWS: endpoint URL",
-          "port": "Default 5432",
-          "database": "Database name"
+          "aws_access_id": "AWS Access Key ID",
+          "aws_secret_access_key": "AWS Secret Access Key",
+          "database_name": "Database name",
+          "aurora_cluster_arn": "Aurora cluster ARN",
+          "secret_arn": "Secrets Manager ARN for credentials",
+          "region_name": "AWS region (e.g., us-east-1)"
         },
-        "notes": "The psycopg2 library comes bundled with Superset Docker images.",
-        "connection_examples": [
+        "docs_url": "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/",
+        "known_incompatibilities": [
           {
-            "description": "Basic connection",
-            "connection_string": "postgresql://{username}:{password}@{host}:{port}/{database}"
-          },
-          {
-            "description": "With SSL required",
-            "connection_string": "postgresql://{username}:{password}@{host}:{port}/{database}?sslmode=require"
-          }
-        ],
-        "docs_url": "https://www.postgresql.org/docs/",
-        "sqlalchemy_docs_url": "https://docs.sqlalchemy.org/en/13/dialects/postgresql.html",
-        "compatible_databases": [
-          {
-            "name": "Hologres",
-            "description": "Alibaba Cloud real-time interactive analytics service, fully compatible with PostgreSQL 11.",
-            "logo": "hologres.png",
-            "homepage_url": "https://www.alibabacloud.com/product/hologres",
-            "pypi_packages": ["psycopg2"],
-            "connection_string": "postgresql+psycopg2://{username}:{password}@{host}:{port}/{database}",
-            "parameters": {
-              "username": "AccessKey ID of your Alibaba Cloud account",
-              "password": "AccessKey secret of your Alibaba Cloud account",
-              "host": "Public endpoint of the Hologres instance",
-              "port": "Port number of the Hologres instance",
-              "database": "Name of the Hologres database"
-            },
-            "categories": ["Proprietary"]
-          },
-          {
-            "name": "TimescaleDB",
-            "description": "Open-source relational database for time-series and analytics, built on PostgreSQL.",
-            "logo": "timescale.png",
-            "homepage_url": "https://www.timescale.com/",
-            "pypi_packages": ["psycopg2"],
-            "connection_string": "postgresql://{username}:{password}@{host}:{port}/{database}",
-            "connection_examples": [
-              {
-                "description": "Timescale Cloud (SSL required)",
-                "connection_string": "postgresql://{username}:{password}@{host}:{port}/{database}?sslmode=require"
-              }
-            ],
-            "notes": "psycopg2 comes bundled with Superset Docker images.",
-            "docs_url": "https://docs.timescale.com/",
-            "categories": ["Open Source"]
-          },
-          {
-            "name": "YugabyteDB",
-            "description": "Distributed SQL database built on top of PostgreSQL.",
-            "logo": "yugabyte.png",
-            "homepage_url": "https://www.yugabyte.com/",
-            "pypi_packages": ["psycopg2"],
-            "connection_string": "postgresql://{username}:{password}@{host}:{port}/{database}",
-            "notes": "psycopg2 comes bundled with Superset Docker images.",
-            "docs_url": "https://www.yugabyte.com/",
-            "categories": ["Open Source"]
-          },
-          {
-            "name": "Supabase",
-            "description": "Open-source Firebase alternative built on top of PostgreSQL, providing a full backend-as-a-service with a hosted Postgres database.",
-            "logo": "supabase.svg",
-            "homepage_url": "https://supabase.com/",
-            "pypi_packages": ["psycopg2"],
-            "connection_string": "postgresql://{username}:{password}@{host}:{port}/{database}",
-            "connection_examples": [
-              {
-                "description": "Supabase project (connection pooler)",
-                "connection_string": "postgresql://{username}.{project_ref}:{password}@aws-0-{region}.pooler.supabase.com:6543/{database}"
-              }
-            ],
-            "parameters": {
-              "username": "Database user (default: postgres)",
-              "password": "Database password",
-              "host": "Supabase project host (from project settings)",
-              "port": "Default 5432 (direct) or 6543 (pooler)",
-              "database": "Database name (default: postgres)",
-              "project_ref": "Supabase project reference (from project settings)",
-              "region": "Supabase project region (e.g., us-east-1)"
-            },
-            "notes": "Find connection details in your Supabase project dashboard under Settings > Database. Use the connection pooler (port 6543) for better connection management.",
-            "docs_url": "https://supabase.com/docs/guides/database/connecting-to-postgres",
-            "categories": ["Hosted Open Source"]
-          },
-          {
-            "name": "Google AlloyDB",
-            "description": "Google Cloud's PostgreSQL-compatible database service for demanding transactional and analytical workloads.",
-            "logo": "alloydb.png",
-            "homepage_url": "https://cloud.google.com/alloydb",
-            "pypi_packages": ["psycopg2"],
-            "connection_string": "postgresql://{username}:{password}@{host}:{port}/{database}",
-            "parameters": {
-              "username": "Database user (default: postgres)",
-              "password": "Database password",
-              "host": "AlloyDB instance IP or Auth Proxy address",
-              "port": "Default 5432",
-              "database": "Database name"
-            },
-            "notes": "For public IP connections, use the AlloyDB Auth Proxy for secure access. Private IP connections can connect directly.",
-            "docs_url": "https://cloud.google.com/alloydb/docs",
-            "categories": ["Cloud - Google", "Hosted Open Source"]
-          },
-          {
-            "name": "Neon",
-            "description": "Serverless PostgreSQL with branching, scale-to-zero, and bottomless storage.",
-            "logo": "neon.png",
-            "homepage_url": "https://neon.tech/",
-            "pypi_packages": ["psycopg2"],
-            "connection_string": "postgresql://{username}:{password}@{host}/{database}?sslmode=require",
-            "parameters": {
-              "username": "Neon role name",
-              "password": "Neon role password",
-              "host": "Neon hostname (e.g., ep-cool-name-123456.us-east-2.aws.neon.tech)",
-              "database": "Database name (default: neondb)"
-            },
-            "notes": "SSL is required for all connections. Find connection details in the Neon console under Connection Details.",
-            "docs_url": "https://neon.tech/docs/connect/connect-from-any-app",
-            "categories": ["Hosted Open Source"]
-          },
-          {
-            "name": "Amazon Aurora PostgreSQL",
-            "description": "Amazon Aurora PostgreSQL is a fully managed, PostgreSQL-compatible relational database with up to 5x the throughput of standard PostgreSQL.",
-            "logo": "aws-aurora.jpg",
-            "homepage_url": "https://aws.amazon.com/rds/aurora/",
-            "pypi_packages": ["sqlalchemy-aurora-data-api"],
-            "connection_string": "postgresql+auroradataapi://{aws_access_id}:{aws_secret_access_key}@/{database_name}?aurora_cluster_arn={aurora_cluster_arn}&secret_arn={secret_arn}&region_name={region_name}",
-            "parameters": {
-              "aws_access_id": "AWS Access Key ID",
-              "aws_secret_access_key": "AWS Secret Access Key",
-              "database_name": "Database name",
-              "aurora_cluster_arn": "Aurora cluster ARN",
-              "secret_arn": "Secrets Manager ARN for credentials",
-              "region_name": "AWS region (e.g., us-east-1)"
-            },
-            "notes": "Uses the Data API for serverless access. Standard PostgreSQL connections also work with psycopg2.",
-            "categories": ["Cloud - AWS", "Hosted Open Source"]
+            "dependency": "SQLAlchemy 2.0",
+            "reason": "Neither our fork (preset-io/sqlalchemy-aurora-data-api, dormant since 2021) nor the more active community fork (cloud-utils/sqlalchemy-aurora-data-api) has resolved SQLAlchemy 2.0 compatibility.",
+            "tracking_url": "https://github.com/cloud-utils/sqlalchemy-aurora-data-api/issues/43",
+            "since": "2026-10-27"
           }
         ],
         "category": "Traditional RDBMS"
@@ -2505,6 +2432,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.kusto",
       "limit_method": 2,
@@ -2571,6 +2503,14 @@
             "notes": "Use native Kusto Query Language for advanced analytics."
           }
         ],
+        "known_incompatibilities": [
+          {
+            "dependency": "SQLAlchemy 2.0",
+            "reason": "setup.py on the sqlalchemy-kusto main branch hard-pins sqlalchemy==1.4.*; no SQLAlchemy 2.0 work has started.",
+            "tracking_url": "https://github.com/dodopizza/sqlalchemy-kusto",
+            "since": "2026-10-27"
+          }
+        ],
         "category": "Cloud - Azure"
       },
       "engine": "kustosql",
@@ -2606,6 +2546,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.kusto",
       "limit_method": 1,
       "limit_clause": true,
@@ -2622,7 +2567,7 @@
       "sql_comments": false,
       "escaped_colons": true,
       "masked_encrypted_extra": false,
-      "column_type_mapping": false,
+      "column_type_mapping": true,
       "function_names": false,
       "user_impersonation": false,
       "file_upload": true,
@@ -2639,11 +2584,32 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 40,
+      "score": 50,
       "max_score": 201,
       "documentation": {
-        "pypi_packages": [],
-        "connection_string": "engine+driver://user:password@host:port/dbname[?key=value&key=value...]",
+        "description": "Azure Data Explorer (Kusto) using native Kusto Query Language (KQL) for fast, exploratory telemetry and log analytics.",
+        "logo": "kusto.png",
+        "homepage_url": "https://azure.microsoft.com/en-us/products/data-explorer/",
+        "categories": ["Cloud - Azure", "Analytical Databases", "Proprietary"],
+        "pypi_packages": ["sqlalchemy-kusto"],
+        "connection_string": "kustokql+https://{cluster}.kusto.windows.net/{database}?msi=False&azure_ad_client_id={client_id}&azure_ad_client_secret={client_secret}&azure_ad_tenant_id={tenant_id}",
+        "parameters": {
+          "cluster": "Azure Data Explorer cluster name",
+          "database": "Database name",
+          "client_id": "Azure AD application (client) ID",
+          "client_secret": "Azure AD application secret",
+          "tenant_id": "Azure AD tenant ID"
+        },
+        "docs_url": "https://learn.microsoft.com/en-us/azure/data-explorer/",
+        "sqlalchemy_docs_url": "https://github.com/dodopizza/sqlalchemy-kusto",
+        "known_incompatibilities": [
+          {
+            "dependency": "SQLAlchemy 2.0",
+            "reason": "setup.py on the sqlalchemy-kusto main branch hard-pins sqlalchemy==1.4.*; no SQLAlchemy 2.0 work has started.",
+            "tracking_url": "https://github.com/dodopizza/sqlalchemy-kusto",
+            "since": "2026-10-27"
+          }
+        ],
         "category": "Cloud - Azure"
       },
       "engine": "kustokql",
@@ -2678,6 +2644,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.mssql",
       "limit_method": 1,
@@ -2728,12 +2699,22 @@
         "category": "Cloud - Azure",
         "custom_errors": [
           {
+            "regex_name": "CONNECTION_UNKNOWN_DATABASE_REGEX",
+            "message_template": "Unable to connect to database \"%(database)s\".",
+            "error_type": "CONNECTION_UNKNOWN_DATABASE_ERROR",
+            "category": "Connection",
+            "description": "Unknown database",
+            "issue_codes": [1015],
+            "invalid_fields": ["database"]
+          },
+          {
             "regex_name": "CONNECTION_ACCESS_DENIED_REGEX",
-            "message_template": "Either the username \"%(username)s\", password, or database name \"%(database)s\" is incorrect.",
+            "message_template": "Either the username \"%(username)s\" or the password is incorrect.",
             "error_type": "CONNECTION_ACCESS_DENIED_ERROR",
             "category": "Authentication",
             "description": "Access denied",
-            "issue_codes": [1014, 1015]
+            "issue_codes": [1014, 1015],
+            "invalid_fields": ["username", "password"]
           },
           {
             "regex_name": "CONNECTION_INVALID_HOSTNAME_REGEX",
@@ -2741,7 +2722,8 @@
             "error_type": "CONNECTION_INVALID_HOSTNAME_ERROR",
             "category": "Connection",
             "description": "Invalid hostname",
-            "issue_codes": [1007]
+            "issue_codes": [1007],
+            "invalid_fields": ["host"]
           },
           {
             "regex_name": "CONNECTION_PORT_CLOSED_REGEX",
@@ -2749,7 +2731,8 @@
             "error_type": "CONNECTION_PORT_CLOSED_ERROR",
             "category": "Connection",
             "description": "Port closed or refused",
-            "issue_codes": [1008]
+            "issue_codes": [1008],
+            "invalid_fields": ["host", "port"]
           },
           {
             "regex_name": "CONNECTION_HOST_DOWN_REGEX",
@@ -2757,7 +2740,8 @@
             "error_type": "CONNECTION_HOST_DOWN_ERROR",
             "category": "Connection",
             "description": "Host unreachable",
-            "issue_codes": [1009]
+            "issue_codes": [1009],
+            "invalid_fields": ["host", "port"]
           }
         ]
       },
@@ -2772,7 +2756,7 @@
     },
     "ClickHouse": {
       "time_grains": {
-        "SECOND": false,
+        "SECOND": true,
         "FIVE_SECONDS": false,
         "THIRTY_SECONDS": false,
         "MINUTE": true,
@@ -2793,6 +2777,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.clickhouse",
       "limit_method": 1,
@@ -2821,18 +2810,20 @@
       "catalog": false,
       "dynamic_catalog": false,
       "ssh_tunneling": true,
-      "query_cancelation": false,
+      "query_cancelation": true,
       "get_metrics": false,
       "where_latest_partition": false,
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 61,
+      "score": 72,
       "max_score": 201,
       "documentation": {
         "description": "ClickHouse is an open-source column-oriented database for real-time analytics using SQL. It's known for extremely fast query performance on large datasets.",
         "logo": "clickhouse.svg",
+        "logo_dark": "clickhouse-dark.svg",
         "homepage_url": "https://clickhouse.com/",
+        "sqlalchemy_docs_url": "https://clickhouse.com/docs/integrations/connectors/data-visualization/superset-and-clickhouse",
         "categories": ["Analytical Databases", "Open Source"],
         "pypi_packages": ["clickhouse-connect>=1.8.0,<2.0"],
         "connection_string": "clickhousedb://{username}:{password}@{host}:{port}/{database}",
@@ -2873,6 +2864,8 @@
           }
         ],
         "install_instructions": "# For a Python environment\npip install \"clickhouse-connect>=1.8.0,<2.0\"\n\n# For the repository Docker Compose setup\necho \"clickhouse-connect>=1.8.0,<2.0\" >> ./docker/requirements-local.txt\n# Restart the containers after adding the driver.",
+        "docs_url": "https://clickhouse.com/docs/integrations/connectors/data-visualization/superset-and-clickhouse",
+        "notes": "The SQL playground at sql.clickhouse.com uses the database endpoint sql-clickhouse.clickhouse.com; the example connects to its uk sample database. URL-encode special characters in usernames and passwords when building a SQLAlchemy URI. Use database credentials, not your ClickHouse Cloud console sign-in. For Docker deployments, localhost refers to the Superset container; use a hostname reachable from that container.",
         "compatible_databases": [
           {
             "name": "ClickHouse Cloud",
@@ -2911,10 +2904,7 @@
             "docs_url": "https://docs.altinity.com/"
           }
         ],
-        "category": "Analytical Databases",
-        "logo_dark": "clickhouse-dark.svg",
-        "docs_url": "https://clickhouse.com/docs/integrations/superset",
-        "notes": "The SQL playground at sql.clickhouse.com uses the database endpoint sql-clickhouse.clickhouse.com; the example connects to its uk sample database. URL-encode special characters in usernames and passwords when building a SQLAlchemy URI. Use database credentials, not your ClickHouse Cloud console sign-in. For Docker deployments, localhost refers to the Superset container; use a hostname reachable from that container."
+        "category": "Analytical Databases"
       },
       "engine": "clickhousedb",
       "engine_name": "ClickHouse",
@@ -2927,7 +2917,7 @@
     },
     "ClickHouse (sqlalchemy)": {
       "time_grains": {
-        "SECOND": false,
+        "SECOND": true,
         "FIVE_SECONDS": false,
         "THIRTY_SECONDS": false,
         "MINUTE": true,
@@ -2948,6 +2938,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.clickhouse",
       "limit_method": 1,
@@ -2982,14 +2977,20 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 51,
+      "score": 52,
       "max_score": 201,
       "documentation": {
-        "pypi_packages": [],
-        "connection_string": "engine+driver://user:password@host:port/dbname[?key=value&key=value...]",
-        "category": "Analytical Databases",
+        "description": "ClickHouse is an open-source column-oriented database for real-time analytics using SQL (legacy clickhouse-sqlalchemy driver).",
         "logo": "clickhouse.svg",
-        "logo_dark": "clickhouse-dark.svg"
+        "logo_dark": "clickhouse-dark.svg",
+        "homepage_url": "https://clickhouse.com/",
+        "categories": ["Analytical Databases", "Open Source"],
+        "pypi_packages": ["clickhouse-sqlalchemy"],
+        "connection_string": "clickhouse://{username}:{password}@{host}:{port}/{database}",
+        "default_port": 8123,
+        "docs_url": "https://clickhouse.com/docs/",
+        "sqlalchemy_docs_url": "https://github.com/xzkostyan/clickhouse-sqlalchemy",
+        "category": "Analytical Databases"
       },
       "engine": "clickhouse",
       "engine_name": "ClickHouse (sqlalchemy)",
@@ -3023,6 +3024,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": true,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.d1",
       "limit_method": 1,
@@ -3077,10 +3083,105 @@
         },
         "install_instructions": "pip install \"apache-superset[d1]\"",
         "version_requirements": "sqlalchemy-d1 0.2.0 or later is required for SQLAlchemy 2. sqlalchemy-d1 0.1.0 pins SQLAlchemy below 2.0 and depends on the retired dbapi-d1 package.",
-        "category": "Other Databases"
+        "category": "Other Databases",
+        "custom_errors": [
+          {
+            "regex_name": "COLUMN_DOES_NOT_EXIST_REGEX",
+            "message_template": "We can't seem to resolve the column \"%(column_name)s\"",
+            "error_type": "COLUMN_DOES_NOT_EXIST_ERROR",
+            "category": "Query",
+            "description": "Column not found",
+            "issue_codes": [1003, 1004]
+          }
+        ]
       },
       "engine": "d1",
       "engine_name": "Cloudflare D1",
+      "engine_aliases": [],
+      "default_driver": "httpx",
+      "supports_file_upload": false,
+      "supports_dynamic_schema": false,
+      "supports_catalog": false,
+      "supports_dynamic_catalog": false
+    },
+    "Cloudflare Workers Analytics Engine": {
+      "time_grains": {
+        "SECOND": false,
+        "FIVE_SECONDS": false,
+        "THIRTY_SECONDS": false,
+        "MINUTE": false,
+        "FIVE_MINUTES": false,
+        "TEN_MINUTES": false,
+        "FIFTEEN_MINUTES": false,
+        "THIRTY_MINUTES": false,
+        "HALF_HOUR": false,
+        "HOUR": true,
+        "SIX_HOURS": false,
+        "DAY": true,
+        "WEEK": false,
+        "WEEK_STARTING_SUNDAY": false,
+        "WEEK_STARTING_MONDAY": false,
+        "WEEK_ENDING_SATURDAY": false,
+        "WEEK_ENDING_SUNDAY": false,
+        "MONTH": false,
+        "QUARTER": false,
+        "QUARTER_YEAR": false,
+        "YEAR": false
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
+      "module": "superset.db_engine_specs.cfwae",
+      "limit_method": 1,
+      "limit_clause": true,
+      "joins": false,
+      "subqueries": false,
+      "alias_in_select": true,
+      "alias_in_orderby": true,
+      "time_groupby_inline": false,
+      "alias_to_source_column": false,
+      "order_by_not_in_select": false,
+      "expressions_in_orderby": false,
+      "cte_in_subquery": false,
+      "max_column_name": null,
+      "sql_comments": true,
+      "escaped_colons": true,
+      "masked_encrypted_extra": false,
+      "column_type_mapping": false,
+      "function_names": false,
+      "user_impersonation": false,
+      "file_upload": false,
+      "get_extra_table_metadata": false,
+      "dbapi_exception_mapping": false,
+      "custom_errors": false,
+      "dynamic_schema": false,
+      "catalog": false,
+      "dynamic_catalog": false,
+      "ssh_tunneling": false,
+      "query_cancelation": false,
+      "get_metrics": true,
+      "where_latest_partition": false,
+      "expand_data": false,
+      "query_cost_estimation": false,
+      "sql_validation": false,
+      "score": 12,
+      "max_score": 201,
+      "documentation": {
+        "description": "Cloudflare Workers Analytics Engine stores time-series events.",
+        "logo": "cloudflare.png",
+        "categories": ["Time Series Databases"],
+        "pypi_packages": ["sqlalchemy-cf-analytics-engine"],
+        "connection_string": "cfwae://{account_id}:{api_token}@",
+        "install_instructions": "pip install \"apache-superset[cfwae]\"",
+        "version_requirements": "Python 3.11 or later and SQLAlchemy 2.x.",
+        "homepage_url": "https://developers.cloudflare.com/analytics/analytics-engine/",
+        "notes": "Use an API token with Account Analytics: Read access to the account. Each dataset is a table. Use whole seconds for timestamp filters. COUNT() counts stored rows. Use SUM(_sample_interval) to estimate the number of events. Filter strings cannot contain apostrophes or backslashes.",
+        "category": "Other Databases"
+      },
+      "engine": "cfwae",
+      "engine_name": "Cloudflare Workers Analytics Engine",
       "engine_aliases": [],
       "default_driver": "httpx",
       "supports_file_upload": false,
@@ -3111,6 +3212,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.cockroachdb",
       "limit_method": 1,
@@ -3191,6 +3297,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.couchbase",
       "limit_method": 1,
       "limit_clause": true,
@@ -3249,6 +3360,14 @@
             "is_recommended": true
           }
         ],
+        "known_incompatibilities": [
+          {
+            "dependency": "SQLAlchemy 2.0",
+            "reason": "couchbase-sqlalchemy (latest PyPI release 1.0.3, and its main branch) hard-pins sqlalchemy>=1.3.0,<2.0; installing it into a Superset environment downgrades SQLAlchemy to 1.4 and breaks Superset.",
+            "tracking_url": "https://github.com/couchbase/couchbase-sqlalchemy/issues/3",
+            "since": "2026-10-27"
+          }
+        ],
         "category": "Search & NoSQL"
       },
       "engine": "couchbase",
@@ -3283,6 +3402,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.crate",
       "limit_method": 1,
@@ -3374,6 +3498,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.databend",
       "limit_method": 1,
       "limit_clause": true,
@@ -3416,10 +3545,10 @@
         "categories": [
           "Cloud Data Warehouses",
           "Analytical Databases",
-          "Proprietary"
+          "Open Source"
         ],
         "pypi_packages": ["databend-sqlalchemy"],
-        "connection_string": "databend://{username}:{password}@{host}:{port}/{database}?secure=true",
+        "connection_string": "databend://{username}:{password}@{host}:{port}/{database}?sslmode=require",
         "default_port": 443,
         "parameters": {
           "username": "Database username",
@@ -3434,79 +3563,6 @@
       "engine_name": "Databend",
       "engine_aliases": [],
       "default_driver": "databend",
-      "supports_file_upload": false,
-      "supports_dynamic_schema": false,
-      "supports_catalog": false,
-      "supports_dynamic_catalog": false
-    },
-    "Databend (legacy)": {
-      "time_grains": {
-        "SECOND": true,
-        "FIVE_SECONDS": false,
-        "THIRTY_SECONDS": false,
-        "MINUTE": true,
-        "FIVE_MINUTES": true,
-        "TEN_MINUTES": true,
-        "FIFTEEN_MINUTES": true,
-        "THIRTY_MINUTES": false,
-        "HALF_HOUR": false,
-        "HOUR": true,
-        "SIX_HOURS": false,
-        "DAY": true,
-        "WEEK": true,
-        "WEEK_STARTING_SUNDAY": false,
-        "WEEK_STARTING_MONDAY": false,
-        "WEEK_ENDING_SATURDAY": false,
-        "WEEK_ENDING_SUNDAY": false,
-        "MONTH": true,
-        "QUARTER": true,
-        "QUARTER_YEAR": false,
-        "YEAR": true
-      },
-      "module": "superset.db_engine_specs.databend",
-      "limit_method": 1,
-      "limit_clause": true,
-      "joins": true,
-      "subqueries": true,
-      "alias_in_select": true,
-      "alias_in_orderby": true,
-      "time_groupby_inline": true,
-      "alias_to_source_column": false,
-      "order_by_not_in_select": true,
-      "expressions_in_orderby": false,
-      "cte_in_subquery": true,
-      "max_column_name": null,
-      "sql_comments": true,
-      "escaped_colons": true,
-      "masked_encrypted_extra": false,
-      "column_type_mapping": true,
-      "function_names": true,
-      "user_impersonation": false,
-      "file_upload": false,
-      "get_extra_table_metadata": false,
-      "dbapi_exception_mapping": true,
-      "custom_errors": false,
-      "dynamic_schema": false,
-      "catalog": false,
-      "dynamic_catalog": false,
-      "ssh_tunneling": true,
-      "query_cancelation": false,
-      "get_metrics": false,
-      "where_latest_partition": false,
-      "expand_data": false,
-      "query_cost_estimation": false,
-      "sql_validation": false,
-      "score": 51,
-      "max_score": 201,
-      "documentation": {
-        "pypi_packages": [],
-        "connection_string": "engine+driver://user:password@host:port/dbname[?key=value&key=value...]",
-        "category": "Other Databases"
-      },
-      "engine": "databend",
-      "engine_name": "Databend (legacy)",
-      "engine_aliases": [],
-      "default_driver": null,
       "supports_file_upload": false,
       "supports_dynamic_schema": false,
       "supports_catalog": false,
@@ -3536,6 +3592,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": true,
+        "STDDEV_SAMP": true,
+        "VAR_SAMP": true
+      },
       "module": "superset.db_engine_specs.databricks",
       "limit_method": 1,
       "limit_clause": true,
@@ -3554,7 +3615,7 @@
       "masked_encrypted_extra": false,
       "column_type_mapping": false,
       "function_names": false,
-      "user_impersonation": false,
+      "user_impersonation": true,
       "file_upload": true,
       "get_extra_table_metadata": false,
       "dbapi_exception_mapping": false,
@@ -3563,13 +3624,13 @@
       "catalog": true,
       "dynamic_catalog": true,
       "ssh_tunneling": true,
-      "query_cancelation": false,
+      "query_cancelation": true,
       "get_metrics": false,
       "where_latest_partition": false,
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 70,
+      "score": 90,
       "max_score": 201,
       "documentation": {
         "description": "Databricks is a unified analytics platform built on Apache Spark, providing data engineering, data science, and machine learning capabilities in the cloud. Use the Python Connector for SQL warehouses and clusters.",
@@ -3629,12 +3690,7 @@
       "supports_file_upload": true,
       "supports_dynamic_schema": true,
       "supports_catalog": true,
-      "supports_dynamic_catalog": true,
-      "extended_aggregations": {
-        "MEDIAN": true,
-        "STDDEV_SAMP": true,
-        "VAR_SAMP": true
-      }
+      "supports_dynamic_catalog": true
     },
     "Databricks (legacy)": {
       "time_grains": {
@@ -3660,6 +3716,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": true,
+        "STDDEV_SAMP": true,
+        "VAR_SAMP": true
+      },
       "module": "superset.db_engine_specs.databricks",
       "limit_method": 1,
       "limit_clause": true,
@@ -3678,7 +3739,7 @@
       "masked_encrypted_extra": false,
       "column_type_mapping": false,
       "function_names": false,
-      "user_impersonation": false,
+      "user_impersonation": true,
       "file_upload": true,
       "get_extra_table_metadata": false,
       "dbapi_exception_mapping": false,
@@ -3693,11 +3754,27 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 70,
+      "score": 80,
       "max_score": 201,
       "documentation": {
-        "pypi_packages": [],
-        "connection_string": "databricks://token:{access_token}@{host}:{port}/{database_name}",
+        "description": "Field-based configuration for legacy Databricks connections.",
+        "logo": "databricks.png",
+        "homepage_url": "https://www.databricks.com/",
+        "categories": [
+          "Cloud Data Warehouses",
+          "Analytical Databases",
+          "Proprietary"
+        ],
+        "pypi_packages": ["apache-superset[databricks]"],
+        "connection_string": "databricks+connector://token:{access_token}@{host}:{port}/{database_name}?http_path={http_path}",
+        "default_port": 443,
+        "parameters": {
+          "access_token": "Personal access token",
+          "host": "Server hostname",
+          "port": "Port (default 443)",
+          "database_name": "Database name",
+          "http_path": "HTTP path from cluster settings"
+        },
         "category": "Cloud Data Warehouses"
       },
       "engine": "databricks",
@@ -3707,12 +3784,7 @@
       "supports_file_upload": true,
       "supports_dynamic_schema": true,
       "supports_catalog": true,
-      "supports_dynamic_catalog": true,
-      "extended_aggregations": {
-        "MEDIAN": true,
-        "STDDEV_SAMP": true,
-        "VAR_SAMP": true
-      }
+      "supports_dynamic_catalog": true
     },
     "Databricks Interactive Cluster": {
       "time_grains": {
@@ -3737,6 +3809,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": true,
+        "STDDEV_SAMP": true,
+        "VAR_SAMP": true
       },
       "module": "superset.db_engine_specs.databricks",
       "limit_method": 1,
@@ -3774,13 +3851,31 @@
       "score": 140,
       "max_score": 201,
       "documentation": {
-        "description": "Apache Hive is a data warehouse infrastructure built on Hadoop.",
-        "logo": "apache-hive.svg",
-        "homepage_url": "https://hive.apache.org/",
-        "categories": ["Apache Projects", "Query Engines", "Open Source"],
-        "pypi_packages": ["pyhive"],
-        "connection_string": "hive://hive@{hostname}:{port}/{database}",
-        "default_port": 10000,
+        "description": "Databricks Interactive Cluster connectivity via the PyHive connector.",
+        "logo": "databricks.png",
+        "homepage_url": "https://www.databricks.com/",
+        "categories": [
+          "Cloud Data Warehouses",
+          "Analytical Databases",
+          "Hosted Open Source"
+        ],
+        "pypi_packages": ["databricks-dbapi[hive]", "pyhive", "thrift"],
+        "connection_string": "databricks+pyhive://token:{access_token}@{host}:{port}/{database}?http_path={http_path}",
+        "default_port": 443,
+        "parameters": {
+          "access_token": "Personal access token",
+          "host": "Server hostname",
+          "port": "Port (default 443)",
+          "database": "Database name",
+          "http_path": "HTTP path from cluster settings"
+        },
+        "known_incompatibilities": [
+          {
+            "dependency": "SQLAlchemy 2.0",
+            "reason": "databricks-dbapi pins sqlalchemy>=1.3,<2.0; no SQLAlchemy 2.0 support is planned for the legacy driver. Use the Databricks Python Connector (databricks-sql-connector) instead.",
+            "tracking_url": "https://github.com/crflynn/databricks-dbapi"
+          }
+        ],
         "category": "Cloud Data Warehouses"
       },
       "engine": "databricks",
@@ -3790,12 +3885,7 @@
       "supports_file_upload": true,
       "supports_dynamic_schema": true,
       "supports_catalog": true,
-      "supports_dynamic_catalog": true,
-      "extended_aggregations": {
-        "MEDIAN": true,
-        "STDDEV_SAMP": true,
-        "VAR_SAMP": true
-      }
+      "supports_dynamic_catalog": true
     },
     "Databricks SQL Endpoint": {
       "time_grains": {
@@ -3821,6 +3911,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": true,
+        "STDDEV_SAMP": true,
+        "VAR_SAMP": true
+      },
       "module": "superset.db_engine_specs.databricks",
       "limit_method": 1,
       "limit_clause": true,
@@ -3843,7 +3938,7 @@
       "file_upload": true,
       "get_extra_table_metadata": false,
       "dbapi_exception_mapping": false,
-      "custom_errors": false,
+      "custom_errors": true,
       "dynamic_schema": false,
       "catalog": false,
       "dynamic_catalog": false,
@@ -3854,11 +3949,34 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 30,
+      "score": 40,
       "max_score": 201,
       "documentation": {
-        "pypi_packages": [],
-        "connection_string": "engine+driver://user:password@host:port/dbname[?key=value&key=value...]",
+        "description": "Databricks SQL Endpoint connectivity via the pyodbc driver.",
+        "logo": "databricks.png",
+        "homepage_url": "https://www.databricks.com/",
+        "categories": [
+          "Cloud Data Warehouses",
+          "Analytical Databases",
+          "Proprietary"
+        ],
+        "pypi_packages": ["databricks-dbapi[odbc]", "pyodbc"],
+        "connection_string": "databricks+pyodbc://token:{access_token}@{host}:{port}/{database}?http_path={http_path}",
+        "default_port": 443,
+        "parameters": {
+          "access_token": "Personal access token",
+          "host": "Server hostname",
+          "port": "Port (default 443)",
+          "database": "Database name",
+          "http_path": "HTTP path from SQL endpoint settings"
+        },
+        "known_incompatibilities": [
+          {
+            "dependency": "SQLAlchemy 2.0",
+            "reason": "databricks-dbapi pins sqlalchemy>=1.3,<2.0; no SQLAlchemy 2.0 support is planned for the legacy driver. Use the Databricks Python Connector (databricks-sql-connector) instead.",
+            "tracking_url": "https://github.com/crflynn/databricks-dbapi"
+          }
+        ],
         "category": "Cloud Data Warehouses"
       },
       "engine": "databricks",
@@ -3868,12 +3986,7 @@
       "supports_file_upload": true,
       "supports_dynamic_schema": false,
       "supports_catalog": false,
-      "supports_dynamic_catalog": false,
-      "extended_aggregations": {
-        "MEDIAN": true,
-        "STDDEV_SAMP": true,
-        "VAR_SAMP": true
-      }
+      "supports_dynamic_catalog": false
     },
     "Denodo": {
       "time_grains": {
@@ -3898,6 +4011,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.denodo",
       "limit_method": 1,
@@ -4071,6 +4189,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.dremio",
       "limit_method": 1,
       "limit_clause": true,
@@ -4148,10 +4271,10 @@
         "FIVE_SECONDS": false,
         "THIRTY_SECONDS": false,
         "MINUTE": true,
-        "FIVE_MINUTES": false,
-        "TEN_MINUTES": false,
-        "FIFTEEN_MINUTES": false,
-        "THIRTY_MINUTES": false,
+        "FIVE_MINUTES": true,
+        "TEN_MINUTES": true,
+        "FIFTEEN_MINUTES": true,
+        "THIRTY_MINUTES": true,
         "HALF_HOUR": false,
         "HOUR": true,
         "SIX_HOURS": false,
@@ -4165,6 +4288,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": true,
+        "STDDEV_SAMP": true,
+        "VAR_SAMP": true
       },
       "module": "superset.db_engine_specs.duckdb",
       "limit_method": 1,
@@ -4184,7 +4312,7 @@
       "masked_encrypted_extra": false,
       "column_type_mapping": true,
       "function_names": false,
-      "user_impersonation": false,
+      "user_impersonation": true,
       "file_upload": true,
       "get_extra_table_metadata": false,
       "dbapi_exception_mapping": false,
@@ -4199,7 +4327,7 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 38,
+      "score": 48,
       "max_score": 201,
       "documentation": {
         "description": "DuckDB is an in-process OLAP database designed for fast analytical queries on local data. Supports CSV, Parquet, JSON, and many other file formats.",
@@ -4278,6 +4406,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.elasticsearch",
       "limit_method": 1,
       "limit_clause": true,
@@ -4294,7 +4427,7 @@
       "sql_comments": false,
       "escaped_colons": true,
       "masked_encrypted_extra": false,
-      "column_type_mapping": false,
+      "column_type_mapping": true,
       "function_names": false,
       "user_impersonation": false,
       "file_upload": true,
@@ -4311,7 +4444,7 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 37,
+      "score": 47,
       "max_score": 201,
       "documentation": {
         "description": "Elasticsearch is a distributed search and analytics engine. Query data using Elasticsearch SQL or OpenSearch SQL syntax.",
@@ -4403,6 +4536,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.exasol",
       "limit_method": 1,
       "limit_clause": true,
@@ -4446,6 +4584,7 @@
         "pypi_packages": ["sqlalchemy-exasol"],
         "connection_string": "exa+pyodbc://{username}:{password}@{dsn}",
         "default_port": 8563,
+        "notes": "SQL Lab recognizes Exasol syntax errors, missing-table and missing-column errors, and insufficient-privilege errors while retaining the server's diagnostic text. Echoed SQL is excluded from error classification. An ambiguous `object ... not found` message remains a generic database error; it does not distinguish a missing table from a missing column.\n\nFor WebSocket connections, use PyExasol 2.4.1 or later to preserve server messages in DB-API exceptions. Earlier versions can return an empty error message.",
         "parameters": {
           "username": "Database username",
           "password": "Database password",
@@ -4474,7 +4613,41 @@
             "notes": "Pure Python, no ODBC required."
           }
         ],
-        "category": "Other Databases"
+        "category": "Other Databases",
+        "custom_errors": [
+          {
+            "regex_pattern": "(?P<message>syntax error[^\\n]*)",
+            "message_template": "%(message)s",
+            "error_type": "SYNTAX_ERROR",
+            "category": "Query",
+            "description": "SQL syntax error",
+            "issue_codes": [1030]
+          },
+          {
+            "regex_pattern": "(?P<message>table [^\\n]* does not exist[^\\n]*)",
+            "message_template": "%(message)s",
+            "error_type": "TABLE_DOES_NOT_EXIST_ERROR",
+            "category": "Query",
+            "description": "Table not found",
+            "issue_codes": [1003, 1005]
+          },
+          {
+            "regex_pattern": "(?P<message>(?<![\\w\"] )(?<![\\w.$\"])column(?: (?:\"[^\"\\n]*\"|[\\w$]+)(?:\\.(?:\"[^\"\\n]*\"|[\\w$]+))*)? not found[^\\n]*)",
+            "message_template": "%(message)s",
+            "error_type": "COLUMN_DOES_NOT_EXIST_ERROR",
+            "category": "Query",
+            "description": "Column not found",
+            "issue_codes": [1003, 1004]
+          },
+          {
+            "regex_pattern": "(?P<message>insufficient privileges[^\\n]*)",
+            "message_template": "%(message)s",
+            "error_type": "CONNECTION_DATABASE_PERMISSIONS_ERROR",
+            "category": "Permissions",
+            "description": "Insufficient permissions",
+            "issue_codes": [1017]
+          }
+        ]
       },
       "engine": "exa",
       "engine_name": "Exasol",
@@ -4508,6 +4681,11 @@
         "QUARTER": false,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.firebird",
       "limit_method": 3,
@@ -4593,6 +4771,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.firebolt",
       "limit_method": 1,
@@ -4690,6 +4873,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.bigquery",
       "limit_method": 1,
       "limit_clause": true,
@@ -4713,7 +4901,7 @@
       "get_extra_table_metadata": true,
       "dbapi_exception_mapping": true,
       "custom_errors": false,
-      "dynamic_schema": false,
+      "dynamic_schema": true,
       "catalog": true,
       "dynamic_catalog": true,
       "ssh_tunneling": false,
@@ -4723,7 +4911,7 @@
       "expand_data": false,
       "query_cost_estimation": true,
       "sql_validation": false,
-      "score": 83,
+      "score": 93,
       "max_score": 201,
       "documentation": {
         "description": "Google BigQuery is a serverless, highly scalable data warehouse.",
@@ -4805,9 +4993,93 @@
       "engine_aliases": [],
       "default_driver": "bigquery",
       "supports_file_upload": true,
-      "supports_dynamic_schema": false,
+      "supports_dynamic_schema": true,
       "supports_catalog": true,
       "supports_dynamic_catalog": true
+    },
+    "Google Cloud Spanner": {
+      "time_grains": {
+        "SECOND": true,
+        "FIVE_SECONDS": false,
+        "THIRTY_SECONDS": false,
+        "MINUTE": true,
+        "FIVE_MINUTES": false,
+        "TEN_MINUTES": false,
+        "FIFTEEN_MINUTES": false,
+        "THIRTY_MINUTES": false,
+        "HALF_HOUR": false,
+        "HOUR": true,
+        "SIX_HOURS": false,
+        "DAY": true,
+        "WEEK": true,
+        "WEEK_STARTING_SUNDAY": true,
+        "WEEK_STARTING_MONDAY": true,
+        "WEEK_ENDING_SATURDAY": false,
+        "WEEK_ENDING_SUNDAY": false,
+        "MONTH": true,
+        "QUARTER": true,
+        "QUARTER_YEAR": false,
+        "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
+      "module": "superset.db_engine_specs.spanner",
+      "limit_method": 1,
+      "limit_clause": true,
+      "joins": true,
+      "subqueries": true,
+      "alias_in_select": true,
+      "alias_in_orderby": true,
+      "time_groupby_inline": false,
+      "alias_to_source_column": false,
+      "order_by_not_in_select": true,
+      "expressions_in_orderby": false,
+      "cte_in_subquery": true,
+      "max_column_name": null,
+      "sql_comments": true,
+      "escaped_colons": true,
+      "masked_encrypted_extra": false,
+      "column_type_mapping": false,
+      "function_names": false,
+      "user_impersonation": false,
+      "file_upload": true,
+      "get_extra_table_metadata": false,
+      "dbapi_exception_mapping": false,
+      "custom_errors": false,
+      "dynamic_schema": false,
+      "catalog": false,
+      "dynamic_catalog": false,
+      "ssh_tunneling": true,
+      "query_cancelation": false,
+      "get_metrics": false,
+      "where_latest_partition": false,
+      "expand_data": false,
+      "query_cost_estimation": false,
+      "sql_validation": false,
+      "score": 30,
+      "max_score": 201,
+      "documentation": {
+        "description": "Google Cloud Spanner is a fully managed, globally distributed relational database. Superset supports its GoogleSQL dialect.",
+        "homepage_url": "https://cloud.google.com/spanner",
+        "categories": ["Cloud - Google", "Proprietary"],
+        "pypi_packages": ["sqlalchemy-spanner"],
+        "connection_string": "spanner+spanner:///projects/{project_id}/instances/{instance_id}/databases/{database_id}",
+        "install_instructions": "echo \"sqlalchemy-spanner\" >> ./docker/requirements-local.txt",
+        "notes": "Credentials come from Google application default credentials, for example the GOOGLE_APPLICATION_CREDENTIALS environment variable. Time grains truncate in UTC, so buckets start at midnight UTC. A DATE column keeps its DATE type after grouping.",
+        "docs_url": "https://github.com/googleapis/python-spanner-sqlalchemy",
+        "category": "Cloud - Google"
+      },
+      "engine": "spanner",
+      "engine_name": "Google Cloud Spanner",
+      "engine_aliases": [],
+      "default_driver": "spanner",
+      "supports_file_upload": true,
+      "supports_dynamic_schema": false,
+      "supports_catalog": false,
+      "supports_dynamic_catalog": false
     },
     "Google Datastore": {
       "time_grains": {
@@ -4832,6 +5104,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.datastore",
       "limit_method": 3,
@@ -4972,6 +5249,11 @@
         "QUARTER_YEAR": true,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.gsheets",
       "limit_method": 1,
       "limit_clause": true,
@@ -5061,6 +5343,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.greenplum",
       "limit_method": 1,
       "limit_clause": true,
@@ -5146,6 +5433,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.hologres",
       "limit_method": 1,
@@ -5237,6 +5529,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.db2",
       "limit_method": 2,
       "limit_clause": true,
@@ -5290,7 +5587,7 @@
             "name": "ibm_db_sa (without LIMIT syntax)",
             "connection_string": "ibm_db_sa://{username}:{password}@{hostname}:{port}/{database}",
             "is_recommended": false,
-            "notes": "Use for older DB2 versions without LIMIT [n] syntax. Recommended for SQL Lab."
+            "notes": "Db2 11.1.0 or higher is required to support SQL compatibility enhancements. Use for older Db2 versions without LIMIT [n] syntax. Recommended for SQL Lab."
           }
         ],
         "compatible_databases": [
@@ -5347,6 +5644,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.ibmi",
       "limit_method": 2,
       "limit_clause": true,
@@ -5383,45 +5685,20 @@
       "score": 38,
       "max_score": 201,
       "documentation": {
-        "description": "IBM Db2 is a family of data management products for enterprise workloads, available on-premises, in containers, and across cloud platforms.",
+        "description": "IBM Db2 for i is an integrated relational database management system optimized for IBM i.",
         "logo": "ibm-db2.svg",
-        "homepage_url": "https://www.ibm.com/db2",
+        "homepage_url": "https://www.ibm.com/products/db2-for-i",
         "categories": ["Traditional RDBMS", "Proprietary"],
-        "pypi_packages": ["ibm_db_sa"],
-        "connection_string": "db2+ibm_db://{username}:{password}@{hostname}:{port}/{database}",
-        "default_port": 50000,
-        "drivers": [
-          {
-            "name": "ibm_db_sa (with LIMIT)",
-            "connection_string": "db2+ibm_db://{username}:{password}@{hostname}:{port}/{database}",
-            "is_recommended": true
-          },
-          {
-            "name": "ibm_db_sa (without LIMIT syntax)",
-            "connection_string": "ibm_db_sa://{username}:{password}@{hostname}:{port}/{database}",
-            "is_recommended": false,
-            "notes": "Use for older DB2 versions without LIMIT [n] syntax. Recommended for SQL Lab."
-          }
-        ],
-        "compatible_databases": [
-          {
-            "name": "IBM Db2 for i (AS/400)",
-            "description": "Db2 for i is a fully integrated database engine on IBM i (AS/400) systems. Uses a different SQLAlchemy driver optimized for IBM i.",
-            "logo": "ibm-db2.svg",
-            "homepage_url": "https://www.ibm.com/products/db2-for-i",
-            "pypi_packages": ["sqlalchemy-ibmi"],
-            "connection_string": "ibmi://{username}:{password}@{host}/{database}",
-            "parameters": {
-              "username": "IBM i username",
-              "password": "IBM i password",
-              "host": "IBM i system host",
-              "database": "Library/schema name"
-            },
-            "docs_url": "https://github.com/IBM/sqlalchemy-ibmi",
-            "categories": ["Proprietary"]
-          }
-        ],
-        "docs_url": "https://github.com/ibmdb/python-ibmdbsa",
+        "pypi_packages": ["sqlalchemy-ibmi"],
+        "connection_string": "ibmi://{username}:{password}@{host}/{database}",
+        "parameters": {
+          "username": "IBM i user profile",
+          "password": "User password",
+          "host": "Hostname or IP address",
+          "database": "RDB name"
+        },
+        "docs_url": "https://github.com/IBM/sqlalchemy-ibmi",
+        "sqlalchemy_docs_url": "https://github.com/IBM/sqlalchemy-ibmi",
         "category": "Other Databases"
       },
       "engine": "ibmi",
@@ -5456,6 +5733,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.netezza",
       "limit_method": 1,
@@ -5535,6 +5817,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": true,
+        "VAR_SAMP": true
+      },
       "module": "superset.db_engine_specs.mariadb",
       "limit_method": 1,
       "limit_clause": true,
@@ -5590,6 +5877,88 @@
       "supports_catalog": false,
       "supports_dynamic_catalog": false
     },
+    "Materialize": {
+      "time_grains": {
+        "SECOND": true,
+        "FIVE_SECONDS": true,
+        "THIRTY_SECONDS": true,
+        "MINUTE": true,
+        "FIVE_MINUTES": true,
+        "TEN_MINUTES": true,
+        "FIFTEEN_MINUTES": true,
+        "THIRTY_MINUTES": true,
+        "HALF_HOUR": false,
+        "HOUR": true,
+        "SIX_HOURS": false,
+        "DAY": true,
+        "WEEK": true,
+        "WEEK_STARTING_SUNDAY": false,
+        "WEEK_STARTING_MONDAY": false,
+        "WEEK_ENDING_SATURDAY": false,
+        "WEEK_ENDING_SUNDAY": false,
+        "MONTH": true,
+        "QUARTER": true,
+        "QUARTER_YEAR": false,
+        "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": true,
+        "VAR_SAMP": true
+      },
+      "module": "superset.db_engine_specs.materialize",
+      "limit_method": 1,
+      "limit_clause": true,
+      "joins": true,
+      "subqueries": true,
+      "alias_in_select": true,
+      "alias_in_orderby": true,
+      "time_groupby_inline": false,
+      "alias_to_source_column": false,
+      "order_by_not_in_select": true,
+      "expressions_in_orderby": false,
+      "cte_in_subquery": true,
+      "max_column_name": 63,
+      "sql_comments": true,
+      "escaped_colons": true,
+      "masked_encrypted_extra": false,
+      "column_type_mapping": true,
+      "function_names": false,
+      "user_impersonation": false,
+      "file_upload": false,
+      "get_extra_table_metadata": false,
+      "dbapi_exception_mapping": false,
+      "custom_errors": false,
+      "dynamic_schema": true,
+      "catalog": true,
+      "dynamic_catalog": true,
+      "ssh_tunneling": true,
+      "query_cancelation": true,
+      "get_metrics": false,
+      "where_latest_partition": false,
+      "expand_data": false,
+      "query_cost_estimation": true,
+      "sql_validation": false,
+      "score": 84,
+      "max_score": 201,
+      "documentation": {
+        "description": "Materialize is a streaming SQL database that maintains up-to-date query results as underlying data changes.",
+        "categories": ["Cloud - AWS", "Traditional RDBMS", "Open Source"],
+        "pypi_packages": ["sqlalchemy-materialize"],
+        "connection_string": "materialize+psycopg2://{username}:{password}@{host}:{port}/{database}?options=--cluster%3D{cluster}",
+        "homepage_url": "https://materialize.com/",
+        "default_port": 6875,
+        "category": "Other Databases"
+      },
+      "engine": "materialize",
+      "engine_name": "Materialize",
+      "engine_aliases": ["postgres"],
+      "default_driver": "psycopg2",
+      "supports_file_upload": false,
+      "supports_dynamic_schema": true,
+      "supports_catalog": true,
+      "supports_dynamic_catalog": true
+    },
     "Microsoft SQL Server": {
       "time_grains": {
         "SECOND": true,
@@ -5613,6 +5982,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.mssql",
       "limit_method": 1,
@@ -5676,12 +6050,22 @@
         "category": "Cloud - Azure",
         "custom_errors": [
           {
+            "regex_name": "CONNECTION_UNKNOWN_DATABASE_REGEX",
+            "message_template": "Unable to connect to database \"%(database)s\".",
+            "error_type": "CONNECTION_UNKNOWN_DATABASE_ERROR",
+            "category": "Connection",
+            "description": "Unknown database",
+            "issue_codes": [1015],
+            "invalid_fields": ["database"]
+          },
+          {
             "regex_name": "CONNECTION_ACCESS_DENIED_REGEX",
-            "message_template": "Either the username \"%(username)s\", password, or database name \"%(database)s\" is incorrect.",
+            "message_template": "Either the username \"%(username)s\" or the password is incorrect.",
             "error_type": "CONNECTION_ACCESS_DENIED_ERROR",
             "category": "Authentication",
             "description": "Access denied",
-            "issue_codes": [1014, 1015]
+            "issue_codes": [1014, 1015],
+            "invalid_fields": ["username", "password"]
           },
           {
             "regex_name": "CONNECTION_INVALID_HOSTNAME_REGEX",
@@ -5689,7 +6073,8 @@
             "error_type": "CONNECTION_INVALID_HOSTNAME_ERROR",
             "category": "Connection",
             "description": "Invalid hostname",
-            "issue_codes": [1007]
+            "issue_codes": [1007],
+            "invalid_fields": ["host"]
           },
           {
             "regex_name": "CONNECTION_PORT_CLOSED_REGEX",
@@ -5697,7 +6082,8 @@
             "error_type": "CONNECTION_PORT_CLOSED_ERROR",
             "category": "Connection",
             "description": "Port closed or refused",
-            "issue_codes": [1008]
+            "issue_codes": [1008],
+            "invalid_fields": ["host", "port"]
           },
           {
             "regex_name": "CONNECTION_HOST_DOWN_REGEX",
@@ -5705,14 +6091,15 @@
             "error_type": "CONNECTION_HOST_DOWN_ERROR",
             "category": "Connection",
             "description": "Host unreachable",
-            "issue_codes": [1009]
+            "issue_codes": [1009],
+            "invalid_fields": ["host", "port"]
           }
         ]
       },
       "engine": "mssql",
       "engine_name": "Microsoft SQL Server",
       "engine_aliases": [],
-      "default_driver": null,
+      "default_driver": "pymssql",
       "supports_file_upload": true,
       "supports_dynamic_schema": false,
       "supports_catalog": false,
@@ -5741,6 +6128,11 @@
         "QUARTER": false,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.monetdb",
       "limit_method": 1,
@@ -5828,6 +6220,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.mongodb",
       "limit_method": 1,
       "limit_clause": true,
@@ -5851,7 +6248,7 @@
       "get_extra_table_metadata": false,
       "dbapi_exception_mapping": false,
       "custom_errors": false,
-      "dynamic_schema": false,
+      "dynamic_schema": true,
       "catalog": false,
       "dynamic_catalog": false,
       "ssh_tunneling": true,
@@ -5861,7 +6258,7 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 32,
+      "score": 42,
       "max_score": 201,
       "documentation": {
         "description": "MongoDB is a document-oriented, operational NoSQL database.",
@@ -5902,7 +6299,7 @@
       "engine_aliases": [],
       "default_driver": null,
       "supports_file_upload": true,
-      "supports_dynamic_schema": false,
+      "supports_dynamic_schema": true,
       "supports_catalog": false,
       "supports_dynamic_catalog": false
     },
@@ -5912,10 +6309,10 @@
         "FIVE_SECONDS": false,
         "THIRTY_SECONDS": false,
         "MINUTE": true,
-        "FIVE_MINUTES": false,
-        "TEN_MINUTES": false,
-        "FIFTEEN_MINUTES": false,
-        "THIRTY_MINUTES": false,
+        "FIVE_MINUTES": true,
+        "TEN_MINUTES": true,
+        "FIFTEEN_MINUTES": true,
+        "THIRTY_MINUTES": true,
         "HALF_HOUR": false,
         "HOUR": true,
         "SIX_HOURS": false,
@@ -5929,6 +6326,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": true,
+        "STDDEV_SAMP": true,
+        "VAR_SAMP": true
       },
       "module": "superset.db_engine_specs.duckdb",
       "limit_method": 1,
@@ -5948,7 +6350,7 @@
       "masked_encrypted_extra": false,
       "column_type_mapping": true,
       "function_names": false,
-      "user_impersonation": false,
+      "user_impersonation": true,
       "file_upload": true,
       "get_extra_table_metadata": false,
       "dbapi_exception_mapping": false,
@@ -5963,7 +6365,7 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 58,
+      "score": 68,
       "max_score": 201,
       "documentation": {
         "description": "MotherDuck is a serverless cloud analytics platform built on DuckDB. It combines the simplicity of DuckDB with cloud-scale data sharing and collaboration.",
@@ -6034,6 +6436,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": true,
+        "VAR_SAMP": true
+      },
       "module": "superset.db_engine_specs.mysql",
       "limit_method": 1,
       "limit_clause": true,
@@ -6077,6 +6484,7 @@
         "pypi_packages": ["mysqlclient"],
         "connection_string": "mysql://{username}:{password}@{host}/{database}",
         "default_port": 3306,
+        "notes": "The SSL toggle (or ssl=1 in the URI) requires TLS, as does a saved ssl_mode of REQUIRED or stronger. With mysqlclient, Oracle libmysqlclient 5.7/8.x/9.x uses ssl_mode=REQUIRED; MariaDB Connector/C and unrecognized client versions use VERIFY_CA to prevent cleartext fallback. Explicit VERIFY_CA and VERIFY_IDENTITY are retained. Existing saved connections with the toggle on are affected at upgrade, without a feature flag. Verification can fail for self-signed/default server certificates or missing trust roots. MySQL does not use the connection form's Root certificate field (server_cert). Set ssl_ca to a trusted CA file path available on every web and worker node, for example in the URI (?ssl=1&ssl_ca=/path/to/ca.pem). Connector/Python and PyMySQL enable ssl_verify_cert=True. PyMySQL requires version 1.2 or newer; use individual ssl_ca, ssl_cert and ssl_key options instead of a nested ssl dictionary with the toggle. Options that disable TLS (ssl_mode=DISABLED, ssl_disabled=True) or required verification are rejected. Standard Aurora MySQL connections intentionally follow the same rules, including IAM connections. For certificate verification, install the Amazon RDS CA bundle on every web and worker node and set ssl_ca to that file. IAM authentication does not supply a CA. The Aurora Data API uses HTTPS and needs no MySQL TLS arguments. SSH tunnels rewrite the connection host to the local bind address (typically 127.0.0.1). MariaDB Connector/C also checks hostname identity with VERIFY_CA, so a certificate for the remote database hostname will fail. For SSH-only transport, turn off the SSL toggle and remove ssl=1; this removes the TLS guarantee on the SSH endpoint-to-database leg. If end-to-end TLS is required, use a driver/native TLS configuration compatible with the tunnel and validate it separately. Operators using native TLS settings can turn off the toggle, remove ssl=1 and configure extra.engine_params.connect_args (for example a driver-supported native ssl dictionary). Superset passes those settings through without enforcing TLS; ensure the chosen driver configuration does not silently fall back to cleartext. Connections using the separate MariaDB engine (mariadb:// URIs) get the same handling; with MariaDB Connector/Python the toggle keeps ssl=True and enables ssl_verify_cert=True. Other MySQL-compatible engines such as OceanBase and StarRocks keep their existing SSL handling.",
         "parameters": {
           "username": "Database username",
           "password": "Database password",
@@ -6143,7 +6551,15 @@
               "region_name": "AWS region (e.g., us-east-1)"
             },
             "notes": "Uses the Data API for serverless access. Standard MySQL connections also work with mysqlclient.",
-            "categories": ["Cloud - AWS", "Hosted Open Source"]
+            "categories": ["Cloud - AWS", "Hosted Open Source"],
+            "known_incompatibilities": [
+              {
+                "dependency": "SQLAlchemy 2.0",
+                "reason": "Neither our fork (preset-io/sqlalchemy-aurora-data-api, dormant since 2021) nor the more active community fork (cloud-utils/sqlalchemy-aurora-data-api) has resolved SQLAlchemy 2.0 compatibility.",
+                "tracking_url": "https://github.com/cloud-utils/sqlalchemy-aurora-data-api/issues/43",
+                "since": "2026-10-27"
+              }
+            ]
           }
         ],
         "category": "Traditional RDBMS",
@@ -6203,6 +6619,99 @@
       "supports_catalog": false,
       "supports_dynamic_catalog": false
     },
+    "ODPS (MaxCompute)": {
+      "time_grains": {
+        "SECOND": false,
+        "FIVE_SECONDS": false,
+        "THIRTY_SECONDS": false,
+        "MINUTE": false,
+        "FIVE_MINUTES": false,
+        "TEN_MINUTES": false,
+        "FIFTEEN_MINUTES": false,
+        "THIRTY_MINUTES": false,
+        "HALF_HOUR": false,
+        "HOUR": false,
+        "SIX_HOURS": false,
+        "DAY": false,
+        "WEEK": false,
+        "WEEK_STARTING_SUNDAY": false,
+        "WEEK_STARTING_MONDAY": false,
+        "WEEK_ENDING_SATURDAY": false,
+        "WEEK_ENDING_SUNDAY": false,
+        "MONTH": false,
+        "QUARTER": false,
+        "QUARTER_YEAR": false,
+        "YEAR": false
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
+      "module": "superset.db_engine_specs.odps",
+      "limit_method": 1,
+      "limit_clause": true,
+      "joins": true,
+      "subqueries": true,
+      "alias_in_select": true,
+      "alias_in_orderby": true,
+      "time_groupby_inline": false,
+      "alias_to_source_column": false,
+      "order_by_not_in_select": true,
+      "expressions_in_orderby": false,
+      "cte_in_subquery": true,
+      "max_column_name": null,
+      "sql_comments": true,
+      "escaped_colons": true,
+      "masked_encrypted_extra": false,
+      "column_type_mapping": false,
+      "function_names": false,
+      "user_impersonation": false,
+      "file_upload": true,
+      "get_extra_table_metadata": false,
+      "dbapi_exception_mapping": false,
+      "custom_errors": false,
+      "dynamic_schema": false,
+      "catalog": false,
+      "dynamic_catalog": false,
+      "ssh_tunneling": true,
+      "query_cancelation": false,
+      "get_metrics": false,
+      "where_latest_partition": false,
+      "expand_data": false,
+      "query_cost_estimation": false,
+      "sql_validation": false,
+      "score": 20,
+      "max_score": 201,
+      "documentation": {
+        "description": "Alibaba Cloud MaxCompute (formerly ODPS) is a fully managed, multi-tenancy cloud data warehousing platform for large-scale batch and streaming analytics.",
+        "homepage_url": "https://www.alibabacloud.com/product/maxcompute",
+        "categories": [
+          "Cloud Data Warehouses",
+          "Analytical Databases",
+          "Proprietary"
+        ],
+        "pypi_packages": ["pyodps"],
+        "connection_string": "odps://{access_id}:{secret_access_key}@{project}/?endpoint={endpoint}",
+        "parameters": {
+          "access_id": "Aliyun Access Key ID",
+          "secret_access_key": "Aliyun Access Key Secret",
+          "project": "MaxCompute project name",
+          "endpoint": "MaxCompute service endpoint URL"
+        },
+        "docs_url": "https://pyodps.readthedocs.io/",
+        "sqlalchemy_docs_url": "https://pyodps.readthedocs.io/en/latest/sqlalchemy.html",
+        "category": "Other Databases"
+      },
+      "engine": "odps",
+      "engine_name": "ODPS (MaxCompute)",
+      "engine_aliases": [],
+      "default_driver": "odps",
+      "supports_file_upload": true,
+      "supports_dynamic_schema": false,
+      "supports_catalog": false,
+      "supports_dynamic_catalog": false
+    },
     "OceanBase": {
       "time_grains": {
         "SECOND": true,
@@ -6226,6 +6735,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.oceanbase",
       "limit_method": 1,
@@ -6350,6 +6864,11 @@
         "QUARTER_YEAR": true,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.ocient",
       "limit_method": 1,
       "limit_clause": true,
@@ -6387,10 +6906,13 @@
       "max_score": 201,
       "documentation": {
         "description": "Ocient is a hyperscale data analytics database.",
+        "homepage_url": "https://www.ocient.com/",
         "categories": ["Analytical Databases", "Proprietary"],
         "pypi_packages": ["sqlalchemy-ocient"],
         "connection_string": "ocient://{username}:{password}@{host}:{port}/{database}",
+        "default_port": 4050,
         "install_instructions": "pip install sqlalchemy-ocient",
+        "docs_url": "https://docs.ocient.com/",
         "category": "Other Databases",
         "custom_errors": [
           {
@@ -6473,6 +6995,168 @@
       "supports_catalog": false,
       "supports_dynamic_catalog": false
     },
+    "OpenObserve": {
+      "time_grains": {
+        "SECOND": true,
+        "FIVE_SECONDS": true,
+        "THIRTY_SECONDS": true,
+        "MINUTE": true,
+        "FIVE_MINUTES": true,
+        "TEN_MINUTES": true,
+        "FIFTEEN_MINUTES": true,
+        "THIRTY_MINUTES": true,
+        "HALF_HOUR": false,
+        "HOUR": true,
+        "SIX_HOURS": true,
+        "DAY": true,
+        "WEEK": true,
+        "WEEK_STARTING_SUNDAY": false,
+        "WEEK_STARTING_MONDAY": false,
+        "WEEK_ENDING_SATURDAY": false,
+        "WEEK_ENDING_SUNDAY": false,
+        "MONTH": true,
+        "QUARTER": true,
+        "QUARTER_YEAR": false,
+        "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
+      "module": "superset.db_engine_specs.openobserve",
+      "limit_method": 1,
+      "limit_clause": true,
+      "joins": true,
+      "subqueries": true,
+      "alias_in_select": true,
+      "alias_in_orderby": true,
+      "time_groupby_inline": false,
+      "alias_to_source_column": false,
+      "order_by_not_in_select": true,
+      "expressions_in_orderby": false,
+      "cte_in_subquery": true,
+      "max_column_name": null,
+      "sql_comments": true,
+      "escaped_colons": true,
+      "masked_encrypted_extra": false,
+      "column_type_mapping": true,
+      "function_names": false,
+      "user_impersonation": false,
+      "file_upload": false,
+      "get_extra_table_metadata": false,
+      "dbapi_exception_mapping": true,
+      "custom_errors": false,
+      "dynamic_schema": false,
+      "catalog": false,
+      "dynamic_catalog": false,
+      "ssh_tunneling": true,
+      "query_cancelation": false,
+      "get_metrics": false,
+      "where_latest_partition": false,
+      "expand_data": false,
+      "query_cost_estimation": false,
+      "sql_validation": false,
+      "score": 45,
+      "max_score": 201,
+      "documentation": {
+        "description": "OpenObserve is an open-source observability platform for logs, metrics and traces, queried with SQL.",
+        "logo": "openobserve.svg",
+        "categories": ["Search & NoSQL", "Open Source"],
+        "pypi_packages": ["sqlalchemy-openobserve"],
+        "connection_string": "openobserve://{email}:{password}@{host}:{port}/{organization}",
+        "default_port": 5080,
+        "connection_examples": [
+          {
+            "description": "Local server over plain HTTP",
+            "connection_string": "openobserve://root%40example.com:password@localhost:5080/default?ssl=false"
+          }
+        ],
+        "notes": "The username is your OpenObserve email. Write its @ as %40, and percent-encode special characters in the password. HTTPS is used by default; add ?ssl=false for a plain HTTP server. Each log stream is a table, and its _timestamp column is set up as the time column. Queries are read-only; SHOW and SELECT 1 are not supported by the server. Known server limits: a SELECT with ORDER BY and LIMIT that has no aggregate can return fewer rows than the limit, often none, and SELECT * over a CTE or subquery returns no columns when it matches no rows.",
+        "homepage_url": "https://openobserve.ai/",
+        "docs_url": "https://openobserve.ai/docs/",
+        "category": "Other Databases",
+        "custom_errors": [
+          {
+            "regex_name": "CONNECTION_ACCESS_DENIED_REGEX",
+            "message_template": "Unexpected HTTP 401 response. Check your credentials.",
+            "error_type": "CONNECTION_ACCESS_DENIED_ERROR",
+            "category": "Authentication",
+            "description": "Access denied",
+            "issue_codes": [1014, 1015],
+            "invalid_fields": ["username", "password"]
+          },
+          {
+            "regex_name": "CONNECTION_UNKNOWN_DATABASE_REGEX",
+            "message_template": "Unable to connect to database \"%(database)s\".",
+            "error_type": "CONNECTION_UNKNOWN_DATABASE_ERROR",
+            "category": "Connection",
+            "description": "Unknown database",
+            "issue_codes": [1015],
+            "invalid_fields": ["database"]
+          },
+          {
+            "regex_name": "CONNECTION_INVALID_HOSTNAME_REGEX",
+            "message_template": "The hostname \"%(hostname)s\" cannot be resolved.",
+            "error_type": "CONNECTION_INVALID_HOSTNAME_ERROR",
+            "category": "Connection",
+            "description": "Invalid hostname",
+            "issue_codes": [1007],
+            "invalid_fields": ["host"]
+          },
+          {
+            "regex_name": "CONNECTION_PORT_CLOSED_REGEX",
+            "message_template": "Port %(port)s on hostname \"%(hostname)s\" refused the connection.",
+            "error_type": "CONNECTION_PORT_CLOSED_ERROR",
+            "category": "Connection",
+            "description": "Port closed or refused",
+            "issue_codes": [1008],
+            "invalid_fields": ["host", "port"]
+          },
+          {
+            "regex_name": "CONNECTION_HOST_DOWN_REGEX",
+            "message_template": "The host \"%(hostname)s\" might be down, and can't be reached on port %(port)s.",
+            "error_type": "CONNECTION_HOST_DOWN_ERROR",
+            "category": "Connection",
+            "description": "Host unreachable",
+            "issue_codes": [1009],
+            "invalid_fields": ["host", "port"]
+          },
+          {
+            "regex_name": "TABLE_DOES_NOT_EXIST_REGEX",
+            "message_template": "The table \"%(table_name)s\" does not exist. A valid table must be used to run this query.",
+            "error_type": "TABLE_DOES_NOT_EXIST_ERROR",
+            "category": "Query",
+            "description": "Table not found",
+            "issue_codes": [1003, 1005]
+          },
+          {
+            "regex_name": "COLUMN_DOES_NOT_EXIST_REGEX",
+            "message_template": "We can't seem to resolve the column \"%(column_name)s\"",
+            "error_type": "COLUMN_DOES_NOT_EXIST_ERROR",
+            "category": "Query",
+            "description": "Column not found",
+            "issue_codes": [1003, 1004]
+          },
+          {
+            "regex_name": "SYNTAX_ERROR_REGEX",
+            "message_template": "Please check your query for syntax errors at or near \"%(syntax_error)s\". Then, try running your query again.",
+            "error_type": "SYNTAX_ERROR",
+            "category": "Query",
+            "description": "SQL syntax error",
+            "issue_codes": [1030]
+          }
+        ]
+      },
+      "engine": "openobserve",
+      "engine_name": "OpenObserve",
+      "engine_aliases": [],
+      "default_driver": "rest",
+      "supports_file_upload": false,
+      "supports_dynamic_schema": false,
+      "supports_catalog": false,
+      "supports_dynamic_catalog": false
+    },
     "OpenSearch (OpenDistro)": {
       "time_grains": {
         "SECOND": true,
@@ -6497,6 +7181,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.elasticsearch",
       "limit_method": 1,
       "limit_clause": true,
@@ -6513,7 +7202,7 @@
       "sql_comments": false,
       "escaped_colons": true,
       "masked_encrypted_extra": false,
-      "column_type_mapping": false,
+      "column_type_mapping": true,
       "function_names": false,
       "user_impersonation": false,
       "file_upload": true,
@@ -6530,11 +7219,21 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 26,
+      "score": 36,
       "max_score": 201,
       "documentation": {
-        "pypi_packages": [],
-        "connection_string": "engine+driver://user:password@host:port/dbname[?key=value&key=value...]",
+        "description": "OpenSearch (OpenDistro) SQL connector for querying OpenSearch and OpenDistro clusters using SQL syntax.",
+        "logo": "elasticsearch.png",
+        "homepage_url": "https://opensearch.org/",
+        "categories": ["Search & NoSQL", "Open Source"],
+        "pypi_packages": ["elasticsearch-dbapi"],
+        "connection_string": "odelasticsearch+https://{user}:{password}@{host}:9200/",
+        "default_port": 9200,
+        "parameters": {
+          "user": "OpenSearch username",
+          "password": "OpenSearch password",
+          "host": "OpenSearch host"
+        },
         "category": "Other Databases"
       },
       "engine": "odelasticsearch",
@@ -6542,6 +7241,130 @@
       "engine_aliases": [],
       "default_driver": null,
       "supports_file_upload": true,
+      "supports_dynamic_schema": false,
+      "supports_catalog": false,
+      "supports_dynamic_catalog": false
+    },
+    "Opteryx": {
+      "time_grains": {
+        "SECOND": true,
+        "FIVE_SECONDS": true,
+        "THIRTY_SECONDS": true,
+        "MINUTE": true,
+        "FIVE_MINUTES": true,
+        "TEN_MINUTES": true,
+        "FIFTEEN_MINUTES": true,
+        "THIRTY_MINUTES": true,
+        "HALF_HOUR": true,
+        "HOUR": true,
+        "SIX_HOURS": true,
+        "DAY": true,
+        "WEEK": true,
+        "WEEK_STARTING_SUNDAY": true,
+        "WEEK_STARTING_MONDAY": true,
+        "WEEK_ENDING_SATURDAY": true,
+        "WEEK_ENDING_SUNDAY": true,
+        "MONTH": true,
+        "QUARTER": true,
+        "QUARTER_YEAR": true,
+        "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
+      "module": "superset.db_engine_specs.opteryx",
+      "limit_method": 1,
+      "limit_clause": true,
+      "joins": true,
+      "subqueries": true,
+      "alias_in_select": true,
+      "alias_in_orderby": true,
+      "time_groupby_inline": false,
+      "alias_to_source_column": false,
+      "order_by_not_in_select": true,
+      "expressions_in_orderby": false,
+      "cte_in_subquery": false,
+      "max_column_name": null,
+      "sql_comments": true,
+      "escaped_colons": true,
+      "masked_encrypted_extra": false,
+      "column_type_mapping": true,
+      "function_names": true,
+      "user_impersonation": false,
+      "file_upload": false,
+      "get_extra_table_metadata": false,
+      "dbapi_exception_mapping": true,
+      "custom_errors": false,
+      "dynamic_schema": false,
+      "catalog": false,
+      "dynamic_catalog": false,
+      "ssh_tunneling": false,
+      "query_cancelation": true,
+      "get_metrics": false,
+      "where_latest_partition": false,
+      "expand_data": false,
+      "query_cost_estimation": false,
+      "sql_validation": false,
+      "score": 61,
+      "max_score": 201,
+      "documentation": {
+        "description": "Opteryx is a hosted SQL workspace on an open-source query engine. It queries files in S3 and GCS, Iceberg tables and PostgreSQL databases where they live.",
+        "logo": "opteryx.svg",
+        "homepage_url": "https://opteryx.app/",
+        "docs_url": "https://docs.opteryx.app/",
+        "categories": ["Query Engines", "Hosted Open Source"],
+        "pypi_packages": ["opteryx-sqlalchemy"],
+        "connection_string": "opteryx://{client_id}:{client_secret}@opteryx.app:443/?ssl=true",
+        "default_port": 443,
+        "parameters": {
+          "client_id": "Client ID of an Opteryx API client",
+          "client_secret": "Client secret of that API client"
+        },
+        "notes": "Authenticates with OAuth client credentials. Tables are listed per collection: the schema is `workspace.collection`, and SQL refers to datasets as `workspace.collection.dataset`.",
+        "drivers": [
+          {
+            "name": "opteryx-sqlalchemy",
+            "pypi_package": "opteryx-sqlalchemy",
+            "connection_string": "opteryx://{client_id}:{client_secret}@opteryx.app:443/?ssl=true",
+            "is_recommended": true
+          }
+        ],
+        "category": "Other Databases",
+        "custom_errors": [
+          {
+            "regex_name": "CONNECTION_ACCESS_DENIED_REGEX",
+            "message_template": "Opteryx rejected the client credentials: %(detail)s. Check the client ID and secret.",
+            "error_type": "CONNECTION_ACCESS_DENIED_ERROR",
+            "category": "Authentication",
+            "description": "Access denied",
+            "issue_codes": [1014, 1015],
+            "invalid_fields": ["username", "password"]
+          },
+          {
+            "regex_name": "TABLE_DOES_NOT_EXIST_REGEX",
+            "message_template": "The dataset \"%(table)s\" does not exist or is not visible to this client. Datasets are named workspace.collection.dataset.",
+            "error_type": "TABLE_DOES_NOT_EXIST_ERROR",
+            "category": "Query",
+            "description": "Table not found",
+            "issue_codes": [1003, 1005]
+          },
+          {
+            "regex_name": "COLUMN_DOES_NOT_EXIST_REGEX",
+            "message_template": "The column \"%(column)s\" does not exist.",
+            "error_type": "COLUMN_DOES_NOT_EXIST_ERROR",
+            "category": "Query",
+            "description": "Column not found",
+            "issue_codes": [1003, 1004]
+          }
+        ]
+      },
+      "engine": "opteryx",
+      "engine_name": "Opteryx",
+      "engine_aliases": [],
+      "default_driver": "http",
+      "supports_file_upload": false,
       "supports_dynamic_schema": false,
       "supports_catalog": false,
       "supports_dynamic_catalog": false
@@ -6570,6 +7393,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.oracle",
       "limit_method": 1,
       "limit_clause": true,
@@ -6586,7 +7414,7 @@
       "sql_comments": true,
       "escaped_colons": true,
       "masked_encrypted_extra": false,
-      "column_type_mapping": false,
+      "column_type_mapping": true,
       "function_names": false,
       "user_impersonation": false,
       "file_upload": true,
@@ -6597,13 +7425,13 @@
       "catalog": false,
       "dynamic_catalog": false,
       "ssh_tunneling": true,
-      "query_cancelation": false,
+      "query_cancelation": true,
       "get_metrics": false,
       "where_latest_partition": false,
       "expand_data": false,
-      "query_cost_estimation": false,
+      "query_cost_estimation": true,
       "sql_validation": false,
-      "score": 28,
+      "score": 58,
       "max_score": 201,
       "documentation": {
         "description": "Oracle Database is a multi-model database management system.",
@@ -6613,7 +7441,7 @@
         "pypi_packages": ["oracledb"],
         "connection_string": "oracle+oracledb://{username}:{password}@{hostname}:{port}",
         "default_port": 1521,
-        "notes": "Previously used cx_Oracle, now uses oracledb.",
+        "notes": "Previously used cx_Oracle, now uses oracledb. Legacy LONG columns are treated as text, not numeric data, so Explore does not select SUM as their default aggregate. On Oracle 11g and older, which reject FETCH FIRST, row limits use ROWNUM. On 12.1 and older, labels longer than 30 bytes are replaced with a hash. The server version is detected on first use, or can be set under Advanced > Other > Version. SQL Lab query cost estimation uses EXPLAIN PLAN. Enable the ESTIMATE_QUERY_COST feature flag and the database's query cost estimation option. The connection user needs INSERT, SELECT, and DELETE access to PLAN_TABLE and privileges to execute the explained statement, including access to underlying objects when querying views. Optimizer cost is a unitless relative estimate, not a monetary cost. Time, rows, and bytes are optimizer estimates, not measured execution statistics; unavailable estimates appear blank.",
         "docs_url": "https://python-oracledb.readthedocs.io/en/latest/user_guide/installation.html",
         "category": "Other Databases"
       },
@@ -6649,6 +7477,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.parseable",
       "limit_method": 1,
@@ -6687,13 +7520,15 @@
       "max_score": 201,
       "documentation": {
         "description": "Parseable is a distributed log analytics database with SQL-like query interface.",
+        "homepage_url": "https://www.parseable.com",
         "categories": ["Search & NoSQL", "Open Source"],
         "pypi_packages": ["sqlalchemy-parseable"],
-        "connection_string": "parseable://{username}:{password}@{hostname}:{port}/{stream_name}",
+        "connection_string": "parseable+http://{username}:{password}@{hostname}:{port}/{stream_name}",
+        "default_port": 8000,
         "connection_examples": [
           {
             "description": "Example connection",
-            "connection_string": "parseable://admin:admin@demo.parseable.com:443/ingress-nginx"
+            "connection_string": "parseable+https://admin:admin@demo.parseable.com:443/ingress-nginx"
           }
         ],
         "notes": "Stream name in URI represents the Parseable logstream to query. Supports HTTP (80) and HTTPS (443).",
@@ -6732,6 +7567,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": true,
+        "STDDEV_SAMP": true,
+        "VAR_SAMP": true
       },
       "module": "superset.db_engine_specs.postgres",
       "limit_method": 1,
@@ -6918,12 +7758,21 @@
               "region_name": "AWS region (e.g., us-east-1)"
             },
             "notes": "Uses the Data API for serverless access. Standard PostgreSQL connections also work with psycopg2.",
-            "categories": ["Cloud - AWS", "Hosted Open Source"]
+            "categories": ["Cloud - AWS", "Hosted Open Source"],
+            "known_incompatibilities": [
+              {
+                "dependency": "SQLAlchemy 2.0",
+                "reason": "Neither our fork (preset-io/sqlalchemy-aurora-data-api, dormant since 2021) nor the more active community fork (cloud-utils/sqlalchemy-aurora-data-api) has resolved SQLAlchemy 2.0 compatibility.",
+                "tracking_url": "https://github.com/cloud-utils/sqlalchemy-aurora-data-api/issues/43",
+                "since": "2026-10-27"
+              }
+            ]
           },
           {
             "name": "ClickHouse Managed Postgres",
             "description": "Managed PostgreSQL from ClickHouse.",
             "logo": "clickhouse-mark.svg",
+            "logo_dark": "clickhouse-mark-dark.svg",
             "homepage_url": "https://clickhouse.com/cloud/postgres",
             "pypi_packages": ["psycopg2"],
             "connection_string": "postgresql+psycopg2://{username}:{password}@{host}:{port}/{database}?sslmode=verify-full&sslrootcert={ca_certificate_path}",
@@ -6937,8 +7786,7 @@
             },
             "notes": "In ClickHouse Cloud, open the Connect menu and use the Directly option. Download the instance-specific CA certificate from Settings and make it available to each Superset process that connects to the database. Use verify-full to verify the certificate and hostname.",
             "docs_url": "https://clickhouse.com/docs/products/managed-postgres/connection",
-            "categories": ["HOSTED_OPEN_SOURCE"],
-            "logo_dark": "clickhouse-mark-dark.svg"
+            "categories": ["Hosted Open Source"]
           }
         ],
         "category": "Traditional RDBMS",
@@ -7057,6 +7905,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.presto",
       "limit_method": 1,
       "limit_clause": true,
@@ -7150,6 +8003,14 @@
             "issue_codes": [1014, 1015]
           },
           {
+            "regex_name": "CONNECTION_ACCESS_DENIED_401_REGEX",
+            "message_template": "Unexpected HTTP 401 response. Check your credentials.",
+            "error_type": "CONNECTION_ACCESS_DENIED_ERROR",
+            "category": "Authentication",
+            "description": "Access denied",
+            "issue_codes": [1014, 1015]
+          },
+          {
             "regex_name": "CONNECTION_INVALID_HOSTNAME_REGEX",
             "message_template": "The hostname \"%(hostname)s\" cannot be resolved.",
             "error_type": "CONNECTION_INVALID_HOSTNAME_ERROR",
@@ -7180,6 +8041,14 @@
             "category": "Connection",
             "description": "Unknown database",
             "issue_codes": [1015]
+          },
+          {
+            "regex_name": "SEQUENCE_FUNCTION_LIMIT_EXCEEDED_REGEX",
+            "message_template": "The query used a function (e.g. sequence()) that generated more entries than the engine allows. Reduce the range or step size.",
+            "error_type": "GENERIC_DB_ENGINE_ERROR",
+            "category": "General",
+            "description": "Database engine error",
+            "issue_codes": [1002]
           }
         ]
       },
@@ -7215,6 +8084,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.risingwave",
       "limit_method": 1,
@@ -7295,6 +8169,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.hana",
       "limit_method": 2,
       "limit_clause": true,
@@ -7374,6 +8253,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.sybase",
       "limit_method": 1,
@@ -7458,6 +8342,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": true,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.sqlite",
       "limit_method": 1,
@@ -7547,6 +8436,11 @@
         "QUARTER_YEAR": true,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.shillelagh",
       "limit_method": 1,
       "limit_clause": true,
@@ -7625,6 +8519,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.singlestore",
       "limit_method": 1,
       "limit_clause": true,
@@ -7665,7 +8564,7 @@
         "logo": "singlestore.png",
         "homepage_url": "https://www.singlestore.com/",
         "categories": ["Analytical Databases", "Proprietary"],
-        "pypi_packages": ["singlestoredb"],
+        "pypi_packages": ["singlestoredb[sqlalchemy]"],
         "connection_string": "singlestoredb://{username}:{password}@{host}:{port}/{database}",
         "default_port": 3306,
         "parameters": {
@@ -7678,7 +8577,7 @@
         "drivers": [
           {
             "name": "singlestoredb",
-            "pypi_package": "singlestoredb",
+            "pypi_package": "singlestoredb[sqlalchemy]",
             "connection_string": "singlestoredb://{username}:{password}@{host}:{port}/{database}",
             "is_recommended": true
           }
@@ -7718,6 +8617,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": true,
+        "STDDEV_SAMP": true,
+        "VAR_SAMP": true
+      },
       "module": "superset.db_engine_specs.snowflake",
       "limit_method": 1,
       "limit_clause": true,
@@ -7736,7 +8640,7 @@
       "masked_encrypted_extra": false,
       "column_type_mapping": false,
       "function_names": false,
-      "user_impersonation": false,
+      "user_impersonation": true,
       "file_upload": true,
       "get_extra_table_metadata": false,
       "dbapi_exception_mapping": false,
@@ -7751,7 +8655,7 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 72,
+      "score": 82,
       "max_score": 201,
       "documentation": {
         "description": "Snowflake is a cloud-native data warehouse.",
@@ -7812,12 +8716,7 @@
       "supports_file_upload": true,
       "supports_dynamic_schema": true,
       "supports_catalog": true,
-      "supports_dynamic_catalog": true,
-      "extended_aggregations": {
-        "MEDIAN": true,
-        "STDDEV_SAMP": true,
-        "VAR_SAMP": true
-      }
+      "supports_dynamic_catalog": true
     },
     "StarRocks": {
       "time_grains": {
@@ -7842,6 +8741,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.starrocks",
       "limit_method": 1,
@@ -7995,6 +8899,11 @@
         "QUARTER_YEAR": true,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.superset",
       "limit_method": 1,
       "limit_clause": true,
@@ -8072,6 +8981,11 @@
         "QUARTER": false,
         "QUARTER_YEAR": false,
         "YEAR": false
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.tdengine",
       "limit_method": 1,
@@ -8157,6 +9071,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.teradata",
       "limit_method": 1,
@@ -8252,6 +9171,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": true,
+        "STDDEV_SAMP": true,
+        "VAR_SAMP": true
+      },
       "module": "superset.db_engine_specs.timescaledb",
       "limit_method": 1,
       "limit_clause": true,
@@ -8337,6 +9261,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.trino",
       "limit_method": 1,
@@ -8430,12 +9359,59 @@
             "docs_url": "https://docs.starburst.io/"
           }
         ],
-        "category": "Query Engines"
+        "category": "Query Engines",
+        "custom_errors": [
+          {
+            "regex_name": "ACCESS_DENIED_REGEX",
+            "message_template": "Trino denied access. Check that the username and password are correct.",
+            "error_type": "CONNECTION_ACCESS_DENIED_ERROR",
+            "category": "Authentication",
+            "description": "Access denied",
+            "issue_codes": [1014, 1015],
+            "invalid_fields": ["username", "password"]
+          },
+          {
+            "regex_name": "TLS_REQUIRED_REGEX",
+            "message_template": "Trino requires an encrypted connection when a password is used. Turn on SSL and check that the port serves HTTPS (usually 443).",
+            "error_type": "GENERIC_DB_ENGINE_ERROR",
+            "category": "General",
+            "description": "Database engine error",
+            "issue_codes": [1002],
+            "invalid_fields": ["encryption"]
+          },
+          {
+            "regex_name": "CERTIFICATE_VERIFY_REGEX",
+            "message_template": "The Trino server's SSL certificate could not be verified. If it was issued by a private CA or is self-signed, add the CA certificate under Root certificate.",
+            "error_type": "GENERIC_DB_ENGINE_ERROR",
+            "category": "General",
+            "description": "Database engine error",
+            "issue_codes": [1002],
+            "invalid_fields": ["encryption"]
+          },
+          {
+            "regex_name": "CATALOG_NOT_FOUND_REGEX",
+            "message_template": "The catalog '%(catalog)s' does not exist on this Trino server. Check the Catalog name.",
+            "error_type": "CONNECTION_UNKNOWN_DATABASE_ERROR",
+            "category": "Connection",
+            "description": "Unknown database",
+            "issue_codes": [1015],
+            "invalid_fields": ["database"]
+          },
+          {
+            "regex_name": "CATALOG_NOT_FOUND_CODE_REGEX",
+            "message_template": "The catalog does not exist on this Trino server. Check the Catalog name.",
+            "error_type": "CONNECTION_UNKNOWN_DATABASE_ERROR",
+            "category": "Connection",
+            "description": "Unknown database",
+            "issue_codes": [1015],
+            "invalid_fields": ["database"]
+          }
+        ]
       },
       "engine": "trino",
       "engine_name": "Trino",
       "engine_aliases": [],
-      "default_driver": null,
+      "default_driver": "rest",
       "supports_file_upload": true,
       "supports_dynamic_schema": true,
       "supports_catalog": true,
@@ -8464,6 +9440,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.vertica",
       "limit_method": 1,
@@ -8552,6 +9533,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.ydb",
       "limit_method": 1,
       "limit_clause": true,
@@ -8592,7 +9578,7 @@
         "logo": "ydb.svg",
         "homepage_url": "https://ydb.tech/",
         "categories": ["Traditional RDBMS", "Open Source"],
-        "pypi_packages": ["ydb-sqlalchemy"],
+        "pypi_packages": ["ydb-sqlalchemy", "ydb-sqlglot-plugin"],
         "connection_string": "ydb://{host}:{port}/{database_name}",
         "default_port": 2135,
         "engine_parameters": [
@@ -8642,7 +9628,7 @@
       },
       "engine": "yql",
       "engine_name": "YDB",
-      "engine_aliases": ["yql+ydb", "ydb"],
+      "engine_aliases": ["ydb", "yql+ydb"],
       "default_driver": "ydb",
       "supports_file_upload": false,
       "supports_dynamic_schema": false,
@@ -8672,6 +9658,11 @@
         "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
       },
       "module": "superset.db_engine_specs.yugabytedb",
       "limit_method": 1,
@@ -8757,6 +9748,11 @@
         "QUARTER_YEAR": false,
         "YEAR": true
       },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
       "module": "superset.db_engine_specs.presto",
       "limit_method": 1,
       "limit_clause": true,
@@ -8830,6 +9826,14 @@
             "issue_codes": [1014, 1015]
           },
           {
+            "regex_name": "CONNECTION_ACCESS_DENIED_401_REGEX",
+            "message_template": "Unexpected HTTP 401 response. Check your credentials.",
+            "error_type": "CONNECTION_ACCESS_DENIED_ERROR",
+            "category": "Authentication",
+            "description": "Access denied",
+            "issue_codes": [1014, 1015]
+          },
+          {
             "regex_name": "CONNECTION_INVALID_HOSTNAME_REGEX",
             "message_template": "The hostname \"%(hostname)s\" cannot be resolved.",
             "error_type": "CONNECTION_INVALID_HOSTNAME_ERROR",
@@ -8860,6 +9864,14 @@
             "category": "Connection",
             "description": "Unknown database",
             "issue_codes": [1015]
+          },
+          {
+            "regex_name": "SEQUENCE_FUNCTION_LIMIT_EXCEEDED_REGEX",
+            "message_template": "The query used a function (e.g. sequence()) that generated more entries than the engine allows. Reduce the range or step size.",
+            "error_type": "GENERIC_DB_ENGINE_ERROR",
+            "category": "General",
+            "description": "Database engine error",
+            "issue_codes": [1002]
           }
         ]
       },
@@ -8871,182 +9883,6 @@
       "supports_dynamic_schema": true,
       "supports_catalog": true,
       "supports_dynamic_catalog": true
-    },
-    "Apache DataFusion": {
-      "time_grains": {
-        "SECOND": true,
-        "FIVE_SECONDS": true,
-        "THIRTY_SECONDS": true,
-        "MINUTE": true,
-        "FIVE_MINUTES": true,
-        "TEN_MINUTES": true,
-        "FIFTEEN_MINUTES": true,
-        "THIRTY_MINUTES": true,
-        "HALF_HOUR": false,
-        "HOUR": true,
-        "SIX_HOURS": false,
-        "DAY": true,
-        "WEEK": true,
-        "WEEK_STARTING_SUNDAY": false,
-        "WEEK_STARTING_MONDAY": false,
-        "WEEK_ENDING_SATURDAY": false,
-        "WEEK_ENDING_SUNDAY": false,
-        "MONTH": true,
-        "QUARTER": true,
-        "QUARTER_YEAR": false,
-        "YEAR": true
-      },
-      "module": "superset.db_engine_specs.datafusion",
-      "limit_method": 1,
-      "limit_clause": true,
-      "joins": true,
-      "subqueries": true,
-      "alias_in_select": true,
-      "alias_in_orderby": true,
-      "time_groupby_inline": false,
-      "alias_to_source_column": false,
-      "order_by_not_in_select": true,
-      "expressions_in_orderby": false,
-      "cte_in_subquery": true,
-      "max_column_name": null,
-      "sql_comments": true,
-      "escaped_colons": true,
-      "masked_encrypted_extra": false,
-      "column_type_mapping": false,
-      "function_names": false,
-      "user_impersonation": false,
-      "file_upload": false,
-      "get_extra_table_metadata": false,
-      "dbapi_exception_mapping": false,
-      "custom_errors": false,
-      "dynamic_schema": false,
-      "catalog": false,
-      "dynamic_catalog": false,
-      "ssh_tunneling": true,
-      "query_cancelation": false,
-      "get_metrics": false,
-      "where_latest_partition": false,
-      "expand_data": false,
-      "query_cost_estimation": false,
-      "sql_validation": false,
-      "score": 24,
-      "max_score": 201,
-      "documentation": {
-        "description": "DataFusion is a highly performant query engine",
-        "logo": "datafusion.png",
-        "homepage_url": "https://datafusion.apache.org/",
-        "categories": ["Query Engines", "Open Source", "Apache Projects"],
-        "pypi_packages": ["flightsql-dbapi"],
-        "connection_string": "datafusion://host:port",
-        "drivers": [
-          {
-            "name": "Arrow Flight SQL (Recommended)",
-            "pypi_package": "flightsql-dbapi",
-            "connection_string": "datafusion://host:port",
-            "is_recommended": true
-          }
-        ],
-        "category": "Apache Projects"
-      },
-      "engine": "datafusion",
-      "engine_name": "Apache DataFusion",
-      "engine_aliases": [],
-      "default_driver": "flightsql",
-      "supports_file_upload": false,
-      "supports_dynamic_schema": false,
-      "supports_catalog": false,
-      "supports_dynamic_catalog": false
-    },
-    "OpenObserve": {
-      "time_grains": {
-        "SECOND": true,
-        "FIVE_SECONDS": true,
-        "THIRTY_SECONDS": true,
-        "MINUTE": true,
-        "FIVE_MINUTES": true,
-        "TEN_MINUTES": true,
-        "FIFTEEN_MINUTES": true,
-        "THIRTY_MINUTES": true,
-        "HALF_HOUR": false,
-        "HOUR": true,
-        "SIX_HOURS": true,
-        "DAY": true,
-        "WEEK": true,
-        "WEEK_STARTING_SUNDAY": false,
-        "WEEK_STARTING_MONDAY": false,
-        "WEEK_ENDING_SATURDAY": false,
-        "WEEK_ENDING_SUNDAY": false,
-        "MONTH": true,
-        "QUARTER": true,
-        "QUARTER_YEAR": false,
-        "YEAR": true
-      },
-      "module": "superset.db_engine_specs.openobserve",
-      "limit_method": 1,
-      "limit_clause": true,
-      "joins": true,
-      "subqueries": true,
-      "alias_in_select": true,
-      "alias_in_orderby": true,
-      "time_groupby_inline": false,
-      "alias_to_source_column": false,
-      "order_by_not_in_select": true,
-      "expressions_in_orderby": false,
-      "cte_in_subquery": true,
-      "max_column_name": null,
-      "sql_comments": true,
-      "escaped_colons": true,
-      "masked_encrypted_extra": false,
-      "column_type_mapping": true,
-      "function_names": false,
-      "user_impersonation": false,
-      "file_upload": false,
-      "get_extra_table_metadata": false,
-      "dbapi_exception_mapping": true,
-      "custom_errors": false,
-      "dynamic_schema": false,
-      "catalog": false,
-      "dynamic_catalog": false,
-      "ssh_tunneling": true,
-      "query_cancelation": false,
-      "get_metrics": false,
-      "where_latest_partition": false,
-      "expand_data": false,
-      "query_cost_estimation": false,
-      "sql_validation": false,
-      "score": 45,
-      "max_score": 201,
-      "documentation": {
-        "description": "OpenObserve is an open-source observability platform for logs, metrics and traces, queried with SQL.",
-        "logo": "openobserve.svg",
-        "categories": [
-          "Search & NoSQL",
-          "Open Source"
-        ],
-        "pypi_packages": [
-          "sqlalchemy-openobserve"
-        ],
-        "connection_string": "openobserve://{email}:{password}@{host}:{port}/{organization}",
-        "default_port": 5080,
-        "connection_examples": [
-          {
-            "description": "Local server over plain HTTP",
-            "connection_string": "openobserve://root%40example.com:password@localhost:5080/default?ssl=false"
-          }
-        ],
-        "notes": "The username is your OpenObserve email. Write its @ as %40, and percent-encode special characters in the password. HTTPS is used by default; add ?ssl=false for a plain HTTP server. Each log stream is a table, and its _timestamp column is set up as the time column. Queries are read-only; SHOW and SELECT 1 are not supported by the server. Known server limits: a SELECT with ORDER BY and LIMIT that has no aggregate can return fewer rows than the limit, often none, and SELECT * over a CTE or subquery returns no columns when it matches no rows.",
-        "homepage_url": "https://openobserve.ai/",
-        "docs_url": "https://openobserve.ai/docs/",
-        "category": "Other Databases"
-      },
-      "engine": "openobserve",
-      "engine_name": "OpenObserve",
-      "engine_aliases": [],
-      "default_driver": "rest",
-      "supports_file_upload": false,
-      "supports_dynamic_schema": false,
-      "supports_catalog": false,
-      "supports_dynamic_catalog": false
     }
   }
 }

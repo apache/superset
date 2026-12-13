@@ -39,6 +39,7 @@ When `ENABLE_UI_THEME_ADMINISTRATION = True` is configured, administrators can m
 - **System Default Theme**: Click the sun icon on any theme to set it as the system-wide default
 - **System Dark Theme**: Click the moon icon on any theme to set it as the system dark mode theme
 - **Automatic OS Detection**: When both default and dark themes are set, Superset automatically detects and applies the appropriate theme based on OS preferences
+- **Dark mode disabled in configuration**: A system dark theme has no effect while `THEME_DARK = None` is configured; see [Python Configuration](#python-configuration) for forcing a single theme on all users
 
 #### Managing System Themes
 
@@ -83,10 +84,17 @@ THEME_DARK = {
 }
 
 # To force a single theme on all users, set THEME_DARK = None
-# When both themes are defined (via UI or config):
+# When both themes are defined (dark via config, optionally replaced in the UI):
 # - Users can manually switch between themes
 # - OS preference detection is automatically enabled
 ```
+
+Setting `THEME_DARK = None`, or to an empty dict, leaves no dark theme to switch
+to, so the theme mode selector (Light / Dark / Match system) disappears from the
+navigation bar, OS preference detection is disabled, and a user who had
+previously selected dark mode is returned to light mode on their next page load.
+This takes precedence over a system dark theme set through the UI, so dark mode
+stays off even on a deployment where one was designated earlier.
 
 ### Default Theme Mode
 
@@ -154,7 +162,7 @@ cannot be set through the theme CRUD UI or `THEME_DEFAULT`/`THEME_DARK`.
 
 When `ENABLE_UI_THEME_ADMINISTRATION = True`:
 
-1. System themes set via the UI take precedence over configuration file settings
+1. System themes set via the UI take precedence over configuration file settings, except that `THEME_DARK = None` keeps dark mode off whatever the UI says
 2. The UI shows which themes are currently set as system defaults
 3. Administrators can change system themes without restarting Superset
 4. Configuration file themes serve as fallbacks when no UI themes are set

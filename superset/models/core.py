@@ -31,7 +31,6 @@ from ast import literal_eval
 from collections.abc import Collection
 from contextlib import (
     AbstractContextManager,
-    closing,
     contextmanager,
     ExitStack,
     nullcontext,
@@ -81,7 +80,7 @@ from sqlalchemy import (
 from sqlalchemy.engine import Connection, Dialect, Engine, ExceptionContext
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.engine.url import URL
-from sqlalchemy.exc import NoSuchModuleError
+from sqlalchemy.exc import DBAPIError, NoSuchModuleError, SQLAlchemyError
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import (
     Mapper,
@@ -105,7 +104,7 @@ from superset.constants import (
 )
 from superset.databases.error_provenance import mark_database_engine_error
 from superset.databases.utils import make_url_safe
-from superset.db_engine_specs.base import MetricType, TimeGrain
+from superset.db_engine_specs.base import BaseEngineSpec, MetricType, TimeGrain
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException, SupersetGenericDBErrorException
 from superset.extensions import (
@@ -117,7 +116,7 @@ from superset.extensions import (
 )
 from superset.models.helpers import AuditMixinNullable, ImportExportMixin, UUIDMixin
 from superset.result_set import SupersetResultSet
-from superset.sql.parse import SQLScript, Table
+from superset.sql.parse import process_jinja_sql, SQLScript, Table
 from superset.superset_typing import (
     DbapiDescription,
     OAuth2ClientConfig,
@@ -620,6 +619,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         "allow_cvas",
         "allow_dml",
         "allow_file_upload",
+        "force_ctas_schema",
         "extra",
         "impersonate_user",
         "configuration_method",
@@ -649,6 +649,12 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
     def function_names(self) -> list[str]:
         try:
             return self.db_engine_spec.get_function_names(self)
+        except DBAPIError as ex:
+            # an unreachable database is an expected, transient condition
+            logger.warning(
+                "Unable to fetch database function names: %s",
+                str(ex),
+            )
         except Exception as ex:  # pylint: disable=broad-except
             # function_names property is used in bulk APIs and should not hard crash
             # more info in: https://github.com/apache/superset/issues/9678
@@ -1267,6 +1273,19 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
 
         self.update_params_from_encrypted_extra(engine_kwargs)
 
+        # Overrides of ``adjust_engine_params`` that skip ``super()`` (e.g. Doris)
+        # never apply the spec's enforced connection arguments, and
+        # ``encrypted_extra`` can replace ``connect_args`` wholesale, so re-apply
+        # them last. A non-dict ``connect_args`` (``null``, list of pairs) is
+        # coerced into a fresh dict.
+        if enforced_connect_args := self.db_engine_spec.get_enforced_connect_args(
+            sqlalchemy_url
+        ):
+            engine_kwargs["connect_args"] = {
+                **dict(engine_kwargs.get("connect_args") or {}),
+                **enforced_connect_args,
+            }
+
         if DB_CONNECTION_MUTATOR := app.config["DB_CONNECTION_MUTATOR"]:  # noqa: N806
             source = source or get_query_source_from_request()
 
@@ -1417,12 +1436,52 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                         if engine in _EMBEDDED_FALLBACK_ENGINES:
                             _log_embedded_rejection(self.id, self.database_name, ex)
                         raise
-                    with closing(raw_connection) as conn:
-                        self.db_engine_spec.prepare_connection(conn.dbapi_connection)
-                        yield conn
+                    try:
+                        self.db_engine_spec.prepare_connection(
+                            raw_connection.dbapi_connection
+                        )
+                        yield raw_connection
+                    except BaseException:
+                        # The caller's error is the one worth reporting; a failure
+                        # while releasing the connection must not replace it.
+                        self._close_raw_connection(engine, raw_connection, False)
+                        raise
+                    else:
+                        self._close_raw_connection(engine, raw_connection, True)
 
         with self._open_with_oauth2_retry(open_connection) as conn:
             yield conn
+
+    @staticmethod
+    def _close_raw_connection(
+        engine: Engine, raw_connection: Connection, raise_on_error: bool
+    ) -> None:
+        """
+        Release a pooled connection, keeping driver errors typed.
+
+        Returning a connection to the pool rolls it back, which runs on the
+        database and can fail (for example, a database that has reached its
+        request limit rejects the rollback). The driver raises that error as is,
+        outside SQLAlchemy's error wrapping, so callers catching
+        ``SQLAlchemyError`` never see it. It is re-raised as a ``DBAPIError``, or
+        only logged when another error is already propagating.
+        """
+        try:
+            raw_connection.close()
+        except SQLAlchemyError:
+            if raise_on_error:
+                raise
+            logger.warning("Failed to release database connection", exc_info=True)
+        except Exception as ex:  # pylint: disable=broad-except
+            dbapi = getattr(engine.dialect, "dbapi", None)
+            base_error = getattr(dbapi, "Error", None)
+            if base_error is None or not isinstance(ex, base_error):
+                raise
+            logger.warning(
+                "Failed to release database connection: %s", ex, exc_info=True
+            )
+            if raise_on_error:
+                raise DBAPIError.instance(None, None, ex, base_error) from ex
 
     @contextmanager
     def _open_with_oauth2_retry(
@@ -1534,7 +1593,11 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         return self.db_engine_spec.get_search_path(self, catalog, tables)
 
     def get_default_schema_for_query(
-        self, query: Query, template_params: Optional[dict[str, Any]] = None
+        self,
+        query: Query,
+        template_params: Optional[dict[str, Any]] = None,
+        *,
+        rendered: bool = False,
     ) -> str | None:
         """
         Return the default schema for a given query.
@@ -1548,10 +1611,35 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         can change the default schema on a per-query basis; in other DB engine specs the
         default schema is defined in the SQLAlchemy URI; and in others the default schema
         might be determined by the database itself (like `public` for Postgres).
+
+        Before resolving, the engine's ``raise_for_default_schema_change`` checks
+        the statements, so a query cannot rebind the schema the result describes.
+
+        Pass ``rendered=True`` when ``query.sql`` is already rendered: it is then
+        read as-is, never rendered again, so it describes the text that runs, and
+        ``template_params`` is not used.
         """  # noqa: E501
-        return self.db_engine_spec.get_default_schema_for_query(
-            self, query, template_params
-        )
+        engine_spec = self.db_engine_spec
+        if rendered:
+            template_params = None
+        if not self._allows_default_schema_change():
+            script = (
+                SQLScript(query.sql, engine=engine_spec.engine)
+                if rendered
+                else process_jinja_sql(query.sql, self, template_params).script
+            )
+            engine_spec.raise_for_default_schema_change(script)
+        return engine_spec.get_default_schema_for_query(self, query, template_params)
+
+    def _allows_default_schema_change(self) -> bool:
+        """
+        Whether the engine spec keeps the base ``raise_for_default_schema_change``,
+        which allows everything. Those engines skip the render and parse the
+        check would need.
+        """
+        return getattr(
+            self.db_engine_spec.raise_for_default_schema_change, "__func__", None
+        ) is getattr(BaseEngineSpec.raise_for_default_schema_change, "__func__", None)
 
     def resolve_query_default_schema(
         self,
@@ -1559,6 +1647,8 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         schema: str | None,
         catalog: str | None,
         template_params: Optional[dict[str, Any]] = None,
+        *,
+        rendered: bool = False,
     ) -> str | None:
         """
         Resolve the effective per-query default schema for a SQL string through
@@ -1574,10 +1664,13 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         so the schema-resolution behavior stays in sync across these
         security-sensitive paths.
 
-        :param sql: Original (pre-render) SQL the query will execute
+        :param sql: SQL the query will execute: its Jinja source, or the
+            rendered text when ``rendered`` is True
         :param schema: Explicit per-query schema, if any
         :param catalog: Resolved catalog
         :param template_params: Jinja template parameters, if any
+        :param rendered: Whether ``sql`` is already rendered, in which case it is
+            read as-is rather than rendered again
         :returns: The runtime-resolved default schema, or None
         """
         from superset.models.sql_lab import Query
@@ -1590,7 +1683,9 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             user_id=utils.get_user_id(),
         )
         set_committed_value(probe_query, "database", self)
-        return self.get_default_schema_for_query(probe_query, template_params)
+        return self.get_default_schema_for_query(
+            probe_query, template_params, rendered=rendered
+        )
 
     @staticmethod
     def post_process_df(df: pd.DataFrame) -> pd.DataFrame:
@@ -2688,12 +2783,14 @@ class Log(Model):  # pylint: disable=too-few-public-methods
     """ORM object used to log Superset actions to the database"""
 
     __tablename__ = "logs"
+    __table_args__ = (sqla.Index("ix_logs_dttm_dashboard_id", "dttm", "dashboard_id"),)
 
     id = Column(Integer, primary_key=True)
     action = Column(String(512))
     user_id = Column(Integer, ForeignKey("ab_user.id"))
     dashboard_id = Column(Integer)
     slice_id = Column(Integer)
+    canvas_id = Column(Integer)
     json = Column(utils.MediumText())
     user = relationship(
         security_manager.user_model, backref="logs", foreign_keys=[user_id]

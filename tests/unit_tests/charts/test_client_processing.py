@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import csv
 import warnings
 from io import BytesIO, StringIO
 from typing import Any
@@ -22,6 +23,7 @@ from unittest.mock import MagicMock
 
 import pandas as pd
 import pytest
+from flask import current_app
 from flask_babel import lazy_gettext as _
 from sqlalchemy.orm.session import Session
 
@@ -42,7 +44,7 @@ from superset.charts.client_processing import (
 from superset.common.chart_data import ChartDataResultFormat
 from superset.utils import excel, json
 from superset.utils.core import GenericDataType
-from superset.utils.csv import chart_data_to_dataframe
+from superset.utils.csv import chart_data_to_dataframe, df_to_escaped_csv
 from tests.conftest import with_config
 
 
@@ -251,7 +253,7 @@ def test_apply_client_processing_temporal_pivot_totals(
 
 def test_apply_client_processing_pivot_unknown_metric_raises_validation_error() -> None:
     """A metric/column label absent from the query result is a bad request,
-    not an unhandled 500 (SUPERSET-PYTHON-1CG5)."""
+    not an unhandled 500."""
     source = pd.DataFrame(
         {
             "region": ["east", "west"],
@@ -411,6 +413,38 @@ def test_pivot_df_rows_total_keeps_nan_text_in_non_numeric_metric() -> None:
 
     assert pivoted.loc[("boy",), ("MAX(num)",)] == "nan"
     assert pivoted.to_csv().splitlines()[1] == "boy,NULL,nan,"
+
+
+@pytest.mark.parametrize(
+    "dtype",
+    [
+        pytest.param(object, id="object"),
+        pytest.param("str", id="default-str"),
+        pytest.param(pd.StringDtype(), id="string"),
+    ],
+)
+def test_pivot_df_sums_text_metric_numerically(dtype: Any) -> None:
+    """
+    A metric column holding only text is summed as numbers, whatever dtype
+    pandas gives it: pandas 3 stores plain strings as ``str`` rather than
+    ``object``, and an object-only guard let ``"1" + "2"`` concatenate.
+    """
+    df = pd.DataFrame(
+        {
+            "gender": pd.Series(["boy", "boy", "girl"], dtype=dtype),
+            "SUM(num)": pd.Series(["1", "2", "NULL"], dtype=dtype),
+        }
+    )
+
+    pivoted = pivot_df(
+        df,
+        rows=["gender"],
+        columns=[],
+        metrics=["SUM(num)"],
+        aggfunc="Sum",
+    )
+
+    assert pivoted.loc[("boy",), ("SUM(num)",)] == 3
 
 
 def test_pivot_df_no_cols_no_rows_two_metrics():
@@ -995,6 +1029,48 @@ def test_pivot_df_single_row_null_mix_values_strings():
 | ('Total (Sum)', '')  | nan                |
     """.strip()
     )
+
+
+def test_pivot_df_aggregates_duplicate_group_with_mixed_string_metric():
+    """A duplicate pivot group mixing a string metric with numbers must not raise.
+
+    A literal "NULL" string alongside real numbers in the same metric column
+    is harmless as long as every pivot cell has at most one source row: the
+    pass-through "no-op" sum above keeps it as-is (see
+    ``test_pivot_df_single_row_null_mix_values_strings``). It stops being a
+    no-op the moment two source rows land in the same (row, column) cell --
+    pandas then genuinely reduces the group, and object-dtype sum/min/max
+    combine values pairwise with +/</>, raising ``TypeError: can only
+    concatenate str ... to str`` the moment it reaches past the leading
+    string to add a number. Coercing the metric column before aggregating
+    keeps this from reaching ``pivot_table`` at all.
+    """
+    df = pd.DataFrame(
+        {
+            "gender": ["girl", "girl", "boy"],
+            "state": ["CA", "CA", "CA"],
+            "SUM(num)": ["NULL", 100, 50],
+            "MAX(num)": [5, 6, 7],
+        }
+    )
+
+    pivoted = pivot_df(
+        df,
+        rows=["gender", "state"],
+        columns=[],
+        metrics=["SUM(num)", "MAX(num)"],
+        aggfunc="Sum",
+        transpose_pivot=False,
+        combine_metrics=False,
+        show_rows_total=False,
+        show_columns_total=False,
+        apply_metrics_on_rows=False,
+    )
+
+    # the "NULL" literal is coerced to missing and skipped, not summed with 0
+    assert pivoted.loc[("girl", "CA"), ("SUM(num)",)] == 100
+    assert pivoted.loc[("girl", "CA"), ("MAX(num)",)] == 11
+    assert pivoted.loc[("boy", "CA"), ("SUM(num)",)] == 50
 
 
 def test_pivot_df_single_row_null_mix_values_numbers():
@@ -4092,11 +4168,12 @@ def test_table_small_number_format_ignores_a_saved_currency() -> None:
     assert formatted["amount"].tolist() == ["50.0%", "$ 12.50"]
 
 
-def test_ag_grid_table_ignores_a_small_number_format() -> None:
+def test_ag_grid_table_applies_a_small_number_format() -> None:
     """
-    The AG Grid table paints its cells through ``valueFormatter``, which never
-    builds the small-number formatter, so a report on one keeps the column's
-    normal format for every cell.
+    The AG Grid table paints its cells through ``valueFormatter``, which
+    builds the small-number formatter the way ``formatColumnValue`` does,
+    so a report on one applies the column's small-number format to cells
+    below one, exactly like the classic Table.
     """
     df = pd.DataFrame.from_dict({"amount": {0: 0.5, 1: 12.5}})
     column_config = {
@@ -4116,7 +4193,7 @@ def test_ag_grid_table_ignores_a_small_number_format() -> None:
         {"viz_type": "table", "metrics": ["amount"], "column_config": column_config},
     )
 
-    assert ag_grid["amount"].tolist() == ["0.50", "12.50"]
+    assert ag_grid["amount"].tolist() == ["50.0%", "12.50"]
     assert plain["amount"].tolist() == ["50.0%", "12.50"]
 
 
@@ -4758,8 +4835,8 @@ def test_table_derived_column_takes_its_own_small_number_format() -> None:
     `processComparisonColumns` gives each of the four its own config, and
     `formatColumnValue` uses that config's `d3SmallNumberFormat` for a cell
     below one. The parent metric's small-number format does not reach them,
-    and a blank one is unset. The AG Grid table ignores the format for these
-    columns as it does for any other.
+    and a blank one is unset. Both table viz types apply the format, since
+    the AG Grid table's `valueFormatter` builds it the same way.
     """
     df = pd.DataFrame({"m": [110, 0.5], "m__P1D": [100, 0.25]})
     column_config = {
@@ -4779,8 +4856,10 @@ def test_table_derived_column_takes_its_own_small_number_format() -> None:
     assert formatted["# m"].tolist() == ["100", "0.25"]
     assert formatted["△ m"].tolist() == ["10", "0.25"]
     assert formatted["% m"].tolist() == ["0.10", "100.000%"]
-    assert ag_grid["Main m"].tolist() == ["110", "0.5"]
-    assert ag_grid["% m"].tolist() == ["10.000%", "100.000%"]
+    assert ag_grid["Main m"].tolist() == ["110", "50.0%"]
+    assert ag_grid["# m"].tolist() == ["100", "0.25"]
+    assert ag_grid["△ m"].tolist() == ["10", "0.25"]
+    assert ag_grid["% m"].tolist() == ["0.10", "100.000%"]
 
 
 def test_table_derived_small_number_format_uses_its_own_currency() -> None:
@@ -4807,6 +4886,29 @@ def test_table_derived_small_number_format_uses_its_own_currency() -> None:
     formatted = table(df, form_data, datasource)
 
     assert formatted["% My Metric"].tolist() == ["$ 10.0"]
+
+
+def test_table_derived_small_number_format_blank_and_cleared_currency() -> None:
+    """
+    A blank small-number format is unset, and a cleared currency drops ``$``.
+
+    The blank case needs a value the raw fallback and SMART_NUMBER render
+    differently, or an unstripped blank would pass unnoticed. A ``currencyFormat``
+    object, even an empty one, makes ``getSmallNumberFormatter`` build a
+    ``CurrencyFormatter``, which strips ``$``; without one the ``$`` stays.
+    """
+    df = pd.DataFrame({"m": [0.123456], "m__P1D": [0]})
+    column_config = {
+        "Main m": {"d3SmallNumberFormat": "$.2f", "currencyFormat": {}},
+        "# m": {"d3SmallNumberFormat": "$.2f"},
+        "△ m": {"d3SmallNumberFormat": "  "},
+    }
+
+    formatted = table(df, comparison_form_data(column_config=column_config))
+
+    assert formatted["Main m"].tolist() == ["0.12"]
+    assert formatted["# m"].tolist() == ["$0.00"]
+    assert formatted["△ m"].tolist() == ["0.1235"]
 
 
 def test_table_derives_for_a_verbose_renamed_metric() -> None:
@@ -6687,6 +6789,41 @@ def _assert_xlsx_client_processing(index: bool) -> None:
     assert query["rowcount"] == 2
 
 
+@with_config({"EXCEL_EXPORT": {"index": False}})
+def test_apply_client_processing_xlsx_attaches_table_cell_bars() -> None:
+    """Table XLSX export should carry Excel data bars when show_cell_bars is on."""
+    source_df = pd.DataFrame({"city": ["Paris", "London"], "value": [10, 20]})
+    result = {
+        "queries": [
+            {
+                "result_format": ChartDataResultFormat.XLSX,
+                "data": excel.df_to_excel(source_df, index=False),
+            }
+        ]
+    }
+    form_data = {
+        "viz_type": "table",
+        "columns": ["city", "value"],
+        "metrics": ["value"],
+        "show_cell_bars": True,
+        "conditional_formatting": [],
+    }
+
+    processed_result = apply_client_processing(result, form_data)
+    from openpyxl import load_workbook
+    from openpyxl.worksheet.worksheet import Worksheet
+
+    sheet: Worksheet = load_workbook(
+        BytesIO(processed_result["queries"][0]["data"])
+    ).active
+    types = [
+        rule.type
+        for cf_list in sheet.conditional_formatting._cf_rules.values()  # noqa: SLF001
+        for rule in cf_list
+    ]
+    assert "dataBar" in types
+
+
 @with_config({"EXCEL_EXPORT": {"index": True}})
 def test_apply_client_processing_xlsx_format_with_index() -> None:
     """XLSX post-processing should preserve an exported index."""
@@ -6852,17 +6989,10 @@ def test_ag_grid_table_export_is_left_unchanged(
 @with_config({"CSV_EXPORT": {"quotechar": "'"}})
 def test_ag_grid_table_csv_export_survives_a_custom_quotechar() -> None:
     """
-    An AG Grid CSV attachment is not parsed, so a custom quote character cannot
-    break the report.
+    An AG Grid CSV attachment with a custom quote character goes out unchanged.
 
-    ``QueryContextProcessor.get_data`` writes the attachment with every
-    ``CSV_EXPORT`` key, while the reader here is handed only ``sep`` and
-    ``decimal``. Under a configured ``quotechar`` the two disagree: the writer
-    quotes ``Doe, Jane`` with ``'`` and the reader, still on ``"``, sees three
-    fields against a two column header and raises ``ParserError``, failing the
-    whole report where the attachment itself was fine. A comma in the first data
-    row instead makes ``read_csv`` infer an index and mis-parse in silence, so
-    the raise needs a clean first row.
+    The writer quotes ``Doe, Jane`` with ``'``, and the attachment is passed
+    through as it came in rather than parsed and rewritten.
     """
     source_df: pd.DataFrame = pd.DataFrame(
         {"name": ["Smith", "Doe, Jane"], "total_amount": [15, 20]}
@@ -6885,6 +7015,78 @@ def test_ag_grid_table_csv_export_survives_a_custom_quotechar() -> None:
     ][0]
 
     assert query["data"] == attachment
+
+
+@pytest.mark.parametrize(
+    "csv_export, dialect",
+    [
+        ({}, {}),
+        ({"quotechar": "'"}, {"quotechar": "'"}),
+        ({"quoting": csv.QUOTE_NONE}, {"quoting": csv.QUOTE_NONE, "escapechar": "\\"}),
+        (
+            {"quoting": csv.QUOTE_NONE, "quotechar": None},
+            {"quoting": csv.QUOTE_NONE, "escapechar": "\\"},
+        ),
+        (
+            {"sep": ";", "decimal": ",", "quotechar": "'"},
+            {"delimiter": ";", "quotechar": "'"},
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "names",
+    [
+        ["Smith", "Doe, Jane", "it's", '"Q" Corp'],
+        ["Doe, Jane", "Smith", "it's", '"Q" Corp'],
+    ],
+)
+@pytest.mark.parametrize("viz_type", ["table", "pivot_table_v2"])
+def test_csv_export_quoting_survives_post_processing(
+    csv_export: dict[str, Any],
+    dialect: dict[str, Any],
+    names: list[str],
+    viz_type: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    A table or pivot CSV is read back with the quoting it was written with.
+
+    ``QueryContextProcessor.get_data`` writes the CSV with every ``CSV_EXPORT``
+    key. Read with the default ``"`` instead, a cell holding the separator
+    splits: ``read_csv`` raises ``ParserError`` when that row is not the first,
+    and when it is, reads the extra field as an index and shifts the values one
+    column over. A cell quoted only for its own quote character keeps the quotes
+    as text. Under ``QUOTE_NONE`` nothing is quoted, so a cell starting with
+    ``"`` is text too.
+    """
+    monkeypatch.setitem(current_app.config, "CSV_EXPORT", csv_export)
+    source_df = pd.DataFrame({"name": names, "amount": [1, 2, 3, 4]})
+    form_data: dict[str, Any] = (
+        {"viz_type": "table", "columns": ["name", "amount"], "metrics": []}
+        if viz_type == "table"
+        else {
+            "viz_type": "pivot_table_v2",
+            "groupbyRows": ["name"],
+            "groupbyColumns": [],
+            "metrics": ["amount"],
+            "aggregateFunction": "Sum",
+            "metricsLayout": "COLUMNS",
+        }
+    )
+    result: dict[str, Any] = {
+        "queries": [
+            {
+                "result_format": ChartDataResultFormat.CSV,
+                "data": df_to_escaped_csv(source_df, index=False, **csv_export),
+            }
+        ]
+    }
+
+    query = apply_client_processing(result, form_data)["queries"][0]
+
+    rows = list(csv.reader(StringIO(query["data"]), **dialect))
+    assert rows[0] == (["name", "amount"] if viz_type == "table" else ["", "amount"])
+    assert dict(rows[1:]) == dict(zip(names, ["1", "2", "3", "4"], strict=True))
 
 
 @pytest.mark.parametrize(
