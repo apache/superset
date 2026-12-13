@@ -30,6 +30,8 @@ Each extension receives its own isolated storage namespace. When Superset loads 
 
 Storage is always accessed through the extension context via `getContext()`. This binding to the context is what ties every operation to the current extension's namespace.
 
+On the backend, the context is set while your extension's entry point loads, and again every time Superset later calls what your extension registered then: its MCP tools, prompts and tasks run in the extension's context, for the user the call runs for, so `get_context()` and storage work inside them as they do while loading.
+
 ## Storage Tiers
 
 | Tier | Storage Type      | Context Property                           | Use Case                               |
