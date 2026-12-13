@@ -62,6 +62,28 @@ _get_chart_sql_mod = importlib.import_module(
 _query_result_mod = importlib.import_module("superset.mcp_service.chart.query_result")
 
 
+def _can_access_with_view_query(granted: bool) -> Any:
+    """Wrap ``security_manager.can_access`` so "can view query on Dashboard"
+    resolves to ``granted`` and every other check keeps its real answer."""
+    from superset import security_manager
+
+    original = security_manager.can_access
+
+    def can_access(permission_name: str, view_name: str) -> bool:
+        if (permission_name, view_name) == ("can_view_query", "Dashboard"):
+            return granted
+        return original(permission_name, view_name)
+
+    return patch.object(security_manager, "can_access", side_effect=can_access)
+
+
+@pytest.fixture(autouse=True)
+def _grant_can_view_query():
+    """Most tests here exercise SQL generation for a caller who may see it."""
+    with _can_access_with_view_query(True):
+        yield
+
+
 def _base_axis(column: str) -> dict[str, object]:
     return {
         "columnType": "BASE_AXIS",
@@ -1664,6 +1686,34 @@ class TestGetChartSqlTool:
             data = result.structured_content.get("result", result.structured_content)
             assert data["error_type"] == "Forbidden"
             assert "guest" in data["error"].lower()
+
+    @pytest.mark.parametrize(
+        "request_body",
+        [{"identifier": 123}, {"form_data_key": "abc123"}],
+    )
+    @pytest.mark.asyncio
+    async def test_denied_without_can_view_query(self, mcp_server, request_body):
+        """A caller without "can view query on Dashboard" gets no chart SQL,
+        matching the chart-data API and the "View query" action, for saved and
+        unsaved charts alike, before any chart lookup or SQL generation."""
+        from fastmcp import Client
+
+        with (
+            _can_access_with_view_query(False),
+            patch.object(_get_chart_sql_mod, "_find_chart_by_identifier") as find,
+            patch.object(_get_chart_sql_mod, "_get_cached_form_data") as cache,
+        ):
+            async with Client(mcp_server) as client:
+                result = await client.call_tool(
+                    "get_chart_sql", {"request": request_body}
+                )
+
+        data = result.structured_content.get("result", result.structured_content)
+        assert data["error_type"] == "Forbidden"
+        assert "can view query on Dashboard" in data["error"]
+        assert "sql" not in data or not data.get("sql")
+        find.assert_not_called()
+        cache.assert_not_called()
 
     @patch.object(_get_chart_sql_mod, "_sql_from_form_data")
     @patch.object(_get_chart_sql_mod, "_sql_from_saved_query_context")

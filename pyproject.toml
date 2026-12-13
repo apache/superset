@@ -145,6 +145,7 @@ bigquery = [
     "sqlalchemy-bigquery>=1.18.0",
     "google-cloud-bigquery>=3.47.0",
 ]
+cfwae = ["sqlalchemy-cf-analytics-engine>=0.0.4, <0.1"]
 clickhouse = ["clickhouse-connect>=1.13.0, <2.0"]
 # The `cockroachdb` PyPI package (last released 2021) is abandoned and its
 # SQLAlchemy dialect cannot even import under SQLAlchemy 2.0 (it references
@@ -208,7 +209,7 @@ excel-export = ["boto3"]
 # superset.utils.gcs, so this extra is an alternative to excel-export, not an
 # addition to it -- pick whichever matches your bucket's provider.
 # >=1.37 for ``Blob.open``, which superset.utils.gcs streams downloads through.
-excel-export-gcs = ["google-cloud-storage>=3.17.1"]
+excel-export-gcs = ["google-cloud-storage>=3.17.3"]
 fastmcp = [
     "fastmcp>=4.2.6,<5.0",
     # JWT verification imports authlib.jose directly; fastmcp 4.2.6 dropped

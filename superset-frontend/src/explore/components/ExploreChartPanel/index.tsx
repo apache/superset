@@ -394,6 +394,7 @@ const ExploreChartPanel = ({
       handleChartStateChange,
       onQuery,
       mergedOwnState,
+      sliceName,
       timeout,
       triggerRender,
       vizType,
