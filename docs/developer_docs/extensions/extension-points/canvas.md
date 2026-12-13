@@ -88,16 +88,3 @@ class Board(Widget):
 
 Agents read the same bindings: the MCP tools `preview_widget` and `get_canvas_data` run what a widget type builds, with the same checks, and answer each as a dataset of its name, within the tools' own caps (`get_canvas_data` counts every binding against its `max_widgets`).
 
-## Showing a saved widget outside a canvas
-
-`canvas.WidgetHost` is a proposal. It shows one saved widget on its own, on any page, in the cell a canvas draws around a placement: the title row, the slot the widget's own controls render into, its error boundary, and the canvas's "This widget is unavailable" placeholder. Its data comes from the saved widget endpoint above.
-
-```tsx
-import { canvas } from '@apache-superset/core';
-
-<canvas.WidgetHost widgetId={uuid} showTitle={false} />;
-```
-
-It shows the built-in data widgets: `echarts`, `metric-tile` and `ag-grid-table`. Every other type shows the placeholder, an extension's included, and so does a built-in type whose renderer an extension replaced. A renderer registered with `canvas.registerWidgetRenderer` gets its context as props, the canvas it renders on (`canvasId`) among them, and outside a canvas there is no canvas to give it.
-
-In [SIP-231](https://github.com/apache/superset/issues/44875) section 10, renderers get their context from hooks that each host backs: `useWidgetData`, `useRuntimeFilters` and `emitFilter`. Once those exist, a renderer doesn't know which host it renders in, and the one registry `canvas.registerWidgetRenderer` fills serves every host: a widget host then shows any type that has a renderer.

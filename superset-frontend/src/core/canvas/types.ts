@@ -103,15 +103,3 @@ export interface CanvasRendererProps extends canvasApi.CanvasWidgetProps {
    */
   renderGrid: (options?: { chromeAbove?: boolean }) => ReactNode;
 }
-
-/**
- * What the host's own renderers take: everything a canvas passes, or the
- * same without `canvasId` where the host's widget host shows a saved widget
- * on its own. An extension's canvas renderer is never given the latter.
- */
-export interface HostRendererProps extends Omit<
-  CanvasRendererProps,
-  'canvasId'
-> {
-  canvasId?: number;
-}

@@ -103,36 +103,6 @@ export interface CanvasWidgetProps {
   refreshKey: number;
 }
 
-/** What a {@link WidgetHost} needs to show one saved widget. */
-export interface WidgetHostProps {
-  /** The saved widget's UUID. */
-  widgetId: string;
-  /** Increment to refetch the widget's data, as a canvas refresh does. */
-  refreshKey?: number;
-  /**
-   * Whether to draw the widget's name above it, as a canvas titles a
-   * placement. On by default; leave it off when the page heads itself with
-   * the same name.
-   */
-  showTitle?: boolean;
-}
-
-/**
- * Shows one saved widget on its own, outside any canvas, in the cell a
- * canvas draws around a placement: its title row, the slot its own controls
- * render into, its error boundary, and the placeholder a canvas shows for a
- * widget that can't render. It fills the height its parent gives it, as a
- * cell fills its rows.
- *
- * It renders the built-in data widgets, `echarts`, `metric-tile` and
- * `ag-grid-table`, with their data from `POST /api/v1/widget/<uuid>/data`.
- * Any other type shows the placeholder, and so does a built-in type whose
- * renderer was replaced: a renderer registered with
- * {@link registerWidgetRenderer} is always given the canvas it renders on,
- * and there is none here.
- */
-export declare const WidgetHost: ComponentType<WidgetHostProps>;
-
 /**
  * The draft open on the active canvas. Its `token` authorizes reading,
  * changing, publishing and discarding the draft as the current user: treat it

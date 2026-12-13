@@ -17,10 +17,7 @@
  * under the License.
  */
 import type { ComponentType } from 'react';
-import type {
-  CanvasRendererProps,
-  HostRendererProps,
-} from 'src/core/canvas/types';
+import type { CanvasRendererProps } from 'src/core/canvas/types';
 import { t } from '@apache-superset/core/translation';
 import { css, styled } from '@apache-superset/core/theme';
 import { SafeMarkdown, Tabs, Typography } from '@superset-ui/core/components';
@@ -228,25 +225,6 @@ export const BUILTIN_RENDERERS: Record<string, ComponentType<Props>> = {
   'metric-tile': MetricTileRenderer,
   'ag-grid-table': TableRenderer,
 };
-
-/**
- * The built-in renderers that also render without a canvas, where the widget
- * host shows a saved widget on its own: their data then comes from the saved
- * widget. Containers and text are never saved apart from their canvas, and a
- * filter there would drive nothing.
- *
- * The map itself is never registered: the widget host runs one of these only
- * while the registry still holds it for its type, so a renderer that replaced
- * it, which is promised its canvas, never runs without one.
- */
-export const RENDERERS_WITHOUT_CANVAS: ReadonlyMap<
-  string,
-  ComponentType<HostRendererProps>
-> = new Map([
-  ['echarts', EchartsRenderer],
-  ['metric-tile', MetricTileRenderer],
-  ['ag-grid-table', TableRenderer],
-]);
 
 let registered = false;
 
