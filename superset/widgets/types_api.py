@@ -28,7 +28,7 @@ from superset import is_feature_enabled
 from superset.extensions import event_logger
 from superset.utils import json
 from superset.views.base_api import BaseSupersetApi, statsd_metrics
-from superset.widgets.registry import registry
+from superset.widgets.registry import available_widgets
 from superset.widgets.schema_tools import get_subtrees, SchemaPathError
 
 logger = logging.getLogger(__name__)
@@ -93,7 +93,7 @@ class WidgetControlsRestApi(BaseSupersetApi):
         """
         result = [
             {"id": cls.widget_type, "name": cls.name, "description": cls.description}
-            for cls in registry.values()
+            for cls in available_widgets().values()
         ]
         return self.response(200, result=result)
 
@@ -182,7 +182,7 @@ class WidgetControlsRestApi(BaseSupersetApi):
             404:
               $ref: '#/components/responses/404'
         """
-        widget = registry.get(widget_type)
+        widget = available_widgets().get(widget_type)
         if widget is None:
             return self.response_404()
         # GET carries no body (and no CSRF); tolerate a missing/non-JSON body so
@@ -303,7 +303,7 @@ class WidgetControlsRestApi(BaseSupersetApi):
             404:
               $ref: '#/components/responses/404'
         """
-        widget = registry.get(widget_type)
+        widget = available_widgets().get(widget_type)
         if widget is None:
             return self.response_404()
         body = request.get_json(silent=True) or {}

@@ -111,6 +111,13 @@ class CanvasPlacementUnboundError(CommandException):
     message = _("This placement has no data binding.")
 
 
+class WidgetTypeUnavailableError(CommandException):
+    """A placement's widget type isn't registered here, or isn't available."""
+
+    status = 404
+    message = _("This widget is unavailable.")
+
+
 class DraftConflictError(CommandException):
     """
     A draft write based on an older draft revision, or a commit of a draft

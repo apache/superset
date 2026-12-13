@@ -31,7 +31,10 @@ from superset_core.canvas import WidgetResolver
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
 from superset.canvas.data import run_binding, RuntimeFilter
-from superset.canvas.definition.registry import get_widget_resolver
+from superset.canvas.definition.registry import (
+    get_widget_resolver,
+    widget_type_available,
+)
 from superset.canvas.definition.render import render_context
 from superset.canvas.definition.versions import DefinitionVersionError
 from superset.commands.canvas.draft import CanvasDraft, load_draft
@@ -276,6 +279,14 @@ def _preview_widget_impl(
                 "error_type": "WidgetNotFoundError",
             }, None
         widget_type, props = widget.widget_type, widget.props
+    if widget_type is None or not widget_type_available(widget_type):
+        return {
+            **result,
+            "placement_id": placement_id,
+            "error": "This widget is unavailable: its type isn't registered "
+            "here, or isn't available to you",
+            "error_type": "WidgetTypeUnavailableError",
+        }, None
     result.update(placement_id=placement_id, widget_type=widget_type)
     if widget_type == "echarts" and (
         found := javascript_functions(props.get("echartsOptions"))

@@ -37,7 +37,7 @@ from superset.models.canvas import Canvas
 from superset.models.core import Database
 from superset.utils import json
 from superset.widgets.models import Widget
-from tests.unit_tests.canvas.fixtures import FakeResolver
+from tests.unit_tests.canvas.fixtures import FakeResolver, unavailable
 
 pytestmark = pytest.mark.parametrize(
     "app", [{"FEATURE_FLAGS": {"CANVAS": True}}], indirect=True
@@ -146,6 +146,44 @@ def test_unknown_and_unbound_placements(
 ) -> None:
     assert client.post(URL.format("missing"), json={}).status_code == 404
     assert client.post(URL.format("text"), json={}).status_code == 422
+    run_binding.assert_not_called()
+
+
+def test_a_widget_type_the_host_doesnt_know_has_no_data(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    session: Session,
+    run_binding: MagicMock,
+) -> None:
+    definition = json.loads(canvas.definition)
+    definition["nodes"]["gone"] = {
+        "widgetType": "extensions.acme.kpis.board",
+        "props": {"dataBinding": BINDING},
+    }
+    definition["root"]["children"].append("gone")
+    canvas.definition = json.dumps(definition)
+    session.commit()
+
+    response = client.post(URL.format("gone"), json={})
+
+    # What an uninstalled type stored was never checked by this host.
+    assert response.status_code == 404
+    assert response.json["message"] == "This widget is unavailable."
+    run_binding.assert_not_called()
+
+
+def test_a_widget_type_unavailable_to_the_caller_has_no_data(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    run_binding: MagicMock,
+) -> None:
+    with unavailable("chart"):
+        response = client.post(URL.format("chart"), json={})
+
+    assert response.status_code == 404
+    assert response.json["message"] == "This widget is unavailable."
     run_binding.assert_not_called()
 
 

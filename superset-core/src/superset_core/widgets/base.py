@@ -126,6 +126,23 @@ class Widget:
     ui: ClassVar[WidgetUi] = WidgetUi()
 
     @classmethod
+    def is_available(cls) -> bool:
+        """
+        Whether this widget type can be used for the current request, as a
+        chart type plugin answers ``is_available``.
+
+        A type that answers ``False`` is treated as one that isn't
+        registered: it's left out of every list of widget types, no canvas
+        can add it, no saved widget of it can be created or changed, its
+        placements show as unavailable and are kept exactly as stored, and
+        their data isn't served. The host
+        asks on every lookup, so the answer must be cheap and in-process,
+        such as a feature flag or a setting already loaded for the request.
+        A check that raises makes the type unavailable.
+        """
+        return True
+
+    @classmethod
     def validate_contract(cls) -> None:
         """Check the declaration beyond its schema; raises ``ValueError``."""
         errors = [*cls.behavior.errors()]

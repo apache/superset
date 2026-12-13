@@ -130,6 +130,37 @@ def test_lists_extension_widgets_it_cannot_read() -> None:
     assert "unread" not in _run()[0]
 
 
+def test_a_widget_type_unavailable_to_the_caller_is_left_out() -> None:
+    from superset.widgets.registry import registry
+
+    definition = _canvas()
+    definition["root"]["children"].append("ext")
+    definition["nodes"]["ext"] = {"widgetType": "markdown", "props": {}}
+
+    with patch.object(registry["echarts"], "is_available", return_value=False):
+        result, run = _run(definition=definition)
+
+    # Neither read nor listed as unread: the caller learns nothing of them.
+    assert result["widgets"] == []
+    assert "unread" not in result
+    run.assert_not_called()
+
+
+def test_a_widget_type_the_host_doesnt_know_isnt_run() -> None:
+    definition = _canvas()
+    definition["root"]["children"].append("ext")
+    definition["nodes"]["ext"] = {
+        "widgetType": "extensions.acme.kpis.board",
+        "props": {"dataBinding": BINDING},
+    }
+
+    result, run = _run(definition=definition)
+
+    # What an uninstalled type stored was never checked by this host.
+    assert [w["placement_id"] for w in result["widgets"]] == ["inner", "kpi"]
+    assert run.call_count == 2
+
+
 def test_a_canvas_full_of_unread_widgets_stays_within_the_size_budget() -> None:
     definition = _canvas()
     for index in range(400):

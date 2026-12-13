@@ -40,7 +40,12 @@ from superset.canvas.definition.ops import (
     WidgetContentError,
 )
 from superset.canvas.definition.pending import PendingWidgetResolver
-from superset.canvas.definition.registry import get_widget_resolver, get_widget_types
+from superset.canvas.definition.registry import (
+    get_widget_resolver,
+    get_widget_types,
+    UNAVAILABLE_TYPE,
+    unavailable_widgets,
+)
 from superset.canvas.definition.render import render_context
 from superset.canvas.definition.schemas import AddOp, Operation
 from superset.canvas.definition.scopes import resolve_scopes
@@ -92,7 +97,10 @@ class ApplyResult:
 def placement_issues(
     ops: list[Operation], resolver: WidgetResolver | None = None
 ) -> list[Issue]:
-    """Widgets being added by UUID that the current user may not place."""
+    """
+    Widgets being added by UUID that the current user may not place, or whose
+    type isn't available to the request.
+    """
     added = [
         (index, op.widget_id)
         for index, op in enumerate(ops)
@@ -102,13 +110,21 @@ def placement_issues(
         return []
     resolver = resolver or get_widget_resolver()
     allowed = resolver.placeable({widget_id for _, widget_id in added})
-    return [
+    issues = [
         Issue(
             pointer("ops", index, "widgetId"),
             "unknown widget, or no access to it",
         )
         for index, widget_id in added
         if widget_id not in allowed
+    ]
+    # Asked only of widgets the user may place, so that one they may not
+    # reads the same whatever its type.
+    unavailable = unavailable_widgets(resolver, allowed)
+    return issues + [
+        Issue(pointer("ops", index, "widgetId"), UNAVAILABLE_TYPE)
+        for index, widget_id in added
+        if widget_id in unavailable
     ]
 
 

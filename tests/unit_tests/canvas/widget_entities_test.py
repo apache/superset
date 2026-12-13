@@ -31,7 +31,7 @@ from sqlalchemy.orm.session import Session
 from superset_core.canvas import StoredWidget
 
 from superset.utils import json
-from tests.unit_tests.canvas.fixtures import FakeResolver, ops
+from tests.unit_tests.canvas.fixtures import FakeResolver, ops, unavailable
 
 pytestmark = pytest.mark.parametrize(
     "app", [{"FEATURE_FLAGS": {"CANVAS": True}}], indirect=True
@@ -463,6 +463,36 @@ def test_publishing_a_draft_resolves_layout_once_per_request(
     # What the draft showed: 'b' was pushed aside and stayed there. Resolving
     # the whole log at once would put it back at row 3.
     assert rows == {"a": 1, "b": 5}
+
+
+def test_a_type_unavailable_after_a_draft_added_it_stops_the_commit(
+    canvas: Any, session: Session, draft_cache: SimpleCache
+) -> None:
+    from superset.commands.canvas.draft import (
+        ApplyCanvasDraftOperationsCommand,
+        CommitCanvasDraftCommand,
+        CreateCanvasDraftCommand,
+        load_draft,
+    )
+    from superset.commands.canvas.exceptions import DefinitionInvalidError
+    from superset.widgets.models import Widget
+
+    draft = CreateCanvasDraftCommand(canvas.id).run()
+    draft, _ = ApplyCanvasDraftOperationsCommand(
+        draft.token, 0, ops({"op": "add", "id": "sales", "widgetType": "chart"})
+    ).run()
+
+    # Publishing the draft adds the type to the canvas, as an add would.
+    with unavailable("chart"), pytest.raises(DefinitionInvalidError) as excinfo:
+        CommitCanvasDraftCommand(draft.token, draft.revision).run()
+
+    assert [issue.message for issue in excinfo.value.issues] == [
+        "this widget's type is unavailable here"
+    ]
+    assert canvas.revision == 1
+    assert session.query(Widget).count() == 0
+    # The draft is kept, so its author can remove the placement and publish.
+    assert load_draft(draft.token).revision == draft.revision
 
 
 @pytest.mark.parametrize(

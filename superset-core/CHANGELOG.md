@@ -64,6 +64,11 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   It must be pure, deterministic, idempotent and cheap, must not raise on
   listing input, and must return a dictionary. The default preserves the
   supplied configuration. Stored-view reads and import/export do not call it.
+- `Widget.is_available()`, a class method a widget type overrides to answer that
+  it can't be used for the current request, as a chart type plugin answers
+  `is_available`. The host then treats the type as one that isn't registered:
+  its lists leave it out, nothing can add it, its placements show as
+  unavailable and its data isn't served. The default answers `True`.
 - Optional `short_name` and `logo` arguments on the `@semantic_layer` decorator, so a
   provider can declare its own short display name and a logo inside its extension
   bundle. The matching host returns them as `short_name` and `logo_url` from

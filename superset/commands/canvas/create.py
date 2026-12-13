@@ -25,7 +25,11 @@ from flask import current_app
 from marshmallow import ValidationError
 
 from superset.canvas.definition.ops import newly_unreadable
-from superset.canvas.definition.registry import get_widget_resolver
+from superset.canvas.definition.registry import (
+    get_widget_resolver,
+    UNAVAILABLE_TYPE,
+    unavailable_widgets,
+)
 from superset.canvas.definition.schemas import canonical_widget_id, empty_definition
 from superset.canvas.definition.validation import (
     DefinitionValidationError,
@@ -88,6 +92,17 @@ class CreateCanvasCommand(CreateMixin, BaseCommand):
                 )
             )
             return
+        if unavailable := self._unavailable_widgets(raw):
+            exceptions.append(
+                ValidationError(
+                    {
+                        f"/nodes/{node_id}/widgetId": [UNAVAILABLE_TYPE]
+                        for node_id in unavailable
+                    },
+                    field_name="definition",
+                )
+            )
+            return
         try:
             definition = normalize_definition(check_definition_version(raw))
         except DefinitionVersionError as ex:
@@ -129,16 +144,33 @@ class CreateCanvasCommand(CreateMixin, BaseCommand):
         return denied
 
     @staticmethod
-    def _hidden_widgets(raw: Any) -> dict[str, str]:
-        """Placements in ``raw`` of widgets the caller may not place, by node id."""
+    def _placed_widgets(raw: Any) -> dict[str, str]:
+        """The saved widgets ``raw`` places, by node id."""
         nodes = raw.get("nodes") if isinstance(raw, dict) else None
         if not isinstance(nodes, dict):
             return {}
-        placed = {
+        return {
             str(node_id): node["widgetId"]
             for node_id, node in nodes.items()
             if isinstance(node, dict) and isinstance(node.get("widgetId"), str)
         }
+
+    @classmethod
+    def _unavailable_widgets(cls, raw: Any) -> list[str]:
+        """Placements in ``raw`` of saved widgets whose type the request can't use."""
+        placed = {
+            node_id: canonical_widget_id(widget_id)
+            for node_id, widget_id in cls._placed_widgets(raw).items()
+        }
+        unavailable = unavailable_widgets(get_widget_resolver(), set(placed.values()))
+        return [
+            node_id for node_id, widget_id in placed.items() if widget_id in unavailable
+        ]
+
+    @classmethod
+    def _hidden_widgets(cls, raw: Any) -> dict[str, str]:
+        """Placements in ``raw`` of widgets the caller may not place, by node id."""
+        placed = cls._placed_widgets(raw)
         if not placed:
             return {}
         allowed = get_widget_resolver().placeable(set(placed.values()))
