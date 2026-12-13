@@ -158,16 +158,21 @@ class DashboardAccessFilter(BaseFilter):  # pylint: disable=too-few-public-metho
         ):
             # Logged-in users who can read all dashboards see every published
             # dashboard, and drafts only when they are an editor of them.
-            return query.filter(
-                or_(
-                    Dashboard.published,
-                    Dashboard.id.in_(
-                        select(dashboard_editors.c.dashboard_id).where(
-                            dashboard_editors.c.subject_id.in_(subject_subquery)
-                        )
-                    ),
-                )
-            )
+            conditions: list[Any] = [
+                Dashboard.published,
+                Dashboard.id.in_(
+                    select(dashboard_editors.c.dashboard_id).where(
+                        dashboard_editors.c.subject_id.in_(subject_subquery)
+                    )
+                ),
+            ]
+            extra_filters = current_app.config.get("EXTRA_ACCESS_QUERY_FILTERS", {})
+            if extra_dashboards_filter := extra_filters.get("dashboards"):
+                if user_id := get_user_id():
+                    conditions.append(
+                        Dashboard.id.in_(extra_dashboards_filter(user_id))
+                    )
+            return query.filter(or_(*conditions))
 
         return self._apply_viewers(query)
 
