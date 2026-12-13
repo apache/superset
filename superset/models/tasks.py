@@ -30,6 +30,7 @@ from sqlalchemy import (
     Text,
 )
 from sqlalchemy.orm import relationship
+from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy_utils import UUIDType
 from superset_core.tasks.models import Task as CoreTask
 from superset_core.tasks.types import TaskProperties, TaskStatus
@@ -39,6 +40,7 @@ from superset.models.task_dependencies import TaskDependency
 from superset.models.task_subscribers import TaskSubscriber
 from superset.tasks.constants import TERMINAL_STATES
 from superset.tasks.utils import (
+    db_now_local,
     error_update,
     get_finished_dedup_key,
     merge_properties,
@@ -273,7 +275,18 @@ class Task(CoreTask, AuditMixinNullable, Model):
         """
         if isinstance(status, TaskStatus):
             status = status.value
+        # Stamp changed_on from the database clock before touching any attribute
+        # (the read can autoflush), so it shares a clock with the
+        # ``status_changes`` poll cursor whichever host makes the transition (see
+        # ``floored_status_cursor``). An explicit value wins over the
+        # AuditMixin's host-clock ``onupdate``.
+        changed_on = db_now_local()
         self.status = status
+        self.changed_on = changed_on
+        # Force it into the UPDATE even when equal to the loaded value (a second
+        # transition in the same database second): an unchanged attribute is
+        # left out, and the host-clock ``onupdate`` would fire instead.
+        flag_modified(self, "changed_on")
 
         # Update timestamps and is_abortable based on status. started_at/ended_at
         # are stored as naive UTC (created_on/changed_on from FAB remain naive

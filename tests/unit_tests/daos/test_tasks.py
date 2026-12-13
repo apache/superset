@@ -17,8 +17,9 @@
 
 import time
 from collections.abc import Iterator
-from datetime import datetime, timedelta
-from typing import cast
+from datetime import datetime, timedelta, tzinfo
+from typing import cast, Self
+from unittest.mock import patch
 from uuid import UUID
 
 import pytest
@@ -1248,3 +1249,172 @@ def test_conditional_status_update_require_unclaimed_skips_claimed_task(
     session_with_task.expire_all()
     assert unclaimed.status == TaskStatus.FAILURE.value
     assert claimed.status == TaskStatus.PENDING.value
+
+
+class _WebTierClockAhead(datetime):
+    """``datetime`` whose ``now()`` runs ahead of the database/worker clock."""
+
+    skew = timedelta(minutes=5)
+
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> Self:
+        ahead = datetime.now(tz) + cls.skew
+        return cls.combine(ahead.date(), ahead.timetz())
+
+
+def test_poll_sees_completion_when_web_tier_clock_runs_ahead(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """A web tier whose clock leads the worker's must not make a poll skip a
+    completion: the cursor and ``changed_on`` share the database clock."""
+    from superset.daos.tasks import TaskDAO
+
+    mocker.patch("superset.security_manager.is_admin", return_value=True)
+    mocker.patch("superset.tasks.filters.get_user_id", return_value=TEST_USER_ID)
+
+    create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="skewed-clock-task",
+        status=TaskStatus.IN_PROGRESS,
+    )
+
+    # Web tier: capture the poll cursor with a clock five minutes ahead.
+    with patch("superset.tasks.utils.datetime", _WebTierClockAhead):
+        _, cursor = TaskDAO.get_statuses_changed_since(None)
+
+    # Worker (clock in step with the database) completes the task.
+    assert TaskDAO.conditional_status_update(
+        task_uuid=TASK_UUID,
+        new_status=TaskStatus.SUCCESS,
+        expected_status=TaskStatus.IN_PROGRESS,
+        set_ended_at=True,
+    )
+
+    with patch("superset.tasks.utils.datetime", _WebTierClockAhead):
+        statuses, _ = TaskDAO.get_statuses_changed_since(cursor)
+
+    assert statuses == {
+        str(TASK_UUID): {"status": TaskStatus.SUCCESS.value, "progress": None}
+    }
+
+
+DB_CLOCK_UTC = datetime(2026, 8, 26, 12, 0, 0)
+
+
+def _db_clock_local() -> datetime:
+    """``DB_CLOCK_UTC`` in this host's naive local time (``changed_on``'s form)."""
+    from datetime import timezone
+
+    return DB_CLOCK_UTC.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+
+
+def test_status_cursor_comes_from_database_clock(mocker: MockerFixture) -> None:
+    """The poll cursor is the database clock in naive local time, floored."""
+    from superset.tasks.utils import floored_status_cursor
+
+    mocker.patch(
+        "superset.tasks.utils.db_utcnow",
+        return_value=DB_CLOCK_UTC.replace(microsecond=750_000),
+    )
+
+    assert floored_status_cursor() == _db_clock_local()
+
+
+def test_conditional_status_update_stamps_changed_on_from_database_clock(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """A worker's status transition stamps ``changed_on`` from the database
+    clock, not the worker's host clock."""
+    from superset.daos.tasks import TaskDAO
+
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="db-clock-terminal-task",
+        status=TaskStatus.IN_PROGRESS,
+    )
+    mocker.patch("superset.tasks.utils.db_utcnow", return_value=DB_CLOCK_UTC)
+
+    assert TaskDAO.conditional_status_update(
+        task_uuid=TASK_UUID,
+        new_status=TaskStatus.SUCCESS,
+        expected_status=TaskStatus.IN_PROGRESS,
+        set_ended_at=True,
+    )
+
+    session_with_task.refresh(task)
+    assert task.changed_on == _db_clock_local()
+
+
+def test_abort_pending_task_stamps_changed_on_from_database_clock(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """``Task.set_status`` (the web-tier abort path) stamps ``changed_on`` from
+    the database clock too."""
+    from superset.daos.tasks import TaskDAO
+
+    mocker.patch("superset.security_manager.is_admin", return_value=True)
+    mocker.patch("superset.tasks.filters.get_user_id", return_value=TEST_USER_ID)
+
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="db-clock-abort-task",
+        status=TaskStatus.PENDING,
+    )
+    mocker.patch("superset.tasks.utils.db_utcnow", return_value=DB_CLOCK_UTC)
+
+    assert TaskDAO.abort_task(TASK_UUID, skip_base_filter=True) is not None
+    session_with_task.flush()
+
+    session_with_task.refresh(task)
+    assert task.status == TaskStatus.ABORTED.value
+    assert task.changed_on == _db_clock_local()
+
+
+def test_set_properties_and_payload_stamps_changed_on_from_database_clock(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """A progress write is delivered by the poll too, so it shares the database
+    clock with the cursor."""
+    from superset.daos.tasks import TaskDAO
+
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="db-clock-progress-task",
+        status=TaskStatus.IN_PROGRESS,
+    )
+    mocker.patch("superset.tasks.utils.db_utcnow", return_value=DB_CLOCK_UTC)
+
+    assert TaskDAO.set_properties_and_payload(
+        TASK_UUID, properties={"progress_percent": 0.5}
+    )
+
+    session_with_task.refresh(task)
+    assert task.changed_on == _db_clock_local()
+
+
+def test_set_status_writes_changed_on_equal_to_the_loaded_value(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """A transition in the same database second as the last one still writes
+    ``changed_on`` rather than letting the host-clock ``onupdate`` fire."""
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="db-clock-same-second-task",
+        status=TaskStatus.PENDING,
+    )
+    task.changed_on = _db_clock_local()
+    session_with_task.flush()
+    session_with_task.refresh(task)
+    mocker.patch("superset.tasks.utils.db_utcnow", return_value=DB_CLOCK_UTC)
+
+    task.set_status(TaskStatus.ABORTED)
+    session_with_task.flush()
+
+    session_with_task.refresh(task)
+    assert task.status == TaskStatus.ABORTED.value
+    assert task.changed_on == _db_clock_local()
