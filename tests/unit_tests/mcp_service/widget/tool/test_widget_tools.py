@@ -127,6 +127,37 @@ async def test_list_widgets_returns_only_readable_widgets(
     assert [widget["name"] for widget in data["widgets"]] == ["Shared with bob"]
 
 
+@pytest.mark.asyncio
+async def test_widgets_of_a_type_unavailable_to_the_caller_are_neither_listed_nor_read(
+    tables: Session,
+    make_user: MakeUser,
+    make_widget: MakeWidget,
+    act_as: Login,
+    mocker: MockerFixture,
+) -> None:
+    from superset.widgets.registry import registry
+
+    alice_user, alice = make_user("alice", "Gamma")
+    notes = make_widget("Notes", editors=[alice])
+    make_widget("Revenue", editors=[alice], widget_type="metric-tile")
+    tables.commit()
+    act_as(alice_user)
+    mocker.patch.object(registry["markdown"], "is_available", return_value=False)
+
+    async with Client(mcp) as client:
+        listed = await client.call_tool("list_widgets", {"request": {}})
+        read = await client.call_tool(
+            "get_widget_info", {"request": {"identifier": str(notes.uuid)}}
+        )
+    widgets = json.loads(listed.content[0].text)["widgets"]
+    answer = read.content[0].text
+
+    assert [widget["name"] for widget in widgets] == ["Revenue"]
+    # As a widget the caller can't read: the answer doesn't name its type.
+    assert json.loads(answer)["error_type"] == "not_found"
+    assert "markdown" not in answer
+
+
 _INTERNAL_ERROR_TEXT = "INTERNAL_WIDGET_ERROR host=widget-db.invalid"
 
 

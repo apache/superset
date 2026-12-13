@@ -84,11 +84,14 @@ every lookup, as a chart type plugin answers `is_available`. While it answers
 `False`, the type is treated as one that isn't registered: `list_widget_types`,
 `GET /api/v1/widgets/types` and the canvas schema leave it out,
 `get_widget_control_schema` reports it as unknown, no canvas can add it, no
-saved widget of it can be created or changed, its placements show as
-unavailable and are kept as stored, and neither the placement data route,
-`get_canvas_data` nor `preview_widget` serve its data. Keep the answer cheap
-and in-process, such as a feature flag or a setting already loaded for the
-request; a check that raises makes the type unavailable.
+saved widget of it can be created, its placements show as unavailable and are
+kept as stored, and neither the placement data route, `get_canvas_data` nor
+`preview_widget` serve its data. Its saved widgets read as ones the caller
+can't read: `GET /api/v1/widget/` and `list_widgets` leave them out, and
+looking one up by id, through the REST API or `get_widget_info`, finds
+nothing. Keep the answer cheap and in-process, such as a feature flag or a
+setting already loaded for the request; a check that raises makes the type
+unavailable.
 
 ## Progressive source discovery
 

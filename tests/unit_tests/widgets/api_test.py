@@ -177,3 +177,40 @@ def test_list_returns_only_readable_widgets(
 
     assert response.status_code == 200
     assert [row["name"] for row in response.json["result"]] == ["Shared with bob"]
+
+
+@CANVAS_ENABLED
+@pytest.mark.parametrize("role", ["Gamma", "Admin"])
+def test_widgets_of_a_type_unavailable_to_the_caller_read_as_missing(
+    client: Any,
+    full_api_access: None,
+    tables: Session,
+    make_user: MakeUser,
+    make_widget: MakeWidget,
+    login: Login,
+    mocker: MockerFixture,
+    role: str,
+) -> None:
+    from superset.widgets.registry import registry
+
+    alice_user, alice = make_user("alice", role)
+    notes = make_widget("Notes", editors=[alice])
+    make_widget("Revenue", editors=[alice], widget_type="metric-tile")
+    tables.commit()
+    login(alice_user)
+    mocker.patch.object(registry["markdown"], "is_available", return_value=False)
+
+    listed = client.get("/api/v1/widget/")
+    answers = [
+        client.get(f"/api/v1/widget/{notes.uuid}"),
+        client.put(f"/api/v1/widget/{notes.uuid}", json={"name": "Renamed"}),
+        client.delete(f"/api/v1/widget/{notes.uuid}"),
+    ]
+
+    assert [row["name"] for row in listed.json["result"]] == ["Revenue"]
+    assert listed.json["count"] == 1
+    # As a widget the caller can't read: nothing names its type.
+    assert [answer.status_code for answer in answers] == [404, 404, 404]
+    assert not any("markdown" in answer.get_data(as_text=True) for answer in answers)
+    tables.refresh(notes)
+    assert notes.name == "Notes"

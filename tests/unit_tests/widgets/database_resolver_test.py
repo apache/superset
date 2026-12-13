@@ -83,6 +83,26 @@ def test_rendering_lookups_are_not_filtered(
     )
 
 
+def test_a_widget_of_a_type_unavailable_to_the_request_cant_be_placed(
+    make_user: MakeUser, make_widget: MakeWidget, mocker: MockerFixture
+) -> None:
+    """
+    Adding it reads as adding a widget the caller can't read; a canvas that
+    already places it still resolves it, to keep it as stored.
+    """
+    from superset.widgets.registry import registry
+
+    alice_user, alice = make_user("alice", "Gamma")
+    widget = str(make_widget("notes", editors=[alice]).uuid)
+    resolver = DatabaseWidgetResolver()
+    mocker.patch.object(registry["markdown"], "is_available", return_value=False)
+
+    with override_user(alice_user):
+        assert resolver.placeable({widget}) == set()
+        assert resolver.widget_types({widget}) == {widget: "markdown"}
+        assert set(resolver.widgets({widget})) == {widget}
+
+
 def test_editable_is_editors_and_admins_only(
     make_user: MakeUser, make_widget: MakeWidget
 ) -> None:

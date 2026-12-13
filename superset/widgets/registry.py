@@ -60,3 +60,12 @@ def available_widgets() -> dict[str, type[Widget]]:
         for widget_type, widget in registry.items()
         if is_available(widget)
     }
+
+
+def unavailable_widget_types() -> list[str]:
+    """The registered widget types the current request may not use."""
+    return sorted(
+        widget_type
+        for widget_type, widget in registry.items()
+        if not is_available(widget)
+    )

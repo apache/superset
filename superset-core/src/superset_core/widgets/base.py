@@ -133,12 +133,13 @@ class Widget:
 
         A type that answers ``False`` is treated as one that isn't
         registered: it's left out of every list of widget types, no canvas
-        can add it, no saved widget of it can be created or changed, its
-        placements show as unavailable and are kept exactly as stored, and
-        their data isn't served. The host asks on every lookup, so the answer
-        must be cheap and in-process, such as a feature flag or a setting
-        already loaded for the request. A check that raises makes the type
-        unavailable.
+        can add it, no saved widget of it can be created, its placements show
+        as unavailable and are kept exactly as stored, and their data isn't
+        served. Its saved widgets read as ones the caller can't read: the
+        saved-widget lists leave them out, and looking one up by id finds
+        nothing. The host asks on every lookup, so the answer must be cheap
+        and in-process, such as a feature flag or a setting already loaded
+        for the request. A check that raises makes the type unavailable.
         """
         return True
 
