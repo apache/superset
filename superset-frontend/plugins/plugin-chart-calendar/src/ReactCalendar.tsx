@@ -208,16 +208,11 @@ export default styled(Calendar)`
       stroke-width: 1;
     }
 
-    .cal-heatmap-container text.highlight {
-      fill: ${theme.colorText};
-    }
-
     .cal-heatmap-container rect.highlight-now {
       stroke: ${theme.colorError};
     }
 
     .cal-heatmap-container text.highlight-now {
-      fill: ${theme.colorError};
       font-weight: ${theme.fontWeightStrong};
     }
 
