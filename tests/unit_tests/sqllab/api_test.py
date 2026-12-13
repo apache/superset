@@ -138,8 +138,9 @@ def test_format_sql_checks_access_before_rendering(
     full_api_access: None,
 ) -> None:
     """
-    Access must be checked before Jinja rendering, as some Jinja macros
-    execute statements against the database upon rendering.
+    Partition-macro tables must be checked before Jinja rendering, as those
+    macros run statements against the database upon rendering (everything
+    else is checked on the rendered text).
     """
     database = mocker.MagicMock()
     database.db_engine_spec.engine = "presto"

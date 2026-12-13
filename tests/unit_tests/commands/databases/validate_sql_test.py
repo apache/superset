@@ -46,8 +46,8 @@ def mock_database(mocker: MockerFixture) -> MagicMock:
         "superset.commands.database.validate_sql.DatabaseDAO"
     )
     DatabaseDAO.find_by_id.return_value = database
-    # Access validation runs before template processing; it has its own
-    # coverage, so keep it a no-op here.
+    # Access checks (partition-macro tables before rendering, the rendered
+    # text after) have their own coverage, so keep them a no-op here.
     mocker.patch("superset.security_manager.raise_for_access")
     return database
 
@@ -531,3 +531,86 @@ def test_validate_sql_parse_error_from_validator_is_wrapped(
         ValidateSQLCommand(model_id=1, data=data).run()
 
     assert "PrestoDBSQLValidator" in exc_info.value.error.message
+
+
+def test_validate_sql_parse_error_from_access_check_is_not_wrapped(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    A parse error raised by the access check (e.g. the refusal of a partition
+    macro on a table the check did not cover) is raised as-is, not turned into
+    a validator error, and the validator does not run.
+    """
+    from superset.exceptions import SupersetParseError
+
+    error = SupersetParseError(
+        "SELECT * FROM t", engine="presto", message="Unexpected partition macro"
+    )
+    mocker.patch("superset.security_manager.raise_for_access", side_effect=error)
+
+    data = {"sql": "SELECT * FROM t", "schema": "public", "template_params": {}}
+    with pytest.raises(SupersetParseError) as exc_info:
+        ValidateSQLCommand(model_id=1, data=data).run()
+
+    assert exc_info.value is error
+    mock_validator.validate.assert_not_called()
+
+
+def test_validate_sql_oauth2_error_from_access_check_is_not_wrapped(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    An OAuth2 error raised by the access check keeps its own payload, and the
+    validator does not run.
+    """
+    from superset.exceptions import OAuth2Error
+
+    error = OAuth2Error("Token exchange failed")
+    mocker.patch("superset.security_manager.raise_for_access", side_effect=error)
+
+    data = {"sql": "SELECT * FROM t", "schema": "public", "template_params": {}}
+    with pytest.raises(OAuth2Error) as exc_info:
+        ValidateSQLCommand(model_id=1, data=data).run()
+
+    assert exc_info.value is error
+    mock_validator.validate.assert_not_called()
+
+
+def test_validate_sql_raw_jinja_error_is_a_400_with_line(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    A raw Jinja2 error from parsing a malformed template before rendering (the
+    partition-macro check) is reported like other template syntax errors: a
+    400 with the line number, not the generic validator error.
+    """
+    from jinja2 import TemplateSyntaxError
+
+    mocker.patch(
+        "superset.security_manager.raise_for_access",
+        side_effect=TemplateSyntaxError("unexpected '}'", lineno=2),
+    )
+
+    data = {
+        "sql": "SELECT *\nFROM t WHERE ds = '{{ presto.latest_partition('t') }'",
+        "schema": "public",
+        "template_params": {},
+    }
+    with pytest.raises(ValidatorSQL400Error) as exc_info:
+        ValidateSQLCommand(model_id=1, data=data).run()
+
+    error = exc_info.value.error
+    assert "unexpected '}'" in error.message
+    assert "PrestoDBSQLValidator" not in error.message
+    assert error.extra is not None
+    assert error.extra["line"] == 2
+    mock_validator.validate.assert_not_called()

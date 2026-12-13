@@ -20,6 +20,7 @@ from typing import Any, Optional
 
 from flask import current_app as app
 from flask_babel import gettext as __
+from jinja2 import TemplateError
 
 from superset.commands.base import BaseCommand
 from superset.commands.database.exceptions import (
@@ -33,10 +34,7 @@ from superset.commands.database.exceptions import (
 from superset.daos.database import DatabaseDAO
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
-    OAuth2Error,
-    OAuth2RedirectError,
-    SupersetParseError,
-    SupersetSecurityException,
+    SupersetErrorException,
     SupersetSyntaxErrorException,
     SupersetTemplateException,
 )
@@ -86,13 +84,9 @@ class ValidateSQLCommand(BaseCommand):
             sql = render_and_authorize_sql(
                 self._model, sql, template_params, catalog, schema
             )
-        except (
-            SupersetSecurityException,
-            SupersetParseError,
-            OAuth2RedirectError,
-            OAuth2Error,
-        ):
-            # Errors from the access check keep their own status and payload.
+        except SupersetErrorException:
+            # Errors from the access check (access, parse, OAuth2) keep their
+            # own status and payload.
             raise
         except Exception as ex:
             raise self._to_validator_error(ex) from ex
@@ -106,7 +100,7 @@ class ValidateSQLCommand(BaseCommand):
         except Exception as ex:
             raise self._to_validator_error(ex) from ex
 
-    def _to_validator_error(self, ex: Exception) -> Exception:
+    def _to_validator_error(self, ex: Exception) -> SupersetErrorException:
         """Turn an error from rendering or validating into a validator error."""
         if isinstance(ex, SupersetSyntaxErrorException):
             # Template syntax errors (e.g., invalid Jinja2 syntax, undefined variables)
@@ -116,6 +110,26 @@ class ValidateSQLCommand(BaseCommand):
                 extra={"errors": [err.message for err in ex.errors]},
             )
             return ValidatorSQL400Error(ex.errors[0])
+        if isinstance(ex, TemplateError):
+            # A raw Jinja2 error, e.g. a malformed template parsed while
+            # looking for partition macros before rendering. Report it like
+            # the syntax errors above, with the line number when there is one.
+            exception_type = type(ex).__name__
+            logger.warning(
+                "Template error during SQL validation",
+                extra={"error_message": str(ex), "exception_type": exception_type},
+            )
+            return ValidatorSQL400Error(
+                SupersetError(
+                    message=f"Jinja2 template error ({exception_type}): {ex}",
+                    error_type=SupersetErrorType.GENERIC_COMMAND_ERROR,
+                    level=ErrorLevel.ERROR,
+                    extra={
+                        "line": getattr(ex, "lineno", None),
+                        "exception_type": exception_type,
+                    },
+                )
+            )
         if isinstance(ex, SupersetTemplateException):
             if isinstance(ex, UndefinedTemplateFunctionException):
                 # The user referenced an undefined Jinja function (e.g. a
