@@ -64,7 +64,7 @@ import {
   LabelPositionEnum,
 } from '../../src/types';
 import { DEFAULT_FORM_DATA } from '../../src/Timeseries/constants';
-import { getTimeseriesLegendMaxWidth } from '../../src/Timeseries/EchartsTimeseries';
+import { getTimeseriesLegendMaxWidth } from '../../src/Timeseries/transformers';
 import * as formatters from '../../src/utils/formatters';
 import { createEchartsTimeseriesTestChartProps } from '../helpers';
 import { BASE_TIMESTAMP, createTestData } from './helpers';
@@ -6442,3 +6442,103 @@ describe('stack total labels with forecast confidence bands', () => {
     ]);
   });
 });
+
+test.each([174, 280])(
+  'keeps the plot and both time boundaries inside a %ipx card with a right legend',
+  width => {
+    const height = 320;
+    const data = [1, 30].map(day => ({
+      __timestamp: Date.UTC(2026, 8, day),
+      sales: day,
+    }));
+    const { echartOptions } = transformProps(
+      createTestChartProps({
+        width,
+        height,
+        formData: {
+          ...formData,
+          timeGrainSqla: TimeGranularity.DAY,
+          seriesType: EchartsTimeseriesSeriesType.Line,
+          legendOrientation: LegendOrientation.Right,
+          legendType: LegendType.Scroll,
+          showLegend: true,
+          xAxisTitle: 'Date of observation (September 2026)',
+          yAxisTitle: 'Number of observations per group',
+        },
+        queriesData: [
+          createTestQueryData(data, {
+            colnames: ['__timestamp', 'sales'],
+            coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+          }),
+        ],
+      }),
+    );
+    const right = getTimeseriesLegendMaxWidth(width);
+    const maxWidth = width - TIMESERIES_CONSTANTS.gridOffsetLeft - right;
+    expect(echartOptions.grid).toMatchObject({ right, containLabel: false });
+    expect(echartOptions.yAxis).toMatchObject({
+      name: 'Number of observations per group',
+      nameTextStyle: { align: 'left' },
+      nameTruncate: { maxWidth },
+      tooltip: { show: true },
+    });
+    expect(echartOptions.xAxis).toMatchObject({
+      name: 'Date of observation (September 2026)',
+      nameTruncate: { maxWidth },
+      tooltip: { show: true },
+    });
+    const chart = init(null, null, {
+      height,
+      width,
+      renderer: 'svg',
+      ssr: true,
+    });
+    try {
+      chart.setOption(echartOptions);
+      const [start, end] = data.map(row =>
+        chart.convertToPixel({ xAxisIndex: 0 }, row.__timestamp),
+      );
+      expect(start).toBeLessThan(end);
+      expect(end).toBeGreaterThanOrEqual(width - right);
+      const axis = chart
+        .getZr()
+        .storage.getDisplayList()
+        .filter(el => el.type === 'tspan' && !el.ignore);
+      expect(axis.length).toBeGreaterThan(0);
+      for (const label of axis) {
+        const box = label.getBoundingRect().clone();
+        if (label.transform) box.applyTransform(label.transform);
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+      }
+    } finally {
+      chart.dispose();
+    }
+  },
+);
+
+test.each([
+  [640, null, 170],
+  [240, 75, 75],
+  [240, 0, 0],
+] as const)(
+  'preserves a wide grid or explicit legend margin at %ipx (margin %s)',
+  (width, legendMargin, right) => {
+    const { echartOptions } = transformProps(
+      createTestChartProps({
+        width,
+        height: 320,
+        formData: {
+          ...formData,
+          legendOrientation: LegendOrientation.Right,
+          legendType: LegendType.Scroll,
+          showLegend: true,
+          legendMargin,
+          yAxisTitle: 'Sales',
+        },
+      }),
+    );
+    expect(echartOptions.grid).toMatchObject({ right, containLabel: true });
+    expect(echartOptions.yAxis).not.toHaveProperty('nameTruncate');
+  },
+);

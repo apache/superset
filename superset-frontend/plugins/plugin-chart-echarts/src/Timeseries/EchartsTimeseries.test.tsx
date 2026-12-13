@@ -322,6 +322,42 @@ test.each([
   },
 );
 
+test('keeps the top axis title clear of the right legend controls', () => {
+  const props = {
+    ...defaultProps,
+    width: 174,
+    echartOptions: {
+      legend: { data: ['Alpha', 'Beta'] },
+      yAxis: {
+        name: 'Number of observations per group',
+        nameLocation: 'end',
+        nameTruncate: { maxWidth: 85 },
+      },
+    },
+    formData: {
+      ...defaultFormData,
+      vizType: VizType.Line,
+      legendOrientation: LegendOrientation.Right,
+      legendType: LegendType.Scroll,
+      showLegend: true,
+    },
+  };
+  const { rerender } = render(<EchartsTimeseries {...props} />);
+  expect(getLatestEchartProps().echartOptions.yAxis).toMatchObject({
+    nameTruncate: { maxWidth: 74 },
+  });
+  rerender(
+    <EchartsTimeseries
+      {...props}
+      formData={{ ...props.formData, showHighlightLegend: true }}
+    />,
+  );
+  expect(getLatestEchartProps().echartOptions.yAxis).toMatchObject({
+    nameTruncate: { maxWidth: 42 },
+  });
+  expect(props.echartOptions.yAxis.nameTruncate.maxWidth).toBe(85);
+});
+
 test('observes extra control height changes when ResizeObserver is available', async () => {
   const disconnectSpy = jest.fn();
   const observeSpy = jest.fn();

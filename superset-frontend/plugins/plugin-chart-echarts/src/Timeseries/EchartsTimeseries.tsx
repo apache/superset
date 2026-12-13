@@ -38,6 +38,7 @@ import type {
   ECElementEvent,
   ViewRootGroup,
 } from 'echarts/types/src/util/types';
+import type { YAxisComponentOption } from 'echarts';
 import type GlobalModel from 'echarts/types/src/model/Global';
 import type ComponentModel from 'echarts/types/src/model/Component';
 import {
@@ -58,6 +59,7 @@ import ChartLegendControls, {
   useChartLegendControlsWidth,
 } from '../components/ChartLegendControls';
 import {
+  getTimeseriesLegendMaxWidth,
   getViableTimeseriesEchartOptions,
   resolveTimeseriesGridOffset,
 } from './transformers';
@@ -91,8 +93,6 @@ const TIMER_DURATION = 300;
 const MAX_CUSTOM_LEGEND_HEIGHT = 160;
 const MAX_CUSTOM_LEGEND_HEIGHT_RATIO = 0.3;
 const MIN_TIMESERIES_PLOT_HEIGHT = 80;
-// Maximum fraction of chart width that a Left/Right HTML legend may occupy.
-const MAX_CUSTOM_LEGEND_WIDTH_RATIO = 0.4;
 
 const ScrollLegendControlsOverlay = styled.div<{
   controlBottomOffset: number;
@@ -160,9 +160,6 @@ export const getTimeseriesLegendMaxHeight = (
       0,
     ),
   );
-
-export const getTimeseriesLegendMaxWidth = (chartWidth: number) =>
-  Math.floor(Math.max(chartWidth, 0) * MAX_CUSTOM_LEGEND_WIDTH_RATIO);
 
 const getTimestampFromTimeAxisValue = (value: string | number) => {
   if (typeof value === 'number') {
@@ -1048,6 +1045,14 @@ export default function EchartsTimeseries({
       chartBodyHeight,
       formData.zoomable,
     );
+    // The right selector can be wider than the legend itself.
+    const yAxis = Array.isArray(options.yAxis)
+      ? undefined
+      : (options.yAxis as YAxisComponentOption | undefined);
+    const titleRoom = Math.max(
+      0,
+      scrollLegendWidth - TIMESERIES_CONSTANTS.gridOffsetLeft,
+    );
     const optionsWithLegendPadding =
       shouldRenderScrollLegendControls &&
       hasLegendControls &&
@@ -1055,6 +1060,18 @@ export default function EchartsTimeseries({
       !Array.isArray(options.legend)
         ? {
             ...options,
+            ...(legendOrientation === LegendOrientation.Right &&
+              yAxis?.nameLocation === 'end' &&
+              yAxis.nameTruncate?.maxWidth !== undefined &&
+              yAxis.nameTruncate.maxWidth > titleRoom && {
+                yAxis: {
+                  ...yAxis,
+                  nameTruncate: {
+                    ...yAxis.nameTruncate,
+                    maxWidth: titleRoom,
+                  },
+                },
+              }),
             legend: {
               ...options.legend,
               ...(formData.legendOrientation === LegendOrientation.Bottom
@@ -1110,6 +1127,7 @@ export default function EchartsTimeseries({
     chartBodyHeight,
     echartOptions,
     formData.zoomable,
+    legendOrientation,
     legendControlsTopOffset,
     highlightActive,
     leftLegendHeight,
