@@ -3671,6 +3671,11 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         return False
 
     @classmethod
+    def requires_per_user_caching(cls, database: Database) -> bool:
+        """Whether query results must be isolated by user regardless of cache flags."""
+        return False
+
+    @classmethod
     def get_impersonation_key(cls, user: User | None) -> Any:
         """
         Construct an impersonation key, by default it's the given username.

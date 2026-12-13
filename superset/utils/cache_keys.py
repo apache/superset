@@ -91,6 +91,7 @@ def add_impersonation_cache_key_if_needed(
         )
         or feature_flag_manager.is_feature_enabled("CACHE_QUERY_BY_USER")
         or extra.get("per_user_caching", False)
+        or database.db_engine_spec.requires_per_user_caching(database)
     ):
         if key := database.db_engine_spec.get_impersonation_key(
             getattr(g, "user", None)

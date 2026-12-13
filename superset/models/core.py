@@ -1999,8 +1999,17 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
     def safe_sqlalchemy_uri(self) -> str:
         return self.sqlalchemy_uri
 
+    @property
+    def _metadata_cache_prefix(self) -> str:
+        """Scope discovery results to the identity whose grants produced them."""
+        prefix = f"db:{self.id}"
+        if self.db_engine_spec.requires_per_user_caching(self):
+            user_id = getattr(getattr(g, "user", None), "id", None)
+            return f"{prefix}:user:{user_id}"
+        return prefix
+
     @cache_util.memoized_func(
-        key="db:{self.id}:catalog:{catalog}:schema:{schema}:table_list",
+        key="{self._metadata_cache_prefix}:catalog:{catalog}:schema:{schema}:table_list",
         cache=cache_manager.cache,
     )
     def get_all_table_names_in_schema(
@@ -2035,7 +2044,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             raise self.db_engine_spec.get_dbapi_mapped_exception(ex) from ex
 
     @cache_util.memoized_func(
-        key="db:{self.id}:catalog:{catalog}:schema:{schema}:view_list",
+        key="{self._metadata_cache_prefix}:catalog:{catalog}:schema:{schema}:view_list",
         cache=cache_manager.cache,
     )
     def get_all_view_names_in_schema(
@@ -2070,7 +2079,10 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             raise self.db_engine_spec.get_dbapi_mapped_exception(ex) from ex
 
     @cache_util.memoized_func(
-        key="db:{self.id}:catalog:{catalog}:schema:{schema}:materialized_view_list",
+        key=(
+            "{self._metadata_cache_prefix}:catalog:{catalog}:schema:{schema}"
+            ":materialized_view_list"
+        ),
         cache=cache_manager.cache,
     )
     def get_all_materialized_view_names_in_schema(
@@ -2125,7 +2137,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             yield inspector
 
     @cache_util.memoized_func(
-        key="db:{self.id}:catalog:{catalog}:schema_list",
+        key="{self._metadata_cache_prefix}:catalog:{catalog}:schema_list",
         cache=cache_manager.cache,
     )
     def get_all_schema_names(self, *, catalog: str | None = None) -> set[str]:
@@ -2143,7 +2155,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             raise self.db_engine_spec.get_dbapi_mapped_exception(ex) from ex
 
     @cache_util.memoized_func(
-        key="db:{self.id}:catalog_list",
+        key="{self._metadata_cache_prefix}:catalog_list",
         cache=cache_manager.cache,
     )
     def get_all_catalog_names(self) -> set[str]:

@@ -2146,8 +2146,11 @@ def test_update_params_from_encrypted_extra_strips_oauth2_client_info(
 
 
 @pytest.mark.parametrize("service_credentials", [None, {"project_id": "old-project"}])
+@pytest.mark.parametrize("catalog", [None, "other-project"])
 def test_df_to_sql_uses_oauth2_token(
-    mocker: MockerFixture, service_credentials: dict[str, str] | None
+    mocker: MockerFixture,
+    service_credentials: dict[str, str] | None,
+    catalog: str | None,
 ) -> None:
     """
     Uploads to a per-user OAuth2 connection run as the user, not as ADC.
@@ -2166,6 +2169,7 @@ def test_df_to_sql_uses_oauth2_token(
         "from_service_account_info"
     )
     user_client = mock.MagicMock(spec=bigquery.Client)
+    user_client.project = "billing-project"
 
     engine = mock.MagicMock()
     engine.url = make_url("bigquery://my-project?user_supplied_client=true")
@@ -2182,7 +2186,7 @@ def test_df_to_sql_uses_oauth2_token(
     df = mock.MagicMock()
     BigQueryEngineSpec.df_to_sql(
         database,
-        Table("tbl", "dataset"),
+        Table("tbl", "dataset", catalog),
         df,
         {"if_exists": "replace"},
     )
@@ -2191,7 +2195,7 @@ def test_df_to_sql_uses_oauth2_token(
     create_credentials.assert_not_called()
     to_gbq.assert_called_once_with(
         df,
-        destination_table="dataset.tbl",
+        destination_table=f"{catalog or 'my-project'}.dataset.tbl",
         project_id="my-project",
         bigquery_client=user_client,
         if_exists="replace",
@@ -2216,6 +2220,55 @@ def test_oauth2_parameters_round_trip(encrypted_extra: dict[str, Any] | None) ->
         "project_id": "my-project",
         "query": {"location": "EU"},
     }
+
+
+def test_oauth2_metadata_cache_is_per_user(mocker: MockerFixture) -> None:
+    from cachelib import SimpleCache
+    from flask_appbuilder.security.sqla.models import User
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.extensions import cache_manager
+    from superset.models.core import Database
+    from superset.utils.core import override_user
+
+    database = Database(
+        id=42,
+        sqlalchemy_uri="bigquery://data-project",
+        impersonate_user=True,
+        extra='{"use_bigquery_oauth2": true}',
+    )
+    cached = SimpleCache()
+    mocker.patch.object(cache_manager.cache, "get", cached.get)
+    mocker.patch.object(cache_manager.cache, "set", cached.set)
+    mocker.patch.object(database, "get_inspector")
+    schemas = mocker.patch.object(
+        BigQueryEngineSpec, "get_schema_names", side_effect=[{"sales"}, {"support"}]
+    )
+    for user_id, expected in [(1, {"sales"}), (2, {"support"}), (1, {"sales"})]:
+        with override_user(User(id=user_id, username=f"user{user_id}")):
+            assert database.get_all_schema_names(catalog="data-project") == expected
+    assert schemas.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "uri, expected",
+    [
+        (
+            "bigquery://my-project/sales?location=EU",
+            "bigquery://my-project/sales?location=EU",
+        ),
+        ("bigquery:///my-project", "bigquery://my-project/"),
+    ],
+)
+def test_bigquery_project_and_dataset_round_trip(uri: str, expected: str) -> None:
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    parameters = BigQueryEngineSpec.parameters_schema.load(
+        BigQueryEngineSpec.get_parameters_from_uri(uri)
+    )
+    assert make_url(BigQueryEngineSpec.build_sqlalchemy_uri(parameters)) == make_url(
+        expected
+    )
 
 
 @pytest.mark.parametrize("as_string", [True, False])

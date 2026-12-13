@@ -251,6 +251,10 @@ class BigQueryParametersSchema(Schema):
         required=False,
         metadata={"description": "Google Cloud project ID."},
     )
+    default_schema = fields.String(
+        required=False,
+        metadata={"description": "Default BigQuery dataset."},
+    )
     credentials_info = EncryptedString(
         required=False,
         metadata={"description": "Contents of BigQuery JSON credentials."},
@@ -260,6 +264,7 @@ class BigQueryParametersSchema(Schema):
 
 class BigQueryParametersType(TypedDict, total=False):
     project_id: str
+    default_schema: str
     credentials_info: dict[str, Any]
     query: dict[str, Any]
 
@@ -358,12 +363,10 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
     supports_dynamic_schema = True
     supports_grouping_sets = True
 
-    # Per-user OAuth2 (SIP-85). When the database has "Impersonate logged in user"
-    # enabled and an OAuth2 client is configured, each user authorizes Superset
-    # against their own Google account and every query runs with their BigQuery
-    # IAM permissions instead of the shared service account or ADC. Operators
-    # can widen the scope (e.g. drive.readonly for external tables backed by
-    # Google Sheets) in `DATABASE_OAUTH2_CLIENTS`.
+    # Per-user OAuth2 (SIP-85) requires impersonation, use_bigquery_oauth2 and
+    # a configured client. Queries run with each user's BigQuery IAM permissions.
+    # Operators can widen the scope (e.g. drive.readonly for external tables
+    # backed by Google Sheets) in `DATABASE_OAUTH2_CLIENTS`.
     resolves_oauth2_token_on_connect = True
     supports_oauth2 = True
     oauth2_scope = "https://www.googleapis.com/auth/bigquery"
@@ -861,6 +864,11 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
             # Reuse the engine's authenticated client, even when the connection
             # retains service-account credentials from an earlier configuration.
             if engine.url.query.get("user_supplied_client", "").lower() == "true":
+                # pandas-gbq defaults an unqualified destination to the client's
+                # billing project, which can differ from the data project.
+                to_gbq_kwargs["destination_table"] = str(
+                    table.qualify(catalog=engine.url.host)
+                )
                 to_gbq_kwargs["bigquery_client"] = cls._get_client(engine, database)
             elif creds := engine.dialect.credentials_info:
                 to_gbq_kwargs["credentials"] = (
@@ -1126,7 +1134,8 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
                 project_id = credentials_info.get("project_id")
 
         if project_id:
-            return f"{cls.default_driver}://{project_id}/?{query_params}"
+            dataset = parameters.get("default_schema", "")
+            return f"{cls.default_driver}://{project_id}/{dataset}?{query_params}"
 
         raise ValidationError("A project ID or valid service credentials are required")
 
@@ -1140,10 +1149,11 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
 
         # The URI carries the project for OAuth2 and ADC connections, which do
         # not require service-account credentials in encrypted_extra.
-        parameters: dict[str, Any] = {
-            "project_id": value.host,
-            "query": dict(value.query),
-        }
+        parameters: dict[str, Any] = {"query": dict(value.query)}
+        if project := value.host or value.database:
+            parameters["project_id"] = project
+        if dataset := cls.get_schema_from_engine_params(value, {}):
+            parameters["default_schema"] = dataset
         if encrypted_extra and "credentials_info" in encrypted_extra:
             parameters["credentials_info"] = encrypted_extra["credentials_info"]
         return parameters
@@ -1187,6 +1197,10 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
             database.impersonate_user
             and database.get_extra().get("use_bigquery_oauth2") is True
         )
+
+    @classmethod
+    def requires_per_user_caching(cls, database: Database) -> bool:
+        return cls.allows_database_oauth2(database)
 
     @classmethod
     def impersonate_user(

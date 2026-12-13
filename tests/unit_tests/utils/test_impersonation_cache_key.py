@@ -83,6 +83,29 @@ def test_cache_impersonation_requires_database_flag(feature_flag_mock):
         assert _run(db_with_impersonation)["impersonation_key"] == "alice"
 
 
+@patch("superset.utils.cache_keys.feature_flag_manager")
+def test_bigquery_oauth2_isolates_cached_charts_without_flags(feature_flag_mock):
+    from superset.common.query_object import QueryObject
+
+    feature_flag_mock.is_feature_enabled.return_value = False
+    database = Database(
+        database_name="d",
+        sqlalchemy_uri="bigquery://my-project",
+        impersonate_user=True,
+        extra='{"use_bigquery_oauth2": true, "per_user_caching": false}',
+    )
+
+    def chart_key(username: str) -> str:
+        with override_user(User(username=username)):
+            query = QueryObject(columns=["region"], metrics=["count"])
+            query.datasource = Mock(database=database, uid="1__table")
+            return query.cache_key()
+
+    assert chart_key("alice") != chart_key("bob")
+    database.extra = "{}"
+    assert chart_key("alice") == chart_key("bob")
+
+
 def test_per_user_caching_in_extra_json_enables_key():
     database = Database(
         database_name="d",

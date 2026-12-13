@@ -1259,6 +1259,32 @@ class TestDatabaseApi(SupersetTestCase):
             assert make_url_safe(database.sqlalchemy_uri_decrypted).host == "my-project"
             assert database.impersonate_user is True
             assert database.parameters["project_id"] == "my-project"
+            with (
+                mock.patch(
+                    "superset.utils.oauth2.get_oauth2_access_token",
+                    return_value="test-token",
+                ) as token,
+                mock.patch(
+                    "sqlalchemy_bigquery.BigQueryDialect.do_ping", return_value=True
+                ) as ping,
+            ):
+                rv = self.client.post("api/v1/database/test_connection/", json=payload)
+                assert rv.status_code == 200, rv.get_json()
+                assert token.call_args.args[1] == database.id
+                ping.assert_called_once()
+
+                token.return_value = None
+                rv = self.client.post("api/v1/database/test_connection/", json=payload)
+                assert rv.status_code == 422, rv.get_json()
+                ping.assert_called_once()
+
+                token.reset_mock()
+                rv = self.client.post(
+                    "api/v1/database/test_connection/",
+                    json={**payload, "parameters": {"project_id": "other-project"}},
+                )
+                assert rv.status_code == 422, rv.get_json()
+                token.assert_not_called()
             default_credentials.assert_not_called()
         finally:
             database = (
@@ -4156,6 +4182,10 @@ class TestDatabaseApi(SupersetTestCase):
                         "properties": {
                             "project_id": {
                                 "description": "Google Cloud project ID.",
+                                "type": "string",
+                            },
+                            "default_schema": {
+                                "description": "Default BigQuery dataset.",
                                 "type": "string",
                             },
                             "credentials_info": {
