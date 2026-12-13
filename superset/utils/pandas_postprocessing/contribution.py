@@ -20,6 +20,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
+import numpy as np
 from flask_babel import gettext as _
 from pandas import DataFrame, MultiIndex, Series
 from pandas.api.types import infer_dtype, is_bool_dtype, is_numeric_dtype
@@ -74,12 +75,17 @@ def _coerce_object_columns_numeric(df: DataFrame) -> DataFrame:
     lets through to a numeric dtype.
 
     They don't get silently upcast to one by ``fillna()`` the way pandas <3
-    used to; left as object, a 0/0 cell divides as plain Python ints and
-    raises ``ZeroDivisionError`` instead of producing float ``nan``.
+    used to; left as object, a 0/0 cell divides as plain Python ints (or
+    ``Decimal`` values) and raises ``ZeroDivisionError`` or
+    ``decimal.InvalidOperation`` instead of producing float ``nan``.
     """
     object_cols = df.select_dtypes(include="object").columns
     if len(object_cols):
-        df[object_cols] = df[object_cols].astype(float)
+        # Normalize pd.NA / None to np.nan first because astype(float) raises
+        # TypeError on pandas.NA when row-mode inputs have not been fillna(0)'d.
+        df[object_cols] = (
+            df[object_cols].where(df[object_cols].notna(), np.nan).astype(float)
+        )
     return df
 
 
@@ -277,8 +283,10 @@ def calculate_row_contribution(
     :param columns: A list of column names to calculate contributions for.
     :param rename_columns: A list of new column names for the contribution columns.
     """  # noqa: E501
+    values = _coerce_object_columns_numeric(df.loc[:, columns].copy())
+
     # calculate the row sum considering only the selected columns
-    row_sum_except_selected = df.loc[:, columns].sum(axis=1)
+    row_sum_except_selected = values.sum(axis=1)
 
     # update the dataframe cells with the row contribution percentage
-    df[rename_columns] = df.loc[:, columns].div(row_sum_except_selected, axis=0)
+    df[rename_columns] = values.div(row_sum_except_selected, axis=0)

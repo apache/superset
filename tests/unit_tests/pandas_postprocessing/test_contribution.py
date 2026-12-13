@@ -19,9 +19,9 @@ from datetime import datetime
 from decimal import Decimal
 
 import pytest
-from numpy import nan
+from numpy import inf, nan
 from numpy.testing import assert_array_equal
-from pandas import DataFrame
+from pandas import DataFrame, MultiIndex, NA, Series
 
 from superset.exceptions import InvalidPostProcessingError
 from superset.utils.core import DTTM_ALIAS, PostProcessingContributionOrientation
@@ -306,3 +306,193 @@ def test_contribution_over_a_window_divides_by_its_totals():
     )
 
     assert result["%a"].tolist() == [0.125, 0.375]
+
+
+def test_contribution_across_row_on_decimal_columns() -> None:
+    df = DataFrame(
+        {
+            "label": ["x", "y"],
+            "a": [Decimal("1"), Decimal("3")],
+            "b": [Decimal("3"), Decimal("1")],
+        }
+    )
+    processed_df = contribution(
+        df,
+        orientation=PostProcessingContributionOrientation.ROW,
+    )
+    assert processed_df["label"].tolist() == ["x", "y"]
+    assert processed_df["a"].dtype == "float64"
+    assert processed_df["b"].dtype == "float64"
+    assert_array_equal(processed_df["a"].tolist(), [0.25, 0.75])
+    assert_array_equal(processed_df["b"].tolist(), [0.75, 0.25])
+
+
+def test_contribution_across_row_on_decimal_zero_sum_rows() -> None:
+    df = DataFrame(
+        {
+            "label": ["x", "y"],
+            "a": [Decimal("0"), Decimal("1")],
+            "b": [Decimal("0"), Decimal("3")],
+        }
+    )
+    processed_df = contribution(
+        df,
+        orientation=PostProcessingContributionOrientation.ROW,
+    )
+    assert processed_df["a"].dtype == "float64"
+    assert processed_df["b"].dtype == "float64"
+    assert_array_equal(processed_df["a"].tolist(), [nan, 0.25])
+    assert_array_equal(processed_df["b"].tolist(), [nan, 0.75])
+
+
+def test_contribution_across_row_on_decimal_canceling_zero_sum() -> None:
+    df = DataFrame(
+        {
+            "label": ["x", "y"],
+            "a": [Decimal("1"), Decimal("1")],
+            "b": [Decimal("-1"), Decimal("3")],
+        }
+    )
+    processed_df = contribution(
+        df,
+        orientation=PostProcessingContributionOrientation.ROW,
+    )
+    assert processed_df["a"].dtype == "float64"
+    assert processed_df["b"].dtype == "float64"
+    assert_array_equal(processed_df["a"].tolist(), [inf, 0.25])
+    assert_array_equal(processed_df["b"].tolist(), [-inf, 0.75])
+
+
+def test_contribution_across_row_on_mixed_decimal_and_float_columns() -> None:
+    df = DataFrame(
+        {
+            "label": ["x", "y", "z"],
+            "a": [Decimal("1"), Decimal("3"), Decimal("0")],
+            "b": [3.0, 1.0, 0.0],
+        }
+    )
+    processed_df = contribution(
+        df,
+        orientation=PostProcessingContributionOrientation.ROW,
+    )
+    assert processed_df["a"].dtype == "float64"
+    assert processed_df["b"].dtype == "float64"
+    assert_array_equal(processed_df["a"].tolist(), [0.25, 0.75, nan])
+    assert_array_equal(processed_df["b"].tolist(), [0.75, 0.25, nan])
+
+
+def test_contribution_across_row_on_decimal_columns_preserves_nulls() -> None:
+    """ROW orientation must keep missing cells as NaN rather than zero-filling."""
+    df = DataFrame(
+        {
+            "label": ["w", "x", "y", "z"],
+            "a": Series([Decimal("1"), None, Decimal("0"), NA], dtype=object),
+            "b": Series([Decimal("3"), Decimal("2"), None, Decimal("1")], dtype=object),
+            "empty": Series([None, None, None, None], dtype=object),
+        }
+    )
+    processed_df = contribution(
+        df,
+        orientation=PostProcessingContributionOrientation.ROW,
+    )
+    assert processed_df["label"].tolist() == ["w", "x", "y", "z"]
+    assert_array_equal(processed_df["a"].tolist(), [0.25, nan, nan, nan])
+    assert_array_equal(processed_df["b"].tolist(), [0.75, 1.0, nan, 1.0])
+    assert_array_equal(processed_df["empty"].tolist(), [nan, nan, nan, nan])
+
+
+def test_contribution_across_row_on_decimal_with_rename_columns() -> None:
+    df = DataFrame(
+        {
+            "label": ["x", "y"],
+            "a": [Decimal("0"), Decimal("1")],
+            "b": [Decimal("0"), Decimal("3")],
+            "extra": [Decimal("10"), Decimal("20")],
+        }
+    )
+    processed_df = contribution(
+        df,
+        orientation=PostProcessingContributionOrientation.ROW,
+        columns=["a", "b"],
+        rename_columns=["%a", "%b"],
+    )
+    assert processed_df["a"].tolist() == [Decimal("0"), Decimal("1")]
+    assert processed_df["b"].tolist() == [Decimal("0"), Decimal("3")]
+    assert processed_df["extra"].tolist() == [Decimal("10"), Decimal("20")]
+    assert all(isinstance(val, Decimal) for val in processed_df["a"])
+    assert_array_equal(processed_df["%a"].tolist(), [nan, 0.25])
+    assert_array_equal(processed_df["%b"].tolist(), [nan, 0.75])
+
+
+def test_contribution_across_row_on_pivoted_decimal_columns() -> None:
+    columns = MultiIndex.from_tuples(
+        [("count", "X"), ("count", "Y"), ("sales", "X"), ("sales", "Y")]
+    )
+    df = DataFrame(
+        [
+            [Decimal("0"), Decimal("0"), Decimal("100"), Decimal("200")],
+            [Decimal("1"), Decimal("3"), Decimal("100"), Decimal("200")],
+        ],
+        columns=columns,
+    )
+    processed_df = contribution(
+        df,
+        orientation=PostProcessingContributionOrientation.ROW,
+        columns=["count"],
+    )
+    assert_array_equal(processed_df[("count", "X")].tolist(), [nan, 0.25])
+    assert_array_equal(processed_df[("count", "Y")].tolist(), [nan, 0.75])
+    assert processed_df[("sales", "X")].tolist() == [Decimal("100"), Decimal("100")]
+    assert processed_df[("sales", "Y")].tolist() == [Decimal("200"), Decimal("200")]
+
+
+def test_contribution_across_row_on_decimal_with_time_shifts() -> None:
+    df = DataFrame(
+        {
+            DTTM_ALIAS: [
+                datetime(2020, 7, 16, 14, 49),
+                datetime(2020, 7, 16, 14, 50),
+                datetime(2020, 7, 16, 14, 51),
+            ],
+            "a": [Decimal("0"), Decimal("1"), Decimal("3")],
+            "b": [Decimal("0"), Decimal("3"), Decimal("1")],
+            "a__1 week ago": Series([Decimal("1"), Decimal("0"), None], dtype=object),
+            "b__1 week ago": [3.0, 0.0, 2.0],
+        }
+    )
+    processed_df = contribution(
+        df,
+        orientation=PostProcessingContributionOrientation.ROW,
+        time_shifts=["1 week ago"],
+    )
+    assert_array_equal(processed_df["a"].tolist(), [nan, 0.25, 0.75])
+    assert_array_equal(processed_df["b"].tolist(), [nan, 0.75, 0.25])
+    assert_array_equal(processed_df["a__1 week ago"].tolist(), [0.25, nan, nan])
+    assert_array_equal(processed_df["b__1 week ago"].tolist(), [0.75, nan, 1.0])
+
+
+def test_contribution_across_row_on_pivoted_decimal_with_time_shifts() -> None:
+    columns = MultiIndex.from_tuples(
+        [
+            ("count", "X"),
+            ("count", "Y"),
+            ("count__1 week ago", "X"),
+            ("count__1 week ago", "Y"),
+        ]
+    )
+    df = DataFrame(
+        [
+            [Decimal("0"), Decimal("0"), Decimal("1"), Decimal("3")],
+            [Decimal("1"), Decimal("3"), Decimal("0"), Decimal("0")],
+        ],
+        columns=columns,
+    )
+    processed_df = contribution(
+        df,
+        orientation=PostProcessingContributionOrientation.ROW,
+        time_shifts=["1 week ago"],
+    )
+    assert_array_equal(processed_df[("count", "X")].tolist(), [nan, 0.25])
+    assert_array_equal(processed_df[("count", "Y")].tolist(), [nan, 0.75])
+    assert_array_equal(processed_df[("count__1 week ago", "X")].tolist(), [0.25, nan])
+    assert_array_equal(processed_df[("count__1 week ago", "Y")].tolist(), [0.75, nan])
