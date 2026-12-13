@@ -24,7 +24,6 @@ import base64
 import logging
 import traceback
 from collections.abc import Callable
-from concurrent.futures import Future
 from contextvars import copy_context
 from io import BytesIO
 from typing import Any, Dict, List, Protocol
@@ -1262,7 +1261,7 @@ def _bind_to_tool_call(
     forget = (
         _nothing_to_forget
         if call is None or handle is None
-        else call.on_abandon(handle.kill)
+        else call.on_abandon(handle.request_kill)
     )
     ended = (handle is not None and handle.killed) or (
         timeout is not None and timeout <= 0
@@ -1321,6 +1320,11 @@ async def _run_png_render(
         raise
     worker.add_done_callback(lambda _: finished())
     waiting = asyncio.wrap_future(worker)
+    # The caller may leave before the worker raises. Retrieve late exceptions
+    # without letting asyncio log browser URLs or an unredacted traceback.
+    waiting.add_done_callback(
+        lambda done: None if done.cancelled() else done.exception()
+    )
     try:
         remaining = (
             None
@@ -1329,11 +1333,11 @@ async def _run_png_render(
         )
         done, _ = await asyncio.wait({waiting}, timeout=remaining)
         if not done:
-            return await _stop_timed_out_capture(worker, handle, timeout)
+            return await _stop_timed_out_capture(waiting, handle, timeout)
         return waiting.result()
     except asyncio.CancelledError:
         if handle is not None:
-            handle.kill()
+            handle.request_kill()
         raise
     except SupersetSecurityException:
         return ChartError(error="Chart access denied", error_type="Forbidden")
@@ -1362,23 +1366,29 @@ def _log_png_render_failure(ex: Exception, error: ChartError) -> None:
 
 
 async def _stop_timed_out_capture(
-    worker: Future[PNGPreview | ChartError],
+    waiting: asyncio.Future[PNGPreview | ChartError],
     handle: png_capture.CaptureHandle | None,
     timeout: float | None,
 ) -> ChartError:
-    """Kill a capture that exceeded its budget and confirm its worker exited."""
+    """Request teardown and wait only within the remaining tool budget."""
     logger.error("PNG chart capture exceeded %ss; killing its browser", timeout)
     if handle is not None:
-        handle.kill()
-        await asyncio.wait(
-            {asyncio.wrap_future(worker)}, timeout=png_capture.KILL_GRACE_SECONDS
-        )
-        if not worker.done():
-            logger.error("PNG capture worker did not exit after its browser was killed")
+        from superset.mcp_service.worker import active_call
+
+        handle.request_kill()
+        grace = float(png_capture.KILL_GRACE_SECONDS)
+        if (call := active_call()) is not None:
+            # Leave time for the PNG Timeout reply, even when metadata I/O or
+            # process teardown cannot finish before the enclosing deadline.
+            grace = max(0.0, png_capture.capture_budget(grace, call.remaining()))
+        await asyncio.wait({waiting}, timeout=grace)
+        if not waiting.done():
+            logger.error("PNG capture worker did not exit within its teardown budget")
     return ChartError(
         error=(
-            f"PNG chart rendering timed out after {timeout:.3g} seconds and was "
-            "stopped. Try a smaller chart or viewport, or another preview format."
+            f"PNG chart rendering timed out after {timeout:.3g} seconds; browser "
+            "teardown was requested. Try a smaller chart or viewport, or another "
+            "preview format."
         ),
         error_type="Timeout",
     )

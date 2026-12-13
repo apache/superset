@@ -852,7 +852,7 @@ Operational limits, all in `superset_config.py`:
 | Setting | Default | Effect |
 | --- | --- | --- |
 | `MCP_PNG_PREVIEW_ENABLED` | `False` | Kill switch; only boolean `True` enables PNG. |
-| `MCP_PNG_PREVIEW_TIMEOUT_SECONDS` | `60` | Positive, finite hard budget per capture, cut to end before the tool call's own deadline. On expiry the capture's browser processes are killed, the worker is freed at once, and the caller gets a `Timeout` error. A client cancellation or an expired tool call also kills them. |
+| `MCP_PNG_PREVIEW_TIMEOUT_SECONDS` | `60` | Positive, finite hard budget per capture, cut to end before the tool call's own deadline. On expiry browser teardown starts in a background thread and the caller gets a `Timeout` error. A client cancellation or an expired tool call also requests teardown. The slot remains held until the capture worker exits. |
 | `MCP_PNG_PREVIEW_MAX_CONCURRENT` | `2` | Captures running at once per MCP process (also the pool size, read when the first capture runs). Each user may hold only one capture slot. There is no queue: a request over either cap returns `ServerBusy` immediately. |
 | `MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER` | `10` | Admitted captures per user per window; the next returns `RateLimited` with a retry hint. `0` disables. |
 | `MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS` | `60` | Positive, finite window in seconds for the per-user limit. |
@@ -861,7 +861,7 @@ Concurrency must be a positive integer and the per-user rate must be a
 nonnegative integer. Invalid numeric limits return `ConfigurationError` before
 reserving resources.
 
-The tool call deadline defaults to `SQLLAB_TIMEOUT` (30 seconds), so the default effective capture budget is about 29 seconds, including time already spent in the tool. To allow the full 60-second PNG budget, raise the tool deadline as well; capture teardown and the reply also need time before that deadline.
+The tool call deadline defaults to `SQLLAB_TIMEOUT` (30 seconds), so the default effective capture budget is about 29 seconds, including time already spent in the tool. To allow the full 60-second PNG budget, raise the tool deadline as well. The wait for capture teardown is bounded by the remaining tool budget with time reserved for the reply; a slow teardown or metadata lookup can continue after the PNG `Timeout` response.
 
 The concurrency cap and the rate limit are counted per MCP process, so with
 several replicas the effective limits are multiplied by the replica count. Each
@@ -891,8 +891,10 @@ also disables its image budget.
 
 PNG capture uses a dedicated executor per MCP process, sized by
 `MCP_PNG_PREVIEW_MAX_CONCURRENT` and separate from the pool used for transport
-authentication. A slot is released only when its capture's worker has exited;
-because timeouts and cancellations kill the browser, that happens promptly.
+authentication. A slot is released only when its capture's worker has exited,
+including after timeout or cancellation. Browser teardown does not block other
+callers' event loops. Exceptions from abandoned capture workers are retrieved
+without emitting raw browser diagnostics.
 
 The executor lives for the MCP process lifetime. Start each MCP worker after any
 process fork, and do not fork a worker after it has begun rendering.

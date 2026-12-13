@@ -1549,3 +1549,164 @@ async def test_user_slot_is_retained_until_cancelled_worker_exits(
             release.set()
             await wait_until(lambda: png_capture.admission._active == 0)
         assert (await module._generate_png_preview(104, request())).width == 80
+
+
+@pytest.mark.asyncio
+async def test_stuck_user_lookup_returns_png_timeout_before_tool_deadline(
+    png_preview_enabled: Any,
+) -> None:
+    """Killing a browser cannot unblock metadata I/O that precedes its launch."""
+    release = threading.Event()
+
+    def lookup(user_id: int) -> SimpleNamespace:
+        """Hold metadata I/O independently of browser teardown."""
+        assert release.wait(timeout=10)
+        return SimpleNamespace(id=user_id, is_active=True)
+
+    with (
+        patch.dict(
+            png_preview_enabled.config,
+            {"MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 30, "SQLLAB_TIMEOUT": 0.6},
+        ),
+        capture_environment(lambda manager: PNG.getvalue()),
+        patch.object(yield_manager[-1], "get_user_by_id", side_effect=lookup),
+    ):
+        try:
+            result = await preview_through_auth_hook()
+            assert isinstance(result, ChartError)
+            assert result.error_type == "Timeout"
+            assert png_capture.admission._active == 1
+        finally:
+            release.set()
+            await wait_until(lambda: png_capture.admission._active == 0)
+
+
+@pytest.mark.parametrize("stop", ["timeout", "cancel", "abandon"])
+@pytest.mark.asyncio
+async def test_slow_capture_teardown_does_not_block_event_loop(
+    png_preview_enabled: Any, stop: str
+) -> None:
+    """A blocked process-tree teardown must leave the caller's loop responsive."""
+    from superset.mcp_service.worker import _active_call, _get_pool, WorkerCall
+
+    render_started = threading.Event()
+    release_render = threading.Event()
+    release_kill = threading.Event()
+    kill_threads: list[int] = []
+    handle = png_capture.CaptureHandle()
+    call = WorkerCall(png_preview_enabled, _get_pool(png_preview_enabled), 30)
+    token = _active_call.set(call)
+    loop_thread = threading.get_ident()
+    tick = asyncio.Event()
+    finished = threading.Event()
+
+    def render() -> ChartError:
+        """Keep the capture slot occupied until the test releases it."""
+        render_started.set()
+        assert release_render.wait(timeout=10)
+        return ChartError(error="Stopped", error_type="Cancelled")
+
+    def slow_kill() -> None:
+        """Simulate process enumeration that cannot finish promptly."""
+        kill_threads.append(threading.get_ident())
+        release_kill.wait(timeout=1)
+
+    try:
+        with (
+            patch.object(handle, "kill", side_effect=slow_kill),
+            patch.object(png_capture, "KILL_GRACE_SECONDS", 0.03),
+        ):
+            task = asyncio.create_task(
+                module._run_png_render(
+                    render,
+                    handle=handle,
+                    timeout=0.03 if stop == "timeout" else 30,
+                    on_done=finished.set,
+                )
+            )
+            await wait_until(render_started.is_set)
+            if stop == "cancel":
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            elif stop == "abandon":
+                call.abandon()
+            else:
+                result = await task
+                assert result.error_type == "Timeout"
+            await wait_until(lambda: bool(kill_threads))
+            assert all(thread != loop_thread for thread in kill_threads)
+            asyncio.get_running_loop().call_soon(tick.set)
+            await asyncio.wait_for(tick.wait(), timeout=0.2)
+            assert not release_kill.is_set()
+    finally:
+        _active_call.reset(token)
+        release_kill.set()
+        release_render.set()
+        await wait_until(finished.is_set)
+        if not task.done():
+            await task
+
+
+@pytest.mark.parametrize("stop", ["timeout", "cancel"])
+@pytest.mark.parametrize("with_handle", [False, True])
+@pytest.mark.asyncio
+async def test_late_png_worker_exception_is_retrieved(
+    png_preview_enabled: Any, stop: str, with_handle: bool
+) -> None:
+    """An abandoned render must not bypass redaction through asyncio diagnostics."""
+    import gc
+
+    started = threading.Event()
+    release = threading.Event()
+    wrapped: list[asyncio.Future[Any]] = []
+    diagnostics: list[dict[str, Any]] = []
+    loop = asyncio.get_running_loop()
+    previous_handler = loop.get_exception_handler()
+    original_wrap = asyncio.wrap_future
+
+    def render() -> ChartError:
+        """Fail with private browser details only after the caller has left."""
+        started.set()
+        assert release.wait(timeout=10)
+        raise RuntimeError("Navigation failed at https://example.invalid/private-query")
+
+    def track_wrap(*args: Any, **kwargs: Any) -> asyncio.Future[Any]:
+        """Retain wrappers until their source futures have completed."""
+        future = original_wrap(*args, **kwargs)
+        wrapped.append(future)
+        return future
+
+    loop.set_exception_handler(lambda event_loop, context: diagnostics.append(context))
+    try:
+        with (
+            patch.object(asyncio, "wrap_future", side_effect=track_wrap) as wrap_mock,
+            patch.object(png_capture, "KILL_GRACE_SECONDS", 0.03),
+        ):
+            task = asyncio.create_task(
+                module._run_png_render(
+                    render,
+                    handle=png_capture.CaptureHandle() if with_handle else None,
+                    timeout=0.03 if stop == "timeout" else 30,
+                )
+            )
+            await wait_until(started.is_set)
+            if stop == "cancel":
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            else:
+                result = await task
+                assert result.error_type == "Timeout"
+            release.set()
+            await wait_until(lambda: all(future.done() for future in wrapped))
+            # Let done callbacks retrieve errors before collecting the futures.
+            await asyncio.sleep(0)
+            wrapped.clear()
+            wrap_mock.reset_mock()
+            gc.collect()
+            await asyncio.sleep(0)
+            assert not diagnostics
+    finally:
+        release.set()
+        loop.set_exception_handler(previous_handler)

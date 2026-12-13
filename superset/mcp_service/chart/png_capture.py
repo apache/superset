@@ -130,8 +130,8 @@ def capture_budget(timeout: float, remaining: float | None) -> float:
     """Fit a capture's timeout inside the enclosing tool call's deadline.
 
     Part of what remains (at most a second) is kept back to kill the browser and
-    reply, so the caller gets the capture's own Timeout error and the browser is
-    gone before the tool call's deadline. Zero or less means no time is left.
+    reply, so the caller gets the capture's own Timeout error. Teardown runs
+    independently if it outlasts that budget. Zero or less means no time is left.
     """
     if remaining is None:
         return timeout
@@ -438,6 +438,28 @@ class CaptureHandle:
             self._killed = True
             roots = list(self._roots)
         self._terminate(roots)
+
+    def request_kill(self) -> None:
+        """Mark abandoned immediately, but tear down processes off the event loop.
+
+        One daemon thread per abandoned capture avoids queueing teardown behind
+        captures or making an asyncio.run shutdown wait for a default executor.
+        Late process registrations still see the killed flag and stop themselves.
+        """
+        with self._lock:
+            if self._killed:
+                return
+            self._killed = True
+        threading.Thread(
+            target=self._kill_in_background, name="mcp-png-kill", daemon=True
+        ).start()
+
+    def _kill_in_background(self) -> None:
+        """Retrieve teardown errors without logging process details or tracebacks."""
+        try:
+            self.kill()
+        except Exception as ex:  # noqa: BLE001
+            logger.error("PNG browser teardown failed (%s)", type(ex).__name__)
 
     def reap_after(self, cleanup: Callable[[], None]) -> None:
         """Remember owned descendants before normal close detaches their tree."""
