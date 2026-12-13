@@ -907,7 +907,9 @@ These rules apply to passwords stored in Superset's metadata database:
 - **Any password change or reset ends existing sessions.** This covers the
   self-service change, an admin editing a user's password, and the
   `superset fab reset-password` command above. Every session for that account
-  that signed in before the change is signed out on its next request.
+  that signed in before the change is signed out on its next request. This
+  applies to browser (cookie) sessions only: API access tokens and API keys that
+  were already issued are not revoked.
 - **Ending a user's sessions without changing the password**: an admin can call
   `DELETE /api/v1/security/users/<pk>/sessions`. It needs the same permission as
   editing users through that API, leaves the account active, and records a
@@ -916,7 +918,10 @@ These rules apply to passwords stored in Superset's metadata database:
 With `ENABLE_FORCE_PASSWORD_CHANGE = True` (default `False`) and `AUTH_TYPE = AUTH_DB`,
 a password an admin sets when creating a user, or when editing another user's
 password from the user list, is treated as temporary: that user must replace it at
-next sign-in.
+next sign-in. Replacing it needs `can_read` on `user` and `can_read` and `can_write`
+on `CurrentUserRestApi`; grant all three to any custom role whose members can be
+flagged. A user whose role lacks `can_read` on `user` is signed out with a message
+instead.
 
 ### Content Security Policy (CSP)
 

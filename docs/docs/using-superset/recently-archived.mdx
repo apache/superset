@@ -463,13 +463,13 @@ itself is configured separately and is described on that page.
 
 When a purge is blocked, its row in the `purge_audit_log` table records a
 machine-readable code in the `reason` column. The column is empty for purges
-that were not blocked. The codes are fixed identifiers:
+that were not blocked, and for blocked purges recorded before the column was added. The codes are fixed identifiers:
 
 | Code | Recorded when |
 | ---- | ------------- |
 | `report_schedule` | An alert or report still uses the chart, dashboard or semantic view. |
 | `user_attribute` | A user has the dashboard set as their welcome page. |
-| `cascade_integrity_failure` | A database integrity constraint failed during cleanup. The constraint detail is logged at `WARNING` by the worker or CLI that ran the purge. |
+| `cascade_integrity_failure` | A database integrity constraint failed during cleanup. The constraint detail is logged at `WARNING` by the process that ran the purge: the worker, the CLI, or the web server for **Delete permanently**. |
 
 When more than one blocker applies, the first matching one is recorded. A host
 validator that raises `PurgeBlockedError` records its own code.
