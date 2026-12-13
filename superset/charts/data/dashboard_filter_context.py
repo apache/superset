@@ -344,20 +344,38 @@ def get_dashboard_filter_context(
     return context
 
 
+def fill_chart_form_data(
+    query_context: dict[str, Any], chart_form_data: object
+) -> None:
+    """Give a saved query context without form data the chart's own form data.
+
+    The chart's x-axis scopes a dashboard time range to its time columns; a
+    live request carries it, and so does dashboard warm-up
+    (``Slice.get_query_context``). The chart's form data is copied, not shared.
+    """
+    if isinstance(chart_form_data, dict) and not isinstance(
+        query_context.get("form_data"), dict
+    ):
+        query_context["form_data"] = dict(chart_form_data)
+
+
 def attach_dashboard_time_range(
     query_context: dict[str, Any],
     extra_form_data: dict[str, Any],
     filters: list[QueryObjectFilterClause] | None = None,
+    chart_form_data: dict[str, Any] | None = None,
 ) -> None:
     """Give the query context factory the dashboard time range and cross-filters.
 
     The factory applies the range to the chart's time columns, including the
     cross-filtered ones, and marks the unbounded filters it fills as extra. It
     reads both from the form data, since a query's own ``extra_form_data`` is
-    not part of the chart data schema.
+    not part of the chart data schema; a saved context without form data takes
+    ``chart_form_data``, the chart's own.
     """
     if not (time_range := extra_form_data.get("time_range")):
         return
+    fill_chart_form_data(query_context, chart_form_data)
     time_range_context: dict[str, Any] = {"time_range": time_range}
     if temporal_filters := [
         filter_

@@ -1010,6 +1010,7 @@ async def _get_chart_data(  # noqa: C901
                         query_context_json,
                         request.extra_form_data,
                         request.extra_form_data.get("filters"),
+                        effective_form_data,
                     )
 
                 # Create QueryContext from the saved context using the schema

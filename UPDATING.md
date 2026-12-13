@@ -624,7 +624,11 @@ assists people when migrating to a new version.
   read the chart form data's `granularity_sqla` as the query does. A query
   context that carries no chart form data, such as an API client posting only
   `queries`, gives the macros no x-axis: unless its query has a Time Column,
-  they apply the range to every time filter, as before. The legacy Explore view
+  they apply the range to every time filter, as before. A saved chart whose
+  query context has no form data takes the chart's own when a dashboard context
+  is applied to it, as dashboard warm-up does: GET chart data with
+  `filters_dashboard_id`, the dashboard Excel export, and MCP `get_chart_data`
+  and `get_chart_sql` with a time range. The legacy Explore view
   (`/explore/` POST) scopes the range with the datasource, as `/api/v1/explore/`
   does. Explore opened from a dashboard reads the chart's time columns from the
   new `time_scope` field of the Explore payload (`GET /api/v1/explore/`),

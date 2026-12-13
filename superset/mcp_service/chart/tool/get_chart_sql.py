@@ -276,7 +276,11 @@ def _sql_from_saved_query_context(
                         datasource_type,
                     )
                 attach_dashboard_time_range(
-                    qc_json, extra_form_data, extra_form_data.get("filters")
+                    qc_json,
+                    extra_form_data,
+                    extra_form_data.get("filters"),
+                    # The chart's saved params, as get_chart_data passes them.
+                    _resolve_effective_form_data(chart, None)[0],
                 )
             except (AttributeError, KeyError, TypeError) as ex:
                 return internal_error_response(
