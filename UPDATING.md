@@ -35,6 +35,16 @@ assists people when migrating to a new version.
   maximum `components_limit=100`). Follow `components_next_offset` with
   `components_offset` until null; `components_total` counts the scoped placements.
   Chart positions are not paginated by these controls.
+- A `time_shift` that cannot be parsed (for example `"not a shift"`) now raises
+  a validation error instead of being silently ignored. API callers that were
+  sending an unparseable shift and receiving unshifted data will now get an
+  error; fix the shift phrase (for example `"1 month ago"`) or omit it. An
+  empty `time_shift` remains a no-op. Month, quarter and year shifts are also
+  applied as calendar arithmetic per row rather than as a fixed day count
+  measured against the current date, so shifted timestamps around month and
+  leap boundaries may differ from before (2024-01-31 shifted by `"1 month"`
+  is 2024-02-29, not 2024-03-02).
+
 - Time comparison with the "Percentage change" calculation type divides by the
   absolute value of the earlier period, as Big Number with Time Comparison and
   the Table charts already do. Timeseries charts whose earlier period is negative

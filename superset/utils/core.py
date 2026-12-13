@@ -124,8 +124,10 @@ from superset.utils.backports import StrEnum
 from superset.utils.database import get_example_database
 from superset.utils.date_parser import (
     get_past_or_future,
+    is_constant_human_timedelta,
     is_parseable_human_timedelta,
     normalize_time_delta,
+    parse_human_timedelta,
 )
 from superset.utils.hashing import hash_from_dict, hash_from_str
 from superset.utils.pandas import detect_datetime_format
@@ -2210,16 +2212,24 @@ def _shift_dttm_series(series: pd.Series, time_shift: str) -> pd.Series:
     applies the calendar shift to each value with clamping, matching the
     time-comparison paths.
 
-    Phrases outside the ``<n> <unit> ago/later`` form are applied per
-    value through ``get_past_or_future``. A phrase nothing understands
-    raises instead of silently leaving the series unshifted, which would
-    present unshifted data as shifted.
+    Other constant phrases are applied per value through
+    ``get_past_or_future``. Anchor phrases such as ``"yesterday"`` are
+    not constant -- they resolve to a single timestamp (09:00 by
+    default) -- so they fall back to one shared delta measured against
+    the current time, preserving each row's time of day instead of
+    collapsing every row to that timestamp. A phrase nothing
+    understands raises instead of silently leaving the series
+    unshifted, which would present unshifted data as shifted. An empty
+    shift is a no-op, as in ``get_since_until``.
 
     :param series: Datetime series to shift.
     :param time_shift: Human-readable shift, e.g. ``"1 month"``.
     :return: The shifted series.
     :raises QueryObjectValidationError: If the shift cannot be parsed.
     """
+    if not time_shift.strip():
+        return series
+
     try:
         return series + pd.DateOffset(**normalize_time_delta(time_shift))
     except TimeDeltaAmbiguousError:
@@ -2227,6 +2237,9 @@ def _shift_dttm_series(series: pd.Series, time_shift: str) -> pd.Series:
 
     if not is_parseable_human_timedelta(time_shift):
         raise QueryObjectValidationError(f"Invalid time shift: {time_shift!r}")
+
+    if not is_constant_human_timedelta(time_shift):
+        return series + parse_human_timedelta(time_shift)
 
     def shift(value: pd.Timestamp) -> pd.Timestamp:
         if pd.isna(value):

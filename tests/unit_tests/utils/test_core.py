@@ -511,6 +511,39 @@ def test_normalize_dttm_col_with_unparseable_time_shift() -> None:
         normalize_dttm_col(df, dttm_cols)
 
 
+def test_normalize_dttm_col_with_anchor_time_shift() -> None:
+    """Anchor phrases shift every row by one shared delta.
+
+    "yesterday" resolves to a single timestamp (09:00 by default), so
+    applying it per row collapses every row to 09:00 on the previous
+    day. A shared delta preserves each row's time of day.
+    """
+    df = pd.DataFrame({"date_col": ["2024-01-15 08:00:00", "2024-01-15 20:00:00"]})
+    dttm_cols = (
+        DateColumn(
+            col_label="date_col",
+            timestamp_format="%Y-%m-%d %H:%M:%S",
+            time_shift="yesterday",
+        ),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert df["date_col"][1] - df["date_col"][0] == pd.Timedelta(hours=12)
+
+
+def test_normalize_dttm_col_with_empty_time_shift() -> None:
+    """An empty time_shift is a no-op, as in get_since_until."""
+    df = pd.DataFrame({"date_col": ["2024-01-15"]})
+    dttm_cols = (
+        DateColumn(col_label="date_col", timestamp_format="%Y-%m-%d", time_shift=""),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert df["date_col"][0].strftime("%Y-%m-%d") == "2024-01-15"
+
+
 def test_normalize_dttm_col_with_offset_and_time_shift() -> None:
     """Test with both offset and time shift."""
     df = pd.DataFrame({"date_col": ["2020-01-01", "2021-01-01", "2022-01-01"]})

@@ -1027,6 +1027,10 @@ def test_normalize_time_delta() -> None:
     # matching is case-insensitive and the result uses lowercase keys
     assert normalize_time_delta("1 QUARTER ago") == {"months": -3}
     assert normalize_time_delta("1 Year AGO") == {"years": -1}
+    # the ago/later suffix is optional; a bare phrase shifts forward
+    assert normalize_time_delta("1 month") == {"months": 1}
+    assert normalize_time_delta("2 years") == {"years": 2}
+    assert normalize_time_delta(" 1 quarter ") == {"months": 3}
 
     with pytest.raises(TimeDeltaAmbiguousError):
         normalize_time_delta("one year ago")
