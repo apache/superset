@@ -611,8 +611,8 @@ assists people when migrating to a new version.
   cannot be read with certainty: a dataset with a real `date`, `time` or `month`
   column loses this for an expression that uses that name unquoted, and quoting
   it (`"date"`) restores it. A dashboard Time Column override re-subjects only
-  the chart's time filter (its x-axis filter, else a filter on the Time Column,
-  else its first time filter); its other time filters keep their own subject and
+  the chart's time filter (on a temporal x-axis its x-axis filter, none when it has
+  none; otherwise a filter on the Time Column, else its first time filter); its other time filters keep their own subject and
   range, where every `TEMPORAL_RANGE` filter took the override's column before
   (the #36985 test
   `test_granularity_sqla_override_updates_temporal_range_filter_subject` asserts
