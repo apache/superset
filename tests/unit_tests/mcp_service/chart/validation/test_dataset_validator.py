@@ -18,6 +18,7 @@
 import pytest
 from pydantic import TypeAdapter
 
+from superset.mcp_service.chart.chart_utils import map_config_to_form_data
 from superset.mcp_service.chart.schemas import (
     ChartConfig,
     ColumnRef,
@@ -27,11 +28,15 @@ from superset.mcp_service.chart.schemas import (
     TableChartConfig,
     XYChartConfig,
 )
-from superset.mcp_service.chart.validation.dataset_validator import DatasetValidator
+from superset.mcp_service.chart.validation.dataset_validator import (
+    AmbiguousDatasetReferenceError,
+    DatasetValidator,
+)
 from superset.mcp_service.common.error_schemas import (
     ChartGenerationError,
     DatasetContext,
 )
+from superset.utils import json
 
 
 def _validate_sum(sql_type: str) -> list[ChartGenerationError]:
@@ -561,6 +566,56 @@ def test_delimited_column_references_reject_ambiguous_or_unknown_names(
     assert not valid
     assert error is not None
     assert error.error_type == error_type
+
+
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+@pytest.mark.parametrize("column_key", ["column", "col"])
+def test_raw_table_sort_uses_physical_column_names(
+    viz_type: str, column_key: str
+) -> None:
+    context = _dataset_with_columns("amount", "Region")
+    config = TableChartConfig.model_validate(
+        {
+            "viz_type": viz_type,
+            "columns": [{"name": "[amount]"}, {"name": "Region"}],
+            "sort_by": ["[amount]", {column_key: '"region"', "ascending": True}],
+        }
+    )
+    normalized = DatasetValidator.normalize_column_names(config, context.id, context)
+    form_data = map_config_to_form_data(normalized, include_disabled=True)
+
+    assert form_data["all_columns"] == ["amount", "Region"]
+    assert [json.loads(key) for key in form_data["order_by_cols"]] == [
+        ["amount", False],
+        ["Region", True],
+    ]
+
+
+def test_raw_table_sort_rejects_ambiguous_column() -> None:
+    context = _dataset_with_columns("amount", "Amount")
+    config = TableChartConfig(
+        columns=[ColumnRef(name="amount")], sort_by=["[AMOUNT]"], query_mode="raw"
+    )
+    with pytest.raises(AmbiguousDatasetReferenceError):
+        DatasetValidator.normalize_column_names(config, context.id, context)
+
+
+def test_table_sort_preserves_aggregate_label() -> None:
+    context = _dataset_with_columns("amount")
+    config = TableChartConfig(
+        columns=[ColumnRef(name="amount", aggregate="SUM", label="[amount]")],
+        sort_by=["[amount]"],
+    )
+    normalized = DatasetValidator.normalize_column_names(config, context.id, context)
+    assert normalized.sort_by == ["[amount]"]
+
+
+def test_table_sort_preserves_explicit_saved_metric() -> None:
+    context = _dataset_with_columns("amount")
+    key = SortByConfig(column="[amount]", saved_metric=True)
+    config = TableChartConfig(columns=[ColumnRef(name="amount")], sort_by=[key])
+    normalized = DatasetValidator.normalize_column_names(config, context.id, context)
+    assert normalized.sort_by == [key]
 
 
 def test_saved_metric_names_are_literal() -> None:

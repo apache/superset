@@ -887,9 +887,15 @@ def test_saved_query_fallback_rejects_malformed_native_order() -> None:
         resolve_gantt_query_fields(form_data)
 
 
-def test_direct_gantt_mapping_resolves_delimited_time_columns() -> None:
+@pytest.mark.parametrize(
+    ("options", "subject"),
+    [({}, "Start_Time"), ({"temporal_column": '"end_time"'}, "End_Time")],
+)
+def test_direct_gantt_mapping_resolves_delimited_time_columns(
+    options: dict[str, str], subject: str
+) -> None:
     config = _config(
-        start_time={"name": "[start_time]"}, end_time={"name": '"end_time"'}
+        start_time={"name": "[start_time]"}, end_time={"name": '"end_time"'}, **options
     )
     with patch.object(
         DatasetValidator, "_get_dataset_context", return_value=_dataset_context()
@@ -897,7 +903,20 @@ def test_direct_gantt_mapping_resolves_delimited_time_columns() -> None:
         form_data = map_config_to_form_data(config, dataset_id=1)
     assert form_data["start_time"] == "Start_Time"
     assert form_data["end_time"] == "End_Time"
-    assert any(f["subject"] == "Start_Time" for f in form_data["adhoc_filters"])
+    assert [f["subject"] for f in form_data["adhoc_filters"]] == [subject]
+
+
+def test_direct_gantt_mapping_rejects_ambiguous_time_column() -> None:
+    config = _config(start_time={"name": "[STARTEDAT]"}, end_time={"name": "EndedAt"})
+    with (
+        patch.object(
+            DatasetValidator,
+            "_get_dataset_context",
+            return_value=_ambiguous_dataset_context(),
+        ),
+        pytest.raises(ValueError, match="is ambiguous"),
+    ):
+        map_config_to_form_data(config, dataset_id=1)
 
 
 @pytest.mark.parametrize(

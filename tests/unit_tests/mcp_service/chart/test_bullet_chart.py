@@ -788,8 +788,14 @@ def test_bullet_dataset_normalization_canonicalizes_every_reference() -> None:
     assert normalized.model_fields_set == config.model_fields_set
 
 
-@pytest.mark.parametrize("validate_first", [True, False], ids=["generate", "direct"])
-def test_bullet_delimited_columns_reach_mapped_form_data(validate_first: bool) -> None:
+@pytest.mark.parametrize(
+    ("validate_first", "temporal_column"),
+    [(True, '"orderdate"'), (False, '"orderdate"'), (False, "OrderDate")],
+    ids=["generate", "direct", "direct-canonical-date"],
+)
+def test_bullet_delimited_columns_reach_mapped_form_data(
+    validate_first: bool, temporal_column: str
+) -> None:
     context = DatasetContext(
         id=7,
         table_name="sales",
@@ -807,7 +813,7 @@ def test_bullet_delimited_columns_reach_mapped_form_data(validate_first: bool) -
         chart_type="bullet",
         metric={"name": "[amount]", "aggregate": "SUM", "label": "[Total]"},
         dimensions=[{"name": '"region"', "label": "Area"}],
-        temporal_column='"orderdate"',
+        temporal_column=temporal_column,
         filters=[{"column": "[status]", "op": "=", "value": "active"}],
         order_by=[{"column": "Area", "ascending": True}],
     )
