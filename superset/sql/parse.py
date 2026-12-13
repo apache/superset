@@ -32,6 +32,7 @@ import sqlglot
 from flask import current_app, has_app_context
 from jinja2 import nodes, Template
 from sqlglot import exp
+from sqlglot.dialects.athena import Athena
 from sqlglot.dialects.bigquery import BigQuery
 from sqlglot.dialects.dialect import (
     Dialect,
@@ -179,9 +180,15 @@ def _check_script_length(script: str, engine: str | None) -> None:
 
 
 # mapping between DB engine specs and sqlglot dialects
+#
+# Athena is referenced by class (rather than ``Dialects.ATHENA``) so its module is
+# imported eagerly. sqlglot registers a dialect when its class is created, before the
+# rest of the module (e.g. ``_TrinoTokenizer``, used by ``Athena.Tokenizer``) has
+# executed. With lazy loading, a concurrent request can resolve the registered but
+# half-initialized dialect and fail with ``NameError: _TrinoTokenizer``.
 SQLGLOT_DIALECTS = {
     "base": Dialects.DIALECT,
-    "awsathena": Dialects.ATHENA,
+    "awsathena": Athena,
     "bigquery": Dialects.BIGQUERY,
     "datastore": Dialects.BIGQUERY,
     "cfwae": "cfwae",

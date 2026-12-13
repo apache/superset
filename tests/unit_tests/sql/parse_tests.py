@@ -6295,6 +6295,23 @@ def test_sanitize_clause(sql: str, expected: str | Exception, engine: str) -> No
             sanitize_clause(sql, engine)
 
 
+def test_sanitize_clause_athena_dialect_fully_imported() -> None:
+    """
+    Regression test: sqlglot registers ``Athena`` before its module-level
+    ``_TrinoTokenizer`` is defined, so the dialect must be imported eagerly to avoid
+    ``NameError: name '_TrinoTokenizer' is not defined`` under concurrent first use.
+    """
+    import sys
+
+    from sqlglot.dialects.athena import Athena
+
+    from superset.sql.parse import SQLGLOT_DIALECTS
+
+    assert SQLGLOT_DIALECTS["awsathena"] is Athena
+    assert hasattr(sys.modules["sqlglot.dialects.athena"], "_TrinoTokenizer")
+    assert sanitize_clause("col = 'a'", "awsathena") == "col = 'a'"
+
+
 @pytest.mark.parametrize(
     "engine",
     ["postgresql", "redshift", "cockroachdb", "netezza", "hana", "base", "mysql"],
