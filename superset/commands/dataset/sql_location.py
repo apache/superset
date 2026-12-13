@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 from typing import Any, TYPE_CHECKING
 
+from superset.connectors.sqla.models import SqlaTable
 from superset.models.helpers import template_params_for_access_check
 from superset.sql.parse import process_jinja_sql
 
@@ -42,7 +43,8 @@ def derive_catalog_schema_from_sql(  # noqa: C901
     caller keeps the catalog and schema it was given: the SQL fails to render or
     parse, is not a plain read, changes the default schema, quotes a table
     location (whose identity may be case-sensitive), references no table or an
-    unqualified one, or spans more than one location. A derived catalog of
+    unqualified one, spans more than one location, or names a location longer
+    than the dataset's columns hold. A derived catalog of
     ``None`` means the SQL named only the schema, so the caller's catalog stands.
 
     The SQL is rendered with the params chart execution exposes, so the derived
@@ -108,6 +110,21 @@ def derive_catalog_schema_from_sql(  # noqa: C901
             "Keeping submitted dataset schema because the SQL spans "
             "multiple catalog/schema locations"
         )
+    elif _exceeds_column_length(*(location := next(iter(locations)))):
+        logger.debug(
+            "Keeping submitted dataset schema because the SQL names a "
+            "location longer than the dataset can store"
+        )
     else:
-        return next(iter(locations))
+        return location
     return None
+
+
+def _exceeds_column_length(catalog: str | None, schema: str | None) -> bool:
+    """Whether the location won't fit the dataset's catalog or schema column."""
+    return any(
+        value is not None
+        and (length := getattr(SqlaTable, column).type.length) is not None
+        and len(value) > length
+        for column, value in (("catalog", catalog), ("schema", schema))
+    )

@@ -721,6 +721,26 @@ def test_update_virtual_dataset_keeps_schema_when_sql_names_none(
     assert raise_for_access.call_args.kwargs["schema"] == (schema or "public")
 
 
+def test_update_virtual_dataset_keeps_schema_when_derived_one_is_too_long(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A derived schema longer than the column holds isn't written in: the
+    stored location stands and the SQL is still authorized.
+    """
+    mock_dataset_dao, _, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+
+    long_schema = "a" * 256
+    sql = "SELECT * FROM " + long_schema + ".orders"  # noqa: S608
+
+    UpdateDatasetCommand(1, {"sql": sql}).run()
+
+    assert "schema" not in _updated_attributes(mock_dataset_dao)
+    assert raise_for_access.call_args.kwargs["schema"] == "public"
+
+
 def test_update_virtual_dataset_metadata_edit_does_not_derive_schema(
     mocker: MockerFixture,
 ) -> None:
