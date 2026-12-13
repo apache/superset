@@ -72,7 +72,6 @@ export default function transformProps(
       columnFormats = {},
       currencyCodeColumn,
       metrics: datasourceMetrics,
-      columns: datasourceColumns,
       verboseMap,
     },
     theme,
@@ -210,26 +209,12 @@ export default function transformProps(
   const { onContextMenu } = hooks;
 
   const defaultColorFormatters = [] as ColorFormatters;
-  const knownOtherColumns = !secondaryMetricDisplay
-    ? new Set<string>([
-        ...Object.keys(data[0] ?? {}),
-        ...metrics.map(m => m.metric_name),
-        ...(datasourceColumns || []).map(c => c.column_name),
-      ])
-    : undefined;
-  knownOtherColumns?.delete(metricName);
-
   const activeConditionalFormatting = secondaryMetricDisplay
     ? conditionalFormatting
-    : conditionalFormatting?.filter((rule: ConditionalFormattingConfig) => {
-        if (!rule.column || rule.column === metricName) {
-          return true;
-        }
-        if (rule.column === COMPLIANCE_RATIO_COLUMN) {
-          return false;
-        }
-        return !knownOtherColumns?.has(rule.column);
-      });
+    : conditionalFormatting?.filter(
+        (rule: ConditionalFormattingConfig) =>
+          rule.column !== COMPLIANCE_RATIO_COLUMN || rule.column === metricName,
+      );
   const formatterData =
     secondaryMetricDisplay && !hasLiteralRatioMetric && data.length > 0
       ? [
