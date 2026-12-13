@@ -278,6 +278,8 @@ def test_chart_settings_are_not_column_mentions(params: dict[str, Any]) -> None:
         {"source": "line", "target": "other"},
         {"source_category": "line", "target_category": "other"},
         {"x_axis_sort": "line"},
+        {"legacy_order_by": "line"},
+        {"orderby": "line"},
         {"spatial": {"type": "latlong", "latCol": "line", "lonCol": "other"}},
         {"tooltip_columns": ["line"]},
         {"metrics_b": ["line"]},
