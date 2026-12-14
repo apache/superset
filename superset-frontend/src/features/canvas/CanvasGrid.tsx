@@ -26,8 +26,10 @@ import type {
 } from 'src/core/canvas/types';
 import { t } from '@apache-superset/core/translation';
 import { css, styled } from '@apache-superset/core/theme';
+import { Loading } from '@superset-ui/core/components';
 import { ErrorBoundary } from 'src/components/ErrorBoundary';
 import { useWidgetRenderers } from 'src/core';
+import { useExtensionsLoading } from 'src/extensions/useExtensionsReady';
 import CanvasGridSurface from './CanvasGridSurface';
 import type { CanvasLayout } from './useCanvasLayout';
 import { CanvasDefinitionResult, DraftChange } from './types';
@@ -226,6 +228,7 @@ export default function CanvasGrid({
   versionUuid,
 }: CanvasGridProps) {
   const getRenderer = useWidgetRenderers();
+  const extensionsLoading = useExtensionsLoading();
   const log = useCanvasLogger(canvasId, {
     isDraft: Boolean(draftToken),
     versionUuid,
@@ -429,6 +432,9 @@ export default function CanvasGrid({
 
     const Renderer = getRenderer(widgetType);
     if (Renderer === undefined) {
+      // While extensions load, the type may be one of theirs on its way: the
+      // placement shows it loading, as a widget shows its data loading.
+      if (extensionsLoading) return <Loading position="inline-centered" />;
       // Its extension isn't loaded on this page, say: the type id means
       // nothing to a viewer.
       return (

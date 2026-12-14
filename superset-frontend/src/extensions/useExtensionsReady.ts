@@ -40,3 +40,17 @@ export function useExtensionsReady(): boolean {
       ExtensionsLoader.getInstance().isReady(),
   );
 }
+
+/**
+ * Host-internal only: whether extensions are loading right now, so UI that
+ * shows what one contributes, such as a canvas placement of its widget type,
+ * can show it loading rather than missing. Unlike `useExtensionsReady`, it is
+ * false where no load is under way, so nothing waits on one that never
+ * starts.
+ */
+export function useExtensionsLoading(): boolean {
+  return useSyncExternalStore(
+    onChange => ExtensionsLoader.getInstance().onReady(onChange),
+    () => ExtensionsLoader.getInstance().isLoading(),
+  );
+}

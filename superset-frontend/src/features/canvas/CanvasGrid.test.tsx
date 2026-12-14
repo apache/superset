@@ -18,12 +18,14 @@
  */
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import {
+  act,
   fireEvent,
   render as baseRender,
   screen,
   within,
 } from 'spec/helpers/testing-library';
 import { registerWidgetRenderer } from 'src/core';
+import ExtensionsLoader from 'src/extensions/ExtensionsLoader';
 import { BUILTIN_RENDERERS } from './builtinRenderers';
 import CanvasGrid, {
   emptyScopeValues,
@@ -229,6 +231,33 @@ test('shows placeholders for unavailable widgets and unregistered types', () => 
 
   // One for the missing widget, one for the type with no renderer.
   expect(screen.getAllByText('This widget is unavailable')).toHaveLength(2);
+});
+
+test('a type with no renderer shows loading while extensions load, and unavailable once they have', () => {
+  const loader = ExtensionsLoader.getInstance();
+  const loading = jest.spyOn(loader, 'isLoading').mockReturnValue(true);
+  let settle = () => {};
+  const onReady = jest.spyOn(loader, 'onReady').mockImplementation(listener => {
+    settle = listener;
+    return () => {};
+  });
+  try {
+    renderGrid();
+
+    // The missing widget says so at once; the type may be an extension's on
+    // its way.
+    expect(screen.getAllByText('This widget is unavailable')).toHaveLength(1);
+    expect(screen.getByTestId('loading-indicator')).toBeInTheDocument();
+
+    loading.mockReturnValue(false);
+    act(() => settle());
+
+    expect(screen.getAllByText('This widget is unavailable')).toHaveLength(2);
+    expect(screen.queryByTestId('loading-indicator')).not.toBeInTheDocument();
+  } finally {
+    loading.mockRestore();
+    onReady.mockRestore();
+  }
 });
 
 test('filter values reach the nodes in the filter scope', () => {

@@ -165,6 +165,16 @@ class ExtensionsLoader {
   }
 
   /**
+   * Whether a first initializeExtensions() call is under way: started, and
+   * neither settled nor past the readiness timeout. False before any call,
+   * and so wherever none is made, as with extensions off or before a user
+   * signs in, where nothing would end the wait.
+   */
+  public isLoading(): boolean {
+    return this.initializationPromise !== null && !this.ready;
+  }
+
+  /**
    * Subscribes to the ready transition (fires at most once — readiness never
    * reverts to false once reached, even across a failed-then-retried load).
    * Returns an unsubscribe function.
