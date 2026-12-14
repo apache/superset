@@ -519,14 +519,14 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "compact_description_chars": 54,
-      "description_chars": 581,
+      "compact_description_chars": 290,
+      "description_chars": 323,
       "entry_bytes": {
-        "structured": 5261,
-        "text_only": 1456
+        "structured": 2370,
+        "text_only": 918
       },
-      "input_schema_bytes": 610,
-      "output_schema_bytes": 3789
+      "input_schema_bytes": 335,
+      "output_schema_bytes": 1436
     },
     "get_chart_preview": {
       "annotations": {
@@ -1683,12 +1683,12 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 706000,
-      "text_only": 292114
+      "structured": 703109,
+      "text_only": 291576
     },
     "compact_catalog_bytes": {
-      "structured": 631012,
-      "text_only": 217126
+      "structured": 628631,
+      "text_only": 217098
     },
     "largest_entry": {
       "structured": {

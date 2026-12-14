@@ -20,7 +20,6 @@ MCP tool: get_chart_performance
 """
 
 import logging
-from typing import Any
 
 from fastmcp import Context
 from flask import current_app
@@ -39,47 +38,10 @@ from superset.mcp_service.utils.tool_errors import (
     internal_error_response,
     report_tool_error,
 )
-from superset.utils import chart_cache_stats
 from superset.utils.cache import effective_cache_timeout
 from superset.utils.core import DatasourceType
-from superset.utils.log import DBEventLogger
 
 logger = logging.getLogger(__name__)
-
-QUERY_MS_NOTE = (
-    "query_ms is Superset's wall-clock time fetching from the datasource, not "
-    "warehouse execution time."
-)
-
-
-def _stats_notes(stats: dict[str, Any], window_days: int) -> list[str]:
-    """Caveats on how complete the request stats are."""
-    notes = []
-    if stats["id_capped"]:
-        notes.append(
-            f"Only the newest {chart_cache_stats.SCAN_CAP} log rows were scanned, "
-            "so the window covered may be shorter than window_days; see "
-            "covered_from."
-        )
-    if not stats["requests"]:
-        notes.append(
-            f"No {chart_cache_stats.CHART_DATA_ACTION} rows for this chart in the "
-            f"last {window_days} days: it was not requested, or the logs table "
-            "was pruned."
-        )
-    elif not stats["requests_with_query_details"]:
-        notes.append(
-            "The rows lack the optional query_ms/cache_age_s fields (from "
-            "apache/superset PR #47121), so only request counts are available."
-        )
-    if stats["async_submitted_requests"]:
-        notes.append(
-            "Some requests ran async (GLOBAL_ASYNC_QUERIES): their queries have "
-            "no query_ms, so cache_miss_query_ms_total undercounts. Without "
-            "apache/superset PR #47176 their read-back rows count as hits, so "
-            "the hit rate is approximate."
-        )
-    return notes
 
 
 @tool(
@@ -95,22 +57,17 @@ def _stats_notes(stats: dict[str, Any], window_days: int) -> list[str]:
 async def get_chart_performance(
     request: GetChartPerformanceRequest, ctx: Context
 ) -> ChartPerformance | ChartError:
-    """Get a chart's cache settings and recent request stats.
+    """Get a chart's data cache settings.
 
-    Returns, first, the engine time spent on cache misses and the cache hit
-    rate over recent chart data requests (admins only, from the event log,
-    read within window_days, max_rows and the newest 200,000 log rows), then
-    the effective data cache timeout and where it is set (chart, dataset or
-    its database, DATA_CACHE_CONFIG or CACHE_DEFAULT_TIMEOUT), the cache
-    backend type and caveats. Read-only; runs no chart query.
+    Returns the effective data cache timeout and where it is set (chart,
+    dataset or its database, DATA_CACHE_CONFIG or CACHE_DEFAULT_TIMEOUT), the
+    cache backend type and caveats. Read-only; runs no chart query.
 
     Example usage:
     ```json
-    {"identifier": 123, "window_days": 7}
+    {"identifier": 123}
     ```
     """
-    from superset import security_manager
-
     await ctx.info("Chart performance: identifier=%s" % (request.identifier,))
     try:
         with event_logger.log_context(action="mcp.get_chart_performance.lookup"):
@@ -137,7 +94,7 @@ async def get_chart_performance(
             config,
         )
         backend = str(config["DATA_CACHE_CONFIG"].get("CACHE_TYPE", "NullCache"))
-        notes = [QUERY_MS_NOTE]
+        notes: list[str] = []
         if backend == "NullCache":
             notes.append(
                 "DATA_CACHE_CONFIG uses NullCache: chart results are not cached, "
@@ -149,25 +106,9 @@ async def get_chart_performance(
             "a forced refresh bypasses the cache."
         )
 
-        stats = None
-        if not security_manager.is_admin():
-            notes.append("Request stats are available to admins only.")
-        elif not isinstance(event_logger, DBEventLogger):
-            notes.append(
-                "A custom EVENT_LOGGER is in use, so the logs table may not hold "
-                "chart data requests; request stats were not read."
-            )
-        else:
-            with event_logger.log_context(action="mcp.get_chart_performance.logs"):
-                stats = chart_cache_stats.chart_request_stats(
-                    chart.id, request.window_days, request.max_rows
-                )
-            notes.extend(_stats_notes(stats, request.window_days))
-
         return ChartPerformance(
             chart_id=chart.id,
             chart_name=chart.slice_name,
-            request_stats=stats,
             cache_timeout=timeout,
             cache_timeout_source=source,
             cache_backend=backend,
