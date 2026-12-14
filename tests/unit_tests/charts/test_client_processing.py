@@ -7768,4 +7768,41 @@ def test_pivot_table_v2_maps_overlapping_verbose_names_once() -> None:
         datasource,
         apply_number_format=False,
     )
-    assert result.to_numpy().sum() == 3
+    assert result.index.get_level_values(0).tolist() == ["a", "b"]
+    assert result[("Revenue",)].tolist() == [1, 2]
+
+
+def test_pivot_table_v2_keeps_an_adhoc_max_rollup_under_its_verbose_name() -> None:
+    """A MAX metric and a column axis whose labels have verbose names.
+
+    The metric keeps its MAX rollup reducer, and the column dimension is found,
+    once both labels arrive under their verbose names.
+    """
+    datasource = MagicMock()
+    datasource.data = {"verbose_map": {"peak": "Peak Sales", "year": "Year"}}
+    df = pd.DataFrame(
+        {"region": ["east", "east"], "Year": ["2020", "2021"], "Peak Sales": [1, 3]}
+    )
+    result = pivot_table_v2(
+        df,
+        {
+            "metrics": [
+                {
+                    "expressionType": "SIMPLE",
+                    "aggregate": "MAX",
+                    "column": {"column_name": "sales"},
+                    "label": "peak",
+                }
+            ],
+            "groupbyRows": ["region"],
+            "groupbyColumns": [
+                {"expressionType": "SQL", "sqlExpression": "year", "label": "year"}
+            ],
+            "rowTotals": True,
+            "showValuesAs": "percent_row",
+        },
+        datasource,
+        apply_number_format=False,
+    )
+    # Divided by the row's MAX (3); a SUM rollup would divide by 4.
+    assert result.loc[("east",), ("Peak Sales", "2020")] == pytest.approx(1 / 3)

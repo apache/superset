@@ -178,9 +178,7 @@ def split_grouping_sets_levels(
     return leaf, levels
 
 
-def get_metric_rollup_reducers(
-    metrics: list[Any], verbose_map: Optional[dict[str, Any]] = None
-) -> dict[str, str]:
+def get_metric_rollup_reducers(metrics: list[Any]) -> dict[str, str]:
     """Map each metric's label to the reducer that rolls its cells up."""
     reducers: dict[str, str] = {}
     for metric in metrics:
@@ -189,7 +187,7 @@ def get_metric_rollup_reducers(
             reducer = _ROLLUP_REDUCERS.get(
                 metric.get("aggregate") or "", DEFAULT_ROLLUP_REDUCER
             )
-        reducers[get_metric_name(metric, verbose_map)] = reducer
+        reducers[get_metric_name(metric)] = reducer
     return reducers
 
 
@@ -1492,7 +1490,12 @@ def pivot_table_v2(
                 form_data["metrics"]
             ).items()
         },
-        "rollup_levels": rollup_levels,
+        # The GROUPING() markers keep the raw labels (``verbose_map`` never
+        # renames them), so key each level by the frame names its rows use.
+        "rollup_levels": {
+            frozenset(frame_label(name) for name in grouped): level
+            for grouped, level in rollup_levels.items()
+        },
     }
 
     pivoted = pivot_df(df, **pivot_options)
