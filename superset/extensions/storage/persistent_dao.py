@@ -623,6 +623,13 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
             ttl_seconds=SET_LOCK_TTL_SECONDS,
             extension_id=extension_id,
         ):
+            if frontend_cap is not None:
+                # A REST request has read the metadata database before
+                # getting here (loading the user, at least). End that
+                # transaction so the select below is not answered from a
+                # snapshot older than a backend write to this key; the
+                # request has no pending work of its own yet.
+                db.session.commit()  # pylint: disable=consider-using-transaction
             entry = (
                 db.session.query(ExtensionStorage)
                 .filter(
