@@ -156,7 +156,8 @@ class CeleryConfig:
   at least three times the interval.
 - The same job fails pending tasks that no worker picked up within `GTF_QUEUED_TASK_TIMEOUT`
   seconds (default `3600`; `None` or `0` turns this off). Set it above the longest Celery queue
-  backlog you expect.
+  backlog you expect. Task creation times are stored in local time, so web servers and workers
+  must use the same timezone.
 - Run `reap_orphaned_tasks` often (every minute) and `prune_tasks` rarely, since pruning is a
   heavier delete.
 
@@ -206,8 +207,8 @@ docker run --rm -p 8080:8080 \
   apache/superset:<tag> /app/docker/entrypoints/run-websocket.sh
 ```
 
-With `docker compose`, use the opt-in `websocket` profile:
-`docker compose --profile websocket up superset-websocket`.
+With `docker compose`, use the opt-in `websocket` profile in `docker-compose-non-dev.yml`:
+`docker compose -f docker-compose-non-dev.yml --profile websocket up superset-websocket`.
 
 The server must connect to the same Redis or Valkey as `DISTRIBUTED_COORDINATION_CONFIG`. These
 values must match between Superset and the server:
@@ -222,7 +223,8 @@ To rotate the signing key, set the server's `PREVIOUS_JWT_SECRET` to the old key
 sides the new one as `WEBSOCKET_JWT_SECRET` / `JWT_SECRET`.
 
 For production, also set `ALLOWED_ORIGINS` to your Superset origin, and set connection limits
-(`maxTotalConnections`, `maxConnectionsPerChannel`, `maxPendingConnections`). The
+(`MAX_TOTAL_CONNECTIONS`, `MAX_CONNECTIONS_PER_CHANNEL` and `MAX_PENDING_CONNECTIONS`, or
+`maxTotalConnections` and so on in `config.json`). The
 [WebSocket server README](https://github.com/apache/superset/blob/master/superset-websocket/README.md)
 lists every option, the Redis TLS and Sentinel settings, and the health check.
 
