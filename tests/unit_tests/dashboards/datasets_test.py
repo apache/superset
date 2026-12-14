@@ -26,6 +26,7 @@ from unittest.mock import MagicMock, patch, PropertyMock
 import pyarrow as pa
 import pytest
 from flask import g
+from sqlalchemy.exc import DatabaseError, DBAPIError
 from superset_core.semantic_layers.types import Dimension, Grains
 
 from superset import security_manager
@@ -2375,3 +2376,83 @@ def test_dashboard_datasets_non_guest_semantic_labels_unchanged(
     else:
         assert "verbose_map" not in payload
         mock_implementation.get_dimensions.assert_not_called()
+
+
+def _snowflake_no_default_role_error(*, engine_error: bool) -> DBAPIError:
+    """The driver failure raised when a Snowflake user has no default role."""
+    ex = DatabaseError(
+        "SELECT 1",
+        None,
+        Exception(
+            "390194 (08001): None: Failed to connect to DB: "
+            "acct.snowflakecomputing.com:443. No default role has been "
+            "assigned to the user, contact a local system administrator to "
+            "assign a default role and retry."
+        ),
+    )
+    if engine_error:
+        ex._superset_database_engine_error = True  # type: ignore[attr-defined]
+    return ex
+
+
+def test_dashboard_datasets_database_connection_error_is_a_422(
+    client: Any, full_api_access: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A misconfigured analytics database yields a 422 and a warning, not a 500."""
+    table: SqlaTable = _labelled_table()
+    chart: Slice = _chart(11, table, groupby=["region"], metrics=["revenue"])
+    dashboard: Dashboard = Dashboard(
+        id=17, slices=[chart], published=True, viewers=[_viewer(1)]
+    )
+
+    with (
+        _as_regular_user(admin=True),
+        patch.object(
+            SqlaTable,
+            "select_star",
+            new_callable=PropertyMock,
+            side_effect=_snowflake_no_default_role_error(engine_error=True),
+        ),
+        caplog.at_level("WARNING", logger="superset.dashboards.api"),
+    ):
+        call: _DatasetsCall = _get_datasets(client, dashboard)
+
+    assert call.response.status_code == 422
+    assert call.response.json["message"] == (
+        "There was an error connecting to the database"
+    )
+    assert "snowflakecomputing" not in call.response.get_data(as_text=True)
+    assert any(
+        record.levelname == "WARNING" and "build its datasets" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_dashboard_datasets_unmarked_database_error_is_not_downgraded(
+    client: Any, full_api_access: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Only errors from a Database model engine are converted to a 422."""
+    table: SqlaTable = _labelled_table()
+    chart: Slice = _chart(11, table, groupby=["region"], metrics=["revenue"])
+    dashboard: Dashboard = Dashboard(
+        id=17, slices=[chart], published=True, viewers=[_viewer(1)]
+    )
+
+    with (
+        _as_regular_user(admin=True),
+        patch.object(
+            SqlaTable,
+            "select_star",
+            new_callable=PropertyMock,
+            side_effect=_snowflake_no_default_role_error(engine_error=False),
+        ),
+        caplog.at_level("WARNING"),
+    ):
+        call: _DatasetsCall = _get_datasets(client, dashboard)
+
+    # Left to the generic handler, which keeps reporting it at ERROR level.
+    assert call.response.status_code == 422
+    assert not any(
+        "build its datasets" in record.getMessage() for record in caplog.records
+    )
+    assert any(record.levelname == "ERROR" for record in caplog.records)
