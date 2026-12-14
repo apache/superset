@@ -580,6 +580,98 @@ def _reject_view(mocker: MockerFixture) -> _RejectView:
     return _RejectView(provider, cache, view, time, region)
 
 
+@pytest.mark.parametrize("warm_cache", [False, True])
+@pytest.mark.parametrize("fault_type", [RuntimeError, ValueError])
+def test_evidence_fault_keeps_advisory_choices_and_grain_restrictions(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    warm_cache: bool,
+    fault_type: type[Exception],
+) -> None:
+    """Failed evidence cannot hide members, grant grains or reuse cached guidance."""
+    setup: _RejectView = _reject_view(mocker)
+    setup.provider.get_metrics.return_value = {Metric("m", "m", pa.int64(), "COUNT(*)")}
+    setup.provider.get_compatible_dimensions.return_value = {setup.time}
+    if warm_cache:
+        setup.provider.get_compatibility_evidence.return_value = CompatibilityEvidence(
+            "known", 60_000
+        )
+        cached_response: TestResponse = client.post(
+            "/api/v1/datasource/semantic_view/73/compatible",
+            json={"selected_dimensions": ["time", "region"]},
+        )
+        assert cached_response.status_code == 200
+        assert cached_response.json is not None
+        assert cached_response.json["result"]["compatible_dimensions"] == ["time"]
+        setup.cache.get.return_value = setup.cache.set.call_args.args[1]
+        setup.cache.set.reset_mock()
+
+    marker: str = "provider-private-evidence-detail"
+    setup.provider.get_compatibility_evidence.side_effect = fault_type(marker)
+    response: TestResponse = client.post(
+        "/api/v1/datasource/semantic_view/73/compatible",
+        json={"selected_dimensions": ["time", "region"]},
+    )
+
+    assert response.status_code == 200
+    assert response.json is not None
+    assert response.json["result"]["compatibility_evidence"]["quality"] == "unknown"
+    assert response.json["result"]["compatibility_evidence"]["valid_for_ms"] == 0
+    assert response.json["result"]["compatible_dimensions"] == ["region", "time"]
+    assert response.json["result"]["compatible_metrics"] == ["m"]
+    assert response.json["result"]["dimension_support"]["time"] == {
+        "grains": ["P1M"],
+        "allows_default_grain": False,
+        "omitted_grain": "reject",
+        "ungrained_filter": "reject",
+    }
+    assert setup.provider.get_compatible_metrics.call_args.args[1] == {
+        DimensionSelection(setup.region)
+    }
+    assert setup.provider.get_compatible_dimensions.call_args.args[1] == {
+        DimensionSelection(setup.region)
+    }
+    setup.cache.set.assert_not_called()
+    assert marker not in response.get_data(as_text=True)
+    assert marker not in caplog.text
+    assert "Semantic provider compatibility evidence unavailable" in caplog.text
+    assert fault_type.__name__ in caplog.text
+
+
+@pytest.mark.parametrize("kind", ["oauth", "cancel", "worker_timeout", "security"])
+def test_evidence_read_preserves_host_signals(
+    app: Flask, mocker: MockerFixture, kind: str
+) -> None:
+    """Advisory evidence must not swallow authorization or execution control."""
+    from billiard.exceptions import SoftTimeLimitExceeded
+
+    from superset.exceptions import (
+        OAuth2TokenRefreshError,
+        SupersetCancelQueryException,
+    )
+
+    control: Exception = {
+        "security": SupersetSecurityException(
+            SupersetError(
+                message="Denied",
+                error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+                level=ErrorLevel.WARNING,
+            )
+        ),
+        "oauth": OAuth2TokenRefreshError(),
+        "cancel": SupersetCancelQueryException(),
+        "worker_timeout": SoftTimeLimitExceeded(),
+    }[kind]
+    setup: _RejectView = _reject_view(mocker)
+    setup.provider.get_compatibility_evidence.side_effect = control
+    captured: pytest.ExceptionInfo[Exception]
+    with app.app_context(), pytest.raises(type(control)) as captured:
+        setup.view.get_compatibility_evidence()
+    assert captured.value is control
+
+
 def test_compatible_skips_unpinned_reject_dimension(
     client: FlaskClient,
     full_api_access: None,

@@ -82,6 +82,7 @@ from superset.semantic_layers.exceptions import (
     execute_semantic_query,
     normalize_provider_request_errors,
     provider_code,
+    read_compatibility_evidence,
     SemanticLayerQueryRejectedError,
 )
 from superset.semantic_layers.execution import (
@@ -1070,8 +1071,9 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
 
     def get_compatibility_evidence(self) -> CompatibilityEvidence | None:
         """Read the declared SDK capability without exposing provider internals."""
-        with provider_code():
-            return self.implementation.get_compatibility_evidence()
+        return read_compatibility_evidence(
+            self.implementation, DiscoveryTarget.of(self)
+        )
 
     def advisory_dimension_names(
         self,
