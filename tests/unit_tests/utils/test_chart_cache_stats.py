@@ -145,3 +145,21 @@ def test_summarize_chart_requests_async_read_back_and_legacy() -> None:
     assert old["requests"] == 1
     assert old["read_back_requests"] == 0
     assert (old["cached_queries"], old["executed_queries"]) == (1, 0)
+
+
+def test_summarize_chart_requests_async_read_back_logged_as_string() -> None:
+    # The marker arrives as the query arg ``async_read_back=true``, so the event
+    # logger records the string "true" (see test_data_logs_async_read_back_marker).
+    now = datetime(2026, 1, 1)
+    submitted = (now, json.dumps({"async_submitted": True}))
+    read_back = (
+        now,
+        json.dumps({"async_read_back": "true", "cache_age_s": [5], "query_ms": [None]}),
+    )
+
+    stats = stats_utils.summarize_chart_requests([submitted, read_back], 7, 10)
+
+    assert stats["requests"] == 1
+    assert stats["read_back_requests"] == 1
+    assert (stats["cached_queries"], stats["executed_queries"]) == (0, 1)
+    assert stats["cache_hit_rate"] == 0.0
