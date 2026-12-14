@@ -236,6 +236,7 @@ class TestNormalizeColumnNames:
 
         normalized = DatasetValidator.normalize_column_names(config, dataset_id=18)
 
+        assert normalized.x is not None
         assert normalized.x.name == "OrderDate"
         assert normalized.y[0].name == "Sales"
         assert normalized.filters is not None
@@ -278,6 +279,7 @@ class TestNormalizeColumnNames:
         normalized = DatasetValidator.normalize_column_names(config, dataset_id=999)
 
         # Should return original config unchanged
+        assert normalized.x is not None
         assert normalized.x.name == "orderdate"
         assert normalized.y[0].name == "sales"
 
@@ -318,11 +320,13 @@ class TestTimeSeriesFilterPromptFix:
         normalized = DatasetValidator.normalize_column_names(config, dataset_id=18)
 
         # After normalization, x.name should match the filter column exactly
+        assert normalized.x is not None
         assert normalized.x.name == "OrderDate"
         assert normalized.filters is not None
         assert normalized.filters[0].column == "OrderDate"
 
         # This equality is what the frontend checks - now they match!
+        assert normalized.x is not None
         assert normalized.x.name == normalized.filters[0].column
 
 
@@ -394,6 +398,7 @@ class TestNormalizeUppercaseDataset:
 
         normalized = DatasetValidator.normalize_column_names(config, dataset_id=24)
 
+        assert normalized.x is not None
         assert normalized.x.name == "ds"
         assert normalized.y[0].name == "DISTANCE"
         assert normalized.group_by is not None
@@ -417,6 +422,7 @@ class TestNormalizeUppercaseDataset:
 
         normalized = DatasetValidator.normalize_column_names(config, dataset_id=24)
 
+        assert normalized.x is not None
         assert normalized.x.name == "ds"
         assert normalized.y[0].name == "DEPARTURE_DELAY"
 
@@ -459,6 +465,7 @@ class TestNormalizeEdgeCases:
 
         normalized = DatasetValidator.normalize_column_names(config, dataset_id=18)
 
+        assert normalized.x is not None
         assert normalized.x.name == "OrderDate"
         assert normalized.y[0].name == "Sales"
         assert normalized.filters is None
@@ -480,6 +487,7 @@ class TestNormalizeEdgeCases:
 
         normalized = DatasetValidator.normalize_column_names(config, dataset_id=18)
 
+        assert normalized.x is not None
         assert normalized.x.name == "OrderDate"
         assert normalized.filters is not None
         assert len(normalized.filters) == 0
@@ -500,6 +508,7 @@ class TestNormalizeEdgeCases:
 
         normalized = DatasetValidator.normalize_column_names(config, dataset_id=18)
 
+        assert normalized.x is not None
         assert normalized.x.name == "OrderDate"
         assert normalized.group_by is None
 
@@ -527,6 +536,7 @@ class TestNormalizeEdgeCases:
 
         normalized = DatasetValidator.normalize_column_names(config, dataset_id=18)
 
+        assert normalized.x is not None
         assert normalized.x.name == "OrderDate"
         assert normalized.y[0].name == "Sales"
         assert normalized.y[1].name == "quantity_ordered"
@@ -636,6 +646,7 @@ class TestNormalizeXAxisFilterConsistency:
         normalized = DatasetValidator.normalize_column_names(config, dataset_id=18)
 
         assert normalized.filters is not None
+        assert normalized.x is not None
         assert normalized.x.name == normalized.filters[0].column == "OrderDate"
 
     @patch.object(DatasetValidator, "_get_dataset_context")
@@ -656,6 +667,7 @@ class TestNormalizeXAxisFilterConsistency:
         normalized = DatasetValidator.normalize_column_names(config, dataset_id=24)
 
         assert normalized.filters is not None
+        assert normalized.x is not None
         assert normalized.x.name == normalized.filters[0].column == "ds"
 
     @patch.object(DatasetValidator, "_get_dataset_context")
