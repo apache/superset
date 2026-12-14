@@ -1758,7 +1758,7 @@ def test_declared_grain_check_skips_totals_for_selective_filters(
 
 
 @pytest.mark.parametrize(
-    "dtype, fine, coarse, wrong",
+    "dtype, fixture_values, actual_values, wrong",
     [
         (pa.float64(), [0.1, 0.2, 0.3], [0.6], [0.7]),
         (pa.float32(), [0.1, 0.2, 0.3], [0.6], [0.7]),
@@ -1768,7 +1768,10 @@ def test_declared_grain_check_skips_totals_for_selective_filters(
     ],
 )
 def test_declared_grain_check_tolerates_float_summation_order(
-    dtype: pa.DataType, fine: list[float], coarse: list[float], wrong: list[float]
+    dtype: pa.DataType,
+    fixture_values: list[float],
+    actual_values: list[float],
+    wrong: list[float],
 ) -> None:
     """Float totals regrouped in another order compare within precision."""
     from superset_core.semantic_layers import testing
@@ -1776,9 +1779,9 @@ def test_declared_grain_check_tolerates_float_summation_order(
     total: Metric = Metric(
         "total", "total", dtype, "SUM(x)", aggregation=AggregationType.SUM
     )
-    fixture: pa.Table = pa.table({"total": pa.array(fine, dtype)})
+    fixture: pa.Table = pa.table({"total": pa.array(fixture_values, dtype)})
     testing._assert_additive_totals(
-        "float", [total], pa.table({"total": pa.array(coarse, dtype)}), fixture
+        "float", [total], pa.table({"total": pa.array(actual_values, dtype)}), fixture
     )
     with pytest.raises(AssertionError, match="total"):
         testing._assert_additive_totals(

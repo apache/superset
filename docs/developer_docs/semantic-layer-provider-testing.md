@@ -170,7 +170,8 @@ The SQLite example supplies all three: a ceiling of three rows over four
 categories (it raises `incomplete`), and a running-total metric that refuses
 without a time range on `occurred`. The capped checks trust the fixture's
 `cap`: they cannot tell whether the view really enforces it, and a provider
-that always raises `SemanticResultCompletenessError` passes them.
+that always raises `SemanticResultCompletenessError` passes them. A provider that
+always refuses with `RESULT_LIMIT_EXCEEDED` also passes the capped-table check.
 
 The catalog check detects duplicate metric names, duplicate dimension names, metric/dimension name collisions, and unstable selection names, grain support or omission defaults across reloads. It does not make private IDs or display labels into selection keys.
 The metadata test changes the source between two string-token generations.

@@ -55,7 +55,8 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   window), every grain the `grain` case's member declares in its query
   context, and a declared `selection_identity_version`, plus opt-in checks, each enabled by
   its own fixture, that a value list or an unlimited table past the
-  provider's own ceiling is whole or raises `SemanticResultCompletenessError`,
+  provider's own ceiling is whole, raises `SemanticResultCompletenessError`,
+  or (for tables) refuses with `RESULT_LIMIT_EXCEEDED` before returning rows,
   and that a query missing a member's time requirement is refused before it
   runs. The kit's docstring and guide now state that a conformance pass is not
   an accuracy pass.
