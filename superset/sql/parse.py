@@ -438,46 +438,78 @@ def is_constant_expression(expression: str, engine: str = "base") -> bool:
     return node.is_number or isinstance(node, (exp.Literal, exp.Null))
 
 
+def _parse_single_projection(expression: str, engine: str) -> exp.Expression | None:
+    """
+    Parse ``SELECT <expression>`` and return its only projection, or ``None``
+    when it doesn't parse, exceeds ``SQL_MAX_PARSE_LENGTH``, or carries more
+    than one projection or any other clause (``ds FROM t``).
+
+    The engine's dialect is tried first, then the permissive base dialect:
+    sqlglot doesn't model every engine function (e.g. MySQL's
+    ``DATE_ADD(ds, 1)``), and callers only need the shape of the expression.
+    """
+    sql = f"SELECT {expression}"
+    try:
+        _check_script_length(sql, engine)
+    except SupersetParseError:
+        return None
+    for dialect in dict.fromkeys((SQLGLOT_DIALECTS.get(engine), None)):
+        try:
+            parsed = sqlglot.parse_one(sql, dialect=dialect)
+        except Exception:  # pylint: disable=broad-except  # noqa: S112
+            continue
+        if (
+            isinstance(parsed, exp.Select)
+            and len(parsed.expressions) == 1
+            and not any(
+                value for key, value in parsed.args.items() if key != "expressions"
+            )
+        ):
+            return parsed.expressions[0]
+        return None
+    return None
+
+
+def _unqualified_call(node: exp.Expression) -> exp.Expression | None:
+    """
+    For a qualified call such as ``analytics.to_date(ds)`` (a ``Dot`` chain of
+    identifiers ending in a call), return the call; otherwise ``None``.
+    """
+    qualifier = node.this
+    while isinstance(qualifier, exp.Dot):
+        if not isinstance(qualifier.expression, exp.Identifier):
+            return None
+        qualifier = qualifier.this
+    return node.expression if isinstance(qualifier, exp.Identifier) else None
+
+
 def is_atomic_expression(expression: str, engine: str = "base") -> bool:
     """
     Return True if the SQL expression is a single operand that needs no
     parentheses to be embedded in a larger expression: a bare column, a single
-    function call (``DATE_ADD(ds, 1)``), or an expression already wrapped in one
-    pair of outer parentheses.
+    function call (``DATE_ADD(ds, 1)``, or schema-qualified such as
+    ``analytics.to_date(ds)``), or an expression already wrapped in one pair of
+    outer parentheses.
 
     Anything with a top-level operator (``a + b``, ``x OR y``, ``a || b``), a
-    ``CASE`` expression, an alias, a comment, or any other clause is not atomic.
-    The engine's dialect is tried first; an expression it can't parse (sqlglot
-    doesn't model every engine function, e.g. MySQL's ``DATE_ADD(ds, 1)``) is
-    retried with the permissive base dialect, which only has to tell the shape
-    of the expression. Fails closed (returns False) when neither parses, so an
-    expression that can't be proven atomic is parenthesized by the caller.
+    ``CASE`` expression, an alias, a comment, or any other clause is not
+    atomic. Fails closed (returns False) when the expression doesn't parse, so
+    one that can't be proven atomic is parenthesized by the caller.
     """
-    if "--" in expression or "#" in expression or "/*" in expression:
+    if any(marker in expression for marker in ("--", "#", "/*", "//")):
         # A comment could swallow whatever SQL follows the expression.
         return False
-    parsed = None
-    for dialect in dict.fromkeys((SQLGLOT_DIALECTS.get(engine), None)):
-        try:
-            parsed = sqlglot.parse_one(f"SELECT {expression}", dialect=dialect)
-            break
-        except Exception:  # pylint: disable=broad-except  # noqa: S112
-            continue
-    if (
-        not isinstance(parsed, exp.Select)
-        or len(parsed.expressions) != 1
-        or any(value for key, value in parsed.args.items() if key != "expressions")
-    ):
-        return False
-    node = parsed.expressions[0]
+    node = _parse_single_projection(expression, engine)
     if isinstance(node, exp.Column):
         return True
     # A function call or outer parentheses end in ``)``; this also rules out
     # ``CASE ... END`` and postfix forms such as ``x::date``.
-    if not expression.rstrip().endswith(")"):
+    if node is None or not expression.rstrip().endswith(")"):
         return False
     if isinstance(node, exp.Paren):
         return True
+    if isinstance(node, exp.Dot):
+        node = _unqualified_call(node)
     return isinstance(node, exp.Func) and not isinstance(
         node, (exp.Binary, exp.Unary, exp.Connector, exp.Case)
     )

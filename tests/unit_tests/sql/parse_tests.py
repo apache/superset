@@ -9447,6 +9447,11 @@ def test_is_constant_expression(expression: str, engine: str, expected: bool) ->
         # sqlglot can't parse this on MySQL; the base dialect tells its shape.
         ("DATE_ADD(ds, 1)", "mysql", True),
         ("IF(a, b, c)", "mysql", True),
+        ("analytics.to_date(ds)", "postgresql", True),
+        ("db.analytics.to_date(ds)", "postgresql", True),
+        ("analytics.to_date(ds) + 1", "postgresql", False),
+        ("(a).f(x)", "postgresql", False),
+        ("f(ds) // note", "snowflake", False),
         ("(a + b)", "postgresql", True),
         ("a + b", "postgresql", False),
         ("(a) + (b)", "postgresql", False),
@@ -9464,13 +9469,16 @@ def test_is_constant_expression(expression: str, engine: str, expected: bool) ->
         ("f(ds) # note", "mysql", False),
         ("f((", "postgresql", False),
         (")(", "postgresql", False),
+        (f"f({'a' * 100})", "postgresql", False),
     ],
 )
+@pytest.mark.usefixtures("_small_parse_cap")
 def test_is_atomic_expression(expression: str, engine: str, expected: bool) -> None:
     """
     A bare column, a single function call or an already parenthesized expression
     is atomic; a top-level operator, ``CASE``, an alias, a comment, an extra
-    clause or an unparseable expression is not.
+    clause, an unparseable expression or one past ``SQL_MAX_PARSE_LENGTH`` is
+    not.
     """
     assert is_atomic_expression(expression, engine) is expected
 

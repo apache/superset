@@ -433,9 +433,9 @@ def grouped_literal_column(
     The parentheses keep a low-precedence operator inside the expression (a
     bare ``OR``, or ``+`` next to a ``*`` in a time-grain or epoch template)
     from leaking into the surrounding SQL. A trailing single-line comment
-    (``--``/``#``) would otherwise swallow the closing parenthesis
-    (``(... -- x)`` -> unclosed paren), so the expression is ended with a
-    newline when it may contain one.
+    (``--``, ``#``, or Snowflake's ``//``) would otherwise swallow the closing
+    parenthesis (``(... -- x)`` -> unclosed paren), so the expression is ended
+    with a newline when it may contain one.
 
     With ``unwrap_atomic``, an expression that is already a single operand (a
     bare column, one function call, or already parenthesized; see
@@ -444,7 +444,7 @@ def grouped_literal_column(
     """
     if unwrap_atomic and is_atomic_expression(expression, engine):
         return literal_column(expression, type_=type_)
-    if "--" in expression or "#" in expression:
+    if any(marker in expression for marker in ("--", "#", "//")):
         expression = f"{expression}\n"
     return Grouping(literal_column(expression, type_=type_))
 

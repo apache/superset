@@ -4444,6 +4444,21 @@ def test_calculated_temporal_column_non_atomic_expression_is_grouped(
     assert f"({expression})" in sql, sql
 
 
+@pytest.mark.parametrize("comment", ["-- shifted", "# shifted", "// shifted"])
+def test_grouped_literal_column_keeps_closing_paren_out_of_line_comment(
+    comment: str,
+) -> None:
+    """
+    Every single-line comment marker (``--``, MySQL's ``#``, Snowflake's
+    ``//``) ends the expression on its own line, so the closing paren isn't
+    commented out.
+    """
+    from superset.models.helpers import grouped_literal_column
+
+    sql = str(grouped_literal_column(f"a + b {comment}").compile())
+    assert sql == f"(a + b {comment}\n)"
+
+
 def test_query_timestamp_expression_atomic_is_not_regrouped(
     database: Database,
 ) -> None:
