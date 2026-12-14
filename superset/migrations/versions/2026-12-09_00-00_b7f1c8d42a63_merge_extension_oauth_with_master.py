@@ -17,12 +17,12 @@
 """Merge extension OAuth storage with master.
 
 Revision ID: b7f1c8d42a63
-Revises: 4c8f2a1d9b73, 13b4f8cd7ce7
+Revises: 4c8f2a1d9b73, 5a779852c303
 Create Date: 2026-12-09 00:00:00.000000
 """
 
 revision = "b7f1c8d42a63"
-down_revision = ("4c8f2a1d9b73", "13b4f8cd7ce7")
+down_revision = ("4c8f2a1d9b73", "5a779852c303")
 
 
 def upgrade() -> None:

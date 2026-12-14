@@ -136,6 +136,10 @@ def _scope(session: Session, *, lock: bool = False) -> SecretScope:
         if manifest is None or manifest.id != extension_id:
             raise ValueError("Credential resource does not belong to this extension")
         if layer.credential_generation is None:
+            if not lock:
+                # No credential can belong to a resource without a generation.
+                # Reads must not initialize it or change its audit history.
+                return SecretScope(extension_id, user_id, resource, "")
             # Release shared locks before acquiring an exclusive initialization
             # lock. These sessions contain only independent credential work.
             session.rollback()  # pylint: disable=consider-using-transaction

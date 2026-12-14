@@ -397,7 +397,7 @@ test.each(backfillCases)(
   },
 );
 
-test('a read-only advanced default is saved while the section is collapsed', async () => {
+test('a read-only advanced default does not rewrite an unchanged connection', async () => {
   expect.hasAssertions();
   await setup({ warehouse: 'wh' }, {
     type: 'object',
@@ -413,7 +413,7 @@ test('a read-only advanced default is saved while the section is collapsed', asy
     },
   } as JsonSchema);
   expect(screen.queryByRole('textbox', { name: 'Region' })).toBeNull();
-  await save({ warehouse: 'wh', region: 'us-east-1' });
+  await save({ warehouse: 'wh', region: 'us-east-1' }, false);
   expect(screen.queryByRole('textbox', { name: 'Region' })).toBeNull();
 });
 

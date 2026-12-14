@@ -63,6 +63,9 @@ changes before saving your own.
 API clients can use the returned `credential_generation` as `base_generation`
 when updating configuration. Edit drafts require this baseline, including an
 explicit `null` for a connection whose generation has not been initialized.
+Reading a connection leaves this generation and its audit history unchanged.
+Connecting an account or updating settings initializes a legacy connection's
+generation when needed.
 Changing connection dependencies can clear
 dependent selections, so check those fields before saving.
 

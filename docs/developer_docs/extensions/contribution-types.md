@@ -730,6 +730,10 @@ See [Semantic Layers Extension Point](./extension-points/semantic-layers.md) for
 
 #### Personal OAuth2 connections
 
+Standard OAuth requires a provider registered by an extension. Superset binds
+private credential storage to that extension's identity; saving or authorizing a
+standard OAuth configuration for a provider without an extension owner is refused.
+
 Declare `OAuth2Config` through `get_oauth2_config(configuration)` and include
 `ExecutionMethod.PERSONAL_OAUTH2` in `supported_execution_methods` to use the
 host's authorization-code flow:

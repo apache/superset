@@ -203,8 +203,9 @@ def get_cached_column_values(
     is enabled, and, when per-user caching is enabled (``CACHE_QUERY_BY_USER``,
     ``CACHE_IMPERSONATION`` with impersonation, or the database's
     ``per_user_caching``), and always for semantic views, by user. These
-    partitions are not access checks; authorization happens before any lookup. ``search`` must already be
-    stripped, with ``None`` for "no search", so equal queries produce equal keys.
+    partitions are not access checks; authorization happens before any lookup.
+    ``search`` must already be stripped, with ``None`` for "no search", so equal
+    queries produce equal keys.
 
     Returns ``(values, cache_hit)``. ``force`` skips the read and refreshes
     the entry.

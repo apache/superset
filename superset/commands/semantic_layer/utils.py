@@ -44,8 +44,10 @@ def validate_configuration(
         from superset_core.semantic_layers.oauth2 import OAuth2Config
 
         from superset.semantic_layers.oauth2_client import _binding
+        from superset.semantic_layers.registry import require_extension_owner
 
         if isinstance(oauth := layer_class.get_oauth2_config(parsed), OAuth2Config):
+            require_extension_owner(layer_class)
             _binding(oauth)
     except ValidationError as ex:
         # Messages and context can contain credentials even when input is omitted.

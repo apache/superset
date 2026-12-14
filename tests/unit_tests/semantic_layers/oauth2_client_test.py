@@ -29,7 +29,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 from superset_core.semantic_layers.transport import ProviderResponse
 
@@ -52,6 +52,35 @@ from tests.unit_tests.extensions.storage.conftest import (
     set_user,
 )
 from tests.unit_tests.semantic_layers.oauth2_fixtures import Configuration, Provider
+
+
+def test_standard_oauth_requires_registered_extension_ownership(
+    flow: SimpleNamespace, mocker: Any
+) -> None:
+    """Saving and connecting reject unowned providers, even in an ambient extension."""
+    from superset.commands.semantic_layer.create import CreateSemanticLayerCommand
+    from superset.commands.semantic_layer.exceptions import SemanticLayerInvalidError
+    from superset.semantic_layers.registry import _extension_manifests
+
+    manifest = _extension_manifests["test"]
+    mocker.patch.dict(_extension_manifests, {"unrelated": manifest}, clear=True)
+    dao = mocker.patch("superset.commands.semantic_layer.create.SemanticLayerDAO")
+    dao.validate_uniqueness.return_value = True
+    with pytest.raises(SemanticLayerInvalidError, match="rejected the configuration"):
+        CreateSemanticLayerCommand(
+            {"name": "Unowned", "type": "test", "configuration": flow.config}
+        ).run()
+    dao.create.assert_not_called()
+    with pytest.raises(ValueError, match="extension-owned provider"):
+        start_authorization(Provider, flow.config, str(uuid4()))
+    assert flow.session.scalar(select(OAuth2Attempt)) is None
+    from superset.semantic_layers.oauth2_client import configuration_actions
+
+    action = configuration_actions(Provider, flow.config)[0]
+    assert action.status == "error"
+    assert action.required
+    assert action.message is not None
+    assert "extension-owned provider" in action.message
 
 
 @pytest.mark.parametrize(
@@ -790,13 +819,13 @@ def test_secret_scope_is_rechecked_after_primary_key_lock(
 
 
 @pytest.mark.parametrize("existing", [False, True])
-def test_editor_initializes_legacy_generation_before_discovery(
-    flow: SimpleNamespace, mocker: Any, existing: bool
+@pytest.mark.parametrize("deleted_during_read", [False, True])
+def test_read_preserves_legacy_generation_until_draft_creation(
+    flow: SimpleNamespace, mocker: Any, existing: bool, deleted_during_read: bool
 ) -> None:
-    """Discovery and the first draft share the generation returned by GET."""
+    """Reading is side-effect free; an intentional Connect initializes a draft."""
     from superset.semantic_layers.api import _serialize_layer
     from superset.semantic_layers.drafts import save_draft
-    from superset.semantic_layers.resource_lock import initialize_generation
 
     mocker.patch("superset.security_manager.semantic_layer_after_insert")
     mocker.patch(
@@ -820,22 +849,39 @@ def test_editor_initializes_legacy_generation_before_discovery(
             .values(credential_generation=None)
         )
         flow.session.commit()
+    audit_before = layer.changed_on, layer.changed_by_fk
+    if deleted_during_read:
+        # Simulate deletion after a list query loaded its rows, before serialization.
+        with flow.engine.begin() as connection:
+            connection.execute(
+                delete(SemanticLayer).where(SemanticLayer.uuid == layer.uuid)
+            )
     serialized = _serialize_layer(layer)
-    baseline = UUID(serialized["credential_generation"])
-    assert initialize_generation(layer, flow.session) == (baseline, False)
+    baseline = layer.credential_generation
+    assert serialized["credential_generation"] == (str(baseline) if baseline else None)
+    assert (baseline is not None) is existing
+    assert not flow.session.dirty
+    if deleted_during_read:
+        assert serialized["uuid"] == str(layer.uuid)
+        return
     resource = semantic_secret_resource.set(str(layer.uuid))
     try:
         assert SecretsState.get("token") is None
     finally:
         semantic_secret_resource.reset(resource)
+    flow.session.refresh(layer)
+    assert layer.credential_generation == baseline
+    assert (layer.changed_on, layer.changed_by_fk) == audit_before
     draft = save_draft(
         {
             "semantic_layer_uuid": str(layer.uuid),
-            "base_generation": str(baseline),
+            "base_generation": str(baseline) if baseline else None,
             "configuration": flow.config,
         }
     )
-    assert draft.base_generation == baseline
+    assert draft.base_generation is not None
+    if existing:
+        assert draft.base_generation == baseline
 
 
 def test_generation_initialization_rejects_deleted_layer(flow: SimpleNamespace) -> None:

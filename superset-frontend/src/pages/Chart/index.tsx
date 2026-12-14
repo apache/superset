@@ -263,6 +263,9 @@ export default function ExplorePage() {
               extra: {
                 url: oauthError.extra.url,
                 tab_id: oauthError.extra.tab_id,
+                ...(typeof oauthError.extra.redirect_uri === 'string'
+                  ? { redirect_uri: oauthError.extra.redirect_uri }
+                  : {}),
               },
             });
             return Promise.resolve();

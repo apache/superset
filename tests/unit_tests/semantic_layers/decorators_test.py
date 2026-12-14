@@ -139,13 +139,17 @@ def _extension_context() -> MagicMock:
 
 @pytest.fixture
 def isolated_registry() -> Iterator[dict[str, Any]]:
-    from superset.semantic_layers.registry import registry
+    from superset.semantic_layers.registry import _extension_manifests, registry
 
     saved = dict(registry)
+    saved_manifests = dict(_extension_manifests)
     registry.clear()
+    _extension_manifests.clear()
     yield registry
     registry.clear()
     registry.update(saved)
+    _extension_manifests.clear()
+    _extension_manifests.update(saved_manifests)
 
 
 def test_display_metadata_defaults_to_none(

@@ -97,6 +97,12 @@ def action_provider(mocker: MockerFixture) -> tuple[MagicMock, MagicMock]:
     mocker.patch.dict(
         "superset.semantic_layers.api.registry", {"personal": provider}, clear=True
     )
+    from tests.unit_tests.extensions.storage.conftest import create_manifest
+
+    mocker.patch.dict(
+        "superset.semantic_layers.registry._extension_manifests",
+        {"personal": create_manifest()},
+    )
     return layer, provider
 
 
@@ -737,6 +743,12 @@ def test_edit_schema_uses_saved_credentials_only_for_unchanged_configuration(
     provider.get_oauth2_config.return_value = oauth
     provider.get_configuration_schema.return_value = {"type": "object"}
     mocker.patch.dict("superset.semantic_layers.api.registry", {"personal": provider})
+    from tests.unit_tests.extensions.storage.conftest import create_manifest
+
+    mocker.patch.dict(
+        "superset.semantic_layers.registry._extension_manifests",
+        {"personal": create_manifest()},
+    )
     mocker.patch("superset.semantic_layers.drafts.require_manager", return_value=42)
     mocker.patch(
         "superset.commands.utils.current_user_can_modify_object", return_value=True

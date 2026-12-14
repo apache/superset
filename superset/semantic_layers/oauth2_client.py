@@ -84,7 +84,12 @@ def oauth_config(provider: Any, configuration: dict[str, Any]) -> OAuth2Config |
         configuration, context={"partial": True}
     )
     value = provider.get_oauth2_config(parsed)
-    return value if isinstance(value, OAuth2Config) else None
+    if not isinstance(value, OAuth2Config):
+        return None
+    from superset.semantic_layers.registry import require_extension_owner
+
+    require_extension_owner(provider)
+    return value
 
 
 def _authenticated_user() -> int:
@@ -358,8 +363,20 @@ def configuration_actions(
         SecretsState,
         semantic_secret_resource,
     )
+    from superset.semantic_layers.registry import UnsupportedOAuthProviderError
 
-    config = oauth_config(provider, configuration)
+    try:
+        config = oauth_config(provider, configuration)
+    except UnsupportedOAuthProviderError:
+        return [
+            SemanticLayerAction(
+                id="oauth2",
+                label=_("Connect account"),
+                status="error",
+                required=True,
+                message=_("Standard OAuth requires an extension-owned provider."),
+            )
+        ]
     if config is None:
         return provider.get_configuration_actions(
             provider.configuration_class.model_validate(

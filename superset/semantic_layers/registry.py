@@ -54,6 +54,21 @@ def unregister_semantic_layer(semantic_layer_id: str) -> None:
     _extension_manifests.pop(semantic_layer_id, None)
 
 
+class UnsupportedOAuthProviderError(ValueError):
+    """Standard OAuth cannot bind private storage to this provider."""
+
+
+def require_extension_owner(implementation: type[Any]) -> None:
+    """Require a registered extension owner for standard OAuth private storage."""
+    if not any(
+        registry.get(provider_id) is implementation
+        for provider_id in _extension_manifests
+    ):
+        raise UnsupportedOAuthProviderError(
+            "Standard OAuth requires an extension-owned provider"
+        )
+
+
 @contextmanager
 def semantic_layer_context(
     semantic_layer_id: str,
