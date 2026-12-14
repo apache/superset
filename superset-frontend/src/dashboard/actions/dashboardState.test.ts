@@ -2505,11 +2505,33 @@ test('with the policy flag off an overwrite sends the policy and frequency as be
     const { getState, dispatch, data } = setupPolicySave({
       storedPolicy: prohibitedPolicy,
     });
-    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    putStub.mockResolvedValue({
+      json: {
+        result: {
+          ...mockDashboardData,
+          json_metadata: JSON.stringify({
+            auto_refresh_policy: sessionPolicy,
+            refresh_frequency: 300,
+          }),
+        },
+      },
+    } as unknown as JsonResponse);
+    await saveDashboardRequest(
+      data,
+      192,
+      SAVE_TYPE_OVERWRITE,
+    )(dispatch, getState);
     await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
     expect(sentMetadata().auto_refresh_policy).toEqual(sessionPolicy);
     expect(sentMetadata().refresh_frequency).toBe(300);
     expect(policyPrecheckCalls()).toHaveLength(0);
+    expect(
+      dispatch.mock.calls.some(
+        ([action]) =>
+          action?.type === DASHBOARD_INFO_UPDATED &&
+          Object.hasOwn(action.newInfo ?? {}, 'refreshSettingsBaseline'),
+      ),
+    ).toBe(false);
   } finally {
     restoreFeatureFlagMock();
   }

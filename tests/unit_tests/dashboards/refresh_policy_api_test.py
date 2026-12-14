@@ -1097,6 +1097,18 @@ def test_filters_and_chart_customizations_retain_policy(
         assert stored(dashboard)["auto_refresh_policy"] == PROHIBITED
 
 
+LAYOUT_POSITIONS = {
+    "DASHBOARD_VERSION_KEY": "v2",
+    "ROOT_ID": {"type": "ROOT", "id": "ROOT_ID", "children": ["GRID_ID"]},
+    "GRID_ID": {
+        "type": "GRID",
+        "id": "GRID_ID",
+        "children": [],
+        "parents": ["ROOT_ID"],
+    },
+}
+
+
 def test_layout_save_without_refresh_keys_keeps_a_co_owner_prohibit(
     make_dashboard: Callable[..., Any], client: Any, full_api_access: None
 ) -> None:
@@ -1112,17 +1124,9 @@ def test_layout_save_without_refresh_keys_keeps_a_co_owner_prohibit(
     prohibit = {"auto_refresh_policy": PROHIBITED, "refresh_frequency": 0}
     assert put(client, dashboard, prohibit).status_code == 200
 
-    positions = {
-        "DASHBOARD_VERSION_KEY": "v2",
-        "ROOT_ID": {"type": "ROOT", "id": "ROOT_ID", "children": ["GRID_ID"]},
-        "GRID_ID": {
-            "type": "GRID",
-            "id": "GRID_ID",
-            "children": [],
-            "parents": ["ROOT_ID"],
-        },
-    }
-    response = put(client, dashboard, {"positions": positions, "color_scheme": "blue"})
+    response = put(
+        client, dashboard, {"positions": LAYOUT_POSITIONS, "color_scheme": "blue"}
+    )
 
     assert response.status_code == 200
     metadata = stored(dashboard)
@@ -1130,6 +1134,40 @@ def test_layout_save_without_refresh_keys_keeps_a_co_owner_prohibit(
     assert metadata["refresh_frequency"] == 0
     assert metadata["color_scheme"] == "blue"
     assert json.loads(dashboard.position_json)["GRID_ID"]["id"] == "GRID_ID"
+
+
+def test_layout_save_without_refresh_keys_keeps_a_co_owner_frequency(
+    make_dashboard: Callable[..., Any], client: Any, full_api_access: None
+) -> None:
+    """A save that leaves out the refresh keys keeps a stored non-zero frequency."""
+    dashboard = make_dashboard(
+        {
+            "auto_refresh_policy": {
+                "auto_refresh_allowed": True,
+                "minimum_refresh_interval": 60,
+                "maximum_refresh_interval": 3600,
+            },
+            "refresh_frequency": 300,
+        }
+    )
+    co_owner_policy = {
+        "auto_refresh_allowed": True,
+        "minimum_refresh_interval": 300,
+        "maximum_refresh_interval": 3600,
+    }
+    co_owner = {"auto_refresh_policy": co_owner_policy, "refresh_frequency": 1800}
+    assert put(client, dashboard, co_owner).status_code == 200
+    assert stored(dashboard)["refresh_frequency"] == 1800
+
+    response = put(
+        client, dashboard, {"positions": LAYOUT_POSITIONS, "color_scheme": "blue"}
+    )
+
+    assert response.status_code == 200
+    metadata = stored(dashboard)
+    assert metadata["auto_refresh_policy"] == co_owner_policy
+    assert metadata["refresh_frequency"] == 1800
+    assert metadata["color_scheme"] == "blue"
 
 
 @pytest.mark.parametrize("path", ["filters", "chart_customizations"])

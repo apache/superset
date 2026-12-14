@@ -731,6 +731,54 @@ test('flag off hydrates the saved frequency despite a prohibited policy', () => 
   ).toBe(45);
 });
 
+const hydratedDashboardInfo = (
+  metadata: Record<string, unknown>,
+  enabled: boolean,
+) => {
+  const originalFeatureFlags = window.featureFlags;
+  window.featureFlags = { AUTO_REFRESH_POLICY: enabled };
+  try {
+    return hydrate(flatTabsPositionData, { metadata }).data.dashboardInfo;
+  } finally {
+    window.featureFlags = originalFeatureFlags;
+  }
+};
+
+test('hydrate stores the loaded policy and frequency as the save baseline', () => {
+  const policy = {
+    auto_refresh_allowed: true,
+    minimum_refresh_interval: 300,
+    maximum_refresh_interval: 3600,
+  };
+  expect(
+    hydratedDashboardInfo(
+      { refresh_frequency: 1800, auto_refresh_policy: policy },
+      true,
+    ).refreshSettingsBaseline,
+  ).toEqual({ auto_refresh_policy: policy, refresh_frequency: 1800 });
+});
+
+test('hydrate stores an empty baseline for a dashboard without policy and frequency', () => {
+  const dashboardInfo = hydratedDashboardInfo({}, true);
+  expect(dashboardInfo).toHaveProperty('refreshSettingsBaseline');
+  expect(dashboardInfo.refreshSettingsBaseline).toEqual({
+    auto_refresh_policy: undefined,
+    refresh_frequency: 0,
+  });
+});
+
+test('flag off hydrates no save baseline', () => {
+  expect(
+    hydratedDashboardInfo(
+      {
+        refresh_frequency: 1800,
+        auto_refresh_policy: { auto_refresh_allowed: true },
+      },
+      false,
+    ),
+  ).not.toHaveProperty('refreshSettingsBaseline');
+});
+
 test.each([
   { enabled: false, expandAllSlices: true },
   { enabled: true, expandAllSlices: true },

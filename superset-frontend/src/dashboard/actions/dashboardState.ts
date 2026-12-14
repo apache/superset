@@ -93,12 +93,12 @@ import getOverwriteItems from '../util/getOverwriteItems';
 import {
   getRefreshSettingsBaseline,
   getStaleRefreshPolicyMessage,
-  isPlainObject,
   isSameRefreshPolicy,
   isStaleLooserRefreshPolicy,
   POLICY_KEY,
 } from '../components/RefreshFrequency/refreshPolicy';
 import {
+  parseJsonObject,
   selectAdminRefreshIntervals,
   selectAdminRefreshLimit,
 } from '../components/PropertiesModal/hooks/useRefreshPolicy';
@@ -517,18 +517,6 @@ interface DashboardSaveData extends JsonObject {
   theme_id?: number | null;
 }
 
-const parseMetadata = (jsonMetadata: unknown): JsonObject => {
-  if (typeof jsonMetadata !== 'string' || !jsonMetadata) {
-    return {};
-  }
-  try {
-    const metadata: unknown = JSON.parse(jsonMetadata);
-    return isPlainObject(metadata) ? metadata : {};
-  } catch {
-    return {};
-  }
-};
-
 export function saveDashboardRequest(
   data: DashboardSaveData,
   id: number,
@@ -722,21 +710,26 @@ export function saveDashboardRequest(
         const parsedMetadata: JsonObject = JSON.parse(
           updatedDashboard.json_metadata as string,
         );
+        const refreshPolicyEnabled = isFeatureEnabled(
+          FeatureFlag.AutoRefreshPolicy,
+        );
         // A stored policy the server dropped must not linger in the session
         // metadata, or the next save would send it back.
         dispatch(
           setDashboardMetadata(
-            isFeatureEnabled(FeatureFlag.AutoRefreshPolicy) &&
-              !Object.hasOwn(parsedMetadata, POLICY_KEY)
+            refreshPolicyEnabled && !Object.hasOwn(parsedMetadata, POLICY_KEY)
               ? { ...parsedMetadata, [POLICY_KEY]: undefined }
               : parsedMetadata,
           ),
         );
-        dispatch(
-          dashboardInfoChanged({
-            refreshSettingsBaseline: getRefreshSettingsBaseline(parsedMetadata),
-          }),
-        );
+        if (refreshPolicyEnabled) {
+          dispatch(
+            dashboardInfoChanged({
+              refreshSettingsBaseline:
+                getRefreshSettingsBaseline(parsedMetadata),
+            }),
+          );
+        }
         if (parsedMetadata.chart_configuration) {
           dispatch({
             type: SAVE_CHART_CONFIG_COMPLETE,
@@ -845,7 +838,8 @@ export function saveDashboardRequest(
         }
       };
 
-      const sentMetadata = parseMetadata(updatedDashboard.json_metadata);
+      const sentMetadata =
+        parseJsonObject(updatedDashboard.json_metadata as string) ?? {};
       const checksPolicy =
         policyGuard && !!baseline && Object.hasOwn(sentMetadata, POLICY_KEY);
       const refusesStalePolicy = (dashboard: JsonObject): boolean => {
@@ -853,7 +847,7 @@ export function saveDashboardRequest(
           return false;
         }
         const state = getState();
-        const stored = parseMetadata(dashboard.json_metadata);
+        const stored = parseJsonObject(dashboard.json_metadata as string) ?? {};
         if (
           !isStaleLooserRefreshPolicy(
             sentMetadata[POLICY_KEY],
