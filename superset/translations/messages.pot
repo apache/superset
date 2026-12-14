@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-14 12:20+0300\n"
+"POT-Creation-Date: 2026-12-12 11:14-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -7734,6 +7734,12 @@ msgid "File extension is not allowed."
 msgstr ""
 
 msgid "File handling is not supported in this browser. Please use a modern browser like Chrome or Edge."
+msgstr ""
+
+msgid "File name"
+msgstr ""
+
+msgid "File name (optional)"
 msgstr ""
 
 msgid "File settings"
@@ -16090,6 +16096,9 @@ msgstr ""
 
 #, python-format
 msgid "The metadata_params in Extra field is not configured correctly. The key %(key)s is invalid."
+msgstr ""
+
+msgid "The metadata_params in Extra field must be a mapping from string keys to values."
 msgstr ""
 
 msgid "The metadata_params object gets unpacked into the sqlalchemy.MetaData call."
