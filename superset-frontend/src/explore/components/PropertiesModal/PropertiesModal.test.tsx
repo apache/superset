@@ -630,6 +630,9 @@ test('Should fall back to a generic text when the server gives no reason', async
 
 test('Should not send a second request while one is in flight', async () => {
   await renderCacheUsageModal(326, usage);
+  // hold the response back, or it can land between the two clicks
+  fetchMock.removeRoute('cache-usage-326');
+  fetchMock.get(cacheUsageUrl(326), usage, { delay: 500 });
   const link = screen.getByRole('button', { name: 'Show last 7 days usage' });
   // two clicks before the first response can arrive
   await userEvent.dblClick(link);
