@@ -773,6 +773,45 @@ test.each([
   },
 );
 
+test('a pivoted CSV export sends the post-processed result under the typed filename', async () => {
+  const stubbedExportCSV = jest
+    .spyOn(exploreUtils, 'exportChart')
+    .mockImplementation((() => {}) as any);
+  const { findByTestId, findByText, getByRole } = setup(
+    {},
+    {
+      sliceEntities: {
+        ...defaultState.sliceEntities,
+        slices: {
+          [queryId]: {
+            ...defaultState.sliceEntities.slices[queryId],
+            viz_type: VizType.PivotTable,
+          },
+        },
+      },
+      dashboardInfo: {
+        ...defaultState.dashboardInfo,
+        superset_can_download: true,
+      },
+    },
+  );
+  fireEvent.click(getByRole('button', { name: 'More Options' }));
+  fireEvent.mouseOver(getByRole('menuitem', { name: 'Download right' }));
+  fireEvent.change(
+    await findByTestId('download-filename-input', {}, { timeout: 5000 }),
+    { target: { value: 'pivot report' } },
+  );
+  fireEvent.click(await findByText('Export to Pivoted .CSV'));
+  expect(stubbedExportCSV).toHaveBeenCalledWith(
+    expect.objectContaining({
+      resultType: 'post_processed',
+      resultFormat: 'csv',
+      filename: 'pivotreport.csv',
+    }),
+  );
+  stubbedExportCSV.mockRestore();
+});
+
 test('should call exportChart when exportXLSX is clicked', async () => {
   const stubbedExportXLSX = jest
     .spyOn(exploreUtils, 'exportChart')

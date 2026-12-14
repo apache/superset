@@ -209,6 +209,13 @@ test('opens the import modal from the import button', async () => {
   expect(screen.getByTestId('css-template-file-input')).toBeInTheDocument();
 });
 
+test('the import button shows the Import icon named for CSS templates', async () => {
+  renderCssTemplatesList();
+  const importIcon = await screen.findByTestId('import-button');
+  expect(importIcon).toHaveAttribute('aria-label', 'Import CSS templates');
+  expect(importIcon).toHaveAttribute('role', 'img');
+});
+
 test('hides the import button without write permission', async () => {
   fetchMock.clearHistory();
   fetchMock.modifyRoute(templatesInfoRouteName, {
