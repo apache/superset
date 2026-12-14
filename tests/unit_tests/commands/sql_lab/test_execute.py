@@ -24,7 +24,10 @@ from superset.commands.sql_lab.execute import ExecuteSqlCommand
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException, SupersetSecurityException
 from superset.sqllab.command_status import SqlJsonExecutionStatus
-from superset.sqllab.exceptions import QueryIsForbiddenToAccessException
+from superset.sqllab.exceptions import (
+    QueryIsForbiddenToAccessException,
+    SqlLabException,
+)
 
 
 def _make_command(**overrides: MagicMock) -> ExecuteSqlCommand:
@@ -439,4 +442,23 @@ def test_run_keeps_the_access_denial_as_forbidden(mock_db: MagicMock) -> None:
     error = excinfo.value.to_dict()
     assert error["error_type"] == SupersetErrorType.TABLE_SECURITY_ACCESS_ERROR
     assert error["message"] == denial.message
+    sql_json_executor.execute.assert_not_called()
+
+
+@patch("superset.commands.sql_lab.execute.db")
+def test_run_wraps_other_access_check_failures(mock_db: MagicMock) -> None:
+    """
+    A failure of the access check that is not a security denial is still
+    wrapped in a plain ``SqlLabException``, so it is not reported as a 403.
+    """
+    command, sql_json_executor, _ = _make_command_with_rendered_sql(
+        "SELECT * FROM sales"
+    )
+    command._query_dao.find_one_or_none.return_value = None  # type: ignore[attr-defined]
+    command._access_validator.validate.side_effect = RuntimeError("unexpected")  # type: ignore[attr-defined]  # noqa: E501
+
+    with pytest.raises(SqlLabException) as excinfo:
+        command.run()
+
+    assert not isinstance(excinfo.value, QueryIsForbiddenToAccessException)
     sql_json_executor.execute.assert_not_called()
