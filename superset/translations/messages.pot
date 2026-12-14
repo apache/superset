@@ -124,6 +124,10 @@ msgid "!= (Is not equal)"
 msgstr ""
 
 #, python-format
+
+#. do-not-translate
+msgid "EMAIL_REPORTS_CTA"
+msgstr ""
 msgid "\"%s\" is now the system dark theme"
 msgstr ""
 
@@ -20468,6 +20472,10 @@ msgstr ""
 msgid "entries"
 msgstr ""
 
+
+#. do-not-translate
+msgid "error_message"
+msgstr ""
 msgid "every"
 msgstr ""
 

@@ -362,10 +362,10 @@ function SecondaryDatasourceControl({
 /* ----------------------------------------------------------------------------
  * Formula (Query A op Query B), shown only with a second dataset
  *
- * Two-way lock with stacking (formula_plan.md section 6.1 item 8): turning the
- * formula on is blocked while either query is stacked, and turning stacking on
- * is blocked while the formula is on. A control that is already on stays
- * enabled, so a saved chart with both set can always be fixed from the panel.
+ * Two-way lock with stacking: turning the formula on is blocked while either
+ * query is stacked, and turning stacking on is blocked while the formula is
+ * on. A control that is already on stays enabled, so a saved chart with both
+ * set can always be fixed from the panel.
  * ------------------------------------------------------------------------- */
 
 const FORMULA_ENABLED = 'formula_enabled';

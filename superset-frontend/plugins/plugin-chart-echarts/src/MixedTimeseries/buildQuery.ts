@@ -55,9 +55,11 @@ import {
  *   - 'B': Query B only, against `datasource_b`, with its own x-axis
  *     (`x_axis_b`) in place of the shared one.
  *
- * Without the stamp (single-dataset charts, and every caller that predates
- * this feature: exports, dashboards, SQL Lab redirect) the output is the
- * original merged two-query context, unchanged.
+ * Without the stamp, single-dataset charts still emit the legacy merged
+ * two-query context. Multi-dataset charts without a stamp (saved
+ * query_context, CSV/XLSX export, View query, reports) emit Query A only —
+ * never Query B pinned to Dataset A — until those callers also split the
+ * request.
  * ------------------------------------------------------------------------- */
 
 /** Transient per-request marker: which half of a multi-dataset chart to emit. */
@@ -75,6 +77,17 @@ function getMixedTarget(formData: QueryFormData): MixedTarget | undefined {
 function isSecondaryDatasetConfigured(formData: QueryFormData): boolean {
   const datasourceB = (formData as Record<string, unknown>).datasource_b;
   return typeof datasourceB === 'string' && datasourceB.length > 0;
+}
+
+/**
+ * Returns whether the chart is configured to run Query B on its own dataset.
+ * Kept local to avoid a circular import with the request planner.
+ */
+function isMultiDatasetMode(formData: QueryFormData): boolean {
+  return (
+    Boolean((formData as Record<string, unknown>).use_secondary_dataset) &&
+    isSecondaryDatasetConfigured(formData)
+  );
 }
 
 /**
@@ -163,6 +176,14 @@ export default function buildQuery(formData: QueryFormData) {
             datasource: baseFormData.datasource_b as string,
           };
     return buildSingleQueryContext(targetFormData, targetFormData);
+  }
+
+  // Multi-dataset without a target stamp: drop Query B so shared callers that
+  // still build one QueryContext (export, View query, saved query_context)
+  // cannot run Dataset B's metrics/filters against Dataset A.
+  if (isMultiDatasetMode(baseFormData)) {
+    const formDataA = removeFormDataSuffix(baseFormData, '_b');
+    return buildSingleQueryContext(formDataA, baseFormData);
   }
 
   // Legacy / single-dataset path: one merged request with both queries, both

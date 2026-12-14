@@ -577,12 +577,13 @@ test('a target stamp without a secondary datasource falls back to the merged con
   expect(queries).toHaveLength(2);
 });
 
-test('multi-dataset form data without a target stamp keeps the merged context', () => {
-  // The feature's own form data flows through shared callers (dashboards,
-  // exports, SQL Lab redirect) that do not stamp a target; those must see the
-  // unchanged two-query merged context bound to the chart datasource.
+test('multi-dataset form data without a target stamp emits Query A only', () => {
+  // Shared callers (exports, View query, saved query_context) do not stamp a
+  // target and still build one QueryContext. Emit Query A only so Query B is
+  // never pinned to Dataset A until those callers also split the request.
   const { datasource, queries } = buildQuery(formDataMultiDataset);
 
   expect(datasource).toEqual({ id: 25, type: 'table' });
-  expect(queries).toHaveLength(2);
+  expect(queries).toHaveLength(1);
+  expect(queries[0].metrics).toEqual(['sum(sales)']);
 });

@@ -225,7 +225,7 @@ export class MixedTimeseriesResponseAdapter {
   /**
    * Returns the warnings to show with the formula, without the existing
    * Query A warning (the caller keeps that one). Shown through the toast
-   * channel in `exploreJSON` (formula_plan.md section 3.5).
+   * channel in the chart-data request path.
    *
    * - No shared buckets: only when both queries returned rows, so an empty
    *   result is not reported as a misalignment. The message gives week start

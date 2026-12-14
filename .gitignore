@@ -145,4 +145,3 @@ PROJECT.md
 oxc-custom-build/
 *.code-workspace
 *.duckdb
-D01_roadmap/

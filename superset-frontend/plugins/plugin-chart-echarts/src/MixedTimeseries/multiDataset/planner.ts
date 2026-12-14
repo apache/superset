@@ -86,10 +86,9 @@ export class MixedTimeseriesRequestPlanner {
   }
 
   /**
-   * Checks the formula preconditions (formula_plan.md section 3.4). Returns no
-   * errors when the formula is off. The stack and contribution checks are a
-   * backstop for saved charts: the control panel already blocks these
-   * combinations.
+   * Checks the formula preconditions. Returns no errors when the formula is
+   * off. The stack and contribution checks are a backstop for saved charts:
+   * the control panel already blocks these combinations.
    */
   private validateFormula(data: LooseFormData): string[] {
     if (!data.formula_enabled) return [];

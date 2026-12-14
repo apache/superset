@@ -28,20 +28,14 @@ import {
   QueryFormData,
   JsonObject,
   QueryData,
-  ChartDataResponseResult,
   AnnotationLayer,
   DataMask,
   DatasourceType,
   LatestQueryFormData,
+  stringifyWithBigInt,
 } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import type { ControlStateMapping, Dataset } from '@superset-ui/chart-controls';
-// Deep imports avoid the package barrel, which eagerly loads every echarts
-// plugin and breaks suites that mock @superset-ui/chart-controls incompletely.
-import { MixedTimeseriesResponseAdapter } from '@superset-ui/plugin-chart-echarts/MixedTimeseries/multiDataset/adapter';
-import { isMultiDatasetMode } from '@superset-ui/plugin-chart-echarts/MixedTimeseries/multiDataset/planner';
-import { prepareMultiDatasetRequests } from '@superset-ui/plugin-chart-echarts/MixedTimeseries/multiDataset/prepare';
-import { MultiDatasetValidationError } from '@superset-ui/plugin-chart-echarts/MixedTimeseries/multiDataset/types';
 import { getControlsState } from 'src/explore/store';
 import {
   getAnnotationJsonUrl,
@@ -73,6 +67,14 @@ import type { Dispatch, Action, AnyAction } from 'redux';
 import type { ThunkAction, ThunkDispatch } from 'redux-thunk';
 import type { History } from 'history';
 import type { ChartState } from 'src/explore/types';
+import {
+  isMultiDatasetMode,
+  MultiDatasetValidationError,
+  needsMultiDatasetFanOut,
+  prepareMultiDatasetRequests,
+  requestMultiDatasetChartData,
+  type MultiDatasetRequests,
+} from './multiDatasetChartRequest';
 
 // Types for the Redux state
 export interface ChartsState {
@@ -341,6 +343,17 @@ export interface GetChartDataRequestParams {
   // direct consumers that read `response.json.result` must leave this false so
   // they keep the synchronous flow.
   enableAsyncMode?: boolean;
+  // Marks the synchronous read-back of a finished async request (see
+  // requestChartDataResolved) with the `async_read_back=true` query arg, so the
+  // event log can tell it apart from an independent cache hit. Not part of the
+  // query.
+  asyncReadBack?: boolean;
+  // Dataset A's metadata when the caller already has it (Explore / dashboard
+  // store). Used by the multi-dataset fan-out to skip a metadata round-trip.
+  datasetA?: Pick<Dataset, 'columns'> | null;
+  // Pre-validated multi-dataset split from the caller (Explore validates early
+  // so triggerQuery ordering stays correct on planner errors).
+  preparedMultiDatasetRequests?: MultiDatasetRequests;
 }
 
 // runAnnotationQuery params interface
@@ -487,6 +500,7 @@ const v1ChartDataRequest = async (
   asyncMode: boolean,
   queryForceNonces?: string[],
   clientId?: string,
+  asyncReadBack = false,
 ): Promise<ChartDataRequestResponse> => {
   const payload = await buildV1ChartDataPayload({
     formData: formData as QueryFormData,
@@ -507,6 +521,10 @@ const v1ChartDataRequest = async (
   if (sliceId !== undefined) qs.form_data = `{"slice_id":${sliceId}}`;
   if (dashboardId !== undefined) qs.dashboard_id = String(dashboardId);
   if (force) qs.force = String(force);
+  // Marks the read-back of a finished async request so the event log does not
+  // count it as an independent cache hit. A query arg, not a body field, so a
+  // backend that does not know it ignores it instead of rejecting the body.
+  if (asyncReadBack) qs.async_read_back = 'true';
 
   const allowDomainSharding = Boolean(
     // eslint-disable-next-line camelcase
@@ -522,7 +540,7 @@ const v1ChartDataRequest = async (
   // consumer of the (shared) chart-data task — a later cancel/navigate-away from
   // this tab then detaches only this tab rather than aborting a task another tab
   // of the same user is still awaiting.
-  const body = JSON.stringify(
+  const body = stringifyWithBigInt(
     asyncMode ? { ...payload, async_mode: true, tab_id: getTabId() } : payload,
   );
 
@@ -550,6 +568,7 @@ export async function getChartDataRequest({
   ownState = {},
   clientId,
   enableAsyncMode = false,
+  asyncReadBack = false,
 }: GetChartDataRequestParams): Promise<ChartDataRequestResponse> {
   // Keep the async-mode inputs out of the request options: they resolve the
   // `async_mode` payload flag, they are not `SupersetClient.post` settings.
@@ -588,6 +607,7 @@ export async function getChartDataRequest({
     asyncMode,
     queryForceNonces,
     clientId,
+    asyncReadBack,
   );
 }
 
@@ -795,9 +815,36 @@ export function handleChartDataResponse(
  * cancels the outstanding tasks.
  */
 export async function requestChartDataResolved(
-  params: Omit<GetChartDataRequestParams, 'enableAsyncMode'>,
+  params: Omit<GetChartDataRequestParams, 'enableAsyncMode' | 'asyncReadBack'>,
   signal?: AbortSignal,
 ): Promise<QueryData[]> {
+  // Multi-dataset Mixed Timeseries: fan out here (the shared chart-data
+  // helper) so every caller gets the Dataset B split, not only Explore.
+  // Target-stamped halves fall through to the single-request path below.
+  if (needsMultiDatasetFanOut(params.formData as QueryFormData)) {
+    const { datasetA, preparedMultiDatasetRequests, setDataMask, ...rest } =
+      params;
+    return requestMultiDatasetChartData({
+      formData: params.formData as QueryFormData,
+      datasetA,
+      preparedRequests: preparedMultiDatasetRequests,
+      signal,
+      requestOne: (formData, pairSignal) =>
+        requestChartDataResolved(
+          {
+            ...rest,
+            // Query B must not inherit Query A's setDataMask hook.
+            setDataMask:
+              (formData as Record<string, unknown>)._mixed_target === 'A'
+                ? setDataMask
+                : undefined,
+            formData,
+          },
+          pairSignal,
+        ),
+    });
+  }
+
   // The synchronous read-back of a forced refresh stamps each query with its
   // task id (from the 202, index-aligned to queries) as the forced-refresh nonce.
   const reissueSynchronously = async (
@@ -807,6 +854,7 @@ export async function requestChartDataResolved(
       ...params,
       queryForceNonces: params.force ? queryForceNonces : undefined,
       enableAsyncMode: false,
+      asyncReadBack: true,
     });
     if (response.status !== 200) {
       throw new Error(
@@ -924,17 +972,19 @@ export function exploreJSON(
       setTimeout(() => prevController.abort(), 0);
     }
 
-    // A Mixed Timeseries chart whose Query B targets its own dataset is
-    // checked before anything is sent. A configuration that cannot work is
-    // reported as a chart error instead of reaching the backend.
-    let multiDatasetRequests:
+    // Validate multi-dataset config before the shared request helper fans out.
+    // Failures must clear triggerQuery before chartUpdateFailed: TRIGGER_QUERY
+    // (false) also sets loading, and the failure action must win. Doing this
+    // after Promise.all raced those two and froze Explore on planner errors.
+    const primaryDataset = getPrimaryDatasetMetadata(state, formData);
+    let preparedMultiDatasetRequests:
       | Awaited<ReturnType<typeof prepareMultiDatasetRequests>>
       | undefined;
-    if (isMultiDatasetMode(formData as QueryFormData)) {
+    if (needsMultiDatasetFanOut(formData as QueryFormData)) {
       try {
-        multiDatasetRequests = await prepareMultiDatasetRequests(
+        preparedMultiDatasetRequests = await prepareMultiDatasetRequests(
           formData as QueryFormData,
-          getPrimaryDatasetMetadata(state, formData),
+          primaryDataset,
         );
       } catch (error) {
         const isStale =
@@ -947,13 +997,6 @@ export function exploreJSON(
             ? error.errors
             : [t('Could not check the Query B dataset.')];
         const message = messages.join(' ');
-        // Must clear triggerQuery on this early return. The success path does
-        // it in Promise.all further down; skipping that left triggerQuery
-        // true, so Chart's effect re-fired exploreJSON on every formData
-        // identity change — a tight Redux loop that froze Explore (empty
-        // formula, stacking conflict, and other planner checks).
-        // Dispatch before chartUpdateFailed: TRIGGER_QUERY(false) also sets
-        // chartStatus to loading, and the failure action must win.
         if (key != null) {
           dispatch(triggerQuery(false, key));
         }
@@ -979,106 +1022,30 @@ export function exploreJSON(
       }
     }
 
-    // Both requests of a multi-dataset chart share one signal that follows the
-    // chart's controller (Stop / superseded run). Do not abort the sibling when
-    // one side fails: `pairController.abort()` produces AbortError ("signal is
-    // aborted without reason"), which the webpack error overlay surfaces even
-    // when Promise.all prefers the real backend error. Promise.all already
-    // rejects on the first failure, so the in-flight sibling result is ignored.
-    // A user Stop still aborts both via the main controller listener below.
-    const pairController = new AbortController();
-    const abortPair = () => pairController.abort();
-    const pairRequestParams: RequestParams = {
-      ...requestParams,
-      signal: pairController.signal,
-    };
-    let pairFailure: unknown;
-    const isPairAbortError = (error: unknown): boolean =>
-      !!error &&
-      typeof error === 'object' &&
-      ((error as { name?: string }).name === 'AbortError' ||
-        (error as { statusText?: string }).statusText === 'abort');
-    const handlePairRequestError = (error: unknown): Promise<QueryData[]> => {
-      if (isPairAbortError(error)) {
-        // Stop / superseded run. If a side already failed, keep that error
-        // instead of letting the abort replace it in the chart catch.
-        if (pairFailure !== undefined) {
-          return Promise.reject(pairFailure);
-        }
-        return Promise.reject(error);
-      }
-      if (pairFailure === undefined) {
-        pairFailure = error;
-      }
-      return Promise.reject(error);
-    };
-    if (multiDatasetRequests) {
-      if (controller.signal.aborted) {
-        abortPair();
-      } else {
-        controller.signal.addEventListener('abort', abortPair, { once: true });
-      }
-    }
-
-    const chartDataRequest: Promise<QueryData[]> = multiDatasetRequests
-      ? Promise.all([
-          requestChartDataResolved(
-            {
-              setDataMask,
-              formData: multiDatasetRequests.requestA,
-              resultFormat: 'json',
-              resultType: 'full',
-              force,
-              requestParams: pairRequestParams,
-              ownState,
-              clientId,
-            },
-            pairController.signal,
-          ).catch(handlePairRequestError),
-          requestChartDataResolved(
-            {
-              formData: multiDatasetRequests.requestB,
-              resultFormat: 'json',
-              resultType: 'full',
-              force,
-              requestParams: pairRequestParams,
-              ownState,
-              clientId,
-            },
-            pairController.signal,
-          ).catch(handlePairRequestError),
-        ])
-          .finally(() =>
-            controller.signal.removeEventListener('abort', abortPair),
-          )
-          .then(([responseA, responseB]) => {
-            const adapter = new MixedTimeseriesResponseAdapter(
-              formData as QueryFormData,
-            );
-            return adapter.applyFormula(
-              adapter.combineResponses(
-                responseA as ChartDataResponseResult[],
-                responseB as ChartDataResponseResult[],
-              ),
-            );
-          })
-      : requestChartDataResolved(
-          {
-            setDataMask,
-            formData,
-            resultFormat: 'json',
-            resultType: 'full',
-            force,
-            requestParams,
-            ownState,
-            clientId,
-          },
-          controller.signal,
-        );
+    // Fan-out for multi-dataset Mixed Timeseries lives in
+    // requestChartDataResolved so every chart-data caller gets the same split.
+    const chartDataRequest = requestChartDataResolved(
+      {
+        setDataMask,
+        formData,
+        resultFormat: 'json',
+        resultType: 'full',
+        force,
+        requestParams,
+        ownState,
+        clientId,
+        datasetA: primaryDataset,
+        preparedMultiDatasetRequests,
+      },
+      controller.signal,
+    );
 
     const secondaryDatasource = (
       formData as QueryFormData & { datasource_b?: string }
     ).datasource_b;
+    const useSecondaryDatasource = isMultiDatasetMode(
+      formData as QueryFormData,
+    );
     const chartDataRequestCaught = chartDataRequest
       .then(queriesResponse => {
         // Drop stale responses: if this request was aborted (Stop, or a newer
@@ -1108,7 +1075,7 @@ export function exploreJSON(
                 force_refresh: force,
                 row_count: resultItem.rowcount,
                 datasource:
-                  multiDatasetRequests && resultIndex === 1
+                  useSecondaryDatasource && resultIndex === 1
                     ? secondaryDatasource
                     : formData.datasource,
                 start_offset: logStart,
@@ -1141,22 +1108,13 @@ export function exploreJSON(
           },
         ) => {
           // Ignore abort errors - they're expected when filters change quickly.
-          // A multi-dataset sibling abort can still arrive here if something
-          // bypassed handlePairRequestError; prefer the stored real failure.
           const isAbort =
             response?.name === 'AbortError' || response?.statusText === 'abort';
           if (isAbort) {
-            if (pairFailure !== undefined) {
-              response = pairFailure as Error & {
-                name?: string;
-                statusText?: string;
-              };
-            } else {
-              // Abort is expected: filters changed, chart unmounted, etc.
-              return dispatch(
-                chartUpdateStopped(key as string | number, controller),
-              );
-            }
+            // Abort is expected: filters changed, chart unmounted, etc.
+            return dispatch(
+              chartUpdateStopped(key as string | number, controller),
+            );
           }
 
           // Drop stale failures the same way we drop stale successes,
