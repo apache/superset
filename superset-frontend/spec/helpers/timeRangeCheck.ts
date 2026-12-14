@@ -127,47 +127,43 @@ export const checkBound = (
   day_reason: dayReason,
 });
 
-export const spanFailure = (
-  limit: CheckLimit,
-  lengthText: string,
-  bound: string | null = null,
-): CheckFailure => ({
-  reason: 'MAX_SPAN_EXCEEDED',
-  rule: 'max_span',
-  field: 'range',
-  limit,
-  bound: atMidnight(bound),
-  length_text: lengthText,
-  message: `Range can't be longer than ${limit.text}. This one is ${lengthText}.`,
-});
+/** A rule's failure: `value` is the span's length, or the start or end date. */
+const ruleFailure =
+  (
+    failure: Pick<CheckFailure, 'reason' | 'rule' | 'field'>,
+    message: (value: string, limit: CheckLimit) => string,
+  ) =>
+  (
+    limit: CheckLimit,
+    value: string,
+    bound: string | null = null,
+  ): CheckFailure => ({
+    ...failure,
+    limit,
+    bound: atMidnight(bound),
+    length_text: failure.rule === 'max_span' ? value : null,
+    message: message(value, limit),
+  });
 
-export const lookBackFailure = (
-  limit: CheckLimit,
-  date: string,
-  bound: string | null = null,
-): CheckFailure => ({
-  reason: 'MAX_LOOK_BACK_EXCEEDED',
-  rule: 'max_look_back',
-  field: 'start',
-  limit,
-  bound: atMidnight(bound),
-  length_text: null,
-  message: `Start can't be earlier than ${date}.`,
-});
+export const spanFailure = ruleFailure(
+  { reason: 'MAX_SPAN_EXCEEDED', rule: 'max_span', field: 'range' },
+  (length, { text }) =>
+    `Range can't be longer than ${text}. This one is ${length}.`,
+);
 
-export const lookForwardFailure = (
-  limit: CheckLimit,
-  date: string,
-  bound: string | null = null,
-): CheckFailure => ({
-  reason: 'MAX_LOOK_FORWARD_EXCEEDED',
-  rule: 'max_look_forward',
-  field: 'end',
-  limit,
-  bound: atMidnight(bound),
-  length_text: null,
-  message: `End can't be later than ${date}.`,
-});
+export const lookBackFailure = ruleFailure(
+  { reason: 'MAX_LOOK_BACK_EXCEEDED', rule: 'max_look_back', field: 'start' },
+  date => `Start can't be earlier than ${date}.`,
+);
+
+export const lookForwardFailure = ruleFailure(
+  {
+    reason: 'MAX_LOOK_FORWARD_EXCEEDED',
+    rule: 'max_look_forward',
+    field: 'end',
+  },
+  date => `End can't be later than ${date}.`,
+);
 
 export const unboundedFailure = (
   message: string,
