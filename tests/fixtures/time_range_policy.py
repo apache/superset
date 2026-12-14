@@ -19,6 +19,12 @@
 from __future__ import annotations
 
 from typing import Any
+from unittest.mock import patch
+
+from pytest_mock import MockerFixture
+
+from superset.extensions import feature_flag_manager
+from superset.time_range_limits.policy import FEATURE_FLAG
 
 ALIAS_ADDONS: dict[str, dict[str, Any]] = {
     "TIME_GRAIN_ADDONS": {"PT0.5H": "Half hour", "P0.25Y": "Quarter year"},
@@ -26,4 +32,19 @@ ALIAS_ADDONS: dict[str, dict[str, Any]] = {
 }
 
 
-__all__ = ["ALIAS_ADDONS", "Any"]
+def flags_with_limits(on: bool) -> dict[str, bool]:
+    return {**(feature_flag_manager._feature_flags or {}), FEATURE_FLAG: on}
+
+
+def patch_limits_flag(on: bool = True) -> Any:
+    """Turn the time range limits flag on or off, as a context manager."""
+    return patch.object(
+        feature_flag_manager, "get_feature_flags", return_value=flags_with_limits(on)
+    )
+
+
+def set_limits_flag(mocker: MockerFixture, on: bool = True) -> None:
+    """Turn the time range limits flag on or off until the test ends."""
+    mocker.patch.object(
+        feature_flag_manager, "get_feature_flags", return_value=flags_with_limits(on)
+    )

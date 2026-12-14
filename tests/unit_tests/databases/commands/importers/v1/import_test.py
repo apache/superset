@@ -28,8 +28,8 @@ from sqlalchemy.orm.session import Session
 from superset import db
 from superset.commands.exceptions import ForbiddenError, ImportFailedError
 from superset.constants import PASSWORD_MASK
-from superset.time_range_limits.policy import FEATURE_FLAG
 from superset.utils import json
+from tests.fixtures.time_range_policy import set_limits_flag
 from tests.unit_tests.conftest import with_feature_flags
 
 if TYPE_CHECKING:
@@ -1108,14 +1108,8 @@ def database_bundle(max_span_weeks: int) -> dict[str, str]:
 def limits(mocker: MockerFixture, session: Session) -> None:
     from superset import security_manager
     from superset.connectors.sqla.models import SqlaTable
-    from superset.extensions import feature_flag_manager
 
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: True},
-    )
+    set_limits_flag(mocker)
     mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": DEMO_GLOBAL})
     mocker.patch.object(security_manager, "can_access", return_value=True)
     mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")

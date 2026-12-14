@@ -52,6 +52,7 @@ from superset.models.dashboard import Dashboard, dashboard_slices
 from superset.models.slice import Slice
 from superset.utils import json
 from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+from tests.fixtures.time_range_policy import patch_limits_flag
 
 
 def _wrapped(value: str) -> str:
@@ -898,9 +899,6 @@ async def test_copy_clamps_inherited_time_range_limits(
     """MCP clamps inherited stale rules through the shared copy command."""
     from flask import current_app
 
-    from superset.extensions import feature_flag_manager
-    from superset.time_range_limits.policy import FEATURE_FLAG
-
     policy = {
         "schema_version": 1,
         "max_span": {"quantity": 12, "time_grain": "P1W"},
@@ -916,18 +914,12 @@ async def test_copy_clamps_inherited_time_range_limits(
     new_dashboard = _mock_dashboard(id=2, title="Copy", slices=[_mock_chart(id=10)])
     mock_copy_dashboard.return_value = new_dashboard
     mock_find_by_id.return_value = new_dashboard
-    flags = feature_flag_manager._feature_flags or {}
-
     with (
         patch(
             "superset.commands.dashboard.copy.security_manager.is_editor",
             return_value=True,
         ),
-        patch.object(
-            feature_flag_manager,
-            "get_feature_flags",
-            return_value={**flags, FEATURE_FLAG: True},
-        ),
+        patch_limits_flag(),
         patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": policy}),
     ):
         async with Client(mcp_server) as client:

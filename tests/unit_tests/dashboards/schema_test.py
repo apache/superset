@@ -21,8 +21,8 @@ import pytest
 from marshmallow import ValidationError
 from pytest_mock import MockerFixture
 
-from superset.time_range_limits.policy import FEATURE_FLAG
 from superset.utils import json
+from tests.fixtures.time_range_policy import set_limits_flag
 
 VALID_LIMITS = {
     "schema_version": 1,
@@ -72,39 +72,18 @@ OLD_KEY = "_".join(("date", "range", "limits"))
 
 @pytest.fixture(params=[False, True], ids=["flag-off", "flag-on"])
 def limits_flag(request: Any, mocker: MockerFixture) -> bool:
-    from superset.extensions import feature_flag_manager
-
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: request.param},
-    )
+    set_limits_flag(mocker, request.param)
     return request.param
 
 
 @pytest.fixture
 def limits_on(mocker: MockerFixture) -> None:
-    from superset.extensions import feature_flag_manager
-
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: True},
-    )
+    set_limits_flag(mocker)
 
 
 @pytest.fixture
 def limits_off(mocker: MockerFixture) -> None:
-    from superset.extensions import feature_flag_manager
-
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: False},
-    )
+    set_limits_flag(mocker, False)
 
 
 def test_json_metadata_schema_accepts_time_range_limits() -> None:

@@ -25,8 +25,8 @@ from sqlalchemy.orm.session import Session
 from superset import db, security_manager
 from superset.commands.dashboard.exceptions import DashboardNotFoundError
 from superset.dashboards.schemas import DashboardGetResponseSchema
-from superset.time_range_limits.policy import FEATURE_FLAG
 from superset.utils import json
+from tests.fixtures.time_range_policy import set_limits_flag
 
 
 @pytest.fixture
@@ -470,14 +470,7 @@ GRAIN_UNAVAILABLE = (
 
 @pytest.fixture(params=[False, True], ids=["flag-off", "flag-on"])
 def limits_flag(request: Any, mocker: MockerFixture) -> bool:
-    from superset.extensions import feature_flag_manager
-
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: request.param},
-    )
+    set_limits_flag(mocker, request.param)
     return request.param
 
 
@@ -566,7 +559,7 @@ def test_put_dashboard_rejects_bad_time_range_limits(
     """A bad shape is refused with the flag on or off; an unknown unit only on."""
     from superset.daos.dashboard import DashboardDAO
 
-    set_flag(mocker, enabled)
+    set_limits_flag(mocker, enabled)
     set_global(mocker, DEMO_GLOBAL if enabled else None)
     update = mocker.patch.object(DashboardDAO, "update")
 
@@ -718,17 +711,6 @@ def limits_policy(
 DEMO_GLOBAL = limits_policy((12, "P1W"), (12, "P1M"), (3, "P1M"))
 
 
-def set_flag(mocker: MockerFixture, enabled: bool) -> None:
-    from superset.extensions import feature_flag_manager
-
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: enabled},
-    )
-
-
 def set_global(mocker: MockerFixture, limits: Any) -> None:
     from flask import current_app
 
@@ -737,7 +719,7 @@ def set_global(mocker: MockerFixture, limits: Any) -> None:
 
 @pytest.fixture
 def limits_on(mocker: MockerFixture) -> None:
-    set_flag(mocker, True)
+    set_limits_flag(mocker, True)
     set_global(mocker, DEMO_GLOBAL)
 
 
@@ -1004,7 +986,7 @@ def test_put_filters_stores_any_default_without_limits(
     mocker: MockerFixture,
     limits: str | None,
 ) -> None:
-    set_flag(mocker, limits is None)
+    set_limits_flag(mocker, limits is None)
     set_global(mocker, None if limits is None else DEMO_GLOBAL)
 
     response = client.put(
@@ -1022,7 +1004,7 @@ def test_put_filters_answers_503_when_the_global_is_invalid(
     full_api_access: None,
     mocker: MockerFixture,
 ) -> None:
-    set_flag(mocker, True)
+    set_limits_flag(mocker, True)
     set_global(mocker, {"max_span": "junk"})
 
     response = client.put(
@@ -1056,7 +1038,7 @@ def test_partial_writers_keep_the_override(
     mocker.patch(
         "superset.commands.dashboard.update.security_manager.raise_for_editorship"
     )
-    set_flag(mocker, True)
+    set_limits_flag(mocker, True)
     set_global(mocker, limits_policy((2, "P1M")))
     stale = limits_policy((9, "P1W"))
     store(saved_dashboard, stale)
@@ -1071,7 +1053,7 @@ def test_partial_writers_keep_the_override(
 def test_flag_off_accepts_looser_values(
     saved_dashboard: Any, client: Any, full_api_access: None, mocker: MockerFixture
 ) -> None:
-    set_flag(mocker, False)
+    set_limits_flag(mocker, False)
     set_global(mocker, DEMO_GLOBAL)
 
     for limits in (
@@ -1116,7 +1098,7 @@ def test_bad_global_is_a_503(
 
     from superset.models.dashboard import Dashboard
 
-    set_flag(mocker, True)
+    set_limits_flag(mocker, True)
     set_global(mocker, global_policy)
     mocker.patch.dict(current_app.config, {"TIME_GRAIN_DENYLIST": ["P1W"]})
     limits = limits_policy((1, "P1D"))
@@ -1157,7 +1139,7 @@ def test_bad_global_is_a_503(
     )
     assert response.status_code == 200
 
-    set_flag(mocker, False)
+    set_limits_flag(mocker, False)
     assert put(client, saved_dashboard, limits).status_code == 200
 
 
@@ -1176,7 +1158,7 @@ def test_bad_global_only_blocks_a_changed_policy(
     stored = limits_policy((9, "P1D"), (2, "P1M"))
     store(saved_dashboard, stored)
     db.session.commit()
-    set_flag(mocker, True)
+    set_limits_flag(mocker, True)
     set_global(mocker, global_policy)
     mocker.patch.dict(current_app.config, {"TIME_GRAIN_DENYLIST": ["P1W"]})
 
@@ -1203,7 +1185,7 @@ def test_dashboard_writes_with_a_denylisted_unit_and_the_flag_off(
 ) -> None:
     from flask import current_app
 
-    set_flag(mocker, False)
+    set_limits_flag(mocker, False)
     stored = limits_policy((9, "P1W"))
     store(saved_dashboard, stored)
     db.session.commit()

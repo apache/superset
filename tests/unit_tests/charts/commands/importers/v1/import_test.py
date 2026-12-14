@@ -38,9 +38,9 @@ from superset.connectors.sqla.models import Database, SqlaTable
 from superset.extensions import feature_flag_manager
 from superset.models.slice import Slice
 from superset.tags.models import TaggedObject
-from superset.time_range_limits.policy import FEATURE_FLAG
 from superset.utils import json
 from superset.utils.core import override_user
+from tests.fixtures.time_range_policy import set_limits_flag
 from tests.integration_tests.fixtures.importexport import chart_config
 
 
@@ -919,12 +919,7 @@ def chart_bundle(max_span_weeks: int) -> dict[str, str]:
 def limits(mocker: MockerFixture, session_with_schema: Session) -> None:
     from flask import current_app
 
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: True},
-    )
+    set_limits_flag(mocker)
     mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": DEMO_GLOBAL})
     mocker.patch.object(security_manager, "can_access", return_value=True)
     mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")

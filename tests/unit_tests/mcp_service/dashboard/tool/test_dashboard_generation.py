@@ -50,6 +50,7 @@ from superset.mcp_service.dashboard.tool.generate_dashboard import (
 from superset.models.dashboard import Dashboard as _RealDashboard
 from superset.security.manager import SupersetSecurityManager
 from superset.utils import json
+from tests.fixtures.time_range_policy import patch_limits_flag
 
 logging.basicConfig(level=logging.DEBUG)
 logger = logging.getLogger(__name__)
@@ -1217,9 +1218,6 @@ class TestGenerateDashboard:
         create check: looser than the global ones, nothing is written."""
         from flask import current_app
 
-        from superset.extensions import feature_flag_manager
-        from superset.time_range_limits.policy import FEATURE_FLAG
-
         charts = [_mock_chart(id=1, slice_name="Sales")]
         mock_dashboard = _mock_dashboard(id=71, title="Limited Dashboard")
         _setup_generate_dashboard_mocks(
@@ -1246,14 +1244,8 @@ class TestGenerateDashboard:
                 }
             },
         }
-        flags = feature_flag_manager._feature_flags or {}
-
         with (
-            patch.object(
-                feature_flag_manager,
-                "get_feature_flags",
-                return_value={**flags, FEATURE_FLAG: True},
-            ),
+            patch_limits_flag(),
             patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": policy}),
         ):
             async with Client(mcp_server) as client:

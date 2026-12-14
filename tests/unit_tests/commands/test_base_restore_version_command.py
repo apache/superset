@@ -39,6 +39,7 @@ from superset.commands.chart.restore_version import RestoreChartVersionCommand
 from superset.commands.dashboard.restore_version import RestoreDashboardVersionCommand
 from superset.commands.dataset.restore_version import RestoreDatasetVersionCommand
 from superset.commands.version_restore import BaseRestoreVersionCommand
+from tests.fixtures.time_range_policy import patch_limits_flag
 
 _COMMAND_CLASSES = [
     RestoreChartVersionCommand,
@@ -212,16 +213,8 @@ def _limits_text(quantity: int) -> str:
 def _limits_on() -> Iterator[None]:
     from flask import current_app
 
-    from superset.extensions import feature_flag_manager
-    from superset.time_range_limits.policy import FEATURE_FLAG
-
-    flags = feature_flag_manager._feature_flags or {}
     with (
-        patch.object(
-            feature_flag_manager,
-            "get_feature_flags",
-            return_value={**flags, FEATURE_FLAG: True},
-        ),
+        patch_limits_flag(),
         patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": _LIMITS_GLOBAL}),
     ):
         yield

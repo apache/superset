@@ -26,8 +26,8 @@ from sqlalchemy.orm.session import Session
 from sqlalchemy.sql import select
 
 from superset.time_range_limits.adjustments import TimeRangeAdjustmentsRequiredError
-from superset.time_range_limits.policy import FEATURE_FLAG
 from superset.utils import json
+from tests.fixtures.time_range_policy import set_limits_flag
 from tests.unit_tests.fixtures.assets_configs import (
     charts_config_1,
     charts_config_2,
@@ -708,15 +708,9 @@ def limits(mocker: MockerFixture, session: Session) -> None:
     from flask import current_app
 
     from superset import db, security_manager
-    from superset.extensions import feature_flag_manager
     from superset.models.slice import Slice
 
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: True},
-    )
+    set_limits_flag(mocker)
     mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": DEMO_GLOBAL})
     mocker.patch.object(security_manager, "can_access", return_value=True)
     mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
@@ -851,15 +845,9 @@ def test_import_assets_flag_off_accepts_a_looser_override(
 ) -> None:
     from superset import db
     from superset.commands.importers.v1.assets import ImportAssetsCommand
-    from superset.extensions import feature_flag_manager
     from superset.models.dashboard import Dashboard
 
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: False},
-    )
+    set_limits_flag(mocker, False)
 
     ImportAssetsCommand(assets_bundle(span(13))).run()
 

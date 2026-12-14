@@ -20,10 +20,9 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
-from unittest.mock import MagicMock, patch, PropertyMock
+from unittest.mock import MagicMock, PropertyMock
 
 import pyarrow as pa
 import pytest
@@ -39,14 +38,13 @@ from superset_core.semantic_layers.types import (
 )
 from superset_core.semantic_layers.view import SemanticView as SemanticViewABC
 
-from superset.extensions import feature_flag_manager
 from superset.semantic_layers.models import (
     SemanticLayer as SemanticLayerModel,
     SemanticView as SemanticViewModel,
 )
 from superset.semantic_layers.transport import build_provider_transport
-from superset.time_range_limits.policy import FEATURE_FLAG
 from superset.utils import json
+from tests.fixtures.time_range_policy import patch_limits_flag
 from tests.fixtures.time_range_semantic_views import (
     CATEGORY,
     ORDER_DATE,
@@ -102,20 +100,9 @@ def stub_orders(stub_layer: type[SemanticLayer[Any, Any]], mocker: MockerFixture
     return view
 
 
-@contextmanager
-def flag(on: bool) -> Iterator[None]:
-    base = feature_flag_manager._feature_flags or {}
-    with patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**base, FEATURE_FLAG: on},
-    ):
-        yield
-
-
 @pytest.fixture
 def flag_on() -> Iterator[None]:
-    with flag(True):
+    with patch_limits_flag():
         yield
 
 
@@ -458,7 +445,7 @@ def test_a_view_with_no_preferred_temporal_dimension_is_still_checked(
 def test_flag_off_runs_as_on_master(
     client: FlaskClient, timed_view: TimedOrdersView
 ) -> None:
-    with flag(False):
+    with patch_limits_flag(False):
         response = client.post(
             "/api/v1/chart/data", json=PROBES["A x-axis + filter out of range"]
         )
@@ -759,7 +746,7 @@ def test_a_target_with_no_type_is_a_dataset_target(
 def test_column_values_on_a_view_with_a_temporal_dimension(
     client: FlaskClient, timed_view: TimedOrdersView, flag_value: bool
 ) -> None:
-    with flag(flag_value):
+    with patch_limits_flag(flag_value):
         response = client.get(
             f"/api/v1/datasource/semantic_view/{VIEW_ID}/column/category/values/"
         )

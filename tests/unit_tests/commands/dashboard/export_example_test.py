@@ -40,9 +40,9 @@ from superset.commands.dashboard.export_example import (
 from superset.common.db_query_status import QueryStatus
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
-from superset.time_range_limits.policy import FEATURE_FLAG
 from superset.utils import json
 from tests.fixtures.time_range_enforcement import make_dataset, policy, set_limits
+from tests.fixtures.time_range_policy import set_limits_flag
 
 
 def test_sanitize_filename_basic():
@@ -386,15 +386,11 @@ def test_export_leaves_out_data_the_dashboard_time_range_limits_apply_to(
 ) -> None:
     """A limit set only on the exported dashboard leaves out its dataset's data."""
     from superset.connectors.sqla.models import SqlaTable
-    from superset.extensions import feature_flag_manager, security_manager
+    from superset.extensions import security_manager
     from superset.models.dashboard import Dashboard
     from superset.models.slice import Slice
 
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**feature_flag_manager._feature_flags, FEATURE_FLAG: enabled},
-    )
+    set_limits_flag(mocker, enabled)
     mocker.patch.object(security_manager, "raise_for_access")
     set_limits(mocker, None)
     result = MagicMock(status=QueryStatus.SUCCESS, df=pd.DataFrame({"name": ["a"]}))

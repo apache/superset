@@ -43,9 +43,9 @@ from superset.subjects.models import Subject
 from superset.subjects.types import SubjectType
 from superset.tags.models import TaggedObject
 from superset.time_range_limits.adjustments import TimeRangeAdjustmentsRequiredError
-from superset.time_range_limits.policy import FEATURE_FLAG
 from superset.utils import json
 from superset.utils.core import override_user
+from tests.fixtures.time_range_policy import set_limits_flag
 from tests.integration_tests.fixtures.importexport import dashboard_config
 
 
@@ -790,7 +790,7 @@ def span(quantity: int, time_grain: str = "P1W") -> dict[str, Any]:
 def time_range_limits_enabled(mocker: MockerFixture) -> None:
     from flask import current_app
 
-    set_flag(mocker, True)
+    set_limits_flag(mocker, True)
     mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": DEMO_GLOBAL})
     mocker.patch.object(security_manager, "can_access", return_value=True)
     mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
@@ -801,15 +801,6 @@ def can_overwrite(mocker: MockerFixture) -> None:
     """The importer is an admin who can see the dashboard it overwrites."""
     mocker.patch.object(security_manager, "can_access_dashboard", return_value=True)
     mocker.patch.object(security_manager, "is_admin", return_value=True)
-
-
-def set_flag(mocker: MockerFixture, enabled: bool) -> None:
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: enabled},
-    )
 
 
 def bundle(limits: Any, dataset_limits: Any = None) -> dict[str, str]:
@@ -1313,7 +1304,7 @@ def test_import_v1_dashboard_flag_off_imports_stale_ranges_unchanged(
     mocker: MockerFixture,
 ) -> None:
     contents = stale_dashboard_bundle()
-    set_flag(mocker, False)
+    set_limits_flag(mocker, False)
 
     ImportDashboardsCommand(contents, overwrite=True).run()
 
@@ -1447,7 +1438,7 @@ def test_import_v1_dashboard_without_metadata_over_odd_stored_metadata(
     flag: bool,
 ) -> None:
     add_existing("Odd", stored, commit=False)
-    set_flag(mocker, flag)
+    set_limits_flag(mocker, flag)
     contents = with_dashboard(bundle(None), drop_metadata=True)
 
     ImportDashboardsCommand(contents, overwrite=True).run()
@@ -1579,7 +1570,7 @@ def test_import_v1_dashboard_bad_global_is_unavailable(
 def test_import_v1_dashboard_flag_off_accepts_a_looser_override(
     session_with_schema: Session, time_range_limits_enabled: None, mocker: MockerFixture
 ) -> None:
-    set_flag(mocker, False)
+    set_limits_flag(mocker, False)
 
     ImportDashboardsCommand(bundle(span(13))).run()
 

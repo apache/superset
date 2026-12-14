@@ -19,19 +19,16 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
-from unittest.mock import patch
 
 import pandas as pd
 import pytest
 from freezegun import freeze_time
 from pytest_mock import MockerFixture
 
-from superset.extensions import feature_flag_manager, security_manager
+from superset.extensions import security_manager
 from superset.time_range_limits.policy import (
-    FEATURE_FLAG,
     resolve_time_range_limits,
     Rule,
     TimeRangeLimitError,
@@ -40,6 +37,7 @@ from superset.time_range_limits.policy import (
     value_list_window,
 )
 from superset.utils import json
+from tests.fixtures.time_range_policy import patch_limits_flag
 from tests.fixtures.time_range_query_paths import (
     as_user,
     BAD_GLOBAL,
@@ -53,20 +51,9 @@ from tests.fixtures.time_range_query_paths import (
 AUG_WINDOW = (datetime(2026, 7, 24), datetime(2026, 10, 22))
 
 
-@contextmanager
-def flag(on: bool) -> Iterator[None]:
-    base = feature_flag_manager._feature_flags or {}
-    with patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**base, FEATURE_FLAG: on},
-    ):
-        yield
-
-
 @pytest.fixture
 def flag_on() -> Iterator[None]:
-    with flag(True):
+    with patch_limits_flag():
         yield
 
 
@@ -514,7 +501,7 @@ def test_option_query_runs_as_before(
     set_global(mocker, rules)
     use_dashboards(mocker, make_dashboard())
 
-    with flag(enabled):
+    with patch_limits_flag(enabled):
         query, sql = checked(mocker, dataset(), option_query())
 
     assert (query.granularity, query.from_dttm, query.to_dttm) == (None, None, None)
@@ -575,7 +562,7 @@ def test_option_query_cache_key_follows_the_day(mocker: MockerFixture) -> None:
         evening, _sql = checked(mocker, dataset, option_query())
     with freeze_time("2026-10-22 00:01:00"):
         next_day, _sql = checked(mocker, dataset, option_query())
-    with flag(False):
+    with patch_limits_flag(False):
         open_query, _sql = checked(mocker, dataset, option_query())
 
     assert morning.cache_key() == evening.cache_key()
@@ -631,7 +618,7 @@ def test_bounded_cache_key_names_the_window(
     stricter_dashboard = bounded(policy(30))
     with freeze_time("2026-10-22 08:00:00"):
         next_day = bounded()
-    with flag(False):
+    with patch_limits_flag(False):
         flag_off = bounded()
     with freeze_time("2026-10-21 23:00:00"):
         tonight = bounded()
@@ -883,7 +870,7 @@ def test_column_values_run_as_before(
 ) -> None:
     set_global(mocker, rules)
 
-    with flag(enabled):
+    with patch_limits_flag(enabled):
         response, values = column_values(mocker, client, dataset())
 
     assert response.status_code == 200

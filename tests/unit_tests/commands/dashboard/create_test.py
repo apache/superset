@@ -23,6 +23,7 @@ from pytest_mock import MockerFixture
 from superset.commands.dashboard.create import CreateDashboardCommand
 from superset.extensions import security_manager
 from superset.subjects.models import Subject
+from tests.fixtures.time_range_policy import set_limits_flag
 from tests.unit_tests.fixtures.common import admin_user, after_each  # noqa: F401
 
 
@@ -86,16 +87,9 @@ def test_validate_returns_the_limits_error_with_the_others(
 
     from superset.commands.dashboard.exceptions import DashboardInvalidError
     from superset.daos.dashboard import DashboardDAO
-    from superset.extensions import feature_flag_manager
-    from superset.time_range_limits.policy import FEATURE_FLAG
     from superset.utils import json
 
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: True},
-    )
+    set_limits_flag(mocker)
     span = {
         "schema_version": 1,
         "max_span": {"quantity": 12, "time_grain": "P1W"},

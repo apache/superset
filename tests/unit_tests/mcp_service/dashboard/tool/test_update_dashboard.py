@@ -29,6 +29,7 @@ from superset.mcp_service.app import mcp
 from superset.mcp_service.chart.chart_utils import DatasetValidationResult
 from superset.mcp_service.dashboard.schemas import serialize_dashboard_object
 from superset.utils import json
+from tests.fixtures.time_range_policy import patch_limits_flag
 
 
 @pytest.fixture
@@ -829,16 +830,8 @@ def _limits_span(quantity: int) -> dict[str, object]:
 def limits_on(app_context: None):
     from flask import current_app
 
-    from superset.extensions import feature_flag_manager
-    from superset.time_range_limits.policy import FEATURE_FLAG
-
-    flags = feature_flag_manager._feature_flags or {}
     with (
-        patch.object(
-            feature_flag_manager,
-            "get_feature_flags",
-            return_value={**flags, FEATURE_FLAG: True},
-        ),
+        patch_limits_flag(),
         patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": LIMITS_GLOBAL}),
     ):
         yield

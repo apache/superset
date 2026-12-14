@@ -20,21 +20,20 @@ warm-up and cached annotation data."""
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 from freezegun import freeze_time
 from pytest_mock import MockerFixture
 
 from superset.common.chart_data import ChartDataResultType
-from superset.extensions import feature_flag_manager, security_manager
+from superset.extensions import security_manager
 from superset.time_range_limits.policy import (
-    FEATURE_FLAG,
     TimeRangeLimitError,
 )
 from superset.utils import json
+from tests.fixtures.time_range_policy import patch_limits_flag
 from tests.fixtures.time_range_query_paths import (
     as_user,
     BAD_GLOBAL,
@@ -56,18 +55,7 @@ with_flag_on = pytest.mark.usefixtures("flag_on")
 
 @pytest.fixture
 def flag_on() -> Iterator[None]:
-    with flag(True):
-        yield
-
-
-@contextmanager
-def flag(on: bool) -> Iterator[None]:
-    base = feature_flag_manager._feature_flags or {}
-    with patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**base, FEATURE_FLAG: on},
-    ):
+    with patch_limits_flag():
         yield
 
 
@@ -604,7 +592,7 @@ def test_column_values_run_as_before_with_the_flag_off(
         "superset.time_range_limits.enforcement.get_effective_time_range_limits"
     )
 
-    with flag(False):
+    with patch_limits_flag(False):
         response, values = column_values(mocker, client, make_dataset())
 
     assert response.status_code == 200
@@ -929,7 +917,7 @@ def test_warm_up_flag_off_runs_as_before(
     )
     extras = mocker.patch("superset.commands.chart.warm_up_cache.dashboard_time_extras")
 
-    with flag(False):
+    with patch_limits_flag(False):
         result = warm_up(mocker, saved_chart(11), 3)
 
     assert "errors" not in result
@@ -1053,7 +1041,7 @@ def test_cached_annotation_data_served_as_before(
     )
     find = mocker.patch("superset.daos.chart.ChartDAO.find_by_id", return_value=None)
 
-    with flag(on):
+    with patch_limits_flag(on):
         payload = checked_then_served(context)
 
     assert payload["queries"][0]["is_cached"] is True
@@ -1373,7 +1361,7 @@ def test_flag_off_does_no_db_read_and_no_parsing(
     ):
         mocker.patch(target, side_effect=AssertionError(target))
 
-    with flag(False):
+    with patch_limits_flag(False):
         runs_sql(
             warm,
             lambda: get_samples(

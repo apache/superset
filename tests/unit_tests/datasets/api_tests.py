@@ -27,9 +27,9 @@ from werkzeug.test import TestResponse
 
 from superset import db, security_manager
 from superset.commands.dataset.exceptions import DatasetUpdateFailedError
-from superset.time_range_limits.policy import FEATURE_FLAG
 from superset.utils import json
 from superset.versioning.api_helpers import EntityVersionInfo
+from tests.fixtures.time_range_policy import set_limits_flag
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
@@ -945,14 +945,7 @@ def limits(**changes: Any) -> str:
 
 @pytest.fixture(params=[False, True], ids=["flag-off", "flag-on"])
 def limits_flag(request: Any, mocker: MockerFixture) -> bool:
-    from superset.extensions import feature_flag_manager
-
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: request.param},
-    )
+    set_limits_flag(mocker, request.param)
     return request.param
 
 
@@ -1146,14 +1139,7 @@ BAD_GLOBAL_IDS = ["empty", "zero-zero", "denylisted"]
 def set_limits(mocker: MockerFixture, enabled: bool, global_policy: Any) -> None:
     from flask import current_app
 
-    from superset.extensions import feature_flag_manager
-
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: enabled},
-    )
+    set_limits_flag(mocker, enabled)
     mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": global_policy})
 
 

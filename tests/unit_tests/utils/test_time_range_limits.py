@@ -29,12 +29,11 @@ from freezegun import freeze_time
 from pytest_mock import MockerFixture
 
 from superset.time_range_limits.policy import (
-    FEATURE_FLAG,
     ResolvedTimeRangeLimits,
     TimeRangeLimitsUnavailableError,
 )
 from superset.utils import json
-from tests.fixtures.time_range_policy import ALIAS_ADDONS
+from tests.fixtures.time_range_policy import ALIAS_ADDONS, set_limits_flag
 
 NOW = datetime(2026, 10, 16, 14, 30)
 DEEPLY_NESTED_JSON = "[" * 1100 + "]" * 1100
@@ -2635,20 +2634,9 @@ EXAMPLE_GLOBAL = policy((12, "P1W"), (12, "P1M"), (3, "P1M"))
 ZERO_WINDOW = "Look-back and look-forward can't both be 0: no time range would fit."
 
 
-def set_flag(mocker: MockerFixture, enabled: bool) -> None:
-    from superset.extensions import feature_flag_manager
-
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: enabled},
-    )
-
-
 @pytest.fixture
 def limits_on(mocker: MockerFixture) -> None:
-    set_flag(mocker, True)
+    set_limits_flag(mocker, True)
 
 
 def check(
@@ -2875,7 +2863,7 @@ def test_stricter_than_global(
 ) -> None:
     from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
 
-    set_flag(mocker, enabled)
+    set_limits_flag(mocker, enabled)
     mocker.patch.dict(current_app.config, config)
     for raw, global_policy, stored, level, expected in cases:
         if expected is TimeRangeLimitsUnavailableError:
@@ -3128,7 +3116,7 @@ def test_write_checks_run_only_with_the_flag_on(
         validate_extra_time_range_limits,
     )
 
-    set_flag(mocker, enabled)
+    set_limits_flag(mocker, enabled)
     stored = policy((9, "P1W"), (2, "P1W"))
     mocker.patch.dict(current_app.config, {"TIME_GRAIN_DENYLIST": ["P1W"]})
     text = json.dumps({"time_range_limits": stored})
@@ -3159,7 +3147,7 @@ def test_write_checks_run_only_with_the_flag_on(
 def test_a_write_keeps_only_an_unchanged_removed_unit(mocker: MockerFixture) -> None:
     from superset.time_range_limits.policy import json_text_limits_problems
 
-    set_flag(mocker, True)
+    set_limits_flag(mocker, True)
     stored = policy((9, "P1W"), (2, "P1D"))
     mocker.patch.dict(
         current_app.config,
@@ -3238,7 +3226,7 @@ def test_parse_without_the_unit_check(mocker: MockerFixture, enabled: bool) -> N
         TimeRangeLimitsInvalidError,
     )
 
-    set_flag(mocker, enabled)
+    set_limits_flag(mocker, enabled)
     mocker.patch.dict(current_app.config, {"TIME_GRAIN_DENYLIST": ["P1W"]})
 
     assert parse_time_range_limits(policy((9, "P1W")), check_units=False) is not None
@@ -3796,7 +3784,7 @@ def test_restored_limits_are_not_checked_while_the_flag_is_off(
 ) -> None:
     from superset.time_range_limits.policy import check_restored_limits
 
-    set_flag(mocker, False)
+    set_limits_flag(mocker, False)
     set_global(mocker, EXAMPLE_GLOBAL)
     looser = {**EXAMPLE_GLOBAL, "max_span": {"quantity": 13, "time_grain": "P1W"}}
 
@@ -4264,7 +4252,7 @@ def test_consent_with_a_fingerprint_covers_only_the_changes_it_was_issued_for(
         TimeRangeAdjustmentsRequiredError,
     )
 
-    set_flag(mocker, True)
+    set_limits_flag(mocker, True)
     stored = policy((30, "P1D"))
     fourteen = limit_adjustments("Sales", stored, policy((14, "P1D")), "uuid-1")
     seven = limit_adjustments("Sales", stored, policy((7, "P1D")), "uuid-1")
@@ -4291,7 +4279,7 @@ def test_consent_with_a_fingerprint_covers_only_the_changes_it_was_issued_for(
             check_consent(changes, adjust_time_ranges=adjust, fingerprint=sent)
         assert excinfo.value.fingerprint == adjustments_fingerprint(changes)
 
-    set_flag(mocker, False)
+    set_limits_flag(mocker, False)
     check_consent(fourteen, adjust_time_ranges=False)
     check_consent([], adjust_time_ranges=True, fingerprint="from a preview")
 
@@ -4301,11 +4289,11 @@ def test_copy_keeps_stricter_rules_and_flag_off_values(mocker: MockerFixture) ->
     from superset.time_range_limits.policy import clamp_inherited_copy_limits
 
     set_global(mocker, policy((14, "P1D")))
-    set_flag(mocker, True)
+    set_limits_flag(mocker, True)
     stricter = policy((7, "P1D"))
     assert clamp_inherited_copy_limits(stricter, stricter) == stricter
     assert clamp_inherited_copy_limits(None, stricter) is None
-    set_flag(mocker, False)
+    set_limits_flag(mocker, False)
     stale = policy((30, "P1D"))
     assert clamp_inherited_copy_limits(stale, stale) == stale
 

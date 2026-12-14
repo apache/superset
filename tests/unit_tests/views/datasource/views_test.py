@@ -37,10 +37,10 @@ from superset.connectors.sqla.partition_mapping import MAX_TRANSFORM_LENGTH
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
 from superset.sql.parse import Table
-from superset.time_range_limits.policy import FEATURE_FLAG
 from superset.utils import json as superset_json
 from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
 from superset.views.error_handling import handle_api_exception
+from tests.fixtures.time_range_policy import set_limits_flag
 
 
 def _identity_gettext(message: str, **variables: Any) -> str:
@@ -2249,26 +2249,8 @@ def limits(**changes: Any) -> str:
 
 @pytest.fixture(params=[False, True], ids=["flag-off", "flag-on"])
 def limits_flag(request: Any, mocker: MockerFixture) -> bool:
-    from superset.extensions import feature_flag_manager
-
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: request.param},
-    )
+    set_limits_flag(mocker, request.param)
     return request.param
-
-
-def set_flag(mocker: MockerFixture, enabled: bool) -> None:
-    from superset.extensions import feature_flag_manager
-
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: enabled},
-    )
 
 
 def _save_with_extra(
@@ -2334,7 +2316,7 @@ BAD_EXTRA_FIELDS = [
 def test_save_stores_a_bad_policy_with_the_flag_off(
     extra: str, mocker: MockerFixture
 ) -> None:
-    set_flag(mocker, False)
+    set_limits_flag(mocker, False)
 
     mock_orm, response = _save_with_extra(extra)
 
@@ -2346,7 +2328,7 @@ def test_save_stores_a_bad_policy_with_the_flag_off(
 def test_save_rejects_bad_time_range_limits(
     extra: str, field: str | None, mocker: MockerFixture
 ) -> None:
-    set_flag(mocker, True)
+    set_limits_flag(mocker, True)
 
     mock_orm, response = _save_with_extra(extra)
 
@@ -2378,7 +2360,7 @@ def test_save_accepts_valid_or_unchecked_extra(
 def test_save_with_a_unit_denylisted_after_the_save(mocker: MockerFixture) -> None:
     from flask import current_app
 
-    set_flag(mocker, True)
+    set_limits_flag(mocker, True)
     stored = limits(max_span={"quantity": 9, "time_grain": "P1W"})
     mock_orm, _ = _save_with_extra(stored)
     mock_orm.update_from_object.assert_called_once()
@@ -2418,14 +2400,7 @@ def extra_with(limits: Any) -> str:
 def set_limits(mocker: MockerFixture, enabled: bool, global_span: Any) -> None:
     from flask import current_app
 
-    from superset.extensions import feature_flag_manager
-
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: enabled},
-    )
+    set_limits_flag(mocker, enabled)
     mocker.patch.dict(
         current_app.config,
         {"TIME_RANGE_LIMITS_GLOBAL": span_of(*global_span)},

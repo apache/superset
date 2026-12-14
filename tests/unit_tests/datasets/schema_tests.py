@@ -30,8 +30,8 @@ from superset.datasets.schemas import (
     validate_partition_key,
     validate_python_date_format,
 )
-from superset.time_range_limits.policy import FEATURE_FLAG
 from superset.utils import json
+from tests.fixtures.time_range_policy import set_limits_flag
 
 
 # pylint: disable=too-few-public-methods
@@ -525,26 +525,12 @@ NO_LIMITS: dict[str, Any] = {
 
 @pytest.fixture
 def limits_on(mocker: MockerFixture) -> None:
-    from superset.extensions import feature_flag_manager
-
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: True},
-    )
+    set_limits_flag(mocker)
 
 
 @pytest.fixture
 def limits_off(mocker: MockerFixture) -> None:
-    from superset.extensions import feature_flag_manager
-
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: False},
-    )
+    set_limits_flag(mocker, False)
 
 
 def import_v1_dataset_config(**overrides: Any) -> dict[str, Any]:
@@ -652,15 +638,9 @@ def test_import_v1_dataset_schema_keys_errors_by_field(
 
     from superset.connectors.sqla.models import SqlaTable
     from superset.datasets.schemas import ImportV1DatasetSchema
-    from superset.extensions import feature_flag_manager
 
     SqlaTable.metadata.create_all(session.get_bind())
-    flags = feature_flag_manager._feature_flags or {}
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**flags, FEATURE_FLAG: True},
-    )
+    set_limits_flag(mocker)
     mocker.patch.dict(
         current_app.config,
         {
