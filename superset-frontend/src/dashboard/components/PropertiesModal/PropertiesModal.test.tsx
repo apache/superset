@@ -2679,3 +2679,108 @@ test('a rename names both stored unknown policy keys and sends the update', asyn
     'Renamed dashboard',
   );
 });
+
+const STALE_POLICY_ERROR =
+  'Auto-refresh policy was changed by another owner. Reload to see the current setting.';
+
+const mockStoredPolicy = (policy: unknown) => {
+  const { SupersetClient } = SupersetCore;
+  const originalGet = SupersetClient.get.bind(SupersetClient);
+  return jest.spyOn(SupersetClient, 'get').mockImplementation(request =>
+    request?.endpoint === '/api/v1/dashboard/26'
+      ? Promise.resolve({
+          json: {
+            result: {
+              ...dashboardInfo,
+              json_metadata: JSON.stringify({
+                auto_refresh_policy: policy,
+                refresh_frequency: 0,
+              }),
+            },
+          },
+        } as unknown as Awaited<ReturnType<typeof SupersetClient.get>>)
+      : originalGet(request),
+  );
+};
+
+const storedPolicyRequests = (get: jest.SpyInstance) =>
+  get.mock.calls.filter(
+    ([request]) => request?.endpoint === '/api/v1/dashboard/26',
+  );
+
+test('list Save refuses a looser policy when another owner changed it after the dialog opened', async () => {
+  const put = mockPut().mockResolvedValue(new Response('{}'));
+  const get = mockStoredPolicy({ auto_refresh_allowed: false });
+  try {
+    const { store } = await renderRefreshModal({
+      refresh_frequency: 0,
+      auto_refresh_policy: { ...ALLOWED, minimum_refresh_interval: 300 },
+    });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled(),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(toastsOfType(store, 'DANGER_TOAST')).toEqual([STALE_POLICY_ERROR]),
+    );
+    expect(storedPolicyRequests(get)).toHaveLength(1);
+    expect(put).not.toHaveBeenCalled();
+  } finally {
+    get.mockRestore();
+  }
+});
+
+const tightenedPolicy = { ...ALLOWED, minimum_refresh_interval: 300 };
+test.each([
+  ['as strict as', tightenedPolicy],
+  ['stricter than', { ...ALLOWED, minimum_refresh_interval: 1800 }],
+])(
+  'list Save sends a policy %s one another owner changed',
+  async (_label, policy) => {
+    const put = mockPut().mockResolvedValue(new Response('{}'));
+    const get = mockStoredPolicy(tightenedPolicy);
+    try {
+      const { store } = await renderRefreshModal({
+        refresh_frequency: 0,
+        auto_refresh_policy: { ...ALLOWED, minimum_refresh_interval: 60 },
+      });
+      await typeJson({
+        color_scheme: 'supersetColors',
+        refresh_frequency: 0,
+        auto_refresh_policy: policy,
+      });
+
+      const body = await save(put);
+
+      expect(storedPolicyRequests(get)).toHaveLength(1);
+      expect(body.auto_refresh_policy).toEqual(policy);
+      expect(toastsOfType(store, 'DANGER_TOAST')).toEqual([]);
+    } finally {
+      get.mockRestore();
+    }
+  },
+);
+
+test('list Save sends a looser policy when nobody changed it after the dialog opened', async () => {
+  const put = mockPut().mockResolvedValue(new Response('{}'));
+  const get = mockStoredPolicy({ auto_refresh_allowed: false });
+  try {
+    await renderRefreshModal({
+      refresh_frequency: 0,
+      auto_refresh_policy: { auto_refresh_allowed: false },
+    });
+    await typeJson({
+      color_scheme: 'supersetColors',
+      refresh_frequency: 0,
+      auto_refresh_policy: ALLOWED,
+    });
+
+    const body = await save(put);
+
+    expect(storedPolicyRequests(get)).toHaveLength(1);
+    expect(body.auto_refresh_policy).toEqual(ALLOWED);
+  } finally {
+    get.mockRestore();
+  }
+});

@@ -50,7 +50,7 @@ import {
   getColorNamespace,
   getFreshLabelsColorMapEntries,
 } from 'src/utils/colorScheme';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import type { AppDispatch } from 'src/views/store';
 import {
   setColorScheme,
@@ -70,6 +70,8 @@ import {
   POLICY_KEY,
   RefreshBoundKey,
   isPlainObject,
+  isStaleLooserRefreshPolicy,
+  getStaleRefreshPolicyMessage,
 } from '../RefreshFrequency';
 import {
   FREQUENCY_FIELD,
@@ -77,6 +79,8 @@ import {
   isPolicyOn,
   parseJsonObject,
   RefreshPolicyValues,
+  selectAdminRefreshIntervals,
+  selectAdminRefreshLimit,
   useRefreshPolicy,
 } from './hooks/useRefreshPolicy';
 import {
@@ -146,6 +150,9 @@ const PropertiesModal = ({
 }: PropertiesModalProps) => {
   const dispatch = useDispatch<AppDispatch>();
   const [form] = Form.useForm();
+  const adminRefreshIntervals = useSelector(selectAdminRefreshIntervals);
+  const adminRefreshLimit = useSelector(selectAdminRefreshLimit);
+  const openedPolicy = useRef<unknown>(undefined);
 
   const [isLoading, setIsLoading] = useState(true);
   const [isApplying, setIsApplying] = useState(false);
@@ -336,6 +343,7 @@ const PropertiesModal = ({
         (metadata?.async_mode as AsyncModeOverride | undefined) || 'default',
       );
       loadRefreshPolicy(metadata);
+      openedPolicy.current = metadata?.[POLICY_KEY];
       setShowChartTimestamps(metadata?.show_chart_timestamps ?? false);
       originalDashboardMetadata.current = metadata;
       setCustomTimePresets(
@@ -585,12 +593,41 @@ const PropertiesModal = ({
       const savedPolicyMalformed =
         refreshPolicyEnabled &&
         isMalformedRefreshPolicy(jsonMetadataObj[POLICY_KEY]);
-      putChangeCount.current = refreshPolicy.changeCount.current;
-      SupersetClient.put({
-        endpoint: `/api/v1/dashboard/${dashboardId}`,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(saveData),
-      }).then(response => {
+      const sendsPolicy =
+        refreshPolicyEnabled && Object.hasOwn(jsonMetadataObj, POLICY_KEY);
+      const putDashboard = () => {
+        putChangeCount.current = refreshPolicy.changeCount.current;
+        return SupersetClient.put({
+          endpoint: `/api/v1/dashboard/${dashboardId}`,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(saveData),
+        });
+      };
+      const saveDashboard = sendsPolicy
+        ? SupersetClient.get({
+            endpoint: `/api/v1/dashboard/${dashboardId}`,
+          }).then(response => {
+            const stored =
+              parseJsonObject(response.json.result?.json_metadata ?? '') ?? {};
+            if (
+              isStaleLooserRefreshPolicy(
+                jsonMetadataObj[POLICY_KEY],
+                stored[POLICY_KEY],
+                openedPolicy.current,
+                adminRefreshIntervals,
+                adminRefreshLimit,
+              )
+            ) {
+              addDangerToast(getStaleRefreshPolicyMessage());
+              return undefined;
+            }
+            return putDashboard();
+          })
+        : putDashboard();
+      saveDashboard.then(response => {
+        if (!response) {
+          return;
+        }
         // Nothing was applied, so the properties the dialog is holding are
         // not the dashboard's: `onSubmit` would push them into state as if
         // they were.
