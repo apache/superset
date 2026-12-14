@@ -27,7 +27,7 @@ import {
   useMemo,
   useEffect,
 } from 'react';
-import { safeHtmlSpan } from '@superset-ui/core';
+import { safeHtmlSpan, useCSSTextTruncation } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import { supersetTheme } from '@apache-superset/core/theme';
 import PropTypes from 'prop-types';
@@ -306,6 +306,28 @@ function displayCell(value: unknown, allowRenderHtml?: boolean): ReactNode {
   }
   return parseLabel(value);
 }
+function TruncatedLabel({
+  className,
+  style,
+  children,
+}: {
+  className: string;
+  style?: CSSProperties;
+  children: ReactNode;
+}) {
+  const [ref, isTruncated] = useCSSTextTruncation<HTMLSpanElement>();
+  return (
+    <span
+      className={className}
+      style={style}
+      ref={ref}
+      title={isTruncated ? (ref.current?.textContent ?? undefined) : undefined}
+    >
+      {children}
+    </span>
+  );
+}
+
 function displayHeaderCell(
   needToggle: boolean,
   ArrowIcon: ReactNode,
@@ -332,11 +354,6 @@ function displayHeaderCell(
         verticalAlign: 'bottom',
       }
     : undefined;
-  const titleText =
-    hasMaxWidth &&
-    (typeof parsedLabel === 'string' || typeof parsedLabel === 'number')
-      ? String(parsedLabel)
-      : undefined;
   return needToggle ? (
     <span className="toggle-wrapper">
       <button
@@ -346,18 +363,18 @@ function displayHeaderCell(
       >
         {ArrowIcon}
       </button>
-      <span className="toggle-val" style={truncationStyle} title={titleText}>
-        {labelContent}
-      </span>
+      {hasMaxWidth ? (
+        <TruncatedLabel className="toggle-val" style={truncationStyle}>
+          {labelContent}
+        </TruncatedLabel>
+      ) : (
+        <span className="toggle-val">{labelContent}</span>
+      )}
     </span>
   ) : hasMaxWidth ? (
-    <span
-      className="pvtRowLabelText"
-      style={truncationStyle}
-      title={titleText}
-    >
+    <TruncatedLabel className="pvtRowLabelText" style={truncationStyle}>
       {labelContent}
-    </span>
+    </TruncatedLabel>
   ) : (
     labelContent
   );

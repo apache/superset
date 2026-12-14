@@ -2003,7 +2003,13 @@ test('does not truncate row header labels when rowLabelMaxWidth is omitted', () 
     cols: ['shape'],
     vals: ['value'],
     aggregateFunction: 'Sum',
-    data: [{ color: 'very_long_row_label_without_truncation', shape: 'circle', value: 10 }],
+    data: [
+      {
+        color: 'very_long_row_label_without_truncation',
+        shape: 'circle',
+        value: 10,
+      },
+    ],
   });
   const { container } = renderWithTheme(<TableRenderer {...props} />);
   const rowHeader = container.querySelector('th.pvtRowLabel');
@@ -2011,39 +2017,110 @@ test('does not truncate row header labels when rowLabelMaxWidth is omitted', () 
   expect(rowHeader?.querySelector('.pvtRowLabelText')).toBeNull();
 });
 
-test('truncates plain and subtotal-toggle row labels when rowLabelMaxWidth is set', () => {
+describe('rowLabelMaxWidth', () => {
   const longGroup = 'extremely_long_category_name_that_should_truncate';
   const longLeaf = 'extremely_long_subcategory_name_that_should_truncate';
-  const props = buildDefaultProps({
-    rows: ['category', 'subcategory'],
-    cols: ['shape'],
-    vals: ['value'],
-    aggregateFunction: 'Sum',
-    tableOptions: { rowSubTotals: true },
-    data: [{ category: longGroup, subcategory: longLeaf, shape: 'circle', value: 10 }],
-  });
-  const { container } = renderWithTheme(
-    <TableRenderer {...props} rowLabelMaxWidth={120} />,
-  );
 
-  const toggleVal = container.querySelector('th.pvtRowLabel .toggle-val');
-  expect(toggleVal).toBeInTheDocument();
-  expect(toggleVal).toHaveAttribute('title', longGroup);
-  expect(toggleVal).toHaveStyle({
-    maxWidth: '120px',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-  });
-  expect(container.querySelector('th.pvtRowLabel button.toggle')).toBeInTheDocument();
+  const renderTruncated = (
+    data: Record<string, unknown>[],
+    extraProps: Record<string, unknown> = {},
+  ) => {
+    const props = buildDefaultProps({
+      rows: ['category', 'subcategory'],
+      cols: ['shape'],
+      vals: ['value'],
+      aggregateFunction: 'Sum',
+      tableOptions: { rowSubTotals: true },
+      data,
+    });
+    return renderWithTheme(
+      <TableRenderer {...props} rowLabelMaxWidth={120} {...extraProps} />,
+    );
+  };
 
-  const leafLabel = container.querySelector('th.pvtRowLabel .pvtRowLabelText');
-  expect(leafLabel).toBeInTheDocument();
-  expect(leafLabel).toHaveAttribute('title', longLeaf);
-  expect(leafLabel).toHaveStyle({
-    maxWidth: '120px',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
+  const mockOverflow = (overflowing: boolean) => {
+    jest
+      .spyOn(HTMLElement.prototype, 'offsetWidth', 'get')
+      .mockReturnValue(120);
+    jest
+      .spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
+      .mockReturnValue(overflowing ? 300 : 80);
+  };
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('truncates plain and subtotal-toggle row labels', () => {
+    mockOverflow(true);
+    const { container } = renderTruncated([
+      {
+        category: longGroup,
+        subcategory: longLeaf,
+        shape: 'circle',
+        value: 10,
+      },
+    ]);
+
+    const toggleVal = container.querySelector('th.pvtRowLabel .toggle-val');
+    expect(toggleVal).toBeInTheDocument();
+    expect(toggleVal).toHaveAttribute('title', longGroup);
+    expect(toggleVal).toHaveStyle({
+      maxWidth: '120px',
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+      whiteSpace: 'nowrap',
+    });
+    expect(
+      container.querySelector('th.pvtRowLabel button.toggle'),
+    ).toBeInTheDocument();
+
+    const leafLabel = container.querySelector(
+      'th.pvtRowLabel .pvtRowLabelText',
+    );
+    expect(leafLabel).toBeInTheDocument();
+    expect(leafLabel).toHaveAttribute('title', longLeaf);
+    expect(leafLabel).toHaveStyle({
+      maxWidth: '120px',
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+      whiteSpace: 'nowrap',
+    });
+  });
+
+  test('does not set a title on labels that fit', () => {
+    mockOverflow(false);
+    const { container } = renderTruncated([
+      { category: 'short', subcategory: 'tiny', shape: 'circle', value: 10 },
+    ]);
+
+    expect(
+      container.querySelector('th.pvtRowLabel .toggle-val'),
+    ).not.toHaveAttribute('title');
+    expect(
+      container.querySelector('th.pvtRowLabel .pvtRowLabelText'),
+    ).not.toHaveAttribute('title');
+  });
+
+  test('uses plain text for the title when HTML rendering is on', () => {
+    mockOverflow(true);
+    const { container } = renderTruncated(
+      [
+        {
+          category: `<b>${longGroup}</b>`,
+          subcategory: `<i>${longLeaf}</i>`,
+          shape: 'circle',
+          value: 10,
+        },
+      ],
+      { allowRenderHtml: true },
+    );
+
+    expect(
+      container.querySelector('th.pvtRowLabel .toggle-val'),
+    ).toHaveAttribute('title', longGroup);
+    expect(
+      container.querySelector('th.pvtRowLabel .pvtRowLabelText'),
+    ).toHaveAttribute('title', longLeaf);
   });
 });
