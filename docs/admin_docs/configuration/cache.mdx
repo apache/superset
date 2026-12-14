@@ -716,7 +716,7 @@ error such as an unknown check name or a `DOCTOR_EXTRA_CHECKS` entry that cannot
 with 0 otherwise. Credentials in URLs are replaced with `***` in all output.
 
 To add checks of your own, list `superset.doctor.checks.Check` objects, or their import paths, in
-`DOCTOR_EXTRA_CHECKS`. Each check has an id, an area, a title, a function that returns a list of
+`DOCTOR_EXTRA_CHECKS`. Each check has an id, an area, a function that returns a list of
 `Result`s, and `needs`, a set of `config`, `metadata_db`, `network` and `write`. Checks that need
 `write` run only when asked for. A `Result` may also carry an `action`, a change the UI can apply
 for that finding, such as
