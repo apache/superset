@@ -22,6 +22,7 @@ import { render, screen, waitFor } from 'spec/helpers/testing-library';
 import userEvent from '@testing-library/user-event';
 import downloadAsImage from 'src/utils/downloadAsImage';
 import downloadAsPdf from 'src/utils/downloadAsPdf';
+import exportPivotExcel from 'src/utils/downloadAsPivotExcel';
 import {
   useExploreAdditionalActionsMenu,
   getExportScreenshotMenuItems,
@@ -45,6 +46,10 @@ jest.mock('src/utils/downloadAsImage', () => ({
 jest.mock('src/utils/downloadAsPdf', () => ({
   __esModule: true,
   default: jest.fn(() => jest.fn()),
+}));
+jest.mock('src/utils/downloadAsPivotExcel', () => ({
+  __esModule: true,
+  default: jest.fn(),
 }));
 
 const mockDownloadAsImage = downloadAsImage as jest.MockedFunction<
@@ -152,6 +157,43 @@ test.each(['aggregate', 'raw', 'tree'])(
   },
 );
 
+const viewQueryUser = {
+  userId: 1,
+  username: 'viewer',
+  permissions: {},
+  roles: { Viewer: [['can_view_query', 'Dashboard']] },
+};
+
+test.each([
+  { name: 'with', user: viewQueryUser, shown: true },
+  {
+    name: 'without',
+    user: {
+      ...viewQueryUser,
+      roles: { Viewer: [['can_explore', 'Superset']] },
+    },
+    shown: false,
+  },
+])(
+  'View query and Run in SQL Lab are offered $name can_view_query',
+  async ({ user, shown }) => {
+    render(<TestComponent {...defaultProps} />, {
+      useRedux: true,
+      initialState: { user, explore: {} },
+    });
+    // Anchor on an entry every user gets, so the absence checks below run
+    // against a rendered menu.
+    expect(await screen.findByText('Data Export Options')).toBeInTheDocument();
+    if (shown) {
+      expect(screen.getByText('View query')).toBeInTheDocument();
+      expect(screen.getByText('Run in SQL Lab')).toBeInTheDocument();
+    } else {
+      expect(screen.queryByText('View query')).not.toBeInTheDocument();
+      expect(screen.queryByText('Run in SQL Lab')).not.toBeInTheDocument();
+    }
+  },
+);
+
 test('View query uses the saved Explore chart when form data omits slice_id', async () => {
   const request = '-- SQL\nSELECT saved_explore_chart';
   render(
@@ -166,6 +208,7 @@ test('View query uses the saved Explore chart when form data omits slice_id', as
       useRedux: true,
       initialState: {
         explore: {},
+        user: viewQueryUser,
         charts: {
           0: {
             ...chart,
@@ -526,14 +569,14 @@ const adminUser = {
   userId: 1,
   username: 'admin',
   permissions: {},
-  roles: { Admin: [] },
+  roles: { Admin: [['can_view_query', 'Dashboard']] },
 };
 
 const gammaUser = {
   userId: 2,
   username: 'gamma',
   permissions: {},
-  roles: { Gamma: [] },
+  roles: { Gamma: [['can_view_query', 'Dashboard']] },
 };
 
 test('an admin sees version history on a chart that has no editors', async () => {
@@ -663,4 +706,35 @@ test('A Big Number with Trendline chart keeps its data exports', async () => {
   await userEvent.hover(await screen.findByText('Data Export Options'));
   await userEvent.hover(await screen.findByText('Export All Data'));
   expect(await screen.findByText('Export to .CSV')).toBeInTheDocument();
+});
+
+test('Export to Pivoted Excel finds the pivot table of an unsaved chart', async () => {
+  const mockGetChartKey = exploreUtils.getChartKey as jest.Mock;
+  const { getChartKey: actualGetChartKey } = jest.requireActual(
+    'src/explore/exploreUtils',
+  );
+  mockGetChartKey.mockImplementation(actualGetChartKey);
+  try {
+    render(
+      <TestComponent {...defaultProps} slice={undefined as unknown as Slice} />,
+      {
+        useRedux: true,
+        initialState: {
+          explore: { form_data: { viz_type: 'pivot_table_v2' } },
+        },
+      },
+    );
+
+    await userEvent.hover(await screen.findByText('Data Export Options'));
+    await userEvent.hover(await screen.findByText('Export All Data'));
+    await userEvent.click(await screen.findByText('Export to Pivoted Excel'));
+
+    expect(exportPivotExcel).toHaveBeenCalledWith(
+      '#chart-id-0 .pvtTable',
+      'pivoted_xlsx',
+      mockAddWarningToast,
+    );
+  } finally {
+    mockGetChartKey.mockImplementation(() => 'test_chart_key');
+  }
 });
