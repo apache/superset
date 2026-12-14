@@ -513,9 +513,10 @@ Before you enable it:
 
 Monitor the `deletion_retention.prune_purge_audit.*` metrics: `removed.<category>`
 and `carried_over` gauges, plus `success`, `invalid_config`,
-`skipped_disabled`, `skipped_invalid_config` and `failed` counters. A run skipped for invalid
-configuration reports `carried_over=0`, which does not mean the backlog is
-empty.
+`skipped_disabled`, `skipped_invalid_config` and `failed` counters. A run skipped for an invalid
+`PURGE_AUDIT_PRUNING_BATCH_SIZE` reports `carried_over=0`, which does not mean the backlog is
+empty. An invalid `PURGE_AUDIT_PRUNING_ENABLED` only increments `skipped_invalid_config` and
+reports no gauges.
 
 ### Immediate operator purge
 
