@@ -22,11 +22,12 @@ from pytest_mock import MockerFixture
 from superset.common.form_data_query_context import (
     adhoc_filters_to_query_filters,
     build_query_context_from_form_data,
+    build_query_objects_from_form_data,
     columns_from_form_data,
     FORM_DATA_QUERY_FIELD_ALIASES,
     query_fields_from_form_data,
 )
-from superset.utils.core import QueryObjectFilterClause
+from superset.utils.core import get_column_name, QueryObjectFilterClause
 
 DATASOURCE = {"id": 7, "type": "table"}
 
@@ -1215,3 +1216,74 @@ def test_box_plot_marks_grained_time_column_only_on_semantic_views(
         },
         "region",
     ]
+
+
+WATERFALL_FORM_DATA = {
+    "viz_type": "waterfall",
+    "x_axis": "stage",
+    "groupby": ["region"],
+    "metric": "revenue",
+}
+
+
+def test_waterfall_orders_by_axis_columns_without_custom_sort() -> None:
+    query = build_query_objects_from_form_data(WATERFALL_FORM_DATA)[0]
+    assert query["orderby"] == [["stage", True], ["region", True]]
+
+
+def test_waterfall_sort_by_ungrouped_column_wraps_it_in_min() -> None:
+    """Mirror Waterfall buildQuery: the sort key must not widen the GROUP BY."""
+    query = build_query_objects_from_form_data(
+        {**WATERFALL_FORM_DATA, "x_axis_sort": "sort_order", "x_axis_sort_asc": False}
+    )[0]
+    # the sort key must not join the GROUP BY; the axis is a BASE_AXIS column
+    assert [get_column_name(column) for column in query["columns"]] == [
+        "stage",
+        "region",
+    ]
+    assert query["metrics"] == ["revenue"]
+    assert query["orderby"] == [
+        [
+            {
+                "expressionType": "SIMPLE",
+                "column": {"column_name": "sort_order"},
+                "aggregate": "MIN",
+                "label": "sort_order",
+                "hasCustomLabel": True,
+            },
+            False,
+        ],
+        ["stage", True],
+        ["region", True],
+    ]
+
+
+def test_waterfall_sort_by_metric_uses_its_label() -> None:
+    query = build_query_objects_from_form_data(
+        {**WATERFALL_FORM_DATA, "x_axis_sort": "revenue"}
+    )[0]
+    assert query["orderby"] == [["revenue", True], ["stage", True], ["region", True]]
+
+
+def test_waterfall_sort_by_axis_does_not_repeat_it_as_tiebreaker() -> None:
+    """``ORDER BY stage DESC, stage ASC`` is rejected by SQL Server."""
+    query = build_query_objects_from_form_data(
+        {**WATERFALL_FORM_DATA, "x_axis_sort": "stage", "x_axis_sort_asc": False}
+    )[0]
+    assert query["orderby"] == [["stage", False], ["region", True]]
+
+
+def test_waterfall_sort_by_adhoc_axis_matches_by_label() -> None:
+    query = build_query_objects_from_form_data(
+        {
+            **WATERFALL_FORM_DATA,
+            "x_axis": {
+                "label": "derived",
+                "sqlExpression": "UPPER(stage)",
+                "expressionType": "SQL",
+            },
+            "x_axis_sort": "derived",
+        }
+    )[0]
+    assert query["orderby"][0] == ["derived", True]
+    assert [entry[0] for entry in query["orderby"][1:]] == ["region"]
