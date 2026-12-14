@@ -253,7 +253,7 @@ Enable realtime push in the Superset Flask app (in `superset_config.py`):
 ```python
 WEBSOCKET_ENABLE = True
 WEBSOCKET_URL = "ws://<host>:<port>/"
-WEBSOCKET_JWT_SECRET = "<a strong random secret, >= 32 bytes>"
+WEBSOCKET_JWT_SECRET = "<a strong random secret, >= 32 characters>"
 ```
 
 The built-in `Gamma` role receives `can_read` on `Realtime`; grant that
@@ -351,7 +351,7 @@ an alternate entrypoint, so no separate image is required:
 
 ```bash
 docker run --rm -p 8080:8080 \
-  -e JWT_SECRET="<same value as the app's WEBSOCKET_JWT_SECRET, >= 32 bytes>" \
+  -e JWT_SECRET="<same value as the app's WEBSOCKET_JWT_SECRET, >= 32 characters>" \
   -e PREVIOUS_JWT_SECRET="<old websocket JWT secret during rotation, optional>" \
   -e REDIS_HOST=<redis-host> \
   apache/superset:<tag> /app/docker/entrypoints/run-websocket.sh
