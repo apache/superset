@@ -527,35 +527,40 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         admin = self.get_user("admin")
         table = self.get_table(name="birth_names")
         chart = self.insert_chart("cache usage", [admin.id], table.id)
-        db.session.query(Log).filter(Log.slice_id == chart.id).delete()
-        db.session.commit()
-        cache_manager.cache.delete(f"chart_cache_usage_{chart.id}")
-        self.login(ADMIN_USERNAME)
-        # The client names the chart in the query string, see chartAction.ts
-        data_uri = f'api/v1/chart/data?form_data={{"slice_id": {chart.id}}}'
-        payload = get_query_context("birth_names")
-        for force in (True, False):
-            rv = self.client.post(data_uri, json={**payload, "force": force})
+        chart_id = chart.id
+        try:
+            db.session.query(Log).filter(Log.slice_id == chart_id).delete()
+            db.session.commit()
+            cache_manager.cache.delete(f"chart_cache_usage_{chart_id}")
+            self.login(ADMIN_USERNAME)
+            # The client names the chart in the query string, see chartAction.ts
+            data_uri = f'api/v1/chart/data?form_data={{"slice_id": {chart_id}}}'
+            payload = get_query_context("birth_names")
+            for force in (True, False):
+                rv = self.client.post(data_uri, json={**payload, "force": force})
+                assert rv.status_code == 200
+
+            rv = self.get_assert_metric(
+                f"api/v1/chart/{chart_id}/cache_usage/", "cache_usage"
+            )
+
             assert rv.status_code == 200
-
-        rv = self.get_assert_metric(
-            f"api/v1/chart/{chart.id}/cache_usage/", "cache_usage"
-        )
-
-        assert rv.status_code == 200
-        usage = json.loads(rv.data.decode("utf-8"))["result"]
-        assert (usage["loads"], usage["cache_hits"], usage["cache_misses"]) == (
-            2,
-            1,
-            1,
-        )
-        assert usage["hit_rate"] == 0.5
-        assert usage["median_query_ms"] == usage["p90_query_ms"]
-        assert usage["sampled"] is False
-        cache_manager.cache.delete(f"chart_cache_usage_{chart.id}")
-        db.session.query(Log).filter(Log.slice_id == chart.id).delete()
-        db.session.delete(chart)
-        db.session.commit()
+            usage = json.loads(rv.data.decode("utf-8"))["result"]
+            assert (usage["loads"], usage["cache_hits"], usage["cache_misses"]) == (
+                2,
+                1,
+                1,
+            )
+            assert usage["hit_rate"] == 0.5
+            assert usage["median_query_ms"] == usage["p90_query_ms"]
+            assert usage["sampled"] is False
+        finally:
+            # runs when an assertion fails too, so nothing leaks into other tests
+            db.session.rollback()
+            cache_manager.cache.delete(f"chart_cache_usage_{chart_id}")
+            db.session.query(Log).filter(Log.slice_id == chart_id).delete()
+            db.session.delete(chart)
+            db.session.commit()
 
     def test_cache_usage_not_found(self):
         """
@@ -579,15 +584,19 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
             "alpha2", "password", "Alpha", email="alpha2@superset.org"
         )
         chart = self.insert_chart("title", [user_alpha1.id], 1)
-        self.login(username="alpha2", password="password")  # noqa: S106
-        rv = self.get_assert_metric(
-            f"api/v1/chart/{chart.id}/cache_usage/", "cache_usage"
-        )
-        assert rv.status_code == 403
-        db.session.delete(chart)
-        db.session.delete(user_alpha1)
-        db.session.delete(user_alpha2)
-        db.session.commit()
+        try:
+            self.login(username="alpha2", password="password")  # noqa: S106
+            rv = self.get_assert_metric(
+                f"api/v1/chart/{chart.id}/cache_usage/", "cache_usage"
+            )
+            assert rv.status_code == 403
+        finally:
+            # runs when the assertion fails too, so nothing leaks into other tests
+            db.session.rollback()
+            db.session.delete(chart)
+            db.session.delete(user_alpha1)
+            db.session.delete(user_alpha2)
+            db.session.commit()
 
     def test_delete_bulk_chart_not_owned(self):
         """
