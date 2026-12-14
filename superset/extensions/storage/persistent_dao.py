@@ -644,19 +644,29 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
             new_size = len(stored_value)
             existing_size = entry.value_size if entry is not None else 0
             _check_quota(extension_id, new_size, existing_size)
-            if entry is not None and from_rest:
-                # Repeat the access check in the UPDATE itself: under
-                # snapshot isolation the select above can return a value
-                # older than a backend write that took the row back.
-                updated = (
-                    db.session.query(ExtensionStorage)
-                    .filter(
-                        ExtensionStorage.id == entry.id,
-                        ExtensionStorage.uuid == entry.uuid,
+            if entry is not None:
+                # Written with an explicit UPDATE rather than left to change
+                # detection, which skips a column whose loaded copy already
+                # holds the new value even when the stored row no longer
+                # does; the payload and its access level must land together.
+                # "fetch" brings the loaded entry up to date without marking
+                # it dirty, so the payload is sent once.
+                row_filter = [
+                    ExtensionStorage.id == entry.id,
+                    ExtensionStorage.uuid == entry.uuid,
+                ]
+                if from_rest:
+                    # Repeat the access check in the UPDATE itself: under
+                    # snapshot isolation the select above can return a value
+                    # older than a backend write that took the row back.
+                    row_filter.append(
                         ExtensionStorage.frontend_access.in_(
                             levels_allowing(write=True)
-                        ),
+                        )
                     )
+                updated = (
+                    db.session.query(ExtensionStorage)
+                    .filter(*row_filter)
                     .update(
                         {
                             ExtensionStorage.value: stored_value,
@@ -668,30 +678,8 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
                         synchronize_session="fetch",
                     )
                 )
-                if not updated:
+                if from_rest and not updated:
                     raise ExtensionStorageAccessDenied()
-            elif entry is not None:
-                entry.value = stored_value
-                entry.value_size = new_size
-                entry.codec = codec
-                entry.is_encrypted = encrypt
-                entry.frontend_access = access
-                # Written outright rather than left to change detection,
-                # which skips a column whose loaded copy already holds the
-                # new value even when the stored row no longer does; the
-                # payload and its access level must land together.
-                db.session.query(ExtensionStorage).filter(
-                    ExtensionStorage.id == entry.id
-                ).update(
-                    {
-                        ExtensionStorage.value: stored_value,
-                        ExtensionStorage.value_size: new_size,
-                        ExtensionStorage.codec: codec,
-                        ExtensionStorage.is_encrypted: encrypt,
-                        ExtensionStorage.frontend_access: access,
-                    },
-                    synchronize_session=False,
-                )
             else:
                 entry = ExtensionStorage(
                     extension_id=extension_id,

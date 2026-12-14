@@ -303,6 +303,13 @@ def test_dao_set_locks_the_whole_extension_not_just_the_key(
     )
 
 
+def _written_values(mock_db: MagicMock) -> dict[object, object]:
+    """The column values `set()` wrote to an existing row in its UPDATE."""
+    update = mock_db.session.query.return_value.filter.return_value.update
+    update.assert_called_once()
+    return update.call_args.args[0]
+
+
 @patch("superset.extensions.storage.persistent_dao.db")
 def test_dao_set_updates_existing_entry(mock_db: MagicMock, app: Flask) -> None:
     """set() updates in-place when an entry already exists (no duplicate row)."""
@@ -313,8 +320,9 @@ def test_dao_set_updates_existing_entry(mock_db: MagicMock, app: Flask) -> None:
     with app.app_context():
         ExtensionStorageDAO.set("my-ext", "key", b'{"new": true}', user_fk=1)
 
-    assert existing.value == b'{"new": true}'
-    assert existing.value_size == len(b'{"new": true}')
+    written = _written_values(mock_db)
+    assert written[ExtensionStorage.value] == b'{"new": true}'
+    assert written[ExtensionStorage.value_size] == len(b'{"new": true}')
     mock_db.session.add.assert_not_called()
     mock_db.session.flush.assert_called_once()
 
@@ -360,7 +368,7 @@ def test_dao_set_updates_codec_on_existing_entry(
             "my-ext", "key", b"\x80pickled", codec="pickle", user_fk=1
         )
 
-    assert existing.codec == "pickle"
+    assert _written_values(mock_db)[ExtensionStorage.codec] == "pickle"
 
 
 @patch("superset.extensions.storage.persistent_dao._enc_type")

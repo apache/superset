@@ -510,12 +510,15 @@ assists people when migrating to a new version.
 - Extension shared storage (Tiers 2 and 3) is now backend-only by default.
   The storage REST routes (`/api/v1/extensions/<publisher>/<name>/storage/...`),
   which the frontend `ctx.storage.ephemeral.shared` and
-  `ctx.storage.persistent.shared` accessors call, serve a shared entry only
-  when the extension's backend marked it frontend-readable or
-  frontend-writable when writing it: `frontend_access="read"` or
-  `"readwrite"` on `PersistentSetOptions` / `EphemeralSetOptions`. The
-  default is `"none"`, and only the backend can set or widen the level;
-  REST writes can keep or narrow it. Entries marked `"read"` or
+  `ctx.storage.persistent.shared` accessors call, serve a shared entry the
+  backend wrote only when the backend marked it frontend-readable or
+  frontend-writable: `frontend_access="read"` or `"readwrite"` on
+  `PersistentSetOptions` / `EphemeralSetOptions`. The default is `"none"`,
+  and only the backend can set or widen the level; REST writes can keep or
+  narrow it. A key the backend has never written can still be created over
+  REST, and is then `"readwrite"` (or the narrower `frontendAccess` in the
+  request) until the backend writes it, so backend code should not trust a
+  shared key's value before it has written that key itself. Entries marked `"read"` or
   `"readwrite"` can be read, or also changed, by any user who holds the
   generic `ExtensionStorageRestApi` storage permissions. Data that should be
   gated by the extension's own permissions should stay backend-only and be

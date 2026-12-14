@@ -69,7 +69,8 @@ class EphemeralSetOptions:
     #: shared entries: "none" (default), "read" or "readwrite". Any user
     #: holding the generic extension storage permissions gets that access.
     #: Each backend `set` replaces the entry's value; REST writes can only
-    #: narrow it. Ignored for user-scoped entries.
+    #: narrow it. A key created over REST before the backend wrote it is
+    #: "readwrite" until then. Ignored for user-scoped entries.
     frontend_access: FrontendAccess = "none"
 
 
