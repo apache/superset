@@ -686,20 +686,25 @@ class RebaseCanvasDraftCommand:
         # Named as the draft showed them, since a dropped widget may be gone
         # from the canvas the draft is moving onto.
         titles = render_context(draft.definition, resolver=draft.resolver())["titles"]
-        published = _published_touches(canvas, draft.base_revision)
+        # A draft with nothing to carry onto the canvas needs no log to do it.
+        published = (
+            _published_touches(canvas, draft.base_revision) if any(draft.ops) else []
+        )
         definition = CanvasDAO.load(canvas)
         # Every id either side uses, so a renamed placement takes neither.
         taken = set(definition.get("nodes") or {}) | set(
             draft.definition.get("nodes") or {}
         )
         renames: dict[str, str] = {}
+        # Placements this draft added, which the published log can't name.
+        own: set[str] = set()
         aligned = len(draft.steps) == len(draft.ops)
         ops: list[list[dict[str, Any]]] = []
         steps: list[dict[str, Any]] = []
         dropped: list[dict[str, Any]] = []
         lost_widgets: set[str] = set()
         for index, group in enumerate(draft.ops):
-            kept, lost = _carried(group, definition, published, renames, taken)
+            kept, lost = _carried(group, definition, published, renames, taken, own)
             while True:
                 try:
                     definition, _ = apply_or_raise(
@@ -761,8 +766,13 @@ class RebaseCanvasDraftCommand:
         still_used = _placed(definition) | {
             op["widgetId"] for group in ops for op in group if op.get("widgetId")
         }
-        for widget_id in lost_widgets - still_used:
-            draft.widgets.pop(widget_id, None)
+        unused = lost_widgets - still_used
+        draft.widgets = {k: v for k, v in draft.widgets.items() if k not in unused}
+        # Undo restores widgets from here, so they leave the history too.
+        draft.widget_history = [
+            {k: v for k, v in widgets.items() if k not in unused}
+            for widgets in draft.widget_history
+        ]
         draft.definition = definition
         draft.ops = ops
         if aligned:
@@ -790,7 +800,7 @@ def _published_touches(canvas: Canvas, base_revision: int) -> list[Touch]:
         raise DefinitionConflictError(canvas.revision, [], stale=True)
     return [
         Touch(node_id, FieldGroup(group))
-        for row in CanvasDAO.ops_since(canvas.id, base_revision)
+        for row in CanvasDAO.ops_since(canvas.id, base_revision, until=canvas.revision)
         for node_id, group in row.touched_pairs
     ]
 
@@ -801,6 +811,7 @@ def _carried(
     published: list[Touch],
     renames: dict[str, str],
     taken: set[str],
+    own: set[str],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """
     One request's operations as they carry onto ``definition``, and those left
@@ -817,20 +828,39 @@ def _carried(
     for raw in group:
         op = _renamed(raw, renames)
         node_id = op.get("id")
+        if op.get("op") == "add" and isinstance(node_id, str) and node_id in present:
+            renames[node_id] = new_placement_id(node_id, taken)
+            op = _renamed(op, {node_id: renames[node_id]})
+            node_id = op["id"]
+        touches = [t for t in _touches(op, definition) if t.node_id not in own]
+        if overlapping(published, touches):
+            # Left out, so what it would have removed is still there.
+            lost.append({"op": op, "reason": CHANGED_ELSEWHERE})
+            continue
         if op.get("op") == "remove":
             present.discard(node_id)
         elif op.get("op") == "add" and isinstance(node_id, str):
-            if node_id in present:
-                renames[node_id] = new_placement_id(node_id, taken)
-                op = _renamed(op, {node_id: renames[node_id]})
-                node_id = op["id"]
             taken.add(node_id)
             present.add(node_id)
-        if overlapping(published, named_touches(OPERATIONS.validate_python([op]))):
-            lost.append({"op": op, "reason": CHANGED_ELSEWHERE})
-        else:
-            kept.append(op)
+            own.add(node_id)
+        kept.append(op)
     return kept, lost
+
+
+def _touches(op: dict[str, Any], definition: dict[str, Any]) -> list[Touch]:
+    """
+    What ``op`` touches on ``definition``. A removal takes its whole subtree,
+    which may hold placements published into it since.
+    """
+    touches = named_touches(OPERATIONS.validate_python([op]))
+    if op.get("op") == "remove":
+        nodes = definition.get("nodes") or {}
+        stack = list((nodes.get(op.get("id")) or {}).get("children") or [])
+        while stack:
+            child = stack.pop()
+            touches.append(Touch(child, FieldGroup.TREE))
+            stack.extend((nodes.get(child) or {}).get("children") or [])
+    return touches
 
 
 def _renamed(op: dict[str, Any], renames: dict[str, str]) -> dict[str, Any]:
