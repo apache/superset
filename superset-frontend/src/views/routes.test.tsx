@@ -22,6 +22,7 @@ import { matchPath } from 'react-router-dom';
 // earlier `jest.resetModules()` has since replaced.
 import { PAGE_LOCATION, registerView } from 'src/core/views';
 import { isFrontendRoute, routes } from './routes';
+import { RoutePaths } from './routePaths';
 
 jest.mock('src/pages/Home', () => () => <div data-test="mock-home" />);
 
@@ -132,6 +133,17 @@ test.each([
     expect(paths.includes('/timerangelimits/list/')).toBe(expected);
   },
 );
+
+test('matches the alert execution history route', () => {
+  expect(
+    matchPath('/alert/123/log/history/', {
+      path: RoutePaths.ALERT_LOG_HISTORY,
+    }),
+  ).toBeTruthy();
+  expect(
+    routes.some(route => route.path === RoutePaths.ALERT_LOG_HISTORY),
+  ).toBe(true);
+});
 
 /**
  * The route that serves contributed pages is one concrete host route.

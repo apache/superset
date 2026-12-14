@@ -1069,6 +1069,16 @@ class ChartDataRestApi(ChartRestApi):
         return security_manager.can_access("can_csv", "Superset")
 
     @staticmethod
+    def _supports_streaming_csv(query_context: QueryContext) -> bool:
+        """Whether the datasource can run SQL-backed streaming CSV exports.
+
+        Semantic views execute through a semantic layer provider rather than a
+        SQLAlchemy database engine and raise in ``get_query_str()``, so they
+        must use the non-streaming ``ChartDataCommand`` export path.
+        """
+        return query_context.datasource.type != DatasourceType.SEMANTIC_VIEW
+
+    @staticmethod
     def _should_stream_before_execution(
         query_context: QueryContext, expected_rows: int | None
     ) -> bool:
@@ -1088,6 +1098,8 @@ class ChartDataRestApi(ChartRestApi):
             return False
         if query_context.result_type != ChartDataResultType.FULL:
             return False
+        if not ChartDataRestApi._supports_streaming_csv(query_context):
+            return False
         threshold = app.config.get("CSV_STREAMING_ROW_THRESHOLD", 100000)
         return (expected_rows is not None and expected_rows >= threshold) or (
             tree_export_uses_streaming(query_context.form_data)
@@ -1102,6 +1114,8 @@ class ChartDataRestApi(ChartRestApi):
 
         # Only support CSV streaming currently
         if result_format.lower() != "csv":
+            return False
+        if not self._supports_streaming_csv(query_context):
             return False
 
         # Get streaming threshold from config

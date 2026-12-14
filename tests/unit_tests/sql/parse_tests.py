@@ -2772,6 +2772,9 @@ def test_is_mutating_anonymous_block(sql: str, expected: bool) -> None:
         ("SELECT pg_try_advisory_lock_shared(1)", True),
         ("SELECT pg_try_advisory_xact_lock(1)", True),
         ("SELECT pg_try_advisory_xact_lock_shared(1)", True),
+        # pg_notify delivers a notification to every session LISTENing on the
+        # channel, so it changes shared state despite reading like a SELECT.
+        ("SELECT pg_notify('channel', 'payload')", True),
         # Read-side large-object functions are intentionally NOT classified
         # as mutating here. They are still blocked via the function denylist
         # (see DISALLOWED_SQL_FUNCTIONS) but they do not write state.

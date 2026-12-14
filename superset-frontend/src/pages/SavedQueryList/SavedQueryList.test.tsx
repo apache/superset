@@ -24,6 +24,7 @@ import {
   screen,
   fireEvent,
   waitFor,
+  within,
 } from 'spec/helpers/testing-library';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryParamProvider } from 'use-query-params';
@@ -143,6 +144,15 @@ test('names the Import button after its action', async () => {
   expect(
     await screen.findByRole('button', { name: 'Import queries' }),
   ).toBeInTheDocument();
+});
+
+test('shows the download icon for each saved query export action', async () => {
+  renderList();
+  const exportButtons = await screen.findAllByTestId('export-action');
+  expect(exportButtons).toHaveLength(mockQueries.length);
+  exportButtons.forEach(button =>
+    expect(within(button).getByTestId('download')).toBeInTheDocument(),
+  );
 });
 
 test('renders a ListView', async () => {
