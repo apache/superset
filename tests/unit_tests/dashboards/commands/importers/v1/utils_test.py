@@ -84,6 +84,51 @@ def test_update_id_refs_immune_missing(  # pylint: disable=invalid-name
     }
 
 
+def test_update_id_refs_position_node_missing_type(  # pylint: disable=invalid-name
+    app_context: None,
+):
+    """
+    Test that position nodes without a ``type`` key are skipped, not fatal.
+
+    Older exports and hand-edited bundles can carry layout nodes (e.g. markdown
+    or grid containers) that lack a ``type`` key entirely, or a ``meta`` that
+    isn't a dict. ``child["type"]``/``child["meta"]`` indexing raised a
+    ``KeyError`` in that case (Sentry SUPERSET-PYTHON-1E8X); such nodes should
+    just be ignored like any other non-chart node.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": {
+            "CHART1": {
+                "id": "CHART1",
+                "meta": {"chartId": 101, "uuid": "uuid1"},
+                "type": "CHART",
+            },
+            "UNTYPED1": {
+                "id": "UNTYPED1",
+                "meta": {"chartId": 102, "uuid": "uuid2"},
+            },
+            "MALFORMED_META1": {
+                "id": "MALFORMED_META1",
+                "meta": "not-a-dict",
+                "type": "CHART",
+            },
+        },
+        "metadata": {
+            "filter_scopes": {},
+            "native_filter_configuration": [],
+        },
+    }
+    chart_ids = {"uuid1": 1, "uuid2": 2}
+    dataset_info: dict[str, dict[str, Any]] = {}  # not used
+
+    fixed = update_id_refs(config, chart_ids, dataset_info)
+    assert fixed["position"]["CHART1"]["meta"]["chartId"] == 1
+    assert fixed["position"]["UNTYPED1"]["meta"]["chartId"] == 102
+    assert fixed["position"]["MALFORMED_META1"]["meta"] == "not-a-dict"
+
+
 def test_update_id_refs_timed_refresh_immune_slices_missing(  # pylint: disable=invalid-name
     app_context: None,
 ):
