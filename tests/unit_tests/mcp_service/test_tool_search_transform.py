@@ -17,7 +17,6 @@
 
 """Tests for MCP tool search transform configuration and application."""
 
-import logging
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
