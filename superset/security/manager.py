@@ -2404,6 +2404,45 @@ def _result_type_modified(
     return False
 
 
+def _any_comparator_objects(
+    comparators: list[tuple[Callable[[], bool], str]],
+    chart_id: int,
+    stored_context_state: str,
+) -> bool:
+    """
+    Run the guest payload comparators in order and return True on the first one
+    that objects, logging its reason server-side (no payload values).
+
+    The chart API accepts stored values of the wrong shape (a number for
+    ``columns``/``orderby``, a string for ``extras``, ...), which the comparators
+    cannot compare and raise on. Any such ``TypeError``/``AttributeError`` is
+    treated as modified, like the malformed query_context/params cases in
+    ``query_context_modified``, so the whole class is handled in one place.
+    """
+    for is_modified, reason in comparators:
+        try:
+            modified = is_modified()
+        except (TypeError, AttributeError):
+            logger.warning(
+                "Guest chart payload rejected for slice %s: stored chart has an "
+                "unexpected shape (%s)",
+                chart_id,
+                reason,
+            )
+            return True
+        if modified:
+            logger.warning(
+                "Guest chart payload rejected for slice %s: %s "
+                "(stored query_context %s)",
+                chart_id,
+                reason,
+                stored_context_state,
+            )
+            return True
+
+    return False
+
+
 def query_context_modified(query_context: "QueryContext") -> bool:
     """
     Check if a query context has been modified.
@@ -2570,18 +2609,7 @@ def query_context_modified(query_context: "QueryContext") -> bool:
             "annotation layer not on the stored chart",
         ),
     ]
-    for is_modified, reason in comparators:
-        if is_modified():
-            logger.warning(
-                "Guest chart payload rejected for slice %s: %s "
-                "(stored query_context %s)",
-                stored_chart.id,
-                reason,
-                stored_context_state,
-            )
-            return True
-
-    return False
+    return _any_comparator_objects(comparators, stored_chart.id, stored_context_state)
 
 
 class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
