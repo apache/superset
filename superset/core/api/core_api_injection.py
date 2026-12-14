@@ -475,8 +475,9 @@ def inject_canvas_implementations() -> None:
 
         if not feature_flag_manager.is_feature_enabled("CANVAS"):
             raise PlacementNotFoundError(placement_id)
+        # A draft wins over a version, so only the one that is read is parsed.
         try:
-            version_uuid = UUID(version) if version else None
+            version_uuid = UUID(version) if version and not draft_token else None
         except ValueError as ex:
             raise PlacementNotFoundError(placement_id) from ex
         try:
@@ -489,13 +490,24 @@ def inject_canvas_implementations() -> None:
             raise PlacementNotFoundError(placement_id)
         return placement.widget_id, placement.widget
 
-    def editable_widgets(widget_ids: Iterable[str]) -> set[str]:
+    def editable_widgets(
+        widget_ids: Iterable[str], draft_token: str | None = None
+    ) -> set[str]:
         from superset.canvas.definition.registry import get_widget_resolver
+        from superset.commands.canvas.draft import load_draft
+        from superset.commands.exceptions import ForbiddenError, ObjectNotFoundError
         from superset.extensions import feature_flag_manager
 
         if not feature_flag_manager.is_feature_enabled("CANVAS"):
             return set()
-        return get_widget_resolver().editable(widget_ids)
+        if not draft_token:
+            return get_widget_resolver().editable(widget_ids)
+        # The draft's resolver counts the widgets the draft created as the
+        # caller's, as it does when the draft's placements are read.
+        try:
+            return load_draft(draft_token).resolver().editable(widget_ids)
+        except (ObjectNotFoundError, ForbiddenError):
+            return set()
 
     core_placements_module.load_placed_widget = load_placed_widget
     core_placements_module.editable_widgets = editable_widgets

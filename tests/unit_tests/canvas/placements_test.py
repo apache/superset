@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from pytest_mock import MockerFixture
@@ -231,6 +232,11 @@ def test_the_callers_draft_wins_over_a_version(
 
     assert widget_id == "chart-2"
     snapshot.assert_not_called()
+    # Not even parsed: a version that is not read can't refuse the draft.
+    widget_id, _ = placements.load_placed_widget(
+        "100", "chart", "token", version="not-a-uuid"
+    )
+    assert widget_id == "chart-2"
 
 
 def test_extensions_learn_which_widgets_the_caller_may_change(
@@ -244,6 +250,38 @@ def test_extensions_learn_which_widgets_the_caller_may_change(
         "chart-1"
     }
     assert placements.editable_widgets(set()) == set()
+
+
+def test_a_widget_the_callers_draft_created_is_theirs_to_change(
+    full_api_access: None,
+    widget_types: FakeResolver,
+    placements: Any,
+    mocker: MockerFixture,
+) -> None:
+    """``load_placed_widget`` reads through the draft's resolver, so the
+    editable check must too, or an extension would serve a widget the draft
+    just created and then show it read-only."""
+    from superset_core.canvas import StoredWidget
+
+    from superset.canvas.definition.pending import PendingWidgetResolver
+    from superset.commands.canvas.exceptions import CanvasDraftNotFoundError
+
+    new = StoredWidget(widget_type="chart", schema_version=1, name="New", revision=None)
+    resolver = PendingWidgetResolver(widget_types, {"missing-9": new})
+    draft = mocker.patch(
+        "superset.commands.canvas.draft.load_draft",
+        return_value=MagicMock(resolver=lambda: resolver),
+    )
+
+    assert placements.editable_widgets({"chart-1", "missing-9"}) == {"chart-1"}
+    assert placements.editable_widgets({"chart-1", "missing-9"}, "token") == {
+        "chart-1",
+        "missing-9",
+    }
+    draft.assert_called_once_with("token")
+
+    draft.side_effect = CanvasDraftNotFoundError()
+    assert placements.editable_widgets({"chart-1"}, "token") == set()
 
 
 def test_nothing_is_placed_while_canvases_are_off(

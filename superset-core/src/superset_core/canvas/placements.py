@@ -30,7 +30,7 @@ Usage:
     widget_id, widget = placements.load_placed_widget(
         canvas_id, placement_id, draft_token, version=previewed_version
     )
-    if widget_id in placements.editable_widgets({widget_id}):
+    if widget_id in placements.editable_widgets({widget_id}, draft_token):
         ...
 """
 
@@ -86,11 +86,18 @@ def load_placed_widget(
     raise NotImplementedError("Function will be replaced during initialization")
 
 
-def editable_widgets(widget_ids: Iterable[str]) -> set[str]:
+def editable_widgets(
+    widget_ids: Iterable[str], draft_token: str | None = None
+) -> set[str]:
     """
     Those of the saved widgets ``widget_ids`` (UUIDs) that the current user
     may change, as canvases decide it: an admin, or an editor of the widget,
     through their roles and groups too. Ids that name no widget are left out.
+
+    With ``draft_token``, answered as the caller's draft of the canvas sees it,
+    so a widget the draft created and has not saved yet counts as the caller's.
+    Pass the token that ``load_placed_widget`` read the widget with. A draft the
+    caller can't use answers nothing.
 
     Host implementations will replace this function during initialization
     with a concrete implementation providing actual functionality.
