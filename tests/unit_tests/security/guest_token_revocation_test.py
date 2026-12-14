@@ -14,16 +14,22 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from collections.abc import Iterator
 from typing import Any, cast
 
+import pytest
 from flask import current_app
 from pytest_mock import MockerFixture
+from sqlalchemy.exc import SQLAlchemyError
 
-from superset.extensions import appbuilder
+from superset.extensions import appbuilder, db
 from superset.security.guest_token import (
+    bump_guest_token_revocation_version,
+    get_current_guest_token_revocation_version,
     GUEST_TOKEN_REVOCATION_CLAIM,
     GuestTokenResources,
     GuestTokenResourceType,
+    GuestTokenRevocationVersionError,
     GuestTokenRlsRule,
     GuestTokenUser,
 )
@@ -141,22 +147,124 @@ def test_malformed_claim_treated_as_default(
     assert sm._is_guest_token_revoked({GUEST_TOKEN_REVOCATION_CLAIM: "oops"}) is True
 
 
-def test_bump_increments_stored_version(mocker: MockerFixture) -> None:
-    """bump_guest_token_revocation_version reads, increments and persists."""
+@pytest.fixture
+def clean_key_value_store(app_context: None) -> Iterator[None]:
+    """Empty the key_value table around a test; the bump commits its writes."""
     # pylint: disable=import-outside-toplevel
-    import superset.security.guest_token as gt
+    from superset.key_value.models import KeyValueEntry
 
+    db.session.query(KeyValueEntry).delete()
+    db.session.commit()  # pylint: disable=consider-using-transaction
+    yield
+    db.session.query(KeyValueEntry).delete()
+    db.session.commit()  # pylint: disable=consider-using-transaction
+
+
+def _stored_version() -> Any:
+    # pylint: disable=import-outside-toplevel
+    from superset.key_value.shared_entries import get_shared_value
+    from superset.key_value.types import SharedKey
+
+    return get_shared_value(SharedKey.GUEST_TOKEN_REVOCATION_VERSION)
+
+
+def _store_version(value: Any) -> None:
+    # pylint: disable=import-outside-toplevel
+    from superset.key_value.shared_entries import upsert_shared_value
+    from superset.key_value.types import SharedKey
+
+    upsert_shared_value(SharedKey.GUEST_TOKEN_REVOCATION_VERSION, value)
+
+
+def test_bump_increments_stored_version(clean_key_value_store: None) -> None:
+    """bump_guest_token_revocation_version reads, increments and persists."""
+    _store_version(5)
+
+    assert bump_guest_token_revocation_version() == 6
+    assert _stored_version() == 6
+    assert bump_guest_token_revocation_version() == 7
+    assert _stored_version() == 7
+
+
+def test_bump_from_empty_store_creates_entry(clean_key_value_store: None) -> None:
+    """The first bump, with no stored entry, writes default + 1."""
+    assert _stored_version() is None
+
+    assert bump_guest_token_revocation_version() == 1
+    assert _stored_version() == 1
+
+
+def test_bump_reads_entry_with_row_lock(
+    mocker: MockerFixture, clean_key_value_store: None
+) -> None:
+    """The bump reads the stored entry with an exclusive row lock."""
+    # pylint: disable=import-outside-toplevel
+    from superset.daos.key_value import KeyValueDAO
+    from superset.key_value.types import RowLock
+
+    _store_version(2)
+    get_entry = mocker.spy(KeyValueDAO, "get_entry")
+
+    assert bump_guest_token_revocation_version() == 3
+    assert get_entry.call_args_list[0].kwargs["lock"] == RowLock()
+
+
+def test_bump_raises_on_read_error_and_keeps_version(
+    mocker: MockerFixture, clean_key_value_store: None
+) -> None:
+    """A failed read during the bump raises and leaves the stored version as is."""
+    # pylint: disable=import-outside-toplevel
+    from superset.daos.key_value import KeyValueDAO
+
+    _store_version(5)
     mocker.patch.object(
-        gt, "get_current_guest_token_revocation_version", return_value=4
+        KeyValueDAO,
+        "get_entry",
+        side_effect=SQLAlchemyError("metadata store unavailable"),
     )
-    upsert = mocker.patch("superset.key_value.shared_entries.upsert_shared_value")
+    upsert = mocker.spy(KeyValueDAO, "upsert_entry")
 
-    new_version = gt.bump_guest_token_revocation_version()
+    with pytest.raises(GuestTokenRevocationVersionError, match="unavailable"):
+        bump_guest_token_revocation_version()
 
-    assert new_version == 5
-    upsert.assert_called_once()
-    args = upsert.call_args.args
-    assert args[1] == 5
+    upsert.assert_not_called()
+    mocker.stopall()
+    assert _stored_version() == 5
+
+
+def test_bump_raises_on_invalid_stored_value(clean_key_value_store: None) -> None:
+    """A non-integer stored value makes the bump raise instead of restarting at 1."""
+    _store_version("not-an-int")
+
+    with pytest.raises(GuestTokenRevocationVersionError, match="not-an-int"):
+        bump_guest_token_revocation_version()
+
+    assert _stored_version() == "not-an-int"
+
+
+def test_bump_raises_on_write_error_and_keeps_version(
+    mocker: MockerFixture, clean_key_value_store: None
+) -> None:
+    """A failed write rolls back and leaves the stored version unchanged."""
+    # pylint: disable=import-outside-toplevel
+    from superset.daos.key_value import KeyValueDAO
+
+    _store_version(5)
+    mocker.patch.object(
+        KeyValueDAO, "upsert_entry", side_effect=SQLAlchemyError("write failed")
+    )
+
+    with pytest.raises(GuestTokenRevocationVersionError):
+        bump_guest_token_revocation_version()
+
+    mocker.stopall()
+    assert _stored_version() == 5
+
+
+def test_get_version_reads_stored_value(clean_key_value_store: None) -> None:
+    """The validation-time getter returns the stored version."""
+    _store_version(4)
+    assert get_current_guest_token_revocation_version() == 4
 
 
 def test_get_version_defaults_when_missing(mocker: MockerFixture) -> None:

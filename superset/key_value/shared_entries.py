@@ -16,11 +16,16 @@
 # under the License.
 
 import logging
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 from uuid import uuid3
 
 from superset.daos.key_value import KeyValueDAO
-from superset.key_value.types import JsonKeyValueCodec, KeyValueResource, SharedKey
+from superset.key_value.types import (
+    JsonKeyValueCodec,
+    KeyValueResource,
+    RowLock,
+    SharedKey,
+)
 from superset.key_value.utils import (
     get_fallback_algorithms,
     get_uuid_namespace,
@@ -98,6 +103,34 @@ def upsert_shared_value(key: SharedKey, value: Any) -> None:
     namespace = get_uuid_namespace("")
     uuid_key = uuid3(namespace, key)
     KeyValueDAO.upsert_entry(RESOURCE, value, CODEC, uuid_key)
+
+
+@transaction()
+def update_shared_value(key: SharedKey, update: Callable[[Optional[Any]], Any]) -> Any:
+    """
+    Read, update and write a shared value in a single transaction.
+
+    The entry is read with an exclusive row lock, so concurrent callers updating
+    the same key are serialized and each one sees the value written by the
+    previous one. ``update`` receives the current value (``None`` when the entry
+    does not exist yet) and returns the value to store. Any error raised while
+    reading, in ``update`` or while writing rolls the transaction back and
+    propagates, leaving the stored value unchanged.
+
+    :return: the value written
+    """
+    namespace = get_uuid_namespace("")
+    uuid_key = uuid3(namespace, key)
+    entry = KeyValueDAO.get_entry(RESOURCE, uuid_key, lock=RowLock())
+    if entry is not None:
+        current = None if entry.is_expired() else CODEC.decode(entry.value)
+    else:
+        # No entry under the current algorithm yet: honor legacy entries the
+        # same way plain reads do.
+        current = get_shared_value(key)
+    new_value = update(current)
+    KeyValueDAO.upsert_entry(RESOURCE, new_value, CODEC, uuid_key)
+    return new_value
 
 
 def get_permalink_salt(key: SharedKey) -> str:

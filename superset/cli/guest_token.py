@@ -37,7 +37,10 @@ def revoke_guest_tokens() -> None:
     version is not enforced at validation time.
     """
     # pylint: disable=import-outside-toplevel
-    from superset.security.guest_token import bump_guest_token_revocation_version
+    from superset.security.guest_token import (
+        bump_guest_token_revocation_version,
+        GuestTokenRevocationVersionError,
+    )
 
     if not current_app.config["GUEST_TOKEN_REVOCATION_ENABLED"]:
         click.secho(
@@ -47,7 +50,11 @@ def revoke_guest_tokens() -> None:
             fg="yellow",
         )
 
-    new_version = bump_guest_token_revocation_version()
+    try:
+        new_version = bump_guest_token_revocation_version()
+    except GuestTokenRevocationVersionError as ex:
+        click.secho(f"Error: {ex}. The revocation version was not changed.", fg="red")
+        raise click.exceptions.Exit(1) from ex
     click.secho(
         f"Revoked outstanding guest tokens. Revocation version is now {new_version}.",
         fg="green",
