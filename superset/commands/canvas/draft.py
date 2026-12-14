@@ -48,12 +48,14 @@ from pydantic import TypeAdapter
 from superset_core.canvas import StoredWidget
 
 from superset import security_manager
+from superset.canvas.definition.ops import FieldGroup, named_touches, overlapping, Touch
 from superset.canvas.definition.pending import (
     HidingWidgetResolver,
     pending_from_value,
     pending_to_value,
     PendingWidgetResolver,
 )
+from superset.canvas.definition.placements import new_placement_id
 from superset.canvas.definition.registry import get_widget_resolver
 from superset.canvas.definition.render import render_context
 from superset.canvas.definition.schemas import Operation, ROOT_ID
@@ -68,6 +70,7 @@ from superset.commands.canvas.exceptions import (
     CanvasDraftNotFoundError,
     CanvasForbiddenError,
     CanvasNotFoundError,
+    DefinitionConflictError,
     DefinitionInvalidError,
     DraftConflictError,
 )
@@ -469,17 +472,22 @@ class CreateCanvasDraftCommand:
             return draft
         cache = cache_manager.explore_form_data_cache
         open_key = _open_key(draft.owner_id, draft.canvas_id)
-        if cache.get(open_key) != draft.token:
-            # Another start for the same user and canvas got there first.
-            if (other := _open_draft(canvas)) is not None:
-                cache.delete(_cache_key(draft.token))
-                return _resume(other, canvas)
-            # What it claimed has lapsed since; take its place.
-            cache.set(
-                open_key,
-                draft.token,
-                timeout=current_app.config["CANVAS_DRAFT_TTL_SECONDS"],
-            )
+        if (claimed := cache.get(open_key)) == draft.token:
+            return draft
+        # Another start for the same user and canvas got there first.
+        if (other := _open_draft(canvas)) is not None:
+            cache.delete(_cache_key(draft.token))
+            return _resume(other, canvas)
+        # What it claimed has lapsed. Taken as the first claim is, so of two
+        # starts that both find it lapsed one wins and the other resumes it.
+        if cache.get(open_key) == claimed:
+            cache.delete(open_key)
+        timeout = current_app.config["CANVAS_DRAFT_TTL_SECONDS"]
+        if not cache.add(open_key, draft.token, timeout=timeout) and (
+            other := _open_draft(canvas)
+        ):
+            cache.delete(_cache_key(draft.token))
+            return _resume(other, canvas)
         return draft
 
 
@@ -490,6 +498,9 @@ def _resume(draft: CanvasDraft, canvas: Canvas) -> CanvasDraft:
             draft = RebaseCanvasDraftCommand(draft.token, draft.revision).run()
         except DraftConflictError:
             # Another write holds the draft; commit will rebase later.
+            pass
+        except DefinitionConflictError:
+            # Too far behind to carry over; commit says so.
             pass
     draft.resumed = True
     return draft
@@ -675,14 +686,20 @@ class RebaseCanvasDraftCommand:
         # Named as the draft showed them, since a dropped widget may be gone
         # from the canvas the draft is moving onto.
         titles = render_context(draft.definition, resolver=draft.resolver())["titles"]
+        published = _published_touches(canvas, draft.base_revision)
         definition = CanvasDAO.load(canvas)
+        # Every id either side uses, so a renamed placement takes neither.
+        taken = set(definition.get("nodes") or {}) | set(
+            draft.definition.get("nodes") or {}
+        )
+        renames: dict[str, str] = {}
         aligned = len(draft.steps) == len(draft.ops)
         ops: list[list[dict[str, Any]]] = []
         steps: list[dict[str, Any]] = []
         dropped: list[dict[str, Any]] = []
+        lost_widgets: set[str] = set()
         for index, group in enumerate(draft.ops):
-            kept = list(group)
-            lost: list[dict[str, Any]] = []
+            kept, lost = _carried(group, definition, published, renames, taken)
             while True:
                 try:
                     definition, _ = apply_or_raise(
@@ -703,29 +720,49 @@ class RebaseCanvasDraftCommand:
                         break
                     lost.append({"op": kept.pop(at), "reason": reason})
             ops.append(kept)
+            original = {new: old for old, new in renames.items()}
             gone = {entry["op"].get("id") for entry in lost}
+            lost_widgets |= {
+                entry["op"]["widgetId"]
+                for entry in lost
+                if entry["op"].get("op") == "add" and entry["op"].get("widgetId")
+            }
             dropped += [
                 {
                     "op": entry["op"].get("op"),
                     "nodeId": entry["op"].get("id"),
-                    "title": titles.get(entry["op"].get("id")),
+                    "title": titles.get(
+                        original.get(entry["op"].get("id"), entry["op"].get("id"))
+                    ),
                     "reason": entry["reason"],
                 }
                 for entry in lost
             ]
             if aligned:
                 step = draft.steps[index]
+                changes = [
+                    {**change, "nodeId": renames.get(node_id, node_id)}
+                    if (node_id := change.get("nodeId")) in renames
+                    else change
+                    for change in step.get("changes") or []
+                ]
                 steps.append(
                     {
                         **step,
                         "changes": [
                             change
-                            for change in step.get("changes") or []
+                            for change in changes
                             if change.get("nodeId") not in gone
                         ],
                     }
                 )
 
+        # A widget only a dropped ``add`` placed has nothing left to publish.
+        still_used = _placed(definition) | {
+            op["widgetId"] for group in ops for op in group if op.get("widgetId")
+        }
+        for widget_id in lost_widgets - still_used:
+            draft.widgets.pop(widget_id, None)
         draft.definition = definition
         draft.ops = ops
         if aligned:
@@ -737,6 +774,98 @@ class RebaseCanvasDraftCommand:
         draft.dropped = dropped
         _save(draft)
         return draft
+
+
+CHANGED_ELSEWHERE = "changed by someone else since this draft started"
+
+
+def _published_touches(canvas: Canvas, base_revision: int) -> list[Touch]:
+    """
+    What was published on ``canvas`` since ``base_revision``, read from the
+    operation log. Refused when the log no longer reaches back that far, as a
+    stale write is, rather than carrying the draft over changes it can't see.
+    """
+    oldest = CanvasDAO.oldest_logged_revision(canvas.id)
+    if oldest is None or oldest > base_revision + 1:
+        raise DefinitionConflictError(canvas.revision, [], stale=True)
+    return [
+        Touch(node_id, FieldGroup(group))
+        for row in CanvasDAO.ops_since(canvas.id, base_revision)
+        for node_id, group in row.touched_pairs
+    ]
+
+
+def _carried(
+    group: list[dict[str, Any]],
+    definition: dict[str, Any],
+    published: list[Touch],
+    renames: dict[str, str],
+    taken: set[str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """
+    One request's operations as they carry onto ``definition``, and those left
+    out because they change what was published since the draft started.
+
+    Placement ids are made from widget names, so a placement the draft added
+    and one published since often share an id. The draft's is given a new one,
+    recorded in ``renames`` for the requests after it, so its operations stay
+    on its own placement rather than landing on the other one.
+    """
+    present = set(definition.get("nodes") or {})
+    kept: list[dict[str, Any]] = []
+    lost: list[dict[str, Any]] = []
+    for raw in group:
+        op = _renamed(raw, renames)
+        node_id = op.get("id")
+        if op.get("op") == "remove":
+            present.discard(node_id)
+        elif op.get("op") == "add" and isinstance(node_id, str):
+            if node_id in present:
+                renames[node_id] = new_placement_id(node_id, taken)
+                op = _renamed(op, {node_id: renames[node_id]})
+                node_id = op["id"]
+            taken.add(node_id)
+            present.add(node_id)
+        if overlapping(published, named_touches(OPERATIONS.validate_python([op]))):
+            lost.append({"op": op, "reason": CHANGED_ELSEWHERE})
+        else:
+            kept.append(op)
+    return kept, lost
+
+
+def _renamed(op: dict[str, Any], renames: dict[str, str]) -> dict[str, Any]:
+    """``op`` with every placement id it names mapped through ``renames``."""
+    if not renames:
+        return op
+
+    def ids(values: Any) -> Any:
+        return (
+            [renames.get(v, v) for v in values] if isinstance(values, list) else values
+        )
+
+    op = {
+        **op,
+        **{
+            key: renames[op[key]]
+            for key in ("id", "parent", "partner")
+            if op.get(key) in renames
+        },
+    }
+    if isinstance(scope := op.get("scope"), dict):
+        op["scope"] = {
+            **scope,
+            **{key: ids(scope[key]) for key in ("targets", "exclude") if key in scope},
+        }
+    if isinstance(value := op.get("value"), dict):
+        op["value"] = {
+            **value,
+            **{
+                key: ids(value[key])
+                for key in ("exempt", "hiddenTitles")
+                if key in value
+            },
+        }
+    return op
 
 
 class CommitCanvasDraftCommand:
@@ -758,7 +887,8 @@ class CommitCanvasDraftCommand:
         draft = load_draft(self._token)
         if self._revision != draft.revision:
             raise DraftConflictError(draft.revision, draft_revision=draft.revision)
-        if draft.ops or draft.widgets:
+        # A rebase can leave every request empty; that publishes nothing.
+        if any(draft.ops) or draft.widgets:
             batches = [OPERATIONS.validate_python(group) for group in draft.ops]
             try:
                 applied = ApplyCanvasOperationsCommand(

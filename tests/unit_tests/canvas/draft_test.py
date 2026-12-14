@@ -1146,13 +1146,20 @@ def _place(node_id: str, col: int) -> dict[str, Any]:
     }
 
 
+def _published(dao: Any, definition: dict[str, Any], *touched: tuple[str, str]) -> None:
+    """Someone else published ``definition`` as revision 4, touching ``touched``."""
+    dao.find_by_id_or_uuid.return_value.revision = 4
+    dao.load.return_value = definition
+    dao.oldest_logged_revision.return_value = 4
+    dao.ops_since.return_value = [MagicMock(touched_pairs=list(touched))]
+
+
 def _moved_on_without_b(dao: Any) -> None:
     """Someone else published a revision that removed ``b``."""
     published = _two_notes()
     published["root"]["children"] = ["a"]
     del published["nodes"]["b"]
-    dao.find_by_id_or_uuid.return_value.revision = 4
-    dao.load.return_value = published
+    _published(dao, published, ("b", "tree"))
 
 
 def test_rebase_carries_a_draft_onto_the_latest_canvas(store: Store) -> None:
@@ -1213,6 +1220,105 @@ def test_rebase_commits_against_the_new_base(
     drafts.CommitCanvasDraftCommand(draft.token, 2).run()
 
     assert command.call_args.args[1] == 4
+
+
+def test_rebase_keeps_a_draft_placement_off_one_published_with_its_id(
+    store: Store,
+) -> None:
+    """Ids come from names, so both sides adding a "note" is the usual case."""
+    from superset.commands.canvas import draft as drafts
+
+    dao: Any = drafts.CanvasDAO
+    dao.load.return_value = _two_notes()
+    draft = drafts.CreateCanvasDraftCommand(7).run()
+    note = {"op": "add", "id": "note", "widgetType": "markdown", "props": {}}
+    draft, _ = drafts.ApplyCanvasDraftOperationsCommand(draft.token, 0, ops(note)).run()
+    draft, _ = drafts.ApplyCanvasDraftOperationsCommand(
+        draft.token, 1, ops(_place("note", 13), {"op": "remove", "id": "a"})
+    ).run()
+    theirs = _two_notes()
+    theirs["root"]["children"].append("note")
+    theirs["nodes"]["note"] = {
+        "widgetType": "markdown",
+        "schemaVersion": 1,
+        "props": {},
+        "layout": {"col": 1, "row": 5, "colSpan": 12, "rowSpan": 2},
+    }
+    _published(dao, theirs, ("note", "tree"), ("note", "layout"))
+
+    rebased = drafts.RebaseCanvasDraftCommand(draft.token, 2).run()
+
+    assert rebased.dropped == []
+    nodes = rebased.definition["nodes"]
+    assert set(nodes) == {"b", "note", "note-2"}
+    assert nodes["note"]["layout"]["col"] == 1
+    assert nodes["note-2"]["layout"]["col"] == 13
+    assert [[op["id"] for op in group] for group in rebased.ops] == [
+        ["note-2"],
+        ["note-2", "a"],
+    ]
+
+
+def test_rebase_leaves_out_what_someone_else_changed_since(store: Store) -> None:
+    """Carrying it over would undo their change without telling anyone."""
+    from superset.commands.canvas import draft as drafts
+
+    dao: Any = drafts.CanvasDAO
+    dao.load.return_value = _two_notes()
+    draft = drafts.CreateCanvasDraftCommand(7).run()
+    draft, _ = drafts.ApplyCanvasDraftOperationsCommand(
+        draft.token, 0, ops(_place("a", 13), _place("b", 13))
+    ).run()
+    theirs = _two_notes()
+    theirs["nodes"]["a"]["layout"]["col"] = 5
+    _published(dao, theirs, ("a", "layout"))
+
+    rebased = drafts.RebaseCanvasDraftCommand(draft.token, 1).run()
+
+    assert rebased.definition["nodes"]["a"]["layout"]["col"] == 5
+    assert rebased.definition["nodes"]["b"]["layout"]["col"] == 13
+    assert [(entry["nodeId"], entry["reason"]) for entry in rebased.dropped] == [
+        ("a", drafts.CHANGED_ELSEWHERE)
+    ]
+
+
+def test_rebase_is_refused_once_the_log_no_longer_reaches_the_draft(
+    store: Store,
+) -> None:
+    from superset.commands.canvas import draft as drafts
+    from superset.commands.canvas.exceptions import DefinitionConflictError
+
+    dao: Any = drafts.CanvasDAO
+    dao.load.return_value = _two_notes()
+    draft = drafts.CreateCanvasDraftCommand(7).run()
+    drafts.ApplyCanvasDraftOperationsCommand(draft.token, 0, ops(_place("a", 13))).run()
+    _moved_on_without_b(dao)
+    dao.oldest_logged_revision.return_value = 6
+
+    with pytest.raises(DefinitionConflictError):
+        drafts.RebaseCanvasDraftCommand(draft.token, 1).run()
+    # Resuming it still works; the draft is just not carried over.
+    assert drafts.CreateCanvasDraftCommand(7).run().base_revision == 3
+
+
+def test_a_rebase_that_leaves_nothing_publishes_nothing(
+    store: Store, mocker: MockerFixture
+) -> None:
+    from superset.commands.canvas import draft as drafts
+
+    command = mocker.patch(f"{DRAFT}.ApplyCanvasOperationsCommand")
+    dao: Any = drafts.CanvasDAO
+    dao.load.return_value = _two_notes()
+    draft = drafts.CreateCanvasDraftCommand(7).run()
+    drafts.ApplyCanvasDraftOperationsCommand(draft.token, 0, ops(_place("b", 13))).run()
+    _moved_on_without_b(dao)
+
+    rebased = drafts.RebaseCanvasDraftCommand(draft.token, 1).run()
+    result = drafts.CommitCanvasDraftCommand(draft.token, rebased.revision).run()
+
+    assert rebased.ops == [[]]
+    command.assert_not_called()
+    assert result.revision == 4
 
 
 def test_rebase_of_a_current_draft_changes_nothing(store: Store) -> None:

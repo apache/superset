@@ -42,7 +42,7 @@ function Harness({
 }: {
   onClosed: () => void;
   onBusyChange?: (busy: boolean) => void;
-  onCanvasChanged?: () => void;
+  onCanvasChanged?: () => Promise<unknown> | void;
 }) {
   const actions = useDraftActions(
     'tok-123',
@@ -175,6 +175,40 @@ test('a publish refused because the canvas moved on hands the draft to a rebase'
   expect(
     (store.getState() as unknown as { messageToasts: unknown[] }).messageToasts,
   ).toHaveLength(0);
+});
+
+test('editing stays off until the rebase after a refused publish answers', async () => {
+  fetchMock.post(commitEndpoint, {
+    status: 409,
+    body: { canvasChanged: true, error_type: 'CanvasRevisionConflict' },
+  });
+  let finishRebase = () => {};
+  const onCanvasChanged = jest.fn(
+    () =>
+      new Promise<void>(resolve => {
+        finishRebase = resolve;
+      }),
+  );
+  const onBusyChange = jest.fn();
+  render(
+    <Harness
+      onClosed={jest.fn()}
+      onBusyChange={onBusyChange}
+      onCanvasChanged={onCanvasChanged}
+    />,
+    { useRedux: true },
+  );
+
+  click('Publish');
+
+  await waitFor(() => expect(onCanvasChanged).toHaveBeenCalledTimes(1));
+  expect(screen.getByText('busy')).toBeInTheDocument();
+  expect(onBusyChange).toHaveBeenLastCalledWith(true);
+
+  finishRebase();
+
+  await waitFor(() => expect(screen.getByText('free')).toBeInTheDocument());
+  expect(onBusyChange).toHaveBeenLastCalledWith(false);
 });
 
 test('a publish refused for another reason is still reported', async () => {

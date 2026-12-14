@@ -56,7 +56,7 @@ export function useDraftActions(
    * started. Left to this rather than reported, so the draft can be carried
    * onto the new canvas instead of stranding its changes.
    */
-  onCanvasChanged?: () => void,
+  onCanvasChanged?: () => Promise<unknown> | void,
 ): DraftActions {
   const { addSuccessToast, addDangerToast } = useToasts();
   const [busy, setBusy] = useState(false);
@@ -87,7 +87,8 @@ export function useDraftActions(
           has_err: true,
         });
         if (outcome === 'commit' && onCanvasChanged && isCanvasChanged(error)) {
-          onCanvasChanged();
+          // Busy until the rebase answers, or an edit races it.
+          await onCanvasChanged();
           return;
         }
         addDangerToast(

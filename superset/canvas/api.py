@@ -872,6 +872,8 @@ class CanvasRestApi(BaseSupersetModelRestApi):
               type: string
             name: id_or_uuid
           responses:
+            200:
+              description: The caller's open draft, resumed
             201:
               description: The draft's token and revisions
             403:
