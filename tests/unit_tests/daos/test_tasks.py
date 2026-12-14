@@ -1418,3 +1418,38 @@ def test_set_status_writes_changed_on_equal_to_the_loaded_value(
     session_with_task.refresh(task)
     assert task.status == TaskStatus.ABORTED.value
     assert task.changed_on == _db_clock_local()
+
+
+@pytest.mark.parametrize("write", ["status", "payload"])
+def test_changed_on_is_stamped_after_the_row_lock(
+    session_with_task: Session, mocker: MockerFixture, write: str
+) -> None:
+    """A write without properties locks the row before reading the clock, so a
+    lock wait can't leave ``changed_on`` behind a poll cursor."""
+    from superset.daos.tasks import TaskDAO
+
+    create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="lock-before-stamp-task",
+        status=TaskStatus.IN_PROGRESS,
+    )
+    calls: list[str] = []
+    mocker.patch.object(TaskDAO, "lock_row", side_effect=lambda _: calls.append("lock"))
+
+    def read_clock() -> datetime:
+        calls.append("clock")
+        return DB_CLOCK_UTC
+
+    mocker.patch("superset.tasks.utils.db_utcnow", side_effect=read_clock)
+
+    if write == "status":
+        TaskDAO.conditional_status_update(
+            task_uuid=TASK_UUID,
+            new_status=TaskStatus.SUCCESS,
+            expected_status=TaskStatus.IN_PROGRESS,
+        )
+    else:
+        TaskDAO.set_properties_and_payload(TASK_UUID, payload={"key": "value"})
+
+    assert calls == ["lock", "clock"]

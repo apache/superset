@@ -821,6 +821,18 @@ class TaskDAO(BaseDAO[Task]):
         return preserve_subscription_state(properties, parse_properties(current_raw))
 
     @classmethod
+    def lock_row(cls, task_uuid: UUID) -> None:
+        """Lock the task row under ``FOR UPDATE``.
+
+        Taken before reading the clock that stamps ``changed_on``, so a wait on a
+        concurrent writer can't commit a stamp older than a poll cursor handed
+        out during the wait.
+        """
+        db.session.query(Task.id).filter(
+            Task.uuid == task_uuid
+        ).with_for_update().scalar()
+
+    @classmethod
     def merge_subscription_state(cls, task: Task, updates: dict[str, Any]) -> None:
         """Merge ``updates`` into the task's ``private.subscription`` namespace.
 
@@ -881,7 +893,7 @@ class TaskDAO(BaseDAO[Task]):
         submit/cancel lock, which the executor does not hold, so a complete-blob
         write re-reads that subtree from the row (under a row lock) and carries it
         through instead of overwriting it with the executor's pickup-time snapshot.
-        It also reads the database clock (no row) to stamp ``changed_on``.
+        To stamp ``changed_on`` it also locks the row and reads the database clock.
 
         :param task_uuid: UUID of the task to update
         :param properties: Complete properties dict to write (replaces existing,
@@ -900,20 +912,19 @@ class TaskDAO(BaseDAO[Task]):
             # keeping the policy-owned subscription subtree as it is on the row.
             properties = cls._with_current_subscription_state(task_uuid, properties)
             update_values["properties"] = json.dumps(properties)
+        else:
+            cls.lock_row(task_uuid)
 
         if payload is not None:
             # Write complete payload (payload column name matches attribute name)
             update_values["payload"] = json.dumps(payload)
-
-        if not update_values:
-            return False
 
         # Progress is delivered by the ``status_changes`` poll too, so stamp
         # ``changed_on`` from the poll cursor's clock (the database's) rather than
         # the AuditMixin's host-clock ``onupdate`` (see ``floored_status_cursor``).
         update_values["changed_on"] = db_now_local()
 
-        # Execute targeted UPDATE - zero read, just write
+        # Execute targeted UPDATE - writes the caller's values as given
         rows_updated = (
             db.session.query(Task)
             .filter(Task.uuid == task_uuid)
@@ -985,12 +996,14 @@ class TaskDAO(BaseDAO[Task]):
             # routed the completion it is waiting for.
             properties = cls._with_current_subscription_state(task_uuid, properties)
             update_values["properties"] = json.dumps(properties)
+        else:
+            cls.lock_row(task_uuid)
 
         # ``changed_on`` is stamped explicitly from the database clock (overriding
         # the AuditMixin's host-clock ``onupdate``) so it shares a clock with the
         # ``status_changes`` poll cursor: a worker whose clock trails the web tier
         # can't land a completion under the cursor, where every poll would skip
-        # it (see ``floored_status_cursor``). Read after the row lock above so a
+        # it (see ``floored_status_cursor``). Read after the row is locked above so a
         # wait on that lock can't leave the stamp behind a poll in the meantime.
         update_values["changed_on"] = db_now_local()
 
