@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-11 16:33-0500\n"
+"POT-Creation-Date: 2026-12-13 10:08-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -4245,6 +4245,10 @@ msgstr ""
 msgid "Column \"%(column)s\" is not numeric or does not exists in the query results."
 msgstr ""
 
+#, python-format
+msgid "Column %(column)s has values with a fractional part, such as %(value)s, but the table stores it as %(type)s. They would be rounded, so nothing was uploaded."
+msgstr ""
+
 msgid "Column Configuration"
 msgstr ""
 
@@ -4280,6 +4284,10 @@ msgstr ""
 
 #, python-format
 msgid "Column name [%s] is duplicated"
+msgstr ""
+
+#, python-format
+msgid "Column names must be unique, but these appear more than once: %(names)s"
 msgstr ""
 
 #, python-format
