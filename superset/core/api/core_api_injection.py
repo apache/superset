@@ -23,15 +23,19 @@ into the abstract superset-core API modules. This allows the core API
 to be used with direct imports while maintaining loose coupling.
 """
 
+import logging
 from typing import Any, Callable, TYPE_CHECKING, TypeVar
 
 from sqlalchemy.orm import scoped_session
 
 from superset.extensions.context import get_current_extension_context
+from superset.extensions.permissions import register_extension_resource
 
 if TYPE_CHECKING:
     from superset_core.common.models import Database
     from superset_core.rest_api.api import RestApi
+
+logger: logging.Logger = logging.getLogger(__name__)
 
 
 def inject_dao_implementations() -> None:
@@ -228,9 +232,50 @@ def inject_rest_api_implementations() -> None:
                 "context": context,
             }
 
+            if context is not None:
+                # Record the resource so role sync keeps its permissions off
+                # stock Gamma and Alpha. `_is_gamma_pvm` is a denylist, so
+                # anything the host does not recognise -- which is every
+                # extension resource -- would otherwise be granted to them on
+                # the next `superset init`, and a page gated on one of these
+                # permissions would quietly stop being gated.
+                #
+                # Done here because this is where the host knows the
+                # registration came from an extension, and it covers every
+                # extension permission rather than only the ones a page
+                # happens to name.
+                #
+                # Written *before* Flask-AppBuilder publishes the permission.
+                # `add_permission_view_menu` commits each PVM as it creates
+                # it, so recording afterwards leaves a window where another
+                # process's `superset init` sees the permission while the
+                # record is still absent -- and role sync persists what it
+                # grants, so a record arriving later does not take those
+                # grants back until the next init. Recording first means a
+                # reader sees either neither or the record first, and a
+                # record naming a resource that never got published costs
+                # nothing: role sync only consults it for permissions that
+                # exist.
+                #
+                # The name is the one FAB resolves to. `class_permission_name`
+                # is a class attribute, defaulted in `BaseApi.__init__` to
+                # `class_permission_name or self.__class__.__name__`, so it
+                # can be read off the class before instantiation.
+                register_extension_resource(
+                    getattr(api_class, "class_permission_name", None)
+                    or api_class.__name__
+                )
+
             # Register with Flask-AppBuilder immediately
             view = appbuilder.add_api(api_class)
             appbuilder._add_permission(view, True)
+
+            if context is not None:
+                # Belt and braces: if FAB ever resolves the name differently
+                # from the line above, record what it actually used too,
+                # rather than silently leaving that resource unrecognised.
+                resolved = view.class_permission_name or type(view).__name__
+                register_extension_resource(resolved)
 
             return api_class
 
@@ -264,24 +309,49 @@ def inject_semantic_layer_implementations() -> None:
     import superset_core.semantic_layers.decorators as core_sl_module
 
     import superset.extensions.context as context_module
+    from superset.semantic_layers.display import (
+        clean_short_name,
+        ExtensionRef,
+        resolve_logo_url,
+    )
     from superset.semantic_layers.registry import registry
 
     def semantic_layer_impl(
         id: str,
         name: str,
         description: str | None = None,
+        short_name: str | None = None,
+        logo: str | None = None,
+        **unsupported: Any,
     ) -> Callable[[Any], Any]:
         def decorator(cls: Any) -> Any:
+            extension: ExtensionRef | None = None
             if context := context_module.get_current_extension_context():
-                prefixed_id = (
-                    f"extensions.{context.extension.publisher}."
-                    f"{context.extension.name}.{id}"
+                extension = ExtensionRef(
+                    publisher=context.extension.publisher,
+                    name=context.extension.name,
+                    version=context.extension.version,
                 )
+                prefixed_id = f"extensions.{extension.publisher}.{extension.name}.{id}"
             else:
                 prefixed_id = id
 
+            if unsupported:
+                # Registration arguments are display metadata that is safe to
+                # ignore, so a provider built against a newer superset-core
+                # still loads here. Behavior belongs on the provider class.
+                logger.warning(
+                    "Semantic layer %r passed registration arguments this "
+                    "Superset version does not support (or misspelled them); "
+                    "ignoring: %r",
+                    prefixed_id,
+                    sorted(unsupported),
+                )
+
             cls.name = name
             cls.description = description
+            cls.short_name = clean_short_name(short_name, prefixed_id)
+            cls.logo_url = resolve_logo_url(logo, prefixed_id, extension)
             cls._semantic_layer_id = prefixed_id
             registry[prefixed_id] = cls
             return cls

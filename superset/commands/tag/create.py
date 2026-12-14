@@ -78,7 +78,12 @@ class CreateCustomTagCommand(CreateMixin, BaseCommand):
         # Skip base filter so we can distinguish "not found" from "no access"
         target_object = to_object_model(object_type, object_id, skip_base_filter=True)
         if not target_object:
-            # Allow operation on stale references; no object to authorize against
+            # The object is missing or archived, so there is nothing to
+            # authorize against. Refuse rather than skip the check, so a tag
+            # cannot be attached to an object the user may not access.
+            exceptions.append(
+                TagCreateFailedError(f"Could not find {object_type} {object_id}")
+            )
             return
 
         try:
@@ -164,7 +169,12 @@ class CreateCustomTagWithRelationshipsCommand(CreateMixin, BaseCommand):
                 # inaccessible object and the tag write would pass through
                 # unchecked. Skip objects the user has no access to.
                 model = to_object_model(object_type, obj_id, skip_base_filter=True)
-                if model and not current_user_can_modify_object(model):
+                # A missing or archived object has nothing to authorize
+                # against, so always skip it, whether or not it already has
+                # the tag: reporting it as tagged would reveal an archived
+                # object's tags. The DAO keeps an archived object's existing
+                # association, so a restored object still has its tags.
+                if model is None or not current_user_can_modify_object(model):
                     self._skipped_tagged_objects.add((obj_type, obj_id))
             except Exception as e:
                 exceptions.append(TagInvalidError(str(e)))

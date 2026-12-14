@@ -498,6 +498,44 @@ async def test_list_metrics_external_per_metric_compatible_dimensions(
     ]
 
 
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+async def test_list_metrics_external_compatible_dimensions_are_sorted(
+    mcp_server: FastMCP,
+) -> None:
+    """Dimension order (and so response truncation) ignores set iteration order."""
+    mock_view: MagicMock = _make_view(5)
+    # A list stands in for a set whose iteration order varies with the hash seed.
+    mock_view.get_compatible_dimension_metadata.side_effect = lambda *_: [
+        Dimension(name, name, pa.string()) for name in ("zeta", "alpha", "mid")
+    ]
+
+    with patch.object(list_metrics_module, "SemanticViewDAO") as mock_view_dao:
+        mock_view_dao.find_by_id.return_value = mock_view
+
+        async with Client(mcp_server) as client:
+            result: CallToolResult = await client.call_tool(
+                "list_metrics",
+                {
+                    "request": {
+                        "view_id": 5,
+                        "include_compatible_dimensions": True,
+                        "page_size": 4,
+                    }
+                },
+            )
+        data: dict[str, Any] = json.loads(result.content[0].text)
+
+    assert data["success"] is True
+    metric: dict[str, Any]
+    for metric in data["metrics"]:
+        assert [d["name"] for d in metric["compatible_dimensions"]] == [
+            "alpha",
+            "mid",
+            "zeta",
+        ]
+
+
 @pytest.mark.asyncio
 async def test_list_metrics_pagination_is_stable(mcp_server: FastMCP) -> None:
     """Metrics are sorted deterministically before pagination is applied."""
@@ -927,8 +965,9 @@ async def test_list_metrics_configuration_failure_preserves_recovery(
     if scoped:
         assert data["success"] is False
         assert data["error_type"] == "SemanticViewConfigurationError"
-        assert "re-select" in data["error"]
-        assert "re-add" in data["error"]
+        assert "Re-select fields" in data["error"]
+        assert "owner" in data["error"]
+        assert "re-add" not in data["error"]
         assert "metrics" not in data
         warning.assert_not_awaited()
         view.raise_for_access.assert_called_once()
@@ -945,8 +984,9 @@ async def test_list_metrics_configuration_failure_preserves_recovery(
         assert warning.await_args is not None
         warning_text: str = warning.await_args.args[0]
         assert "view 5 (view_5)" in warning_text
-        assert "re-select" in warning_text
-        assert "re-add" in warning_text
+        assert "Re-select fields" in warning_text
+        assert "owner" in warning_text
+        assert "re-add" not in warning_text
         view.raise_for_access.assert_not_called()
 
 

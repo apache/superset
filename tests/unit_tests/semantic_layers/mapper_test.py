@@ -20,6 +20,7 @@ from copy import deepcopy
 from dataclasses import replace
 from datetime import date, datetime, time, timezone
 from itertools import permutations
+from logging import LogRecord
 from typing import Any, cast
 from unittest.mock import MagicMock, Mock
 from zoneinfo import ZoneInfo
@@ -30,7 +31,11 @@ import pyarrow as pa
 import pytest
 from freezegun import freeze_time
 from pytest_mock import MockerFixture
-from superset_core.semantic_layers.errors import SemanticResultCompletenessReason
+from superset_core.semantic_layers.errors import (
+    SemanticQueryErrorCode,
+    SemanticQueryRejectedError,
+    SemanticResultCompletenessReason,
+)
 from superset_core.semantic_layers.types import (
     AdhocExpression,
     Dimension,
@@ -38,6 +43,7 @@ from superset_core.semantic_layers.types import (
     Filter,
     FilterExpression,
     Grain,
+    GrainDefault,
     Grains,
     GroupLimit,
     Metric,
@@ -56,11 +62,16 @@ from superset.common.chart_data import ChartDataResultFormat, ChartDataResultTyp
 from superset.common.query_context import QueryContext
 from superset.common.query_object import QueryObject
 from superset.common.query_object_factory import QueryObjectFactory
+from superset.constants import NO_TIME_RANGE
 from superset.exceptions import QueryObjectValidationError
 from superset.models.helpers import QueryResult
 from superset.semantic_layers import mapper
 from superset.semantic_layers.cache import SemanticCacheOutcome
-from superset.semantic_layers.exceptions import DiscoveryTarget
+from superset.semantic_layers.dimension_resolution import GrainSelectionError
+from superset.semantic_layers.exceptions import (
+    DiscoveryTarget,
+    SemanticLayerQueryRejectedError,
+)
 from superset.semantic_layers.mapper import (
     _coerce_scalar_filter_value,
     _convert_query_object_filter,
@@ -82,6 +93,7 @@ from superset.semantic_layers.mapper import (
     _ViewMetadata,
     get_results,
     map_query_object,
+    SemanticQueryInputError,
     validate_query_object,
     ValidatedQueryObject,
     ValidatedQueryObjectFilterClause,
@@ -710,6 +722,84 @@ def test_convert_query_object_filter_is_null(mock_datasource: MagicMock) -> None
     }
 
 
+@pytest.mark.parametrize(
+    "op, expected",
+    [
+        (FilterOperator.IS_NULL, Operator.IS_NULL),
+        (FilterOperator.IS_NOT_NULL, Operator.IS_NOT_NULL),
+    ],
+)
+@pytest.mark.parametrize("col", ["region", "order_date"])
+def test_map_query_object_null_filter_without_val(
+    mock_datasource: MagicMock,
+    op: FilterOperator,
+    expected: Operator,
+    col: str,
+) -> None:
+    """
+    Unary NULL filters arrive without a ``val`` key, as the frontend sends them.
+    """
+    all_dimensions: dict[str, Dimension] = {
+        dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
+    }
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=["total_sales"],
+        columns=["category"],
+        filters=[{"op": op.value, "col": col}],
+    )
+
+    query: SemanticQuery
+    (query,) = map_query_object(query_object)
+
+    assert query.filters == {
+        Filter(
+            type=PredicateType.WHERE,
+            column=DimensionSelection(all_dimensions[col]),
+            operator=expected,
+            value=None,
+        )
+    }
+
+
+@pytest.mark.parametrize(
+    "op, filter_",
+    [
+        *(
+            (op, filter_)
+            for op in (
+                FilterOperator.IN,
+                FilterOperator.NOT_IN,
+                FilterOperator.GREATER_THAN,
+                FilterOperator.LIKE,
+            )
+            for filter_ in ({}, {"val": None})
+        ),
+        # An explicit null range stays a no-op; a range never sent is rejected.
+        (FilterOperator.TEMPORAL_RANGE, {}),
+    ],
+)
+def test_convert_query_object_filter_requires_value(
+    mock_datasource: MagicMock,
+    op: FilterOperator,
+    filter_: dict[str, None],
+) -> None:
+    """
+    A missing value is rejected, not turned into IS NULL or dropped.
+    """
+    all_dimensions: dict[str, Dimension] = {
+        dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
+    }
+    clause: ValidatedQueryObjectFilterClause = {
+        "op": op.value,
+        "col": "region",
+        **filter_,  # type: ignore[typeddict-item]
+    }
+
+    with pytest.raises(QueryObjectValidationError, match="required|Must specify"):
+        _convert_query_object_filter(clause, all_dimensions)
+
+
 def test_get_filters_from_query_object_basic(mock_datasource: MagicMock) -> None:
     """
     Test basic filter extraction from query object.
@@ -988,6 +1078,134 @@ def test_get_group_limit_from_query_object_with_group_others(
 
     assert result
     assert result.group_others is True
+
+
+@pytest.mark.parametrize(
+    ("order_desc", "direction"),
+    [(True, OrderDirection.DESC), (False, OrderDirection.ASC)],
+)
+def test_get_group_limit_without_sort_by_ranks_by_first_metric(
+    mock_datasource: MagicMock, order_desc: bool, direction: OrderDirection
+) -> None:
+    """
+    With no series limit metric ("Sort by" empty), the series are ranked by the
+    first chart metric, as datasets do, instead of leaving the provider to rank
+    them by name.
+    """
+    all_metrics: dict[str, Metric] = {
+        metric.name: metric for metric in mock_datasource.implementation.get_metrics()
+    }
+    all_dimensions: dict[str, Dimension] = {
+        dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
+    }
+    ranking: dict[str, DimensionSelection] = {
+        name: DimensionSelection(dimension)
+        for name, dimension in all_dimensions.items()
+    }
+
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=["order_count", "total_sales"],
+        columns=["category"],
+        series_columns=["category"],
+        series_limit=5,
+        series_limit_metric=None,
+        order_desc=order_desc,
+    )
+
+    result: GroupLimit | None = _get_group_limit_from_query_object(
+        query_object,
+        all_metrics,
+        all_dimensions=all_dimensions,
+        ranking_dimensions=ranking,
+    )
+
+    assert result == GroupLimit(
+        top=5,
+        dimensions=[ranking["category"]],
+        metric=all_metrics["order_count"],
+        direction=direction,
+        group_others=False,
+        filters=None,
+    )
+
+
+def test_get_group_limit_explicit_sort_by_wins_over_first_metric(
+    mock_datasource: MagicMock,
+) -> None:
+    """
+    An explicit "Sort by" metric still ranks the series, even when it is not the
+    first chart metric.
+    """
+    all_metrics: dict[str, Metric] = {
+        metric.name: metric for metric in mock_datasource.implementation.get_metrics()
+    }
+    all_dimensions: dict[str, Dimension] = {
+        dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
+    }
+    ranking: dict[str, DimensionSelection] = {
+        name: DimensionSelection(dimension)
+        for name, dimension in all_dimensions.items()
+    }
+
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=["order_count", "total_sales"],
+        columns=["category"],
+        series_columns=["category"],
+        series_limit=5,
+        series_limit_metric="total_sales",
+        order_desc=False,
+    )
+
+    result: GroupLimit | None = _get_group_limit_from_query_object(
+        query_object,
+        all_metrics,
+        all_dimensions=all_dimensions,
+        ranking_dimensions=ranking,
+    )
+
+    assert result
+    assert result.metric == all_metrics["total_sales"]
+    assert result.direction == OrderDirection.ASC
+
+
+def test_get_group_limit_without_sort_by_or_metrics_has_no_rank_metric(
+    mock_datasource: MagicMock,
+) -> None:
+    """
+    With neither a "Sort by" metric nor chart metrics there is nothing to rank by,
+    so the group limit carries no metric, as before.
+    """
+    all_metrics: dict[str, Metric] = {
+        metric.name: metric for metric in mock_datasource.implementation.get_metrics()
+    }
+    all_dimensions: dict[str, Dimension] = {
+        dim.name: dim for dim in mock_datasource.implementation.get_dimensions()
+    }
+    ranking: dict[str, DimensionSelection] = {
+        name: DimensionSelection(dimension)
+        for name, dimension in all_dimensions.items()
+    }
+
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=mock_datasource,
+        metrics=[],
+        columns=["category"],
+        series_columns=["category"],
+        series_limit=5,
+        series_limit_metric=None,
+    )
+
+    result: GroupLimit | None = _get_group_limit_from_query_object(
+        query_object,
+        all_metrics,
+        all_dimensions=all_dimensions,
+        ranking_dimensions=ranking,
+    )
+
+    assert result
+    assert result.metric is None
 
 
 def test_get_group_limit_filters_no_inner_bounds(mock_datasource: MagicMock) -> None:
@@ -2848,7 +3066,14 @@ def test_normalize_column_adhoc_not_in_dimensions() -> None:
         "sqlExpression": "unknown_dimension",
     }
 
-    with pytest.raises(ValueError, match="Adhoc dimensions are not supported"):
+    with pytest.raises(
+        ValueError,
+        match=(
+            "Adhoc dimensions are not supported in Semantic Views. Choose a "
+            "dimension defined in the semantic view, or use a dataset for custom "
+            "SQL columns."
+        ),
+    ):
         _normalize_column(adhoc_column, dimension_names)
 
 
@@ -3408,7 +3633,13 @@ def test_validate_metrics_adhoc_error(
     query_object.datasource = mock_datasource
     query_object.metrics = [{"label": "adhoc", "sqlExpression": "SUM(x)"}]
 
-    with pytest.raises(ValueError, match="Adhoc metrics are not supported"):
+    with pytest.raises(
+        ValueError,
+        match=(
+            "Adhoc metrics are not supported in Semantic Views. Choose a metric "
+            "defined in the semantic view, or use a dataset for custom SQL metrics."
+        ),
+    ):
         _validate_metrics(
             query_object,
             _ViewMetadata(
@@ -3494,7 +3725,10 @@ def test_validate_query_object_adhoc_series_column_error(
 
     with pytest.raises(
         QueryObjectValidationError,
-        match="Adhoc dimensions are not supported in series columns",
+        match=(
+            "Adhoc dimensions are not supported in series columns. Choose a "
+            "dimension defined in the semantic view."
+        ),
     ):
         validate_query_object(query_object)
 
@@ -3552,11 +3786,14 @@ def test_validate_query_object_group_others_not_supported_error(
         group_others_when_limit_reached=True,  # Not supported
     )
 
-    with pytest.raises(
-        QueryObjectValidationError,
-        match="Grouping others when limit is reached is not supported",
-    ):
+    with pytest.raises(QueryObjectValidationError) as excinfo:
         validate_query_object(query_object)
+
+    # The refusal names the chart option the user turned on and how to fix it.
+    assert str(excinfo.value) == (
+        'Group remaining as "Others" is not supported on this semantic view. '
+        "Turn it off to continue."
+    )
 
 
 def test_validate_query_object_adhoc_orderby_not_supported_error(
@@ -6305,3 +6542,152 @@ def test_group_limit_requires_projected_enum_grant(
         QueryObjectValidationError, match="Group limit is not supported"
     ):
         validate_query_object(query)
+
+
+class ContextView(AbcOnlyView):
+    """A view whose metric/dimension context narrows the catalog."""
+
+    def __init__(
+        self,
+        dimensions: set[Dimension],
+        contextual: set[Dimension] | Exception,
+    ) -> None:
+        super().__init__(dimensions, set())
+        self._contextual: set[Dimension] | Exception = contextual
+
+    def get_compatible_dimensions(
+        self,
+        selected_metrics: set[Metric],
+        selected_dimensions: set[DimensionSelection],
+    ) -> set[Dimension]:
+        if isinstance(self._contextual, Exception):
+            raise self._contextual
+        return self._contextual
+
+
+def _no_filter_query(
+    mocker: MockerFixture, view: SemanticView, val: str | None
+) -> ValidatedQueryObject:
+    datasource: MagicMock = mocker.MagicMock()
+    datasource.implementation = view
+    datasource.fetch_values_predicate = None
+    return ValidatedQueryObject(
+        datasource=datasource,
+        columns=["region"],
+        metrics=[],
+        filters=[
+            {"col": "event_time", "op": FilterOperator.TEMPORAL_RANGE.value, "val": val}
+        ],
+    )
+
+
+_REGION: Dimension = Dimension("region", "region", pa.string())
+
+
+@pytest.mark.parametrize("val", [NO_TIME_RANGE, None, "2026-01-01 : 2026-02-01"])
+def test_no_filter_range_on_context_excluded_column(
+    mocker: MockerFixture, val: str | None
+) -> None:
+    """Explore's default "No filter" range is dropped; a real range is refused."""
+    event_time: Dimension = Dimension("event_time", "event_time", pa.timestamp("us"))
+    query: ValidatedQueryObject = _no_filter_query(
+        mocker, ContextView({event_time, _REGION}, {_REGION}), val
+    )
+
+    if val not in (NO_TIME_RANGE, None):
+        with pytest.raises(SemanticQueryInputError, match="not supported"):
+            map_query_object(query)
+        return
+    result: SemanticQuery
+    (result,) = map_query_object(query)
+    assert not result.filters
+
+
+@pytest.mark.parametrize("val", [NO_TIME_RANGE, None, "2026-01-01 : 2026-02-01"])
+def test_no_filter_range_needs_no_grain(mocker: MockerFixture, val: str | None) -> None:
+    """A "No filter" range constrains nothing, so a REJECT filter needs no grain."""
+    event_time: Dimension = Dimension(
+        "event_time",
+        "event_time",
+        pa.timestamp("us"),
+        grains=frozenset({Grains.DAY}),
+        allows_default_grain=False,
+        omitted_grain=GrainDefault.REJECT,
+        ungrained_filter=GrainDefault.REJECT,
+    )
+    catalog: set[Dimension] = {event_time, _REGION}
+    query: ValidatedQueryObject = _no_filter_query(
+        mocker, ContextView(catalog, catalog), val
+    )
+
+    if val not in (NO_TIME_RANGE, None):
+        with pytest.raises(GrainSelectionError, match="explicit time grain"):
+            map_query_object(query)
+        return
+    result: SemanticQuery
+    (result,) = map_query_object(query)
+    assert not result.filters
+
+
+def test_compatible_dimension_rejection_is_classified(mocker: MockerFixture) -> None:
+    """The context lookup surfaces provider rejections like every query call."""
+    query: ValidatedQueryObject = _no_filter_query(
+        mocker,
+        ContextView({_REGION}, SemanticQueryRejectedError("UNRELATED_FIELDS")),
+        NO_TIME_RANGE,
+    )
+
+    with pytest.raises(SemanticLayerQueryRejectedError) as excinfo:
+        map_query_object(query)
+    assert excinfo.value.code == SemanticQueryErrorCode.UNRELATED_FIELDS
+
+
+def test_query_rejection_logs_code_view_and_provider(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Operators can list refusals by code; the line carries no filter values."""
+    datasource: MagicMock = mocker.MagicMock()
+    datasource.name = "orders_view"
+    datasource.semantic_layer.type = "metricflow"
+    query: MagicMock = mocker.MagicMock(name="query-2024-01-31-secret")
+    dispatcher: Mock = mocker.Mock(
+        side_effect=SemanticQueryRejectedError("UNALIGNED_TIME_RANGE")
+    )
+
+    with caplog.at_level("WARNING"), pytest.raises(SemanticLayerQueryRejectedError):
+        mapper._dispatch_semantic_query(datasource, dispatcher, query, row_count=True)
+
+    record: LogRecord
+    (record,) = [r for r in caplog.records if r.name == mapper.logger.name]
+    assert record.levelname == "WARNING"
+    assert record.getMessage() == (
+        "Semantic query rejected: code=UNALIGNED_TIME_RANGE "
+        "view=orders_view provider=metricflow"
+    )
+
+
+def test_missing_range_value_reported_before_grain(mocker: MockerFixture) -> None:
+    """A range sent without a value names the missing value, not the grain."""
+    event_time: Dimension = Dimension(
+        "event_time",
+        "event_time",
+        pa.timestamp("us"),
+        grains=frozenset({Grains.DAY}),
+        allows_default_grain=False,
+        omitted_grain=GrainDefault.REJECT,
+        ungrained_filter=GrainDefault.REJECT,
+    )
+    catalog: set[Dimension] = {event_time, _REGION}
+    datasource: MagicMock = mocker.MagicMock()
+    datasource.implementation = ContextView(catalog, catalog)
+    datasource.fetch_values_predicate = None
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=datasource,
+        columns=["region"],
+        metrics=[],
+        filters=[{"col": "event_time", "op": FilterOperator.TEMPORAL_RANGE.value}],
+    )
+
+    with pytest.raises(QueryObjectValidationError, match="Must specify a value"):
+        map_query_object(query)

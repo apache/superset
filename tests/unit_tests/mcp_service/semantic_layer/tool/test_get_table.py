@@ -264,6 +264,44 @@ async def test_get_table_dataset_error_uses_http_guest_rule_without_context_leak
             rejection_message(SemanticQueryErrorCode.INVALID_FILTER),
         ),
         (
+            # A provider's UNRELATED_FIELDS rejection, as execute_semantic_query
+            # converts it, reaches MCP with the host's guidance.
+            SemanticLayerQueryRejectedError(SemanticQueryErrorCode.UNRELATED_FIELDS),
+            "UNRELATED_FIELDS",
+            "QueryValidationError",
+            "The selected metrics, dimensions and filters can't be combined in one "
+            "query because the semantic view doesn't relate them. Remove a field "
+            "or filter, or chart the metrics separately, then try again.",
+        ),
+        (
+            # A range off the metric's period boundaries: the caller learns to
+            # pick whole periods instead of dropping the range.
+            SemanticLayerQueryRejectedError(
+                SemanticQueryErrorCode.UNALIGNED_TIME_RANGE
+            ),
+            "UNALIGNED_TIME_RANGE",
+            "QueryValidationError",
+            "This metric can only be filtered on whole time periods, such as whole "
+            "days or months. Choose a time range that starts and ends on those "
+            "period boundaries, for example a calendar range such as "
+            '"previous calendar month" or "previous calendar year", or remove the '
+            "time range. A filter with <= or > on a date or time must use >= and "
+            "< on period starts instead, for example < 2024-02-01 rather than "
+            "<= 2024-01-31.",
+        ),
+        (
+            # A provider's result-limit refusal is expected and keeps host text,
+            # rather than the masked GENERIC_BACKEND_ERROR of a provider fault.
+            SemanticLayerQueryRejectedError(
+                SemanticQueryErrorCode.RESULT_LIMIT_EXCEEDED
+            ),
+            "RESULT_LIMIT_EXCEEDED",
+            "QueryValidationError",
+            "This query asks for more rows than this semantic provider can "
+            "return. Request fewer rows, add filters, or go back to an earlier "
+            "page.",
+        ),
+        (
             QueryObjectValidationError("The selected column is invalid."),
             "INVALID_QUERY",
             "ValidationError",
@@ -3109,6 +3147,134 @@ def test_external_view_malformed_configuration_is_sanitized(
 
 
 @pytest.mark.asyncio
+async def test_get_table_exposes_filters_to_jinja_macros(
+    mcp_server: FastMCP,
+) -> None:
+    """get_table publishes the same Jinja inputs as other ChartDataCommand paths.
+
+    Uses the real QueryContextFactory so ``_apply_granularity`` strips the
+    TEMPORAL_RANGE filter; execute_tabular_query overlays the original range.
+    """
+    from flask import g
+
+    from tests.unit_tests.charts.data.form_data_test import (
+        assert_request_dependent_jinja_macros,
+    )
+
+    mock_ds = _make_dataset(7)
+    observed: dict[str, bool] = {}
+
+    def run_query(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        processed_filters = g.form_data["queries"][0]["filters"] or []
+        assert all(
+            (flt.get("op") if isinstance(flt, dict) else None) != "TEMPORAL_RANGE"
+            for flt in processed_filters
+        )
+        # get_table has no url_params; skip that chart-only assertion.
+        assert_request_dependent_jinja_macros(expected_url_param=None)
+        observed["ran"] = True
+        return {
+            "queries": [
+                {
+                    "data": [{"region": "North"}],
+                    "colnames": ["region"],
+                    "rowcount": 1,
+                }
+            ]
+        }
+
+    with (
+        patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=mock_ds),
+        patch(
+            "superset.commands.chart.data.get_data_command.ChartDataCommand.validate",
+        ),
+        patch(
+            "superset.commands.chart.data.get_data_command.ChartDataCommand.run",
+            side_effect=run_query,
+        ),
+        patch(
+            "superset.common.query_context_factory.QueryContextFactory._convert_to_model",
+            return_value=mock_ds,
+        ),
+    ):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "get_table",
+                {
+                    "request": {
+                        "dataset_id": 7,
+                        "metrics": ["revenue"],
+                        "dimensions": ["region"],
+                        "filters": [
+                            {"col": "region", "op": "IN", "val": ["North"]},
+                        ],
+                        "time_range": "Last week",
+                    }
+                },
+            )
+
+    assert not result.is_error
+    assert observed["ran"] is True
+
+
+@pytest.mark.asyncio
+async def test_get_table_time_column_without_time_range_is_not_a_jinja_range(
+    mcp_server: FastMCP,
+) -> None:
+    """time_column plus a comparison filter is not get_time_filter()'s range."""
+    from superset.constants import NO_TIME_RANGE
+    from superset.jinja_context import ExtraCache
+
+    mock_ds = _make_dataset(7)
+    observed: dict[str, bool] = {}
+
+    def run_query(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        assert ExtraCache().get_time_filter().time_range == NO_TIME_RANGE
+        observed["ran"] = True
+        return {
+            "queries": [
+                {
+                    "data": [{"region": "North"}],
+                    "colnames": ["region"],
+                    "rowcount": 1,
+                }
+            ]
+        }
+
+    with (
+        patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=mock_ds),
+        patch(
+            "superset.commands.chart.data.get_data_command.ChartDataCommand.validate",
+        ),
+        patch(
+            "superset.commands.chart.data.get_data_command.ChartDataCommand.run",
+            side_effect=run_query,
+        ),
+        patch(
+            "superset.common.query_context_factory.QueryContextFactory._convert_to_model",
+            return_value=mock_ds,
+        ),
+    ):
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "get_table",
+                {
+                    "request": {
+                        "dataset_id": 7,
+                        "metrics": ["revenue"],
+                        "time_column": "created_at",
+                        "filters": [
+                            {"col": "created_at", "op": ">=", "val": "Q1"},
+                        ],
+                    }
+                },
+            )
+
+    assert not result.is_error
+    assert observed["ran"] is True
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "value,expected", [({1: "a"}, {"1": "a"}), ([1.0, float("inf")], [1.0, None])]
 )
@@ -3349,7 +3515,7 @@ async def test_old_configuration_mcp_request_returns_recovery_without_execution(
     assert result["success"] is False
     assert result["error_type"] == "SemanticViewConfigurationError"
     assert result["error_code"] == "INVALID_QUERY"
-    assert "re-select" in result["error"]
+    assert "Re-select fields" in result["error"]
     execute.assert_not_called()
 
 
@@ -3504,6 +3670,76 @@ async def test_assembled_table_rejects_conflicting_or_unsupported_grains(
         result: dict[str, Any] = json.loads(response.content[0].text)
     assert result["error_type"] == "ValidationError"
     execute.assert_not_called()
+
+
+@pytest.mark.usefixtures("semantic_layers_enabled")
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("op", "val"),
+    [
+        (">", "2026-03-01"),
+        (">=", "2026-03-01"),
+        ("<", "2026-03-01"),
+        ("<=", "2026-03-01"),
+        ("TEMPORAL_RANGE", "2026-03-01 : 2026-04-01"),
+    ],
+)
+async def test_assembled_table_refuses_grain_on_range_operator(
+    temporal_view: MagicMock,
+    mcp_server: FastMCP,
+    op: str,
+    val: str,
+) -> None:
+    """A grain on a range filter is ambiguous (bucket or instant) and is refused."""
+    execute: MagicMock
+    client: Client
+    with patch.object(get_table_module, "execute_tabular_query") as execute:
+        async with Client(mcp_server) as client:
+            response: Any = await client.call_tool(
+                "get_table",
+                {
+                    "request": {
+                        "view_id": 5,
+                        "metrics": ["bookings"],
+                        "dimensions": ["metric_time"],
+                        "filters": [
+                            {
+                                "col": "metric_time",
+                                "op": op,
+                                "val": val,
+                                "grain": "P1M",
+                            }
+                        ],
+                    }
+                },
+            )
+        result: dict[str, Any] = json.loads(response.content[0].text)
+    assert result["error_type"] == "QueryValidationError"
+    assert result["error_code"] == "INVALID_QUERY"
+    assert f"'{op}'" in result["error"]
+    assert "raw values" in result["error"]
+    execute.assert_not_called()
+
+
+@pytest.mark.parametrize("op", [">=", "<"])
+def test_range_filter_without_a_grain_is_not_refused(
+    temporal_view: MagicMock, op: str
+) -> None:
+    """Range filters stay valid when the grain is omitted or explicitly native."""
+    item: dict[str, Any]
+    for item in (
+        {"col": "metric_time", "op": op, "val": "2026-03-01"},
+        {"col": "metric_time", "op": op, "val": "2026-03-01", "grain": None},
+    ):
+        result: Any = get_table_module._resolve_external_view(
+            GetTableRequest(
+                view_id=5,
+                metrics=["bookings"],
+                dimensions=["metric_time"],
+                filters=[item],
+            )
+        )
+        assert isinstance(result, get_table_module._ResolvedDatasource), result
 
 
 @pytest.mark.parametrize(

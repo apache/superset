@@ -49,6 +49,7 @@ from fastmcp import Client
 from superset.commands.dashboard.exceptions import DashboardForbiddenError
 from superset.mcp_service.app import mcp
 from superset.utils import json
+from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
 
 logging.basicConfig(level=logging.DEBUG)
 logger = logging.getLogger(__name__)
@@ -2953,7 +2954,13 @@ async def test_add_time_and_range_reject_default_value(
 @pytest.mark.parametrize("filter_type", ["filter_timegrain", "filter_timecolumn"])
 @pytest.mark.parametrize(
     "field",
-    ["multi_select", "default_to_first_item", "sort_ascending", "search_all_options"],
+    [
+        "multi_select",
+        "default_to_first_item",
+        "auto_select_single_value",
+        "sort_ascending",
+        "search_all_options",
+    ],
 )
 @pytest.mark.parametrize("value", [False, True])
 async def test_add_dataset_only_filter_rejects_select_flags(
@@ -3593,3 +3600,200 @@ async def test_add_filter_with_existing_plugin_cascade_parent(
     )
     assert not data.get("error")
     assert captured["payload"]["modified"][0]["cascadeParentIds"] == ["parent"]
+
+
+@pytest.mark.parametrize(
+    ("guest", "expected"),
+    [
+        (
+            False,
+            "Dashboard changed during native filter validation; "
+            "re-read the dashboard and retry.",
+        ),
+        (True, str(GENERIC_ERROR_MESSAGE)),
+    ],
+)
+@pytest.mark.asyncio
+async def test_update_failure_error_text(
+    mcp_server: object, guest: bool, expected: str
+) -> None:
+    """A failed native filter write reports Superset's message, such as the
+    concurrent-edit reason, to a signed-in user and the generic message to an
+    embedded guest."""
+    from superset.commands.dashboard.exceptions import (
+        DashboardNativeFiltersUpdateFailedError,
+    )
+
+    dashboard = _mock_dashboard(filters=[EXISTING_SELECT_FILTER])
+    command = Mock()
+    command.return_value.run.side_effect = DashboardNativeFiltersUpdateFailedError(
+        "Dashboard changed during native filter validation; "
+        "re-read the dashboard and retry."
+    )
+
+    with (
+        patch(DAO_FIND_BY_ID, return_value=dashboard),
+        patch(COMMAND_PATH, command),
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ),
+    ):
+        data = await _call(
+            mcp_server,
+            {"dashboard_id": 1, "remove": ["NATIVE_FILTER-existing1"]},
+        )
+
+    assert data["error"].startswith(f"Failed to update native filters: {expected}")
+    assert data["dashboard_id"] == 1
+    if guest:
+        assert "re-read the dashboard" not in json.dumps(data)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_update_auto_select_single_value(
+    mcp_server: object, enabled: bool
+) -> None:
+    """MCP updates can enable and disable single-option selection."""
+    existing: dict[str, Any] = copy.deepcopy(EXISTING_SELECT_FILTER)
+    existing["controlValues"]["autoSelectSingleValue"] = not enabled
+    config = await _update_existing(
+        mcp_server, existing, {"auto_select_single_value": enabled}
+    )
+    assert config["controlValues"]["autoSelectSingleValue"] is enabled
+
+
+@pytest.mark.asyncio
+async def test_update_preserves_auto_select_single_value(mcp_server: object) -> None:
+    """An unrelated partial edit retains an existing single-option control."""
+    existing: dict[str, Any] = copy.deepcopy(EXISTING_SELECT_FILTER)
+    existing["controlValues"]["autoSelectSingleValue"] = True
+    config = await _update_existing(mcp_server, existing, {"name": "Renamed"})
+    assert config["controlValues"]["autoSelectSingleValue"] is True
+    assert existing["name"] == "Region"
+
+
+@pytest.mark.asyncio
+async def test_add_auto_select_single_value(mcp_server: object) -> None:
+    """New filters can opt in without an explicit selection."""
+    captured: dict[str, Any] = {"current_config": []}
+    with (
+        patch(DAO_FIND_BY_ID, return_value=_mock_dashboard(filters=[])),
+        patch(DATASET_FIND_BY_ID, return_value=_mock_dataset()),
+        patch(COMMAND_PATH, side_effect=_mock_command(captured)),
+    ):
+        data = await _call(
+            mcp_server,
+            {
+                "dashboard_id": 1,
+                "add": [
+                    {
+                        "filter_type": "filter_select",
+                        "name": "Region",
+                        "dataset_id": 5,
+                        "column": "region",
+                        "auto_select_single_value": True,
+                    }
+                ],
+            },
+        )
+    assert data["error"] is None
+    config = captured["payload"]["modified"][0]
+    assert config["controlValues"]["autoSelectSingleValue"] is True
+    assert "value" not in config["defaultDataMask"]["filterState"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("required", [False, True])
+async def test_enable_auto_select_drops_unset_mcp_default(
+    mcp_server: object, required: bool
+) -> None:
+    """Enabling auto-select replaces an MCP-created None default with unset state."""
+    existing: dict[str, Any] = copy.deepcopy(EXISTING_SELECT_FILTER)
+    existing["defaultDataMask"] = {"filterState": {"value": None}, "extraFormData": {}}
+    existing["controlValues"]["enableEmptyFilter"] = required
+    config = await _update_existing(
+        mcp_server, existing, {"auto_select_single_value": True}
+    )
+    assert config["defaultDataMask"] == {"filterState": {}, "extraFormData": {}}
+    assert existing["defaultDataMask"]["filterState"]["value"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("required", [False, True])
+async def test_enable_auto_select_drops_stored_empty_list_default(
+    mcp_server: object, required: bool
+) -> None:
+    """An empty stored list is unset when opting into automatic selection."""
+    existing: dict[str, Any] = copy.deepcopy(EXISTING_SELECT_FILTER)
+    existing["defaultDataMask"] = {
+        "filterState": {"value": []},
+        "extraFormData": {"extras": {"where": "1 = 0"}} if required else {},
+    }
+    existing["controlValues"]["enableEmptyFilter"] = required
+    config = await _update_existing(
+        mcp_server, existing, {"auto_select_single_value": True}
+    )
+    assert config["defaultDataMask"] == {"filterState": {}, "extraFormData": {}}
+    assert existing["defaultDataMask"]["filterState"]["value"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enable_empty_filter", [False, True])
+async def test_enable_auto_select_with_required_control(
+    mcp_server: object, enable_empty_filter: bool
+) -> None:
+    """Changing required semantics must not turn an absent default into a clear."""
+    existing: dict[str, Any] = copy.deepcopy(EXISTING_SELECT_FILTER)
+    config = await _update_existing(
+        mcp_server,
+        existing,
+        {
+            "auto_select_single_value": True,
+            "enable_empty_filter": enable_empty_filter,
+        },
+    )
+    assert config["defaultDataMask"] == {"filterState": {}, "extraFormData": {}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("default_value", [[], ["West"]])
+async def test_enable_auto_select_preserves_explicit_default(
+    mcp_server: object, default_value: list[str]
+) -> None:
+    """Opting in must not replace an explicitly configured default or clear."""
+    existing: dict[str, Any] = copy.deepcopy(EXISTING_SELECT_FILTER)
+    existing["controlValues"]["enableEmptyFilter"] = True
+    config = await _update_existing(
+        mcp_server,
+        existing,
+        {"auto_select_single_value": True, "default_value": default_value},
+    )
+    assert config["defaultDataMask"]["filterState"]["value"] == default_value
+
+
+@pytest.mark.asyncio
+async def test_required_update_preserves_unset_auto_select_default(
+    mcp_server: object,
+) -> None:
+    """A required-control update retains the enabled filter's unset default."""
+    existing: dict[str, Any] = copy.deepcopy(EXISTING_SELECT_FILTER)
+    existing["controlValues"]["autoSelectSingleValue"] = True
+    existing["defaultDataMask"] = {"filterState": {}, "extraFormData": {}}
+    config = await _update_existing(mcp_server, existing, {"enable_empty_filter": True})
+    assert config["defaultDataMask"] == {"filterState": {}, "extraFormData": {}}
+
+
+def test_null_operator_select_data_mask_uses_exact_match() -> None:
+    """Both apply and default-value writers share the null-to-exact fallback."""
+    from superset.mcp_service.dashboard.tool.manage_native_filters import (
+        _select_data_mask,
+    )
+
+    existing: dict[str, Any] = copy.deepcopy(EXISTING_SELECT_FILTER)
+    existing["controlValues"]["operatorType"] = None
+    mask = _select_data_mask(existing, ["EMEA"])
+    assert mask["extraFormData"] == {
+        "filters": [{"col": "region", "op": "IN", "val": ["EMEA"]}]
+    }

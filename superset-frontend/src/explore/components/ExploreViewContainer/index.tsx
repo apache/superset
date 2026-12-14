@@ -29,7 +29,8 @@ import {
 } from 'react';
 import { lazyWithRetry } from 'src/utils/lazyWithRetry';
 import { bindActionCreators, Dispatch } from 'redux';
-import { connect, shallowEqual, useSelector } from 'react-redux';
+import { connect, useSelector } from 'react-redux';
+import { shallowEqual } from 'src/utils/shallowEqual';
 import {
   useChangeEffect,
   useComponentDidMount,
@@ -48,6 +49,7 @@ import {
   ControlStateMapping,
   ControlPanelState,
 } from '@superset-ui/chart-controls';
+import { ChartLegendNamesContext } from '@superset-ui/plugin-chart-echarts';
 import { styled, css, useTheme } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import { logging } from '@apache-superset/core/utils';
@@ -111,6 +113,8 @@ import SaveModal from '../SaveModal';
 import DataSourcePanel from '../DatasourcePanel';
 import ConnectedExploreChartHeader from '../ExploreChartHeader';
 import ExploreContainer from '../ExploreContainer';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
 
 // Lazy-loaded so deployments with the VersionHistory flag off never pay
 // the bundle cost of the feature's component graph.
@@ -164,6 +168,7 @@ const ExplorePanelContainer = styled.div`
       justify-content: space-between;
       .horizontal-text {
         font-size: ${theme.fontSize}px;
+        font-weight: ${theme.fontWeightStrong};
         line-height: 1.5;
         display: inline-block;
         height: auto;
@@ -456,6 +461,41 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
   const isChartVersionPreviewActive = useSelector(
     selectIsChartVersionPreviewActive,
   );
+
+  const { chartStatus, latestQueryFormData, queriesResponse } = props.chart;
+  const { viz_type: vizType } = props.form_data;
+  const [renderedLegend, setRenderedLegend] = useState<{
+    response: ChartState['queriesResponse'];
+    vizType: string;
+    names: string[] | undefined;
+  }>();
+  const reportLegendNames = useCallback(
+    (names: string[] | undefined) => {
+      setRenderedLegend(previous =>
+        previous &&
+        previous.response === queriesResponse &&
+        previous.vizType === vizType &&
+        isEqual(previous.names, names)
+          ? previous
+          : { response: queriesResponse, vizType, names },
+      );
+    },
+    [queriesResponse, vizType],
+  );
+  const canUseLegendNames =
+    props.controls.highlight_deselected_series &&
+    !!queriesResponse?.length &&
+    latestQueryFormData?.viz_type === vizType &&
+    (chartStatus === 'success' || chartStatus === 'rendered') &&
+    !isMatrixifyEnabled(props.form_data as MatrixifyFormData);
+  // A new response can reach Explore before its preview has rendered.
+  const legendNames =
+    canUseLegendNames &&
+    renderedLegend &&
+    renderedLegend.response === queriesResponse &&
+    renderedLegend.vizType === vizType
+      ? renderedLegend.names
+      : undefined;
 
   const theme = useTheme();
 
@@ -1074,8 +1114,8 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
     return dataTabErrorMessage;
   }, [props.controls]);
 
-  function renderChartContainer() {
-    return (
+  const chartPanel = useMemo(
+    () => (
       <ExploreChartPanel
         actions={{
           setForceQuery: props.actions.setForceQuery,
@@ -1110,11 +1150,12 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
         onQuery={onQuery}
         exploreState={props.exploreState}
       />
-    );
-  }
+    ),
+    [props, chartIsStale, dataTabErrorMessage, onQuery],
+  );
 
   if (props.standalone === ExploreStandaloneMode.HideNav) {
-    return renderChartContainer();
+    return chartPanel;
   }
 
   return (
@@ -1289,7 +1330,9 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
               actions={props.actions as any}
               form_data={props.form_data}
               controls={props.controls}
-              chart={props.chart}
+              chart={
+                legendNames ? { ...props.chart, legendNames } : props.chart
+              }
               datasource_type={props.datasource_type}
               isDatasourceMetaLoading={props.isDatasourceMetaLoading}
               onQuery={onQuery}
@@ -1307,12 +1350,20 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
             isCollapsed ? 'col-sm-9' : 'col-sm-7',
           )}
         >
+          {/* Inside the chart column, not above the row: above it this
+              spans the data panel and the controls too, and pushes all
+              three columns down. */}
+          <ViewListExtension viewId={ViewLocations.explore.panel} />
           {isChartVersionPreviewActive ? (
             <Suspense fallback={null}>
               <ChartVersionPreview />
             </Suspense>
           ) : (
-            renderChartContainer()
+            <ChartLegendNamesContext.Provider
+              value={canUseLegendNames ? reportLegendNames : undefined}
+            >
+              {chartPanel}
+            </ChartLegendNamesContext.Provider>
           )}
         </div>
         {isFeatureEnabled(FeatureFlag.VersionHistory) && (

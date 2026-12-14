@@ -19,9 +19,12 @@ from typing import Any
 from uuid import uuid3
 
 import pytest
+from flask.testing import FlaskClient
 from sqlalchemy.orm import Session  # noqa: F401
 
 from superset import db
+from superset.connectors.sqla.models import SqlaTable
+from superset.constants import SKIP_VISIBILITY_FILTER_CLASSES
 from superset.explore.permalink.schemas import ExplorePermalinkSchema
 from superset.key_value.models import KeyValueEntry
 from superset.key_value.types import KeyValueResource, MarshmallowKeyValueCodec
@@ -137,3 +140,51 @@ def test_get(
     id_ = decode_permalink_id(key, permalink_salt)
     db.session.query(KeyValueEntry).filter_by(id=id_).delete()
     db.session.commit()
+
+
+def _set_dataset_archived(dataset_id: int, archived: bool) -> None:
+    dataset: SqlaTable = (
+        db.session.query(SqlaTable)
+        .execution_options(**{SKIP_VISIBILITY_FILTER_CLASSES: {SqlaTable}})
+        .filter(SqlaTable.id == dataset_id)
+        .one()
+    )
+    if archived:
+        dataset.soft_delete()
+    else:
+        dataset.restore()
+    db.session.commit()
+
+
+def test_get_archived_dataset_returns_404(
+    chart: Slice,
+    form_data: dict[str, Any],
+    permalink_salt: str,
+    test_client: FlaskClient,
+    login_as_admin: None,
+) -> None:
+    """
+    A permalink whose dataset is archived is not found rather than a server
+    error, and resolves again once the dataset is restored.
+    """
+    dataset_id: int = chart.datasource_id
+    resp = test_client.post("api/v1/explore/permalink", json={"formData": form_data})
+    key: str = json.loads(resp.data.decode("utf-8"))["key"]
+    try:
+        _set_dataset_archived(dataset_id, archived=True)
+        resp = test_client.get(f"api/v1/explore/permalink/{key}")
+        assert resp.status_code == 404
+        assert json.loads(resp.data.decode("utf-8"))["message"] == (
+            "Dataset does not exist"
+        )
+
+        _set_dataset_archived(dataset_id, archived=False)
+        resp = test_client.get(f"api/v1/explore/permalink/{key}")
+        assert resp.status_code == 200
+        result = json.loads(resp.data.decode("utf-8"))
+        assert result["state"]["formData"] == form_data
+    finally:
+        _set_dataset_archived(dataset_id, archived=False)
+        id_ = decode_permalink_id(key, permalink_salt)
+        db.session.query(KeyValueEntry).filter_by(id=id_).delete()
+        db.session.commit()

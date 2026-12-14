@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: avsarcoteli@gmail.com\n"
-"POT-Creation-Date: 2026-11-30 09:04-0700\n"
+"POT-Creation-Date: 2026-12-10 10:36+0100\n"
 "PO-Revision-Date: 2024-02-25 14:00+0300\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: tr\n"
@@ -404,6 +404,12 @@ msgstr ""
 
 #, python-format
 msgid ""
+"%(username)s is named in %(setting)s; change that setting before deleting"
+" the account."
+msgstr ""
+
+#, python-format
+msgid ""
 "%(validator)s was unable to check your query.\n"
 "Please recheck your query.\n"
 "Exception: %(ex)s"
@@ -430,10 +436,22 @@ msgstr ""
 msgid "%s (Unavailable)"
 msgstr ""
 
+#, python-format
+msgid "%s (already added)"
+msgstr ""
+
+#, python-format
+msgid "%s (archived)"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s (copy from %s)"
 msgstr "%s (%s öğesinden kopya)"
+
+#, python-format
+msgid "%s (semantic view, not selectable)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -543,11 +561,25 @@ msgid "%s chart"
 msgid_plural "%s charts"
 msgstr[0] "%s grafik"
 
+#, python-format
+msgid "%s chart has a cache timeout of 0, so its cached data never expires."
+msgid_plural "%s charts have a cache timeout of 0, so their cached data never expires."
+msgstr[0] ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s chart updated"
 msgid_plural "%s charts updated"
 msgstr[0] "%s grafik güncellendi"
+
+#, python-format
+msgid ""
+"%s chart, dashboard or filter uses this semantic view and will show an "
+"error until it is restored."
+msgid_plural ""
+"%s charts, dashboards or filters use this semantic view and will show an "
+"error until it is restored."
+msgstr[0] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -597,6 +629,14 @@ msgstr[0] ""
 msgid "%s details"
 msgstr ""
 
+#, python-format
+msgid "%s expired"
+msgstr ""
+
+#, python-format
+msgid "%s expires soon"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s field"
@@ -643,6 +683,16 @@ msgid "%s key"
 msgid_plural "%s keys"
 msgstr[0] "%s anahtar"
 
+#, python-format
+msgid "%s loaded chart freshly queried"
+msgid_plural "%s loaded charts freshly queried"
+msgstr[0] ""
+
+#, python-format
+msgid "%s loaded chart served from cache"
+msgid_plural "%s loaded charts served from cache"
+msgstr[0] ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy, python-format
@@ -656,18 +706,6 @@ msgstr[0] "%s metrik"
 msgid "%s min ago"
 msgid_plural "%s min ago"
 msgstr[0] "%s dk önce"
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid ""
-"%s of the selected items is a semantic view, which cannot be archived: it"
-" will be deleted permanently and cannot be recovered."
-msgid_plural ""
-"%s of the selected items are semantic views, which cannot be archived: "
-"they will be deleted permanently and cannot be recovered."
-msgstr[0] ""
-"Seçilen öğelerden %s tanesi arşivlenemeyen bir anlamsal görünümdür: "
-"kalıcı olarak silinecek ve geri alınamayacaktır."
 
 #, python-format
 msgid "%s operator(s)"
@@ -930,6 +968,12 @@ msgstr "... ve   %s diğerleri"
 msgid "0 Selected"
 msgstr "0 Seçildi"
 
+msgid "0.5 (more detail)"
+msgstr ""
+
+msgid "1 (default)"
+msgstr ""
+
 msgid "1 calendar day frequency"
 msgstr "1 takvim günü frekansı"
 
@@ -1029,6 +1073,9 @@ msgstr "1M"
 
 msgid "1T"
 msgstr "1T"
+
+msgid "2 (smoother)"
+msgstr ""
 
 msgid "2 years"
 msgstr "2 yıl"
@@ -1332,6 +1379,9 @@ msgstr ""
 "değiştirmeniz gerekiyorsa. Örnek:   {\"user_id\":\"int\"}  . Python'un "
 "Pandas kütüphanesini desteklenen veri türleri için kontrol edin."
 
+msgid "A download reason is required"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -1530,6 +1580,9 @@ msgstr ""
 msgid "A readable URL for your dashboard"
 msgstr "Panolarınız için okunabilir URL"
 
+msgid "A reason is required to download data."
+msgstr ""
+
 msgid "A reference to the [Time] configuration, taking granularity into account"
 msgstr "[Time] konfigürasyonuna bir referans, hesaba katarak"
 
@@ -1554,6 +1607,11 @@ msgstr "Bu ada sahip bir kural zaten var."
 msgid "A saved query with this name already exists"
 msgstr ""
 
+msgid ""
+"A semantic layer cannot be deleted while it contains semantic views. Its "
+"semantic views could not be listed."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -1562,6 +1620,11 @@ msgid ""
 msgstr ""
 "Bir semantik sorgu filtresi geçersiz. Operatörünü ve değerlerini kontrol "
 "edip tekrar deneyin."
+
+msgid ""
+"A semantic view with the same name and definition already exists in this "
+"semantic layer. Delete or rename it before restoring this one."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -1776,6 +1839,9 @@ msgstr "Erişim"
 msgid "Access token"
 msgstr "Access token"
 
+msgid "Accessible"
+msgstr ""
+
 msgid "Account"
 msgstr "Hesap"
 
@@ -1952,6 +2018,9 @@ msgstr ""
 "yapıştırırken virgüller değerleri birden fazla girişe ayırır. Bir değerin"
 " içine virgül eklemek için değeri çift tırnak içine alın: \"San "
 "Francisco, CA\""
+
+msgid "Add condition"
+msgstr ""
 
 msgid "Add cross-filter"
 msgstr "Çapraz filtre ekle"
@@ -2228,11 +2297,6 @@ msgstr "Etkilenen Gösterim Panelleri"
 #, fuzzy
 msgid "Affected Datasets"
 msgstr "Etkilenen veri kümeleri"
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "Affected semantic views"
-msgstr "Etkilenen semantik görünümler"
 
 msgid "After"
 msgstr "Sonra"
@@ -2569,13 +2633,10 @@ msgid ""
 "Also known as a box and whisker plot, this visualization compares the "
 "distributions of a related metric across multiple groups. The box in the "
 "middle emphasizes the mean, median, and inner 2 quartiles. The whiskers "
-"around each box visualize the min, max, range, and outer 2 quartiles."
+"around each box visualize the min, max, range, and outer 2 quartiles. "
+"Switch to the violin style to also show the full shape of each "
+"distribution."
 msgstr ""
-"Ayrıca bir kutu ve viski arsası olarak da bilinen bu görselleştirme, "
-"birden çok gruptaki ilgili bir metrik dağıtımlarını karşılaştırır. "
-"Ortadaki kutu, anlamı, medyan ve içsel 2 kurtiles vurgulamaktadır. Her "
-"kutunun etrafındaki viskiler min, max, aralık ve dış 2 kurtileleri "
-"görselleştiriyor."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -2610,6 +2671,16 @@ msgstr "Bir Hata Oluştu"
 #, python-format
 msgid "An alert named \"%(name)s\" already exists"
 msgstr "\"  %(name)s \" isimli bir uyarı zaten var"
+
+msgid ""
+"An alert or report uses this semantic view. Remove or repoint it before "
+"archiving the view."
+msgstr ""
+
+msgid ""
+"An archived semantic view has the same name and definition. Restore it "
+"from Recently Archived, or delete it permanently."
+msgstr ""
 
 msgid ""
 "An enclosed time range (both start and end) must be specified when using "
@@ -2895,6 +2966,10 @@ msgstr ""
 #, python-format
 msgid "An error occurred while importing %s: %s"
 msgstr "%s ithal ederken bir hata oluştu:   %s "
+
+#, python-format
+msgid "An error occurred while importing CSS templates: %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
@@ -3234,6 +3309,9 @@ msgstr "Filtreyi Uygula"
 msgid "Apply another dashboard filter"
 msgstr "Başka bir pan filtre filtresi uygulayın"
 
+msgid "Apply conditional color formatting to columns"
+msgstr ""
+
 msgid "Apply conditional color formatting to metric"
 msgstr "metric için koşullu renk formatı uygulayın"
 
@@ -3293,6 +3371,18 @@ msgstr "Seçilen grafikler arşivlensin mi?"
 msgid "Archive selected dashboards?"
 msgstr "Seçilen panolar arşivlensin mi?"
 
+#, python-format
+msgid ""
+"Archive the other semantic view, %s? You can restore it from Recently "
+"Archived."
+msgid_plural ""
+"Archive the other semantic views, %s? You can restore them from Recently "
+"Archived."
+msgstr[0] ""
+
+msgid "Archive the other semantic views?"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "Archived"
@@ -3303,10 +3393,10 @@ msgstr "Arşivlendi"
 msgid "Archived %s item(s)"
 msgstr "%s öğe arşivlendi"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid "Archived %s item(s); permanently deleted %s semantic view(s)"
-msgstr "%s öğe arşivlendi; %s anlamsal görünüm kalıcı olarak silindi"
+#, python-format
+msgid "Archived %s semantic view"
+msgid_plural "Archived %s semantic views"
+msgstr[0] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -3328,6 +3418,12 @@ msgstr "Arşivlenen öğeler açılmadan önce geri yüklenmelidir."
 #, fuzzy, python-format
 msgid "Archived: %s"
 msgstr "Arşivlendi: %s"
+
+msgid ""
+"Archiving is blocked while an alert or report uses a selected semantic "
+"view. Charts and dashboards on archived semantic views show an error "
+"until the views are restored."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3507,6 +3603,9 @@ msgstr ""
 
 msgid "Attribution"
 msgstr "Attribution"
+
+msgid "Audit info"
+msgstr ""
 
 msgid "August"
 msgstr "Ağustos"
@@ -3744,6 +3843,11 @@ msgstr "Zaman Dönemi ile Büyük Sayı Karşılaştırma"
 msgid "Big Number with Trendline"
 msgstr "Trendline ile Büyük Sayı"
 
+msgid ""
+"BigQuery quota exceeded while listing projects. Please retry later or "
+"request a quota increase from Google Cloud."
+msgstr ""
+
 msgid "Bins"
 msgstr "Aralık sayısı"
 
@@ -3858,8 +3962,17 @@ msgstr ""
 "unutmayın\n"
 "eksen aralığı. Verilerin boyutunu daraltmayacak."
 
+msgid "Box"
+msgstr ""
+
 msgid "Box Plot"
 msgstr "Box Plot"
+
+msgid ""
+"Box shows quartiles and whiskers. Violin also draws the shape of each "
+"distribution as a smoothed curve, which reveals clusters and multiple "
+"peaks that a box can hide."
+msgstr ""
 
 msgid "Break"
 msgstr ""
@@ -3993,11 +4106,20 @@ msgstr "CSS şablonu"
 msgid "CSS template not found."
 msgstr "CSS şablonu bulunamadı."
 
+msgid "CSS template parameters are invalid."
+msgstr ""
+
 msgid "CSS templates"
 msgstr "CSS şablonları"
 
 msgid "CSS templates could not be deleted."
 msgstr "CSS şablonları silinemezdi."
+
+msgid "CSS templates could not be imported."
+msgstr ""
+
+msgid "CSS templates imported"
+msgstr ""
 
 msgid "CSV Export"
 msgstr "CSV Dışa Aktarımı"
@@ -4063,6 +4185,18 @@ msgstr "Cachelendi"
 #, python-format
 msgid "Cached %s"
 msgstr "Cachelendi %s"
+
+#, python-format
+msgid "Cached %s, expires %s"
+msgstr ""
+
+#, python-format
+msgid "Cached %s, no expiry set"
+msgstr ""
+
+#, python-format
+msgid "Cached data: up to %s old"
+msgstr ""
 
 msgid "Calculate contribution per series or row"
 msgstr "Seri veya sıra başına katkı hesaplamak"
@@ -4140,6 +4274,19 @@ msgstr ""
 
 msgid "Cannot access the query"
 msgstr "Soruya erişemez"
+
+msgid "Cannot archive semantic views"
+msgstr ""
+
+#, python-format
+msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
+msgstr ""
+
+#, python-format
+msgid ""
+"Cannot compute percentages over the row limit: the result has no "
+"%(columns)s column."
+msgstr ""
 
 msgid "Cannot delete a database that has datasets attached"
 msgstr "Veri kümeleri olan bir veritabanı silemez"
@@ -4220,6 +4367,9 @@ msgstr "Cartodiagram"
 
 msgid "Catalog"
 msgstr "Katalog"
+
+msgid "Catalog name"
+msgstr ""
 
 msgid "Categorical"
 msgstr "Categorical"
@@ -4749,6 +4899,9 @@ msgstr "Haritada görüntülemek için bir grafik seçin"
 msgid "Choose a chart or dashboard not both"
 msgstr "Bir grafik veya pano seçin her ikisi de değil"
 
+msgid "Choose a data connection to browse schemas, tables, and views."
+msgstr ""
+
 msgid "Choose a database..."
 msgstr "Veritabanı seçin…"
 
@@ -5086,6 +5239,9 @@ msgstr "Sürüm geçmişini kapat"
 
 msgid "Closing value for each period."
 msgstr "Her dönem için kapanış değeri."
+
+msgid "Cluster"
+msgstr ""
 
 msgid "Cluster label aggregator"
 msgstr "Cluster etiketi aggregator"
@@ -5929,8 +6085,17 @@ msgstr ""
 "olabilir."
 
 msgid ""
+"Could not check which charts and dashboards use this semantic view. "
+"Archiving it may make them unavailable."
+msgstr ""
+
+msgid ""
 "Could not check which charts will be removed. Restoring may remove charts"
 " added after this version."
+msgstr ""
+
+#, python-format
+msgid "Could not compute percentages over the row limit: %(error)s"
 msgstr ""
 
 #, python-format
@@ -6029,9 +6194,6 @@ msgstr "Hangi boyutların uyumlu olduğu doğrulanamadı. Tüm boyutlar gösteri
 msgid "Couldn't load %s —"
 msgstr ""
 
-msgid "Couldn't validate the selected fields. Check the selection and try again."
-msgstr ""
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -6087,6 +6249,9 @@ msgstr "Country Field Type"
 
 msgid "Country Map"
 msgstr "Ülke Haritası"
+
+msgid "Coverage"
+msgstr ""
 
 msgid "Create"
 msgstr "Oluştur"
@@ -6263,6 +6428,9 @@ msgstr "Bu yıl"
 #, python-format
 msgid "Currently rendered: %s"
 msgstr "Şu anda:   %s "
+
+msgid "Curve smoothness"
+msgstr ""
 
 msgid "Custom"
 msgstr "Özel"
@@ -6471,6 +6639,11 @@ msgstr "Dark Cyan"
 
 msgid "Dark mode"
 msgstr "Karanlık mod"
+
+msgid ""
+"Dark mode is turned off by the THEME_DARK configuration setting, so a "
+"system dark theme would have no effect"
+msgstr ""
 
 msgid "Dashboard"
 msgstr "Gösterim Paneli"
@@ -6809,6 +6982,13 @@ msgid "Dataset"
 msgstr "Veriseti"
 
 #, python-format
+msgid ""
+"Dataset \"%(name)s\" already exists in Recently Archived. Restore it to "
+"use the existing dataset, or delete it permanently before creating a new "
+"dataset with the same name."
+msgstr ""
+
+#, python-format
 msgid "Dataset %(table)s already exists"
 msgstr "%(table)s veriseti zaten mevcut"
 
@@ -7063,6 +7243,9 @@ msgid "Default schema (database) to connect to"
 msgstr ""
 
 msgid "Default sort"
+msgstr ""
+
+msgid "Default time filter"
 msgstr ""
 
 msgid "Default value must be set when \"Filter has default value\" is checked"
@@ -7487,17 +7670,6 @@ msgstr ""
 "kalır, ancak artık çalışmayabilir."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid ""
-"Deleting this semantic layer also permanently deletes any semantic views "
-"it contains. This cannot be undone. The affected views could not be "
-"listed."
-msgstr ""
-"Bu anlamsal katmanın silinmesi, içerdiği tüm anlamsal görünümleri de "
-"kalıcı olarak siler. Bu işlem geri alınamaz. Etkilenen görünümler "
-"listelenemedi."
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
 "Deletion is blocked by %s dependent assets (%s archived). Remove or "
@@ -7531,6 +7703,9 @@ msgstr "Teslimat yöntemi"
 
 msgid "Density"
 msgstr "Yoğunluk"
+
+msgid "Density requires numeric values"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -7855,6 +8030,9 @@ msgstr "Dağcılık"
 msgid "Distribution"
 msgstr "Dağıtım Dağı"
 
+msgid "Distribution style"
+msgstr ""
+
 msgid "Divider"
 msgstr "Bölünmüş"
 
@@ -7907,6 +8085,9 @@ msgstr "Resim olarak indir"
 
 msgid "Download is on the way"
 msgstr "Download, yolda"
+
+msgid "Download reason"
+msgstr ""
 
 msgid "Download to CSV"
 msgstr "CSV olarak indir"
@@ -7984,6 +8165,11 @@ msgstr "Küçük y eksenli akışlar için bölme hatları"
 #, fuzzy
 msgid "Draw split lines for the main value axis ticks."
 msgstr "Ana değer ekseni işaretleri için bölme çizgileri çiz."
+
+msgid ""
+"Draws a narrow box plot inside each violin to mark the median and "
+"quartiles."
+msgstr ""
 
 msgid "Drill by"
 msgstr "Drill Tarafından"
@@ -8095,13 +8281,18 @@ msgstr ""
 "varsayılanları tanımlanmamışsa küresel zamana not edin."
 
 msgid ""
-"Duration (in seconds) of the caching timeout for this chart. Set to -1 to"
-" bypass the cache. Note this defaults to the dataset's timeout if "
-"undefined."
+"Duration (in seconds) of the caching timeout for charts of this dataset. "
+"A timeout of 0 indicates that the cache never expires, and -1 bypasses "
+"the cache. Note this defaults to the database's timeout, then the global "
+"timeout if undefined."
 msgstr ""
-"Bu grafik için caching zamanout süresi ( saniye). Önbelleği atlamak için "
-"-1'e ayarlayın. Bu varsayılanları, tanımlanmamışsa veri kümesinin zamana "
-"not edin."
+
+msgid ""
+"Duration (in seconds) of the caching timeout for this chart. A timeout of"
+" 0 indicates that the cache never expires, and -1 bypasses the cache. "
+"Note this defaults to the dataset's timeout, then the database's timeout,"
+" then the global timeout if undefined."
+msgstr ""
 
 msgid ""
 "Duration (in seconds) of the metadata caching timeout for schemas of this"
@@ -8379,6 +8570,9 @@ msgstr "Elapd"
 
 msgid "Elevation"
 msgstr "Seçim"
+
+msgid "Elevation Scale"
+msgstr ""
 
 msgid "Email"
 msgstr "E-posta"
@@ -9093,9 +9287,6 @@ msgstr ""
 "Tanınmayan veya belirsiz değerler, boş bölgeler göstermek yerine hata "
 "verir."
 
-msgid "Explicit grain required"
-msgstr ""
-
 msgid "Explore"
 msgstr "Discover"
 
@@ -9138,6 +9329,13 @@ msgstr "PDF olarak dışa aktar"
 
 msgid "Export cancelled"
 msgstr "Dışa aktarma iptal edildi"
+
+msgid ""
+"Export cannot re-execute scripts that modify data or schema, opaque "
+"control-flow blocks on any engine, or BigQuery statements that cannot be "
+"fully parsed. Export stored results instead; if unavailable, run a "
+"standalone read-only query to export the data."
+msgstr ""
 
 msgid "Export dashboards?"
 msgstr "Gösterim Paneli Dışa Aktarılsın mı?"
@@ -9323,6 +9521,9 @@ msgstr "Jinja şablonlı sorgularda kullanılmak için Ekstra URL parametreleri"
 
 msgid "Extruded"
 msgstr "Extruded"
+
+msgid "Extruded (3D)"
+msgstr ""
 
 msgid "FEB"
 msgstr "ŞUB"
@@ -9643,6 +9844,12 @@ msgstr "Alan boş bırakılamaz."
 
 msgid "Field is required"
 msgstr "Alan gereklidir"
+
+#, python-format
+msgid ""
+"Fields missing in semantic view: %(invalid_columns)s. Reselect them from "
+"the semantic view; they may have been renamed or removed."
+msgstr ""
 
 msgid "File extension is not allowed."
 msgstr "Dosya uzatmasına izin verilmiyor."
@@ -9986,11 +10193,11 @@ msgid "Font size for the smallest value in the list"
 msgstr "Listedeki en küçük değer için Font büyüklüğü"
 
 msgid ""
-"For Bigquery, Presto, Postgres and Oracle, shows a button to compute "
-"cost before running a query."
+"For Bigquery, Presto, Postgres and Oracle, shows a button to compute cost"
+" before running a query."
 msgstr ""
-"Bigquery için Presto ve Postgres ve Oracle, bir sorgu çalıştırmadan "
-"önce maliyet hesaplamak için bir düğme gösterir."
+"Bigquery için Presto ve Postgres ve Oracle, bir sorgu çalıştırmadan önce "
+"maliyet hesaplamak için bir düğme gösterir."
 
 msgid ""
 "For Trino, describe full schemas of nested ROW types, expanding them with"
@@ -10315,6 +10522,12 @@ msgstr "Google Sheet Name and URL"
 msgid "Grace period"
 msgstr "Grace dönemi"
 
+# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
+# sr_Latn]
+#, fuzzy
+msgid "Grain"
+msgstr "Ayrıntı düzeyi"
+
 msgid "Graph Chart"
 msgstr "Graph Chart"
 
@@ -10418,10 +10631,19 @@ msgstr "Misafir kullanıcı bu sorguya erişemez"
 msgid "Guest user cannot modify chart payload"
 msgstr "Guest user, grafik ücretload değiştiremez"
 
+msgid "H3"
+msgstr ""
+
+msgid "H3 Column"
+msgstr ""
+
 msgid "HTTP Path"
 msgstr "HTTP Path"
 
 msgid "HTTPS will be used to connect to the Druid SQL endpoint."
+msgstr ""
+
+msgid "HTTPS will be used to connect to the Trino coordinator."
 msgstr ""
 
 #. do-not-translate
@@ -10457,6 +10679,12 @@ msgstr "Her satırın yüksekliği"
 
 msgid "Height of the sparkline"
 msgstr "Şalinen yüksekliği"
+
+msgid "Hexagon"
+msgstr ""
+
+msgid "Hexagon size multiplier (0-1)"
+msgstr ""
 
 msgid "Hidden"
 msgstr "Gizli"
@@ -10716,6 +10944,9 @@ msgstr "Ignore null lokasyonları"
 msgid "Ignore time"
 msgstr "Ignore time"
 
+msgid "Ignore unrecognized fields and import the rest"
+msgstr ""
+
 msgid "Image (PNG) embedded in email"
 msgstr "Resim (PNG) e-postada gömülü"
 
@@ -10737,6 +10968,9 @@ msgstr "İçe aktar"
 #, python-format
 msgid "Import %s"
 msgstr "İçe aktar %s"
+
+msgid "Import CSS templates"
+msgstr ""
 
 msgid "Import Error"
 msgstr "İçe Aktarma Hatası"
@@ -10780,6 +11014,17 @@ msgstr "Temaları içe aktar"
 #, fuzzy
 msgid "Imported"
 msgstr "İçe aktarıldı"
+
+#, python-format
+msgid "Imported %(num)d CSS template"
+msgid_plural "Imported %(num)d CSS templates"
+msgstr[0] ""
+
+#, python-format
+msgid ""
+"Imported, but skipped fields not recognized by this version of Superset: "
+"%s"
+msgstr ""
 
 msgid "In"
 msgstr "In"
@@ -11087,6 +11332,10 @@ msgstr ""
 msgid "Invalid date/timestamp format"
 msgstr "Invalid date /timestamp format"
 
+#, python-format
+msgid "Invalid default time filter: %(range)s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Invalid domain(s): %s"
@@ -11128,6 +11377,10 @@ msgstr "Invalid longitude/latitude"
 #, python-format
 msgid "Invalid metric object: %(metric)s"
 msgstr "Invalid metric object:   %(metric)s "
+
+#, python-format
+msgid "Invalid metric or column: %(error)s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -11342,6 +11595,9 @@ msgstr ""
 "Jinja şablonlama, bölüm değeri dönüşümünde desteklenmez. Dönüşüm, grafik "
 "sorgusundan farklı bir bağlamda ve farklı bir zamanda değerlendirilir; bu"
 " nedenle bir şablon aynı şekilde işlenmez."
+
+msgid "Join"
+msgstr ""
 
 msgid "July"
 msgstr "Temmuz"
@@ -12216,9 +12472,6 @@ msgstr ""
 "özelleştirmeleri yönetin. Daha iyi pano içgörüleri için yeni öğeler "
 "oluşturun."
 
-msgid "Manage your databases"
-msgstr "Veritabanınızı Yönetin"
-
 msgid "Mandatory"
 msgstr "Mandatory"
 
@@ -12365,6 +12618,9 @@ msgstr "Eşleşme türü"
 msgid "Matched %(rows)s sampled rows across %(partitions)s partition"
 msgid_plural "Matched %(rows)s sampled rows across %(partitions)s partitions"
 msgstr[0] "%(partitions)s bölüm genelinde %(rows)s örneklenmiş satır eşleşti"
+
+msgid "Materialize cluster to run queries on."
+msgstr ""
 
 msgid "Matrixify"
 msgstr "Matrixify"
@@ -12586,6 +12842,9 @@ msgstr "Kelebek grafiğinin sağ tarafında gösterilen metrik"
 
 msgid "Metric factor change from `since` to `until`"
 msgstr "Metrik faktör “since”den “e kadar” değişir."
+
+msgid "Metric for hexagon elevation/color"
+msgstr ""
 
 msgid "Metric for node values"
 msgstr "Node değerleri için değer"
@@ -12988,6 +13247,16 @@ msgstr ""
 msgid "Multiplier"
 msgstr "Multiplier"
 
+msgid "Multiplier for hexagon elevation"
+msgstr ""
+
+#, python-format
+msgid ""
+"Multiplies the automatically chosen kernel bandwidth. Higher values give "
+"a smoother curve; lower values follow the data more closely. Must be "
+"between %s and %s."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -13048,6 +13317,9 @@ msgstr "İsim"
 msgid "Name a group of items at this level."
 msgstr ""
 
+msgid "Name cannot consist of whitespace only."
+msgstr ""
+
 msgid "Name is required"
 msgstr "İsim gereklidir"
 
@@ -13099,20 +13371,11 @@ msgid ""
 " port the instance listens on, or connect with a SQLAlchemy URI instead."
 msgstr ""
 
-msgid "Native"
-msgstr ""
-
-msgid "Native allowed"
-msgstr ""
-
 msgid "Native filter column is required"
 msgstr "Filtre sütunu gereklidir"
 
 msgid "Native filter values has no values"
 msgstr "Yerli filtre değerlerinin değerleri yoktur"
-
-msgid "Native grain"
-msgstr ""
 
 msgid "Need help? Learn how to connect your database"
 msgstr "Yardıma mı ihtiyacınız var? Veritabanınızı nasıl bağlayacağınızı öğrenin"
@@ -13317,12 +13580,6 @@ msgstr "Veri bulunamadı"
 msgid "No data in file"
 msgstr "Dosyada veri yok"
 
-msgid "No databases available"
-msgstr "Kullanılabilir veritabanı yok"
-
-msgid "No databases match your search"
-msgstr "Aramanızla eşleşen veritabanı yok"
-
 msgid "No description available."
 msgstr "Açıklama bulunmuyor."
 
@@ -13501,6 +13758,10 @@ msgid ""
 msgstr ""
 "Kullanımınıza açık anlamsal katman yok. Yöneticinizden bir anlamsal "
 "katman kurmasını veya size erişim vermesini isteyin."
+
+#, python-format
+msgid "No semantic views were archived because alerts or reports depend on %s."
+msgstr ""
 
 #, python-format
 msgid "No semantic views were deleted because other assets depend on %s."
@@ -13895,9 +14156,6 @@ msgstr "Offline"
 msgid "Older history exists but is beyond what can be shown here."
 msgstr "Daha eski geçmiş mevcut ancak burada gösterilebilecek sınırın ötesinde."
 
-msgid "Omitted grain"
-msgstr ""
-
 msgid "On Grace"
 msgstr "Grace On"
 
@@ -14005,6 +14263,11 @@ msgstr ""
 #, fuzzy
 msgid "Only exact match is available for non-string columns."
 msgstr "Dize olmayan sütunlar için yalnızca tam eşleşme kullanılabilir."
+
+msgid ""
+"Only needed when the server uses a private CA or a self-signed "
+"certificate. Paste the CA_BUNDLE contents."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -14233,6 +14496,9 @@ msgstr ""
 " doğru. Sütun toplamı ile sütunun % değeri için, çözümlenen merkez yine "
 "de renk aralığının içinde kalmalıdır; aksi takdirde kural tek rengini "
 "kullanır."
+
+msgid "Optional: CA certificate (PEM)"
+msgstr ""
 
 msgid "Options"
 msgstr "Seçenekler"
@@ -14529,6 +14795,11 @@ msgstr ""
 "etmek için değer dönüşümünün önizlemesine bakın."
 
 msgid ""
+"Partition time-series options are not yet supported on semantic views. "
+"Choose \"Not Time Series\" or use a Line or Bar chart."
+msgstr ""
+
+msgid ""
 "Partitions whose height to parent height proportions are below this value"
 " are pruned"
 msgstr ""
@@ -14645,6 +14916,33 @@ msgstr "Yüzde eşi"
 
 msgid "Percentages"
 msgstr "Yüzde"
+
+msgid "Percentages over the row limit do not support rollups."
+msgstr ""
+
+#, python-format
+msgid ""
+"Percentages over the row limit need the totals of the first %(row_limit)s"
+" rows, and none were computed."
+msgstr ""
+
+msgid ""
+"Percentages over the row limit of a paged table are not supported on this"
+" database."
+msgstr ""
+
+#, python-format
+msgid ""
+"Percentages over the row limit of a paged table can be computed for at "
+"most %(max_rows)s rows on this datasource. Lower the row limit, or "
+"compute percentages over all records."
+msgstr ""
+
+msgid ""
+"Percentages over the row limit of a paged table cannot be combined with "
+"time comparison. Compute percentages over all records, or turn off server"
+" pagination."
+msgstr ""
 
 msgid "Performance"
 msgstr "Performans"
@@ -15394,13 +15692,6 @@ msgstr "Alanları yeniden seç"
 msgid "Re-pick fields for this chart"
 msgstr "Bu grafik için alanları yeniden seç"
 
-msgid "Re-select fields"
-msgstr ""
-
-#, python-format
-msgid "Re-select fields for %s"
-msgstr ""
-
 msgid "Read from the token's exp claim."
 msgstr ""
 
@@ -15628,6 +15919,9 @@ msgstr "Sistem Varsayılan Teması"
 #, fuzzy
 msgid "Remove color mapping"
 msgstr "Renk eşlemesini kaldır"
+
+msgid "Remove condition"
+msgstr ""
 
 msgid "Remove cross-filter"
 msgstr "Çapraz filtrelemeyi kaldır"
@@ -16108,6 +16402,9 @@ msgstr "%(app_name)s parolanızı sıfırlayın"
 msgid "Resize"
 msgstr "Yeniden boyutlandır"
 
+msgid "Resize column"
+msgstr ""
+
 #, python-format
 msgid "Resize widget from the %s corner"
 msgstr ""
@@ -16227,6 +16524,9 @@ msgstr "Yeniden dene"
 
 msgid "Retry fetching results"
 msgstr "Sonuçları getirmeyi yeniden dene"
+
+msgid "Retry filter"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -16775,9 +17075,6 @@ msgstr "Gösterim Paneliı kaydet"
 msgid "Save dataset"
 msgstr "Verisetini kaydet"
 
-msgid "Save fields"
-msgstr ""
-
 msgid "Save for this session"
 msgstr "Bu seans için Kaydet"
 
@@ -17061,6 +17358,9 @@ msgstr "Kolonları ara"
 msgid "Search editors"
 msgstr "Düzenleyicileri ara"
 
+msgid "Search groups"
+msgstr ""
+
 msgid "Search in filters"
 msgstr "Filtrelerde ara"
 
@@ -17070,9 +17370,15 @@ msgstr "Filtrelerde ara"
 msgid "Search metrics by key or label"
 msgstr "Metrikleri anahtara veya etikete göre ara"
 
+msgid "Search rules"
+msgstr ""
+
 #, fuzzy
 msgid "Search tags"
 msgstr "Ara"
+
+msgid "Search users"
+msgstr ""
 
 msgid "Search viewers"
 msgstr "Görüntüleyicileri ara"
@@ -17086,8 +17392,26 @@ msgstr "Ara…"
 msgid "Searches all text fields: Name, Description, Database & Schema"
 msgstr "Tüm metin alanlarında arar: Ad, Açıklama, Veritabanı ve Şema"
 
+msgid "Searches first name, last name, username and email"
+msgstr ""
+
+msgid "Searches name, description, group key and clause"
+msgstr ""
+
+msgid "Searches name, label and description"
+msgstr ""
+
+msgid "Searches username, first name, last name and email"
+msgstr ""
+
 msgid "Second"
 msgstr "İkincisi"
+
+msgid "Second column"
+msgstr ""
+
+msgid "Second operator"
+msgstr ""
 
 msgid "Secondary"
 msgstr "Secondary"
@@ -17116,6 +17440,10 @@ msgstr "Saniye %s"
 
 msgid "Secure extra"
 msgstr "Güvenli ekstra"
+
+#, python-format
+msgid "Secure extra isn't valid JSON, so the new %s can't be saved yet."
+msgstr ""
 
 msgid "Security"
 msgstr "Güvenlik"
@@ -17204,6 +17532,9 @@ msgstr "Kolon seç"
 
 msgid "Select a dashboard"
 msgstr "Gösterim Paneli seç"
+
+msgid "Select a data connection"
+msgstr ""
 
 #, fuzzy
 msgid "Select a database"
@@ -17407,6 +17738,9 @@ msgstr "Düzenleyicileri seç"
 
 msgid "Select file"
 msgstr "Dosya seç"
+
+msgid "Select files"
+msgstr ""
 
 msgid "Select filter"
 msgstr "Filtre seç"
@@ -17718,6 +18052,15 @@ msgstr "Anlamsal önbellek"
 msgid "Semantic colors"
 msgstr ""
 
+# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
+#, fuzzy, python-format
+msgid ""
+"Semantic dimension '%(name)s' has ambiguous variants for grain "
+"'%(grain)s'. Use one dimension per name and grain."
+msgstr ""
+"'%(name)s' anlamsal boyutunun '%(grain)s' ayrıntı düzeyi için belirsiz "
+"varyantları var. Ad ve ayrıntı düzeyi başına bir boyut kullanın."
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -17789,6 +18132,9 @@ msgstr[0] ""
 "Anlamsal kaynak %(count)s bağımlı varlık tarafından kullanılıyor ve "
 "silinemez."
 
+msgid "Semantic view"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -17801,6 +18147,9 @@ msgstr "Semantik görünüm oluşturulamadı."
 msgid "Semantic view could not be deleted."
 msgstr "Semantik görünüm silinemedi."
 
+msgid "Semantic view could not be restored."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -17812,15 +18161,6 @@ msgstr "Semantik görünüm güncellenemedi."
 #, fuzzy
 msgid "Semantic view does not exist"
 msgstr "Semantik görünüm mevcut değil"
-
-msgid "Semantic view fields could not be updated"
-msgstr ""
-
-msgid "Semantic view fields could not be updated. Please try again."
-msgstr ""
-
-msgid "Semantic view fields updated"
-msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -17855,6 +18195,9 @@ msgid "Semantic views cannot enforce guest row-level security rules."
 msgstr ""
 "Anlamsal görünümler konuk satır düzeyinde güvenlik kurallarını "
 "uygulayamaz."
+
+msgid "Semantic views in this layer"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -18284,6 +18627,9 @@ msgstr ""
 msgid "Show info tooltip"
 msgstr "Göster bilgi aracıtip"
 
+msgid "Show inner box"
+msgstr ""
+
 msgid "Show label"
 msgstr "Show label"
 
@@ -18531,6 +18877,9 @@ msgstr "İsim gereklidir"
 
 msgid "Skip spaces after delimiter"
 msgstr "Disiplinten sonra uzayları Skip Space after kasıtlımiter"
+
+msgid "Skip to main content"
+msgstr ""
 
 #, python-format
 msgid "Skipped %d system themes that cannot be deleted"
@@ -18870,6 +19219,9 @@ msgstr "Spark"
 
 msgid "Spatial"
 msgstr "Spatial"
+
+msgid "Spatial Index"
+msgstr ""
 
 msgid "Specific Date/Time"
 msgstr "Özel Tarih / Zaman"
@@ -19276,11 +19628,13 @@ msgstr "Superset bir komut çalışırken bir hatayla karşılaştı."
 msgid "Superset encountered an unexpected error."
 msgstr "Superset beklenmedik bir hatayla karşılaştı."
 
+msgid ""
+"Superset needs at least one active administrator, and this is the last "
+"one."
+msgstr ""
+
 msgid "Supported databases"
 msgstr "Desteklenen veritabanı"
-
-msgid "Supported grains"
-msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -19756,17 +20110,6 @@ msgstr ""
 "ifadesi olarak bir SE olduğundan emin olun. Sonra, sorgunuzu tekrar "
 "çalıştırmaya çalışın."
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid ""
-"The Custom SQL metric \"%(metric)s\" is not an aggregate and can't be "
-"combined with a GROUP BY. Wrap it in an aggregate function, e.g. "
-"%(example)s."
-msgstr ""
-"\"%(metric)s\" özel SQL metriği bir toplulaştırma değildir ve GROUP BY "
-"ile birleştirilemez. Onu bir toplulaştırma işlevine sarın, örn. "
-"%(example)s."
-
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -19812,6 +20155,22 @@ msgstr ""
 msgid "The Length filter requires a numeric value."
 msgstr "Uzunluk filtresi sayısal bir değer gerektirir."
 
+#, python-format
+msgid ""
+"The PDF shows %s of %s columns. Use CSV or Excel export to get all the "
+"data."
+msgstr ""
+
+#, python-format
+msgid ""
+"The PDF shows %s of %s rows and %s of %s columns. Use CSV or Excel export"
+" to get all the data."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s rows. Use CSV or Excel export to get all the data."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "The SQL query mutator removed all executable statements from this query."
@@ -19845,6 +20204,17 @@ msgid ""
 "The Snowflake connection could not be established. Check the account "
 "identifier, connection address, network access, and authentication "
 "settings, then retry the import."
+msgstr ""
+
+msgid ""
+"The Trino catalog to connect to (e.g. hive, iceberg). To also set a "
+"default schema, enter it as catalog/schema (e.g. hive/sales)."
+msgstr ""
+
+msgid ""
+"The Trino server's SSL certificate could not be verified. If it was "
+"issued by a private CA or is self-signed, add the CA certificate under "
+"Root certificate."
 msgstr ""
 
 msgid "The URL is missing the dataset_id or slice_id parameters."
@@ -19930,12 +20300,24 @@ msgstr ""
 msgid "The canvas will be restored to %s."
 msgstr ""
 
+#, python-format
+msgid ""
+"The catalog '%(catalog)s' does not exist on this Trino server. Check the "
+"Catalog name."
+msgstr ""
+
+msgid "The catalog does not exist on this Trino server. Check the Catalog name."
+msgstr ""
+
 msgid ""
 "The category of source nodes used to assign colors. If a node is "
 "associated with more than one category, only the first will be used."
 msgstr ""
 "Renkler atamak için kullanılan kaynak düğümleri kategorisi. Eğer bir node"
 " bir kategoriden daha ilişkiliyse, sadece ilki kullanılacaktır."
+
+msgid "The chart could not be loaded."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -20027,6 +20409,9 @@ msgstr ""
 
 #, python-format
 msgid "The column \"%(column)s\" does not exist."
+msgstr ""
+
+msgid "The column containing H3 hexagon indices"
 msgstr ""
 
 msgid "The column header label"
@@ -20274,13 +20659,6 @@ msgstr "Hücreler arasındaki mesafe, pikselde"
 
 msgid "The draft changed since your revision; reload it."
 msgstr ""
-
-msgid ""
-"The duration of time in seconds before the cache is invalidated. Set to "
-"-1 to bypass the cache."
-msgstr ""
-"Önbellek olmadan saniyeler içinde zaman süresi geçersizdir. Önbelleği "
-"atlamak için -1'e ayarlayın."
 
 msgid ""
 "The embedded guest private key could not be read. Provide a PEM private "
@@ -20554,6 +20932,23 @@ msgstr "The name of the katmanı as described in GetCap tasks"
 msgid "The name of the rule must be unique"
 msgstr "Kuralın adı eşsiz olmalıdır"
 
+#, python-format
+msgid "The new %s expires on %s. Click Finish to save it."
+msgstr ""
+
+#, python-format
+msgid "The new, unsaved %s expired on %s."
+msgstr ""
+
+#, python-format
+msgid "The new, unsaved %s expires in %s day (%s)."
+msgid_plural "The new, unsaved %s expires in %s days (%s)."
+msgstr[0] ""
+
+#, python-format
+msgid "The new, unsaved %s expires today at %s."
+msgstr ""
+
 msgid "The number color \"steps\""
 msgstr "The number color \"steps\""
 
@@ -20592,6 +20987,22 @@ msgid ""
 msgstr ""
 "Gösterilen satırların sayısı, sorgu ve limit düşüşü ile   %(rows)d ile "
 "sınırlıdır."
+
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints."
+msgstr ""
+
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints. CSV downloads rerun eligible read-only queries up to the "
+"query limit. Scripts with writes, opaque control-flow blocks on any "
+"engine, and BigQuery statements that cannot be fully parsed export only "
+"stored rows, which may remain memory-capped. Without stored results, "
+"their downloads fail."
+msgstr ""
 
 msgid "The number of seconds before expiring the cache"
 msgstr "Önbelleklemeden önce birkaç saniye"
@@ -20766,6 +21177,14 @@ msgstr ""
 "Bu sonuçlarla ilgili sorgu bulunamadı. Orijinal sorguyu yeniden "
 "çalıştırmanız gerekir."
 
+msgid "The query contains no executable statements."
+msgstr ""
+
+msgid ""
+"The query contains no executable statements. Please write a query and try"
+" again."
+msgstr ""
+
 msgid "The query contains one or more malformed template parameters."
 msgstr "Soru bir veya daha kötü bilgilendirilmiş şablon parametreleri içerir."
 
@@ -20804,6 +21223,11 @@ msgstr "Sorunun bir sözcü hatası vardır."
 msgid "The query returned no data"
 msgstr "Soru hiçbir veri iade etmedi"
 
+msgid ""
+"The query used a function (e.g. sequence()) that generated more entries "
+"than the engine allows. Reduce the range or step size."
+msgstr ""
+
 #, python-format
 msgid ""
 "The query was killed after %(sqllab_timeout)s seconds. It might be too "
@@ -20836,11 +21260,6 @@ msgid ""
 msgstr ""
 "Aşağıda belirtilen birimlerde nokta özelliklerinin yarıçapı. Son işlenmiş"
 " boyut, bu değerin Nokta Yarıçapı Ölçeği ile çarpılmasıyla elde edilir."
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid "The remaining %s will be moved to Recently Archived."
-msgstr "Kalan %s, Son Arşivlenenler'e taşınacak."
 
 msgid "The report has been created"
 msgstr "Rapor oluşturuldu"
@@ -20968,6 +21387,12 @@ msgstr ""
 msgid ""
 "The selected %s are linked to %s and %s. Deleting them will break those "
 "objects."
+msgstr ""
+
+msgid ""
+"The selected metrics, dimensions and filters can't be combined in one "
+"query because the semantic view doesn't relate them. Remove a field or "
+"filter, or chart the metrics separately, then try again."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -21499,6 +21924,9 @@ msgid ""
 "have been deleted?"
 msgstr "Bu bileşenle ilişkili bir grafik tanımı yok, silinebilir mi?"
 
+msgid "There is no chart to draw: the form data does not name a chart type."
+msgstr ""
+
 msgid ""
 "There is not enough space for this component. Try decreasing its width, "
 "or increasing the destination width."
@@ -21515,6 +21943,9 @@ msgid ""
 msgstr ""
 "Kontrol paneliniz yenilenirken bir sorun oluştu. Planlandığı üzere %s "
 "içinde tekrar deneyeceğiz."
+
+msgid "There was an error connecting to the database"
+msgstr ""
 
 #, fuzzy
 msgid "There was an error creating the group. Please, try again."
@@ -21757,6 +22188,12 @@ msgstr "Grafiği yüklerken hata oluştu"
 #, fuzzy
 msgid "There was an issue exporting the selected queries"
 msgstr "Seçilen sorgular dışa aktarılırken bir sorun oluştu"
+
+msgid "There was an issue exporting the selected template"
+msgstr ""
+
+msgid "There was an issue exporting the selected templates"
+msgstr ""
 
 #, fuzzy
 msgid "There was an issue exporting the selected themes"
@@ -22368,6 +22805,9 @@ msgstr ""
 "Bu alan grafiklere metrik eklemek için eşsiz bir tanımlayıcı olarak "
 "kullanılır. Aynı zamanda SQL sorgusındaki alias olarak da kullanılır."
 
+msgid "This file contains fields this version of Superset does not recognize"
+msgstr ""
+
 msgid ""
 "This file is not a supported dashboard export. Re-export the dashboard "
 "from a compatible Superset version, then retry with the new ZIP file."
@@ -22376,6 +22816,9 @@ msgstr ""
 #, fuzzy
 msgid "This filter already exist on the report"
 msgstr "Filtre değeri listesi boş olamaz"
+
+msgid "This filter cannot be saved until you start field selection."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22535,6 +22978,16 @@ msgstr "Bu metrik mevcut seçimlerle uyumlu değil. Uyumlu bir metrik seçin."
 msgid "This metric might be incompatible with current %s"
 msgstr "Bu metrik mevcut %s ile uyumsuz olabilir"
 
+msgid ""
+"This metric needs its date in the chart. Add the date to the chart, for "
+"example by month, then try again."
+msgstr ""
+
+msgid ""
+"This metric requires a time range. Choose a time range with a start and "
+"end date, then try again."
+msgstr ""
+
 msgid "This name is already taken. Please choose another one."
 msgstr "Bu isim zaten alınır. Lütfen başka birini seçin."
 
@@ -22634,12 +23087,64 @@ msgstr ""
 msgid "This section contains validation errors"
 msgstr "Bu bölüm doğrulama hataları içeriyor"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
+#, python-format
 msgid ""
-"This semantic layer has no dependent semantic views. This cannot be "
-"undone."
-msgstr "Bu semantik katmanın bağlı semantik görünümü yok. Bu işlem geri alınamaz."
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic view. Open Recently Archived and delete it permanently "
+"first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic views. Open Recently Archived and delete them "
+"permanently first."
+msgstr[0] ""
+
+#, python-format
+msgid ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic view. Delete it first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic views. Delete them first."
+msgstr[0] ""
+
+msgid "This semantic layer contains no semantic views. This cannot be undone."
+msgstr ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Open"
+" Recently Archived and delete it permanently before deleting the semantic"
+" layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Open Recently Archived and delete them permanently before deleting the "
+"semantic layer."
+msgstr[0] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Turn"
+" soft delete back on to delete it permanently from Recently Archived "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Turn soft delete back on to delete them permanently from Recently "
+"Archived before deleting the semantic layer."
+msgstr[0] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s semantic view. Delete it "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s semantic views. Delete them "
+"before deleting the semantic layer."
+msgstr[0] ""
+
+msgid ""
+"This semantic layer still contains semantic views. Delete them before "
+"deleting the semantic layer."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22658,12 +23163,6 @@ msgid ""
 msgstr ""
 "Bu semantik sağlayıcı bu sorguyu desteklemiyor. Desteklenmeyen filtreleri"
 " veya gruplamayı kaldırıp tekrar deneyin."
-
-msgid ""
-"This semantic view configuration version or its selected fields are no "
-"longer supported. Re-open the view, re-select its fields, and save. If "
-"field editing is unavailable, delete the view and re-add it."
-msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22782,18 +23281,6 @@ msgstr ""
 #, fuzzy, python-format
 msgid "This will abort (stop) the task for all %s subscriber(s)."
 msgstr "Bu işlem, %s abone için görevi iptal edecek (durduracak)."
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
-msgid ""
-"This will also permanently delete its %s semantic view. This cannot be "
-"undone."
-msgid_plural ""
-"This will also permanently delete its %s semantic views. This cannot be "
-"undone."
-msgstr[0] ""
-"Bu işlem ayrıca ona ait %s semantik görünümünü kalıcı olarak silecek. Bu "
-"işlem geri alınamaz."
 
 msgid ""
 "This will be applied to the whole table. Arrows (↑ and ↓) will be added "
@@ -22965,6 +23452,11 @@ msgstr "Zaman gecikme süresi"
 msgid "Time range"
 msgstr "Zaman aralığı"
 
+msgid ""
+"Time range of the time filters Explore adds for this dataset, such as on "
+"new charts."
+msgstr ""
+
 msgid "Time ratio"
 msgstr "Zaman oranı"
 
@@ -23102,6 +23594,9 @@ msgstr ""
 
 msgid "Token Request URI"
 msgstr "Hediye İste URIRIRI"
+
+msgid "Tokens expired or expiring soon"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23288,6 +23783,14 @@ msgstr "Tartışma Uyarısı Eğer..."
 #, fuzzy
 msgid "Trigger now"
 msgstr "Şimdi tetikle"
+
+msgid "Trino denied access. Check that the username and password are correct."
+msgstr ""
+
+msgid ""
+"Trino requires an encrypted connection when a password is used. Turn on "
+"SSL and check that the port serves HTTPS (usually 443)."
+msgstr ""
 
 #, fuzzy
 msgid "True"
@@ -24043,6 +24546,9 @@ msgstr "Bir log ölçek kullanın"
 msgid "Use a log scale for the Y-axis"
 msgstr "Y-axis için bir log ölçek kullanın"
 
+msgid "Use a logarithmic scale for the Y axis"
+msgstr ""
+
 msgid "Use an encrypted connection to the database"
 msgstr "Veritabanına şifreli bir bağlantı kullanın"
 
@@ -24098,6 +24604,9 @@ msgstr ""
 
 msgid "Use gradient"
 msgstr "Kullanım gradient"
+
+msgid "Use instance default"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -24497,6 +25006,12 @@ msgstr "Viewport"
 msgid "Views must be a list of objects"
 msgstr "Görünümler bir nesne listesi olmalıdır"
 
+msgid "Violin"
+msgstr ""
+
+msgid "Violin style"
+msgstr ""
+
 msgid "Virtual"
 msgstr "Sanal"
 
@@ -24516,6 +25031,9 @@ msgstr "Sanal veriseti sorgusu read-only olmak zorunda"
 #, fuzzy, python-format
 msgid "Virtual dataset template error: %(msg)s"
 msgstr "Sanal veri kümesi şablonu hatası: %(msg)s"
+
+msgid "Visual"
+msgstr ""
 
 msgid "Visual Tweaks"
 msgstr "Görsel Tweaks"
@@ -24551,6 +25069,11 @@ msgid ""
 msgstr ""
 "3D binalar, manzaralar veya ızgara görüşteki nesneler gibi geospatial "
 "verileri görselleştirmek."
+
+msgid ""
+"Visualize geospatial data using H3 hexagonal indexing system with "
+"optional elevation"
+msgstr ""
 
 msgid ""
 "Visualize multiple levels of hierarchy using a familiar tree-like "
@@ -24849,6 +25372,11 @@ msgstr ""
 msgid "When enabled, users are able to visualize SQL Lab results in Explore."
 msgstr "etkinleştirildiği zaman, kullanıcılar SQL Lab sonuçlarını keşfedin."
 
+msgid ""
+"When grouping by a column, sort the rows by the first time series column,"
+" descending (otherwise ascending), when the table first loads."
+msgstr ""
+
 msgid "When only a primary metric is provided, a categorical color scale is used."
 msgstr ""
 "Sadece birincil bir metrik sağlandığında, bir kategorik renk ölçeği "
@@ -25047,6 +25575,9 @@ msgstr "Değişen grafikler konumunu ve ölçeklendirmesini sağlamak."
 msgid "Whether to enable node dragging in force layout mode."
 msgstr "Hiçbirde güç düzeni modunda sürüklememesini sağlamak."
 
+msgid "Whether to extrude hexagons in 3D"
+msgstr ""
+
 msgid "Whether to fill the objects"
 msgstr "objeleri doldurmak için"
 
@@ -25121,6 +25652,9 @@ msgstr "Hangi akrabaların öne çıkması"
 msgid "Whisker/outlier options"
 msgstr "Whisker/outlier seçenekleri"
 
+msgid "Why are you downloading this data?"
+msgstr ""
+
 #, fuzzy
 msgid "Why do I need to create a database?"
 msgstr "Veritabanına bağlan"
@@ -25165,6 +25699,19 @@ msgstr "Pencere %(max)s değerini aşmamalıdır"
 
 msgid "With a subheader"
 msgstr "Bir subheader ile"
+
+msgid ""
+"With server pagination, \"Row limit\" percentages can't be combined with "
+"time comparison, so this chart will show an error. Turn off time "
+"comparison or server pagination, or calculate percentages over all "
+"records."
+msgstr ""
+
+msgid ""
+"With server pagination, percentages are calculated over all rows within "
+"the row limit, not just the current page. Some data sources and databases"
+" can't compute this, and the chart will then show an error."
+msgstr ""
 
 msgid "Word Cloud"
 msgstr "Word Cloud"
@@ -25257,6 +25804,9 @@ msgstr "Y"
 
 msgid "Y Axis Label"
 msgstr "Y Axis Label"
+
+msgid "Y Axis Log Scale"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -25505,6 +26055,9 @@ msgstr ""
 "Panolarda zaman aralık filtreleri için kullanılan son zaman filtrelerini "
 "silemezsiniz."
 
+msgid "You cannot delete your own account."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "You do not have access to the data behind this chart (tables: %s)."
@@ -25639,6 +26192,9 @@ msgstr "Veri dışa aktarma izniniz yok"
 #, fuzzy
 msgid "You don't have permission to export images"
 msgstr "Görsel dışa aktarma izniniz yok"
+
+msgid "You don't have permission to import CSS templates."
+msgstr ""
 
 msgid "You don't have permission to modify the value."
 msgstr "Değeri değiştirmek için yetkiniz yok."
@@ -25854,6 +26410,9 @@ msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr "Hesabınız etkinleştirilir. Bilgilerinizle giriş yapabilirsiniz."
+
+msgid "Your changes were accepted but are not live yet."
+msgstr ""
 
 msgid "Your changes will be lost if you leave without saving."
 msgstr "Değişiklikleriniz tasarruf etmeden ayrılırsanız kaybedilecektir."
@@ -26243,6 +26802,10 @@ msgstr[0] "silinemez çünkü hâlâ %s veri kümesi ona bağlı."
 msgid "cannot be empty"
 msgstr "boş bırakılamaz"
 
+#, python-format
+msgid "cannot exceed %s"
+msgstr ""
+
 msgid "canvases"
 msgstr ""
 
@@ -26406,6 +26969,9 @@ msgstr ""
 msgid "deck.gl Grid"
 msgstr "Güverte.gl Grid"
 
+msgid "deck.gl H3 Hexagon"
+msgstr ""
+
 msgid "deck.gl Heatmap"
 msgstr "Güverte.gl Heatmapp"
 
@@ -26432,6 +26998,14 @@ msgstr "GüverteGL"
 
 msgid "default"
 msgstr "varsayılan"
+
+#, python-format
+msgid "density_bandwidth must be a number between %(min)s and %(max)s"
+msgstr ""
+
+#, python-format
+msgid "density_points must be an integer between %(min)s and %(max)s"
+msgstr ""
 
 msgid "descendant"
 msgstr "Enes"
@@ -26470,6 +27044,9 @@ msgstr ""
 msgid "e.g. 5432"
 msgstr "e.g. 5432"
 
+msgid "e.g. 8080 (443 for HTTPS)"
+msgstr ""
+
 msgid "e.g. 8082 (8888 for the router)"
 msgstr ""
 
@@ -26491,6 +27068,9 @@ msgstr "e.g. default"
 msgid "e.g. embedded_viewer"
 msgstr ""
 
+msgid "e.g. hive or hive/sales"
+msgstr ""
+
 msgid "e.g. hive_metastore"
 msgstr "E.g. hive metastore"
 
@@ -26498,6 +27078,9 @@ msgid "e.g. param1=value1&param2=value2"
 msgstr "e.g. param1=value1&param2=value2"
 
 msgid "e.g. primary"
+msgstr ""
+
+msgid "e.g. quickstart"
 msgstr ""
 
 msgid "e.g. s3://my-bucket/athena-results/"
@@ -26810,6 +27393,10 @@ msgstr " {max}     {name}  "
 msgid "multi-value type icon"
 msgstr "çoklu değer türü simgesi"
 
+#, python-format
+msgid "must be at least %s"
+msgstr ""
+
 msgid "must have a value"
 msgstr "Bir değere sahip olmalıdır"
 
@@ -26974,6 +27561,9 @@ msgstr "Soru"
 msgid "query_context is invalid: %(details)s"
 msgstr ""
 
+msgid "query_context is required"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "query_context must be a JSON object"
@@ -27056,6 +27646,9 @@ msgstr "saniye"
 #, fuzzy
 msgid "semantic layer"
 msgstr "anlamsal katman"
+
+msgid "semantic view"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy

@@ -16,11 +16,10 @@
 # under the License.
 import logging
 import math
-import re
 import time
 from typing import Any, cast
 
-from flask import current_app as app, make_response, request, Response
+from flask import current_app as app, g, make_response, request, Response
 from flask_appbuilder.api import expose, protect, rison, safe
 from flask_appbuilder.api.schemas import get_list_schema
 from marshmallow import ValidationError
@@ -45,11 +44,13 @@ from superset.connectors.sqla.models import BaseDatasource, SqlaTable
 from superset.constants import CACHE_DISABLED_TIMEOUT
 from superset.daos.datasource import DatasourceDAO
 from superset.daos.exceptions import DatasourceNotFound, DatasourceTypeNotSupportedError
+from superset.databases.utils import is_connection_failure as _is_connection_failure
 from superset.datasource.schemas import DatasourceQuerySchema
 from superset.errors import SupersetErrorType
 from superset.exceptions import (
     QueryObjectValidationError,
     SupersetException,
+    SupersetGenericDBErrorException,
     SupersetSecurityException,
 )
 from superset.extensions import cache_manager, feature_flag_manager
@@ -82,6 +83,7 @@ from superset.utils.core import (
     SqlExpressionType,
 )
 from superset.utils.error_sanitization import (
+    redact_sensitive_query_fields,
     sanitize_error_message,
     sanitize_superset_errors,
 )
@@ -90,32 +92,22 @@ from superset.views.base_api import BaseSupersetApi, protect_read, statsd_metric
 
 logger = logging.getLogger(__name__)
 
-# MySQL client/server error codes that mean the connection itself could not be
-# established or was dropped (1040 too many connections, 2002/2003 can't
-# connect, 2006 server gone away, 2013 lost connection during query).
-_CONNECTION_FAILURE_DB_CODES = {1040, 2002, 2003, 2006, 2013}
-_CONNECTION_FAILURE_PATTERN = re.compile(
-    r"too many connections|too many clients|could not connect|can't connect|"
-    r"connection refused|connection timed out|server closed the connection|"
-    r"lost connection|server has gone away|remaining connection slots",
-    re.IGNORECASE,
-)
 
-
-def _is_connection_failure(ex: OperationalError) -> bool:
+def _connection_failure_cause(ex: BaseException) -> OperationalError | None:
     """
-    Whether an ``OperationalError`` is a genuine connection failure.
+    Find a connection-failure ``OperationalError`` anywhere in the cause chain.
 
-    ``OperationalError`` also wraps query-level failures (SQLite ``no such
-    column``, MySQL 1054, Postgres statement timeouts) that indicate a broken
-    dataset rather than an unavailable database; those must keep propagating.
+    pandas wraps query-time driver errors in ``DatabaseError``, so the
+    ``OperationalError`` may be several ``__cause__`` links deep.
     """
-    if ex.connection_invalidated:
-        return True
-    args = getattr(ex.orig, "args", ())
-    if args and isinstance(args[0], int) and args[0] in _CONNECTION_FAILURE_DB_CODES:
-        return True
-    return bool(_CONNECTION_FAILURE_PATTERN.search(str(ex.orig or ex)))
+    seen: set[int] = set()
+    cause = ex.__cause__
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        if isinstance(cause, OperationalError) and _is_connection_failure(cause):
+            return cause
+        cause = cause.__cause__
+    return None
 
 
 # Cache lifetime for search-filtered column values, in seconds.
@@ -153,11 +145,19 @@ def _column_values_cache_key(
             if not context.is_guest:
                 material["semantic_user"] = context.principal_id
     elif isinstance(datasource, (SqlaTable, Query)) and datasource.database:
-        # An engine that filters rows per user returns different values per
-        # user, so the entry must be partitioned per user when per-user
-        # caching is enabled; without it every user with the same RLS
-        # shares one entry (#45898).
+        # Honor optional impersonation/user partitions as well as the
+        # mandatory OAuth connection identity partition below.
         add_impersonation_cache_key_if_needed(datasource.database, material)
+        if (
+            datasource.database.impersonate_user
+            and datasource.database.is_oauth2_enabled()
+        ):
+            # Only impersonating connections pass the caller's OAuth token to
+            # the engine. Keep that identity partition even with per-user caching off.
+            material["oauth_user_id"] = getattr(getattr(g, "user", None), "id", None)
+        engine_spec = datasource.database.db_engine_spec
+        if engine_spec.has_fetch_memory_cap():
+            material["fetch_memory_cap"] = engine_spec.get_fetch_memory_cap()
     material.update(
         uid=datasource.uid,
         rls=security_manager.get_rls_cache_key(datasource),
@@ -175,10 +175,6 @@ def _column_values_cache_key(
         inner_rls := datasource.get_inner_rls_cache_key()
     ):
         material["inner_rls"] = inner_rls
-    # The query runs under the caller's connection identity, which an embedded
-    # credential or per-user caching makes part of the result.
-    if isinstance(datasource, (SqlaTable, Query)):
-        add_impersonation_cache_key_if_needed(datasource.database, material)
     return "col_values:" + hash_from_dict(material)
 
 
@@ -202,12 +198,12 @@ def get_cached_column_values(
 
     Callers must have authorized the datasource (``raise_for_access``) first:
     the key partitions entries by effective RLS (the datasource's own rules and
-    those of the tables its SQL reads) and, when per-user caching is enabled
-    (``CACHE_QUERY_BY_USER``, ``CACHE_IMPERSONATION`` with impersonation, or the
-    database's ``per_user_caching``), by user. Neither partition is an access
-    check; authorization still happens before any lookup. ``search`` must
-    already be stripped, with ``None`` for "no search", so equal queries
-    produce equal keys.
+    those of the tables its SQL reads), by OAuth2 caller identity when impersonation
+    is enabled, and, when per-user caching is enabled (``CACHE_QUERY_BY_USER``,
+    ``CACHE_IMPERSONATION`` with impersonation, or the database's
+    ``per_user_caching``), by user. None of these partitions is an access check;
+    authorization still happens before any lookup. ``search`` must already be
+    stripped, with ``None`` for "no search", so equal queries produce equal keys.
 
     Returns ``(values, cache_hit)``. ``force`` skips the read and refreshes
     the entry.
@@ -414,6 +410,53 @@ class DatasourceRestApi(BaseSupersetApi):
             )
         except SupersetSecurityException as ex:
             return self.response(403, message=ex.message, errors=[ex.to_dict()])
+        except SupersetGenericDBErrorException as ex:
+            database = getattr(datasource, "database", None)
+            if database is not None and (cause := _connection_failure_cause(ex)):
+                return self._database_unavailable_response(
+                    datasource, database, column_name, cause
+                )
+            logger.warning(
+                "column-values: query failed: uid=%s col=%s",
+                datasource.uid,
+                column_name,
+                exc_info=True,
+            )
+            # The engine error can quote the compiled query (virtual dataset
+            # SQL, fetch-values predicate, RLS clauses), so serialize the
+            # guest-sanitized error.
+            errors = sanitize_superset_errors([ex.error])
+            return self.response(
+                400,
+                message=errors[0].message,
+                errors=[error.to_dict() for error in errors],
+            )
+
+    def _database_unavailable_response(
+        self,
+        datasource: BaseDatasource,
+        database: Any,
+        column_name: str,
+        ex: OperationalError,
+    ) -> FlaskResponse:
+        """Typed, guest-sanitized 500 for a refused/dropped DB connection."""
+        logger.warning(
+            "column-values: database unavailable: uid=%s col=%s",
+            datasource.uid,
+            column_name,
+            exc_info=True,
+        )
+        errors = database.db_engine_spec.extract_errors(
+            ex, database_name=database.database_name
+        )
+        # The engine error can quote the compiled query (virtual dataset
+        # SQL / WHERE), so serialize the guest-sanitized list.
+        errors = sanitize_superset_errors(errors)
+        return self.response(
+            500,
+            message=errors[0].message,
+            errors=[error.to_dict() for error in errors],
+        )
 
     def _column_values_response(
         self, datasource: BaseDatasource, datasource_type: str, column_name: str
@@ -509,22 +552,8 @@ class DatasourceRestApi(BaseSupersetApi):
             database = getattr(datasource, "database", None)
             if database is None or not _is_connection_failure(ex):
                 raise
-            logger.warning(
-                "column-values: database unavailable: uid=%s col=%s",
-                datasource.uid,
-                column_name,
-                exc_info=True,
-            )
-            errors = database.db_engine_spec.extract_errors(
-                ex, database_name=database.database_name
-            )
-            # The engine error can quote the compiled query (virtual dataset
-            # SQL / WHERE), so serialize the guest-sanitized list.
-            errors = sanitize_superset_errors(errors)
-            return self.response(
-                500,
-                message=errors[0].message,
-                errors=[error.to_dict() for error in errors],
+            return self._database_unavailable_response(
+                datasource, database, column_name, ex
             )
 
         response: Response = self.response(200, result=payload, limit=row_limit)
@@ -914,10 +943,14 @@ class DatasourceRestApi(BaseSupersetApi):
         except SupersetSecurityException as ex:
             return self.response(403, message=ex.message, errors=[ex.to_dict()])
 
+        # Validate grains against the same advisory selection the lookup uses,
+        # so an unpinned REJECT field beside a pinned one is skipped, not refused.
+        advisory: list[str] | None = None
         if isinstance(datasource, SemanticView) and dimension_grains:
-            datasource._compat_selection(
-                selected_metrics, selected_dimensions, dimension_grains
+            advisory = datasource.advisory_dimension_names(
+                selected_dimensions, dimension_grains
             )
+            datasource._compat_selection(selected_metrics, advisory, dimension_grains)
 
         # Build a stable cache key from the datasource identity and the
         # (sorted) selection so that order differences don't cause cache misses.
@@ -989,13 +1022,17 @@ class DatasourceRestApi(BaseSupersetApi):
         try:
             result: dict[str, Any] = {}
             if isinstance(datasource, SemanticView):
+                if advisory is None:
+                    advisory = datasource.advisory_dimension_names(
+                        selected_dimensions, dimension_grains
+                    )
                 result["compatible_metrics"] = datasource.get_compatible_metrics(
-                    selected_metrics, selected_dimensions, dimension_grains
+                    selected_metrics, advisory, dimension_grains
                 )
                 support: dict[str, DimensionSupport] = {
                     dimension.name: dimension_support(dimension)
                     for dimension in datasource.get_compatible_dimension_metadata(
-                        selected_metrics, selected_dimensions, dimension_grains
+                        selected_metrics, advisory, dimension_grains
                     )
                 }
                 result["compatible_dimensions"] = sorted(support)
@@ -1009,6 +1046,8 @@ class DatasourceRestApi(BaseSupersetApi):
                 )
         except AmbiguousDimensionError as ex:
             return self.response(400, message=str(ex))
+        except (SemanticLayerQueryRejectedError, SemanticLayerExecutionError) as ex:
+            return self.response(ex.status, message=ex.message)
 
         if evidence is not None:
             valid_for_ms: int = max(
@@ -1251,6 +1290,7 @@ class DatasourceRestApi(BaseSupersetApi):
                 use_cache=payload["use_cache"],
                 force=payload["force"],
                 cache_timeout=payload["cache_timeout"],
+                time_range=payload.get("time_range"),
             )
         except SupersetSecurityException as ex:
             return self.response(403, message=ex.message)
@@ -1269,6 +1309,10 @@ class DatasourceRestApi(BaseSupersetApi):
                 queries[0]["data"],
                 mimetype="application/vnd.apache.arrow.stream",
             )
+        # The JSON payload carries the generated SQL under ``query``. Apply the
+        # same redaction as ``/api/v1/chart/data``: the SQL is returned only to
+        # principals with "can view query on Dashboard".
+        redact_sensitive_query_fields(queries)
         response = make_response(
             json.dumps(
                 {"result": queries},
@@ -1397,6 +1441,8 @@ class DatasourceRestApi(BaseSupersetApi):
           responses:
             200:
               description: Combined list of datasets and semantic views
+            400:
+              $ref: '#/components/responses/400'
             401:
               $ref: '#/components/responses/401'
             403:

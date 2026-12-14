@@ -47,7 +47,7 @@ from superset.constants import TimeGrain
 from superset.db_engine_specs.base import BaseEngineSpec, DatabaseCategory
 from superset.db_engine_specs.exceptions import SupersetDBAPIProgrammingError
 from superset.errors import SupersetErrorType
-from superset.exceptions import SupersetTemplateException
+from superset.exceptions import SupersetParseError, SupersetTemplateException
 from superset.models.sql_lab import Query
 from superset.models.sql_types.presto_sql_types import (
     Array,
@@ -59,6 +59,7 @@ from superset.models.sql_types.presto_sql_types import (
     TinyInteger,
 )
 from superset.result_set import destringify
+from superset.sql.parse import SQLScript, SQLStatement
 from superset.superset_typing import ResultSetColumnType
 from superset.utils import core as utils, json
 from superset.utils.core import GenericDataType
@@ -91,6 +92,9 @@ CONNECTION_PORT_CLOSED_REGEX = re.compile(
 )
 CONNECTION_UNKNOWN_DATABASE_ERROR = re.compile(
     r"line (?P<location>.+?): Catalog '(?P<catalog_name>.+?)' does not exist"
+)
+SEQUENCE_FUNCTION_LIMIT_EXCEEDED_REGEX = re.compile(
+    r"result of sequence function must not have more than \d+ entries"
 )
 
 logger = logging.getLogger(__name__)
@@ -192,6 +196,12 @@ class PrestoBaseEngineSpec(BaseEngineSpec, metaclass=ABCMeta):
     # which raises a query error. Use = true/false instead.
     use_equality_for_boolean_filters = True
 
+    # Presto/Trino name an unaliased projection ``_col<zero-based position>``,
+    # a display-only name an outer query can't reference. Virtual dataset SQL
+    # gets those projections aliased with the same name before it is wrapped
+    # (see ``alias_unnamed_projections``). ``None`` turns that off.
+    unnamed_projection_prefix: str | None = "_col"
+
     # Presto/Trino's coordinator sends query results as JSON, which has no
     # literal for NaN/Infinity/-Infinity, so REAL/DOUBLE columns holding
     # those values arrive as quoted strings. Coerce them back to real
@@ -277,10 +287,12 @@ class PrestoBaseEngineSpec(BaseEngineSpec, metaclass=ABCMeta):
             Interval(),
             GenericDataType.TEMPORAL,
         ),
+        # Time of day only (``time``, ``time(3) with time zone``): no date part,
+        # so not a temporal column. ``^timestamp.*`` above claims TIMESTAMP first.
         (
             re.compile(r"^time.*", re.IGNORECASE),
             types.Time(),
-            GenericDataType.TEMPORAL,
+            GenericDataType.STRING,
         ),
         (re.compile(r"^array.*", re.IGNORECASE), Array(), GenericDataType.STRING),
         (re.compile(r"^map.*", re.IGNORECASE), Map(), GenericDataType.STRING),
@@ -310,6 +322,38 @@ class PrestoBaseEngineSpec(BaseEngineSpec, metaclass=ABCMeta):
         TimeGrain.WEEK_ENDING_SATURDAY: "date_trunc('week', CAST({col} AS TIMESTAMP) + interval '1' day) + interval '5' day",  # noqa
         TimeGrain.WEEK_ENDING_SUNDAY: "date_trunc('week', CAST({col} AS TIMESTAMP)) + interval '6' day",  # noqa
     }
+
+    @classmethod
+    def alias_unnamed_projections(cls, sql: str) -> str:
+        """
+        Alias each unaliased expression of the outermost SELECT as ``_col<N>``.
+
+        A virtual dataset saved from ``SELECT count(*) FROM t`` gets a column
+        named ``_col0``, the name the engine reported for ``count(*)``. Wrapped as
+        ``SELECT _col0 FROM (SELECT count(*) FROM t) AS virtual_table`` that
+        fails with COLUMN_NOT_FOUND, because the name only exists for display.
+        Aliasing ``count(*) AS _col0`` keeps the same column name and makes it
+        resolvable, so existing datasets work without being edited.
+
+        The aliases are inserted into the SQL as written, not by re-rendering it.
+        The SQL is returned unchanged when nothing needs an alias, when it isn't
+        a single statement or can't be parsed, when the select list has a star,
+        or when the query already uses a ``_col<N>`` name.
+        """
+        if not cls.unnamed_projection_prefix:
+            return sql
+
+        try:
+            script = SQLScript(sql, engine=cls.engine)
+        except SupersetParseError:
+            return sql
+        if len(script.statements) != 1:
+            return sql
+
+        statement = script.statements[0]
+        if not isinstance(statement, SQLStatement):
+            return sql
+        return statement.alias_unnamed_projections(sql, cls.unnamed_projection_prefix)
 
     @classmethod
     def convert_dttm(
@@ -525,7 +569,7 @@ class PrestoBaseEngineSpec(BaseEngineSpec, metaclass=ABCMeta):
         if order_by:
             l = []  # noqa: E741
             for field, desc in order_by:
-                l.append(field + " DESC" if desc else "")
+                l.append(field + (" DESC" if desc else ""))
             order_by_clause = "ORDER BY " + ", ".join(l)
 
         where_clause = ""
@@ -1046,6 +1090,14 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
         CONNECTION_UNKNOWN_DATABASE_ERROR: (
             __('Unable to connect to catalog named "%(catalog_name)s".'),
             SupersetErrorType.CONNECTION_UNKNOWN_DATABASE_ERROR,
+            {},
+        ),
+        SEQUENCE_FUNCTION_LIMIT_EXCEEDED_REGEX: (
+            _(
+                "The query used a function (e.g. sequence()) that generated more "
+                "entries than the engine allows. Reduce the range or step size."
+            ),
+            SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
             {},
         ),
     }

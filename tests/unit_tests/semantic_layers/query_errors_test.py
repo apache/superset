@@ -785,10 +785,16 @@ def test_provider_execution_error_http(
             and record.levelno == logging.ERROR
         ]
         assert len(records) == 1
-        assert records[0].getMessage() == (
-            "Semantic provider query execution failed "
-            "view_id=None layer_uuid=None (builtins.ValueError)"
+        assert (
+            records[0]
+            .getMessage()
+            .startswith(
+                "Semantic provider query execution failed "
+                "view_id=None layer_uuid=None error=ValueError\n"
+                "Traceback (exception text and source omitted):\n"
+            )
         )
+        assert '  File "' in records[0].getMessage()
         assert records[0].exc_info is None
         assert "private-provider" not in caplog.text
     date_view.get_table.assert_called_once()
@@ -801,6 +807,11 @@ def test_provider_execution_error_http(
         "UNSUPPORTED_OFFSET",
         "INVALID_FILTER",
         "INVALID_QUERY",
+        "UNRELATED_FIELDS",
+        "TIME_RANGE_REQUIRED",
+        "TIME_DIMENSION_REQUIRED",
+        "UNALIGNED_TIME_RANGE",
+        "RESULT_LIMIT_EXCEEDED",
         "private-unknown-code",
     ],
 )
@@ -814,6 +825,65 @@ def test_rejection_contract_does_not_retain_arbitrary_text(code: str) -> None:
     assert str(error) == "Semantic query rejected."
     assert "private" not in repr(error)
     assert error.code in SemanticQueryErrorCode
+
+
+@pytest.mark.parametrize(
+    "code,guidance",
+    [
+        ("TIME_RANGE_REQUIRED", "Choose a time range"),
+        ("TIME_DIMENSION_REQUIRED", "Add the date to the chart"),
+    ],
+)
+def test_time_refusals_give_actionable_client_messages(
+    app_context: None, code: str, guidance: str
+) -> None:
+    """A portable provider code becomes translated, actionable HTTP 400 text."""
+    from superset.semantic_layers.exceptions import (
+        execute_semantic_query,
+        SemanticLayerQueryRejectedError,
+    )
+
+    error: SemanticQueryRejectedError = SemanticQueryRejectedError(code)
+    assert error.code.value == code
+    provider: MagicMock = MagicMock(side_effect=error)
+    captured: pytest.ExceptionInfo[SemanticLayerQueryRejectedError]
+    with pytest.raises(SemanticLayerQueryRejectedError) as captured:
+        execute_semantic_query(provider)
+    assert captured.value.status == 400
+    assert guidance in str(captured.value.to_dict())
+    provider.assert_called_once_with()
+
+
+def test_result_limit_refusal_is_an_expected_command_error(
+    app_context: None,
+) -> None:
+    """A query past the provider's result limit is a user warning, not a fault."""
+    from superset_core.semantic_layers.errors import SemanticQueryErrorCode
+
+    from superset.errors import ErrorLevel, SupersetErrorType
+    from superset.semantic_layers.exceptions import (
+        execute_semantic_query,
+        SemanticLayerQueryRejectedError,
+    )
+
+    error: SemanticQueryRejectedError = SemanticQueryRejectedError(
+        "RESULT_LIMIT_EXCEEDED"
+    )
+    assert error.code == SemanticQueryErrorCode.RESULT_LIMIT_EXCEEDED
+    provider: MagicMock = MagicMock(side_effect=error)
+    captured: pytest.ExceptionInfo[SemanticLayerQueryRejectedError]
+    with pytest.raises(SemanticLayerQueryRejectedError) as captured:
+        execute_semantic_query(provider)
+    assert captured.value.status == 400
+    assert captured.value.error.error_type == SupersetErrorType.GENERIC_COMMAND_ERROR
+    assert captured.value.error.level == ErrorLevel.WARNING
+    # The refusal also fires for a first page or a page-less request (MCP
+    # get_table), so the guidance must not assume the user is paging.
+    assert "more rows than" in captured.value.message
+    assert "fewer rows" in captured.value.message
+    # Host-owned text cannot know the provider's configured ceiling.
+    assert not any(char.isdigit() for char in captured.value.message)
+    provider.assert_called_once_with()
 
 
 @pytest.mark.parametrize("fault", [ValueError, RuntimeError, TimeoutError])
@@ -1227,6 +1297,35 @@ def test_async_completeness_does_not_publish_success(
             ),
         ),
         (
+            "UNRELATED_FIELDS",
+            (
+                "The selected metrics, dimensions and filters can't be combined "
+                "in one query because the semantic view doesn't relate them. "
+                "Remove a field or filter, or chart the metrics separately, then "
+                "try again."
+            ),
+        ),
+        (
+            "UNALIGNED_TIME_RANGE",
+            (
+                "This metric can only be filtered on whole time periods, such as "
+                "whole days or months. Choose a time range that starts and ends on "
+                "those period boundaries, for example a calendar range such as "
+                '"previous calendar month" or "previous calendar year", or remove '
+                "the time range. A filter with <= or > on a date or time must use "
+                ">= and < on period starts instead, for example < 2024-02-01 "
+                "rather than <= 2024-01-31."
+            ),
+        ),
+        (
+            "RESULT_LIMIT_EXCEEDED",
+            (
+                "This query asks for more rows than this semantic provider can "
+                "return. Request fewer rows, add filters, or go back to an "
+                "earlier page."
+            ),
+        ),
+        (
             "private-unknown-code",
             (
                 "The semantic query is invalid. "
@@ -1254,6 +1353,35 @@ def test_provider_rejection_uses_host_guidance(
     assert captured.value.status == 400
     assert "private" not in str(captured.value.to_dict())
     dispatcher.assert_called_once()
+
+
+def test_host_guidance_works_with_an_sdk_that_predates_newer_codes(
+    app_context: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A host paired with an older SDK enum must not fail on any code."""
+    from enum import Enum
+
+    from superset_core.semantic_layers.errors import SemanticQueryErrorCode
+
+    from superset.semantic_layers import exceptions
+
+    class OlderCode(str, Enum):
+        UNSUPPORTED_QUERY = "UNSUPPORTED_QUERY"
+        UNSUPPORTED_OFFSET = "UNSUPPORTED_OFFSET"
+        UNSUPPORTED_GROUP_OTHERS_METRIC = "UNSUPPORTED_GROUP_OTHERS_METRIC"
+        INVALID_FILTER = "INVALID_FILTER"
+        INVALID_QUERY = "INVALID_QUERY"
+
+    monkeypatch.setattr(exceptions, "SemanticQueryErrorCode", OlderCode)
+    # The stand-in enum plays the SDK's role, so present it under that type.
+    older_filter = cast(SemanticQueryErrorCode, OlderCode.INVALID_FILTER)
+    older_query = cast(SemanticQueryErrorCode, OlderCode.INVALID_QUERY)
+    assert exceptions.rejection_message(older_filter).startswith(
+        "A semantic query filter is invalid."
+    )
+    assert exceptions.rejection_message(older_query).startswith(
+        "The semantic query is invalid."
+    )
 
 
 @pytest.mark.parametrize("guest", [False, True])
@@ -1315,6 +1443,8 @@ def test_unknown_rejection_code_is_logged_before_normalizing(
         "UNSUPPORTED_GROUP_OTHERS_METRIC",
         "INVALID_FILTER",
         "INVALID_QUERY",
+        "UNRELATED_FIELDS",
+        "RESULT_LIMIT_EXCEEDED",
         "unknown-private-code",
         None,
     ],
@@ -1539,7 +1669,7 @@ def test_old_configuration_discovery_is_actionable_not_backend_failure() -> None
     from superset.semantic_layers.exceptions import discover_dimensions, DiscoveryTarget
 
     bind: MagicMock = MagicMock(side_effect=SemanticViewConfigurationError())
-    with pytest.raises(QueryObjectValidationError, match="re-select"):
+    with pytest.raises(QueryObjectValidationError, match="Re-select fields"):
         discover_dimensions(bind, DiscoveryTarget(view_id=7, layer_uuid=None))
 
 
@@ -1560,8 +1690,8 @@ def test_old_configuration_chart_request_returns_recovery_without_execution(
         },
     )
     assert response.status_code == 400
-    assert "re-select" in response.get_data(as_text=True)
-    assert "re-add" in response.get_data(as_text=True)
+    assert "Re-select fields" in response.get_data(as_text=True)
+    assert "re-add" not in response.get_data(as_text=True)
     date_view.get_table.assert_not_called()
 
 

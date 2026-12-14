@@ -29,6 +29,7 @@ from superset_core.semantic_layers.types import (
     Filter,
     FilterExpression,
     FilterValues,
+    Grain,
     Grains,
     GroupLimit,
     Metric,
@@ -94,6 +95,93 @@ def _candidate(
         value_key="value",
     )
     return query, entry
+
+
+COST_METRIC: Metric = replace(REVENUE_METRIC, id="cost", name="Cost")
+
+
+def _order_date(
+    grains: frozenset[Grain] = frozenset({Grains.DAY, Grains.MONTH}),
+    kind: pa.DataType | None = None,
+) -> Dimension:
+    """One catalog field; context narrowing rebuilds it with fewer grains."""
+    return Dimension(
+        "order_date", "Order date", kind or pa.timestamp("us"), grains=grains
+    )
+
+
+def _entry(
+    dimensions: frozenset[DimensionSelection], metrics: frozenset[Metric]
+) -> CachedEntry:
+    return CachedEntry(
+        filters=frozenset(),
+        dimensions=dimensions,
+        metrics=metrics,
+        limit=None,
+        offset=0,
+        order_key="",
+        group_limit_key="",
+        value_key="value",
+    )
+
+
+def test_context_narrowed_dimension_still_projects_and_rolls_up() -> None:
+    """Narrowed grain support does not change the rows a selection returns."""
+    cached: DimensionSelection = DimensionSelection(
+        _order_date(frozenset({Grains.DAY})), Grains.DAY
+    )
+    requested: DimensionSelection = DimensionSelection(_order_date(), Grains.DAY)
+    query: SemanticQuery = SemanticQuery(
+        metrics=[REVENUE_METRIC], dimensions=[requested]
+    )
+    projected: CachedEntry = _entry(
+        frozenset({cached}), frozenset({REVENUE_METRIC, COST_METRIC})
+    )
+    assert cache_policy._reuse_mode(query, projected) is ReuseMode.PROJECT
+    rolled: CachedEntry = _entry(
+        frozenset({cached, COUNTRY}), frozenset({REVENUE_METRIC})
+    )
+    assert cache_policy._reuse_mode(query, rolled) is ReuseMode.ROLLUP
+
+
+@pytest.mark.parametrize(
+    "cached",
+    [
+        DimensionSelection(_order_date(), Grains.MONTH),
+        DimensionSelection(_order_date(), None),
+        DimensionSelection(_order_date(kind=pa.date32()), Grains.DAY),
+        DimensionSelection(
+            Dimension(
+                "order_date",
+                "Order date",
+                pa.timestamp("us"),
+                definition="other",
+                grains=frozenset({Grains.DAY}),
+            ),
+            Grains.DAY,
+        ),
+    ],
+    ids=["other_grain", "native", "other_type", "other_definition"],
+)
+def test_selection_reuse_never_crosses_grain_or_definition(
+    cached: DimensionSelection,
+) -> None:
+    query: SemanticQuery = SemanticQuery(
+        metrics=[REVENUE_METRIC],
+        dimensions=[DimensionSelection(_order_date(), Grains.DAY)],
+    )
+    assert (
+        cache_policy._reuse_mode(
+            query, _entry(frozenset({cached}), frozenset({REVENUE_METRIC}))
+        )
+        is None
+    )
+    assert (
+        cache_policy._reuse_mode(
+            query, _entry(frozenset({cached, COUNTRY}), frozenset({REVENUE_METRIC}))
+        )
+        is None
+    )
 
 
 def test_reuse_modes_are_stable_wire_values() -> None:

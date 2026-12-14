@@ -46,6 +46,19 @@ export const getOnlyExtraFormData = (
     {},
   );
 
+/**
+ * Whether a filter value carries no selection.
+ *
+ * `null` is a cleared value and `undefined` an uninitialized one, and a range
+ * filter spells both as an all-null pair, so an array of nothing but nulls is
+ * empty too. Every caller that asks "does this filter have a value" has to
+ * agree on this, or one of them reads a staged `[null, null]` as a selection.
+ */
+export const isEmptyFilterValue = (value: unknown) =>
+  value === null ||
+  value === undefined ||
+  (Array.isArray(value) && value.every(item => item === null));
+
 export const checkIsMissingRequiredValue = (
   filter: FilterElement,
   filterState?: FilterState,
@@ -57,14 +70,8 @@ export const checkIsMissingRequiredValue = (
 
   if (!isRequired) return false;
 
-  const value = filterState?.value;
-  const isMissing =
-    value === null ||
-    value === undefined ||
-    (Array.isArray(value) && value.every(item => item === null));
-
   // TODO: this property should be unhardcoded
-  return isMissing;
+  return isEmptyFilterValue(filterState?.value);
 };
 
 export const checkIsValidateError = (dataMask: DataMaskStateWithId) => {
@@ -72,14 +79,61 @@ export const checkIsValidateError = (dataMask: DataMaskStateWithId) => {
   return values.every(value => value.filterState?.validateStatus !== 'error');
 };
 
-export const checkIsApplyDisabled = (
+/**
+ * The required filters that are holding Apply back because they have no value.
+ *
+ * For filters that may have been auto-applied (e.g. requiredFirst filters),
+ * both the selected and the applied state are checked, to avoid false
+ * positives while the filter bar is still initializing.
+ */
+export const getMissingRequiredFilters = (
+  dataMaskSelected: DataMaskStateWithId,
+  dataMaskApplied: DataMaskStateWithId,
+  filters: Filter[],
+) =>
+  filters.filter(filter => {
+    const selectedDataMask = dataMaskSelected?.[filter?.id];
+    const selectedState = selectedDataMask?.filterState;
+    const appliedState = dataMaskApplied?.[filter?.id]?.filterState;
+
+    // If filter has value in selected state, it's not missing
+    if (!isEmptyFilterValue(selectedState?.value)) {
+      return false;
+    }
+
+    // If filter is not in selected state at all (not initialized yet),
+    // check if it was auto-applied and has value in applied state
+    // This handles the case where auto-applied filters haven't synced to selected yet
+    if (!selectedDataMask) {
+      if (!isEmptyFilterValue(appliedState?.value)) {
+        return false; // Not missing, it's auto-applied
+      }
+    }
+
+    // Otherwise, check if it's actually a required filter with missing value
+    // This includes cases where user explicitly cleared the value
+    // (selectedDataMask exists but value is undefined)
+    return checkIsMissingRequiredValue(filter, selectedState);
+  });
+
+/**
+ * Whether Apply is blocked by the filters, and which required filters are
+ * blocking it.
+ *
+ * Both answers come from one pass so they cannot disagree: the set of filters
+ * whose required values are checked depends on where the pending changes are,
+ * and a caller that wants to name the blockers has to use the same set.
+ *
+ * `missingRequiredFilters` is empty when there is nothing staged to apply,
+ * since "these filters need a value before the changes can be applied" would
+ * then describe changes that do not exist.
+ */
+export const getApplyState = (
   dataMaskSelected: DataMaskStateWithId,
   dataMaskApplied: DataMaskStateWithId,
   filtersInScope: Filter[],
   allFilters?: Filter[],
-) => {
-  if (!checkIsValidateError(dataMaskSelected)) return true;
-
+): { isDisabled: boolean; missingRequiredFilters: Filter[] } => {
   const selectedExtraFormData = getOnlyExtraFormData(dataMaskSelected);
   const appliedExtraFormData = getOnlyExtraFormData(dataMaskApplied);
 
@@ -91,9 +145,6 @@ export const checkIsApplyDisabled = (
     appliedExtraFormData,
     { ignoreUndefined: true },
   );
-
-  // If no changes at all, Apply should be disabled
-  if (dataEqual) return true;
 
   // Determine which filters to validate for required values
   const inScopeFilterIds = new Set(filtersInScope.map(f => f.id));
@@ -121,35 +172,34 @@ export const checkIsApplyDisabled = (
     ? allFilters
     : filtersInScope;
 
-  // Check if any required filter is missing a value
-  // For filters that may have been auto-applied (e.g., requiredFirst filters),
-  // check both selected and applied states to avoid false positives during initialization
-  const hasMissingRequiredFilter = filtersToValidateRequired.some(filter => {
-    const selectedDataMask = dataMaskSelected?.[filter?.id];
-    const selectedState = selectedDataMask?.filterState;
-    const appliedState = dataMaskApplied?.[filter?.id]?.filterState;
-
-    // If filter has value in selected state, it's not missing
-    if (selectedState?.value !== null && selectedState?.value !== undefined) {
-      return false;
-    }
-
-    // If filter is not in selected state at all (not initialized yet),
-    // check if it was auto-applied and has value in applied state
-    // This handles the case where auto-applied filters haven't synced to selected yet
-    if (!selectedDataMask) {
-      if (appliedState?.value !== null && appliedState?.value !== undefined) {
-        return false; // Not missing, it's auto-applied
-      }
-    }
-
-    // Otherwise, check if it's actually a required filter with missing value
-    // This includes cases where user explicitly cleared the value (selectedDataMask exists but value is undefined)
-    return checkIsMissingRequiredValue(filter, selectedState);
-  });
-
-  return hasMissingRequiredFilter;
+  // Check if any required filter is missing a value. The error that comes with
+  // it is drawn on the control, which may be folded away under "More filters",
+  // so Apply is the only place left to say which filter it belongs to.
+  const missingRequiredFilters = dataEqual
+    ? []
+    : getMissingRequiredFilters(
+        dataMaskSelected,
+        dataMaskApplied,
+        filtersToValidateRequired,
+      );
+  return {
+    isDisabled:
+      // If no changes at all, Apply should be disabled
+      dataEqual ||
+      !checkIsValidateError(dataMaskSelected) ||
+      missingRequiredFilters.length > 0,
+    missingRequiredFilters,
+  };
 };
+
+export const checkIsApplyDisabled = (
+  dataMaskSelected: DataMaskStateWithId,
+  dataMaskApplied: DataMaskStateWithId,
+  filtersInScope: Filter[],
+  allFilters?: Filter[],
+) =>
+  getApplyState(dataMaskSelected, dataMaskApplied, filtersInScope, allFilters)
+    .isDisabled;
 
 const chartsVerboseMapSelector = createSelector(
   [
@@ -236,6 +286,11 @@ export const getAppliedFilterLogPayload = (
       },
     ];
   });
+
+// Only `true` marks a filter as required first. Stored dashboard metadata can
+// hold other values (e.g. `{}`), which must not count as enabled.
+export const isRequiredFirst = (filter: Pick<Filter, 'requiredFirst'>) =>
+  filter.requiredFirst === true;
 
 export const FILTER_BAR_TEST_ID = 'filter-bar';
 export const getFilterBarTestId = testWithId(FILTER_BAR_TEST_ID);

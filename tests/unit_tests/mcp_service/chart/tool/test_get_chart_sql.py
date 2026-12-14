@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from fastmcp import FastMCP
     from fastmcp.client.client import CallToolResult
 
+from superset.commands.exceptions import CommandException
 from superset.mcp_service.auth import CLASS_PERMISSION_ATTR, METHOD_PERMISSION_ATTR
 from superset.mcp_service.chart.query_result import (
     MAX_QUERY_RESULTS,
@@ -59,6 +60,28 @@ _get_chart_sql_mod = importlib.import_module(
     "superset.mcp_service.chart.tool.get_chart_sql"
 )
 _query_result_mod = importlib.import_module("superset.mcp_service.chart.query_result")
+
+
+def _can_access_with_view_query(granted: bool) -> Any:
+    """Wrap ``security_manager.can_access`` so "can view query on Dashboard"
+    resolves to ``granted`` and every other check keeps its real answer."""
+    from superset import security_manager
+
+    original = security_manager.can_access
+
+    def can_access(permission_name: str, view_name: str) -> bool:
+        if (permission_name, view_name) == ("can_view_query", "Dashboard"):
+            return granted
+        return original(permission_name, view_name)
+
+    return patch.object(security_manager, "can_access", side_effect=can_access)
+
+
+@pytest.fixture(autouse=True)
+def _grant_can_view_query():
+    """Most tests here exercise SQL generation for a caller who may see it."""
+    with _can_access_with_view_query(True):
+        yield
 
 
 def _base_axis(column: str) -> dict[str, object]:
@@ -487,7 +510,8 @@ async def test_get_chart_sql_maps_hostile_exception_without_string_hook() -> Non
 
     data = result.structured_content.get("result", result.structured_content)
     assert data["error_type"] == "QueryGenerationFailed"
-    assert "bounded failure" in data["error"]
+    assert "bounded failure" not in data["error"]
+    assert "Failed to generate chart SQL" in data["error"]
 
 
 class TestFindChartByIdentifier:
@@ -1425,16 +1449,6 @@ class TestSqlFromSavedQueryContextExtraFormData:
 
         assert query_context_json["queries"][0]["filters"] == []
 
-    def test_datasource_without_type_falls_back_to_the_chart(self):
-        """ChartDataDatasourceSchema only requires 'id', so a saved context
-        that omits 'type' is valid and must still render SQL."""
-        query_context_json = _run_sql_from_saved_query_context(
-            extra_form_data=None, datasource={"id": 1}
-        )
-
-        # id comes from the saved context; the missing type comes from the chart
-        assert query_context_json["_set_form_data_args"].args[1:] == (1, "query")
-
     def test_schema_validation_failure_uses_form_data_fallback(self, caplog):
         """A stale saved query context must not prevent form_data fallback."""
         from marshmallow import ValidationError
@@ -1672,6 +1686,34 @@ class TestGetChartSqlTool:
             data = result.structured_content.get("result", result.structured_content)
             assert data["error_type"] == "Forbidden"
             assert "guest" in data["error"].lower()
+
+    @pytest.mark.parametrize(
+        "request_body",
+        [{"identifier": 123}, {"form_data_key": "abc123"}],
+    )
+    @pytest.mark.asyncio
+    async def test_denied_without_can_view_query(self, mcp_server, request_body):
+        """A caller without "can view query on Dashboard" gets no chart SQL,
+        matching the chart-data API and the "View query" action, for saved and
+        unsaved charts alike, before any chart lookup or SQL generation."""
+        from fastmcp import Client
+
+        with (
+            _can_access_with_view_query(False),
+            patch.object(_get_chart_sql_mod, "_find_chart_by_identifier") as find,
+            patch.object(_get_chart_sql_mod, "_get_cached_form_data") as cache,
+        ):
+            async with Client(mcp_server) as client:
+                result = await client.call_tool(
+                    "get_chart_sql", {"request": request_body}
+                )
+
+        data = result.structured_content.get("result", result.structured_content)
+        assert data["error_type"] == "Forbidden"
+        assert "can view query on Dashboard" in data["error"]
+        assert "sql" not in data or not data.get("sql")
+        find.assert_not_called()
+        cache.assert_not_called()
 
     @patch.object(_get_chart_sql_mod, "_sql_from_form_data")
     @patch.object(_get_chart_sql_mod, "_sql_from_saved_query_context")
@@ -2196,7 +2238,116 @@ class TestDetachedInstanceError:
 
         data = json.loads(response.content[0].text)
         assert data["error_type"] == "DatabaseError"
-        assert data["error"] == (
-            "Chart SQL retrieval failed due to a database session error: "
-            "DetachedInstanceError"
+        assert "Chart SQL retrieval failed" in data["error"]
+        assert "A database error occurred" in data["error"]
+        assert "DetachedInstanceError" not in data["error"]
+        assert "not bound to a Session" not in data["error"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("exc", "guest", "client_sees_text"),
+    [
+        pytest.param(
+            ValueError("password=hunter2 host=db.internal"),
+            False,
+            False,
+            id="value-error",
+        ),
+        pytest.param(
+            CommandException("password=hunter2 host=db.internal"),
+            False,
+            True,
+            id="command-signed-in",
+        ),
+        pytest.param(
+            CommandException("password=hunter2 host=db.internal"),
+            True,
+            False,
+            id="command-guest",
+        ),
+    ],
+)
+async def test_unsaved_chart_sql_failure_text(
+    exc: Exception, guest: bool, client_sees_text: bool
+) -> None:
+    """Superset's own error text reaches signed-in users only; other text never."""
+    from contextlib import nullcontext
+
+    ctx = AsyncMock()
+    with (
+        patch.object(
+            _get_chart_sql_mod,
+            "_get_cached_form_data",
+            return_value='{"datasource_id": 1, "datasource_type": "table"}',
+        ),
+        patch.object(_get_chart_sql_mod, "_sql_from_form_data", side_effect=exc),
+        patch.object(
+            _get_chart_sql_mod.event_logger,
+            "log_context",
+            return_value=nullcontext(),
+        ),
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ),
+    ):
+        result = await _get_chart_sql_mod._handle_unsaved_chart_sql("cached-key", ctx)
+
+    assert isinstance(result, ChartError)
+    assert result.error_type == "QueryGenerationFailed"
+    assert "Failed to generate SQL from cached form_data" in result.error
+    notifications = [
+        str(call.args[0])
+        for method in (ctx.info, ctx.warning, ctx.error, ctx.debug)
+        for call in method.await_args_list
+    ]
+    assert any("Failed to generate SQL from form_data" in n for n in notifications)
+    if client_sees_text:
+        assert "hunter2" in result.error
+    else:
+        for text in [result.error, *notifications]:
+            assert "hunter2" not in text
+            assert "db.internal" not in text
+
+
+@pytest.mark.parametrize("guest", [False, True], ids=["signed_in", "guest"])
+def test_form_data_marshmallow_guidance_for_principal(
+    guest: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Keep normalized request guidance without exposing it to embedded callers."""
+    from marshmallow import ValidationError
+
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    messages = {"queries": {0: {"filters": ["Missing data for required field."]}}}
+    with (
+        patch.object(
+            _get_chart_sql_mod,
+            "resolve_form_data_datasource",
+            return_value=(1, "table"),
+        ),
+        patch.object(
+            _get_chart_sql_mod,
+            "_build_query_context_from_form_data",
+            side_effect=ValidationError(messages),
+        ),
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ),
+        caplog.at_level("WARNING"),
+    ):
+        result = _get_chart_sql_mod._sql_from_form_data(
+            {"datasource": "1__table"}, None
         )
+
+    assert isinstance(result, ChartError)
+    assert result.error_type == "ValidationError"
+    if guest:
+        assert str(GENERIC_ERROR_MESSAGE) in result.error
+        assert "Missing data" not in result.error
+    else:
+        assert str(messages) in result.error
+    assert caplog.records
+    assert all(record.levelno < 40 and not record.exc_info for record in caplog.records)

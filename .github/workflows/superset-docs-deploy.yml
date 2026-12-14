@@ -25,6 +25,7 @@ permissions:
 jobs:
   config:
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     outputs:
       has-secrets: ${{ steps.check.outputs.has-secrets }}
     steps:
@@ -49,6 +50,7 @@ jobs:
   # blocking or being blocked by anything.
   check-freshness:
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     outputs:
       is-current: ${{ steps.check.outputs.is-current }}
     steps:
@@ -109,10 +111,6 @@ jobs:
       group: docs-deploy-asf-site
       cancel-in-progress: false
     steps:
-      - uses: Kesin11/actions-timeline@460b1f8a750077029ad3589824d371b200e91dcf # v3.2.1
-        with:
-          expand-composite-actions: true
-
       - name: "Checkout ${{ github.event.workflow_run.head_sha || github.sha }}"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -130,7 +128,7 @@ jobs:
           distribution: "zulu"
           java-version: "21"
       - name: Install Graphviz
-        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
+        uses: awalsh128/cache-apt-pkgs-action@54581a8d1a80cd2e5c3a14980b06d1d12531a9a0 # v2.0.1
         with:
           packages: graphviz
           version: 1.0

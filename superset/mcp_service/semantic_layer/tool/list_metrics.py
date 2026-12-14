@@ -212,7 +212,7 @@ def _collect_view_metrics(
                     source="external",
                     **compatible_support[dim_name],
                 )
-                for dim_name in compatible_support
+                for dim_name in sorted(compatible_support)
             ]
         view_metrics.append(
             MetricInfo(

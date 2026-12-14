@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 #: The FAB resources whose read permission admits a viewer to the shell.
 #: Must stay in step with ARCHIVED_TYPES on the client, which offers each
 #: viewer only the types they can read.
-_ADMITTING_RESOURCES = ("Chart", "Dashboard", "Dataset")
+_ADMITTING_RESOURCES = ("Chart", "Dashboard", "Dataset", "SemanticView")
 
 
 def can_access_recently_archived() -> bool:

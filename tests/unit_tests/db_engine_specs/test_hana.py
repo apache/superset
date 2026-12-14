@@ -43,3 +43,16 @@ def test_convert_dttm(
     from superset.db_engine_specs.hana import HanaEngineSpec as spec  # noqa: N813
 
     assert_convert_dttm(spec, target_type, expected_result, dttm)
+
+
+def test_epoch_to_dttm() -> None:
+    from superset.db_engine_specs.hana import HanaEngineSpec as spec  # noqa: N813
+
+    assert (
+        spec.epoch_to_dttm().format(col="ts")
+        == "ADD_SECONDS(TO_TIMESTAMP('1970-01-01 00:00:00'), ts)"
+    )
+    assert (
+        spec.epoch_ms_to_dttm().format(col="ts")
+        == "ADD_SECONDS(TO_TIMESTAMP('1970-01-01 00:00:00'), (ts/1000))"
+    )

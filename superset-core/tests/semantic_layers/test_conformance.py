@@ -1056,3 +1056,205 @@ def test_query_operands_bind_by_catalog_identity(
             SemanticProviderConformance().test_query_outputs(
                 "grain", semantic_view, cases
             )
+
+
+@pytest.mark.parametrize(
+    "semantics, code, accepted",
+    [
+        ("range_raw", "UNALIGNED_TIME_RANGE", True),
+        ("range_raw", "UNSUPPORTED_QUERY", True),
+        ("range_raw", "INVALID_QUERY", False),
+        ("equals_bucket", "UNALIGNED_TIME_RANGE", False),
+        ("in_bucket", "UNALIGNED_TIME_RANGE", False),
+    ],
+)
+def test_grained_filter_refusal_codes(
+    semantic_view: "QueryView",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    monkeypatch: pytest.MonkeyPatch,
+    semantics: str,
+    code: str,
+    accepted: bool,
+) -> None:
+    """A provider that cannot answer a range off its buckets may say so.
+
+    ``UNALIGNED_TIME_RANGE`` is a valid refusal of a range leaf only; equality
+    and membership still compare bucket labels, so it does not excuse them.
+    """
+    from superset_core.semantic_layers.errors import SemanticQueryRejectedError
+
+    get_table: Callable[[SemanticQuery], SemanticResult] = semantic_view.get_table
+
+    assert not semantic_query_cases["grain"][0].filters
+
+    def refusing(query: SemanticQuery) -> SemanticResult:
+        # Refuse only the kit's grained leaf; its native probe is answered.
+        if any(
+            isinstance(item, Filter)
+            and isinstance(item.column, DimensionSelection)
+            and item.column.grain is not None
+            for item in query.filters or set()
+        ):
+            raise SemanticQueryRejectedError(code)
+        return get_table(query)
+
+    monkeypatch.setattr(semantic_view, "get_table", refusing)
+    check: Callable[[], None] = partial(
+        SemanticProviderConformance().test_grained_filter_semantics,
+        semantics,
+        semantic_view,
+        semantic_query_cases,
+    )
+    if accepted:
+        check()
+    else:
+        with pytest.raises(AssertionError, match="may only be refused"):
+            check()
+
+
+@pytest.mark.parametrize("code", ["UNALIGNED_TIME_RANGE", "UNSUPPORTED_QUERY"])
+def test_range_raw_native_probe_may_be_refused(
+    semantic_view: "QueryView",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    monkeypatch: pytest.MonkeyPatch,
+    code: str,
+) -> None:
+    """A provider that groups natively may still compare ranges only by period.
+
+    Native grouping does not mean raw-precision ranges: a month-only metric can
+    group by its native member yet refuse a mid-month native range bound too.
+    """
+    from superset_core.semantic_layers.errors import SemanticQueryRejectedError
+
+    get_table: Callable[[SemanticQuery], SemanticResult] = semantic_view.get_table
+
+    def refusing(query: SemanticQuery) -> SemanticResult:
+        if query.filters:
+            raise SemanticQueryRejectedError(code)
+        return get_table(query)
+
+    monkeypatch.setattr(semantic_view, "get_table", refusing)
+    SemanticProviderConformance().test_grained_filter_semantics(
+        "range_raw", semantic_view, semantic_query_cases
+    )
+
+
+def _without_native_selection(
+    semantic_view: "QueryView", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Make the query's metrics answer only whole months, so no native probe runs."""
+    compatible: Callable[..., set[Dimension]] = semantic_view.get_compatible_dimensions
+
+    def months_only(*args: object) -> set[Dimension]:
+        return {
+            replace(
+                dimension,
+                allows_default_grain=False,
+                omitted_grain=Grains.MONTH,
+                ungrained_filter=Grains.MONTH,
+            )
+            if dimension.name == "occurred"
+            else dimension
+            for dimension in compatible(*args)
+        }
+
+    monkeypatch.setattr(semantic_view, "get_compatible_dimensions", months_only)
+
+
+def test_range_raw_without_native_reference_still_compares_raw_values(
+    semantic_view: "QueryView",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A correct provider passes when the kit cannot probe the native member."""
+    _without_native_selection(semantic_view, monkeypatch)
+    SemanticProviderConformance().test_grained_filter_semantics(
+        "range_raw", semantic_view, semantic_query_cases
+    )
+
+
+def test_range_raw_rejects_whole_bucket_retention_without_native_reference(
+    semantic_view: "QueryView",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Comparing truncated values keeps the whole first bucket; the kit must fail it."""
+    _without_native_selection(semantic_view, monkeypatch)
+    get_table: Callable[[SemanticQuery], SemanticResult] = semantic_view.get_table
+
+    def whole_buckets(query: SemanticQuery) -> SemanticResult:
+        # Every row is in or after the first bucket, so ignoring a bound inside
+        # it is exactly what truncating both sides of ``>=`` would return.
+        return get_table(
+            replace(
+                query,
+                filters={
+                    item
+                    for item in query.filters or set()
+                    if not (
+                        isinstance(item, Filter)
+                        and isinstance(item.column, DimensionSelection)
+                        and item.column.grain is not None
+                        and item.operator == Operator.GREATER_THAN_OR_EQUAL
+                    )
+                }
+                or None,
+            )
+        )
+
+    monkeypatch.setattr(semantic_view, "get_table", whole_buckets)
+    with pytest.raises(AssertionError, match="range_raw"):
+        SemanticProviderConformance().test_grained_filter_semantics(
+            "range_raw", semantic_view, semantic_query_cases
+        )
+
+
+def test_late_bound_uses_the_first_bucket_end_when_buckets_are_sparse() -> None:
+    """January and March buckets: the bound must fall in January, not February."""
+    from superset_core.semantic_layers import testing
+
+    occurred: Dimension = Dimension(
+        "private-day", "occurred", pa.date32(), grains=frozenset({Grains.MONTH})
+    )
+    month: DimensionSelection = DimensionSelection(occurred, Grains.MONTH)
+    total: Metric = Metric("total", "total", pa.int64(), definition="SUM(amount)")
+    query: SemanticQuery = SemanticQuery([total], [month])
+    expected: pa.Table = pa.table(
+        {
+            "occurred": pa.array(
+                [date(2026, 1, 1), date(2026, 3, 1)], type=pa.date32()
+            ),
+            "total": [9, 20],
+        }
+    )
+
+    class Truncating:
+        """Compares month starts on both sides, so it keeps January whole."""
+
+        def get_table(self, query: SemanticQuery) -> SemanticResult:
+            leaf: Filter
+            (leaf,) = [
+                item for item in query.filters or set() if isinstance(item, Filter)
+            ]
+            assert isinstance(leaf.value, date)
+            bound: date = leaf.value.replace(day=1)
+            return SemanticResult(
+                requests=[],
+                results=expected.filter(
+                    pa.array(
+                        [
+                            start >= bound
+                            for start in [date(2026, 1, 1), date(2026, 3, 1)]
+                        ]
+                    )
+                ),
+            )
+
+    with pytest.raises(AssertionError, match="range_raw"):
+        testing._assert_late_bound_trims_bucket(
+            Truncating(),
+            query,
+            expected,
+            month,
+            [date(2026, 1, 1), date(2026, 3, 1)],
+        )

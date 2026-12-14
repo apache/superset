@@ -21,7 +21,10 @@ from datetime import date
 import pyarrow as pa
 import pytest
 from superset_core.semantic_layers import types
-from superset_core.semantic_layers.errors import SemanticQueryRejectedError
+from superset_core.semantic_layers.errors import (
+    SemanticQueryErrorCode,
+    SemanticQueryRejectedError,
+)
 
 pytest_plugins: list[str] = ["superset_core.semantic_layers.testing"]
 
@@ -88,6 +91,43 @@ def test_filter_default_is_independent_of_grouping_default() -> None:
         types.DimensionSelection(dimension, types.Grains.MONTH).grain
         == types.Grains.MONTH
     )
+
+
+def test_catalog_binding_refuses_with_one_code() -> None:
+    """Unknown, widened, forged and ambiguous operands share one rejection code."""
+    catalog: types.Dimension = types.Dimension(
+        "id",
+        "time",
+        pa.timestamp("us"),
+        grains=frozenset({types.Grains.MONTH}),
+        allows_default_grain=False,
+        omitted_grain=types.Grains.MONTH,
+        ungrained_filter=types.Grains.MONTH,
+    )
+    widened: types.Dimension = replace(
+        catalog,
+        grains=frozenset({types.Grains.DAY, types.Grains.MONTH}),
+        allows_default_grain=True,
+    )
+    selection: types.DimensionSelection
+    candidates: list[types.Dimension]
+    for selection, candidates in [
+        (types.DimensionSelection(replace(widened, id="other")), [catalog]),
+        (types.DimensionSelection(widened, types.Grains.DAY), [catalog]),
+        (types.DimensionSelection(widened), [catalog]),
+        (
+            types.DimensionSelection(catalog, types.Grains.MONTH),
+            [catalog, replace(catalog, definition="twin")],
+        ),
+        # Two provider ids under one name are ambiguous, whichever is selected.
+        (
+            types.DimensionSelection(catalog, types.Grains.MONTH),
+            [catalog, replace(catalog, id="twin-id")],
+        ),
+    ]:
+        with pytest.raises(SemanticQueryRejectedError) as refused:
+            types.catalog_selection(selection, candidates)
+        assert refused.value.code is SemanticQueryErrorCode.INVALID_QUERY
 
 
 def test_unknown_explicit_support_is_not_unlimited() -> None:
@@ -268,10 +308,10 @@ def test_selected_month_reaches_aggregation_with_independent_raw_bound(
     }
 
 
-def test_example_refuses_bucket_filter_it_cannot_render(
+def test_example_grained_range_compares_raw_and_refuses_what_it_cannot_render(
     semantic_layer_registration: None,
 ) -> None:
-    """An explicit bucket predicate must never run as a raw bound."""
+    """A month-grained >= Feb 5 keeps Feb 5-7 rows, not the whole of February."""
     from conformance_provider import Backend, QueryView
 
     view: QueryView = QueryView(Backend())
@@ -281,14 +321,26 @@ def test_example_refuses_bucket_filter_it_cannot_render(
     month: types.DimensionSelection = types.DimensionSelection(
         occurred, types.Grains.MONTH
     )
+    total: types.Metric = next(m for m in view.get_metrics() if m.name == "total")
     bound: types.Filter = types.Filter(
         types.PredicateType.WHERE,
         month,
         types.Operator.GREATER_THAN_OR_EQUAL,
         date(2026, 2, 5),
     )
+    result: types.SemanticResult = view.get_table(
+        types.SemanticQuery([total], [month], filters={bound})
+    )
+    # Source rows on or after Feb 5: 5 + 1 + 6; the whole month would be 20.
+    assert result.results.to_pydict() == {
+        "occurred": [date(2026, 2, 1)],
+        "total": [12],
+    }
+    pattern: types.Filter = types.Filter(
+        types.PredicateType.WHERE, month, types.Operator.LIKE, "2026-02%"
+    )
     with pytest.raises(SemanticQueryRejectedError):
-        view.get_table(types.SemanticQuery([], [month], filters={bound}))
+        view.get_table(types.SemanticQuery([total], [month], filters={pattern}))
 
 
 def test_catalog_membership_uses_identity_and_checks_provider_support() -> None:

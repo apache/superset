@@ -36,7 +36,10 @@ from superset.commands.semantic_layer.exceptions import (
     SemanticViewNotFoundError,
     SemanticViewUpdateFailedError,
 )
-from superset.commands.semantic_layer.utils import validate_configuration
+from superset.commands.semantic_layer.utils import (
+    twin_error,
+    validate_configuration,
+)
 from superset.commands.utils import current_user_can_modify_object
 from superset.daos.semantic_layer import SemanticLayerDAO, SemanticViewDAO
 from superset.exceptions import SupersetSecurityException
@@ -108,6 +111,8 @@ class UpdateSemanticViewCommand(BaseCommand):
         if not current_user_can_modify_object(self._model):
             raise SemanticViewForbiddenError()
 
+        if not {"name", "configuration"} & self._properties.keys():
+            return
         name: str = self._properties.get("name", self._model.name)
         layer_uuid: str = str(self._model.semantic_layer_uuid)
         configuration: dict[str, Any] = (
@@ -126,9 +131,12 @@ class UpdateSemanticViewCommand(BaseCommand):
             layer_uuid=layer_uuid,
             configuration=configuration,
         ):
-            raise ValueError(
+            raise twin_error(
+                SemanticViewDAO.find_twin(
+                    name, layer_uuid, configuration, str(self._model.uuid)
+                ),
                 f"A semantic view with name '{name}' and the same "
-                "configuration already exists in this semantic layer."
+                "configuration already exists in this semantic layer.",
             )
 
     @staticmethod
@@ -219,6 +227,11 @@ class UpdateSemanticLayerCommand(BaseCommand):
         name = self._properties.get("name")
         if name and not SemanticLayerDAO.validate_update_uniqueness(self._uuid, name):
             raise SemanticLayerInvalidError(f"Name already exists: {name}")
+        if name and name != self._model.name:
+            # A rename rewrites every view's permission. Lock the layer, then
+            # its views, before the flush touches permission rows, so the lock
+            # order matches view writes, layer delete and purge.
+            SemanticLayerDAO.lock_with_views(self._model.uuid)
 
         if isinstance(self._properties.get("configuration"), dict):
             self._properties["configuration"] = _unmask_configuration(

@@ -43,7 +43,7 @@ import AnnotationLayerModal from 'src/features/annotationLayers/AnnotationLayerM
 import { AnnotationLayerObject } from 'src/features/annotationLayers/types';
 import { QueryObjectColumns } from 'src/views/CRUD/types';
 import { Icons } from '@superset-ui/core/components/Icons';
-import { ensureAppRoot, navigateTo } from 'src/utils/navigationUtils';
+import { ensureAppRoot } from 'src/utils/navigationUtils';
 import { WIDER_DROPDOWN_WIDTH } from 'src/components/ListView/utils';
 
 const PAGE_SIZE = 25;
@@ -63,6 +63,7 @@ function AnnotationLayersList({
   addSuccessToast,
   user,
 }: AnnotationLayersListProps) {
+  const history = useHistory();
   const {
     state: {
       loading,
@@ -294,8 +295,8 @@ function AnnotationLayersList({
     buttonIcon: <Icons.PlusOutlined iconSize="m" />,
   };
 
-  const onLayerAdd = (id?: number) => {
-    navigateTo(`/annotationlayer/${id}/annotation`);
+  const onLayerAdd = (id: number) => {
+    history.push(`/annotationlayer/${id}/annotation`);
   };
 
   const onModalHide = () => {

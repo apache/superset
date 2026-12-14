@@ -323,6 +323,7 @@ def test_update_semantic_layer_duplicate_name(mocker: MockerFixture) -> None:
     )
     dao.find_by_uuid.return_value = mock_model
     dao.validate_update_uniqueness.return_value = False
+    dao.find_twin.return_value = None
 
     mocker.patch(
         "superset.commands.semantic_layer.update.current_user_can_modify_object",
@@ -500,6 +501,7 @@ def test_update_uniqueness_same_config_same_name_fails(
     )
     dao.find_by_id.return_value = mock_model
     dao.validate_update_uniqueness.return_value = False
+    dao.find_twin.return_value = None
 
     mocker.patch(
         "superset.commands.semantic_layer.update.current_user_can_modify_object",

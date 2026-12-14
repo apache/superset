@@ -427,7 +427,7 @@ test('temporal drill sends the same bucket filter to the query, CSV and Explore'
     await screen.findByRole('button', { name: 'Download' }),
   );
   await userEvent.click(await screen.findByText('Export to CSV'));
-  const exported = exportChartMock.mock.lastCall[0];
+  const [exported] = exportChartMock.mock.lastCall;
   expect(exported.resultFormat).toBe('csv');
   expect(exported.formData.adhoc_filters).toEqual(
     drilledFormData.adhoc_filters,
@@ -683,6 +683,28 @@ test('render breadcrumbs', async () => {
   // eslint-disable-next-line jest-dom/prefer-in-document
   expect(newBreadcrumbItems).toHaveLength(1);
   expect(within(newBreadcrumbItems[0]).getByText('gender')).toBeInTheDocument();
+});
+
+test('breadcrumb items keep the same DOM node across re-renders', async () => {
+  await renderModal({
+    column: { column_name: 'name', verbose_name: null },
+    drillByConfig: {
+      filters: [{ col: 'gender', op: '==', val: 'boy' }],
+      groupbyFieldName: 'groupby',
+    },
+  });
+
+  const breadcrumbItems = screen.getAllByTestId('drill-by-breadcrumb-item');
+  expect(breadcrumbItems).toHaveLength(2);
+  const [firstBreadcrumb] = breadcrumbItems;
+
+  // Switch the display mode to force a re-render of the modal.
+  const tableRadio = screen.getByRole('radio', { name: /table/i });
+  await userEvent.click(tableRadio.closest('label') ?? tableRadio);
+
+  const newBreadcrumbItems = screen.getAllByTestId('drill-by-breadcrumb-item');
+  expect(newBreadcrumbItems).toHaveLength(2);
+  expect(newBreadcrumbItems[0]).toBe(firstBreadcrumb);
 });
 
 test('should render "Edit chart" as disabled without can_explore permission', async () => {

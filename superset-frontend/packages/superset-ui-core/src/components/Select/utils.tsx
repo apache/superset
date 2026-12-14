@@ -21,7 +21,13 @@ import { ensureIsArray } from '@superset-ui/core';
 import { ReactElement, RefObject } from 'react';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { LabeledValue as AntdLabeledValue, SELECT_ALL_VALUE } from '.';
-import { StyledHelperText, StyledLoadingText, StyledSpin } from './styles';
+import {
+  StyledBulkActionsContainer,
+  StyledHelperText,
+  StyledLoadingText,
+  StyledSpin,
+} from './styles';
+import { Button } from '../Button';
 import { CustomLabeledValue, RawValue, SelectOptionsType, V } from './types';
 
 export function isObject(value: unknown): value is Record<string, unknown> {
@@ -83,6 +89,22 @@ export function isEqual(
     return trimmedA.length > 0 && trimmedA === trimmedB;
   }
   return false;
+}
+
+/**
+ * Checks whether assigning `nextValue` in single-select mode changes the
+ * current selection, distinguishing an empty selection (`null`/`undefined`)
+ * from selecting an option whose underlying value is `null`.
+ */
+export function hasSingleValueChanged(
+  nextValue: V | CustomLabeledValue,
+  currentValue: V | CustomLabeledValue,
+): boolean {
+  return (
+    currentValue === undefined ||
+    currentValue === null ||
+    !isEqual(nextValue, currentValue, 'value')
+  );
 }
 
 export function getOption(
@@ -223,6 +245,7 @@ export const dropDownRenderHelper = (
   helperText: string | undefined,
   errorComponent?: JSX.Element,
   bulkSelectComponents?: JSX.Element,
+  onDone?: () => void,
 ) => {
   if (!isDropdownVisible) {
     originNode.ref?.current?.scrollTo({ top: 0 });
@@ -258,7 +281,26 @@ export const dropDownRenderHelper = (
         <StyledHelperText role="note">{helperText}</StyledHelperText>
       )}
       {accessibilityNode}
-      {bulkSelectComponents}
+      {(bulkSelectComponents || onDone) && (
+        <StyledBulkActionsContainer justify="center" gap="small" wrap>
+          {bulkSelectComponents}
+          {onDone && (
+            <Button
+              type="link"
+              buttonStyle="link"
+              buttonSize="xsmall"
+              // Keep focus on the select input while clicking.
+              onMouseDown={e => e.preventDefault()}
+              onClick={e => {
+                e.stopPropagation();
+                onDone();
+              }}
+            >
+              {t('Done')}
+            </Button>
+          )}
+        </StyledBulkActionsContainer>
+      )}
     </>
   );
 };

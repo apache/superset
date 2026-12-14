@@ -152,14 +152,19 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     isOverflowingFilterBar = false,
     hovered: isControlHovered = false,
     displayFormat,
+    customTimePresets,
   } = props;
   const defaultTimeFilter = useDefaultTimeFilter();
 
   const value = props.value ?? defaultTimeFilter;
+  const placeholder = props.value == null ? props.placeholder : undefined;
   const [actualTimeRange, setActualTimeRange] = useState<string>(value);
 
   const [show, setShow] = useState<boolean>(false);
-  const guessedFrame = useMemo(() => guessFrame(value), [value]);
+  const guessedFrame = useMemo(
+    () => guessFrame(value, customTimePresets),
+    [value, customTimePresets],
+  );
   const [frame, setFrame] = useState<FrameType>(guessedFrame);
   const [lastFetchedTimeRange, setLastFetchedTimeRange] = useState(value);
   const [timeRangeValue, setTimeRangeValue] = useState(value);
@@ -323,7 +328,11 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
       />
       {frame !== 'No filter' && <Divider />}
       {frame === 'Common' && (
-        <CommonFrame value={timeRangeValue} onChange={setTimeRangeValue} />
+        <CommonFrame
+          value={timeRangeValue}
+          onChange={setTimeRangeValue}
+          customTimePresets={customTimePresets}
+        />
       )}
       {frame === 'Calendar' && (
         <CalendarFrame value={timeRangeValue} onChange={setTimeRangeValue} />
@@ -426,9 +435,9 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
             name={name}
             aria-labelledby={`filter-name-${props.name}`}
             aria-describedby={`date-label-${props.name}`}
-            label={actualTimeRange}
+            label={placeholder ?? actualTimeRange}
             isActive={show}
-            isPlaceholder={actualTimeRange === NO_TIME_RANGE}
+            isPlaceholder={!!placeholder || actualTimeRange === NO_TIME_RANGE}
             ref={labelRef}
           />
         </span>

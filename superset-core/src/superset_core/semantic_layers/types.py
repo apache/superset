@@ -35,11 +35,42 @@ from superset_core.semantic_layers.errors import (
 @dataclass(frozen=True)
 class Grain:
     """
-    Represents a time grain (e.g., day, month, year).
+    A bucketing a dimension can be grouped or filtered at (e.g. day, month).
+
+    Identity is the whole ``representation`` string: two grains are equal exactly
+    when their representations are equal, and ``name`` is display-only. Cache
+    keys, saved selections and API payloads carry the representation.
+
+    Grammar:
+
+    * An unprefixed representation is an ISO 8601 duration (``"P1D"``,
+      ``"P1M"``). It means the provider's calendar bucket of that length.
+    * A prefixed form ``<kind>:<name>`` (for example ``calendar:fiscal_year``)
+      is reserved for named calendars and other bucket kinds. It is not valid
+      yet: providers must not emit it, and the constructor rejects it.
+    * ``native`` and ``reject`` are never grain representations; they are the
+      ``GrainDefault`` values.
+
+    The constructor parses every representation as an ISO duration, so the
+    reserved prefixed form cannot be constructed until it is defined. Superset's
+    week-start time grain keys (for example ``1969-12-28T00:00:00Z/P1W``) are
+    not plain durations and are not accepted here; how they map onto this
+    grammar is still open.
+
+    Calendar semantics: a bucket's value (its label in results and in equality
+    filters) is the period start, in the dimension's type. The week anchor is
+    provider-defined and must be documented by the provider; ISO weeks starting
+    on Monday are the recommended convention.
+
+    The grain contract does not define time-zone or DST semantics. Bucket
+    boundaries, the zone used to bucket TIMESTAMP values, and how naive range
+    bounds compare with zone-aware columns follow the provider's own
+    conventions, which the provider declares like its week start.
 
     Attributes:
         name: Human-readable name of the grain (e.g., "Second")
-        representation: ISO 8601 duration (e.g., "PT1S", "P1D", "P1M")
+        representation: The grain identity, an ISO 8601 duration
+            (e.g., "PT1S", "P1D", "P1M")
     """
 
     name: str
@@ -113,12 +144,45 @@ class Dimension:
     ``verbose_name`` is display-only. Dimension and metric names must be unique
     and disjoint. A query returns one column per selected member name.
 
-    ``grains`` contains supported explicit buckets; an empty set grants none.
-    ``allows_default_grain`` independently permits a native, unbucketed operand.
-    ``omitted_grain`` resolves omitted grouping; ``ungrained_filter`` resolves
-    implicit filters and values. Each is NATIVE, REJECT or an allowed grain.
-    Legacy curated catalogs can declare DAY defaults without granting native
-    selection. Explicit raw predicates never inherit these omission defaults.
+    Terms: a *native* operand (``grain=None``) is the provider's own value of
+    the member, with no bucketing added by Superset. A *grained* operand names
+    one of ``grains``.
+
+    * ``grains`` contains supported explicit buckets; an empty set grants none.
+    * ``allows_default_grain`` permits every native operand: grouping, ordering
+      and ranking by the native value, native filter leaves and native value
+      lookups. When it is false only grained operands are accepted.
+    * ``omitted_grain`` resolves a grouping request that names no grain:
+      NATIVE (only when ``allows_default_grain``), REJECT or an allowed grain.
+    * ``ungrained_filter`` resolves the operand of filters the host adds
+      without a grain, such as dashboard time ranges and series-limit bounds,
+      and of value lists: NATIVE (only when ``allows_default_grain``), REJECT
+      or an allowed grain. Range filters take it from the catalog member, so
+      a value narrowed by ``get_compatible_dimensions`` governs only
+      non-range filters; value lists use the catalog member. A provider whose metrics
+      answer a member only by whole periods refuses a range bound inside a
+      period with ``UNALIGNED_TIME_RANGE``, judged from the query's metrics,
+      whatever grain the range leaf carries.
+
+    Filter semantics:
+
+    * Range operators (``>``, ``>=``, ``<``, ``<=``) compare the member's raw
+      value, whatever grain the leaf carries. A dashboard time range on a
+      grain-only member therefore keeps mid-period rows; it never compares
+      bucket starts.
+    * Equality and membership operators on a grained leaf compare bucket
+      labels: the value is a bucket start, as when a user clicks a bucket. On a
+      native leaf they compare the native value.
+    * A provider that cannot render a leaf with these semantics refuses it;
+      a range bound inside a period the metrics answer only whole is refused
+      with ``UNALIGNED_TIME_RANGE``.
+    * Time zone and DST handling (bucket boundaries, the bucketing zone, naive
+      bounds against zone-aware columns) are provider-declared conventions,
+      not part of this contract; see ``Grain``.
+    * Time-axis and series-limit ranges the host adds are half-open
+      ``[start, end)`` datetime bounds, also for DATE members; other
+      time-range filters on a DATE member carry ``date`` values. Explicit
+      native predicates never inherit the omission defaults.
 
     Providers narrow capabilities for selected-metric context before execution.
     Metadata and display labels are excluded from equality; capabilities and
@@ -161,10 +225,15 @@ class Dimension:
 class DimensionSelection:
     """A catalog reference and explicit query bucketing, separate from metadata.
 
-    None requests native behavior, not an omitted host request. The host resolves
-    omission from the declared defaults before constructing this value. Providers
-    must still validate membership and current contextual support against their
-    own catalog; a caller-supplied dimension is not authority to grant support.
+    None requests the native value, not an omitted host request. The host
+    resolves omission from the declared defaults before constructing this value.
+    Providers must still validate membership and current contextual support
+    against their own catalog with ``catalog_selection``; a caller-supplied
+    dimension is not authority to grant support.
+
+    Raises ``TypeError`` when ``dimension`` is not a ``Dimension``, and
+    ``SemanticQueryRejectedError`` with ``UNSUPPORTED_QUERY`` when the grain is
+    outside the supplied dimension's envelope.
     """
 
     dimension: Dimension
@@ -197,13 +266,34 @@ def catalog_selection(
 
     Full Dimension equality is not a membership check: a host can narrow the
     capability envelope. Validate the chosen grain against the catalog instead.
-    Pass context-narrowed metadata when validating a complete query.
+
+    Bind grouping, ordering and ranking operands against the dimensions
+    narrowed for the query's metrics (``get_compatible_dimensions``). Bind
+    range filter operands (``>``, ``>=``, ``<``, ``<=``), which compare raw
+    values, against the full catalog: a time range stays valid on a dimension
+    whose grains the metrics narrow. Every other filter operand, native or
+    grained (equality, membership, pattern and null checks), binds like
+    grouping operands.
+
+    Every refusal (unknown or ambiguous member, unsupported grain, native
+    operand where native selection is not allowed) raises
+    ``SemanticQueryRejectedError`` with ``INVALID_QUERY``, so providers report
+    forged operands consistently.
     """
-    dimension: Dimension
-    for dimension in dimensions:
-        if dimension.name == selection.name and dimension.id == selection.dimension.id:
-            return DimensionSelection(dimension, selection.grain)
-    raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
+    matches: set[Dimension] = {
+        dimension for dimension in dimensions if dimension.name == selection.name
+    }
+    # Unknown or ambiguous names, and an id the provider did not issue, refuse.
+    if len(matches) != 1:
+        raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
+    dimension: Dimension = next(iter(matches))
+    if dimension.id != selection.dimension.id:
+        raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
+    if (selection.grain is None and not dimension.allows_default_grain) or (
+        selection.grain is not None and selection.grain not in dimension.grains
+    ):
+        raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
+    return DimensionSelection(dimension, selection.grain)
 
 
 class AggregationType(str, enum.Enum):

@@ -54,6 +54,19 @@ class SemanticQueryErrorCode(str, Enum):
     UNSUPPORTED_GROUP_OTHERS_METRIC = "UNSUPPORTED_GROUP_OTHERS_METRIC"
     INVALID_FILTER = "INVALID_FILTER"
     INVALID_QUERY = "INVALID_QUERY"
+    # The selection mixes metrics, dimensions or filters the semantic model does
+    # not relate, so the provider cannot combine them in one query.
+    UNRELATED_FIELDS = "UNRELATED_FIELDS"
+    TIME_RANGE_REQUIRED = "TIME_RANGE_REQUIRED"
+    TIME_DIMENSION_REQUIRED = "TIME_DIMENSION_REQUIRED"
+    # A time range bound falls inside a period the metrics can only answer
+    # whole (for example mid-month on a month-grain metric).
+    UNALIGNED_TIME_RANGE = "UNALIGNED_TIME_RANGE"
+    # The query needs result rows past the provider's retrieval limit: an offset
+    # beyond the last row it can return, or result rows that extend past it (not
+    # merely a large requested row limit). A smaller window or narrower query
+    # fixes it.
+    RESULT_LIMIT_EXCEEDED = "RESULT_LIMIT_EXCEEDED"
 
 
 class SemanticQueryRejectedError(Exception):
@@ -97,12 +110,19 @@ class SemanticViewConfigurationError(ValueError):
     """Signal a saved view format that requires explicit field re-selection.
 
     This is a finite recovery signal, not a wrapper for provider diagnostics.
-    Hosts must supply their own fixed, localized message.
+    Hosts must supply their own fixed, localized message. Subclasses must keep
+    the no-argument constructor and must not set ``args``, so the error still
+    survives pickling and copying.
     """
 
     def __init__(self) -> None:
-        super().__init__(
+        # No constructor arguments in ``args``, so pickling and copying rebuild it.
+        super().__init__()
+
+    def __str__(self) -> str:
+        """Return the fixed recovery text."""
+        return (
             "This semantic view configuration version is no longer supported. "
-            "Re-open the view, re-select its fields, and save. If field editing "
-            "is unavailable, delete the view and re-add it."
+            "Ask the semantic view's owner to open it, click Re-select fields "
+            "and save."
         )
