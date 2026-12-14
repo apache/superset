@@ -147,17 +147,17 @@ for how the column should be treated in the Explore workflow:
 - Is the column dimensional?
 - If it's a datetime column, how should Superset parse
   the datetime format? (a Python `strftime` pattern with a year, such as
-  `%Y-%m-%d` for [ISO 8601](https://en.wikipedia.org/wiki/ISO_8601) or
-  `%d/%m/%Y`, or an epoch marker such as `epoch_s`)
+  `%Y-%m-%d` for [ISO 8601](https://en.wikipedia.org/wiki/ISO_8601), or an
+  epoch marker such as `epoch_s`)
 
 :::note
-On a string column with a non-ISO **Datetime format** such as `%d/%m/%Y`, time
-range filters don't compare dates reliably. Without a time grain, which covers
-a chart's usual time range, the column is compared as text, so rows from other
-years can match the range. With a time grain, some databases (PostgreSQL, for
-example) read the filter bounds in their own day and month order. For correct
-range filtering, cast the column to a date or timestamp in a calculated column
-or in the dataset's SQL, and filter on that instead.
+On PostgreSQL, a string column can also use a non-ISO **Datetime format** such
+as `%d/%m/%Y` or `%m/%d/%Y %H:%M`. Superset parses the column with
+`TO_TIMESTAMP` both when it groups by a time grain and when it applies a time
+range filter, so the filter compares dates rather than text. Other databases
+accept ISO 8601 and epoch formats only; for a string column in another layout,
+convert it to a date or timestamp in a calculated column or in the dataset's
+SQL.
 :::
 
 <img src={useBaseUrl('/img/tutorial/tutorial_column_properties.png')} />

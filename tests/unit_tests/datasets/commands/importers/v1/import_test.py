@@ -371,23 +371,16 @@ def test_export_import_round_trip_preserves_metric_folder_membership(
     ]
 
 
-def test_export_import_round_trip_keeps_non_iso_python_date_format(
-    mocker: MockerFixture, session: Session
-) -> None:
-    """
-    A dataset whose temporal string column uses a non-ISO
-    ``python_date_format`` (``%d/%m/%Y``, which PostgreSQL parses with
-    ``TO_TIMESTAMP``) can be exported and imported again: the import schema
-    accepts the exported value and the imported column keeps it.
-    """
+def _export_and_load_non_iso_dataset() -> dict[str, Any]:
+    """Export a ``%d/%m/%Y`` dataset, load it with the import schema, delete it."""
     from superset.commands.dataset.export import ExportDatasetsCommand
-
-    mocker.patch.object(security_manager, "can_access", return_value=True)
 
     engine = db.session.get_bind()
     SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
 
-    source_db = Database(database_name="source_db", sqlalchemy_uri="sqlite://")
+    source_db = Database(
+        database_name="source_db", sqlalchemy_uri="postgresql://u:p@host/source"
+    )
     db.session.add(source_db)
     db.session.flush()
 
@@ -414,18 +407,108 @@ def test_export_import_round_trip_keeps_non_iso_python_date_format(
 
     db.session.delete(sqla_table)
     db.session.flush()
+    loaded["uuid"] = uuid.uuid4()
+    return loaded
 
-    target_db = Database(database_name="target_db", sqlalchemy_uri="sqlite://")
+
+def test_export_import_round_trip_keeps_non_iso_python_date_format(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A PostgreSQL dataset whose temporal string column uses a non-ISO
+    ``python_date_format`` (``%d/%m/%Y``, which PostgreSQL parses with
+    ``TO_TIMESTAMP``) can be exported and imported again: the import schema
+    accepts the exported value and the imported column keeps it.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset()
+
+    target_db = Database(
+        database_name="target_db", sqlalchemy_uri="postgresql://u:p@host/target"
+    )
     db.session.add(target_db)
     db.session.flush()
     loaded["database_id"] = target_db.id
-    loaded["uuid"] = uuid.uuid4()
 
     imported = import_dataset(loaded)
 
     imported_column = next(c for c in imported.columns if c.column_name == "ds")
     assert imported_column.python_date_format == "%d/%m/%Y"
     assert imported_column.is_dttm is True
+
+
+def test_import_rejects_non_iso_python_date_format_on_other_engines(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    Importing that dataset into an engine that can't parse ``%d/%m/%Y`` fails,
+    as it did before non-ISO formats were accepted anywhere.
+    """
+    from superset.commands.importers.exceptions import IncorrectFormatError
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset()
+
+    target_db = Database(database_name="target_db", sqlalchemy_uri="sqlite://")
+    db.session.add(target_db)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    with pytest.raises(IncorrectFormatError, match="python_date_format"):
+        import_dataset(loaded)
+
+
+def test_import_reusing_an_existing_dataset_skips_the_date_format_check(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A chart import reuses an existing dataset (``overwrite=False``) without
+    applying the bundle's columns, so their formats aren't checked against it.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset()
+
+    target_db = Database(database_name="target_db", sqlalchemy_uri="sqlite://")
+    db.session.add(target_db)
+    db.session.flush()
+    existing = SqlaTable(table_name="my_table", database=target_db, uuid=loaded["uuid"])
+    db.session.add(existing)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    assert import_dataset(loaded, overwrite=False) is existing
+
+
+def test_import_overwrite_checks_the_stored_column_type(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    An overwrite keeps the stored column type the bundle omits, so a
+    ``%d/%m/%Y`` format landing on a stored INTEGER column is rejected.
+    """
+    from superset.commands.importers.exceptions import IncorrectFormatError
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    loaded = _export_and_load_non_iso_dataset()
+    del loaded["columns"][0]["type"]
+
+    target_db = Database(
+        database_name="target_db", sqlalchemy_uri="postgresql://u:p@host/target"
+    )
+    db.session.add(target_db)
+    db.session.flush()
+    existing = SqlaTable(
+        table_name="my_table",
+        database=target_db,
+        uuid=loaded["uuid"],
+        columns=[TableColumn(column_name="ds", type="INTEGER")],
+    )
+    db.session.add(existing)
+    db.session.flush()
+    loaded["database_id"] = target_db.id
+
+    with pytest.raises(IncorrectFormatError, match="python_date_format"):
+        import_dataset(loaded, overwrite=True)
 
 
 def test_import_dataset_clone_with_duplicate_child_uuid_gets_fresh_uuid(

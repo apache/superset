@@ -14,9 +14,11 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from typing import Any
+
 import pytest
 
-from superset.daos.dataset import DatasetDAO
+from superset.daos.dataset import DatasetDAO, find_invalid_date_format_column
 
 
 @pytest.mark.parametrize(
@@ -39,3 +41,182 @@ from superset.daos.dataset import DatasetDAO
 )
 def test_validate_python_date_format(dt_format: str, valid: bool) -> None:
     assert DatasetDAO.validate_python_date_format(dt_format) is valid
+
+
+PG = "postgresql://u:p@host/db"
+
+
+@pytest.mark.parametrize(
+    "sqlalchemy_uri,dt_format,column_type,valid",
+    [
+        # PostgreSQL parses non-ISO formats it has a template for...
+        (PG, "%d/%m/%Y", "VARCHAR(10)", True),
+        (PG, "%m/%d/%Y %H:%M", "TEXT", True),
+        (PG, "%d-%b-%Y", "VARCHAR", True),
+        # ...on string columns only, which is where the filter parses them.
+        (PG, "%d/%m/%Y", "INTEGER", False),
+        (PG, "%d%m%Y", "BIGINT", False),
+        (PG, "%d/%m/%Y", None, False),
+        # ...and not a format it can't translate (no ``TO_TIMESTAMP`` for %z).
+        (PG, "%d/%m/%Y %z", "VARCHAR(30)", False),
+        (PG, "%Y-%m-%d", "INTEGER", True),
+        (PG, "epoch_ms", "BIGINT", True),
+        # Other engines keep the ISO-only rule.
+        ("sqlite://", "%d/%m/%Y", "VARCHAR(10)", False),
+        ("mysql://u:p@host/db", "%d/%m/%Y", "VARCHAR(10)", False),
+        ("sqlite://", "%Y-%m-%d", "VARCHAR(10)", True),
+        ("sqlite://", "%G-W%V", "VARCHAR(10)", True),
+        ("sqlite://", "epoch_s", "BIGINT", True),
+    ],
+)
+def test_validate_python_date_format_for_database(
+    sqlalchemy_uri: str, dt_format: str, column_type: str | None, valid: bool
+) -> None:
+    from superset.models.core import Database
+
+    database = Database(database_name="db", sqlalchemy_uri=sqlalchemy_uri)
+    assert (
+        DatasetDAO.validate_python_date_format(dt_format, database, column_type)
+        is valid
+    )
+
+
+def _dataset(sqlalchemy_uri: str, python_date_format: str | None = None) -> Any:
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.core import Database
+
+    return SqlaTable(
+        table_name="events",
+        database=Database(database_name="db", sqlalchemy_uri=sqlalchemy_uri),
+        columns=[
+            TableColumn(
+                id=1,
+                column_name="ds",
+                type="VARCHAR(10)",
+                python_date_format=python_date_format,
+            )
+        ],
+    )
+
+
+def test_find_invalid_date_format_column_uses_stored_type_and_format() -> None:
+    """A partial column update keeps the stored type and format it omits."""
+    dataset = _dataset(PG, "%d/%m/%Y")
+    pg = dataset.database
+
+    assert find_invalid_date_format_column(dataset, [{"id": 1}], pg) is None
+    assert (
+        find_invalid_date_format_column(dataset, [{"id": 1, "type": "INTEGER"}], pg)
+        == "ds"
+    )
+
+
+def test_find_invalid_date_format_column_checks_untouched_columns_on_repoint() -> None:
+    """Columns a repoint leaves alone move with it, so they are checked too."""
+    from superset.models.core import Database
+
+    dataset = _dataset(PG, "%d/%m/%Y")
+    sqlite = Database(database_name="other", sqlalchemy_uri="sqlite://")
+
+    assert find_invalid_date_format_column(dataset, [], sqlite) is None
+    assert (
+        find_invalid_date_format_column(dataset, [], sqlite, include_stored=True)
+        == "ds"
+    )
+
+
+@pytest.mark.parametrize(
+    "sqlalchemy_uri,accepted",
+    [("postgresql://u:p@host/db", True), ("sqlite://", False)],
+)
+def test_update_columns_checks_date_format_against_database(
+    sqlalchemy_uri: str, accepted: bool
+) -> None:
+    """
+    ``DatasetDAO.update_columns`` accepts a non-ISO format only when the
+    dataset's database can parse it.
+    """
+    from unittest.mock import patch
+
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    dataset = SqlaTable(
+        table_name="events",
+        database=Database(database_name="db", sqlalchemy_uri=sqlalchemy_uri),
+    )
+    columns = [
+        {"column_name": "ds", "type": "VARCHAR(10)", "python_date_format": "%d/%m/%Y"}
+    ]
+
+    with patch.object(DatasetDAO, "_upsert_columns", return_value={"ds"}) as upsert:
+        if accepted:
+            assert DatasetDAO.update_columns(dataset, columns) == {"ds"}
+            upsert.assert_called_once()
+        else:
+            with pytest.raises(ValueError, match="python_date_format"):
+                DatasetDAO.update_columns(dataset, columns)
+            upsert.assert_not_called()
+
+
+def test_find_invalid_date_format_column_treats_null_type_as_a_clear() -> None:
+    """An explicit ``type: null`` is what gets written, so it's what's checked."""
+    dataset = _dataset(PG, "%d/%m/%Y")
+
+    assert (
+        find_invalid_date_format_column(
+            dataset, [{"id": 1, "type": None}], dataset.database
+        )
+        == "ds"
+    )
+
+
+def test_find_invalid_date_format_column_matches_by_name_for_overrides() -> None:
+    """
+    An override write (and an import) matches stored columns by name, so the
+    stored type comes from the column with that name, not the payload's id.
+    """
+    from superset.connectors.sqla.models import TableColumn
+
+    dataset = _dataset(PG)
+    dataset.columns.append(TableColumn(id=2, column_name="n", type="INTEGER"))
+    columns = [{"id": 1, "column_name": "n", "python_date_format": "%d/%m/%Y"}]
+
+    assert find_invalid_date_format_column(dataset, columns, dataset.database) is None
+    assert (
+        find_invalid_date_format_column(
+            dataset, columns, dataset.database, match_by_id=False
+        )
+        == "n"
+    )
+
+
+@pytest.mark.parametrize(
+    "dt_format,iso",
+    [
+        ("%Y-%m-%d", True),
+        ("%Y-%m-%dT%H:%M:%S.%f", True),
+        ("%G-W%V-%u", True),
+        ("2024-01-01", True),
+        # Valid ISO text on some days, or in the wrong order, never sorts.
+        ("%Y-%d-%m", False),
+        ("%Y-%m-%d %H:%S:%M", False),
+        ("%d/%m/%Y", False),
+    ],
+)
+def test_is_iso_python_date_format(dt_format: str, iso: bool) -> None:
+    from superset.utils.dates import is_iso_python_date_format
+
+    assert is_iso_python_date_format(dt_format) is iso
+
+
+def test_is_iso_python_date_format_accepts_glibc_shorthands() -> None:
+    """``%F`` and ``%T`` render ISO text in order, as the earlier rule allowed."""
+    import sys
+
+    from superset.utils.dates import is_iso_python_date_format
+
+    if sys.platform.startswith("win"):
+        pytest.skip("glibc/BSD strftime shorthands")
+    assert is_iso_python_date_format("%F")
+    assert is_iso_python_date_format("%FT%T")

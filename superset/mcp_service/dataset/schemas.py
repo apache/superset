@@ -1132,7 +1132,9 @@ class DatasetColumnProperties(OmittedMeansUnchanged):
         if value is not None and not is_valid_python_date_format(value):
             raise ValueError(
                 "Invalid python_date_format: must be a strftime format such as "
-                "'%Y-%m-%d' or '%d/%m/%Y', or 'epoch_s' / 'epoch_ms' / 'epoch_us'"
+                "'%Y-%m-%d' (or a non-ISO one such as '%d/%m/%Y' on databases "
+                "that can parse it, e.g. PostgreSQL), or 'epoch_s' / 'epoch_ms' "
+                "/ 'epoch_us'"
             )
         return value
 
