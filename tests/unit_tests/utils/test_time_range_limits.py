@@ -19,7 +19,7 @@ import os
 import time
 from calendar import monthrange
 from collections.abc import Iterator
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from unittest.mock import patch, PropertyMock
 
@@ -4486,6 +4486,107 @@ def test_every_failure_raises_on_a_start_after_the_end() -> None:
             "2025-05-01T00:00:00",
             check_limits(("global", POLICY_A)),
         )
+
+
+@pytest.mark.parametrize(
+    "since, until, utc_since, utc_until, reasons",
+    [
+        (
+            "2025-04-01T00:00:00Z",
+            "2025-05-01T00:00:00",
+            "2025-04-01T00:00:00",
+            "2025-05-01T00:00:00",
+            [],
+        ),
+        (
+            "2025-03-01T00:00:00",
+            "2025-05-01T02:00:00+02:00",
+            "2025-03-01T00:00:00",
+            "2025-05-01T00:00:00",
+            [],
+        ),
+        (
+            "2024-04-30T01:00:00+02:00",
+            "2024-05-02T00:00:00+02:00",
+            "2024-04-29T23:00:00",
+            "2024-05-01T22:00:00",
+            ["MAX_LOOK_BACK_EXCEEDED"],
+        ),
+        (
+            "2025-05-31T10:00:00-05:00",
+            "2025-05-31T20:00:00-05:00",
+            "2025-05-31T15:00:00",
+            "2025-06-01T01:00:00",
+            ["MAX_LOOK_FORWARD_EXCEEDED"],
+        ),
+        (
+            "2025-01-01T00:00:00+02:00",
+            "2025-04-01T01:00:00+02:00",
+            "2024-12-31T22:00:00",
+            "2025-03-31T23:00:00",
+            ["MAX_SPAN_EXCEEDED"],
+        ),
+    ],
+)
+def test_a_bound_with_a_utc_offset_is_judged_as_its_utc_time(
+    since: str, until: str, utc_since: str, utc_until: str, reasons: list[str]
+) -> None:
+    limits = check_limits(("global", POLICY_A))
+
+    failures = failures_of(since, until, limits)
+
+    assert failures == failures_of(utc_since, utc_until, limits)
+    assert [failure["reason"] for failure in failures] == reasons
+
+
+def test_a_range_with_a_utc_offset_is_checked_without_failing_the_others() -> None:
+    from superset.time_range_limits.policy import check_time_ranges, CheckedRange
+
+    plus_two = timezone(timedelta(hours=2))
+    answer = check_time_ranges(
+        [{"source": "global", "policy": POLICY_A}],
+        [
+            CheckedRange("before", datetime(2025, 4, 1), datetime(2025, 5, 1)),
+            CheckedRange(
+                "utc", datetime(2025, 4, 1, tzinfo=timezone.utc), datetime(2025, 5, 1)
+            ),
+            CheckedRange(
+                "early",
+                datetime(2024, 4, 30, 1, tzinfo=plus_two),
+                datetime(2024, 5, 2, tzinfo=plus_two),
+            ),
+            CheckedRange("after", datetime(2024, 1, 1), datetime(2024, 2, 1)),
+        ],
+        CHECK_NOW,
+    )
+
+    assert [
+        (
+            answer["key"],
+            answer["status"],
+            answer["since"],
+            answer["until"],
+            [failure["reason"] for failure in answer["failures"]],
+        )
+        for answer in answer["ranges"]
+    ] == [
+        ("before", "ok", "2025-04-01T00:00:00", "2025-05-01T00:00:00", []),
+        ("utc", "ok", "2025-04-01T00:00:00", "2025-05-01T00:00:00", []),
+        (
+            "early",
+            "ok",
+            "2024-04-29T23:00:00",
+            "2024-05-01T22:00:00",
+            ["MAX_LOOK_BACK_EXCEEDED"],
+        ),
+        (
+            "after",
+            "ok",
+            "2024-01-01T00:00:00",
+            "2024-02-01T00:00:00",
+            ["MAX_LOOK_BACK_EXCEEDED"],
+        ),
+    ]
 
 
 @pytest.mark.parametrize(

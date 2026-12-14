@@ -58,6 +58,7 @@ from superset.time_range_limits.policy import (
     FEATURE_FLAG,
     global_limits_payload,
     midnight,
+    naive_bound,
     parse_check_levels,
     resolve_time_range_limits,
     ResolvedTimeRangeLimits,
@@ -475,7 +476,13 @@ def _checked_range(key: str, time_range: str) -> CheckedRange:
             relative_end=current_app.config["DEFAULT_RELATIVE_END_TIME"],
             time_range=time_range,
         )
-    except (ValueError, TimeRangeParseFailError, TimeRangeAmbiguousError) as error:
+        since, until = naive_bound(since), naive_bound(until)
+    except (
+        ValueError,
+        OverflowError,
+        TimeRangeParseFailError,
+        TimeRangeAmbiguousError,
+    ) as error:
         return CheckedRange(
             key, error=_("Unexpected time range: %(error)s", error=error)
         )

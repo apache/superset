@@ -617,6 +617,28 @@ def test_dataset_check_each_chart_once(world: Any, mocker: MockerFixture) -> Non
 
 
 @pytest.mark.parametrize(
+    "value, expected",
+    [
+        (
+            "2025-10-28T00:00:00Z : 2026-10-28",
+            (datetime(2025, 10, 28), datetime(2026, 10, 28)),
+        ),
+        (
+            "2025-10-28T02:00:00+02:00 : 2026-10-28T02:00:00+02:00",
+            (datetime(2025, 10, 28), datetime(2026, 10, 28)),
+        ),
+        ("2025-10-28 : 2026-10-28", (datetime(2025, 10, 28), datetime(2026, 10, 28))),
+    ],
+)
+def test_a_saved_range_resolves_as_the_query_check_reads_it(
+    app_context: None, value: str, expected: tuple[datetime, datetime]
+) -> None:
+    from superset.time_range_limits.save_check import _resolve
+
+    assert _resolve(value) == expected
+
+
+@pytest.mark.parametrize(
     "params, failing, label",
     [
         ({"time_range": "Last year"}, None, "Last year"),
@@ -655,6 +677,21 @@ def test_dataset_check_each_chart_once(world: Any, mocker: MockerFixture) -> Non
             (datetime(2025, 10, 28), datetime(2026, 10, 28)),
             "Last year",
         ),
+        (
+            {
+                "adhoc_filters": [
+                    adhoc(tr("Last week")),
+                    adhoc(
+                        tr(
+                            "2025-10-28T02:00:00+02:00 : 2026-10-28T02:00:00+02:00",
+                            "other_ts",
+                        )
+                    ),
+                ]
+            },
+            (datetime(2025, 10, 28), datetime(2026, 10, 28)),
+            "2025-10-28T02:00:00+02:00 : 2026-10-28T02:00:00+02:00",
+        ),
     ],
     ids=[
         "time_range",
@@ -663,6 +700,7 @@ def test_dataset_check_each_chart_once(world: Any, mocker: MockerFixture) -> Non
         "several",
         "failing_second",
         "failing_time_range",
+        "failing_with_a_utc_offset",
     ],
 )
 @freeze_time(NOW)

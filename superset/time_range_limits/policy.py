@@ -42,6 +42,7 @@ from superset.exceptions import (
 )
 from superset.extensions import db, feature_flag_manager, security_manager
 from superset.utils import json
+from superset.utils.dates import normalize_time_bound
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
@@ -1528,6 +1529,14 @@ class DateRangeFailure:
     length_text: str | None = None
 
 
+def naive_bound(value: datetime | None) -> datetime | None:
+    """
+    A range bound on the naive clock the limits use. A bound with a UTC offset
+    is its naive UTC time, as the chart query reads it; a naive bound is kept.
+    """
+    return normalize_time_bound(value) if value is not None else None
+
+
 def date_range_failures(
     since: datetime | None,
     until: datetime | None,
@@ -1545,7 +1554,10 @@ def date_range_failures(
     ``ValueError`` when ``since > until``, before any other check.
     ``filter_preview`` marks a new native filter's preview in the filter
     settings, which gets the editor's open-range message even with a dashboard.
+    A bound with a UTC offset is judged as its naive UTC time, see
+    ``naive_bound``.
     """
+    since, until = naive_bound(since), naive_bound(until)
     if since is not None and until is not None and since > until:
         raise ValueError("since must not be later than until")
 
@@ -1911,7 +1923,8 @@ def check_time_ranges(
     failure, with its message, and the limit line for its own end.
     ``limits.status`` is ``none`` when no level sets a rule (an open range
     still fails) and ``unavailable`` when a level can't be used, which checks
-    no range.
+    no range. A range's ends are answered and judged as ``naive_bound`` gives
+    them.
     """
     today = midnight(now)
     try:
@@ -1944,17 +1957,18 @@ def check_time_ranges(
                 }
             )
             continue
+        since, until = naive_bound(checked.since), naive_bound(checked.until)
         answer: dict[str, Any] = {
             "key": checked.key,
             "status": "ok",
-            "since": checked.since.isoformat() if checked.since else None,
-            "until": checked.until.isoformat() if checked.until else None,
-            "line": describe_limits(limits, checked.until, today, on_dashboard),
+            "since": since.isoformat() if since else None,
+            "until": until.isoformat() if until else None,
+            "line": describe_limits(limits, until, today, on_dashboard),
             "failures": [],
         }
         if status != "unavailable":
             try:
-                failures = date_range_failures(checked.since, checked.until, limits)
+                failures = date_range_failures(since, until, limits)
             except ValueError:
                 answers.append(
                     {

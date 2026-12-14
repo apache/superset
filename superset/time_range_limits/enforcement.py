@@ -51,6 +51,7 @@ from superset.time_range_limits.policy import (
     get_effective_time_range_limits,
     load_global,
     load_level,
+    naive_bound,
     server_timezone,
     TimeRangeLimits,
     TimeRangeLimitsInvalidError,
@@ -339,7 +340,7 @@ def get_sourced_query_ranges(
         ranges.extend(_time_offset_ranges(query_object, filters))
     if _is_templated(datasource):
         return [
-            (since, until, offset, origins)
+            (naive_bound(since), naive_bound(until), offset, origins)
             for _column, since, until, offset, origins in ranges
         ] + ranking_ranges
     return [*_combine(ranges), *ranking_ranges]
@@ -739,12 +740,16 @@ def _combine(ranges: list[ColumnRange]) -> list[SourcedRange]:
     column open on both sides is dropped when another column of the same time
     comparison has a closed range: it adds no clause to the SQL. A column whose
     ranges don't overlap gives its ranges each alone. A range with no column stays
-    on its own. A combined range names the origins of every range in it.
+    on its own. A combined range names the origins of every range in it. A
+    bound with a UTC offset is combined as its naive UTC time, see
+    ``naive_bound``.
     """
     groups: dict[Any, list[SourcedRange]] = {}
     for index, (column, since, until, offset, origins) in enumerate(ranges):
         key = index if column is None else (column, offset)
-        groups.setdefault(key, []).append((since, until, offset, origins))
+        groups.setdefault(key, []).append(
+            (naive_bound(since), naive_bound(until), offset, origins)
+        )
 
     combined: dict[Any, SourcedRange] = {}
     for key, group in groups.items():
@@ -2304,8 +2309,9 @@ def request_date_ranges(query_context: QueryContext) -> RequestRanges:
 
 def _resolves_to(value: str, since: datetime | None, until: datetime | None) -> bool:
     try:
-        return get_since_until_from_time_range(time_range=value) == (since, until)
-    except (ValueError, ValidationError):
+        resolved = get_since_until_from_time_range(time_range=value)
+        return tuple(map(naive_bound, resolved)) == (since, until)
+    except (ValueError, OverflowError, ValidationError):
         return False
 
 

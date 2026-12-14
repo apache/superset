@@ -348,6 +348,101 @@ def test_a_range_that_does_not_parse_fails_only_itself(
 
 @freeze_time(NOW)
 @with_feature_flags(**FLAG_ON)
+def test_a_range_with_a_utc_offset_is_judged_in_utc_without_failing_the_others(
+    client: Any, allowed: list[tuple[str, str]]
+) -> None:
+    response = post(
+        client,
+        {
+            "levels": [{"source": "global", "policy": POLICY_A}],
+            "ranges": [
+                {"key": "before", "time_range": "2025-04-01 : 2025-05-31"},
+                {"key": "utc", "time_range": "2025-04-01T00:00:00Z : 2025-05-31"},
+                {
+                    "key": "plus_two",
+                    "time_range": "2024-04-30T01:00:00+02:00 : "
+                    "2024-06-01T00:00:00+02:00",
+                },
+                {
+                    "key": "minus_five",
+                    "time_range": "2025-05-31T10:00:00-05:00 : "
+                    "2025-05-31T20:00:00-05:00",
+                },
+                {"key": "after", "time_range": "2025-04-01 : 2025-05-31"},
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    assert [
+        (
+            answer["key"],
+            answer["status"],
+            answer["since"],
+            answer["until"],
+            [failure["reason"] for failure in answer["failures"]],
+        )
+        for answer in response.json["result"]["ranges"]
+    ] == [
+        ("before", "ok", "2025-04-01T00:00:00", "2025-05-31T00:00:00", []),
+        ("utc", "ok", "2025-04-01T00:00:00", "2025-05-31T00:00:00", []),
+        (
+            "plus_two",
+            "ok",
+            "2024-04-29T23:00:00",
+            "2024-05-31T22:00:00",
+            ["MAX_LOOK_BACK_EXCEEDED"],
+        ),
+        (
+            "minus_five",
+            "ok",
+            "2025-05-31T15:00:00",
+            "2025-06-01T01:00:00",
+            ["MAX_LOOK_FORWARD_EXCEEDED"],
+        ),
+        ("after", "ok", "2025-04-01T00:00:00", "2025-05-31T00:00:00", []),
+    ]
+
+
+@freeze_time(NOW)
+@with_feature_flags(**FLAG_ON)
+def test_a_range_whose_utc_time_is_out_of_range_fails_only_itself(
+    client: Any, allowed: list[tuple[str, str]]
+) -> None:
+    response = post(
+        client,
+        {
+            "levels": [{"source": "global", "policy": POLICY_A}],
+            "ranges": [
+                {
+                    "key": "late",
+                    "time_range": "9999-12-31T22:00:00-05:00 : "
+                    "9999-12-31T23:00:00-05:00",
+                },
+                {
+                    "key": "early",
+                    "time_range": "0001-01-01T00:00:00+05:00 : 2020-01-01",
+                },
+                {"key": "good", "time_range": "2025-04-01 : 2025-05-31"},
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    late, early, good = response.json["result"]["ranges"]
+    for answer in (late, early):
+        assert answer == {
+            "key": answer["key"],
+            "status": "error",
+            "reason": "UNEXPECTED_TIME_RANGE",
+            "message": "Unexpected time range: date value out of range",
+        }
+    assert good["status"] == "ok"
+    assert good["failures"] == []
+
+
+@freeze_time(NOW)
+@with_feature_flags(**FLAG_ON)
 @pytest.mark.parametrize(
     "bad_policy",
     [

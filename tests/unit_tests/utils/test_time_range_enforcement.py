@@ -2706,6 +2706,50 @@ def test_overlap_within_the_limits_passes(
 
 @freeze_time(NOW)
 @with_feature_flags(**FLAG_ON)
+@pytest.mark.parametrize(
+    "filters,expected",
+    [
+        pytest.param(
+            [tr("2026-09-01T00:00:00+02:00 : 2026-10-01T00:00:00+02:00")],
+            [(datetime(2026, 8, 31, 22), datetime(2026, 9, 30, 22), None)],
+            id="both ends with an offset",
+        ),
+        pytest.param(
+            [tr("2026-09-01T00:00:00Z : 2026-10-01")],
+            [(datetime(2026, 9, 1), datetime(2026, 10, 1), None)],
+            id="start in UTC, naive end",
+        ),
+        pytest.param(
+            [tr("2026-01-01T00:00:00Z : 2026-03-31"), tr("2026-03-01 : 2026-05-31")],
+            [(datetime(2026, 3, 1), datetime(2026, 3, 31), None)],
+            id="a filter with an offset and a naive one on one column",
+        ),
+        pytest.param(
+            [
+                tr("2026-03-01T02:00:00+02:00 : 2026-05-31"),
+                tr("2026-01-01 : 2026-03-31"),
+            ],
+            [(datetime(2026, 3, 1), datetime(2026, 3, 31), None)],
+            id="the offset start wins the overlap in UTC",
+        ),
+    ],
+)
+def test_bounds_with_a_utc_offset_are_judged_as_the_sql_uses_them(
+    mocker: MockerFixture,
+    dataset: Any,
+    filters: list[dict[str, Any]],
+    expected: list[Any],
+) -> None:
+    set_limits(mocker, policy(max_span=(90, "P1D")))
+    context = combined_context(filters)
+
+    assert ranges_of(context) == expected
+    assert sql_overlap(dataset, context.queries[0].to_dict()) == expected
+    check(context)
+
+
+@freeze_time(NOW)
+@with_feature_flags(**FLAG_ON)
 def test_overlap_over_the_limit_names_the_overlap(
     mocker: MockerFixture, dataset: Any
 ) -> None:

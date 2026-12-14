@@ -60,6 +60,7 @@ from superset.time_range_limits.policy import (
     load_dataset_limits,
     load_global_limits,
     load_level,
+    naive_bound,
     parse_time_range_limits,
     resolve_time_range_limits,
     ResolvedTimeRangeLimits,
@@ -208,8 +209,9 @@ def _failure_fields(failure: DateRangeFailure) -> dict[str, Any]:
 
 def _resolve(value: str) -> tuple[datetime | None, datetime | None] | None:
     try:
-        return get_since_until_from_time_range(time_range=value)
-    except (ValueError, ValidationError):
+        since, until = get_since_until_from_time_range(time_range=value)
+        return naive_bound(since), naive_bound(until)
+    except (ValueError, OverflowError, ValidationError):
         return None
 
 
