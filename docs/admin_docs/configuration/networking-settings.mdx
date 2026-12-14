@@ -141,7 +141,8 @@ By default Superset opens a tunnel without checking the host key the SSH server 
 To verify it, store the server's expected public host key on the tunnel as
 `server_host_key`, in authorized-key form (`<key type> <base64>`, an optional trailing comment
 is ignored), for example `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA...`. One way to read it is
-`ssh-keyscan -t ed25519 <ssh host>`, run from a trusted network, dropping the leading host name.
+`ssh-keyscan -t ed25519 -p <ssh port> <ssh host>`, run from a trusted network, dropping the
+leading host field (`<ssh host>`, or `[<ssh host>]:<ssh port>` for a port other than 22).
 
 Before each tunnel is opened, Superset connects to the SSH server, reads the host key it
 presents and compares it with `server_host_key`. If they differ, or the stored value can't be
