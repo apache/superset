@@ -20,7 +20,7 @@ from dataclasses import replace
 from datetime import date
 from functools import partial
 from pathlib import Path
-from typing import NoReturn, TYPE_CHECKING
+from typing import cast, NoReturn, TYPE_CHECKING
 
 import pyarrow as pa
 import pytest
@@ -1346,6 +1346,11 @@ class _Fixtures:
         return self.values[name]
 
 
+def _fixtures(**values: object) -> pytest.FixtureRequest:
+    """Adapt the minimal lookup stand-in at the test-only request boundary."""
+    return cast(pytest.FixtureRequest, _Fixtures(**values))
+
+
 @pytest.mark.parametrize(
     "check",
     [
@@ -1361,7 +1366,7 @@ def test_opt_in_checks_skip_without_their_fixture(check: str) -> None:
         ["get_table"] if check == "test_member_requirements_refuse" else []
     )
     with pytest.raises(pytest.skip.Exception, match="not supplied"):
-        getattr(suite, check)(*arguments, _Fixtures())
+        getattr(suite, check)(*arguments, _fixtures())
 
 
 def test_opt_in_lookup_keeps_broken_fixture_errors() -> None:
@@ -1372,7 +1377,9 @@ def test_opt_in_lookup_keeps_broken_fixture_errors() -> None:
             raise _lookup_error("backend")
 
     with pytest.raises(pytest.FixtureLookupError):
-        SemanticProviderConformance().test_value_lists_are_not_truncated(Broken())
+        SemanticProviderConformance().test_value_lists_are_not_truncated(
+            cast(pytest.FixtureRequest, Broken())
+        )
 
 
 def _capped_view(backend: "Backend", silently: bool) -> "QueryView":
@@ -1398,7 +1405,7 @@ def test_value_list_check_rejects_silent_truncation(
     category: DimensionSelection = DimensionSelection(
         next(d for d in view.get_dimensions() if d.name == "category")
     )
-    request: _Fixtures = _Fixtures(
+    request: pytest.FixtureRequest = _fixtures(
         semantic_capped_values=(view, category, frozenset({None, "A", "B", "C"}), 3)
     )
     suite: SemanticProviderConformance = SemanticProviderConformance()
@@ -1418,7 +1425,7 @@ def test_value_list_check_accepts_the_whole_domain(backend: "Backend") -> None:
         next(d for d in view.get_dimensions() if d.name == "category")
     )
     SemanticProviderConformance().test_value_lists_are_not_truncated(
-        _Fixtures(
+        _fixtures(
             semantic_capped_values=(
                 view,
                 category,
@@ -1460,7 +1467,7 @@ def test_value_list_check_rejects_weak_fixtures_and_duplicates(
         view = Doubling(backend)
     with pytest.raises(AssertionError):
         SemanticProviderConformance().test_value_lists_are_not_truncated(
-            _Fixtures(semantic_capped_values=(view, category, expected, cap))
+            _fixtures(semantic_capped_values=(view, category, expected, cap))
         )
 
 
@@ -1481,7 +1488,9 @@ def test_unbounded_table_check_rejects_silent_truncation(
     query, expected = semantic_query_cases["identity"]
     query = replace(query, limit=limit)
     view: QueryView = _capped_view(backend, silently)
-    request: _Fixtures = _Fixtures(semantic_capped_table=(view, query, expected, 3))
+    request: pytest.FixtureRequest = _fixtures(
+        semantic_capped_table=(view, query, expected, 3)
+    )
     suite: SemanticProviderConformance = SemanticProviderConformance()
     if silently:
         with pytest.raises(AssertionError):
@@ -1514,7 +1523,7 @@ def test_unbounded_table_check_handles_precount_refusals(
     query: SemanticQuery
     expected: pa.Table
     query, expected = semantic_query_cases["identity"]
-    request: _Fixtures = _Fixtures(
+    request: pytest.FixtureRequest = _fixtures(
         semantic_capped_table=(
             Refusing(backend),
             replace(query, limit=limit),
@@ -1550,7 +1559,7 @@ def test_unbounded_table_check_rejects_weak_fixtures(
         cap = 4
     with pytest.raises(AssertionError):
         SemanticProviderConformance().test_unbounded_table_is_not_truncated(
-            _Fixtures(semantic_capped_table=(QueryView(backend), query, expected, cap))
+            _fixtures(semantic_capped_table=(QueryView(backend), query, expected, cap))
         )
 
 
@@ -1934,7 +1943,7 @@ def test_requirement_check_rejects_unbounded_execution(
     with pytest.raises(AssertionError):
         SemanticProviderConformance().test_member_requirements_refuse(
             method,
-            _Fixtures(
+            _fixtures(
                 semantic_requirement_cases={"running_total": (view, query, code)}
             ),
         )
