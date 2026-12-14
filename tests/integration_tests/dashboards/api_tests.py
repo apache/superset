@@ -1416,6 +1416,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
                 "css": "",
                 "dashboard_title": "title",
                 "localized_title": "title",
+                "localized_native_filter_names": None,
                 "datasources": [],
                 "json_metadata": "",
                 "editors": [

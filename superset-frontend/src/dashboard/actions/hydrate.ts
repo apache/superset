@@ -327,18 +327,9 @@ export const hydrateDashboard =
       rawChartCustomizations,
     );
 
-    // Display-only localized names, keyed by filter id, from the API. Overlaid
-    // onto a separate `localizedName` field so the canonical `name` stays the
-    // value edits, saves and cross-filter identity keys operate on.
-    const localizedFilterNames = dashboard.localized_native_filter_names || {};
     const filters = (
       (metadata?.native_filter_configuration as JsonObject[]) || []
-    )
-      .filter(Boolean)
-      .map(filter => {
-        const localizedName = localizedFilterNames[filter.id as string];
-        return localizedName ? { ...filter, localizedName } : filter;
-      });
+    ).filter(Boolean);
     const combinedFilters = [...filters, ...chartCustomizations];
 
     const nativeFilters = getInitialNativeFilterState({
