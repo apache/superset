@@ -1012,9 +1012,6 @@ _UPDATE_MERGE_ALLOWLIST: dict[str, str] = {
     # Restores omitted fields in its finalize_update_form_data hook using
     # _SUNBURST_UPDATE_FIELD_KEYS.
     "SunburstChartConfig": "finalize hook",
-    # Temporary: apache/superset#47452 adds the funnel registry entry. Drop
-    # this line when it merges.
-    "FunnelChartConfig": "pending #47452",
 }
 
 
