@@ -31,7 +31,8 @@ The write fence follows the conditional-write approach in
 
 ## Decision
 
-- Both merge paths acquire a row write lock and refresh clean metadata before
+- Dashboard saves, color syncs and MCP `update_dashboard` acquire a row write lock
+  and refresh clean metadata before
   reading the keys they will merge. The caller owns commit or rollback, which
   releases the lock. Taking a lock without refreshing the identity-map value
   does not prevent a stale merge.
@@ -44,8 +45,9 @@ The write fence follows the conditional-write approach in
 - Preserve pending metadata already owned by the transaction, including
   copy/create seeding and repeated merges. Unsaved dashboards need no row lock.
 - Compare externally managed dashboards' authoritative colors against the
-  locked metadata. Refresh the committed audit timestamp before an unmarked
-  sync captures it for restoration.
+  locked metadata and refreshed management flag. Color validation takes the
+  lock once; the merge reuses that transaction. Unmarked syncs pin the refreshed
+  audit timestamp in the metadata update, preserving it in the same commit.
 
 ## Trade-offs and limits
 
@@ -54,18 +56,20 @@ follow write order. A normal dashboard property save retains its existing
 behavior of clearing derived color mappings. The extra write and locking read
 serialize these merges and hold the lock until the caller's transaction ends.
 
-This change covers dashboard property saves and color synchronization. Native
-filter updates and chart customizations have separate merge paths. The existing
-unmarked color-sync command restores audit time in a second transaction; the
-lock here does not span that later transaction.
+This change covers dashboard property saves, color synchronization and MCP
+`update_dashboard` metadata merges. Native filter updates, chart customizations,
+MCP chart-removal metadata cleanup and dashboard restore have separate write
+paths. The MCP externally managed check still precedes the metadata lock; its
+concurrent governance-change window is outside this change.
 
 ## Implementation and regression coverage
 
 - [Dashboard DAO](../../superset/daos/dashboard.py) and
   [dashboard update commands](../../superset/commands/dashboard/update.py)
 - [Stale-reader unit regressions](../../tests/unit_tests/dashboards/dao_tests.py)
-  cover color/color and both color/save orders, authoritative-color validation
-  and a vanished row.
+  cover color/color, both color/save orders and MCP metadata merges,
+  authoritative-color validation, and hard-deleted or archived rows.
 - [Database concurrency regressions](../../tests/integration_tests/versioning/concurrent_save_tests.py)
   observe real PostgreSQL/MySQL lock waits, retained keys, version contents,
-  audit preservation and MySQL's repeatable-read current read.
+  audit preservation (including overlapping unmarked syncs) and MySQL's
+  repeatable-read current read.

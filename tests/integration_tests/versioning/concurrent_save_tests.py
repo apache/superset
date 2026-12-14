@@ -538,6 +538,7 @@ class TestConcurrentSaveVersions(SupersetTestCase):
         first_is_save: bool,
         second_is_save: bool,
         repeatable_read: bool = False,
+        mark_updated: bool = True,
     ) -> None:
         """Two real commands serialize their JSON merges and version the result."""
         with override_user(self.admin):
@@ -545,6 +546,7 @@ class TestConcurrentSaveVersions(SupersetTestCase):
             assert dashboard is not None
             dashboard.json_metadata = json.dumps({"unrelated": "keep"})
             db.session.commit()
+            changed_on: datetime = dashboard.changed_on
             before: int = len(_versions(Dashboard, self.dashboard_id))
             first_data: dict[str, Any] = {"label_colors": {"East": "#123456"}}
             first: UpdateDashboardCommand = (
@@ -552,7 +554,9 @@ class TestConcurrentSaveVersions(SupersetTestCase):
                     self.dashboard_id, {"json_metadata": json.dumps(first_data)}
                 )
                 if first_is_save
-                else UpdateDashboardColorsConfigCommand(self.dashboard_id, first_data)
+                else UpdateDashboardColorsConfigCommand(
+                    self.dashboard_id, first_data, mark_updated=mark_updated
+                )
             )
             # Execute the command body, retaining its transaction to observe the wait.
             first.run.__wrapped__(first)
@@ -576,7 +580,9 @@ class TestConcurrentSaveVersions(SupersetTestCase):
                     ).run()
                 else:
                     UpdateDashboardColorsConfigCommand(
-                        self.dashboard_id, {"color_scheme": "supersetColors"}
+                        self.dashboard_id,
+                        {"color_scheme": "supersetColors"},
+                        mark_updated=mark_updated,
                     ).run()
 
             worker: _Worker = _Worker(
@@ -592,6 +598,7 @@ class TestConcurrentSaveVersions(SupersetTestCase):
                 worker.thread.join(timeout=30)
             worker.join()
 
+        connection: Connection
         with db.engine.connect() as connection:
             stored: dict[str, Any] = json.loads(
                 connection.execute(
@@ -603,6 +610,9 @@ class TestConcurrentSaveVersions(SupersetTestCase):
         assert stored["unrelated"] == "keep"
         assert stored["label_colors"] == {"East": "#123456"}
         assert stored["color_scheme"] == "supersetColors"
+        if not mark_updated:
+            db.session.refresh(dashboard)
+            assert dashboard.changed_on == changed_on
         versions: list[dict[str, Any]] = _versions(Dashboard, self.dashboard_id)
         assert len(versions) == before + 2
         assert json.loads(versions[-1]["json_metadata"]) == stored
@@ -614,6 +624,12 @@ class TestConcurrentSaveVersions(SupersetTestCase):
     def test_waiting_color_sync_keeps_both_color_keys(self) -> None:
         """A second color sync waits before reading the metadata it merges."""
         self._waiting_color_merge(first_is_save=False, second_is_save=False)
+
+    def test_waiting_unmarked_color_sync_preserves_audit_time(self) -> None:
+        """Unmarked syncs keep the lock and audit time through their only commit."""
+        self._waiting_color_merge(
+            first_is_save=False, second_is_save=False, mark_updated=False
+        )
 
     def test_waiting_color_sync_keeps_dashboard_save(self) -> None:
         """Color sync retains metadata committed by a dashboard save."""
@@ -630,7 +646,8 @@ class TestConcurrentSaveVersions(SupersetTestCase):
         changed_on: datetime = dashboard.changed_on
         changed_by: int | None = dashboard.changed_by_fk
         before: list[dict[str, Any]] = _versions(Dashboard, self.dashboard_id)
-        with override_user(self.admin):
+        assert self.get_user("gamma").id != changed_by
+        with override_user(self.get_user("gamma")):
             DashboardDAO.lock_metadata(dashboard)
             db.session.commit()
         db.session.refresh(dashboard)
@@ -645,6 +662,29 @@ class TestConcurrentSaveVersions(SupersetTestCase):
         self._waiting_color_merge(
             first_is_save=False, second_is_save=False, repeatable_read=True
         )
+
+    def test_unchanged_unmarked_color_sync_does_not_change_audit_or_history(
+        self,
+    ) -> None:
+        """Repeating the same background sync produces no audit or history edit."""
+        dashboard: Dashboard | None = db.session.get(Dashboard, self.dashboard_id)
+        assert dashboard is not None
+        with override_user(self.admin):
+            UpdateDashboardColorsConfigCommand(
+                self.dashboard_id,
+                {"color_scheme": "supersetColors"},
+                mark_updated=False,
+            ).run()
+            changed_on: datetime = dashboard.changed_on
+            before: list[dict[str, Any]] = _versions(Dashboard, self.dashboard_id)
+            UpdateDashboardColorsConfigCommand(
+                self.dashboard_id,
+                {"color_scheme": "supersetColors"},
+                mark_updated=False,
+            ).run()
+        db.session.refresh(dashboard)
+        assert dashboard.changed_on == changed_on
+        assert _versions(Dashboard, self.dashboard_id) == before
 
     def test_color_sync_preserves_committed_audit_time_when_not_marking_updated(
         self,

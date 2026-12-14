@@ -1051,7 +1051,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
                 raise DashboardNotFoundError()
             refresh: list[str] = [
                 name
-                for name in ("json_metadata", "changed_on")
+                for name in ("json_metadata", "changed_on", "is_managed_externally")
                 if not state.attrs[name].history.has_changes()
             ]
             if refresh:
@@ -1717,6 +1717,11 @@ class DashboardDAO(BaseDAO[Dashboard]):
     ) -> None:
         """Merge color keys while retaining the row lock until the caller commits."""
         cls.lock_metadata(dashboard)
+        cls.merge_colors_config(dashboard, attributes)
+
+    @staticmethod
+    def merge_colors_config(dashboard: Dashboard, attributes: dict[str, Any]) -> None:
+        """Merge color keys after the caller has locked and validated the dashboard."""
         metadata: dict[str, Any] = json.loads(dashboard.json_metadata or "{}")
 
         for key in [
