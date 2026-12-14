@@ -132,7 +132,7 @@ flask-cors==6.0.5
     # via apache-superset (pyproject.toml)
 flask-jwt-extended==4.7.1
     # via flask-appbuilder
-flask-limiter==3.12
+flask-limiter==4.1.1
     # via flask-appbuilder
 flask-login==0.6.3
     # via
@@ -356,10 +356,8 @@ requests-cache==1.2.1
     # via shillelagh
 rfc3339-validator==0.1.4
     # via openapi-schema-validator
-rich==13.9.4
-    # via
-    #   apache-superset (pyproject.toml)
-    #   flask-limiter
+rich==15.0.0
+    # via apache-superset (pyproject.toml)
 rison==2.0.1
     # via apache-superset (pyproject.toml)
 rpds-py==0.25.0
@@ -413,6 +411,7 @@ typing-extensions==4.16.0
     #   apache-superset-core
     #   cattrs
     #   click-repl
+    #   flask-limiter
     #   limits
     #   pydantic
     #   pydantic-core
