@@ -84,8 +84,9 @@ def test_convert_dttm(
     [
         ("epoch_to_dttm", "1700000000", datetime(2023, 11, 14, 22, 13, 20)),
         ("epoch_to_dttm", "1700000000.5", datetime(2023, 11, 14, 22, 13, 20, 500000)),
-        # A column expression must not bind to INTERVAL alone.
         ("epoch_to_dttm", "1700003600 - 3600", datetime(2023, 11, 14, 22, 13, 20)),
+        # Past INT32, early 2038.
+        ("epoch_to_dttm", "2147483648", datetime(2038, 1, 19, 3, 14, 8)),
         (
             "epoch_ms_to_dttm",
             "1700000000123",
