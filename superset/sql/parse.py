@@ -470,19 +470,6 @@ def _parse_single_projection(expression: str, engine: str) -> exp.Expression | N
     return None
 
 
-def _unqualified_call(node: exp.Expression) -> exp.Expression | None:
-    """
-    For a qualified call such as ``analytics.to_date(ds)`` (a ``Dot`` chain of
-    identifiers ending in a call), return the call; otherwise ``None``.
-    """
-    qualifier = node.this
-    while isinstance(qualifier, exp.Dot):
-        if not isinstance(qualifier.expression, exp.Identifier):
-            return None
-        qualifier = qualifier.this
-    return node.expression if isinstance(qualifier, exp.Identifier) else None
-
-
 def _is_qualified_name(tokens: list[Token]) -> bool:
     """``name`` or ``a.b.name``: names separated by single dots."""
     if len(tokens) % 2 == 0:
@@ -565,13 +552,11 @@ def is_atomic_expression(expression: str, engine: str = "base") -> bool:
     # operators sqlglot models as functions.
     if node is None or not _is_call_or_parenthesized(expression, engine):
         return False
-    if isinstance(node, exp.Paren):
-        return True
-    if isinstance(node, exp.Dot):
-        node = _unqualified_call(node)
-    return isinstance(node, exp.Func) and not isinstance(
-        node, (exp.Binary, exp.Unary, exp.Connector, exp.Case)
-    )
+    # The tokens are ``name(...)`` here, and whether sqlglot models the call as
+    # a function or an operator (MySQL's ``MOD(a, 2)`` is ``exp.Mod``) doesn't
+    # matter; only a prefix keyword operator such as ``NOT (x)`` looks the same
+    # and still binds loosely.
+    return isinstance(node, exp.Paren) or not isinstance(node, exp.Unary)
 
 
 class LimitMethod(enum.Enum):

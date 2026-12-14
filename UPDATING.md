@@ -2219,8 +2219,8 @@ still freed, but the query runs to completion.
   diffing) may observe the added parentheses. Physical columns are unaffected,
   and on the time-grain path a calculated column that is already a single
   operand (a bare column, one function call such as `DATE_ADD(ds, 1)`, or an
-  already parenthesized expression) is embedded as before, without extra
-  parentheses.
+  already parenthesized expression, with no comment marker such as `--` or
+  `#` in its text) is embedded as before, without extra parentheses.
 
 - **[BREAKING] `SemanticLayer` and `SemanticView` are now classified in the
   Flask-AppBuilder role sets**, so `sync_role_definitions` (run on
