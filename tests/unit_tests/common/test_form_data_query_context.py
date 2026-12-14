@@ -1188,7 +1188,7 @@ def test_window_totals_only_for_paged_row_limit_percentages(
 def test_box_plot_marks_grained_time_column_only_on_semantic_views(
     datasource: str, expected_reference: dict[str, Any]
 ) -> None:
-    form_data = {
+    form_data: dict[str, Any] = {
         "datasource": datasource,
         "viz_type": "box_plot",
         "columns": [],
@@ -1200,7 +1200,9 @@ def test_box_plot_marks_grained_time_column_only_on_semantic_views(
         "whiskerOptions": "Tukey / Outliers",
     }
 
-    ctx = build_query_context_from_form_data(form_data, DATASOURCE, viz_type="box_plot")
+    ctx: dict[str, Any] = build_query_context_from_form_data(
+        form_data, DATASOURCE, viz_type="box_plot"
+    )
 
     assert ctx["queries"][0]["columns"] == [
         {
