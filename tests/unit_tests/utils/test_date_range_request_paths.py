@@ -487,7 +487,7 @@ def test_limit_error_is_a_400_with_the_sip40_shape() -> None:
 def test_dataset_access_follows_the_datasource_access_rule(
     mocker: MockerFixture, grant: str | None, expected: bool
 ) -> None:
-    from superset.time_range_limits.enforcement import _has_dataset_access
+    from superset.time_range_limits.enforcement import _reached_through_dashboard
 
     for name in (
         "can_access_schema",
@@ -496,8 +496,14 @@ def test_dataset_access_follows_the_datasource_access_rule(
         "is_editor",
     ):
         mocker.patch.object(security_manager, name, return_value=name == grant)
+    mocker.patch.object(security_manager, "is_guest_user", return_value=False)
+    datasource = mock.MagicMock(perm="[db].[t](id:7)", type="table")
 
-    assert _has_dataset_access(mock.MagicMock(perm="[db].[t](id:7)")) is expected
+    assert (
+        security_manager.has_datasource_access(datasource, {}, through_dashboard=False)
+        is expected
+    )
+    assert _reached_through_dashboard(datasource, {}) is not expected
 
 
 @freeze_time(NOW)

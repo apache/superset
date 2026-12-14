@@ -876,10 +876,15 @@ def _dashboard_id(form_data: dict[str, Any]) -> Any:
     return dashboard_id if 0 < dashboard_id <= _MAX_ID else _UNREADABLE
 
 
-def _reached_through_dashboard(datasource: Explorable) -> bool:
+def _reached_through_dashboard(
+    datasource: Explorable, form_data: dict[str, Any]
+) -> bool:
     """Whether ``raise_for_access`` only let this user in through a dashboard."""
     return datasource.type != DatasourceType.QUERY and (
-        security_manager.is_guest_user() or not _has_dataset_access(datasource)
+        security_manager.is_guest_user()
+        or not security_manager.has_datasource_access(
+            datasource, form_data, through_dashboard=False
+        )
     )
 
 
@@ -894,7 +899,7 @@ def _load_dashboard(
 
     dashboard_id = _dashboard_id(form_data)
     if dashboard_id is _UNREADABLE:
-        if _reached_through_dashboard(datasource):
+        if _reached_through_dashboard(datasource, form_data):
             raise TimeRangeLimitsUnavailableError(
                 source="dashboard", field="dashboardId"
             )
@@ -1011,21 +1016,6 @@ def native_filter_dashboard(
     return dashboard, column
 
 
-def _has_dataset_access(datasource: Explorable) -> bool:
-    """
-    Whether the user can open ``datasource`` without a dashboard, by the rules of
-    the datasource branch of ``raise_for_access``.
-    """
-    return bool(
-        security_manager.can_access_schema(datasource)
-        or security_manager.can_access("datasource_access", datasource.perm or "")
-        or security_manager._semantic_layer_grant_allows(  # pylint: disable=protected-access
-            datasource
-        )
-        or security_manager.is_editor(datasource)
-    )
-
-
 def _read_id(value: Any) -> int | None:
     """``value`` as a positive integer ID, read as ``_dashboard_id`` reads one."""
     found = _dashboard_id({"dashboardId": value})
@@ -1063,6 +1053,7 @@ class Target:
         limit_dashboard_id: Any,
         limit_slice_id: Any,
     ) -> None:
+        self.form_data = form_data
         self.parent_slice_id = form_data.get("parent_slice_id")
         self.from_form_data = limit_dashboard_id is None
         if self.from_form_data:
@@ -1092,7 +1083,8 @@ class Target:
         dashboard, which ``raise_for_access`` already checked, or the dashboard
         was resolved for the request this query serves."""
         return self.verified or (
-            self.from_form_data and _reached_through_dashboard(datasource)
+            self.from_form_data
+            and _reached_through_dashboard(datasource, self.form_data)
         )
 
 
@@ -2278,7 +2270,7 @@ class RequestRanges(NamedTuple):
 def _dashboard_unreadable(datasource: Explorable, form_data: dict[str, Any]) -> bool:
     """Whether ``_load_dashboard`` would raise for ``form_data``."""
     return _dashboard_id(form_data) is _UNREADABLE and _reached_through_dashboard(
-        datasource
+        datasource, form_data
     )
 
 
