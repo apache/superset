@@ -483,6 +483,64 @@ def _unqualified_call(node: exp.Expression) -> exp.Expression | None:
     return node.expression if isinstance(qualifier, exp.Identifier) else None
 
 
+def _is_qualified_name(tokens: list[Token]) -> bool:
+    """``name`` or ``a.b.name``: names separated by single dots."""
+    if len(tokens) % 2 == 0:
+        return False
+    return all(
+        token.token_type == TokenType.DOT
+        if i % 2
+        else token.token_type == TokenType.IDENTIFIER
+        or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", token.text) is not None
+        for i, token in enumerate(tokens)
+    )
+
+
+def _closing_paren_index(tokens: list[Token], start: int) -> int | None:
+    """Index of the ``)`` matching the ``(`` at ``tokens[start]``."""
+    depth = 0
+    for i, token in enumerate(tokens[start:], start):
+        if token.token_type == TokenType.L_PAREN:
+            depth += 1
+        elif token.token_type == TokenType.R_PAREN:
+            depth -= 1
+            if depth == 0:
+                return i
+    return None
+
+
+def _is_call_or_parenthesized(expression: str, engine: str) -> bool:
+    """
+    Lexically, is ``expression`` one call (``name(...)``, optionally qualified
+    as ``a.b.name(...)``) or one pair of outer parentheses, with the closing
+    parenthesis of that call or pair as its last token?
+
+    This complements the AST check in ``is_atomic_expression``: sqlglot maps some
+    operators onto function nodes (ClickHouse's ``c ? a : f(b)`` parses as
+    ``exp.If``), which only the source tokens tell apart from a real call.
+    """
+    tokens = None
+    for dialect in dict.fromkeys((SQLGLOT_DIALECTS.get(engine), None)):
+        try:
+            tokens = Dialect.get_or_raise(dialect).tokenize(expression)
+            break
+        except Exception:  # pylint: disable=broad-except  # noqa: S112
+            continue
+    start = next(
+        (
+            i
+            for i, token in enumerate(tokens or [])
+            if token.token_type == TokenType.L_PAREN
+        ),
+        None,
+    )
+    if not tokens or start is None:
+        return False
+    if start and not _is_qualified_name(tokens[:start]):
+        return False
+    return _closing_paren_index(tokens, start) == len(tokens) - 1
+
+
 def is_atomic_expression(expression: str, engine: str = "base") -> bool:
     """
     Return True if the SQL expression is a single operand that needs no
@@ -502,9 +560,10 @@ def is_atomic_expression(expression: str, engine: str = "base") -> bool:
     node = _parse_single_projection(expression, engine)
     if isinstance(node, exp.Column):
         return True
-    # A function call or outer parentheses end in ``)``; this also rules out
-    # ``CASE ... END`` and postfix forms such as ``x::date``.
-    if node is None or not expression.rstrip().endswith(")"):
+    # A function call or outer parentheses span the whole expression; this also
+    # rules out ``CASE ... END``, postfix forms such as ``x::date`` and
+    # operators sqlglot models as functions.
+    if node is None or not _is_call_or_parenthesized(expression, engine):
         return False
     if isinstance(node, exp.Paren):
         return True
