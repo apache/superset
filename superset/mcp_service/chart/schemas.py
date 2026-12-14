@@ -67,7 +67,10 @@ from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
 )
-from superset.mcp_service.common.time_range_validation import validate_time_range
+from superset.mcp_service.common.time_range_validation import (
+    EXPLICIT_RANGE_EXAMPLE,
+    validate_time_range,
+)
 from superset.mcp_service.common.version_schemas import (
     ListVersionsRequestFields,
     RestoreVersionRequestFields,
@@ -2450,7 +2453,7 @@ class SunburstChartConfig(BaseChartConfig):
         max_length=1000,
         description=(
             "Superset time range, for example 'Last year', "
-            "'2025-01-01 : 2025-12-31', or 'No filter'"
+            f"{EXPLICIT_RANGE_EXAMPLE}, or 'No filter'"
         ),
     )
     time_grain: TimeGrain | None = Field(
@@ -2979,6 +2982,60 @@ class BubbleChartConfig(BaseChartConfig):
             col: ColumnRef = getattr(self, field_name)
             if not col.is_metric:
                 setattr(self, field_name, col.model_copy(update={"aggregate": "SUM"}))
+        return self
+
+
+class FunnelChartConfig(BaseChartConfig):
+    """Config for funnel charts (viz_type ``funnel``).
+
+    Matches the frontend Funnel buildQuery contract: a single ``groupby``
+    dimension whose values become the funnel stages and one ``metric`` sizing
+    each stage. When ``sort_by_metric`` is set the query orders stages by the
+    metric descending (largest stage first).
+    """
+
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
+    chart_type: Literal["funnel"] = "funnel"
+    dimension: ColumnRef = Field(
+        ...,
+        description="Category column whose values become the funnel stages",
+        validation_alias=AliasChoices("dimension", "groupby"),
+    )
+    metric: ColumnRef = Field(
+        ...,
+        description="Value metric sizing each stage (use aggregate e.g. SUM, "
+        "COUNT for ad-hoc, or set saved_metric=True for a saved dataset metric)",
+    )
+    sort_by_metric: bool = Field(
+        True,
+        description="Order stages by the metric descending (frontend default)",
+    )
+    row_limit: int = Field(10, description="Max funnel stages", ge=1, le=10000)
+    filters: List[FilterConfig] | None = Field(
+        None,
+        description="Structured filters (column/op/value). "
+        "Do NOT use adhoc_filters or raw SQL expressions.",
+    )
+    color_scheme: str | None = Field(
+        None,
+        description=(
+            "Superset color scheme ID (e.g. 'supersetColors', 'lyftColors', "
+            "'googleCategory10c', 'd3Category10'). Defaults to 'supersetColors'."
+        ),
+        max_length=100,
+    )
+
+    @model_validator(mode="after")
+    def reject_sql_expression_on_dimensions(self) -> "FunnelChartConfig":
+        """aggregate, saved_metric and sql_expression are metric-only markers;
+        reject them on the dimension."""
+        _reject_sql_expression_on_dimension(self.dimension, "dimension")
+        if self.dimension and self.dimension.is_metric:
+            raise ValueError(
+                "dimension must be a plain column, not a metric; drop "
+                "'aggregate'/'saved_metric' (metrics belong in the 'metric' field)"
+            )
         return self
 
 
@@ -4451,7 +4508,7 @@ class BulletChartConfig(BaseChartConfig):
         min_length=1,
         max_length=1000,
         description=(
-            "Superset time range, e.g. 'Last 30 days' or '2025-01-01 : 2025-12-31'"
+            f"Superset time range, e.g. 'Last 30 days' or {EXPLICIT_RANGE_EXAMPLE}"
         ),
     )
     row_limit: int = Field(
@@ -5258,7 +5315,7 @@ class GanttChartConfig(BaseChartConfig):
         max_length=1000,
         description=(
             "Optional bounded Superset time range applied to the chart, such as "
-            "'Last 30 days' or '2025-01-01 : 2025-12-31'"
+            f"'Last 30 days' or {EXPLICIT_RANGE_EXAMPLE}"
         ),
     )
     row_limit: int = Field(
@@ -6136,6 +6193,7 @@ ChartConfig = Annotated[
     | GaugeChartConfig
     | TreemapChartConfig
     | BubbleChartConfig
+    | FunnelChartConfig
     | HeatmapChartConfig
     | RadarChartConfig
     | PivotTableChartConfig
@@ -6154,7 +6212,8 @@ ChartConfig = Annotated[
         discriminator=CHART_TYPE_DISCRIMINATOR,
         description=(
             "Chart configuration - specify chart_type as 'xy', 'bullet', 'table', "
-            "'pie', 'sunburst', 'gauge', 'treemap_v2', 'bubble_v2', 'heatmap_v2', "
+            "'pie', 'sunburst', 'gauge', 'treemap_v2', 'bubble_v2', 'funnel', "
+            "'heatmap_v2', "
             "'radar', "
             "'pivot_table', "
             "'interactive_pivot', 'mixed_timeseries', 'handlebars', "
@@ -7534,7 +7593,7 @@ class ChartFiltersInfo(BaseModel):
         None,
         description=(
             "Time range filter applied to the chart "
-            "(e.g. 'Last 7 days', 'No filter', '2024-01-01 : 2024-12-31')"
+            f"(e.g. 'Last 7 days', 'No filter', {EXPLICIT_RANGE_EXAMPLE})"
         ),
     )
     granularity_sqla: str | None = Field(

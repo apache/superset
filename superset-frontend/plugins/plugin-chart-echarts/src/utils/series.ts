@@ -51,6 +51,7 @@ import {
 import {
   NULL_STRING,
   StackControlsValue,
+  TIMEGRAIN_TO_TIMESTAMP,
   TIMESERIES_CONSTANTS,
   WEEKLY_TIME_GRAINS,
 } from '../constants';
@@ -993,6 +994,67 @@ export function formatSeriesName(
   return name;
 }
 
+export function applyHighlightOpacity(
+  series: SeriesOption[],
+  highlightedSeriesNames: string[],
+  opacity: number,
+): SeriesOption[] {
+  type OpacityStyle = object & { opacity?: number };
+  type HighlightableSeries = {
+    name?: string | number;
+    areaStyle?: OpacityStyle;
+    itemStyle?: OpacityStyle;
+    lineStyle?: OpacityStyle;
+    emphasis?: {
+      areaStyle?: OpacityStyle;
+      itemStyle?: OpacityStyle;
+      lineStyle?: OpacityStyle;
+      focus?: string;
+    };
+  };
+  const scaleStyleOpacity = (
+    style: OpacityStyle | undefined,
+    createIfMissing = true,
+  ): (OpacityStyle & { opacity: number }) | undefined => {
+    if (!style && !createIfMissing) {
+      return undefined;
+    }
+    const currentOpacity =
+      style && typeof style.opacity === 'number' ? style.opacity : 1;
+    return {
+      ...style,
+      opacity: currentOpacity * opacity,
+    };
+  };
+
+  return series.map(seriesOption => {
+    const highlightableSeries = seriesOption as HighlightableSeries;
+    const emphasis = highlightableSeries.emphasis ?? {};
+    if (highlightedSeriesNames.includes(String(highlightableSeries.name))) {
+      return {
+        ...highlightableSeries,
+        emphasis: { ...emphasis, focus: 'none' },
+      } as SeriesOption;
+    }
+
+    const areaStyle = scaleStyleOpacity(highlightableSeries.areaStyle, false);
+    const emphasisAreaStyle = scaleStyleOpacity(emphasis.areaStyle, false);
+    return {
+      ...highlightableSeries,
+      ...(areaStyle && { areaStyle }),
+      itemStyle: scaleStyleOpacity(highlightableSeries.itemStyle),
+      lineStyle: scaleStyleOpacity(highlightableSeries.lineStyle),
+      emphasis: {
+        ...emphasis,
+        ...(emphasisAreaStyle && { areaStyle: emphasisAreaStyle }),
+        focus: 'none',
+        itemStyle: scaleStyleOpacity(emphasis.itemStyle),
+        lineStyle: scaleStyleOpacity(emphasis.lineStyle),
+      },
+    } as SeriesOption;
+  });
+}
+
 export const getColtypesMapping = ({
   coltypes = [],
   colnames = [],
@@ -1435,6 +1497,41 @@ export function capTickMarks(
   return capped;
 }
 
+const WEEK_MS = 7 * 24 * 3600 * 1000;
+
+/**
+ * Whether the first and last labels of a bar chart's time axis fit centered
+ * under their bars. ECharts only pads a bar axis by half a bucket on each
+ * side, so a centered boundary label stays inside the plot only when it is no
+ * wider than one bucket. On a denser axis (e.g. a few months of daily bars)
+ * the edge alignment is still needed to keep the first and last dates from
+ * being clipped (#39899).
+ */
+export function boundaryLabelsFitUnderBars(
+  [domainMin, domainMax]: [number | undefined, number | undefined],
+  timeGrain: string | undefined,
+  plotWidthPx: number,
+  boundaryFormatter: TimeFormatter | StringConstructor,
+): boolean {
+  const bucketMs =
+    timeGrain && WEEKLY_TIME_GRAINS.has(timeGrain)
+      ? WEEK_MS
+      : TIMEGRAIN_TO_TIMESTAMP[
+          timeGrain as keyof typeof TIMEGRAIN_TO_TIMESTAMP
+        ];
+  if (domainMin === undefined || domainMax === undefined || !bucketMs) {
+    return false;
+  }
+  const bucketPx =
+    (plotWidthPx * bucketMs) / (domainMax - domainMin + bucketMs);
+  return [domainMin, domainMax].every(
+    value =>
+      boundaryFormatter(value).length *
+        TIMESERIES_CONSTANTS.xAxisLabelCharWidthPx <=
+      bucketPx,
+  );
+}
+
 /**
  * axisLabel/axisTick fragment for a temporal x-axis, shared by Timeseries and
  * MixedTimeseries. When temporalTickValues pins the axis to weekly buckets,
@@ -1466,6 +1563,7 @@ export function getTemporalAxisTickConfig(
   formatter: unknown,
   isHorizontal: boolean = false,
   zoomable: boolean = false,
+  centerBoundaryLabels: boolean = false,
 ): {
   axisLabel: Record<string, unknown>;
   axisTick?: { customValues: number[] };
@@ -1513,8 +1611,12 @@ export function getTemporalAxisTickConfig(
       }),
       // The alignments assume the axis runs along the bottom; a horizontal
       // chart puts this axis on the side, where they misplace the labels.
+      // They also keep a line's edge points from clipping a centered label,
+      // but bars wide enough to hold it (see boundaryLabelsFitUnderBars) leave
+      // room, so there they would only pull the labels off their bars.
       ...(showMaxLabel &&
-        !isHorizontal && {
+        !isHorizontal &&
+        !centerBoundaryLabels && {
           alignMaxLabel: 'right',
           alignMinLabel: 'left',
         }),
