@@ -58,6 +58,10 @@ has dependent charts, the confirmation lists the affected objects and explains
 that those charts become unavailable until the dataset is recovered. Chart and
 dashboard totals are separate: some affected charts may not belong to a dashboard.
 
+Charts on an archived semantic view cannot load data. For a chart you can access,
+the error explains that its semantic view was archived or deleted and asks you
+to restore the view or repoint the chart to an available source.
+
 An archived dataset still reserves its name within the same database, catalog,
 and schema. Attempting to create a duplicate names the archived dataset in the
 error message. Restore it to use the existing dataset, or delete it permanently
