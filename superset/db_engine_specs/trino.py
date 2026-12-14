@@ -182,8 +182,8 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
         "notes": (
             "In the connection form, enter the host, port, catalog name, "
             "username and password (the password is only needed when "
-            "authentication is enabled). Testing the connection also checks "
-            "that the catalog exists on the server. Turn on the SSL toggle "
+            "authentication is enabled). Clicking Connect also checks that "
+            "the catalog exists on the server. Turn on the SSL toggle "
             "to connect over HTTPS; Trino requires this when a password is "
             "used, and TLS-enabled clusters usually listen on port 443 "
             "instead of 8080. If the server uses a private CA or a "
