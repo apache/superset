@@ -3075,7 +3075,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             else None
         )
         if memos is None:
-            return self._has_view_access(user, permission_name, view_name)
+            return self._has_view_access_retrying(user, permission_name, view_name)
 
         owner, answers = memos.get(id(user), (None, {}))
         if owner is not user:
@@ -3083,8 +3083,37 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             memos[id(user)] = (user, answers)
         key = (permission_name, view_name)
         if key not in answers:
-            answers[key] = self._has_view_access(user, permission_name, view_name)
+            answers[key] = self._has_view_access_retrying(
+                user, permission_name, view_name
+            )
         return answers[key]
+
+    def _has_view_access_retrying(
+        self, user: Any, permission_name: str, view_name: str
+    ) -> bool:
+        """
+        Call ``_has_view_access``, retrying once on a transient deque race.
+
+        FAB's ``_has_view_access`` queries the permission/view-menu tables,
+        which checks out a connection from the shared engine. SQLAlchemy's
+        event-listener collections on that engine are unlocked deques, so a
+        concurrent ``event.listen``/``remove`` call on another thread while
+        this thread iterates one of them raises "RuntimeError: deque mutated
+        during iteration" (Sentry SUPERSET-PYTHON-1E7Y). This mirrors the
+        same transient race already worked around at other call sites
+        (task status polling, datasource/database lookups); retry once to
+        absorb it instead of surfacing a spurious 500.
+        """
+        try:
+            return self._has_view_access(user, permission_name, view_name)
+        except RuntimeError as ex:
+            if "deque mutated during iteration" not in str(ex):
+                raise
+            logger.warning(
+                "_has_view_access_retrying: retrying after a transient "
+                "'deque mutated during iteration' race on connection checkout"
+            )
+            return self._has_view_access(user, permission_name, view_name)
 
     @contextmanager
     def cache_permission_checks(self) -> Iterator[None]:

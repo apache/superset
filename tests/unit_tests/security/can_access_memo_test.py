@@ -19,6 +19,7 @@
 from typing import Any, Callable
 from unittest.mock import MagicMock, patch
 
+import pytest
 from flask import Flask, request
 from flask_login import current_user, login_user
 from pytest_mock import MockerFixture
@@ -174,3 +175,42 @@ def test_only_the_marked_dashboard_requests_remember(
         "/api/v1/dashboard/999/tabs": True,
         "/api/v1/dashboard/999/embedded": False,
     }
+
+
+def test_a_transient_deque_race_is_retried_once(app: Flask) -> None:
+    """
+    A concurrent SQLAlchemy event-listener mutation during connection
+    checkout can raise "deque mutated during iteration" from
+    ``_has_view_access``. One retry should absorb it (Sentry
+    SUPERSET-PYTHON-1E7Y).
+    """
+    sm = _manager()
+    with (
+        patch(f"{MANAGER}.g") as g_mock,
+        patch.object(
+            SupersetSecurityManager,
+            "_has_view_access",
+            side_effect=[RuntimeError("deque mutated during iteration"), True],
+        ) as has_view_access,
+    ):
+        g_mock.user = _user()
+        assert sm.can_access("all_datasource_access", "all_datasource_access")
+
+    assert has_view_access.call_count == 2
+
+
+def test_a_non_deque_runtime_error_is_not_retried(app: Flask) -> None:
+    sm = _manager()
+    with (
+        patch(f"{MANAGER}.g") as g_mock,
+        patch.object(
+            SupersetSecurityManager,
+            "_has_view_access",
+            side_effect=RuntimeError("boom"),
+        ) as has_view_access,
+    ):
+        g_mock.user = _user()
+        with pytest.raises(RuntimeError, match="boom"):
+            sm.can_access("all_datasource_access", "all_datasource_access")
+
+    assert has_view_access.call_count == 1
