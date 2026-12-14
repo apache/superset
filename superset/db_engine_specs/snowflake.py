@@ -64,6 +64,22 @@ if TYPE_CHECKING:
     from superset.models.core import Database
 
 try:
+    # Eagerly import the SQLAlchemy dialect module here too, at app-startup
+    # import time of this module, rather than leaving it to SQLAlchemy's
+    # lazy dialect-registry lookup on the first `create_engine("snowflake://"
+    # ...)` call. That lazy path imports `snowflake.connector`, whose
+    # `__init__` installs logging filters by iterating
+    # `logging.Logger.manager.loggerDict` (see
+    # snowflake.connector.externals_utils.externals_setup). If two request
+    # threads race to be the first to trigger that cold import in a given
+    # worker process, the iterate-then-mutate sequence can observe another
+    # thread's concurrent `logging.getLogger(...)` call and raise
+    # `RuntimeError: dictionary changed size during iteration`
+    # (SUPERSET-PYTHON-1EAJ). Importing it once here, while the app is still
+    # single-threaded during startup, means the dialect (and
+    # `snowflake.connector`) is already in `sys.modules` by the time any
+    # request thread needs it, so the lazy import later on is a no-op.
+    import snowflake.sqlalchemy  # noqa: F401
     from snowflake.connector.errors import DatabaseError
 except ImportError:
     # Use a distinct sentinel type when snowflake is not installed to avoid
