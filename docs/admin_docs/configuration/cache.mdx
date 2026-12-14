@@ -729,15 +729,8 @@ others keep their defaults:
 DOCTOR_THRESHOLDS = {
     # Force-mode auto refresh more often than this (seconds) is reported.
     "force_refresh_min_seconds": 60,
-    # Newest `logs` row ids read when chart data requests are analyzed.
-    "scan_cap": 200_000,
 }
 ```
-
-Checks that analyze chart data requests read the `logs` table through `superset.doctor.events`,
-which only sees requests logged by the default `DBEventLogger`, and only the newest `scan_cap` row
-ids, so a busy or pruned table covers a shorter window. Its `query_ms` is the time Superset spent
-fetching from the datasource, not the time the warehouse spent on the query.
 
 :::resources
 

@@ -694,16 +694,14 @@ def test_auto_refresh_force_mode_reads_threshold(
     (result,) = auto_refresh.check_auto_refresh()
 
     assert result.message.startswith("1 dashboard with auto refresh under 20")
-    assert checks.threshold("scan_cap", 7) == 7
+    assert checks.threshold("left_out", 7) == 7
 
 
 def test_threshold_config_defaults_match_constants() -> None:
     from superset import config
-    from superset.doctor import events
 
     assert config.DOCTOR_THRESHOLDS == {
         "force_refresh_min_seconds": auto_refresh.FORCE_REFRESH_MIN_SECONDS,
-        "scan_cap": events.SCAN_CAP,
     }
 
 

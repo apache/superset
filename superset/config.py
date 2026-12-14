@@ -1737,9 +1737,6 @@ DOCTOR_THRESHOLDS: dict[str, Any] = {
     # In force mode each auto refresh bypasses the cache for every open viewer,
     # so dashboards that refresh more often than this (seconds) are reported.
     "force_refresh_min_seconds": 60,
-    # Newest `logs` row ids read when chart data requests are analyzed. The
-    # table has no index on action, so the scan is bounded by id, not by time.
-    "scan_cap": 200_000,
 }
 
 # Cache timeout (in seconds) specifically for native dashboard filter option queries.
