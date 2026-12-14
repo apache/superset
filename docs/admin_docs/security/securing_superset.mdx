@@ -107,9 +107,9 @@ While Superset's built-in database authentication is convenient, for production 
 #### **Password Policy**
 
 Passwords stored in Superset's metadata database (`AUTH_TYPE = AUTH_DB`) must meet a minimum
-length and must not be a common password. The policy applies wherever such a password is set:
-self-registration, the user add, edit and reset-password forms, the user REST API, the profile
-page (`PUT /api/v1/me/`) and self-service password recovery.
+length and must not be a common password. The policy applies to self-registration, the user
+add, edit and reset-password forms, the user REST API, the profile page (`PUT /api/v1/me/`) and
+self-service password recovery. The `superset fab reset-password` command doesn't check it.
 
 ```python
 # superset_config.py
@@ -117,7 +117,8 @@ AUTH_PASSWORD_MIN_LENGTH = 12  # default: 8
 AUTH_PASSWORD_COMMON_BLOCKLIST = ["acme2026", "companyname"]  # default: []
 ```
 
-- `AUTH_PASSWORD_MIN_LENGTH`: a value that is not a positive whole number falls back to 8.
+- `AUTH_PASSWORD_MIN_LENGTH`: a value that isn't a positive integer falls back to 8 (a float is
+  truncated, so use a whole number).
 - `AUTH_PASSWORD_COMMON_BLOCKLIST`: extra passwords to refuse, on top of a short built-in list
   of common ones (`password`, `123456`, `admin`, `superset`, ...). Matching ignores case.
 
