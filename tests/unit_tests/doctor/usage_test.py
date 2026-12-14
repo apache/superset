@@ -508,6 +508,17 @@ def test_suggested_timeout() -> None:
     assert usage._suggested_timeout(long, 3600) is None
 
 
+@pytest.mark.parametrize("minimum", [0, -3])
+def test_suggested_timeout_without_expired_misses_at_a_zero_threshold(
+    mocker: MockerFixture, minimum: int
+) -> None:
+    mocker.patch.dict(
+        current_app.config, {"DOCTOR_THRESHOLDS": {"min_expired_misses": minimum}}
+    )
+    # A threshold of 0 or less must not ask for a percentile of no gaps.
+    assert usage._suggested_timeout(usage._Chart(), 600) is None
+
+
 def test_thresholds_come_from_config(analyze: Any, mocker: MockerFixture) -> None:
     rows = [_miss(minutes_ago=100 + i, queries=[{"i": i}]) for i in range(8)]
     findings, _ = analyze(rows)

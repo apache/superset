@@ -390,7 +390,9 @@ def _suggested_timeout(
     no increase, or when the cache never expires or is disabled.
     """
     gaps = _expired_gaps(chart, timeout, since)
-    if not timeout or len(gaps) < threshold("min_expired_misses", MIN_EXPIRED_MISSES):
+    # At least 1, so a percentile is never taken of no gaps.
+    minimum = max(1, threshold("min_expired_misses", MIN_EXPIRED_MISSES))
+    if not timeout or len(gaps) < minimum:
         return None
     cap = min(
         timeout * threshold("max_timeout_factor", MAX_TIMEOUT_FACTOR),
