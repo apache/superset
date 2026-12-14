@@ -3099,7 +3099,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         event-listener collections on that engine are unlocked deques, so a
         concurrent ``event.listen``/``remove`` call on another thread while
         this thread iterates one of them raises "RuntimeError: deque mutated
-        during iteration" (Sentry SUPERSET-PYTHON-1E7Y). This mirrors the
+        during iteration". This mirrors the
         same transient race already worked around at other call sites
         (task status polling, datasource/database lookups); retry once to
         absorb it instead of surfacing a spurious 500.

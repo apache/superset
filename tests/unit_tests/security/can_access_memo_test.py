@@ -181,8 +181,7 @@ def test_a_transient_deque_race_is_retried_once(app: Flask) -> None:
     """
     A concurrent SQLAlchemy event-listener mutation during connection
     checkout can raise "deque mutated during iteration" from
-    ``_has_view_access``. One retry should absorb it (Sentry
-    SUPERSET-PYTHON-1E7Y).
+    ``_has_view_access``. One retry should absorb it.
     """
     sm = _manager()
     with (
