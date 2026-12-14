@@ -178,7 +178,7 @@ Available tools:
 Dashboard Management:
 - list_dashboards: List dashboards with advanced filters (1-based pagination; deleted_state='only'/'include' surfaces trashed dashboards the caller may restore)
 - get_dashboard_info: Resolve a dashboard by ID/UUID/slug or shared /dashboard/p/<key>/ permalink, including its active-tab and filter state
-- get_dashboard_layout: Get parsed tabs and chart positions by dashboard identifier or shared permalink, including the permalink's active-tab and filter context
+- get_dashboard_layout: Get parsed tabs, charts and text component coordinates by dashboard identifier or shared permalink, including the permalink's active-tab and filter context
 - get_dashboard_datasets: List the datasets used by a dashboard's charts, with columns and metrics (context for configuring native filters)
 - get_dashboard_data: Get bounded, filter-aware data across a dashboard's charts in one call (compact per-chart columns, sample rows, and row counts, selected in layout order) for analytical questions about a whole dashboard
 - generate_dashboard: Create a dashboard from chart IDs (requires write access)
@@ -187,6 +187,7 @@ Dashboard Management:
 - add_chart_to_existing_dashboard: Add a chart to an existing dashboard (requires write access)
 - delete_dashboard: Delete a dashboard by ID/UUID/slug (requires editor rights — owner or Admin; destructive; does not delete its charts; soft-deletes to trash when the SOFT_DELETE feature flag is on, permanent otherwise)
 - manage_native_filters: Add, update, remove, or reorder native filters on a dashboard (requires write access; supports filter_select, filter_time, filter_range, filter_timegrain, filter_timecolumn, and filter-bar divider)
+- move_dashboard_component: Move or resize a chart or text tile by layout component ID (requires write access)
 - manage_dashboard_markdown: Add, update, or remove markdown/header/divider layout components on a dashboard (requires write access)
 - apply_dashboard_filters: Apply values to a dashboard's existing native filters for the calling user and return a shareable permalink (read access; does NOT change the saved dashboard)
 - remove_chart_from_dashboard: Remove a chart from an existing dashboard (requires write access)
@@ -430,6 +431,9 @@ To explore metrics across all data sources (built-in datasets + external semanti
    - Use "view_id" when list_metrics returned source="external"
    - For external views, select current member IDs and pass semantic_selection_version
      from list_metrics when non-null. Never infer a version or upgrade saved title keys.
+   - For specific calendar dates (a named month, year or week), pass "start_date" and
+     "end_date" as the first and last days to include instead of "time_range": August
+     2025 is "2025-08-01" to "2025-08-31". An explicit time_range excludes its end.
 
 To progressively refine a query (compatible dimensions/metrics):
 - get_compatible_dimensions(request={{
@@ -684,7 +688,7 @@ Input format:
   save_sql_query, add_chart_to_existing_dashboard, manage_native_filters,
   remove_chart_from_dashboard, update_chart_preview, manage_dashboard_owners,
   manage_dashboard_roles, manage_dashboard_certification,
-  manage_dashboard_markdown) require write
+  manage_dashboard_markdown, move_dashboard_component) require write
   permissions. These tools are only listed for users who have the necessary access.
   If a write tool does not appear in the tool list, the current user lacks write access.
 - execute_sql requires SQL Lab access (execute_sql_query permission), which is separate
@@ -1013,6 +1017,7 @@ from superset.mcp_service.dashboard.tool import (  # noqa: F401, E402
     manage_dashboard_owners,
     manage_dashboard_roles,
     manage_native_filters,
+    move_dashboard_component,
     remove_chart_from_dashboard,
     restore_dashboard,
     restore_dashboard_version,
