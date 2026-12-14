@@ -19,6 +19,7 @@
 import fetchMock from 'fetch-mock';
 import type { Level } from '@superset-ui/core';
 import type {
+  ChartRange,
   CheckBound,
   CheckedLimits,
   CheckLimit,
@@ -354,3 +355,64 @@ export const judged = <T extends object>(
   judgement: ChartJudgement,
   earliestStart: CheckBound | null = null,
 ) => ({ ...answer, judgement, limits: { earliest_start: earliestStart } });
+
+/** The ranges `cannedJudgement` knows, at 2026-10-30T12:00:00. */
+export const LAST_YEAR: ChartRange = {
+  since: '2025-10-30T00:00:00',
+  until: '2026-10-30T00:00:00',
+  time_offset: null,
+  source: [{ kind: 'granularity', query_index: 0, index: null }],
+};
+export const LAST_WEEK: ChartRange = {
+  ...LAST_YEAR,
+  since: '2026-10-23T00:00:00',
+};
+export const OPEN_FILTER_RANGE: ChartRange = {
+  since: null,
+  until: null,
+  time_offset: null,
+  source: [{ kind: 'time_range', query_index: 0, index: null }],
+};
+export const DASHBOARD_UNBOUNDED =
+  'This chart requires a bounded time range. Ask a dashboard editor to add or scope a time range filter.';
+
+/*
+ * The server's judgement at 2026-10-30T12:00:00 of each range above, for a
+ * chart on a dashboard with a 90 day span.
+ */
+export const cannedJudgement = (
+  ranges: ChartRangePayload[],
+  openTimeFilter: boolean,
+): ChartJudgement => {
+  if (openTimeFilter) {
+    return {
+      status: 'unbounded',
+      failures: [
+        rangeFailure(unboundedFailure(DASHBOARD_UNBOUNDED), OPEN_FILTER_RANGE),
+      ],
+    };
+  }
+  const [first] = ranges;
+  if (first?.since === null) {
+    return {
+      status: 'unbounded',
+      failures: [rangeFailure(unboundedFailure(DASHBOARD_UNBOUNDED), first)],
+    };
+  }
+  if (first?.since === LAST_YEAR.since) {
+    return {
+      status: 'invalid',
+      failures: [
+        rangeFailure(
+          spanFailure(
+            checkLimit('dashboard', 90, 'P1D', '90 days'),
+            '365 days',
+            '2026-08-01T00:00:00',
+          ),
+          first,
+        ),
+      ],
+    };
+  }
+  return { status: 'valid' };
+};

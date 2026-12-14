@@ -25,11 +25,13 @@ import { onRefresh } from 'src/dashboard/actions/dashboardState';
 import { dashboardInfoChanged } from 'src/dashboard/actions/dashboardInfo';
 import { buildV1ChartDataPayload } from 'src/explore/exploreUtils';
 import {
+  cannedJudgement,
   checkLimit,
   judged,
+  LAST_WEEK,
+  LAST_YEAR,
   rangeFailure,
   spanFailure,
-  unboundedFailure,
   type ChartJudgement,
 } from 'spec/helpers/timeRangeCheck';
 import type { ChartRange } from 'src/utils/timeRangeLimits';
@@ -70,69 +72,6 @@ const PAYLOAD = {
   timezone: 'UTC',
   needs_review: [],
   eligible_time_grains: [],
-};
-
-const LAST_WEEK: ChartRange = {
-  since: '2026-10-23T00:00:00',
-  until: '2026-10-30T00:00:00',
-  time_offset: null,
-  source: [{ kind: 'granularity', query_index: 0, index: null }],
-};
-const LAST_YEAR: ChartRange = {
-  since: '2025-10-30T00:00:00',
-  until: '2026-10-30T00:00:00',
-  time_offset: null,
-  source: [{ kind: 'granularity', query_index: 0, index: null }],
-};
-
-const OPEN_FILTER_RANGE: ChartRange = {
-  since: null,
-  until: null,
-  time_offset: null,
-  source: [{ kind: 'time_range', query_index: 0, index: null }],
-};
-const DASHBOARD_UNBOUNDED =
-  'This chart requires a bounded time range. Ask a dashboard editor to add or scope a time range filter.';
-
-/*
- * The server's judgement at 2026-10-30T12:00:00 of each range fixture, for a
- * chart of dataset 7 on dashboard 9 with the dashboard's 90 day span.
- */
-const cannedJudgement = (
-  chartRanges: ChartRange[],
-  openTimeFilter: boolean,
-): ChartJudgement => {
-  if (openTimeFilter) {
-    return {
-      status: 'unbounded',
-      failures: [
-        rangeFailure(unboundedFailure(DASHBOARD_UNBOUNDED), OPEN_FILTER_RANGE),
-      ],
-    };
-  }
-  const [first] = chartRanges;
-  if (first?.since === null) {
-    return {
-      status: 'unbounded',
-      failures: [rangeFailure(unboundedFailure(DASHBOARD_UNBOUNDED), first)],
-    };
-  }
-  if (first?.since === LAST_YEAR.since) {
-    return {
-      status: 'invalid',
-      failures: [
-        rangeFailure(
-          spanFailure(
-            checkLimit('dashboard', 90, 'P1D', '90 days'),
-            '365 days',
-            '2026-08-01T00:00:00',
-          ),
-          first,
-        ),
-      ],
-    };
-  }
-  return { status: 'valid' };
 };
 
 let ranges: Record<number, ChartRange[]> = {};
