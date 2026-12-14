@@ -17,6 +17,7 @@
 
 import io
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 import numpy as np
 import pandas as pd
@@ -490,3 +491,153 @@ def test_apply_column_types_object_big_integers_exact(
     sheet = load_workbook(io.BytesIO(df_to_excel(df, index=False))).active
 
     assert [row[0].value for row in sheet.iter_rows(min_row=2)] == expected
+
+
+def test_apply_column_types_decimals_exact() -> None:
+    """Decimals Excel cannot hold exactly keep every digit in the workbook.
+
+    NUMERIC/DECIMAL columns arrive as ``Decimal`` objects. Converting them
+    through float64 before the large-number text conversion rounds values
+    such as 9007199254740993 to 9007199254740992.0, so the workbook must
+    carry the exact digits as text while in-range decimals stay numeric.
+    """
+    df = pd.DataFrame(
+        {
+            "value": pd.Series(
+                [
+                    Decimal("9007199254740993"),
+                    Decimal("12345678901234567890.123"),
+                    Decimal("0.123456789012345678"),
+                    Decimal("42.5"),
+                    None,
+                    Decimal("-9007199254740995"),
+                ],
+                dtype=object,
+            )
+        }
+    )
+
+    apply_column_types(df, [GenericDataType.NUMERIC])
+    sheet = load_workbook(io.BytesIO(df_to_excel(df, index=False))).active
+
+    assert [row[0].value for row in sheet.iter_rows(min_row=2)] == [
+        "9007199254740993",
+        "12345678901234567890.123",
+        "0.123456789012345678",
+        42.5,
+        None,
+        "'-9007199254740995",
+    ]
+    # the in-range decimal stays a numeric cell
+    assert sheet["A5"].data_type == "n"
+
+
+def test_apply_column_types_decimal_non_finite() -> None:
+    """Non-finite Decimals export like their float counterparts.
+
+    Decimal NaN stays a blank cell and infinities become text, matching
+    the float path in ``_large_number_as_text``.
+    """
+    df = pd.DataFrame(
+        {
+            "value": pd.Series(
+                [Decimal("NaN"), Decimal("Infinity"), Decimal("-Infinity")],
+                dtype=object,
+            )
+        }
+    )
+
+    apply_column_types(df, [GenericDataType.NUMERIC])
+    sheet = load_workbook(io.BytesIO(df_to_excel(df, index=False))).active
+
+    assert [row[0].value for row in sheet.iter_rows(min_row=2)] == [
+        None,
+        "Infinity",
+        "'-Infinity",
+    ]
+
+
+def test_apply_column_types_decimal_underflow_stays_exact() -> None:
+    """Decimals too small for float64 keep their exact digits as text.
+
+    ``float(Decimal("1E-400"))`` underflows to ``0.0`` and subnormal
+    magnitudes lose significant digits, so values a numeric cell cannot
+    hold to Excel's 15 significant digits must export as exact text
+    instead of silently becoming zero or a rounded subnormal.
+    """
+    df = pd.DataFrame(
+        {
+            "value": pd.Series(
+                [
+                    Decimal("1E-400"),
+                    Decimal("1.23456789012345E-320"),
+                    Decimal("0.000001"),
+                    Decimal("0"),
+                ],
+                dtype=object,
+            )
+        }
+    )
+
+    apply_column_types(df, [GenericDataType.NUMERIC])
+    sheet = load_workbook(io.BytesIO(df_to_excel(df, index=False))).active
+
+    assert [row[0].value for row in sheet.iter_rows(min_row=2)] == [
+        format(Decimal("1E-400"), "f"),
+        format(Decimal("1.23456789012345E-320"), "f"),
+        0.000001,
+        0.0,
+    ]
+    # the in-range decimals stay numeric cells
+    assert sheet["A4"].data_type == "n"
+    assert sheet["A5"].data_type == "n"
+
+
+def test_apply_column_types_decimal_scale_padding_stays_numeric() -> None:
+    """Scale-padded Decimals within 15 significant digits stay numeric.
+
+    A ``DECIMAL(18, 6)`` value such as ``1234567890.500000`` carries
+    trailing zeros from the column scale; counting them as significant
+    digits tips an exactly representable value into text, where
+    spreadsheet formulas such as ``SUM`` skip it. Only the normalized
+    (significant) digits count against Excel's 15-digit storage, so a
+    value with 16 significant digits still exports as exact text.
+    """
+    df = pd.DataFrame(
+        {
+            "value": pd.Series(
+                [
+                    Decimal("1234567890.500000"),
+                    Decimal("123456789012.340000"),
+                    Decimal("999999999999999.9"),
+                    Decimal("123.450000"),
+                ],
+                dtype=object,
+            )
+        }
+    )
+
+    apply_column_types(df, [GenericDataType.NUMERIC])
+    sheet = load_workbook(io.BytesIO(df_to_excel(df, index=False))).active
+
+    assert [row[0].value for row in sheet.iter_rows(min_row=2)] == [
+        1234567890.5,
+        123456789012.34,
+        "999999999999999.9",
+        123.45,
+    ]
+    # the scale-padded decimals stay numeric cells
+    assert sheet["A2"].data_type == "n"
+    assert sheet["A3"].data_type == "n"
+    assert sheet["A5"].data_type == "n"
+
+
+def test_apply_column_types_numeric_type_error_falls_back_to_text() -> None:
+    """A numeric column ``to_numeric`` cannot convert falls back to text.
+
+    ``pd.to_numeric`` raises ``TypeError`` (not ``ValueError``) for values
+    such as lists; the fallback to string conversion must cover both.
+    """
+    df = pd.DataFrame({"value": pd.Series([[1, 2], [3]], dtype=object)})
+    apply_column_types(df, [GenericDataType.NUMERIC])
+    assert df["value"].tolist() == ["[1, 2]", "[3]"]
