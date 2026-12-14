@@ -389,6 +389,8 @@ def test_upgrade_catalog_perms_oauth_connection(
     database = Database(
         database_name="my_db",
         sqlalchemy_uri="bigquery://my-test-project",
+        impersonate_user=True,
+        extra=json.dumps({"use_bigquery_oauth2": True}),
         encrypted_extra=json.dumps({"oauth2_client_info": oauth2_config}),
     )
     dataset = SqlaTable(
