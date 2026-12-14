@@ -2335,3 +2335,325 @@ test('persistDashboardLabelsColor skips the request for users who cannot edit', 
   expect(putStub).not.toHaveBeenCalled();
   expect(dispatch).toHaveBeenCalled();
 });
+
+const sessionPolicy = {
+  auto_refresh_allowed: true,
+  minimum_refresh_interval: 60,
+  maximum_refresh_interval: 3600,
+};
+const prohibitedPolicy = {
+  auto_refresh_allowed: false,
+  minimum_refresh_interval: 60,
+  maximum_refresh_interval: 3600,
+};
+
+function enableRefreshPolicy(...extraFlags: string[]) {
+  mockIsFeatureEnabled.mockImplementation((feature: string) =>
+    ['AUTO_REFRESH_POLICY', ...extraFlags].includes(feature),
+  );
+}
+
+function setupPolicySave({
+  policy = sessionPolicy as unknown,
+  frequency = 300,
+  baselinePolicy = sessionPolicy as unknown,
+  baselineFrequency = 300,
+  storedPolicy = sessionPolicy as unknown,
+  shouldPersistRefreshFrequency = false,
+} = {}) {
+  getStub.mockRestore();
+  getStub = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    json: {
+      result: {
+        ...mockDashboardData,
+        json_metadata: JSON.stringify({
+          auto_refresh_policy: storedPolicy,
+          refresh_frequency: 0,
+        }),
+      },
+    },
+  } as unknown as JsonResponse);
+  const { getState, dispatch, state } = setup({
+    dashboardState: { hasUnsavedChanges: true, shouldPersistRefreshFrequency },
+    dashboardInfo: {
+      id: 192,
+      metadata: { auto_refresh_policy: policy, refresh_frequency: frequency },
+      refreshSettingsBaseline: {
+        auto_refresh_policy: baselinePolicy,
+        refresh_frequency: baselineFrequency,
+      },
+    },
+  });
+  const data = {
+    ...newDashboardData,
+    metadata: {
+      auto_refresh_policy: policy,
+      refresh_frequency: frequency,
+      positions: newDashboardData.positions,
+    },
+  };
+  return { getState, dispatch, state, data };
+}
+
+const sentMetadata = (call = 0) =>
+  JSON.parse(JSON.parse(putStub.mock.calls[call][0].body).json_metadata);
+
+const policyPrecheckCalls = () =>
+  getStub.mock.calls.filter(
+    ([request]) => request?.endpoint === '/api/v1/dashboard/192',
+  );
+
+test('an overwrite with the policy and frequency unchanged sends neither', async () => {
+  enableRefreshPolicy();
+  try {
+    const { getState, dispatch, data } = setupPolicySave();
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
+    expect(sentMetadata()).not.toHaveProperty('auto_refresh_policy');
+    expect(sentMetadata()).not.toHaveProperty('refresh_frequency');
+    expect(sentMetadata()).toHaveProperty('positions');
+    expect(policyPrecheckCalls()).toHaveLength(0);
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('an unchanged policy with reordered keys still counts as unchanged', async () => {
+  enableRefreshPolicy();
+  try {
+    const { getState, dispatch, data } = setupPolicySave({
+      policy: {
+        maximum_refresh_interval: 3600,
+        minimum_refresh_interval: 60,
+        auto_refresh_allowed: true,
+      },
+    });
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
+    expect(sentMetadata()).not.toHaveProperty('auto_refresh_policy');
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('an overwrite sends a policy changed in this session', async () => {
+  enableRefreshPolicy();
+  try {
+    const changed = { ...sessionPolicy, minimum_refresh_interval: 300 };
+    const { getState, dispatch, data } = setupPolicySave({ policy: changed });
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
+    expect(sentMetadata().auto_refresh_policy).toEqual(changed);
+    expect(sentMetadata()).not.toHaveProperty('refresh_frequency');
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('an overwrite sends a frequency changed in this session', async () => {
+  enableRefreshPolicy();
+  try {
+    const { getState, dispatch, data } = setupPolicySave({ frequency: 600 });
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
+    expect(sentMetadata().refresh_frequency).toBe(600);
+    expect(sentMetadata()).not.toHaveProperty('auto_refresh_policy');
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('an overwrite sends a frequency the editor chose to persist', async () => {
+  enableRefreshPolicy();
+  try {
+    const { getState, dispatch, data } = setupPolicySave({
+      shouldPersistRefreshFrequency: true,
+    });
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
+    expect(sentMetadata().refresh_frequency).toBe(300);
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('Save as still sends the policy and frequency with the copy', async () => {
+  enableRefreshPolicy();
+  try {
+    const { getState, dispatch, data } = setupPolicySave();
+    postStub.mockRestore();
+    postStub = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+      json: { result: { ...mockDashboardData, id: 999 } },
+    } as unknown as JsonResponse);
+    await saveDashboardRequest(
+      data,
+      192,
+      SAVE_TYPE_NEWDASHBOARD,
+    )(dispatch, getState);
+    const [[{ jsonPayload }]] = postStub.mock.calls;
+    const copied = JSON.parse(jsonPayload.json_metadata);
+    expect(copied.auto_refresh_policy).toEqual(sessionPolicy);
+    expect(copied.refresh_frequency).toBe(300);
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('with the policy flag off an overwrite sends the policy and frequency as before', async () => {
+  disableConfirmDashboardDiff();
+  try {
+    const { getState, dispatch, data } = setupPolicySave({
+      storedPolicy: prohibitedPolicy,
+    });
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
+    expect(sentMetadata().auto_refresh_policy).toEqual(sessionPolicy);
+    expect(sentMetadata().refresh_frequency).toBe(300);
+    expect(policyPrecheckCalls()).toHaveLength(0);
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('a successful save refreshes the baseline, so the next unchanged save omits the policy again', async () => {
+  enableRefreshPolicy();
+  try {
+    const changed = { ...sessionPolicy, minimum_refresh_interval: 300 };
+    const { getState, dispatch, state, data } = setupPolicySave({
+      policy: changed,
+    });
+    putStub.mockResolvedValue({
+      json: {
+        result: {
+          ...mockDashboardData,
+          json_metadata: JSON.stringify({
+            auto_refresh_policy: changed,
+            refresh_frequency: 300,
+          }),
+        },
+      },
+    } as unknown as JsonResponse);
+    await saveDashboardRequest(
+      data,
+      192,
+      SAVE_TYPE_OVERWRITE,
+    )(dispatch, getState);
+    await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
+    expect(sentMetadata(0).auto_refresh_policy).toEqual(changed);
+    const baselineUpdate = dispatch.mock.calls
+      .map(([action]) => action)
+      .find(
+        action =>
+          action?.type === DASHBOARD_INFO_UPDATED &&
+          action.newInfo?.refreshSettingsBaseline,
+      );
+    expect(baselineUpdate.newInfo.refreshSettingsBaseline).toEqual({
+      auto_refresh_policy: changed,
+      refresh_frequency: 300,
+    });
+    (state.dashboardInfo as Record<string, unknown>).refreshSettingsBaseline =
+      baselineUpdate.newInfo.refreshSettingsBaseline;
+
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() => expect(putStub).toHaveBeenCalledTimes(2));
+    expect(sentMetadata(1)).not.toHaveProperty('auto_refresh_policy');
+    expect(sentMetadata(1)).not.toHaveProperty('refresh_frequency');
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+const staleMessage =
+  'Auto-refresh policy was changed by another owner. Reload to see the current setting.';
+
+test('refuses to save a looser policy over a policy another owner changed', async () => {
+  enableRefreshPolicy();
+  try {
+    const { getState, dispatch, data } = setupPolicySave({
+      policy: { ...sessionPolicy, maximum_refresh_interval: 21600 },
+      storedPolicy: prohibitedPolicy,
+    });
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() =>
+      expect(findDangerToast(dispatch)?.payload.text).toBe(staleMessage),
+    );
+    expect(policyPrecheckCalls()).toHaveLength(1);
+    expect(putStub).not.toHaveBeenCalled();
+    expect(dispatch).toHaveBeenCalledWith({ type: SAVE_DASHBOARD_FINISHED });
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('the stale policy check also runs before the overwrite confirmation', async () => {
+  enableRefreshPolicy('CONFIRM_DASHBOARD_DIFF');
+  try {
+    const { getState, dispatch, data } = setupPolicySave({
+      policy: { ...sessionPolicy, minimum_refresh_interval: 30 },
+      storedPolicy: { ...sessionPolicy, minimum_refresh_interval: 300 },
+    });
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() =>
+      expect(findDangerToast(dispatch)?.payload.text).toBe(staleMessage),
+    );
+    expect(putStub).not.toHaveBeenCalled();
+    expect(
+      dispatch.mock.calls.some(
+        ([action]) => action?.type === SET_OVERRIDE_CONFIRM,
+      ),
+    ).toBe(false);
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('saves a policy as strict as one another owner changed', async () => {
+  enableRefreshPolicy();
+  try {
+    const stricter = { ...sessionPolicy, minimum_refresh_interval: 1800 };
+    const { getState, dispatch, data } = setupPolicySave({
+      policy: stricter,
+      storedPolicy: { ...sessionPolicy, minimum_refresh_interval: 300 },
+    });
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
+    expect(policyPrecheckCalls()).toHaveLength(1);
+    expect(sentMetadata().auto_refresh_policy).toEqual(stricter);
+    expect(findDangerToast(dispatch)).toBeUndefined();
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('saves a looser policy when nobody changed the stored one', async () => {
+  enableRefreshPolicy();
+  try {
+    const looser = { ...sessionPolicy, minimum_refresh_interval: 10 };
+    const { getState, dispatch, data } = setupPolicySave({ policy: looser });
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
+    expect(sentMetadata().auto_refresh_policy).toEqual(looser);
+    expect(findDangerToast(dispatch)).toBeUndefined();
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('a failed policy precheck reports the error and does not save', async () => {
+  enableRefreshPolicy();
+  try {
+    const { getState, dispatch, data } = setupPolicySave({
+      policy: { ...sessionPolicy, minimum_refresh_interval: 300 },
+    });
+    getStub.mockRejectedValue(new Error('precheck exploded'));
+    saveDashboardRequest(data, 192, SAVE_TYPE_OVERWRITE)(dispatch, getState);
+    await waitFor(() =>
+      expect(findDangerToast(dispatch)?.payload.text).toContain(
+        'precheck exploded',
+      ),
+    );
+    expect(putStub).not.toHaveBeenCalled();
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});

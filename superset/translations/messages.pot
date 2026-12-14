@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-14 10:22+0100\n"
+"POT-Creation-Date: 2026-12-14 12:51+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2806,6 +2806,9 @@ msgid "Auto-refresh isn't allowed on this dashboard. Set refresh frequency to \"
 msgstr ""
 
 msgid "Auto-refresh policy must be an object with auto_refresh_allowed, minimum_refresh_interval and maximum_refresh_interval."
+msgstr ""
+
+msgid "Auto-refresh policy was changed by another owner. Reload to see the current setting."
 msgstr ""
 
 msgid "Auto-select when only one value is available"

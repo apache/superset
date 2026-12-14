@@ -19,6 +19,8 @@
 import { isEqual } from 'lodash-es';
 import { t, tn } from '@apache-superset/core/translation';
 import {
+  CUSTOM_REFRESH_FREQUENCY,
+  getAllowedRefreshOptions,
   getBoundSeconds,
   getRefreshFrequencyOptions,
   isMalformedRefreshPolicy,
@@ -331,3 +333,104 @@ export const getRefreshPolicyErrors = (
   }
   return errors;
 };
+
+/**
+ * The refresh settings an edit session started from: the stored policy and
+ * default frequency the next save compares against.
+ */
+export const getRefreshSettingsBaseline = (
+  metadata?: Record<string, unknown> | null,
+): { auto_refresh_policy?: unknown; refresh_frequency: number } => ({
+  auto_refresh_policy: metadata?.[POLICY_KEY],
+  refresh_frequency:
+    typeof metadata?.refresh_frequency === 'number'
+      ? metadata.refresh_frequency
+      : 0,
+});
+
+/** Compare two policies, treating a missing policy as no policy. */
+export const isSameRefreshPolicy = (left: unknown, right: unknown): boolean =>
+  isEqual(left ?? null, right ?? null);
+
+/**
+ * Whether the outgoing policy allows a refresh interval the stored one
+ * doesn't: it allows refresh where the stored one prohibits it, allows custom
+ * intervals, adds a standard interval, or widens a bound.
+ */
+export const isLooserRefreshPolicy = (
+  outgoing: unknown,
+  stored: unknown,
+  adminList?: unknown,
+  refreshLimit?: number,
+): boolean => {
+  const outgoingOptions = getAllowedRefreshOptions(
+    outgoing,
+    adminList,
+    refreshLimit,
+  );
+  const storedOptions = getAllowedRefreshOptions(
+    stored,
+    adminList,
+    refreshLimit,
+  );
+  const allowsRefresh = (options: { value: number }[]) =>
+    options.some(
+      ({ value }) => value > 0 || value === CUSTOM_REFRESH_FREQUENCY,
+    );
+  const allowsCustom = (options: { value: number }[]) =>
+    options.some(({ value }) => value === CUSTOM_REFRESH_FREQUENCY);
+  if (!allowsRefresh(outgoingOptions)) {
+    return false;
+  }
+  if (!allowsRefresh(storedOptions)) {
+    return true;
+  }
+  if (allowsCustom(storedOptions)) {
+    return false;
+  }
+  if (allowsCustom(outgoingOptions)) {
+    return true;
+  }
+  const storedValues = new Set(storedOptions.map(({ value }) => value));
+  if (outgoingOptions.some(({ value }) => !storedValues.has(value))) {
+    return true;
+  }
+  if (!isPlainObject(outgoing) || !isPlainObject(stored)) {
+    return false;
+  }
+  const storedMinimum = getBoundSeconds(stored[MINIMUM_KEY]);
+  const outgoingMinimum = getBoundSeconds(outgoing[MINIMUM_KEY]);
+  const storedMaximum = getBoundSeconds(stored[MAXIMUM_KEY]);
+  const outgoingMaximum = getBoundSeconds(outgoing[MAXIMUM_KEY]);
+  return (
+    (storedMinimum !== null &&
+      (outgoingMinimum === null || outgoingMinimum < storedMinimum)) ||
+    (storedMaximum !== null &&
+      (outgoingMaximum === null || outgoingMaximum > storedMaximum))
+  );
+};
+
+export const getStaleRefreshPolicyMessage = (): string =>
+  t(
+    'Auto-refresh policy was changed by another owner. Reload to see the current setting.',
+  );
+
+/**
+ * Refuse a policy save when another owner changed the stored policy after
+ * `baseline` was read and the outgoing policy, completed from the stored one
+ * as the server does, is looser than the stored policy.
+ */
+export const isStaleLooserRefreshPolicy = (
+  outgoing: unknown,
+  stored: unknown,
+  baseline: unknown,
+  adminList?: unknown,
+  refreshLimit?: number,
+): boolean =>
+  !isSameRefreshPolicy(stored, baseline) &&
+  isLooserRefreshPolicy(
+    mergeStoredPolicy(outgoing, stored),
+    stored,
+    adminList,
+    refreshLimit,
+  );

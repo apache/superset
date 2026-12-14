@@ -80,6 +80,7 @@ import { migrateChartCustomizationArray } from '../util/migrateChartCustomizatio
 import {
   getAllowedRefreshOptions,
   getEffectiveRefreshFrequency,
+  getRefreshSettingsBaseline,
 } from '../components/RefreshFrequency';
 import {
   DashboardLayout,
@@ -416,6 +417,7 @@ export const hydrateDashboard =
           metadata,
           userId: user.userId ? String(user.userId) : null, // legacy, please use state.user instead
           dash_edit_perm: canEdit,
+          refreshSettingsBaseline: getRefreshSettingsBaseline(metadata),
           dash_save_perm: canUserSaveAsDashboard(dashboard, user),
           dash_share_perm: findPermission(
             'can_share_dashboard',

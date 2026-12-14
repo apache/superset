@@ -19,7 +19,11 @@
 import {
   formatBound,
   getRefreshPolicyErrors,
+  getRefreshSettingsBaseline,
   getStandardSeconds,
+  isLooserRefreshPolicy,
+  isSameRefreshPolicy,
+  isStaleLooserRefreshPolicy,
   mergeStoredPolicy,
   RefreshPolicyError,
 } from '.';
@@ -1329,4 +1333,184 @@ test('getRefreshPolicyErrors: "Don\'t refresh" under the saved policy always pas
     'auto_refresh_policy.minimum_refresh_interval',
     'auto_refresh_policy.maximum_refresh_interval',
   ]);
+});
+
+const allowed = (bounds: Record<string, number | null> = {}) => ({
+  auto_refresh_allowed: true,
+  ...bounds,
+});
+const prohibited = { auto_refresh_allowed: false };
+
+test('isLooserRefreshPolicy: allowing refresh over a prohibited policy is looser', () => {
+  expect(isLooserRefreshPolicy(allowed(), prohibited)).toBe(true);
+  expect(
+    isLooserRefreshPolicy(allowed({ minimum_refresh_interval: 3600 }), {
+      ...prohibited,
+      minimum_refresh_interval: 60,
+    }),
+  ).toBe(true);
+});
+
+test('isLooserRefreshPolicy: a prohibiting policy is never looser', () => {
+  expect(isLooserRefreshPolicy(prohibited, prohibited)).toBe(false);
+  expect(isLooserRefreshPolicy(prohibited, allowed())).toBe(false);
+  expect(isLooserRefreshPolicy(prohibited, null)).toBe(false);
+});
+
+test('isLooserRefreshPolicy: a malformed stored policy counts as prohibited', () => {
+  expect(
+    isLooserRefreshPolicy(allowed(), { auto_refresh_allowed: 'yes' }),
+  ).toBe(true);
+  expect(
+    isLooserRefreshPolicy(
+      { auto_refresh_allowed: 'yes' },
+      allowed({ minimum_refresh_interval: 60 }),
+    ),
+  ).toBe(false);
+});
+
+test('isLooserRefreshPolicy: removing the policy allows custom intervals, so it is looser', () => {
+  expect(isLooserRefreshPolicy(null, allowed())).toBe(true);
+  expect(isLooserRefreshPolicy(undefined, prohibited)).toBe(true);
+});
+
+test('isLooserRefreshPolicy: nothing is looser than no policy', () => {
+  expect(isLooserRefreshPolicy(null, null)).toBe(false);
+  expect(isLooserRefreshPolicy(allowed(), undefined)).toBe(false);
+  expect(
+    isLooserRefreshPolicy(allowed({ minimum_refresh_interval: 10 }), null),
+  ).toBe(false);
+});
+
+test('isLooserRefreshPolicy: a standard interval the stored policy excludes is looser', () => {
+  const stored = allowed({
+    minimum_refresh_interval: 300,
+    maximum_refresh_interval: 3600,
+  });
+  expect(
+    isLooserRefreshPolicy(
+      allowed({ minimum_refresh_interval: 60, maximum_refresh_interval: 3600 }),
+      stored,
+    ),
+  ).toBe(true);
+  expect(
+    isLooserRefreshPolicy(
+      allowed({
+        minimum_refresh_interval: 300,
+        maximum_refresh_interval: 21600,
+      }),
+      stored,
+    ),
+  ).toBe(true);
+  expect(
+    isLooserRefreshPolicy(allowed({ maximum_refresh_interval: 3600 }), stored),
+  ).toBe(true);
+});
+
+test('isLooserRefreshPolicy: a wider bound is looser even with the same standard intervals', () => {
+  const adminList = [
+    [60, '1 minute'],
+    [300, '5 minutes'],
+  ];
+  const stored = allowed({
+    minimum_refresh_interval: 60,
+    maximum_refresh_interval: 300,
+  });
+  expect(
+    isLooserRefreshPolicy(
+      allowed({ minimum_refresh_interval: 30, maximum_refresh_interval: 300 }),
+      stored,
+      adminList,
+    ),
+  ).toBe(true);
+  expect(
+    isLooserRefreshPolicy(
+      allowed({ minimum_refresh_interval: 60, maximum_refresh_interval: 600 }),
+      stored,
+      adminList,
+    ),
+  ).toBe(true);
+  expect(
+    isLooserRefreshPolicy(
+      allowed({ minimum_refresh_interval: 60, maximum_refresh_interval: null }),
+      stored,
+      adminList,
+    ),
+  ).toBe(true);
+});
+
+test('isLooserRefreshPolicy: the same or a stricter policy is not looser', () => {
+  const stored = allowed({
+    minimum_refresh_interval: 300,
+    maximum_refresh_interval: 3600,
+  });
+  expect(isLooserRefreshPolicy({ ...stored }, stored)).toBe(false);
+  expect(
+    isLooserRefreshPolicy(
+      allowed({
+        minimum_refresh_interval: 1800,
+        maximum_refresh_interval: 3600,
+      }),
+      stored,
+    ),
+  ).toBe(false);
+  expect(
+    isLooserRefreshPolicy(
+      allowed({ minimum_refresh_interval: 300, maximum_refresh_interval: 300 }),
+      stored,
+    ),
+  ).toBe(false);
+});
+
+test('isSameRefreshPolicy ignores key order and treats a missing policy as none', () => {
+  expect(
+    isSameRefreshPolicy(
+      { auto_refresh_allowed: true, minimum_refresh_interval: 60 },
+      { minimum_refresh_interval: 60, auto_refresh_allowed: true },
+    ),
+  ).toBe(true);
+  expect(isSameRefreshPolicy(null, undefined)).toBe(true);
+  expect(isSameRefreshPolicy(allowed(), undefined)).toBe(false);
+});
+
+test('isStaleLooserRefreshPolicy refuses only a looser policy over a changed one', () => {
+  const baseline = allowed({ minimum_refresh_interval: 60 });
+  const tightened = allowed({ minimum_refresh_interval: 300 });
+  expect(isStaleLooserRefreshPolicy(baseline, tightened, baseline)).toBe(true);
+  expect(isStaleLooserRefreshPolicy(baseline, prohibited, baseline)).toBe(true);
+  expect(isStaleLooserRefreshPolicy(tightened, tightened, baseline)).toBe(
+    false,
+  );
+  expect(
+    isStaleLooserRefreshPolicy(
+      allowed({ minimum_refresh_interval: 10 }),
+      baseline,
+      baseline,
+    ),
+  ).toBe(false);
+});
+
+test('isStaleLooserRefreshPolicy fills omitted bounds from the stored policy first', () => {
+  const baseline = allowed({ minimum_refresh_interval: 60 });
+  const tightened = allowed({ minimum_refresh_interval: 300 });
+  expect(
+    isStaleLooserRefreshPolicy(
+      { auto_refresh_allowed: true },
+      tightened,
+      baseline,
+    ),
+  ).toBe(false);
+});
+
+test('getRefreshSettingsBaseline reads the stored policy and default frequency', () => {
+  expect(
+    getRefreshSettingsBaseline({
+      auto_refresh_policy: prohibited,
+      refresh_frequency: 0,
+    }),
+  ).toEqual({ auto_refresh_policy: prohibited, refresh_frequency: 0 });
+  expect(getRefreshSettingsBaseline({})).toEqual({
+    auto_refresh_policy: undefined,
+    refresh_frequency: 0,
+  });
 });

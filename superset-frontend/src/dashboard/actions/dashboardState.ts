@@ -91,6 +91,18 @@ import { updateDirectPathToFilter } from './dashboardFilters';
 import { SET_IN_SCOPE_STATUS_OF_FILTERS } from './nativeFilters';
 import getOverwriteItems from '../util/getOverwriteItems';
 import {
+  getRefreshSettingsBaseline,
+  getStaleRefreshPolicyMessage,
+  isPlainObject,
+  isSameRefreshPolicy,
+  isStaleLooserRefreshPolicy,
+  POLICY_KEY,
+} from '../components/RefreshFrequency/refreshPolicy';
+import {
+  selectAdminRefreshIntervals,
+  selectAdminRefreshLimit,
+} from '../components/PropertiesModal/hooks/useRefreshPolicy';
+import {
   applyColors,
   enforceSharedLabelsColorsArray,
   isLabelsColorMapSynced,
@@ -505,6 +517,18 @@ interface DashboardSaveData extends JsonObject {
   theme_id?: number | null;
 }
 
+const parseMetadata = (jsonMetadata: unknown): JsonObject => {
+  if (typeof jsonMetadata !== 'string' || !jsonMetadata) {
+    return {};
+  }
+  try {
+    const metadata: unknown = JSON.parse(jsonMetadata);
+    return isPlainObject(metadata) ? metadata : {};
+  } catch {
+    return {};
+  }
+};
+
 export function saveDashboardRequest(
   data: DashboardSaveData,
   id: number,
@@ -698,7 +722,21 @@ export function saveDashboardRequest(
         const parsedMetadata: JsonObject = JSON.parse(
           updatedDashboard.json_metadata as string,
         );
-        dispatch(setDashboardMetadata(parsedMetadata));
+        // A stored policy the server dropped must not linger in the session
+        // metadata, or the next save would send it back.
+        dispatch(
+          setDashboardMetadata(
+            isFeatureEnabled(FeatureFlag.AutoRefreshPolicy) &&
+              !Object.hasOwn(parsedMetadata, POLICY_KEY)
+              ? { ...parsedMetadata, [POLICY_KEY]: undefined }
+              : parsedMetadata,
+          ),
+        );
+        dispatch(
+          dashboardInfoChanged({
+            refreshSettingsBaseline: getRefreshSettingsBaseline(parsedMetadata),
+          }),
+        );
         if (parsedMetadata.chart_configuration) {
           dispatch({
             type: SAVE_CHART_CONFIG_COMPLETE,
@@ -743,6 +781,32 @@ export function saveDashboardRequest(
     ) {
       const { chartConfiguration, globalChartConfiguration } =
         handleChartConfiguration();
+      const policyGuard = isFeatureEnabled(FeatureFlag.AutoRefreshPolicy);
+      const {
+        dashboardInfo: { refreshSettingsBaseline: baseline },
+        dashboardState: { shouldPersistRefreshFrequency },
+      } = getState();
+      const overwriteMetadata: JsonObject = {
+        ...(cleanedData?.metadata as JsonObject),
+      };
+      // Keys the edit session didn't change are left out so the server keeps
+      // the stored values instead of reverting another owner's change.
+      if (policyGuard && baseline) {
+        if (
+          isSameRefreshPolicy(
+            overwriteMetadata[POLICY_KEY],
+            baseline.auto_refresh_policy,
+          )
+        ) {
+          delete overwriteMetadata[POLICY_KEY];
+        }
+        if (
+          !shouldPersistRefreshFrequency &&
+          overwriteMetadata.refresh_frequency === baseline.refresh_frequency
+        ) {
+          delete overwriteMetadata.refresh_frequency;
+        }
+      }
       const updatedDashboard: JsonObject =
         saveType === SAVE_TYPE_OVERWRITE_CONFIRMED
           ? data
@@ -760,7 +824,7 @@ export function saveDashboardRequest(
               tags: cleanedData.tags || [],
               theme_id: cleanedData.theme_id,
               json_metadata: safeStringify({
-                ...(cleanedData?.metadata as JsonObject),
+                ...overwriteMetadata,
                 default_filters: safeStringify(serializedFilters),
                 filter_scopes: serializedFilterScopes,
                 chart_configuration: chartConfiguration,
@@ -781,12 +845,50 @@ export function saveDashboardRequest(
         }
       };
 
+      const sentMetadata = parseMetadata(updatedDashboard.json_metadata);
+      const checksPolicy =
+        policyGuard && !!baseline && Object.hasOwn(sentMetadata, POLICY_KEY);
+      const refusesStalePolicy = (dashboard: JsonObject): boolean => {
+        if (!checksPolicy) {
+          return false;
+        }
+        const state = getState();
+        const stored = parseMetadata(dashboard.json_metadata);
+        if (
+          !isStaleLooserRefreshPolicy(
+            sentMetadata[POLICY_KEY],
+            stored[POLICY_KEY],
+            baseline?.auto_refresh_policy,
+            selectAdminRefreshIntervals(state),
+            selectAdminRefreshLimit(state),
+          )
+        ) {
+          return false;
+        }
+        dispatch(saveDashboardFinished());
+        dispatch(addDangerToast(getStaleRefreshPolicyMessage()));
+        return true;
+      };
+
       if (
         !isFeatureEnabled(FeatureFlag.ConfirmDashboardDiff) ||
         saveType === SAVE_TYPE_OVERWRITE_CONFIRMED
       ) {
-        // skip overwrite precheck
-        return updateDashboard();
+        if (!checksPolicy) {
+          // skip overwrite precheck
+          return updateDashboard();
+        }
+        return SupersetClient.get({
+          endpoint: `/api/v1/dashboard/${id}`,
+        })
+          .then((response: JsonObject) => {
+            const dashboard = (response.json as JsonObject)
+              .result as JsonObject;
+            return refusesStalePolicy(dashboard)
+              ? undefined
+              : updateDashboard();
+          })
+          .catch(onError);
       }
 
       // precheck for overwrite items
@@ -795,6 +897,9 @@ export function saveDashboardRequest(
       })
         .then((response: JsonObject) => {
           const dashboard = (response.json as JsonObject).result as JsonObject;
+          if (refusesStalePolicy(dashboard)) {
+            return undefined;
+          }
           const overwriteConfirmItems = getOverwriteItems(
             dashboard,
             updatedDashboard,

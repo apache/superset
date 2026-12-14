@@ -41,5 +41,10 @@ export {
   formatBound,
   getStandardSeconds,
   getRefreshPolicyErrors,
+  getRefreshSettingsBaseline,
+  isSameRefreshPolicy,
+  isLooserRefreshPolicy,
+  isStaleLooserRefreshPolicy,
+  getStaleRefreshPolicyMessage,
 } from './refreshPolicy';
 export type { RefreshBoundKey, RefreshPolicyError } from './refreshPolicy';

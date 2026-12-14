@@ -191,6 +191,11 @@ export type DashboardState = {
   lastRefreshTime?: number;
   tabActivationTimes?: Record<string, number>;
 };
+export type RefreshSettingsBaseline = {
+  auto_refresh_policy?: unknown;
+  refresh_frequency: number;
+};
+
 export type DashboardInfo = {
   id: number;
   uuid?: string;
@@ -226,6 +231,7 @@ export type DashboardInfo = {
   };
   crossFiltersEnabled: boolean;
   filterBarOrientation: FilterBarOrientation;
+  refreshSettingsBaseline?: RefreshSettingsBaseline;
   created_on_delta_humanized: string;
   changed_on_delta_humanized: string;
   changed_by?: User;

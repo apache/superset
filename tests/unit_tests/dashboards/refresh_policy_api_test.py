@@ -1097,6 +1097,41 @@ def test_filters_and_chart_customizations_retain_policy(
         assert stored(dashboard)["auto_refresh_policy"] == PROHIBITED
 
 
+def test_layout_save_without_refresh_keys_keeps_a_co_owner_prohibit(
+    make_dashboard: Callable[..., Any], client: Any, full_api_access: None
+) -> None:
+    """An edit-mode save that leaves out the refresh keys keeps the stored ones."""
+    loaded = {
+        "auto_refresh_allowed": True,
+        "minimum_refresh_interval": 60,
+        "maximum_refresh_interval": 3600,
+    }
+    dashboard = make_dashboard(
+        {"auto_refresh_policy": loaded, "refresh_frequency": 300}
+    )
+    prohibit = {"auto_refresh_policy": PROHIBITED, "refresh_frequency": 0}
+    assert put(client, dashboard, prohibit).status_code == 200
+
+    positions = {
+        "DASHBOARD_VERSION_KEY": "v2",
+        "ROOT_ID": {"type": "ROOT", "id": "ROOT_ID", "children": ["GRID_ID"]},
+        "GRID_ID": {
+            "type": "GRID",
+            "id": "GRID_ID",
+            "children": [],
+            "parents": ["ROOT_ID"],
+        },
+    }
+    response = put(client, dashboard, {"positions": positions, "color_scheme": "blue"})
+
+    assert response.status_code == 200
+    metadata = stored(dashboard)
+    assert metadata["auto_refresh_policy"] == {**loaded, **PROHIBITED}
+    assert metadata["refresh_frequency"] == 0
+    assert metadata["color_scheme"] == "blue"
+    assert json.loads(dashboard.position_json)["GRID_ID"]["id"] == "GRID_ID"
+
+
 @pytest.mark.parametrize("path", ["filters", "chart_customizations"])
 def test_filter_saves_skip_a_stored_policy_that_no_longer_passes(
     path: str, make_dashboard: Callable[..., Any], client: Any, full_api_access: None

@@ -53,6 +53,7 @@ import { chartUpdateSucceeded } from 'src/components/Chart/chartAction';
 
 import { RootState } from '../../types';
 import {
+  saveDashboardRequest,
   setEditMode as realSetEditMode,
   setRefreshFrequency as realSetRefreshFrequency,
 } from '../../actions/dashboardState';
@@ -670,6 +671,59 @@ test.each([
     window.featureFlags = {};
   },
 );
+
+test('a layout-only save leaves the auto-refresh policy and default frequency out of the request', async () => {
+  const loadedPolicy = {
+    auto_refresh_allowed: true,
+    minimum_refresh_interval: 60,
+    maximum_refresh_interval: 3600,
+  };
+  const state = {
+    ...initialState,
+    ...editableState,
+    dashboardFilters: {},
+    dashboardInfo: {
+      ...editableState.dashboardInfo,
+      metadata: { auto_refresh_policy: loadedPolicy, refresh_frequency: 300 },
+      refreshSettingsBaseline: {
+        auto_refresh_policy: loadedPolicy,
+        refresh_frequency: 300,
+      },
+    },
+    dashboardState: {
+      ...editableState.dashboardState,
+      hasUnsavedChanges: true,
+    },
+  };
+  setup(state);
+  await userEvent.click(screen.getByText('Save'));
+  expect(onSave).toHaveBeenCalledTimes(1);
+  const [[data, id, saveType]] = onSave.mock.calls;
+  expect(data.metadata.auto_refresh_policy).toEqual(loadedPolicy);
+
+  const putSpy = jest
+    .spyOn(SupersetClient, 'put')
+    .mockReturnValue(new Promise(() => {}));
+  const getSpy = jest.spyOn(SupersetClient, 'get');
+  try {
+    saveDashboardRequest(
+      data,
+      id,
+      saveType,
+    )(jest.fn(), () => state as unknown as RootState);
+    await waitFor(() => expect(putSpy).toHaveBeenCalledTimes(1));
+    const sent = JSON.parse(
+      JSON.parse(putSpy.mock.calls[0][0].body as string).json_metadata,
+    );
+    expect(sent).toHaveProperty('positions');
+    expect(sent).not.toHaveProperty('auto_refresh_policy');
+    expect(sent).not.toHaveProperty('refresh_frequency');
+    expect(getSpy).not.toHaveBeenCalled();
+  } finally {
+    putSpy.mockRestore();
+    getSpy.mockRestore();
+  }
+});
 
 test('should block saving and surface the size, limit, and config key when the layout exceeds the limit', async () => {
   const oversizedState = {
