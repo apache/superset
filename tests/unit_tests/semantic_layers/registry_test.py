@@ -28,8 +28,8 @@ from flask import Flask
 from pytest_mock import MockerFixture
 from superset_core.semantic_layers.layer import SemanticLayerAuthenticationRequiredError
 
-from superset.exceptions import OAuth2RedirectError
-from superset.extensions.context import get_context
+from superset.exceptions import OAuth2RedirectError, SupersetSecurityException
+from superset.extensions.context import extension_context, get_context
 from superset.semantic_layers.oauth2 import check_for_oauth2
 from superset.semantic_layers.registry import (
     contextualize_semantic_layer,
@@ -235,3 +235,58 @@ def test_unpersisted_layer_preserves_authentication_error() -> None:
         with check_for_oauth2(None):
             raise error
     assert raised.value is error
+
+
+@pytest.mark.parametrize(
+    "in_request,user_id,guest",
+    [
+        (False, 42, False),
+        (True, 42, False),
+        (False, None, False),
+        (True, None, False),
+        (True, 42, True),
+    ],
+)
+def test_oauth_bridge_uses_trusted_extension_principal(
+    app: Flask,
+    mocker: MockerFixture,
+    in_request: bool,
+    user_id: int | None,
+    guest: bool,
+) -> None:
+    """Worker identities can reconnect, while anonymous and guest callers cannot."""
+    mocker.patch("superset.utils.core.get_user_id", return_value=None)
+    guest_check = mocker.patch(
+        "superset.security_manager.is_guest_user", return_value=guest
+    )
+    app.add_url_rule(
+        "/layers/<uuid>/oauth2/<action_id>",
+        endpoint="SemanticLayerRestApi.oauth2_start",
+    )
+    app.add_url_rule(
+        "/oauth2/complete/<tab_id>", endpoint="SemanticLayerRestApi.oauth2_complete"
+    )
+    manifest = create_manifest("acme", "semantic")
+    provider_id = "extensions.acme.semantic.principal"
+    register_semantic_layer(provider_id, MagicMock(), manifest)
+    expected = (
+        OAuth2RedirectError
+        if user_id is not None and not guest
+        else SupersetSecurityException
+    )
+    context = app.test_request_context() if in_request else app.app_context()
+    try:
+        with context, extension_context(manifest, user_id=user_id):
+            with pytest.raises(expected) as raised:
+                with semantic_layer_context(provider_id, "layer-id", "view-id"):
+                    raise SemanticLayerAuthenticationRequiredError("connect")
+        if expected is OAuth2RedirectError:
+            url = urlparse(raised.value.error.extra["url"])
+            assert url.path.endswith("/layer-id/oauth2/connect")
+            assert parse_qs(url.query)["view_uuid"] == ["view-id"]
+        else:
+            assert raised.value.error.error_type.value != "OAUTH2_REDIRECT"
+        if not in_request:
+            guest_check.assert_not_called()
+    finally:
+        unregister_semantic_layer(provider_id)

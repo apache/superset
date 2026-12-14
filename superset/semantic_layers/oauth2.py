@@ -27,6 +27,7 @@ from flask_babel import gettext as _
 from superset_core.semantic_layers.layer import SemanticLayerAuthenticationRequiredError
 
 from superset.exceptions import OAuth2RedirectError
+from superset.extensions.context import get_current_extension_context
 
 
 class SemanticLayerOAuth2RedirectError(OAuth2RedirectError):
@@ -47,7 +48,13 @@ def check_for_oauth2(
         from superset import security_manager
         from superset.utils.core import get_user_id
 
-        if get_user_id() is None or security_manager.is_guest_user():
+        extension = get_current_extension_context()
+        user_id = extension.user_id if extension is not None else None
+        if user_id is None:
+            user_id = get_user_id()
+        if user_id is None or (
+            has_request_context() and security_manager.is_guest_user()
+        ):
             from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
             from superset.exceptions import SupersetSecurityException
 

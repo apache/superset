@@ -2257,6 +2257,7 @@ test.each([
   { partial: true, interrupt: 'close' },
   { partial: true, interrupt: 'layer' },
   { partial: true, interrupt: 'configuration' },
+  { partial: false, interrupt: 'selection' },
 ])(
   'resumes pending Add after OAuth (partial=$partial, interrupt=$interrupt)',
   async ({ partial, interrupt }) => {
@@ -2349,6 +2350,16 @@ test.each([
       rerender(<AddSemanticViewModal {...props} show={false} />);
     if (interrupt === 'layer')
       await selectOption('Semantic layer', 'Other layer');
+    if (interrupt === 'selection') {
+      await userEvent.click(
+        screen.getByRole('combobox', { name: 'Semantic views' }),
+      );
+      await userEvent.click(screen.getByRole('option', { name: 'orders' }));
+      await userEvent.click(screen.getByRole('textbox', { name: 'Note' }));
+      expect(
+        screen.getByRole('button', { name: 'Add 1 view(s)' }),
+      ).toBeEnabled();
+    }
     if (interrupt === 'configuration') {
       fireEvent.change(screen.getByRole('textbox', { name: 'Note' }), {
         target: { value: 'changed settings' },

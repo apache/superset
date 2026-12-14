@@ -243,6 +243,7 @@ export default function AddSemanticViewModal({
   // Bumped whenever dependent options go stale, so views queued or in
   // flight for a previous dependency state never land.
   const viewsGenRef = useRef(0);
+  const selectionGenRef = useRef(0);
 
   const [authentication, setAuthentication] = useState<{
     error: SupersetError<{
@@ -783,6 +784,7 @@ export default function AddSemanticViewModal({
     if (!selectedLayerUuid || newViewCount === 0) return;
     const gen = fetchGenRef.current;
     const viewsGen = viewsGenRef.current;
+    const selectionGen = selectionGenRef.current;
     const configurationSnapshot = JSON.stringify(runtimeData);
     setSaving(true);
     setCreationErrors([]);
@@ -821,6 +823,7 @@ export default function AddSemanticViewModal({
             if (
               gen === fetchGenRef.current &&
               viewsGen === viewsGenRef.current &&
+              selectionGen === selectionGenRef.current &&
               configurationSnapshot ===
                 JSON.stringify(runtimeDataRef.current) &&
               remainingNames.length > 0
@@ -1152,7 +1155,10 @@ export default function AddSemanticViewModal({
                 loading={loadingViews}
                 disabled={viewsDisabled || saving}
                 value={selectedViewNames}
-                onChange={values => setSelectedViewNames(values as string[])}
+                onChange={values => {
+                  selectionGenRef.current += 1;
+                  setSelectedViewNames(values as string[]);
+                }}
                 options={viewOptions}
                 getPopupContainer={() => document.body}
               />
