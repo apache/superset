@@ -169,8 +169,9 @@ def _resolve_builtin_dataset(
         if not time_col:
             return SemanticLayerError.create(
                 error=(
-                    "time_range was provided but no temporal column is "
-                    "configured. Set time_column explicitly."
+                    "A time range (time_range or start_date/end_date) was "
+                    "provided but no temporal column is configured. Set "
+                    "time_column explicitly."
                 ),
                 error_type="ValidationError",
             )
@@ -312,9 +313,10 @@ def _resolve_external_view_metadata(
         else:
             return SemanticLayerError.create(
                 error=(
-                    f"time_range was provided but view '{display_name}' has "
-                    "no temporal dimension. Set time_column explicitly or "
-                    "omit time_range."
+                    "A time range (time_range or start_date/end_date) was "
+                    f"provided but view '{display_name}' has no temporal "
+                    "dimension. Set time_column explicitly or omit the "
+                    "time range."
                 ),
                 error_type="ValidationError",
             )
@@ -719,6 +721,9 @@ async def _get_table(
     to time_column or the single selected temporal dimension. For example:
     {"view_id": 1, "metrics": ["revenue"], "dimensions": ["metric_time"],
      "time_grain": "P1M"}.
+
+    For calendar dates pass start_date/end_date (both inclusive), not a
+    time_range, whose end is excluded.
 
     When reporting results, state the returned from_dttm (inclusive) and
     to_dttm (exclusive) primary bounds rather than guessing dates from the

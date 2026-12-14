@@ -26,12 +26,22 @@ import {
   FILTER_BAR_BOUNDED_CLASS,
   FILTER_BAR_SCROLL_CLASS,
 } from 'src/dashboard/util/embeddedLayout';
-import { getDashboardPermalink as getDashboardPermalinkUtil } from '../utils/urlUtils';
+import {
+  getDashboardPermalink as getDashboardPermalinkUtil,
+  getUrlParam,
+} from '../utils/urlUtils';
 import { DashboardChartStates } from '../dashboard/types/chartState';
 import { hasStatefulCharts } from '../dashboard/util/chartStateConverter';
 import { getChartDataPayloads as getChartDataPayloadsUtil } from './utils';
+import {
+  DashboardLoadState,
+  LoadTrackerInput,
+  summarizeLoadState,
+} from './loadTracker';
 import { updateDataMask } from '../dataMask/actions';
 import { releaseFilterKeyPublish } from '../dashboard/util/sharedFilterStateHold';
+import { getNativeFilterLoadErrors } from '../dashboard/util/nativeFilterLoadErrors';
+import { URL_PARAMS } from '../constants';
 
 const bootstrapData = getBootstrapData();
 
@@ -46,6 +56,7 @@ type EmbeddedSupersetApi = {
   getActiveTabs: () => string[];
   getDataMask: () => DataMaskStateWithId;
   getChartStates: () => DashboardChartStates;
+  getDashboardLoadState: () => DashboardLoadState;
   getChartDataPayloads: (params?: {
     chartId?: number;
   }) => Promise<Record<string, JsonObject>>;
@@ -197,6 +208,58 @@ const setDataMask = ({ dataMask }: { dataMask: DataMaskStateWithId }) => {
 const getChartStates = () =>
   store?.getState()?.dashboardState?.chartStates || {};
 
+// The dashboard failing to load (e.g. a 403 for the guest token) is kept
+// out of the store, so it is remembered here for the load tracker. Setting
+// it dispatches nothing, so listeners are told directly.
+let dashboardLoadFailed = false;
+const loadFailedListeners = new Set<() => void>();
+
+/**
+ * Records that the dashboard failed to load and tells
+ * `subscribeDashboardLoadFailed` listeners. Only the first call notifies.
+ */
+export const markDashboardLoadFailed = () => {
+  if (dashboardLoadFailed) return;
+  dashboardLoadFailed = true;
+  loadFailedListeners.forEach(listener => listener());
+};
+
+/**
+ * Clears the failure, for a load that is retried (e.g. a new guest token
+ * after authentication failed) and tells the listeners.
+ */
+export const clearDashboardLoadFailed = () => {
+  if (!dashboardLoadFailed) return;
+  dashboardLoadFailed = false;
+  loadFailedListeners.forEach(listener => listener());
+};
+
+/** Calls `listener` when the dashboard fails to load. Returns unsubscribe. */
+export const subscribeDashboardLoadFailed = (listener: () => void) => {
+  loadFailedListeners.add(listener);
+  return () => {
+    loadFailedListeners.delete(listener);
+  };
+};
+
+/**
+ * The store state plus what the load tracker needs from outside the store:
+ * the dashboard failure flag, whether the filter bar is turned off (the same
+ * `show_filters` check that decides whether the dashboard mounts it) and the
+ * native filters whose query failed.
+ */
+export const getLoadTrackerInput = (): LoadTrackerInput => ({
+  ...store.getState(),
+  dashboardLoadFailed,
+  filterBarHidden: getUrlParam(URL_PARAMS.showFilters) === false,
+  failedNativeFilterIds: getNativeFilterLoadErrors(),
+});
+
+// Works whether or not the emitLoadEvents setting is on, so hosts can also
+// call it to check that this Superset version supports load events.
+const getDashboardLoadState = (): DashboardLoadState =>
+  summarizeLoadState(getLoadTrackerInput());
+
 const getChartDataPayloads = async (params?: {
   chartId?: number;
 }): Promise<Record<string, JsonObject>> => {
@@ -212,6 +275,7 @@ export const embeddedApi: EmbeddedSupersetApi = {
   getActiveTabs,
   getDataMask,
   getChartStates,
+  getDashboardLoadState,
   getChartDataPayloads,
   setDataMask,
 };

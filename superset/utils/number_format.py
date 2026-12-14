@@ -63,6 +63,44 @@ UNSUPPORTED_FRONTEND_PRESETS: frozenset[str] = frozenset(
     }
 )
 
+# Deprecated or mistyped format strings that the frontend registry answers with
+# another formatter (``superset-frontend/src/setup/setupFormatters.ts``), so a
+# saved chart using one renders with the replacement format, not as d3 reads it.
+LEGACY_FORMAT_SHIMS: dict[str, str] = {
+    ",0": ",.4~f",
+    "null": ",.4~f",
+    "%": ".0%",
+    ".": ".4~f",
+    ",f": ",d",
+    ",r": ",.4f",
+    "0f": ",d",
+    ",#": ",.4~f",
+    "$,f": "$,d",
+    "0%": ".0%",
+    "f": ",d",
+    ",.": ",.4~f",
+    ".1%f": ".1%",
+    "1%": ".0%",
+    "3%": ".0%",
+    ",%": ",.0%",
+    ".r": ".4~f",
+    "$,.0": "$,d",
+    "$,.1": "$,.1~f",
+    ",0s": ",.4~f",
+    "%%%": ".0%",
+    ",0f": ",d",
+    "+,%": "+,.0%",
+    "$f": "$,d",
+    "+,": "+,d",
+    ",2f": ",.4~f",
+    ",g": ",.4~f",
+    "int": ",d",
+    ".0%f": ".1%",
+    "$,0": "$,.4f",
+    "$,0f": "$,.4f",
+    "$,.f": "$,.4f",
+}
+
 DEFAULT_LOCALE: str = "en"
 CURRENCY_SYMBOL_LOCALE: str = "en_US"
 
@@ -216,10 +254,12 @@ def format_numeric(d3_format: str, value: float) -> str:
 
     Delegates to the port of ``createSmartNumberFormatter.ts`` for the two smart
     pseudo-formats and to the port of ``d3-format/src/locale.js`` for d3
-    specifiers. Registered frontend-only factories are rejected explicitly.
+    specifiers. Registered frontend-only factories are rejected explicitly, and
+    a legacy shim is replaced by the format the frontend registers for it.
 
     :return: a formatted number string
     """
+    d3_format = LEGACY_FORMAT_SHIMS.get(d3_format, d3_format)
     if d3_format in UNSUPPORTED_FRONTEND_PRESETS:
         raise ValueError(f"Frontend preset {d3_format!r} is not available in reports")
     if d3_format in (SMART_NUMBER, SMART_NUMBER_SIGNED):
@@ -646,49 +686,21 @@ D3_FORMAT_VALIDATION_RE: re.Pattern[str] = re.compile(
 #     NumberFormats.ts (SMART_NUMBER, SMART_NUMBER_SIGNED, OVER_MAX_HIDDEN)
 #   - superset-frontend/src/setup/setupFormatters.ts (the registered named
 #     formatters -- already enumerated by UNSUPPORTED_FRONTEND_PRESETS, plus the
-#     throughput formatters -- and the "deprecated or common typo" shims)
+#     throughput formatters -- and the "deprecated or common typo" shims in
+#     LEGACY_FORMAT_SHIMS)
 #   - superset-frontend/src/explore/controls.tsx (D3_FORMAT_OPTIONS)
-NAMED_NUMBER_FORMATS: frozenset[str] = UNSUPPORTED_FRONTEND_PRESETS | frozenset(
-    {
-        SMART_NUMBER,
-        SMART_NUMBER_SIGNED,
-        OVER_MAX_HIDDEN,
-        "NETWORK_THROUGHPUT",
-        "NETWORK_THROUGHPUT_FROM_BYTES",
-        # deprecated / common-typo shims (setupFormatters.ts)
-        ",0",
-        "null",
-        "%",
-        ".",
-        ",f",
-        ",r",
-        "0f",
-        ",#",
-        "$,f",
-        "0%",
-        "f",
-        ",.",
-        ".1%f",
-        "1%",
-        "3%",
-        ",%",
-        ".r",
-        "$,.0",
-        "$,.1",
-        ",0s",
-        "%%%",
-        ",0f",
-        "+,%",
-        "$f",
-        "+,",
-        ",2f",
-        ",g",
-        "int",
-        ".0%f",
-        "$,0",
-        "$,0f",
-        "$,.f",
-    }
+NAMED_NUMBER_FORMATS: frozenset[str] = (
+    UNSUPPORTED_FRONTEND_PRESETS
+    | frozenset(
+        {
+            SMART_NUMBER,
+            SMART_NUMBER_SIGNED,
+            OVER_MAX_HIDDEN,
+            "NETWORK_THROUGHPUT",
+            "NETWORK_THROUGHPUT_FROM_BYTES",
+        }
+    )
+    | frozenset(LEGACY_FORMAT_SHIMS)
 )
 
 
