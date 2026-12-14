@@ -62,7 +62,7 @@ def build_uuid_to_id_map(position: dict[str, Any]) -> dict[str, int]:
         for child in position.values()
         if (
             isinstance(child, dict)
-            and child["type"] == "CHART"
+            and child.get("type") == "CHART"
             and "uuid" in child["meta"]
         )
     }
