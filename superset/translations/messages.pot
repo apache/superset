@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-11 16:33-0500\n"
+"POT-Creation-Date: 2026-12-12 11:14-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1814,6 +1814,9 @@ msgstr ""
 msgid "Alert \"%(alertName)s\" triggered successfully"
 msgstr ""
 
+msgid "Alert History Chart"
+msgstr ""
+
 msgid "Alert Triggered, In Grace Period"
 msgstr ""
 
@@ -2884,6 +2887,9 @@ msgstr ""
 msgid "Back to sign in"
 msgstr ""
 
+msgid "Back to execution log"
+msgstr ""
+
 #. i18n: the kind of system behind a connection: a database engine
 #. (PostgreSQL, MySQL) or a semantic layer; not a server tier or a driver
 msgid "Backend"
@@ -3121,6 +3127,9 @@ msgid "By value: use metric values as sorting key"
 msgstr ""
 
 msgid "CC recipients"
+msgstr ""
+
+msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
 msgstr ""
 
 msgid "CREATE TABLE AS"
@@ -7769,6 +7778,12 @@ msgstr ""
 msgid "File handling is not supported in this browser. Please use a modern browser like Chrome or Edge."
 msgstr ""
 
+msgid "File name"
+msgstr ""
+
+msgid "File name (optional)"
+msgstr ""
+
 msgid "File settings"
 msgstr ""
 
@@ -10782,6 +10797,9 @@ msgstr ""
 msgid "No partition column is set."
 msgstr ""
 
+msgid "No past runs with a numeric value yet. The chart appears once the alert has run a few times."
+msgstr ""
+
 msgid "No provider query is available for this run."
 msgstr ""
 
@@ -11099,6 +11117,9 @@ msgid "Number of rows of file to read. Leave empty (default) to read all rows"
 msgstr ""
 
 msgid "Number of rows to skip at start of file."
+msgstr ""
+
+msgid "Number of runs"
 msgstr ""
 
 msgid "Number of split segments on the axis"
@@ -14554,6 +14575,9 @@ msgstr ""
 msgid "Show all columns"
 msgstr ""
 
+msgid "Show axis labels"
+msgstr ""
+
 msgid "Show axis line ticks"
 msgstr ""
 
@@ -16206,6 +16230,9 @@ msgstr ""
 msgid "The metadata_params in Extra field is not configured correctly. The key %(key)s is invalid."
 msgstr ""
 
+msgid "The metadata_params in Extra field must be a mapping from string keys to values."
+msgstr ""
+
 msgid "The metadata_params object gets unpacked into the sqlalchemy.MetaData call."
 msgstr ""
 
@@ -17683,6 +17710,9 @@ msgstr ""
 msgid "Time"
 msgstr ""
 
+msgid "Time (UTC)"
+msgstr ""
+
 msgid "Time Column"
 msgstr ""
 
@@ -19004,6 +19034,9 @@ msgstr ""
 msgid "WFS"
 msgstr ""
 
+msgid "Whether the X-axis categories are ordered ascending or descending by the selected sort field."
+msgstr ""
+
 #. do-not-translate
 msgid "WMS"
 msgstr ""
@@ -19322,6 +19355,9 @@ msgid "Whether to populate autocomplete filters options"
 msgstr ""
 
 msgid "Whether to show as Nightingale chart."
+msgstr ""
+
+msgid "Whether to show axis labels on the gauge"
 msgstr ""
 
 msgid "Whether to show extra controls or not. Extra controls include things like making multiBar charts stacked or side by side."

@@ -2764,6 +2764,40 @@ def test_table_metadata_shillelagh_error(
     assert response.status_code == 422
 
 
+def test_table_metadata_reflection_error_sanitized_for_guest(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `table_metadata` endpoint redacts the engine error from the 422 for
+    an embedded guest, while other callers keep the raw message.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    raw_error = "column pg_index.indnullsnotdistinct does not exist [SQL: SELECT 1]"
+    database = mocker.MagicMock()
+    database.backend = "postgresql"
+    database.db_engine_spec.get_table_metadata.side_effect = OperationalError(
+        "SELECT 1", {}, Exception(raw_error)
+    )
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+    is_guest_user = mocker.patch("superset.security_manager.is_guest_user")
+
+    is_guest_user.return_value = True
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 422
+    assert response.json == {"message": str(GENERIC_ERROR_MESSAGE)}
+
+    is_guest_user.return_value = False
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 422
+    assert "[SQL: SELECT 1]" in response.json["message"]
+
+
 def test_table_metadata_connection_error(
     mocker: MockerFixture,
     client: Any,
@@ -4745,3 +4779,52 @@ def test_schemas_dialect_initialize_error_is_marked(
 
     assert response.status_code == 422
     assert response.json == {"message": "There was an error connecting to the database"}
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/api/v1/database/1/table/t/main/",
+        "/api/v1/database/1/table_metadata/extra/?name=t&schema=main",
+    ],
+)
+def test_legacy_table_metadata_errors_sanitized_for_guest(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    url: str,
+) -> None:
+    """
+    The deprecated table metadata and table extra metadata endpoints redact the engine
+    error from the 422 for an embedded guest, while other callers keep it.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    raw_error = "column x does not exist [SQL: SELECT 1]"
+    error = OperationalError("SELECT 1", {}, Exception(raw_error))
+    database = mocker.MagicMock()
+    database.db_engine_spec.get_extra_table_metadata.side_effect = error
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+    mocker.patch("superset.databases.api.get_table_metadata", side_effect=error)
+    mocker.patch(
+        "flask_appbuilder.models.sqla.interface.SQLAInterface.get",
+        return_value=database,
+    )
+    mocker.patch(
+        "superset.security.SupersetSecurityManager.can_access_table",
+        return_value=True,
+    )
+    is_guest_user = mocker.patch("superset.security_manager.is_guest_user")
+
+    is_guest_user.return_value = True
+    response = client.get(url)
+    assert response.status_code == 422
+    assert response.json == {"message": str(GENERIC_ERROR_MESSAGE)}
+
+    is_guest_user.return_value = False
+    response = client.get(url)
+    assert response.status_code == 422
+    assert "[SQL: SELECT 1]" in response.json["message"]

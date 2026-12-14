@@ -104,35 +104,37 @@ test.each([
   );
 });
 
-test.each([TimeGranularity.DAY, TimeGranularity.MONTH, TimeGranularity.HOUR])(
-  'omits dormant semantic grain %s without changing the saved form',
-  grain => {
-    const form: TableChartFormData = {
-      ...basicFormData,
-      datasource: '2__semantic_view',
-      metrics: ['count_lifetime_orders'],
-      groupby: [],
-      time_grain_sqla: grain,
-      time_range: '2026-01-01 : 2026-02-01',
-      row_limit: 123,
-    };
-    const original = structuredClone(form);
-    Object.freeze(form.groupby);
-    Object.freeze(form.metrics);
-    Object.freeze(form);
-    const result = buildQueryUncached(form);
+test.each([
+  TimeGranularity.DAY,
+  TimeGranularity.MONTH,
+  TimeGranularity.HOUR,
+  TimeGranularity.SIX_HOURS,
+])('omits dormant semantic grain %s without changing the saved form', grain => {
+  const form: TableChartFormData = {
+    ...basicFormData,
+    datasource: '2__semantic_view',
+    metrics: ['count_lifetime_orders'],
+    groupby: [],
+    time_grain_sqla: grain,
+    time_range: '2026-01-01 : 2026-02-01',
+    row_limit: 123,
+  };
+  const original = structuredClone(form);
+  Object.freeze(form.groupby);
+  Object.freeze(form.metrics);
+  Object.freeze(form);
+  const result = buildQueryUncached(form);
 
-    expect(result.queries[0].extras).not.toHaveProperty('time_grain_sqla');
-    expect(result.queries[0]).toMatchObject({
-      columns: [],
-      metrics: ['count_lifetime_orders'],
-      time_range: form.time_range,
-      row_limit: 123,
-    });
-    expect(form).toEqual(original);
-    expect(result.form_data).toEqual(original);
-  },
-);
+  expect(result.queries[0].extras).not.toHaveProperty('time_grain_sqla');
+  expect(result.queries[0]).toMatchObject({
+    columns: [],
+    metrics: ['count_lifetime_orders'],
+    time_range: form.time_range,
+    row_limit: 123,
+  });
+  expect(form).toEqual(original);
+  expect(result.form_data).toEqual(original);
+});
 
 test('normalizes final dormant override in all semantic derived queries', () => {
   const form: TableChartFormData = {
