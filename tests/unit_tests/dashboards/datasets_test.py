@@ -2391,7 +2391,7 @@ def _snowflake_no_default_role_error(*, engine_error: bool) -> DBAPIError:
         ),
     )
     if engine_error:
-        ex._superset_database_engine_error = True  # type: ignore[attr-defined]
+        ex._superset_database_engine_error = True
     return ex
 
 
