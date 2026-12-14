@@ -45,7 +45,7 @@ Configuration:
 """
 
 import logging
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from typing import (
     Any,
@@ -1320,6 +1320,9 @@ def mcp_auth_hook(  # noqa: C901
     skips only those checks for resources and prompts, not authentication or
     RBAC. Tools must register through @tool, which supplies this identity.
 
+    A handler wrapped while an extension loads runs in that extension's
+    context on every call, as ``get_context()`` and extension storage need.
+
     Supports both sync and async tool functions.
     """
     import functools
@@ -1448,10 +1451,20 @@ def mcp_auth_hook(  # noqa: C901
 
         inner_wrapper = sync_wrapper
 
+    from superset.extensions.context import (
+        get_current_extension_context,
+        use_context,
+    )
+
+    # Set only while an extension's entry point loads: its tools and prompts are
+    # wrapped then and run much later, when get_context() and storage need it.
+    extension = get_current_extension_context()
+
     async def invoke(*args: Any, **kwargs: Any) -> Any:
         """Invoke either tool kind inside the worker-owned lifecycle."""
-        result = inner_wrapper(*args, **kwargs)
-        return await result if is_async else result
+        with use_context(extension) if extension is not None else nullcontext():
+            result = inner_wrapper(*args, **kwargs)
+            return await result if is_async else result
 
     from superset.mcp_service.worker import METADATA_ONLY_TOOLS
 

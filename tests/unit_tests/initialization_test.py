@@ -239,6 +239,24 @@ class TestSupersetAppInitializer:
         # Assert that sync_config_to_db was called on the app
         mock_app.sync_config_to_db.assert_called_once()
 
+    @patch("superset.initialization.feature_flag_manager")
+    def test_host_tools_register_before_extensions_load(self, mock_flags):
+        """
+        An MCP tool runs in the extension context it was wrapped in, so the
+        host's own tools must be wrapped before any extension loads.
+        """
+        mock_flags.is_feature_enabled.return_value = True
+        app_initializer = SupersetAppInitializer(MagicMock())
+        order = MagicMock()
+
+        with (
+            patch.object(app_initializer, "init_core_dependencies", order.core),
+            patch.object(app_initializer, "init_extensions", order.extensions),
+        ):
+            app_initializer.init_all_dependencies_and_extensions()
+
+        assert [name for name, *_ in order.mock_calls] == ["core", "extensions"]
+
     @patch("superset.core.mcp.core_mcp_injection.initialize_core_mcp_host_tools")
     @patch("superset.core.mcp.core_mcp_injection.initialize_core_mcp_decorators")
     @patch("superset.core.api.core_api_injection.initialize_core_api_dependencies")
