@@ -24,6 +24,7 @@ from tests.unit_tests.canvas.fixtures import (
     FakeResolver,
     node,
     Props,
+    unavailable,
 )
 
 
@@ -332,6 +333,26 @@ def test_widget_entities_are_titled_by_name_unless_they_label_themselves() -> No
     )
 
     assert render_context(definition, rules, resolver)["titles"] == {"k": "chart-1"}
+
+
+def test_a_type_unavailable_to_the_request_renders_as_unavailable(
+    widget_types: FakeResolver,
+) -> None:
+    definition = normalize_definition(
+        canvas({"k": node("chart-1"), "f": node("filter-1")}),
+        resolver=widget_types,
+    )
+    every_type = render_context(definition, resolver=widget_types)
+
+    with unavailable("chart"):
+        context = render_context(definition, resolver=widget_types)
+
+    # It keeps its place, but the page learns neither its type nor its widget.
+    assert context["placements"] == every_type["placements"]
+    assert every_type["widgetTypes"] == {"k": "chart", "f": "filter"}
+    assert context["widgetTypes"] == {"f": "filter"}
+    assert set(context["widgets"]) == {"filter-1"}
+    assert "k" not in context["titles"]
 
 
 def test_chrome_rows_say_what_a_container_keeps_above_its_grid() -> None:

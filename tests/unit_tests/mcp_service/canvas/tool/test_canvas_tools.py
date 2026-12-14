@@ -391,6 +391,32 @@ def test_preview_merges_renderer_warnings_and_image() -> None:
     assert result["option"] == {"series": []}
 
 
+@pytest.mark.parametrize("unavailable", [True, False])
+def test_preview_refuses_a_widget_type_that_isnt_available(unavailable: bool) -> None:
+    from superset.mcp_service.canvas.tool.preview_widget import _preview_widget_impl
+    from superset.widgets.registry import registry
+
+    # Turned off for the caller, or an uninstalled extension's.
+    widget_type = "echarts" if unavailable else "extensions.acme.kpis.board"
+    node = {
+        "widgetType": widget_type,
+        "props": {"dataBinding": {"datasetId": 13, "metrics": [REVENUE]}},
+    }
+    with (
+        patch(f"{PREVIEW}.CanvasDAO") as dao,
+        patch(f"{PREVIEW}.run_binding") as run,
+        patch.object(registry["echarts"], "is_available", return_value=False),
+    ):
+        dao.load.return_value = _preview_canvas(node)
+        result, image = _preview_widget_impl(1, "chart", dark=False)
+
+    assert image is None
+    assert result["error_type"] == "WidgetTypeUnavailableError"
+    # The caller learns nothing of the type.
+    assert "widget_type" not in result
+    run.assert_not_called()
+
+
 def test_preview_reports_unknown_placements() -> None:
     from superset.mcp_service.canvas.tool.preview_widget import _preview_widget_impl
 

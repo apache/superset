@@ -26,7 +26,7 @@ from sqlalchemy.orm.session import Session
 
 from superset.exceptions import SupersetSecurityException
 from superset.utils import json
-from tests.unit_tests.canvas.fixtures import FakeResolver
+from tests.unit_tests.canvas.fixtures import FakeResolver, unavailable
 
 # The canvas API only exists while its feature flag is on.
 pytestmark = pytest.mark.parametrize(
@@ -398,6 +398,33 @@ def test_widgets_the_author_cannot_place_are_rejected(
     ]
 
 
+def test_a_widget_type_unavailable_to_the_author_cannot_be_added(
+    full_api_access: None, canvas: Any, published: MagicMock
+) -> None:
+    from superset.commands.canvas.exceptions import DefinitionInvalidError
+
+    with unavailable("chart"):
+        with pytest.raises(DefinitionInvalidError) as by_type:
+            apply_ops(1, {"op": "add", "widgetType": "chart", "props": {}})
+        with pytest.raises(DefinitionInvalidError) as by_id:
+            apply_ops(1, add("chart-1"), add("chart-secret"), add("xchart-1"))
+
+    # As a type the host doesn't know.
+    assert by_type.value.to_payload()["errors"] == [
+        {"path": "/ops/0", "message": "unknown widget 'chart'"}
+    ]
+    # A widget the author can't place is reported once, as before.
+    assert by_id.value.to_payload()["errors"] == [
+        {"path": "/ops/1/widgetId", "message": "unknown widget, or no access to it"},
+        {
+            "path": "/ops/0/widgetId",
+            "message": "this widget's type is unavailable here",
+        },
+    ]
+    assert canvas.revision == 1
+    published.assert_not_called()
+
+
 def test_malformed_body(client: Any, full_api_access: None, canvas: Any) -> None:
     response = client.patch(f"{BASE}/draft", json={"ops": [{"op": "explode"}]})
 
@@ -514,6 +541,20 @@ def test_schema_is_published(
     assert by_id["filterbar"]["boundsFilterScope"] is False
     assert by_id["chart"]["filterable"] is True
     assert by_id["chart"]["schemaVersion"] == 1
+
+
+def test_schema_leaves_out_a_widget_type_unavailable_to_the_caller(
+    client: Any, full_api_access: None, widget_types: FakeResolver
+) -> None:
+    def listed() -> set[str]:
+        widgets = client.get(f"{BASE}/schema").json["result"]["widgets"]
+        return {widget["id"] for widget in widgets}
+
+    every_type = listed()
+    with unavailable("chart"):
+        available = listed()
+
+    assert every_type - available == {"chart"}
 
 
 def test_every_exposed_route_is_served(

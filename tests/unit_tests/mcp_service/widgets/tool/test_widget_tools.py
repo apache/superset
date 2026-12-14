@@ -78,6 +78,19 @@ def test_get_widget_control_schema_unknown_type_error() -> None:
     assert WIDGET_TYPE in result["valid_widget_types"]
 
 
+def test_a_type_unavailable_to_the_caller_is_neither_listed_nor_described() -> None:
+    from superset.widgets.registry import registry
+
+    with patch.object(registry["markdown"], "is_available", return_value=False):
+        listed = {b["id"] for b in _list_widget_types_impl()}
+        schema = _get_widget_control_schema_impl("markdown")
+
+    assert "markdown" not in listed
+    assert "metric-tile" in listed
+    assert schema["error"]["error_type"] == "invalid_widget_type"
+    assert "markdown" not in schema["valid_widget_types"]
+
+
 def test_get_widget_control_schema_drills_into_enriched_series() -> None:
     result = _get_widget_control_schema_impl(
         WIDGET_TYPE,

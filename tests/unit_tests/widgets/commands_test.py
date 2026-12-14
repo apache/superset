@@ -18,6 +18,7 @@
 
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import create_engine, event, update
@@ -94,6 +95,33 @@ def test_create_refuses_what_a_canvas_would_refuse(
 
     assert field in excinfo.value.normalized_messages()
     assert tables.query(Widget).count() == 0
+
+
+def test_a_widget_type_unavailable_to_the_user_can_be_neither_saved_nor_changed(
+    tables: Session, make_user: MakeUser, make_widget: MakeWidget
+) -> None:
+    from superset.widgets.registry import registry
+
+    alice_user, alice = make_user("alice", "Gamma")
+    widget = make_widget("Notes", editors=[alice])
+    tables.commit()
+
+    with (
+        override_user(alice_user),
+        patch.object(registry["markdown"], "is_available", return_value=False),
+    ):
+        with pytest.raises(WidgetInvalidError) as created:
+            CreateWidgetCommand(
+                {"widget_type": "markdown", "name": "Notes", "props": {"content": "Hi"}}
+            ).run()
+        with pytest.raises(WidgetInvalidError) as changed:
+            UpdateWidgetCommand(str(widget.uuid), {"props": {"content": "Bye"}}).run()
+
+    assert "widget_type" in created.value.normalized_messages()
+    assert "widget_type" in changed.value.normalized_messages()
+    tables.refresh(widget)
+    assert (widget.props, widget.revision) == ({"content": "Notes"}, 1)
+    assert tables.query(Widget).count() == 1
 
 
 def test_update_refuses_props_a_canvas_would_refuse(

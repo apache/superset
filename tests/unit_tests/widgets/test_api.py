@@ -37,6 +37,73 @@ pytestmark = pytest.mark.parametrize(
 )
 
 
+def _listed(client) -> set[str]:
+    response = client.get("/api/v1/widgets/types")
+    assert response.status_code == 200
+    return {widget_type["id"] for widget_type in response.get_json()["result"]}
+
+
+def _unavailable(widget_type: str):
+    """``widget_type`` answering that it isn't available, while patched."""
+    from superset.widgets.registry import registry
+
+    return patch.object(registry[widget_type], "is_available", return_value=False)
+
+
+def test_types_leave_out_a_type_that_is_unavailable(client, full_api_access) -> None:
+    every_type = _listed(client)
+    with _unavailable("markdown"):
+        available = _listed(client)
+
+    assert "markdown" in every_type
+    assert every_type - available == {"markdown"}
+
+
+def test_a_type_is_asked_whether_it_is_available_on_every_request(
+    client, full_api_access
+) -> None:
+    # A host serving several workspaces from one process answers per request.
+    from superset.widgets.registry import registry
+
+    with patch.object(
+        registry["markdown"], "is_available", side_effect=[False, True]
+    ) as is_available:
+        first, second = _listed(client), _listed(client)
+
+    assert "markdown" not in first
+    assert "markdown" in second
+    assert is_available.call_count == 2
+
+
+def test_a_type_whose_check_raises_is_unavailable(client, full_api_access) -> None:
+    from superset.widgets.registry import registry
+
+    with patch.object(
+        registry["markdown"],
+        "is_available",
+        side_effect=RuntimeError("flag service unavailable"),
+    ):
+        listed = _listed(client)
+
+    assert "markdown" not in listed
+    assert "metric-tile" in listed
+
+
+def test_an_unavailable_type_has_no_schema_and_no_validation(
+    client, full_api_access
+) -> None:
+    schema = "/api/v1/widgets/type/metric-tile/control-schema"
+    validate = "/api/v1/widgets/type/metric-tile/validate"
+    body = json.dumps({"control_values": {}})
+
+    assert client.get(schema).status_code == 200
+    with _unavailable("metric-tile"):
+        assert client.get(schema).status_code == 404
+        assert (
+            client.post(validate, data=body, content_type="application/json")
+        ).status_code == 404
+
+
 def test_validate_accepts_valid_control_values(client, full_api_access) -> None:
     resp = client.post(
         "/api/v1/widgets/type/metric-tile/validate",

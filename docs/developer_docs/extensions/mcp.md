@@ -79,6 +79,17 @@ before progressive disclosure. A widget overriding `get_control_schema` must
 accept the `for_mcp` keyword and honor this contract. The default REST path does
 not set `for_mcp`, so human forms retain all enrichers.
 
+A widget type can also answer `is_available()`, a class method the host asks on
+every lookup, as a chart type plugin answers `is_available`. While it answers
+`False`, the type is treated as one that isn't registered: `list_widget_types`,
+`GET /api/v1/widgets/types` and the canvas schema leave it out,
+`get_widget_control_schema` reports it as unknown, no canvas can add it, no
+saved widget of it can be created or changed, its placements show as
+unavailable and are kept as stored, and neither the placement data route,
+`get_canvas_data` nor `preview_widget` serve its data. Keep the answer cheap
+and in-process, such as a feature flag or a setting already loaded for the
+request; a check that raises makes the type unavailable.
+
 ## Progressive source discovery
 
 Discover source summaries before requesting selected members. All operations

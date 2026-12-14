@@ -21,7 +21,8 @@ Placement rules live on the server only: ``placements`` gives every node on a
 grid its resolved position, auto-placed nodes included, so clients render
 without re-implementing auto-placement and collision push-down.
 ``widgetTypes`` maps placements to their widget so clients pick a renderer;
-placements that don't resolve are left out and render as placeholders.
+placements that don't resolve, including those of a type unavailable to the
+request, are left out and render as placeholders.
 ``gridColumns`` gives the column count of each grid container, whose
 children's placements are in its own grid units. ``layoutConstraints`` gives
 the span limits a widget declares, so a client that lets the user drag and
@@ -33,7 +34,8 @@ its own chrome, which is what that growing adds on top. ``titles`` gives the
 title shown above each placement of a widget entity: its name, unless the
 widget labels itself or the canvas' ``display.hiddenTitles`` lists the node.
 ``widgets`` holds the content of the widget entities placements hold, keyed by
-UUID: whoever can read the canvas can read the widgets it places.
+UUID: whoever can read the canvas can read the widgets it places, except those
+of a type unavailable to the request, which no renderer may read.
 
 ``layouts`` gives each node's *stored* layout, which is what placement is
 resolved from and is not recoverable from ``placements``: an auto-placed node
@@ -58,6 +60,7 @@ from superset.canvas.definition.placements import placement_types, upgrade_entit
 from superset.canvas.definition.registry import (
     get_widget_resolver,
     get_widget_types,
+    widget_type_unavailable,
     WidgetTypes,
 )
 from superset.canvas.definition.schemas import ROOT_ID
@@ -78,6 +81,16 @@ def render_context(
         ),
         widget_types,
     )
+    hidden = {
+        widget_type
+        for widget_type in {entity.widget_type for entity in widgets.values()}
+        if widget_type_unavailable(widget_type)
+    }
+    widgets = {
+        widget_id: entity
+        for widget_id, entity in widgets.items()
+        if entity.widget_type not in hidden
+    }
     type_ids = {node_id: w.widget_type for node_id, w in node_types.items()}
 
     grids: list[tuple[str, list[str], int]] = [
