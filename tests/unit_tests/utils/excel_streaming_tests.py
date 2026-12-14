@@ -382,3 +382,26 @@ def test_add_image_sheet_dedupes_and_composes_with_data_sheets(
     # The image sheet name is de-duplicated against the existing data sheet.
     assert list(sheets.keys()) == ["10 - Chart", "10 - Chart~2"]
     assert _read_media(path) == ["xl/media/image1.png"]
+
+
+def test_add_summary_sheet_with_sheet_links(tmp_path: Path) -> None:
+    path = str(tmp_path / "summary.xlsx")
+    writer = StreamingXlsxWriter(path)
+    writer.add_sheet("Quarterly Revenue: Men's Clothing", ["a"], [[1], [2]])
+    writer.add_image_sheet("Chart Image", _PNG_1x1)
+    writer.add_summary_sheet(
+        "Export Summary",
+        ["Exported at (UTC): 2026-12-15 00:00:00 UTC"],
+        sheet_links=writer.sheets,
+    )
+    writer.close()
+
+    sheets = _read_workbook(path)
+    assert "Export Summary" in sheets
+    summary_rows = sheets["Export Summary"]
+    assert summary_rows[0] == ["Exported at (UTC): 2026-12-15 00:00:00 UTC"]
+    assert summary_rows[2] == ["Chart", "Sheet", "Rows"]
+    assert summary_rows[3][0] == "Quarterly Revenue: Men's Clothing"
+    assert summary_rows[3][2] == 2
+    assert summary_rows[4][0] == "Chart Image"
+    assert summary_rows[4][2] == "image"
