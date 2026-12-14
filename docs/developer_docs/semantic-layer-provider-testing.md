@@ -137,11 +137,13 @@ These checks need no new fixture entries:
   bucket. Unless the query filters on that member, on a metric or in the
   HAVING stage, `SUM` and `COUNT` metrics must keep the expected table's grand
   total at every grain (floating-point totals within a tolerance scaled by
-  the column's precision and the fixture's absolute values). Declare semi-additive or windowed measures, such as balances, as
-  `OTHER`, not `SUM`. A declared grain refused with
-  `SemanticQueryRejectedError` fails: declare only the grains the query
-  context can answer. A grain refused with `SemanticResultCompletenessError`
-  is unverified, not failed: the test warns, or skips when every grain is.
+  the column's precision and both tables' absolute values). Declare semi-additive
+  or windowed measures, such as balances, as `OTHER`, not `SUM`. A grain refused
+  with `SemanticResultCompletenessError` or
+  `SemanticQueryRejectedError(RESULT_LIMIT_EXCEEDED)` is unverified, not failed:
+  the test warns, or skips when every grain is. Any other query refusal fails:
+  declare only the grains the query context can answer. An empty set of context
+  grains also skips.
   Bucket boundaries (calendar alignment, week
   start, time zone) are provider conventions and are not checked. The case
   skips when the `grain` query has a limit, offset or group limit. Fixtures
@@ -161,7 +163,7 @@ own dependencies are missing still errors.
 | Fixture | Value | Check |
 | --- | --- | --- |
 | `semantic_capped_values` | `(view, selection, expected_values, cap)`: a view configured with its own page size, transport cap or ceiling of `cap` values, and the whole distinct domain of `selection`, with more than `cap` members. Include `None` when the member has NULL values. | `get_values(selection)` returns exactly that domain, without repeats, or raises `SemanticResultCompletenessError`. Returning `cap` values with no error fails. |
-| `semantic_capped_table` | `(view, query, expected, cap)`: a view configured with its own row ceiling of `cap`, a query with explicit order, no offset and either no limit or a limit of at least the expected row count, and an expected table of more than `cap` rows. A provider ceiling is never a limit the caller asked for. | `get_table(query)` returns `expected` or raises `SemanticResultCompletenessError`. A silently cut result fails. |
+| `semantic_capped_table` | `(view, query, expected, cap)`: a view configured with its own row ceiling of `cap`, a query with explicit order, no offset and either no limit or a limit of at least the expected row count, and an expected table of more than `cap` rows. A provider ceiling is never a limit the caller asked for. | `get_table(query)` returns `expected`, raises `SemanticResultCompletenessError`, or refuses with `SemanticQueryRejectedError(RESULT_LIMIT_EXCEEDED)` before returning rows. A silently cut result fails. |
 | `semantic_requirement_cases` | Mapping from a label to `(view, query, code)`: the query selects a member that needs a time range or time dimension it lacks; `code` is `TIME_RANGE_REQUIRED` or `TIME_DIMENSION_REQUIRED`. Back the view with a backend that refuses as the real one does, or fails if a query would execute. | `get_table` refuses with `code`; `get_row_count` refuses with `code` or `UNSUPPORTED_QUERY`. Running the query, or any other refusal, fails. |
 
 The SQLite example supplies all three: a ceiling of three rows over four

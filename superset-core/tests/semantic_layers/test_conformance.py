@@ -1490,6 +1490,47 @@ def test_unbounded_table_check_rejects_silent_truncation(
         suite.test_unbounded_table_is_not_truncated(request)
 
 
+@pytest.mark.parametrize("limit", [None, 10])
+@pytest.mark.parametrize(
+    "code",
+    [
+        SemanticQueryErrorCode.RESULT_LIMIT_EXCEEDED,
+        SemanticQueryErrorCode.UNSUPPORTED_QUERY,
+    ],
+)
+def test_unbounded_table_check_handles_precount_refusals(
+    backend: "Backend",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    code: SemanticQueryErrorCode,
+    limit: int | None,
+) -> None:
+    """Only a pre-count ceiling refusal satisfies the capped-table contract."""
+    from conformance_provider import QueryView
+
+    class Refusing(QueryView):
+        def get_table(self, query: SemanticQuery) -> SemanticResult:
+            raise SemanticQueryRejectedError(code)
+
+    query: SemanticQuery
+    expected: pa.Table
+    query, expected = semantic_query_cases["identity"]
+    request: _Fixtures = _Fixtures(
+        semantic_capped_table=(
+            Refusing(backend),
+            replace(query, limit=limit),
+            expected,
+            3,
+        )
+    )
+    suite: SemanticProviderConformance = SemanticProviderConformance()
+    if code == SemanticQueryErrorCode.RESULT_LIMIT_EXCEEDED:
+        suite.test_unbounded_table_is_not_truncated(request)
+    else:
+        with pytest.raises(SemanticQueryRejectedError) as caught:
+            suite.test_unbounded_table_is_not_truncated(request)
+        assert caught.value.code == code
+
+
 @pytest.mark.parametrize("mutation", ["limited", "not_above_cap"])
 def test_unbounded_table_check_rejects_weak_fixtures(
     backend: "Backend",
@@ -1629,6 +1670,31 @@ def test_declared_grain_check_rejects_bad_decoding(
         )
 
 
+def test_declared_grain_check_skips_empty_context_grains(
+    backend: "Backend",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+) -> None:
+    """A compatible member with no declared grains is unverified."""
+    from conformance_provider import QueryView
+
+    class NoGrains(QueryView):
+        def get_compatible_dimensions(
+            self, metrics: set[Metric], dimensions: set[DimensionSelection]
+        ) -> set[Dimension]:
+            return {
+                replace(dimension, grains=frozenset())
+                for dimension in super().get_compatible_dimensions(metrics, dimensions)
+            }
+
+        def get_table(self, query: SemanticQuery) -> SemanticResult:
+            raise AssertionError("no declared grain should reach execution")
+
+    with pytest.raises(pytest.skip.Exception, match="declares none in context"):
+        SemanticProviderConformance().test_declared_grains_decode(
+            NoGrains(backend), semantic_query_cases
+        )
+
+
 def test_declared_grain_check_accepts_equal_order_keys(
     backend: "Backend",
     semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
@@ -1697,6 +1763,7 @@ def test_declared_grain_check_skips_totals_for_selective_filters(
         (pa.float64(), [0.1, 0.2, 0.3], [0.6], [0.7]),
         (pa.float32(), [0.1, 0.2, 0.3], [0.6], [0.7]),
         (pa.float64(), [0.1, 0.2, -0.3], [0.0], [0.1]),
+        (pa.float64(), [0.0], [0.1, 0.2, -0.3, 0.25, -0.25], [0.1]),
         (pa.float64(), [1e308, -1e308], [0.0], [1e308]),
     ],
 )
@@ -1720,10 +1787,12 @@ def test_declared_grain_check_tolerates_float_summation_order(
 
 
 @pytest.mark.parametrize("refused", ["some", "all"])
+@pytest.mark.parametrize("precount", [False, True])
 def test_declared_grain_check_reports_unverified_grains(
     backend: "Backend",
     semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
     refused: str,
+    precount: bool,
 ) -> None:
     """Budget refusals warn, and skip the check when no grain was verified."""
     from conformance_provider import QueryView
@@ -1734,6 +1803,10 @@ def test_declared_grain_check_reports_unverified_grains(
             if refused == "all":
                 grains.add(Grains.MONTH)
             if any(d.grain in grains for d in query.dimensions):
+                if precount:
+                    raise SemanticQueryRejectedError(
+                        SemanticQueryErrorCode.RESULT_LIMIT_EXCEEDED
+                    )
                 raise SemanticResultCompletenessError("unverified")
             return super().get_table(query)
 

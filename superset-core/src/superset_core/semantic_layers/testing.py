@@ -733,8 +733,9 @@ class SemanticProviderConformance:
         cap)``, where ``view`` is configured with its own row ceiling of ``cap``,
         ``query`` has no offset and either no limit or a limit above ``cap``,
         and ``expected`` has more than ``cap`` rows. ``get_table`` must return
-        ``expected`` or raise ``SemanticResultCompletenessError``: a provider
-        ceiling is never a limit the caller asked for.
+        ``expected``, raise ``SemanticResultCompletenessError``, or refuse with
+        ``RESULT_LIMIT_EXCEEDED`` before returning rows: a provider ceiling is
+        never a limit the caller asked for.
         """
         view: SemanticView
         query: SemanticQuery
@@ -752,6 +753,11 @@ class SemanticProviderConformance:
         try:
             result: SemanticResult = view.get_table(query)
         except SemanticResultCompletenessError:
+            return
+        except SemanticQueryRejectedError as error:
+            # A window known to exceed the ceiling is refused before any rows.
+            if error.code != SemanticQueryErrorCode.RESULT_LIMIT_EXCEEDED:
+                raise
             return
         assert result.results.num_rows == expected.num_rows, (
             f"result silently truncated: {result.results.num_rows} of "
@@ -816,8 +822,9 @@ class SemanticProviderConformance:
         bucket. Unless the query filters on that member, on a metric or in the
         HAVING stage, ``SUM`` and ``COUNT`` metrics must keep the fixture's
         grand total (floating-point totals approximately). A grain refused
-        with ``SemanticResultCompletenessError`` is unverified, not failed: it
-        is reported as a warning, or the check skips when every grain is.
+        with ``SemanticResultCompletenessError`` or ``RESULT_LIMIT_EXCEEDED``
+        is unverified, not failed: it is reported as a warning, or the check
+        skips when every grain is. An empty set of context grains also skips.
         Any other refusal of a declared grain fails.
         """
         if "grain" not in semantic_query_cases:
@@ -847,6 +854,8 @@ class SemanticProviderConformance:
             None,
         )
         assert context is not None, f"{target.name} is not compatible"
+        if not context.grains:
+            pytest.skip(f"declared grains: {target.name} declares none in context")
         keeps_totals: bool = _keeps_totals(query.filters, target)
         names: list[str] = [
             *(selection.name for selection in query.dimensions),
@@ -869,14 +878,12 @@ class SemanticProviderConformance:
                         order=None,
                     )
                 ).results
-            except SemanticResultCompletenessError as error:
-                unverified.append(f"{grain.name} ({error.reason})")
+            except (
+                SemanticResultCompletenessError,
+                SemanticQueryRejectedError,
+            ) as error:
+                unverified.append(f"{grain.name} ({_grain_refusal(label, error)})")
                 continue
-            except SemanticQueryRejectedError as error:
-                raise AssertionError(
-                    f"{label}: the query context declares this grain, "
-                    f"but the query was refused as {error.code.value}"
-                ) from None
             assert sorted(actual.column_names) == sorted(names), (
                 f"{label}: expected columns {names}, got {actual.column_names}"
             )
@@ -1102,6 +1109,20 @@ def _keeps_totals(
     return True
 
 
+def _grain_refusal(
+    label: str, error: SemanticResultCompletenessError | SemanticQueryRejectedError
+) -> str:
+    """Describe incomplete or past-the-ceiling results; any other refusal fails."""
+    if isinstance(error, SemanticResultCompletenessError):
+        return error.reason
+    if error.code != SemanticQueryErrorCode.RESULT_LIMIT_EXCEEDED:
+        raise AssertionError(
+            f"{label}: the query context declares this grain, "
+            f"but the query was refused as {error.code.value}"
+        ) from None
+    return error.code.value
+
+
 def _assert_additive_totals(
     label: str, metrics: Sequence[Metric], actual: pa.Table, expected: pa.Table
 ) -> None:
@@ -1109,7 +1130,7 @@ def _assert_additive_totals(
 
     Summation order differs by grain, so float totals may differ by rounding.
     The tolerance scales with the column's precision and with the sum of the
-    fixture's absolute values, so cancelling terms near zero still compare.
+    absolute values on both sides, so cancelling terms near zero still compare.
     """
     metric: Metric
     for metric in metrics:
@@ -1125,7 +1146,10 @@ def _assert_additive_totals(
             and isinstance(want, (int, float))
         ):
             tolerance: float = _FLOAT_TOLERANCE.get(column.type.bit_width, 1e-9)
-            magnitude: float = float(pc.sum(pc.abs(column)).as_py() or 0.0)
+            # Both sides: a fixture bucket may cancel terms a finer grain splits.
+            magnitude: float = float(pc.sum(pc.abs(column)).as_py() or 0.0) + float(
+                pc.sum(pc.abs(actual.column(metric.name))).as_py() or 0.0
+            )
             # An overflowing magnitude would accept any total; compare exactly.
             same = (
                 math.isclose(
