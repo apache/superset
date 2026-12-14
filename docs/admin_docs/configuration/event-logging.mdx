@@ -44,6 +44,72 @@ End by updating your config to pass in an instance of the logger you want to use
 EVENT_LOGGER = JSONStdOutEventLogger()
 ```
 
+### Chart data events
+
+Each server-side chart data request (`/api/v1/chart/data` and
+`/api/v1/chart/<pk>/data/`) writes one `ChartDataRestApi.data` event. Besides
+the request parameters, its `json` record carries fields that explain how the
+request was served, so cache behavior and query latency can be analyzed per
+chart, dashboard or dataset with SQL on the `logs` table, or in your own sink
+through a custom `EVENT_LOGGER`. Values that describe a query are lists aligned
+with the request's `queries`.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `is_cached` | list of `true` or null | `true` when the query was served from the results cache, null otherwise. A single value instead of a list when a single-query async request is answered from the cache |
+| `db_engine` | string or null | Engine of the datasource's database, for example `postgresql`; null for datasources without a database, such as semantic views |
+| `cache_age_s` | list of int or null | Seconds since the result was cached, by the server clock, when the query was served from the cache. Null when the query ran, and for `results` requests, whose payloads do not carry the cache time. Unlike `is_cached`, always a list |
+| `row_count` | list of int or null | Rows returned by each query |
+| `query_ms` | list of float or null | Milliseconds spent fetching data from the datasource when the query ran (query execution, fetching rows and annotation layers). Null when the query was served from the cache |
+| `async_submitted` | bool | Only on requests that scheduled async queries (`GLOBAL_ASYNC_QUERIES`) and returned 202. These rows carry `db_engine` but no per-query fields |
+
+Use `query_ms` or `cache_age_s`, not `is_cached`, to tell whether a query ran:
+a cached entry that is discarded and queried again keeps `is_cached: true`, and
+`results` requests give null for `cache_age_s`.
+
+The fields contain no SQL and no data values. Requests that fail (for example
+with a 400 or 422 response) do not carry them.
+
+With `GLOBAL_ASYNC_QUERIES`, a query that misses the cache runs in a worker,
+outside the request: the request that schedules it is logged with
+`async_submitted`, and the follow-up request that reads the result is logged as
+a cache hit. A cache hit rate computed from `is_cached` alone is therefore not
+valid on such deployments unless it accounts for `async_submitted` rows: each
+one means at least one of the request's queries was not served from the cache,
+either because it missed or because the request forced a refresh (`force`).
+`query_ms` is not recorded for those queries.
+
+A chart that shows percentages under server pagination first runs a window
+totals query, then reads it back from the cache in the same request, so that
+query is logged as a hit with an age of about 0 seconds and no `query_ms`.
+
+A chart that shows percentages over all records (a contribution query with a
+totals query) runs the totals query against the database on every request,
+before its queries are read from the cache, so the time of that query is not in
+`query_ms`. A request served from the cache is still logged as all hits with no
+`query_ms`, although one database query ran. On a request with a cold cache the
+totals query runs twice: once for the totals, and once as the request's own
+query, which is the one logged.
+
+With `GLOBAL_ASYNC_QUERIES` enabled, a chart load that misses the cache writes two
+`ChartDataRestApi.data` rows: the request with `async_mode: true` that schedules the
+query (HTTP 202), and, once the task finishes, the client's synchronous re-issue that
+reads the result back from the cache. The re-issue is sent with the `async_read_back=true`
+query parameter, so its row's JSON (and `curated_payload`) has `async_read_back` set to the
+string `"true"`; exclude those rows when computing cache hit rates. A read-back that finds its entry
+evicted recomputes under the same marker, so pair it with `is_cached` when that matters.
+
+### Redaction of request payloads
+
+Event loggers receive request payloads with sensitive values masked in `records`. The
+masked values are those under sensitive key names (such as `password`, `token`,
+`api_key` and `guest_token`), the credentials and query values of a connection URI,
+and the values under sensitive key names inside JSON fields such as `extra`,
+`engine_params`, `metadata_params`, `templateParams` and `template_params`, and the
+target of a report `Webhook` recipient. Code that
+calls an event logger's `log()` directly, or builds its own payload with
+`collect_request_payload()`, bypasses this and must redact its own data.
+
 ## StatsD Logging
 
 Superset can be configured to log events to [StatsD](https://github.com/statsd/statsd)
@@ -132,3 +198,44 @@ through the same path. Likewise, the `chart_data.query.*` and
 data through the chart data query path (for example, MCP dashboard filter
 values). Async chart queries emit the `chart_data.query.*`,
 `chart_data.cache.*`, `datasource.*` and `database.*` metrics from the worker.
+
+### Async query latency event
+
+With `GLOBAL_ASYNC_QUERIES`, the request that returns 202 has no query time. The
+worker that runs the query also writes an event with action `async_chart_query`
+to the configured `EVENT_LOGGER`, with `job_id` (the task UUID), `slice_id`
+(when the query belongs to a saved chart), `dashboard_id` (the dashboard the
+starting request came from, read from its `dashboard_id` parameter or form data
+`dashboardId`; null when the request names none, whatever
+`QUERY_LOG_COMMENT_FUNC` is set to), `query_index` (the query's 0-based position
+in the request that started the task, null for a task queued by a web process
+that does not send it; the Task List label "name (2)" is 1-based),
+`is_totals_prerequisite` (whether this is the totals query that contribution
+queries depend on), `query_ms`, `status` (the query's `QueryStatus` value,
+`success` or `failed` today) and `cache_key`; `duration_ms` is the same time
+truncated to whole milliseconds. It is written only when the worker actually
+fetched data (a cache miss). A query that ran and came back failed (for example
+a SQL engine error) is logged with `status` set to `failed`, so filter on
+`status` when computing miss latency. A task that raises writes no row; that
+includes a failed totals query that contribution queries depend on, and a query
+rejected by validation. An abort or timeout usually raises, but on an engine
+without query cancellation the query can finish and still write its row. It does
+not add a StatsD counter. The fields are in the `records` argument passed to the
+logger's `log` method; the default database logger stores them in the `json`
+column of the `logs` table.
+
+There is one row per query task that missed the cache, so a chart with several
+queries (for example a contribution query and its totals query) writes several
+rows with the same `slice_id` and `dashboard_id`; use `query_index` to tell them
+apart. Two queries of one chart with the same cache key share one task and one
+row. A task shared by several requests is logged once, under the user and
+dashboard of the request that started it; users who join a task already in
+flight get no row.
+
+`query_ms` is Superset's wall-clock fetch time (connection, execution, fetch and
+DataFrame build), not pure warehouse time: queueing, network and Superset-side
+processing are included. It also covers column validation and annotation-layer
+data fetched in the same timed window, which can include other charts' queries.
+
+The event is written before the task's SUCCESS transition, so a slow metastore or
+custom `EVENT_LOGGER` adds to async latency (one insert per logged query).

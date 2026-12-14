@@ -24,7 +24,6 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from time import struct_time
 
-import pandas as pd
 import parsedatetime
 from dateutil.parser import parse
 from dateutil.relativedelta import relativedelta
@@ -545,6 +544,10 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
         - No filter
         - Last X seconds/minutes/hours/days/weeks/months/years
         - Next X seconds/minutes/hours/days/weeks/months/years
+        - Week to date
+        - Month to date
+        - Quarter to date
+        - Year to date
 
     """
     separator = " : "
@@ -618,6 +621,22 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
         and separator not in time_range
     ):
         time_range = "DATETRUNC(DATEADD(DATETIME('today'), 0, YEAR), YEAR) : DATETRUNC(DATEADD(DATETIME('today'), 1, YEAR), YEAR)"  # noqa: E501
+
+    # Handle "<unit> to date" phrases, which run from the start of the
+    # current unit through the end of today, e.g. "month to date" covers
+    # the 1st of the current month up to and including today.
+    if time_range and separator not in time_range:
+        to_date_match = re.fullmatch(
+            r"(week|month|quarter|year)\s{1,5}to\s{1,5}date",
+            time_range.strip(),
+            re.IGNORECASE,
+        )
+        if to_date_match:
+            to_date_unit = to_date_match.group(1).upper()
+            time_range = (
+                f"DATETRUNC(DATETIME('today'), {to_date_unit}) : "
+                "DATEADD(DATETIME('today'), 1, DAY)"
+            )
 
     # Handle "first [subunit] of [scope] [unit]" patterns that produce a range
     # e.g., "first week of this year" -> returns start of year to end of first week
@@ -883,16 +902,14 @@ class EvalDateDiffFunc:  # pylint: disable=too-few-public-methods
         self.value = tokens[1]
 
     def eval(self) -> int:
-        if len(self.value) == 2:
-            _dttm_from, _dttm_to = self.value
-            return (_dttm_to.eval() - _dttm_from.eval()).days
-
-        if len(self.value) == 3:
-            _dttm_from, _dttm_to, _unit = self.value
-            if _unit == "year":
-                return _dttm_to.eval().year - _dttm_from.eval().year
-            if _unit == "day":
-                return (_dttm_to.eval() - _dttm_from.eval()).days
+        if len(self.value) in (2, 3):
+            since, until = get_comparable_bounds(
+                self.value[0].eval(), self.value[1].eval()
+            )
+            if len(self.value) == 2 or self.value[2] == "day":
+                return (until - since).days
+            if self.value[2] == "year":
+                return until.year - since.year
         raise ValueError(_("Unable to calculate such a date delta"))
 
 
@@ -908,8 +925,13 @@ class EvalDateTruncFunc:  # pylint: disable=too-few-public-methods
                 month=1, day=1, hour=0, minute=0, second=0, microsecond=0
             )
         if unit == "quarter":
-            dttm = (
-                pd.Period(pd.Timestamp(dttm), freq="Q").to_timestamp().to_pydatetime()
+            dttm = dttm.replace(
+                month=3 * ((dttm.month - 1) // 3) + 1,
+                day=1,
+                hour=0,
+                minute=0,
+                second=0,
+                microsecond=0,
             )
         elif unit == "month":
             dttm = dttm.replace(day=1, hour=0, minute=0, second=0, microsecond=0)

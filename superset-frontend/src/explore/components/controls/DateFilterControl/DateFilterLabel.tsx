@@ -155,6 +155,7 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     hovered: isControlHovered = false,
     displayFormat,
     calendarFrame = false,
+    customTimePresets,
   } = props;
   const defaultTimeFilter = useDefaultTimeFilter();
 
@@ -164,8 +165,8 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
 
   const [show, setShow] = useState<boolean>(false);
   const guessedFrame = useMemo(
-    () => guessFrame(value, { calendarFrame }),
-    [value, calendarFrame],
+    () => guessFrame(value, customTimePresets, { calendarFrame }),
+    [value, customTimePresets, calendarFrame],
   );
   const [frame, setFrame] = useState<FrameType>(guessedFrame);
   const [lastFetchedTimeRange, setLastFetchedTimeRange] = useState(value);
@@ -340,7 +341,11 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
       />
       {frame !== 'No filter' && <Divider />}
       {frame === 'Common' && (
-        <CommonFrame value={timeRangeValue} onChange={setTimeRangeValue} />
+        <CommonFrame
+          value={timeRangeValue}
+          onChange={setTimeRangeValue}
+          customTimePresets={customTimePresets}
+        />
       )}
       {frame === 'Calendar' && (
         <CalendarFrame value={timeRangeValue} onChange={setTimeRangeValue} />

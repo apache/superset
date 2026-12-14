@@ -45,9 +45,13 @@ export interface GuessFrameOptions {
 
 export const guessFrame = (
   timeRange: string,
+  customPresets: string[] = [],
   { calendarFrame = false }: GuessFrameOptions = {},
 ): FrameType => {
-  if (COMMON_RANGE_VALUES_SET.has(timeRange)) {
+  if (
+    COMMON_RANGE_VALUES_SET.has(timeRange) ||
+    customPresets?.includes(timeRange)
+  ) {
     return 'Common';
   }
   if (CALENDAR_RANGE_VALUES_SET.has(timeRange)) {

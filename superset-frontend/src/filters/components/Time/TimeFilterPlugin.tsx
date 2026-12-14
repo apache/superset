@@ -28,6 +28,8 @@ import { CalendarRangePicker } from 'src/explore/components/controls/DateFilterC
 import { formatCalendarRangeLabel } from 'src/explore/components/controls/DateFilterControl/utils/calendarRange';
 import { PluginFilterTimeProps } from './types';
 import { FilterPluginStyle } from '../common';
+import { useSelector } from 'react-redux';
+import { RootState } from 'src/dashboard/types';
 
 const TimeFilterStyles = styled(FilterPluginStyle)`
   display: flex;
@@ -102,6 +104,10 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
     !!props.formData.calendarPicker &&
     appSection !== AppSection.FilterConfigModal &&
     !DateFilterControlExtension;
+
+  const customTimePresets = useSelector<RootState, string[] | undefined>(
+    state => state.dashboardInfo?.metadata?.custom_time_presets,
+  );
 
   const handleTimeRangeChange = useCallback(
     (timeRange?: string): void => {
@@ -178,6 +184,7 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
             }}
             isOverflowingFilterBar={isOverflowingFilterBar}
             displayFormat={props.formData.displayFormat}
+            customTimePresets={customTimePresets}
             calendarFrame={!!props.formData.calendarPicker}
           />
         )}

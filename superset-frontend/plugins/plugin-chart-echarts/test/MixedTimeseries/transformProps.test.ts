@@ -1041,49 +1041,6 @@ test('xAxisForceCategorical forces Category axis regardless of Numeric coltype',
   expect(xAxis.type).toBe(AxisType.Category);
 });
 
-test('the x-axis data-extent scan stays behind the Time-axis check', () => {
-  // The data-extent scan coerces every record's x value, so it is only worth
-  // running for the Time axis, whose padded ticks are the ones that need
-  // flooring. On any other axis type the result is never read, and walking
-  // the records on each render is pure overhead.
-  const nonTemporalRows = [
-    { __timestamp: 1745784000000, metric: 10 },
-    { __timestamp: 1745870400000, metric: 20 },
-  ];
-  const nonTemporalQueryData = createTestQueryData(nonTemporalRows, {
-    colnames: ['__timestamp', 'metric'],
-    coltypes: [GenericDataType.Numeric, GenericDataType.Numeric],
-    label_map: { __timestamp: ['__timestamp'], metric: ['metric'] },
-  });
-  const nonTemporalProps = createEchartsTimeseriesTestChartProps<
-    EchartsMixedTimeseriesFormData,
-    EchartsMixedTimeseriesProps
-  >({
-    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
-    defaultQueriesData: [nonTemporalQueryData, nonTemporalQueryData],
-    formData: {
-      ...formData,
-      x_axis: '__timestamp',
-      metrics: ['metric'],
-      metricsB: ['metric'],
-      groupby: [],
-      groupbyB: [],
-    },
-    queriesData: [nonTemporalQueryData, nonTemporalQueryData],
-  });
-
-  const getXAxisDomainSpy = jest.spyOn(formatters, 'getXAxisDomain');
-  try {
-    const { echartOptions } = transformProps(nonTemporalProps);
-    const xAxis = echartOptions.xAxis as { type: string };
-
-    expect(xAxis.type).not.toBe(AxisType.Time);
-    expect(getXAxisDomainSpy).not.toHaveBeenCalled();
-  } finally {
-    getXAxisDomainSpy.mockRestore();
-  }
-});
-
 // labelMap/labelMapB must be keyed by the rendered series names or the
 // cross-filter/drill lookups in EchartsMixedTimeseries miss (#41622);
 // see the re-key comment in transformProps.ts.
@@ -1436,10 +1393,79 @@ const createTemporalMixedChartProps = (timeFormat: string) => {
   });
 };
 
+test('scans the x-axis extent only for a time axis', () => {
+  // Epoch-looking x values still belong to a numeric column.
+  const nonTemporalRows = [
+    { __timestamp: 1745784000000, metric: 10 },
+    { __timestamp: 1745870400000, metric: 20 },
+  ];
+  const nonTemporalQueryData = createTestQueryData(nonTemporalRows, {
+    colnames: ['__timestamp', 'metric'],
+    coltypes: [GenericDataType.Numeric, GenericDataType.Numeric],
+    label_map: { __timestamp: ['__timestamp'], metric: ['metric'] },
+  });
+  const nonTemporalProps = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    defaultQueriesData: [nonTemporalQueryData, nonTemporalQueryData],
+    formData: {
+      ...formData,
+      x_axis: '__timestamp',
+      metrics: ['metric'],
+      metricsB: ['metric'],
+      groupby: [],
+      groupbyB: [],
+    },
+    queriesData: [nonTemporalQueryData, nonTemporalQueryData],
+  });
+
+  const getXAxisDomainSpy = jest.spyOn(formatters, 'getXAxisDomain');
+  try {
+    const { echartOptions } = transformProps(nonTemporalProps);
+    const xAxis = echartOptions.xAxis as { type: string };
+
+    expect(xAxis.type).not.toBe(AxisType.Time);
+    // A scan would walk both query results without using the extent.
+    expect(getXAxisDomainSpy).not.toHaveBeenCalled();
+
+    const temporal = transformProps(createTemporalMixedChartProps('%Y'));
+    expect(temporal.echartOptions.xAxis).toMatchObject({ type: AxisType.Time });
+    expect(getXAxisDomainSpy).toHaveBeenCalledTimes(1);
+  } finally {
+    getXAxisDomainSpy.mockRestore();
+  }
+});
+
 test('x-axis forces showMinLabel for time grains so the beginning date stays visible (mixed)', () => {
   const xAxis = transformProps(createTemporalMixedChartProps('smart_date'))
     .echartOptions.xAxis as any;
   expect(xAxis.axisLabel.showMinLabel).toBe(true);
+});
+
+test('floors a forced boundary beyond the mixed chart data extent', () => {
+  const { echartOptions } = transformProps(
+    createTemporalMixedChartProps('%Y.%L'),
+  );
+  const xAxis = echartOptions.xAxis as {
+    axisLabel: {
+      formatter: ReturnType<typeof formatters.createSpacedXAxisFormatter>;
+    };
+  };
+  const { formatter } = xAxis.axisLabel;
+  // %L exposes whether the forced boundary bypasses the padding formatter.
+  const min = Date.UTC(2003, 4, 1);
+  const paddedMax = Date.UTC(2006, 0, 1) + 943;
+  formatter.getAxisLayout = () => ({
+    domainMin: min,
+    domainMax: paddedMax,
+    plotWidthPx: 800,
+    minLabelValue: min,
+    maxLabelValue: paddedMax,
+  });
+
+  expect(formatter(paddedMax)).toBe('2006.000');
 });
 
 test('x-axis dedup keeps the forced min label when the endpoints format identically (mixed)', () => {

@@ -389,6 +389,8 @@ to see which columns are calculated.
 | `generate_explore_link` | Generate an Explore URL for interactive visualization                                                                                             |
 | `delete_chart`          | Delete a chart by ID or UUID (soft-deletes to trash when `SOFT_DELETE` is enabled; fails if alerts/reports are still attached, checked before editorship; otherwise returns `permission_denied` if the caller isn't an editor of the chart — owners, Admins, and explicitly granted editors qualify)   |
 | `restore_chart`         | Restore a soft-deleted chart from trash by ID or UUID; not gated on `SOFT_DELETE`, so rows trashed while it was enabled stay recoverable, but only soft-deleted charts can be restored — permanently deleted charts are unrecoverable; returns `permission_denied` if the caller can see the chart but isn't an editor of it, or `NotFound` if the chart is outside the caller's RBAC visibility entirely |
+| `list_chart_versions`   | List a chart's saved versions, newest first, with who made each change and a short summary of what changed (paged; up to 10 changes per version). Editors only, and only when the `VERSION_HISTORY` feature flag is on; returns `Forbidden` with `permission_denied` for a viewer who cannot edit the chart, `NotFound` outside RBAC visibility, `GuestNotAllowed` for embedded guests and `VersionHistoryDisabled` when the flag is off |
+| `restore_chart_version` | Restore a chart to an earlier version, recorded as a new version so it can be undone; takes a `version_uuid` from `list_chart_versions`. Same gating as `list_chart_versions`, plus `CaptureDisabled` while change capture is off, `AlreadyCurrent` for the live version, `VersionNotFound` for an unknown version, and `RestoreRefused` when that version cannot be restored (for example its dataset was deleted) |
 
 ### Dashboards
 
@@ -401,6 +403,8 @@ to see which columns are calculated.
 | `add_chart_to_existing_dashboard` | Add a chart to an existing dashboard                                                                                                                                                 |
 | `delete_dashboard`                | Delete a dashboard by ID, UUID, or slug; leaves its charts intact (soft-deletes to trash when `SOFT_DELETE` is enabled; fails if alerts/reports are still attached, checked before editorship; otherwise returns `permission_denied` if the caller isn't an editor of the dashboard — owners, Admins, and explicitly granted editors qualify) |
 | `restore_dashboard`               | Restore a soft-deleted dashboard from trash by ID or UUID (slug lookup does not cover trashed dashboards); not gated on `SOFT_DELETE`, so rows trashed while it was enabled stay recoverable, but only soft-deleted dashboards can be restored — permanently deleted dashboards are unrecoverable; returns `permission_denied` if the caller can see the dashboard but isn't an editor of it, or `NotFound` if the dashboard is outside the caller's RBAC visibility entirely |
+| `list_dashboard_versions`         | List a dashboard's saved versions, newest first; same shape and gating as `list_chart_versions` |
+| `restore_dashboard_version`       | Restore a dashboard's settings and chart membership to an earlier version (chart content is not changed); reports the chart ids removed, re-attached, and skipped because they no longer exist. Same refusals as `restore_chart_version`, plus `RetryableConflict` (with `retryable`) if a chart was deleted during the restore |
 
 ### Dashboard text components
 

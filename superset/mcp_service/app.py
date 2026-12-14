@@ -80,6 +80,14 @@ _SNIPPET_CONNECT_GUIDANCE = (
     "\nWhen you first connect, call get_instance_info to learn the user's identity.\n"
     "Greet them by their first name (from current_user) and offer to help.\n"
 )
+_SNIPPET_VERSION_AUTHOR_EXCEPTION: str = (
+    "- Exception to the rule above: you may show the author name and time that\n"
+    "  {tools} return for each version, next to that version, when the\n"
+    "  user asks about that specific chart's or dashboard's history (only\n"
+    "  editors can read it). Do NOT use version authors to answer who owns,\n"
+    "  edits, or can access X, do NOT aggregate them across charts or dashboards\n"
+    "  to list people, and do NOT call version tools just to identify people.\n"
+)
 
 
 def get_default_instructions(
@@ -120,6 +128,18 @@ def get_default_instructions(
         )
         + "\n"
         if not {"create_canvas_draft", "apply_canvas_draft_ops"} & _disabled
+        else ""
+    )
+    # Built from the enabled version tools only, so the disabled-tool line
+    # filter below never leaves a half-sentence of this privacy exception.
+    _version_tools: str = "/".join(
+        tool
+        for tool in ("list_chart_versions", "list_dashboard_versions")
+        if tool not in _disabled
+    )
+    _version_author_bullet: str = (
+        _SNIPPET_VERSION_AUTHOR_EXCEPTION.format(tools=_version_tools)
+        if _version_tools
         else ""
     )
 
@@ -171,6 +191,8 @@ Dashboard Management:
 - apply_dashboard_filters: Apply values to a dashboard's existing native filters for the calling user and return a shareable permalink (read access; does NOT change the saved dashboard)
 - remove_chart_from_dashboard: Remove a chart from an existing dashboard (requires write access)
 - restore_dashboard: Restore a soft-deleted dashboard from trash by ID/UUID (requires editor rights — owner or Admin; only applies to dashboards trashed under the SOFT_DELETE feature flag)
+- list_dashboard_versions: List a dashboard's saved versions, newest first, with who changed what (requires editor rights; only when version history is enabled)
+- restore_dashboard_version: Restore a dashboard to an earlier version, recorded as a new version (requires editor rights; only when version history is enabled; needs a version_uuid from list_dashboard_versions)
 - manage_dashboard_owners: Add/remove dashboard owners by explicit operation (requires write access; rejects changes that would leave zero owners)
 - manage_dashboard_roles: Add/remove dashboard access roles by explicit operation (requires write access; applies regardless of the ENABLE_VIEWERS flag, but roles can only be removed while it is disabled)
 - manage_dashboard_certification: Set or clear a dashboard's certified_by/certification_details badge (requires write access)
@@ -256,6 +278,8 @@ Chart Management:
 - update_chart_preview: Update cached chart preview without saving (requires write access)
 - delete_chart: Delete a chart by ID/UUID (requires editor rights — owner or Admin; destructive; soft-deletes to trash when the SOFT_DELETE feature flag is on, permanent otherwise)
 - restore_chart: Restore a soft-deleted chart from trash by ID/UUID (requires editor rights — owner or Admin; only applies to charts trashed under the SOFT_DELETE feature flag)
+- list_chart_versions: List a chart's saved versions, newest first, with who changed what (requires editor rights; only when version history is enabled)
+- restore_chart_version: Restore a chart to an earlier version, recorded as a new version (requires editor rights; only when version history is enabled; needs a version_uuid from list_chart_versions)
 
 SQL Lab Integration:
 - execute_sql: Execute SQL queries and get results (requires database_id and SQL access)
@@ -576,24 +600,35 @@ update_chart semantics:
 To copy a saved chart, read get_chart_info first, then use duplicate_chart with
 its identifier (prefer UUID). Omit config for an exact copy. Do not rebuild it
 with generate_chart or update the original.
-For a metric swap, verify replacements on the same dataset. Mixed requires the
-existing x and COMPLETE desired y/y_secondary arrays, including untouched
-metrics in their original order. Dataset saved metrics require
-{{"name":"<exact metric name>","saved_metric":true}}; never reinterpret them as
-SUM(column). Keep untouched adhoc expressions, aggregates, exact labels and label
-provenance; do not invent labels or change label_colors.
-Omit unchanged optional controls to preserve comparisons, time range, filters,
-formats, markers, colors, axes and legend. Leave save_chart=false unless saving
-was explicitly requested. To save, repeat the IDENTICAL preview config with
-save_chart=true and the requested name. If the client asks the user to confirm,
-wait for the execution result. Never claim saved before successful execution or
-while is_unsaved_state=true; show the returned URL.
+For pure metric swaps, verify replacements on the same dataset and use
+replace_metrics on duplicate_chart or update_chart, without config. Each entry
+names the exact old effective metric name/label and a new ColumnRef. Omitted query
+searches both Mixed queries; specify query="A" or "B" when ambiguous. Saved metrics
+require {{"name":"<exact metric name>","saved_metric":true}}, not SUM(column).
+The patch preserves native controls and untouched metric objects, and warns about
+retained sorting/ranking/formatting references; show those warnings. No color remapping.
+A swap PLUS style/date/structural edits still requires a full config; Mixed needs
+existing x and complete desired y/y_secondary arrays, including untouched metrics.
+Omit unchanged optional controls. Mixed y_axis.title/y_axis_secondary.title mean
+left/right axis titles, not Query A/B titles. Grain edits preserve the time binding.
+Mixed primary time_range edits only A's existing temporal filter; follow refusal
+guidance if query-level bounds or inheritance prevent an A-only change. This also
+applies to saved generate_chart-created Mixed charts with query-level time bindings;
+it is not a general date-range setter.
+Leave save_chart=false unless saving was explicitly requested. To save a duplicate
+preview, send identifier + returned form_data_key + save_chart=true, optional
+chart_name, and NO config or replace_metrics. This saves the previewed settings,
+not a retyped configuration. chart_name changes only model metadata; the cached
+Explore URL keeps the preview's original name. Key + save_chart=false replays the
+same preview. Expired keys require a fresh preview, never silent reconstruction.
+If the source changed, the snapshot is saved with a warning; show it. The snapshot
+freezes settings, not live data rows or calendar evaluation of relative ranges.
+Repeated explicit saves can create multiple copies. Wait for execution success
+and saved identity before claiming saved; show the returned URL and warnings.
 Copies are standalone. Semantic overrides follow update_chart validation and
 reselection guidance. Under an active dashboard scope, data previews (non-URL
 preview formats) are refused; Explore URL previews and saves are allowed.
-Explain guidance; never rebuild a lossy copy, invent empty filters or
-bypass scope. Saving re-reads source state, not a frozen preview snapshot.
-New metric labels can produce new series colors; retained labels stay intact.
+Explain guidance; never rebuild a lossy copy, invent empty filters or bypass scope.
 Do NOT use execute_sql for chart modifications.
 Use update_chart instead.
 
@@ -663,7 +698,7 @@ Input format:
   requested on that specific dashboard. Do NOT use that confirmation output to
   answer a general "who owns/can access X" question, and do NOT proactively
   call these tools just to look up current owners/roles.
-- Do NOT infer access-list answers from dashboard metadata such as published status,
+{_version_author_bullet}- Do NOT infer access-list answers from dashboard metadata such as published status,
   role restrictions, empty editor lists, or schema fields.
 - find_users is sanctioned ONLY for resolving a name the user supplied into a
   user ID for filtering (e.g., "what is <name> working on" -> filter
@@ -954,8 +989,10 @@ from superset.mcp_service.chart.tool import (  # noqa: F401, E402
     get_chart_preview,
     get_chart_sql,
     get_chart_type_schema,
+    list_chart_versions,
     list_charts,
     restore_chart,
+    restore_chart_version,
     update_chart,
     update_chart_preview,
 )
@@ -969,6 +1006,7 @@ from superset.mcp_service.dashboard.tool import (  # noqa: F401, E402
     get_dashboard_datasets,
     get_dashboard_info,
     get_dashboard_layout,
+    list_dashboard_versions,
     list_dashboards,
     manage_dashboard_certification,
     manage_dashboard_markdown,
@@ -977,6 +1015,7 @@ from superset.mcp_service.dashboard.tool import (  # noqa: F401, E402
     manage_native_filters,
     remove_chart_from_dashboard,
     restore_dashboard,
+    restore_dashboard_version,
     update_dashboard,
 )
 from superset.mcp_service.database.tool import (  # noqa: F401, E402
