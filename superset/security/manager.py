@@ -2474,6 +2474,34 @@ def query_context_modified(query_context: "QueryContext") -> bool:
         )
         return True
 
+    # Valid JSON that is not an object (e.g. ``[1, 2, 3]``, ``123``, ``true``,
+    # ``null``) is just as impossible to compare against, so it is rejected the
+    # same way; the comparators below expect a dict. Only an absent (NULL/empty)
+    # stored query_context falls back to the params-only comparison.
+    if stored_chart.query_context and not isinstance(stored_query_context, dict):
+        logger.warning(
+            "Guest chart payload rejected for slice %s: stored query_context "
+            "is not a JSON object",
+            stored_chart.id,
+        )
+        return True
+
+    # The comparators read the stored chart's params through ``params_dict``,
+    # which parses them without a guard. Parse them once here so that malformed
+    # or non-object params are rejected like a malformed query_context rather
+    # than raising out of the comparators.
+    try:
+        stored_params = stored_chart.params_dict
+    except (ValueError, TypeError):  # json.JSONDecodeError is a ValueError
+        stored_params = None
+    if not isinstance(stored_params, dict):
+        logger.warning(
+            "Guest chart payload rejected for slice %s: stored params are not "
+            "a valid JSON object",
+            stored_chart.id,
+        )
+        return True
+
     # A rejected guest load is most often a chart whose saved query_context is
     # NULL or stale rather than genuine tampering, and the generic 403 gives no
     # way to tell which comparator objected. Log that here (server-side only, no
