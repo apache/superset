@@ -510,17 +510,19 @@ decodes it and rewrites the address bar to the readable form.
 Each entry is matched to a native filter on the dashboard by column name (ignoring case and
 surrounding spaces):
 
-- **When a native filter targets that column**, the entry becomes that filter's value and the
-  filter bar shows it as selected. The entry is then removed from the URL, since the dashboard's
-  usual filter state carries it from there. Use a value or list for a select filter,
-  `between` for a range filter.
+- **When a native filter targets that column**, the entry becomes that filter's value. The
+  entry is then removed from the URL, since the dashboard's usual filter state carries it
+  from there. Use only a value or list, on a column with a select filter. Other operators
+  show in the filter bar as a plain selection, and the next **Apply** filters the charts by
+  that selection, so a `NOT` can turn into its opposite. Avoid columns with a range filter,
+  which can't load a value from the URL.
 - **When no native filter targets that column**, the condition still applies to every chart
   on the dashboard, and the filter bar lists it in a **URL Filters** section. Remove an entry
   there to drop it from the charts and from the URL.
 
-`OR` is only kept when every branch is an equality on the same column, which turns it into a
-list. `NOT` covers equality, lists, comparisons and `like`, but not `between`. Conditions that
-can't be applied are ignored.
+`OR` is only kept when every branch is an equality or list on the same column, which turns
+it into one list. `NOT` covers equality, lists, comparisons and `like`, but not `between`.
+Other `OR` and `NOT` forms are ignored; use only the operators in the table above.
 
 As with other shared links, filters applied from the URL are not saved as the viewer's own
 filter selections unless the viewer then changes a filter.
