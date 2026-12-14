@@ -206,7 +206,19 @@ test('"Add semantic views" is hidden from someone who cannot create datasets', a
   expect(
     screen.queryByRole('button', { name: 'Add semantic views' }),
   ).not.toBeInTheDocument();
+  expect(
+    screen.queryByText(
+      'Add semantic views to chart its metrics and dimensions.',
+    ),
+  ).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Finish' })).toBeEnabled();
+});
+
+test('a host callback keeps "Add semantic views" without dataset access', async () => {
+  const onSemanticLayerConnected = jest.fn();
+  await connectAcme({ onSemanticLayerConnected }, { user: { roles: {} } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add semantic views' }));
+  expect(onSemanticLayerConnected).toHaveBeenCalledWith('layer-1');
 });
 
 test('a host can take over the finish step actions', async () => {
