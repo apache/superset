@@ -30,6 +30,7 @@ jobs:
     if: needs.config.outputs.has-secrets
     name: Bump version and publish package(s)
     runs-on: ubuntu-26.04
+    timeout-minutes: 60
     permissions:
       contents: write
     steps:

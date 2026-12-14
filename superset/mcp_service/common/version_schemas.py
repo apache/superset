@@ -84,9 +84,14 @@ class VersionListResponse(BaseModel):
     object_uuid: str | None = Field(None, description="Chart or dashboard UUID")
     object_name: str | None = Field(None, description="Chart or dashboard name")
     total_count: int = Field(0, description="Versions kept for this object")
-    page: int = Field(1, description="1-based page number")
+    page: int = Field(1, description="Requested page; ignored when offset is set")
     page_size: int = Field(20, description="Versions per page")
     has_more: bool = Field(False, description="Whether older versions remain")
+    returned_count: int = Field(0, description="Versions returned in this response")
+    truncated: bool = Field(False, description="Page or changes cut by the byte budget")
+    next_offset: int | None = Field(
+        None, description="Pass as offset to continue; null at the end"
+    )
     versions: list[VersionSummary] = Field(
         default_factory=list, description="Versions on this page, newest first"
     )
@@ -164,12 +169,14 @@ class ListVersionsRequestFields(VersionObjectRequest):
     page: int = Field(
         1,
         ge=1,
-        description=(
-            "1-based page number, newest first. If total_count changes between "
-            "pages, a save happened: list again from page 1."
-        ),
+        description="1-based; restart if total_count changes.",
     )
-    page_size: int = Field(20, ge=1, le=50, description="Versions per page (max 50)")
+    page_size: int = Field(20, ge=1, le=50, description="Max versions.")
+    offset: int | None = Field(
+        None,
+        ge=0,
+        description="next_offset overrides page.",
+    )
 
 
 class RestoreVersionRequestFields(VersionObjectRequest):
