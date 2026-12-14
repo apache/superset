@@ -1783,7 +1783,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         with self._timed_raw_connection(
             engine_suffix, catalog=catalog, schema=schema
         ) as conn:
-            cursor = conn.cursor()
+            cursor = self.db_engine_spec.get_chart_cursor(conn, self)
             rows = None
             description = None
 
@@ -1794,7 +1794,6 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             )
             from superset.tasks.query_cancel import (
                 CursorPhase,
-                execute_with_cancel_id,
                 notify_cursor,
                 tracked_cursor,
             )
@@ -1827,7 +1826,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                     ):
                         notify_cursor(cursor, self, CursorPhase.SUBMITTING)
                         with timed(f"database.execute.{engine_suffix}"):
-                            execute_with_cancel_id(cursor, sql_, self)
+                            self.db_engine_spec.execute(cursor, sql_, self)
                         query_executed()
                         notify_cursor(cursor, self, CursorPhase.SUBMITTED)
 

@@ -116,7 +116,6 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
     supports_grouping_sets = True
     # The client sets queryId after its first request, then blocks in
     # execute() until rows arrive or the query ends.
-    has_query_id_before_execute = False
     has_query_id_during_execute = True
 
     # Dynamic connection ("new") form. Trino's SQLAlchemy dialect registers a
@@ -688,6 +687,39 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
         # throwing the original exception allows mapping database errors as normal
         if err := execute_result.get("error"):
             raise err
+
+    @classmethod
+    def get_chart_cursor(cls, connection: Any, database: Database) -> Cursor:
+        """Publish a chart's query ID on the thread executing the Trino request.
+
+        Trino 0.340+ invokes stats_callback after assigning queryId and before
+        waiting for rows. Use that supported hook only for synchronous Stop;
+        SQL Lab, async tasks and other cursor callers keep their existing path.
+        """
+        from superset.tasks.query_cancel import (
+            CursorPhase,
+            get_chart_query_stop_sink,
+            notify_cursor,
+        )
+
+        sink = get_chart_query_stop_sink()
+        if sink is None:
+            return connection.cursor()
+
+        published_id: str | None = None
+
+        def on_stats(stats: dict[str, Any]) -> None:
+            nonlocal published_id
+            # A retained cursor must never publish into a later chart's scope.
+            if get_chart_query_stop_sink() is not sink:
+                return
+            query_id = stats.get("queryId")
+            if query_id and query_id != published_id:
+                published_id = query_id
+                notify_cursor(cursor, database, CursorPhase.SUBMITTED)
+
+        cursor = connection.cursor(stats_callback=on_stats)
+        return cursor
 
     @classmethod
     def get_cancel_query_id(cls, cursor: Cursor, query: Query) -> str | None:

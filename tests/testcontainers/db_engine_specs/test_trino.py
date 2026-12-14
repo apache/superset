@@ -152,13 +152,11 @@ def test_stop_cancels_a_trino_chart_while_execute_is_blocked(engine: Engine) -> 
     """Observe the real Trino query reach ADMINISTRATIVELY_KILLED after Stop."""
     from superset.db_engine_specs.exceptions import SupersetDBAPIProgrammingError
     from superset.tasks.query_cancel import (
-        _cancel_id_sink,
         _registry_key,
+        _StopSink,
         cancel_chart_query_for_user,
         cancellable_chart_query,
-        capture_cancel_id,
         ChartQueryStoppedError,
-        CursorPhase,
     )
     from tests.integration_tests.test_app import app
 
@@ -166,49 +164,98 @@ def test_stop_cancels_a_trino_chart_while_execute_is_blocked(engine: Engine) -> 
         id=35347,
         database_name="trino-cancel",
         sqlalchemy_uri=engine.url.render_as_string(hide_password=False),
+        extra='{"engine_params": {"connect_args": {"request_timeout": 5, '
+        '"max_attempts": 1, "session_properties": '
+        '{"query_max_execution_time": "20s"}}}}',
     )
     cache = SimpleCache()
     published = Event()
     query_ids: list[str] = []
     stopped: list[bool] = []
+    finished = Event()
+    watchdog_fired = Event()
+    cleanup_errors: list[Exception] = []
+    tag = "superset_chart_stop_watchdog"
+    monitor = create_engine(
+        engine.url, connect_args={"request_timeout": 5, "max_attempts": 1}
+    )
+
+    def watchdog() -> None:
+        if finished.wait(15):
+            return
+        watchdog_fired.set()
+        try:
+            # Independent of the callback/registry: even a broken implementation
+            # must not leave the expensive test query executing indefinitely.
+            with monitor.connect() as connection:
+                ids = (
+                    connection.execute(
+                        text(
+                            "SELECT query_id FROM system.runtime.queries "
+                            "WHERE state = 'RUNNING' AND query LIKE :tag "
+                            "AND query NOT LIKE '%system.runtime.queries%'"
+                        ),
+                        {"tag": f"%{tag}%"},
+                    )
+                    .scalars()
+                    .all()
+                )
+                for query_id in ids:
+                    assert TrinoEngineSpec.validate_cancel_query_id(
+                        query_id, r"^[a-zA-Z0-9_]+$"
+                    )
+                    connection.exec_driver_sql(
+                        f"CALL system.runtime.kill_query(query_id => '{query_id}', "
+                        "message => 'Independent test watchdog')"
+                    ).all()
+        except Exception as error:  # noqa: BLE001
+            cleanup_errors.append(error)
 
     def stop() -> None:
-        if published.wait(20):
+        if published.wait(12):
             with app.app_context():
                 stopped.append(cancel_chart_query_for_user("trino-run"))
+
+    publish = _StopSink._publish
+
+    def notify(sink: Any, cursor: Any) -> None:
+        publish(sink, cursor)
+        if cursor.query_id not in query_ids:
+            query_ids.append(cursor.query_id)
+            published.set()
 
     with (
         app.test_request_context(),
         patch("superset.utils.core.get_user_id", return_value=42),
         patch("superset.extensions.cache_manager._chart_query_cancel_cache", cache),
         patch("superset.daos.database.DatabaseDAO.find_by_id", return_value=database),
+        patch.object(_StopSink, "_publish", notify),
         cancellable_chart_query("trino-run", database),
     ):
-        sink = _cancel_id_sink.get()
-        assert sink is not None
-
-        def notify(cursor: Any, db: Database, phase: CursorPhase) -> None:
-            sink(cursor, db, phase)
-            if phase == CursorPhase.SUBMITTED:
-                query_ids.append(cursor.query_id)
-                published.set()
-
         stopper = Thread(target=stop)
+        guard = Thread(target=watchdog)
         stopper.start()
+        guard.start()
         try:
-            with capture_cancel_id(notify):
-                with pytest.raises(
-                    (SupersetDBAPIProgrammingError, ChartQueryStoppedError),
-                    match="ADMINISTRATIVELY_KILLED|Query was stopped",
-                ):
-                    database.get_df(
-                        "SELECT sum(a.extendedprice * b.extendedprice) AS total "
-                        "FROM tpch.tiny.lineitem a CROSS JOIN tpch.tiny.lineitem b"
-                    )
+            with pytest.raises(
+                (SupersetDBAPIProgrammingError, ChartQueryStoppedError),
+                match="ADMINISTRATIVELY_KILLED|Query was stopped",
+            ):
+                database.get_df(
+                    "/* superset_chart_stop_watchdog */ "
+                    "SELECT sum(a.extendedprice * b.extendedprice) AS total "
+                    "FROM tpch.tiny.lineitem a CROSS JOIN tpch.tiny.lineitem b"
+                )
         finally:
-            stopper.join(25)
+            finished.set()
+            stopper.join(15)
+            guard.join(15)
+            monitor.dispose()
 
     assert not stopper.is_alive()
+    assert not guard.is_alive()
+    assert not watchdog_fired.is_set()
+    assert cleanup_errors == []
     assert stopped == [True]
     assert len(query_ids) == 1
     assert cache.get(_registry_key(42, "trino-run")) is None
