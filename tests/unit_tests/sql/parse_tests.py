@@ -9492,6 +9492,29 @@ def test_is_atomic_expression(expression: str, engine: str, expected: bool) -> N
 
 
 @pytest.mark.parametrize(
+    "expression,engine,expected",
+    [
+        # An inner ``)`` doesn't close the call.
+        ("f(g(ds))", "postgresql", True),
+        ("f(g(ds)) + 1", "postgresql", False),
+        # No ``)`` matches the opening paren.
+        ("f(", "postgresql", False),
+        # Neither the engine's nor the base tokenizer reads it.
+        ("f('ds", "postgresql", False),
+    ],
+)
+def test_is_call_or_parenthesized(expression: str, engine: str, expected: bool) -> None:
+    """
+    The lexical check finds the ``)`` matching the first ``(`` through nested
+    parentheses, and is False when there is none or the expression can't be
+    tokenized.
+    """
+    from superset.sql.parse import _is_call_or_parenthesized
+
+    assert _is_call_or_parenthesized(expression, engine) is expected
+
+
+@pytest.mark.parametrize(
     "engine,expected",
     [
         ("postgresql", True),
