@@ -59,6 +59,13 @@ const ExtensionsStartup: React.FC<{ children?: React.ReactNode }> = ({
     ({ user }) => user.userId,
   );
 
+  // The effect below loads extensions after this render: what renders with
+  // it, such as a canvas's placements, waits for them rather than taking
+  // its extension's types for unknown.
+  if (userId != null && isFeatureEnabled(FeatureFlag.EnableExtensions)) {
+    ExtensionsLoader.getInstance().expectInitialization();
+  }
+
   useEffect(() => {
     if (userId == null) return;
 

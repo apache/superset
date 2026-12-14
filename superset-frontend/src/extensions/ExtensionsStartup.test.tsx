@@ -202,6 +202,39 @@ test('initializes ExtensionsLoader when user is logged in', async () => {
   initializeSpy.mockRestore();
 });
 
+test("what renders with startup waits for extensions before the loader's call runs", () => {
+  const loader = ExtensionsLoader.getInstance();
+  const seen: boolean[] = [];
+  // A child rendered in startup's own pass, as a canvas's placements are.
+  function Placement() {
+    seen.push(loader.isLoading());
+    return null;
+  }
+  jest
+    .spyOn(loader, 'initializeExtensions')
+    .mockImplementation(() => new Promise(() => {}));
+
+  render(
+    <ExtensionsStartup>
+      <Placement />
+    </ExtensionsStartup>,
+    { useRedux: true, useRouter: true, initialState: mockInitialState },
+  );
+
+  expect(seen[0]).toBe(true);
+});
+
+test('says nothing is coming without a signed-in user', () => {
+  const loader = ExtensionsLoader.getInstance();
+  render(<ExtensionsStartup />, {
+    useRedux: true,
+    useRouter: true,
+    initialState: mockInitialStateNoUser,
+  });
+
+  expect(loader.isLoading()).toBe(false);
+});
+
 test('does not initialize ExtensionsLoader when user is not logged in', async () => {
   render(<ExtensionsStartup />, {
     useRedux: true,

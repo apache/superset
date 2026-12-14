@@ -75,6 +75,9 @@ class ExtensionsLoader {
   // still counts as settled: there's no more loading happening either way.
   private ready = false;
 
+  // Whether startup has said a first initializeExtensions() call is coming.
+  private expected = false;
+
   // Upper bound on how long readiness waits for slow remote entries, so one
   // slow bundle can't leave UI that gates on readiness (the sqllab.newTab
   // control) stuck on a spinner. Extensions that settle later still register
@@ -165,13 +168,26 @@ class ExtensionsLoader {
   }
 
   /**
-   * Whether a first initializeExtensions() call is under way: started, and
-   * neither settled nor past the readiness timeout. False before any call,
-   * and so wherever none is made, as with extensions off or before a user
-   * signs in, where nothing would end the wait.
+   * Say that a first initializeExtensions() call is coming, as startup does
+   * while it renders for a signed-in user with extensions on: what renders
+   * in that pass, before the call runs in an effect, waits for extensions
+   * too. Nothing else calls it, so the wait always has the call to end it.
+   */
+  public expectInitialization(): void {
+    this.expected = true;
+  }
+
+  /**
+   * Whether a first initializeExtensions() call is under way or said to be
+   * coming (expectInitialization), and neither settled nor past the
+   * readiness timeout. False before either, and so wherever no call is made,
+   * as with extensions off or before a user signs in, where nothing would
+   * end the wait.
    */
   public isLoading(): boolean {
-    return this.initializationPromise !== null && !this.ready;
+    return (
+      (this.expected || this.initializationPromise !== null) && !this.ready
+    );
   }
 
   /**

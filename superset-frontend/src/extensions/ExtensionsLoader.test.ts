@@ -583,6 +583,24 @@ test('is loading only while the first initializeExtensions call runs', async () 
   expect(loader.isReady()).toBe(true);
 });
 
+test('is loading once startup says a call is coming, before it runs', async () => {
+  const loader = ExtensionsLoader.getInstance();
+  jest
+    .spyOn(SupersetClient, 'get')
+    .mockResolvedValue({ json: { result: [] } } as Awaited<
+      ReturnType<typeof SupersetClient.get>
+    >);
+
+  loader.expectInitialization();
+  expect(loader.isLoading()).toBe(true);
+
+  await loader.initializeExtensions();
+  await Promise.resolve();
+
+  expect(loader.isLoading()).toBe(false);
+  expect(loader.isReady()).toBe(true);
+});
+
 test('stops loading at the readiness timeout when an extension never settles', () => {
   jest.useFakeTimers();
   try {
