@@ -676,9 +676,9 @@ msgid_plural "%s items"
 msgstr[0] "%s elemento"
 msgstr[1] "%s elementos"
 
-#, fuzzy, python-format
+#, python-format
 msgid "%s item(s)"
-msgstr "%s opción(es)"
+msgstr "%s elemento(s)"
 
 #, python-format
 msgid ""
@@ -1426,24 +1426,21 @@ msgstr ""
 "Una lista de nombres de dominio que pueden incrustarse en este panel. "
 "Dejar este campo vacío permitirá la incrustación desde cualquier dominio."
 
-#, fuzzy
 msgid "A list of subjects who can alter the chart. Searchable by name."
 msgstr ""
-"Una lista de usuarios que pueden modificar el gráfico. Se puede buscar "
-"por nombre o nombre de usuario."
+"Una lista de sujetos que pueden modificar el gráfico. Se puede buscar por"
+" nombre."
 
-#, fuzzy
 msgid "A list of subjects who can view the chart. Searchable by name."
 msgstr ""
-"Una lista de usuarios que pueden modificar el gráfico. Se puede buscar "
-"por nombre o nombre de usuario."
+"Una lista de sujetos que pueden ver el gráfico. Se puede buscar por "
+"nombre."
 
 msgid "A list of tags that have been applied to this chart."
 msgstr "Una lista de etiquetas que se han aplicado a este gráfico."
 
-#, fuzzy
 msgid "A list of tags that have been applied to this dashboard."
-msgstr "Una lista de etiquetas que se han aplicado a este gráfico."
+msgstr "Una lista de las etiquetas que se han aplicado a este panel de control."
 
 msgid "A map of the world, that can indicate values in different countries."
 msgstr "Un mapa del mundo que puede indicar valores en diferentes países."
@@ -2018,9 +2015,8 @@ msgstr "Añadir método de entrega"
 msgid "Add description of your tag"
 msgstr "Añadir descripción de tu etiqueta"
 
-#, fuzzy
 msgid "Add display control"
-msgstr "Mostrar configuración"
+msgstr "Añadir control de visualización"
 
 msgid "Add divider"
 msgstr "Añadir separador"
@@ -2088,13 +2084,11 @@ msgstr "Añadir nuevo formateador"
 msgid "Add numbered column"
 msgstr " para añadir columnas calculadas"
 
-#, fuzzy
 msgid "Add or edit display controls"
-msgstr "Añadir o editar filtros"
+msgstr "Añadir o editar controles de visualización"
 
-#, fuzzy
 msgid "Add or edit filters and controls"
-msgstr "Añadir o editar filtros"
+msgstr "Añadir o editar filtros y controles"
 
 msgid "Add ranges above to configure their colors here."
 msgstr ""
@@ -2142,9 +2136,8 @@ msgstr "Añadir al panel de control"
 msgid "Add to favorites"
 msgstr "Agregar a favoritos"
 
-#, fuzzy
 msgid "Add to tabs"
-msgstr "Añadir al panel de control"
+msgstr "Añadir a las pestañas"
 
 msgid "Added"
 msgstr "Añadido"
@@ -2188,7 +2181,7 @@ msgstr "Se agregó un filtro"
 msgid "Added filter on '%s'"
 msgstr "Se agregó un filtro en '%s'"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Added to 1 dashboard"
 msgid_plural "Added to %s dashboards"
 msgstr[0] "Añadido a 1 panel de control"
@@ -2759,9 +2752,8 @@ msgstr "Se ha producido un error al recuperar %ss: %s"
 msgid "An error occurred while fetching available CSS templates"
 msgstr "Se ha producido un error al recuperar las plantillas CSS disponibles"
 
-#, fuzzy
 msgid "An error occurred while fetching available themes"
-msgstr "Se ha producido un error al recuperar las plantillas CSS disponibles"
+msgstr "Se ha producido un error al recuperar los temas disponibles"
 
 msgid "An error occurred while fetching available views"
 msgstr "Se ha producido un error al recuperar las vistas disponibles"
@@ -3625,9 +3617,8 @@ msgstr "Promedio"
 msgid "Average value"
 msgstr "Valor promedio"
 
-#, fuzzy
 msgid "Awaiting filter selection"
-msgstr "Selección inversa"
+msgstr "Esperando la selección del filtro"
 
 msgid "Axis"
 msgstr "Eje"
@@ -4066,9 +4057,8 @@ msgstr ""
 msgid "CSV Export"
 msgstr "Exportar"
 
-#, fuzzy
 msgid "CSV file downloaded successfully"
-msgstr "Este panel de control se ha guardado correctamente."
+msgstr "El archivo CSV se ha descargado correctamente"
 
 msgid "CSV upload"
 msgstr "Subir CSV"
@@ -4125,9 +4115,8 @@ msgstr ""
 msgid "Cache timeout"
 msgstr "Tiempo de espera del caché"
 
-#, fuzzy
 msgid "Cache timeout must be a number"
-msgstr "Los periodos deben ser un número entero"
+msgstr "El tiempo de espera del caché debe ser un número"
 
 msgid "Cached"
 msgstr "En caché"
@@ -4411,9 +4400,8 @@ msgstr "Centroide (longitud y latitud): "
 msgid "Certification"
 msgstr "Certificación"
 
-#, fuzzy
 msgid "Certification and additional settings"
-msgstr "Otros ajustes."
+msgstr "Certificación y ajustes adicionales"
 
 msgid "Certification details"
 msgstr "Detalles de la certificación"
@@ -4631,9 +4619,8 @@ msgstr "Fuente del gráfico"
 msgid "Chart Title"
 msgstr "Título del gráfico"
 
-#, fuzzy
 msgid "Chart Type"
-msgstr "Título del gráfico"
+msgstr "Tipo de gráfico"
 
 #, python-format
 msgid "Chart [%s] has been overwritten"
@@ -4701,9 +4688,8 @@ msgstr "Gráfico importado"
 msgid "Chart name"
 msgstr "Nombre del gráfico"
 
-#, fuzzy
 msgid "Chart name is required"
-msgstr "Los apellidos son obligatorios"
+msgstr "El nombre del gráfico es obligatorio"
 
 msgid "Chart not found"
 msgstr "No se ha encontrado ningún gráfico"
@@ -4718,9 +4704,8 @@ msgstr "Orientación del gráfico"
 msgid "Chart parameters are invalid."
 msgstr "Los parámetros del gráfico no son válidos."
 
-#, fuzzy
 msgid "Chart properties"
-msgstr "Editar propiedades del gráfico"
+msgstr "Propiedades del gráfico"
 
 msgid "Chart properties updated"
 msgstr "Las propiedades del gráfico se han actualizado"
@@ -4740,9 +4725,8 @@ msgstr "Tamaño del gráfico"
 msgid "Chart title"
 msgstr "Título del gráfico"
 
-#, fuzzy
 msgid "Chart type"
-msgstr "Título del gráfico"
+msgstr "Tipo de gráfico"
 
 msgid "Chart type must be a string."
 msgstr ""
@@ -4752,9 +4736,10 @@ msgstr ""
 msgid "Chart updated: %s"
 msgstr "Gráfico actualizado: %s"
 
-#, fuzzy
 msgid "Chart was saved but could not be added to the selected tab."
-msgstr "No se han podido eliminar los gráficos."
+msgstr ""
+"El gráfico se ha guardado, pero no se ha podido añadir a la pestaña "
+"seleccionada."
 
 msgid "Chart width"
 msgstr "Anchura del gráfico"
@@ -5073,13 +5058,12 @@ msgstr "Borrar la selección para volver al tema predeterminado del sistema"
 msgid "Cleared '%s'"
 msgstr "Se borró '%s'"
 
-#, fuzzy
 msgid ""
 "Click on \"Add or edit filters and controls\" option in Settings to "
 "create new dashboard filters"
 msgstr ""
-"Haz clic en la opción «Añadir o editar filtros» en Ajustes para crear "
-"nuevos filtros del panel de control"
+"Haz clic en la opción «Añadir o editar filtros y controles» de Ajustes "
+"para crear nuevos filtros del panel de control"
 
 msgid ""
 "Click on \"Create chart\" button in the control panel on the left to "
@@ -5112,9 +5096,8 @@ msgstr ""
 msgid "Click to add a contour"
 msgstr "Haz clic para añadir un contorno"
 
-#, fuzzy
 msgid "Click to add new breakpoint"
-msgstr "Haz clic para añadir una nueva capa"
+msgstr "Haz clic para añadir un nuevo punto de ruptura"
 
 msgid "Click to add new layer"
 msgstr "Haz clic para añadir una nueva capa"
@@ -5322,9 +5305,8 @@ msgstr "Color de las barras en el lado izquierdo del gráfico"
 msgid "Color for bars on the right side of the chart"
 msgstr "Color de las barras en el lado derecho del gráfico"
 
-#, fuzzy
 msgid "Color for breakpoint"
-msgstr "Puntos de ruptura del «bucket»"
+msgstr "Color del punto de ruptura"
 
 msgid "Color for decrease"
 msgstr ""
@@ -6284,9 +6266,8 @@ msgstr "Símbolo de moneda"
 msgid "Current"
 msgstr "Actual"
 
-#, fuzzy
 msgid "Current Zoom"
-msgstr "Actual"
+msgstr "Zoom actual"
 
 msgid "Current day"
 msgstr "Hoy"
@@ -6390,25 +6371,23 @@ msgstr "«Plugin» de filtro de tiempo personalizado"
 msgid "Custom width of the screenshot in pixels"
 msgstr "Anchura personalizada de la captura de pantalla en píxeles"
 
-#, fuzzy
 msgid "Custom..."
-msgstr "Personalizado"
+msgstr "Personalizada..."
 
 #, fuzzy
 msgid "Customization and styling"
 msgstr "Tipo de visualización"
 
-#, fuzzy
 msgid "Customization type"
-msgstr "Tipo de visualización"
+msgstr "Tipo de personalización"
 
 #, fuzzy
 msgid "Customization value is required"
 msgstr "El valor del filtro es obligatorio"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Customizations out of scope (%d)"
-msgstr "Filtros fuera del alcance (%d)"
+msgstr "Personalizaciones fuera del alcance (%d)"
 
 msgid "Customize"
 msgstr "Personalizar"
@@ -6614,13 +6593,11 @@ msgstr "Datos del panel de control exportados a Excel"
 msgid "Dashboard does not exist"
 msgstr "El panel de control no existe"
 
-#, fuzzy
 msgid "Dashboard exported as example successfully"
-msgstr "Este panel de control se ha guardado correctamente."
+msgstr "El panel de control se ha exportado como ejemplo correctamente"
 
-#, fuzzy
 msgid "Dashboard exported successfully"
-msgstr "Este panel de control se ha guardado correctamente."
+msgstr "El panel de control se ha exportado correctamente"
 
 msgid "Dashboard has no charts to export."
 msgstr "El panel de control no tiene gráficos para exportar."
@@ -6633,9 +6610,8 @@ msgstr "Panel de control importado"
 msgid "Dashboard name and URL configuration"
 msgstr "Nombre del panel y configuración de URL"
 
-#, fuzzy
 msgid "Dashboard name is required"
-msgstr "Los apellidos son obligatorios"
+msgstr "El nombre del panel de control es obligatorio"
 
 msgid "Dashboard native filters could not be patched."
 msgstr "No se han podido parchear los filtros nativos del panel de control."
@@ -6675,9 +6651,9 @@ msgstr ""
 msgid "Dashboard title"
 msgstr "Titulo del panel de control"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Dashboard updated %s"
-msgstr "Última actualización %s"
+msgstr "Panel de control actualizado: %s"
 
 #, python-format
 msgid "Dashboard updated: %s"
@@ -7734,9 +7710,8 @@ msgstr "Dimensión a usar en el eje Y."
 msgid "Dimension used for category labels on the vertical axis"
 msgstr "Dimensión utilizada para las etiquetas de categoría en el eje vertical"
 
-#, fuzzy
 msgid "Dimension values"
-msgstr "Dimensiones"
+msgstr "Valores de la dimensión"
 
 msgid "Dimensions"
 msgstr "Dimensiones"
@@ -7828,29 +7803,23 @@ msgstr "Mostrar nombre de columna"
 msgid "Display configuration"
 msgstr "Mostrar configuración"
 
-#, fuzzy
 msgid "Display control configuration"
-msgstr "Mostrar configuración"
+msgstr "Configuración del control de visualización"
 
-#, fuzzy
 msgid "Display control has default value"
-msgstr "El filtro tiene un valor predeterminado"
+msgstr "El control de visualización tiene un valor predeterminado"
 
-#, fuzzy
 msgid "Display control name"
-msgstr "Mostrar nombre de columna"
+msgstr "Nombre del control de visualización"
 
-#, fuzzy
 msgid "Display control settings"
-msgstr "¿Mantener los ajustes de control?"
+msgstr "Ajustes del control de visualización"
 
-#, fuzzy
 msgid "Display control type"
-msgstr "Mostrar nombre de columna"
+msgstr "Tipo de control de visualización"
 
-#, fuzzy
 msgid "Display controls"
-msgstr "Mostrar configuración"
+msgstr "Controles de visualización"
 
 #, python-format
 msgid "Display controls (%d)"
@@ -7962,9 +7931,8 @@ msgstr "Documentación"
 msgid "Domain"
 msgstr "Dominio"
 
-#, fuzzy
 msgid "Don't refresh"
-msgstr "Datos actualizados"
+msgstr "No actualizar"
 
 msgid "Done"
 msgstr "Listo"
@@ -8048,9 +8016,8 @@ msgstr ""
 "mismo orden en las sugerencias. Haz clic en el botón para seleccionar "
 "manualmente columnas y métricas."
 
-#, fuzzy
 msgid "Drag to reorder"
-msgstr "Registros en bruto"
+msgstr "Arrastrar para reordenar"
 
 msgid "Draw a marker on data points. Only applicable for line types."
 msgstr ""
@@ -8498,9 +8465,8 @@ msgstr "Correo electrónico"
 msgid "Email is required"
 msgstr "El correo electrónico es obligatorio"
 
-#, fuzzy
 msgid "Email link"
-msgstr "Correo electrónico"
+msgstr "Enviar el enlace por correo electrónico"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -8670,9 +8636,8 @@ msgstr "Fin"
 msgid "End (Longitude, Latitude): "
 msgstr "Fin (longitud, latitud): "
 
-#, fuzzy
 msgid "End (exclusive)"
-msgstr "FIN (EXCLUSIVO)"
+msgstr "Fin (exclusivo)"
 
 msgid "End Longitude & Latitude"
 msgstr "Longitud y latitud finales"
@@ -8873,9 +8838,9 @@ msgstr "Error al eliminar %s"
 msgid "Error disabling fullscreen: %s"
 msgstr "Error al deshabilitar la pantalla completa: %s"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Error enabling fullscreen: %s"
-msgstr "Error al eliminar %s"
+msgstr "Error al habilitar la pantalla completa: %s"
 
 #, fuzzy
 msgid "Error executing query. "
@@ -9218,9 +9183,8 @@ msgstr "Exportar imágenes a Excel"
 msgid "Export YAML"
 msgstr "Exportar YAML"
 
-#, fuzzy
 msgid "Export as Example"
-msgstr "Exportar a Excel"
+msgstr "Exportar como ejemplo"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -9245,9 +9209,8 @@ msgstr "¿Exportar paneles de control?"
 msgid "Export failed"
 msgstr "El informe ha fallado"
 
-#, fuzzy
 msgid "Export failed - please try again"
-msgstr "La descarga del PDF ha fallado; actualiza e inténtalo de nuevo."
+msgstr "La exportación ha fallado; inténtalo de nuevo"
 
 #, python-format
 msgid "Export failed: %s"
@@ -9289,9 +9252,8 @@ msgstr "Exportar a PDF"
 msgid "Export to Pivoted .CSV"
 msgstr "Exportar a .CSV dinámico"
 
-#, fuzzy
 msgid "Export to Pivoted Excel"
-msgstr "Exportar a .CSV dinámico"
+msgstr "Exportar a Excel dinámico"
 
 msgid "Export to full .CSV"
 msgstr "Exportar a .CSV completo"
@@ -9546,9 +9508,8 @@ msgstr "Error al cargar los resultados"
 msgid "Failed to load samples"
 msgstr "Error al cargar las muestras"
 
-#, fuzzy
 msgid "Failed to load top values"
-msgstr "No se ha podido detener la consulta."
+msgstr "No se han podido cargar los valores principales"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Failed to load version history"
@@ -9699,9 +9660,8 @@ msgstr "Recuperado %s"
 msgid "Fetching"
 msgstr "Recuperando"
 
-#, fuzzy
 msgid "Fetching data..."
-msgstr "obteniendo"
+msgstr "Obteniendo datos..."
 
 #, python-format
 msgid "Field cannot be decoded by JSON. %(msg)s"
@@ -9861,9 +9821,8 @@ msgstr "Filtros"
 msgid "Filters (%s)"
 msgstr "Filtros (%s)"
 
-#, fuzzy
 msgid "Filters and controls"
-msgstr "Controles adicionales"
+msgstr "Filtros y controles"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Filters applied from chat"
@@ -10267,9 +10226,8 @@ msgstr "La fecha «desde» no puede ser posterior a la fecha «hasta»"
 msgid "Full name"
 msgstr "Nombre completo"
 
-#, fuzzy
 msgid "Fullscreen is not supported in this browser."
-msgstr "El desglose por aún no es compatible con este tipo de gráfico"
+msgstr "Este navegador no admite la pantalla completa."
 
 msgid "Fully expanded"
 msgstr ""
@@ -10310,9 +10268,8 @@ msgstr "General"
 msgid "General information"
 msgstr "Información general"
 
-#, fuzzy
 msgid "General settings"
-msgstr "Ajustes GeoJson"
+msgstr "Ajustes generales"
 
 msgid "Generating link, please wait.."
 msgstr "Generando enlace, espera un poco..."
@@ -11095,9 +11052,8 @@ msgstr "JSON no válido"
 msgid "Invalid JSON configuration"
 msgstr "Configuración de lat./long. no válida."
 
-#, fuzzy
 msgid "Invalid JSON metadata"
-msgstr "Metadatos JSON"
+msgstr "Metadatos JSON no válidos"
 
 msgid ""
 "Invalid JSON metadata. Please resolve syntax errors in Advanced settings "
@@ -11131,9 +11087,8 @@ msgstr "Tipo de información avanzada inválida: %(advanced_data_type)s"
 msgid "Invalid certificate"
 msgstr "Certificado no válido"
 
-#, fuzzy
 msgid "Invalid color"
-msgstr "Colores del intervalo"
+msgstr "Color no válido"
 
 #, python-format
 msgid "Invalid column or metric name: %(column)s"
@@ -11208,9 +11163,8 @@ msgstr "Expresión CRON no válida"
 msgid "Invalid filter operation type: %(op)s"
 msgstr "Tipo de operación de filtro no válido: %(op)s"
 
-#, fuzzy
 msgid "Invalid formula expression"
-msgstr "Expresión CRON no válida"
+msgstr "Expresión de fórmula no válida"
 
 msgid "Invalid geodetic string"
 msgstr "Cadena geodésica no válida"
@@ -11572,9 +11526,8 @@ msgstr "Etiquetado"
 msgid "Labels"
 msgstr "Etiquetas"
 
-#, fuzzy
 msgid "Languages"
-msgstr "Intervalos"
+msgstr "Idiomas"
 
 msgid "Large"
 msgstr "Grande"
@@ -11641,9 +11594,9 @@ msgstr "Último trimestre"
 msgid "Last run"
 msgstr "Última ejecución"
 
-#, fuzzy, python-format
+#, python-format
 msgid "Last updated %s ago"
-msgstr "Última actualización %s"
+msgstr "Última actualización: %s"
 
 msgid "Last week"
 msgstr "Última semana"
@@ -12050,9 +12003,8 @@ msgstr ""
 msgid "Live render"
 msgstr "Renderizado en tiempo real"
 
-#, fuzzy
 msgid "Load CSS template (optional)"
-msgstr "Cargar una plantilla CSS"
+msgstr "Cargar plantilla CSS (opcional)"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Load more"
@@ -12080,9 +12032,8 @@ msgstr ""
 msgid "Loading dependent semantic views"
 msgstr "Cargando vistas semánticas dependientes"
 
-#, fuzzy
 msgid "Loading filter values"
-msgstr "Ordenar valores de filtro"
+msgstr "Cargando los valores del filtro"
 
 #, python-format
 msgid "Loading historical version · %s"
@@ -12413,9 +12364,8 @@ msgstr "Seguir el sistema"
 msgid "Match time shift color with original series"
 msgstr "Hacer coincidir el color del cambio de tiempo con la serie original"
 
-#, fuzzy
 msgid "Match type"
-msgstr "Tipo de datos"
+msgstr "Tipo de coincidencia"
 
 #, python-format
 msgid "Matched %(rows)s sampled rows across %(partitions)s partition"
@@ -12456,7 +12406,6 @@ msgstr "El límite máximo debe ser mayor que el valor objetivo"
 msgid "Max from metric"
 msgstr ""
 
-#, fuzzy
 msgid "Max value"
 msgstr "Valor máximo"
 
@@ -12771,17 +12720,15 @@ msgstr ""
 msgid "Min periods"
 msgstr "Periodos mínimos"
 
-#, fuzzy
 msgid "Min value"
-msgstr "Valor en minutos"
+msgstr "Valor mínimo"
 
 #, fuzzy
 msgid "Min value cannot be greater than max value"
 msgstr "El valor mínimo no puede ser mayor que el valor máximo"
 
-#, fuzzy
 msgid "Min value should be smaller or equal to max value"
-msgstr "Este valor debe ser menor que el valor de destino derecho"
+msgstr "El valor mínimo debe ser menor o igual que el valor máximo"
 
 msgid "Min/max (no outliers)"
 msgstr "Mín./máx. (sin valores atípicos)"
@@ -12873,9 +12820,8 @@ msgstr "Falta el %s"
 msgid "Missing OAuth2 token"
 msgstr "Falta el token OAuth2"
 
-#, fuzzy
 msgid "Missing URL parameter"
-msgstr "Faltan parámetros de la URL"
+msgstr "Falta un parámetro de la URL"
 
 msgid "Missing URL parameters"
 msgstr "Faltan parámetros de la URL"
@@ -14604,9 +14550,8 @@ msgstr "Patrón"
 msgid "Pause auto refresh if tab is inactive"
 msgstr "Pausar la actualización automática si la pestaña está inactiva"
 
-#, fuzzy
 msgid "Pause auto-refresh"
-msgstr "Establecer intervalo de actualización automática"
+msgstr "Pausar la actualización automática"
 
 #, fuzzy
 msgid "Pending"
@@ -15364,13 +15309,11 @@ msgstr "Radio en millas"
 msgid "Range"
 msgstr "Intervalo"
 
-#, fuzzy
 msgid "Range Inputs"
-msgstr "Intervalos"
+msgstr "Entradas de intervalo"
 
-#, fuzzy
 msgid "Range Type"
-msgstr "TIPO DE INTERVALO"
+msgstr "Tipo de intervalo"
 
 msgid "Range colors"
 msgstr ""
@@ -15521,9 +15464,8 @@ msgstr "Volver a obtener resultados"
 msgid "Refresh dashboard"
 msgstr "Actualizar panel de control"
 
-#, fuzzy
 msgid "Refresh delayed"
-msgstr "Actualizar panel de control"
+msgstr "Actualización retrasada"
 
 msgid "Refresh frequency"
 msgstr "Frecuencia de actualización"
@@ -15539,9 +15481,8 @@ msgstr "Intervalo de actualización"
 msgid "Refresh interval saved"
 msgstr "Intervalo de actualización guardado"
 
-#, fuzzy
 msgid "Refresh interval set for this session"
-msgstr "Guardar para esta sesión"
+msgstr "Intervalo de actualización configurado para esta sesión"
 
 msgid "Refresh settings"
 msgstr "Actualización automática"
@@ -15655,9 +15596,8 @@ msgstr ""
 msgid "Remove cross-filter"
 msgstr "Eliminar filtro cruzado"
 
-#, fuzzy
 msgid "Remove customization"
-msgstr "Tipo de visualización"
+msgstr "Eliminar personalización"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -15667,9 +15607,8 @@ msgstr "Eliminar dependencia"
 msgid "Remove embedded guest credentials"
 msgstr ""
 
-#, fuzzy
 msgid "Remove filter"
-msgstr "Eliminar elemento"
+msgstr "Eliminar filtro"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Remove from favorites"
@@ -16216,9 +16155,8 @@ msgstr ""
 "El «backend» de resultados necesario para las consultas asincrónicas no "
 "está configurado."
 
-#, fuzzy
 msgid "Resume auto-refresh"
-msgstr "Establecer intervalo de actualización automática"
+msgstr "Reanudar la actualización automática"
 
 #, fuzzy
 msgid "Retry"
@@ -16725,13 +16663,11 @@ msgstr "Guardado como:"
 msgid "Save changes"
 msgstr "Guardar cambios"
 
-#, fuzzy
 msgid "Save changes to your chart?"
-msgstr "Guardar cambios"
+msgstr "¿Guardar los cambios del gráfico?"
 
-#, fuzzy
 msgid "Save changes to your dashboard?"
-msgstr "Guardar e ir al panel de control"
+msgstr "¿Guardar los cambios del panel de control?"
 
 msgid "Save chart"
 msgstr "Guardar gráfico"
@@ -17000,9 +16936,8 @@ msgstr "Buscar columnas"
 msgid "Search columns by name"
 msgstr "Buscar columnas"
 
-#, fuzzy
 msgid "Search columns..."
-msgstr "Buscar columnas"
+msgstr "Buscar columnas..."
 
 msgid "Search editors"
 msgstr "Buscar editores"
@@ -17020,9 +16955,8 @@ msgstr "Buscar métricas y columnas"
 msgid "Search rules"
 msgstr ""
 
-#, fuzzy
 msgid "Search tags"
-msgstr "Seleccionar etiquetas"
+msgstr "Buscar etiquetas"
 
 msgid "Search users"
 msgstr ""
@@ -17159,9 +17093,8 @@ msgstr "Valor izquierdo"
 msgid "Select a %s"
 msgstr "Selecciona un %s"
 
-#, fuzzy
 msgid "Select a CSS template"
-msgstr "Cargar una plantilla CSS"
+msgstr "Selecciona una plantilla CSS"
 
 msgid "Select a column"
 msgstr "Selecciona una columna"
@@ -17235,9 +17168,8 @@ msgstr "Selecciona un nombre de hoja del archivo subido"
 msgid "Select a tab"
 msgstr "Selecciona una pestaña"
 
-#, fuzzy
 msgid "Select a theme"
-msgstr "Selecciona un esquema"
+msgstr "Selecciona un tema"
 
 msgid ""
 "Select a time grain for the visualization. The grain is the time interval"
@@ -17290,9 +17222,8 @@ msgstr "Selecciona el esquema de color"
 msgid "Select column"
 msgstr "Seleccionar columna"
 
-#, fuzzy
 msgid "Select column name"
-msgstr "Seleccionar columna"
+msgstr "Selecciona el nombre de la columna"
 
 msgid "Select columns"
 msgstr "Seleccionar columnas"
@@ -17344,7 +17275,6 @@ msgstr "Seleccionar fuente del conjunto de datos"
 msgid "Select datetime column"
 msgstr "Selecciona una columna"
 
-#, fuzzy
 msgid "Select dimension"
 msgstr "Selecciona una dimensión"
 
@@ -17356,9 +17286,8 @@ msgstr "Selecciona una dimensión"
 msgid "Select dimension for Top N"
 msgstr "Selecciona una dimensión"
 
-#, fuzzy
 msgid "Select dimension values"
-msgstr "Selecciona una dimensión"
+msgstr "Selecciona los valores de la dimensión"
 
 msgid "Select editors"
 msgstr "Seleccionar editores"
@@ -17597,9 +17526,8 @@ msgstr "Seleccionar usuario"
 msgid "Select users"
 msgstr "Seleccionar propietarios"
 
-#, fuzzy
 msgid "Select values"
-msgstr "Seleccionar roles"
+msgstr "Selecciona valores"
 
 #. i18n: "control panel" is Explore's chart-options panel, not a dashboard
 #, python-format
@@ -17890,9 +17818,8 @@ msgstr "Fecha y hora predeterminadas"
 msgid "Set as default light theme"
 msgstr "El filtro tiene un valor predeterminado"
 
-#, fuzzy
 msgid "Set auto-refresh"
-msgstr "Establecer intervalo de actualización automática"
+msgstr "Configurar la actualización automática"
 
 msgid "Set filter mapping"
 msgstr "Establecer el mapeado de filtros"
@@ -18151,9 +18078,8 @@ msgstr "Mostrar todas las columnas"
 msgid "Show chart description"
 msgstr "Mostrar descripción del gráfico"
 
-#, fuzzy
 msgid "Show chart query timestamps"
-msgstr "Mostrar marca de tiempo"
+msgstr "Mostrar las marcas de tiempo de las consultas de los gráficos"
 
 #, fuzzy
 msgid "Show column headers"
@@ -18451,14 +18377,12 @@ msgstr "Se omitieron %d temas del sistema que no se pueden eliminar"
 msgid "Slice Id"
 msgstr "ID del gráfico"
 
-#, fuzzy
 msgid "Slider"
-msgstr "Sólido"
+msgstr "Control deslizante"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Slider and range input"
-msgstr "Control deslizante y entrada de rango"
+msgstr "Control deslizante y entrada de intervalo"
 
 #. i18n: the short identifier in a dashboard's URL, not the animal
 msgid "Slug"
@@ -18702,9 +18626,8 @@ msgstr "Ordenar columnas por"
 msgid "Sort descending"
 msgstr "Orden descendente"
 
-#, fuzzy
 msgid "Sort display control values"
-msgstr "Ordenar valores de filtro"
+msgstr "Ordenar valores del control de visualización"
 
 msgid "Sort filter values"
 msgstr "Ordenar valores de filtro"
@@ -18840,9 +18763,8 @@ msgstr "Inicio"
 msgid "Start (Longitude, Latitude): "
 msgstr "Inicio (longitud, latitud): "
 
-#, fuzzy
 msgid "Start (inclusive)"
-msgstr "INICIO (INCLUSIVO)"
+msgstr "Inicio (inclusivo)"
 
 msgid "Start Longitude & Latitude"
 msgstr "Longitud y latitud iniciales"
@@ -19286,9 +19208,8 @@ msgstr "La tabla %(table)s no se ha encontrado en la base de datos %(db)s"
 msgid "Table Name"
 msgstr "Nombre de la tabla"
 
-#, fuzzy
 msgid "Table V2"
-msgstr "Tabla"
+msgstr "Tabla V2"
 
 #, python-format
 msgid ""
@@ -19585,9 +19506,9 @@ msgstr ""
 "El operador %(op)s solo es compatible con columnas de varios valores "
 "(matrices)."
 
-#, fuzzy, python-format
+#, python-format
 msgid "The %s"
-msgstr "Recuperado %s"
+msgstr "La %s"
 
 #, python-format
 msgid "The %s linked to this chart may have been deleted."
@@ -19745,16 +19666,14 @@ msgstr ""
 msgid "The X-axis is not on the filters list"
 msgstr "El eje X no está en la lista de filtros"
 
-#, fuzzy
 msgid ""
 "The X-axis is not on the filters list which will prevent it from being "
 "used in time range filters in dashboards. Would you like to add it to the"
 " filters list?"
 msgstr ""
-"El eje X no está en la lista de filtros, lo que impedirá que se utilice "
-"en\n"
-"            los filtros de intervalo de tiempo de los paneles de control."
-" ¿Quieres añadirlo a la lista de filtros?"
+"El eje X no está en la lista de filtros, lo que impedirá usarlo en los "
+"filtros de intervalo de tiempo de los paneles de control. ¿Quieres "
+"añadirlo a la lista de filtros?"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, python-format
@@ -20169,9 +20088,8 @@ msgstr ""
 "La descripción se puede mostrar como encabezados de «widgets» en la vista"
 " del panel de control. Admite notas."
 
-#, fuzzy
 msgid "The display name of your dashboard"
-msgstr "Añadir el nombre del panel de control"
+msgstr "El nombre visible de tu panel de control"
 
 msgid "The distance between cells, in pixels"
 msgstr "La distancia entre celdas, en píxeles"
@@ -22000,9 +21918,10 @@ msgid ""
 "charts from Recently Archived."
 msgstr ""
 
-#, fuzzy
 msgid "This chart is managed externally and can't be overwritten in Superset."
-msgstr "Este gráfico se gestiona externamente y no se puede editar en Superset"
+msgstr ""
+"Este gráfico se gestiona externamente y no se puede sobrescribir en "
+"Superset."
 
 msgid "This chart is managed externally, and can't be edited in Superset"
 msgstr "Este gráfico se gestiona externamente y no se puede editar en Superset"
@@ -22967,9 +22886,8 @@ msgstr "«Plugin» de filtro de granularidad temporal"
 msgid "Time grain missing"
 msgstr "Falta la granularidad temporal"
 
-#, fuzzy
 msgid "Time grain options"
-msgstr "Opciones de la serie temporal"
+msgstr "Opciones de granularidad temporal"
 
 msgid "Time granularity"
 msgstr "Granularidad temporal"
@@ -23178,7 +23096,6 @@ msgstr "Ordenar información sobre herramientas por métrica"
 msgid "Tooltip Contents"
 msgstr "Contenido de la información sobre herramientas"
 
-#, fuzzy
 msgid "Tooltip contents"
 msgstr "Contenido de la información sobre herramientas"
 
@@ -23458,9 +23375,8 @@ msgstr "La administración de temas de la interfaz de usuario no está habilitad
 msgid "URL"
 msgstr "URL"
 
-#, fuzzy
 msgid "URL Filters"
-msgstr "Todos los filtros"
+msgstr "Filtros de la URL"
 
 msgid "URL Parameters"
 msgstr "Parámetros de la URL"
@@ -23909,9 +23825,8 @@ msgstr ""
 msgid "Update"
 msgstr "Actualizar"
 
-#, fuzzy
 msgid "Update auto-refresh"
-msgstr "Establecer intervalo de actualización automática"
+msgstr "Cambiar la actualización automática"
 
 msgid "Update chart"
 msgstr "Actualizar gráfico"
@@ -24030,9 +23945,8 @@ msgstr ""
 "          Tu gráfico debe pertenecer a uno de estos tipos de "
 "visualización: [%s]"
 
-#, fuzzy
 msgid "Use automatic color"
-msgstr "Color automático"
+msgstr "Usar color automático"
 
 msgid "Use current extent"
 msgstr "Usar la extensión actual"
@@ -25635,13 +25549,11 @@ msgstr "No tienes permiso para acceder a este recurso."
 msgid "You don't have permission to copy to clipboard"
 msgstr "No tienes permisos para modificar el valor."
 
-#, fuzzy
 msgid "You don't have permission to export data"
-msgstr "No tienes permisos para leer etiquetas"
+msgstr "No tienes permiso para exportar datos"
 
-#, fuzzy
 msgid "You don't have permission to export images"
-msgstr "No tienes permisos para leer etiquetas"
+msgstr "No tienes permiso para exportar imágenes"
 
 msgid "You don't have permission to import CSS templates."
 msgstr ""
@@ -25678,9 +25590,8 @@ msgstr "Se te ha eliminado de la tarea: %s"
 msgid "You have removed this filter."
 msgstr "Has eliminado este filtro."
 
-#, fuzzy
 msgid "You have unsaved changes"
-msgstr "Tienes cambios sin guardar."
+msgstr "Tienes cambios sin guardar"
 
 msgid "You have unsaved changes."
 msgstr "Tienes cambios sin guardar."
@@ -26069,9 +25980,8 @@ msgstr "`window` debe estar entre 1 y 10000"
 msgid "a dataset"
 msgstr "un conjunto de datos"
 
-#, fuzzy
 msgid "a few seconds"
-msgstr "5 segundos"
+msgstr "unos segundos"
 
 msgid "aggregate"
 msgstr "agregar"
@@ -26128,18 +26038,16 @@ msgstr "automático"
 msgid "background"
 msgstr "fondo"
 
-#, fuzzy
 msgid "background color"
-msgstr "Color de fondo"
+msgstr "color de fondo"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid "banana"
 msgstr "plátano"
 
-#, fuzzy
 msgid "begins with"
-msgstr "Iniciar sesión con"
+msgstr "empieza con"
 
 msgid "below (example:"
 msgstr "a continuación (ejemplo:"
@@ -26197,9 +26105,8 @@ msgstr ""
 msgid "canvases"
 msgstr ""
 
-#, fuzzy
 msgid "cell bar"
-msgstr "Mostrar barras de celda"
+msgstr "barra de celda"
 
 msgid "change"
 msgstr "cambiar"
@@ -26239,9 +26146,8 @@ msgstr "columna"
 msgid "connecting to %(dbModelName)s"
 msgstr "conectando a %(dbModelName)s"
 
-#, fuzzy
 msgid "containing"
-msgstr "Continuar"
+msgstr "contiene"
 
 msgid "content type"
 msgstr "tipo de contenido"
@@ -26486,9 +26392,8 @@ msgstr "editores"
 msgid "email subject"
 msgstr "asunto del correo"
 
-#, fuzzy
 msgid "ends with"
-msgstr "Anchura del borde"
+msgstr "termina con"
 
 msgid "entire row"
 msgstr "toda la fila"
@@ -26640,9 +26545,8 @@ msgstr "se espera que sea un número"
 msgid "is expected to be an integer"
 msgstr "se espera que sea un número entero"
 
-#, fuzzy
 msgid "is false"
-msgstr "Es falso"
+msgstr "es falso"
 
 #, python-format
 msgid ""
@@ -26664,17 +26568,14 @@ msgstr ""
 msgid "is not"
 msgstr "no es"
 
-#, fuzzy
 msgid "is not null"
-msgstr "No es nulo"
+msgstr "no es nulo"
 
-#, fuzzy
 msgid "is null"
-msgstr "Es nulo"
+msgstr "es nulo"
 
-#, fuzzy
 msgid "is true"
-msgstr "Es verdadero"
+msgstr "es verdadero"
 
 msgid "key a-z"
 msgstr "clave a-z"
@@ -26814,9 +26715,8 @@ msgstr "no se ha configurado ningún validador SQL"
 msgid "no SQL validator is configured for %(engine_spec)s"
 msgstr "no se ha configurado ningún validador SQL para %(engine_spec)s"
 
-#, fuzzy
 msgid "not containing"
-msgstr "No está en"
+msgstr "no contiene"
 
 msgid "numeric"
 msgstr "numérico"
@@ -27104,9 +27004,8 @@ msgstr "etiquetas"
 msgid "temporal type icon"
 msgstr "icono de tipo temporal"
 
-#, fuzzy
 msgid "text color"
-msgstr "Color de destino"
+msgstr "color del texto"
 
 msgid "textarea"
 msgstr "textarea"
@@ -27167,9 +27066,8 @@ msgstr ""
 msgid "use latest_partition template"
 msgstr "usar la plantilla latest_partition"
 
-#, fuzzy
 msgid "username"
-msgstr "Nombre de usuario"
+msgstr "nombre de usuario"
 
 msgid "value ascending"
 msgstr "valor ascendente"
