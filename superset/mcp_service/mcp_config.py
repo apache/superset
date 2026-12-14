@@ -467,6 +467,7 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
         "generate_explore_link",
         "manage_dashboard_certification",
         "manage_dashboard_markdown",
+        "move_dashboard_component",
         "manage_dashboard_owners",
         "manage_dashboard_roles",
         "manage_native_filters",

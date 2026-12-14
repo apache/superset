@@ -23,6 +23,22 @@ def test_timescaledb_inherits_from_postgres_base() -> None:
     assert issubclass(TimescaleDBEngineSpec, PostgresBaseEngineSpec)
 
 
+def test_timescaledb_epoch_subsecond_templates_match_postgres() -> None:
+    """
+    TimescaleDB runs on PostgreSQL, so epoch_ms/epoch_us scale by
+    interval exactly like Postgres instead of integer-dividing by
+    1000, which truncates pre-1970 timestamps toward zero.
+    """
+    assert TimescaleDBEngineSpec.epoch_ms_to_dttm() == (
+        "(timestamp 'epoch' + {col} * interval '1 millisecond')"
+    )
+    assert TimescaleDBEngineSpec.epoch_us_to_dttm() == (
+        "(timestamp 'epoch' + floor(({col}) / 1000000.0) * interval '1 second'"
+        " + (({col}) - floor(({col}) / 1000000.0) * 1000000)"
+        " * interval '1 microsecond')"
+    )
+
+
 def test_timescaledb_inherits_extended_aggregations() -> None:
     """
     TimescaleDB is a Postgres extension, not a forked query engine -- it runs
