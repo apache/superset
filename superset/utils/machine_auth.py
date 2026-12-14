@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import re
 from typing import Any, Callable, TYPE_CHECKING
 from urllib.parse import urljoin, urlparse
 
@@ -49,6 +50,11 @@ DEFAULT_PORTS = {"http": 80, "https": 443}
 REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 # Chromium gives up on a redirect chain after 20 hops.
 MAX_REDIRECTS = 20
+# Characters the WHATWG URL parser strips from both ends of a URL.
+C0_CONTROL_OR_SPACE = "".join(chr(code) for code in range(0x21))
+# Three or more slashes after an optional scheme: urljoin reads the host as the
+# start of the path, while browsers skip the extra slashes and read the host.
+EXTRA_SLASHES_BEFORE_HOST = re.compile(r"(?:[A-Za-z][A-Za-z0-9+.\-]*:)?/{3,}")
 
 
 def _origin(url: str) -> tuple[str, str | None, int | None]:
@@ -81,10 +87,14 @@ def _redirects_stay_on_origin(
         if not location or hops >= MAX_REDIRECTS:
             return False
         # Browsers read some locations differently from urljoin (backslashes
-        # as slashes, control characters dropped), so the hop checked here
-        # might not be the one the browser requests. Such a location gets no
-        # header.
-        if normalize_redirect_url(location) != location:
+        # as slashes, control characters dropped, a run of slashes before the
+        # host read as two), so the hop checked here might not be the one the
+        # browser requests. Such a location gets no header.
+        if (
+            normalize_redirect_url(location) != location
+            or location != location.strip(C0_CONTROL_OR_SPACE)
+            or EXTRA_SLASHES_BEFORE_HOST.match(location)
+        ):
             return False
         url = urljoin(url, location)
         if not is_same_origin(url):
