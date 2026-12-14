@@ -24,6 +24,27 @@ assists people when migrating to a new version.
 
 ## Next
 
+- MCP `get_dashboard_layout` chart positions include `component_id` for moves.
+  Optional chart-position and component-placement fields with no value are
+  omitted rather than serialized as null. Opt-in component text and
+  `move_dashboard_component` receipts contain at most 200 characters, with
+  `text_truncated=true` for longer content; stored markdown/header text is
+  unchanged. Clients should treat omitted optional fields as absent and not
+  use these previews as full source for updates. With `include_components=true`,
+  component placements are paginated within the selected scope (default and
+  maximum `components_limit=100`). Follow `components_next_offset` with
+  `components_offset` until null; `components_total` counts the scoped placements.
+  Chart positions are not paginated by these controls.
+- A `time_shift` that cannot be parsed (for example `"not a shift"`) now raises
+  a validation error instead of being silently ignored. API callers that were
+  sending an unparseable shift and receiving unshifted data will now get an
+  error; fix the shift phrase (for example `"1 month ago"`) or omit it. An
+  empty `time_shift` remains a no-op. Month, quarter and year shifts are also
+  applied as calendar arithmetic per row rather than as a fixed day count
+  measured against the current date, so shifted timestamps around month and
+  leap boundaries may differ from before (2024-01-31 shifted by `"1 month"`
+  is 2024-02-29, not 2024-03-02).
+
 - Time comparison with the "Percentage change" calculation type divides by the
   absolute value of the earlier period, as Big Number with Time Comparison and
   the Table charts already do. Timeseries charts whose earlier period is negative
@@ -126,6 +147,13 @@ assists people when migrating to a new version.
   dashboard filters on fields absent from the view. A dashboard time range on
   such a time column still refuses the chart, because the time-range indicator
   cannot show it as incompatible.
+- [46860](https://github.com/apache/superset/pull/46860): Semantic-view charts
+  that sort by a metric the query does not select are now refused before any
+  provider call, with `Cannot sort by metric <name> because it is not among the
+  chart's metrics. Add it to the chart's metrics or change the sort.`, instead
+  of reaching the provider. Saved charts that sort by a metric not on the chart
+  fail with this error after upgrade; edit the chart to change the sort or add
+  the metric. A Box Plot's "Series limit by" metric is not affected.
 - [46163](https://github.com/apache/superset/pull/46163): Deleting a user who has
   created or changed anything no longer fails with a foreign key error, from the
   Users API and from the legacy `/users/delete/<pk>` view alike. Their personal
@@ -152,6 +180,21 @@ assists people when migrating to a new version.
 - The project replaces [`pre-commit`](https://pre-commit.com/) hooks with [`prek`](https://prek.j178.dev/) to run pre-commit checks
   during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory
   for reconfiguration.
+
+- The database connection modal reads `DB_CONNECTION_ALERTS` in `superset_text.yml` differently.
+  `DEFAULT` now renders as one line on the connection step, whose link opens the addresses from
+  `REGIONAL_IPS` with a copy button. New optional keys `lead`, `link`, `popover_title` and
+  `popover_description` set that copy; `message` and `description` still work as the popover's
+  title and text, and as the line itself when no addresses are configured. `REGIONAL_IPS` values
+  are split into separate addresses on ` / `, commas or new lines (CIDR ranges stay whole).
+  Values may also be YAML lists. Pattern matching is unchanged: every key, `default` included, is a hostname pattern, the last match wins, and `default` applies when nothing matches.
+  `REGIONAL_IPS` is displayed only when `DEFAULT` is configured.
+  Without addresses, the notice displays only the first available value from `lead`, `description`, or `message`, in that order.
+  When `ADD_DATABASE` is configured, the built-in "Any databases that allow connections via SQL Alchemy URIs can be added." sentence is omitted.
+  `ADD_DATABASE.message` is no longer an alert title: it is shown inline before the contact link.
+  The built-in "Additional fields may be required" and Google Sheets notices were removed.
+  Reworded text (help, notices and the Snowflake `Account identifier` label) stays untranslated
+  until the catalogs catch up; other field labels and the step indicator keep their existing text.
 
 - [47041](https://github.com/apache/superset/pull/47041): Columns of type `TIME` (time of
   day with no date part, including `TIME WITH TIME ZONE`) are no longer classified as
