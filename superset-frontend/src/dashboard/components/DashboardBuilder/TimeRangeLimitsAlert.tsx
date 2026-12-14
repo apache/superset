@@ -296,7 +296,11 @@ export default function TimeRangeLimitsAlert({
     state => state.timeRangeLimits.userApply,
   );
 
-  const [checks, setChecks] = useState<Record<string, LimitCheck>>({});
+  const [checked, setChecked] = useState<{
+    checks: Record<string, LimitCheck>;
+    levels: Record<string, TimeRangeLimits['levels']>;
+  }>({ checks: {}, levels: {} });
+  const { checks } = checked;
   useEffect(() => {
     if (!filterLimits.length) {
       return undefined;
@@ -308,11 +312,14 @@ export default function TimeRangeLimitsAlert({
       ),
     ).then(results => {
       if (current) {
-        setChecks(
-          Object.fromEntries(
+        setChecked({
+          checks: Object.fromEntries(
             filterLimits.map(({ id }, index) => [id, results[index]]),
           ),
-        );
+          levels: Object.fromEntries(
+            filterLimits.map(({ id, limits }) => [id, limits.levels]),
+          ),
+        });
       }
     });
     return () => {
@@ -367,6 +374,9 @@ export default function TimeRangeLimitsAlert({
 
   const filterChecksPending = filterLimits.some(
     ({ id, value }) => checks[id]?.timeRange !== value,
+  );
+  const checksUnderOldLimits = filterLimits.some(
+    ({ id, limits }) => !isEqual(checked.levels[id], limits.levels),
   );
 
   let problem: Problem | null = null;
@@ -469,9 +479,14 @@ export default function TimeRangeLimitsAlert({
   // focus once to the filter; nothing else after the load's first judgement.
   // A rejected chart is marked with its filter only when it is checked again,
   // so after a rejection the applied value failing the reloaded limits is
-  // enough.
+  // enough, once it is checked under the reloaded limits.
   useEffect(() => {
-    if (!userApply || mode !== 'on' || filterChecksPending) {
+    if (
+      !userApply ||
+      mode !== 'on' ||
+      filterChecksPending ||
+      checksUnderOldLimits
+    ) {
       return;
     }
     const applied = ({ id, value }: { id: string; value: string }) =>

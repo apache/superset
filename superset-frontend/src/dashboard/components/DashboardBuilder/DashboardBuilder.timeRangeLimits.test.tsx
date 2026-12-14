@@ -39,6 +39,11 @@ import {
   setDirectPathToChild,
 } from 'src/dashboard/actions/dashboardState';
 import { Alert } from '@apache-superset/core/components';
+import { ErrorTypeEnum } from '@superset-ui/core';
+import {
+  chartUpdateFailed,
+  chartUpdateStarted,
+} from 'src/components/Chart/chartAction';
 import {
   fetchTimeRangeLimits,
   setTimeRangeUserApply,
@@ -1452,6 +1457,105 @@ test('a server rejection under tightened limits moves focus to the filter before
           timezone: 'UTC',
         },
       });
+    });
+
+    await waitFor(() =>
+      expect(setDirectPathToChild).toHaveBeenCalledWith([TIME_FILTER]),
+    );
+    expect(store.getState().timeRangeLimits.userApply).toBeUndefined();
+    await pause();
+    expect(setDirectPathToChild).toHaveBeenCalledTimes(1);
+  } finally {
+    title.remove();
+  }
+});
+
+test('a rejection whose reloaded limits are checked after the charts settle moves focus once that check answers', async () => {
+  prepareLimits();
+  let release!: () => void;
+  const held = new Promise<void>(done => {
+    release = done;
+  });
+  fetchMock.removeRoute('alert-time-range');
+  mockNamedTimeRangeCheck('alert-time-range', async request => {
+    const policy = request.levels.find(
+      level => level.source === 'dashboard',
+    )?.policy;
+    if (
+      isEqual(policy, SPAN_90_DAYS) &&
+      request.ranges.some(range => range.time_range === 'Last year')
+    ) {
+      await held;
+    }
+    return alertAnswer(request);
+  });
+  const title = addFilterTitle();
+  try {
+    const store = renderLimitsDashboard(
+      limitsDashboardState({
+        value: 'Last week',
+        dashboard: {
+          ...NO_RULES,
+          max_span: { quantity: 400, time_grain: 'P1D' },
+        },
+      }),
+    );
+    await loadSettled();
+
+    act(() => {
+      store.dispatch(setTimeRangeUserApply({ [TIME_FILTER]: 'Last year' }));
+      store.dispatch(
+        dataMaskActions.updateDataMask(TIME_FILTER, {
+          extraFormData: { time_range: 'Last year' },
+          filterState: { value: 'Last year' },
+        }),
+      );
+      store.dispatch(
+        holdChart({ signature: '{}', status: 'checking' }, sliceId),
+      );
+      store.dispatch(
+        holdChart({ signature: '{}', status: 'queried' }, sliceId),
+      );
+      store.dispatch(chartUpdateStarted(new AbortController(), {}, sliceId));
+    });
+    await pause();
+    expect(store.getState().timeRangeLimits.userApply).toBeDefined();
+
+    act(() => {
+      store.dispatch(
+        chartUpdateFailed(
+          [{ errors: [{ error_type: ErrorTypeEnum.TIME_RANGE_LIMIT_ERROR }] }],
+          sliceId,
+        ),
+      );
+      store.dispatch(
+        holdChart({ signature: '{}', status: 'rejected' }, sliceId),
+      );
+      store.dispatch({
+        type: 'TIME_RANGE_LIMITS_LOADING',
+        dashboardId: LIMITS_DASHBOARD_ID,
+        request: 2,
+      });
+    });
+    act(() => {
+      store.dispatch({
+        type: 'TIME_RANGE_LIMITS_LOADED',
+        request: 2,
+        payload: {
+          global: NO_RULES,
+          dashboard: SPAN_90_DAYS,
+          datasets: [],
+          timezone: 'UTC',
+        },
+      });
+    });
+    await pause();
+
+    expect(setDirectPathToChild).not.toHaveBeenCalled();
+    expect(store.getState().timeRangeLimits.userApply).toBeDefined();
+
+    await act(async () => {
+      release();
     });
 
     await waitFor(() =>
