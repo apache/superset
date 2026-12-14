@@ -970,9 +970,19 @@ class DashboardInfo(BaseModel):
         return build_tab_url(self.url, path) if self.url and path else None
 
     def active_tabs_url(self, active_tabs: list[str]) -> str | None:
-        """Return the dashboard URL opening on the given active tab IDs."""
+        """Return the dashboard URL opening on the given active tab IDs.
+
+        The IDs are resolved the way the browser resolves a permalink's, so a
+        lone nested tab ID also opens the tabs enclosing it.
+        """
         position = _parse_position_json(self._position_json)
-        param = build_active_tabs_param(position, active_tabs) if position else None
+        param = (
+            build_active_tabs_param(
+                position, resolve_active_tabs(position, active_tabs).tab_ids
+            )
+            if position
+            else None
+        )
         return build_tab_url(self.url, param) if self.url and param else None
 
     @model_serializer(mode="wrap")

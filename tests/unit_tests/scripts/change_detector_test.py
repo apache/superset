@@ -398,6 +398,19 @@ def test_image_tag_compose_changes_trigger_python_tests() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset-frontend/src/features/canvas/gridCases.json",
+        "superset-frontend/src/dashboard/util/tabUrlNamesCases.json",
+    ],
+)
+def test_shared_test_fixtures_trigger_python_tests(path: str) -> None:
+    """Python tests read these frontend files, so editing one alone must
+    still run them."""
+    assert change_detector.detect_changes([path], change_detector.PATTERNS["python"])
+
+
 def test_docker_workflow_changes_trigger_docker_build() -> None:
     """A change to only the docker-build workflow file itself (no
     Dockerfile/docker-compose/app-code changes) must still be classified as
