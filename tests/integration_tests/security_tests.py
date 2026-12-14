@@ -2166,8 +2166,12 @@ class TestSecurityManager(SupersetTestCase):
 
         security_manager.raise_for_access(query=query, force_dataset_match=True)
 
-        sql_passed = mock_process_jinja.call_args.args[0]
-        assert sql_passed == "SELECT * FROM bar.foo"
+        # executed_sql is checked as already-rendered text, not re-rendered
+        assert (
+            mock_process_jinja.call_args.kwargs["rendered_sql"]
+            == "SELECT * FROM bar.foo"
+        )
+        assert mock_process_jinja.call_args.args[2] is None
 
     @patch("superset.connectors.sqla.models.SqlaTable.query_datasources_by_name")
     @patch("superset.security.SupersetSecurityManager.is_editor")

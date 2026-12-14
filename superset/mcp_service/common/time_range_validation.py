@@ -25,6 +25,7 @@ guidance when parser validation fails.
 from __future__ import annotations
 
 import re
+from datetime import date, timedelta
 
 from superset.commands.chart.exceptions import (
     TimeRangeAmbiguousError,
@@ -32,6 +33,15 @@ from superset.commands.chart.exceptions import (
 )
 from superset.constants import NO_TIME_RANGE
 from superset.utils.date_parser import get_since_until
+
+# An explicit "<start> : <end>" range excludes its end. These shared texts keep
+# tool descriptions consistent about that, and point callers asking for a
+# calendar period at the inclusive start_date/end_date fields where offered.
+EXPLICIT_RANGE_EXAMPLE = "'2024-01-01 : 2025-01-01' (end excluded)"
+START_DATE_DESCRIPTION = "First day to include (YYYY-MM-DD). Use with end_date."
+END_DATE_DESCRIPTION = (
+    "Last day to include (YYYY-MM-DD): August 2025 is 2025-08-01 to 2025-08-31."
+)
 
 # Bracket shorthands (e.g. "[year]", "[quarter]") are not a Superset
 # time-range grammar -- they appear when an LLM copies a grain token from a
@@ -153,5 +163,32 @@ def validate_time_range(value: str | None, *, allow_empty: bool = True) -> str |
         "<week|month|quarter|year>', or a bracket shorthand like "
         f"{sorted(BRACKET_SHORTHAND_TO_TIME_RANGE)}. For anything else, "
         "use an explicit '<start> : <end>' range, e.g. "
-        "'2024-01-01 : 2024-12-31'."
+        f"{EXPLICIT_RANGE_EXAMPLE}."
     )
+
+
+def calendar_dates_to_time_range(
+    time_range: str | None, start_date: date | None, end_date: date | None
+) -> str | None:
+    """Turn an inclusive start_date/end_date pair into a half-open time_range.
+
+    An explicit time_range excludes its end, so a caller naming the last day of
+    a period would drop that day. The pair names the first and last days to
+    include instead. Returns ``time_range`` unchanged when neither date is given.
+    """
+    if start_date is None and end_date is None:
+        return time_range
+    if start_date is None or end_date is None:
+        raise ValueError(
+            "Provide both start_date and end_date (the first and last days to "
+            "include), or use time_range instead."
+        )
+    if end_date < start_date:
+        raise ValueError("end_date must not be before start_date.")
+    if end_date == date.max:
+        raise ValueError("end_date is beyond the latest supported date.")
+    derived = f"{start_date.isoformat()} : {(end_date + timedelta(days=1)).isoformat()}"
+    # A request rebuilt from its own dump carries the range derived here.
+    if time_range and time_range != derived:
+        raise ValueError("Use either time_range or start_date/end_date, not both.")
+    return derived
