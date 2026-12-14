@@ -543,10 +543,13 @@ const FieldLabelWithTooltip = styled.div`
   `}
 `;
 
+// Mirrors the Select's rendered height (sizeXL line-height plus antd's
+// vertical padding and border); the date picker defaults to controlHeight.
+// Remove if the two components are aligned upstream.
 const DefaultTimeFilterField = styled(Flex)`
   ${({ theme }) => css`
     button[name='default_time_filter'] {
-      height: ${theme.sizeXL + 2 * (theme.sizeUnit + theme.lineWidth)}px;
+      height: ${theme.sizeXL + theme.controlHeight - theme.fontHeight}px;
     }
   `}
 `;
