@@ -111,14 +111,11 @@ class DrillEngineSpec(BaseEngineSpec):
         TimeGrain.YEAR: "NEARESTDATE({col}, 'YEAR')",
     }
 
-    # Returns a function to convert a Unix timestamp in milliseconds to a date
     @classmethod
     def epoch_to_dttm(cls) -> str:
-        return cls.epoch_ms_to_dttm().replace("{col}", "({col}*1000)")
-
-    @classmethod
-    def epoch_ms_to_dttm(cls) -> str:
-        return "TO_DATE({col})"
+        # TO_DATE(<epoch ms>) returns a DATE and loses the time of day;
+        # TO_TIMESTAMP(<epoch seconds>) keeps it
+        return "TO_TIMESTAMP({col})"
 
     @classmethod
     def convert_dttm(

@@ -112,7 +112,7 @@ const SSHTunnelForm = ({
               autoComplete="off"
               label={t('SSH Port')}
               required
-              placeholder={t('22')}
+              placeholder={t('e.g. 22')}
               type="number"
               value={db?.ssh_tunnel?.server_port}
               onChange={onSSHTunnelParametersChange}
@@ -185,7 +185,6 @@ const SSHTunnelForm = ({
                 label={t('SSH Password')}
                 required
                 visibilityToggle
-                placeholder={t('e.g. ********')}
                 value={db?.ssh_tunnel?.password || ''}
                 onChange={onSSHTunnelParametersChange}
                 validationMethods={{ onBlur: getValidation }}
@@ -249,7 +248,6 @@ const SSHTunnelForm = ({
                   autoComplete="off"
                   label={t('Private Key Password')}
                   visibilityToggle
-                  placeholder={t('e.g. ********')}
                   value={db?.ssh_tunnel?.private_key_password || ''}
                   onChange={onSSHTunnelParametersChange}
                   validationMethods={{ onBlur: getValidation }}

@@ -1455,3 +1455,42 @@ def test_multi_query_zero_row_note_has_column_advice() -> None:
     assert truncated
     assert result["query_results"][0]["data"] == []
     assert "No single row fits; select fewer columns." in notes[0]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize(
+    "scope",
+    [{}, {"tab": "TAB-1"}, {"untabbed_only": True}],
+)
+def test_layout_component_size_advice_prioritizes_opt_in_flag(
+    nested: bool, scope: dict[str, Any]
+) -> None:
+    """Flag recovery remains available without a parsed response in every scope."""
+    params = {"include_components": True, **scope}
+    message = format_size_limit_error(
+        "get_dashboard_layout",
+        {"request": params} if nested else params,
+        60_000,
+        50_000,
+    )
+    assert "1. Set include_components=false" in message
+    assert "components_limit" in message
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {},
+        {"include_components": False},
+        {"include_components": True, "tabs_only": True},
+    ],
+)
+def test_layout_component_size_advice_omits_inactive_flag(
+    params: dict[str, Any],
+) -> None:
+    """Dropping an ignored or disabled flag cannot reduce the response."""
+    message = format_size_limit_error(
+        "get_dashboard_layout", {"request": params}, 60_000, 50_000
+    )
+    assert "include_components=false" not in message
+    assert "components_limit" not in message

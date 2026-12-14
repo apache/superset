@@ -90,6 +90,10 @@ if TYPE_CHECKING:
 # Realtime stats logger, a StatsD implementation exists
 STATS_LOGGER = DummyStatsLogger()
 
+# When True, the existing chart_data.cache.* / chart_data.query.* metrics carry a
+# ``chart_id`` tag, only if the logger sets ``supports_tags``. No new metric names.
+STATS_LOGGER_CACHE_DETAIL = False
+
 # By default will log events to the metadata database with `DBEventLogger`
 # Note that you can use `StdOutEventLogger` for debugging
 # Note that you can write your own event logger by extending `AbstractEventLogger`
@@ -1413,8 +1417,11 @@ def sync_theme_logo_href(
 
 
 # Theme behavior and user preference settings
-# To force a single theme on all users, set THEME_DARK = None
-# When both THEME_DEFAULT and THEME_DARK are defined:
+# To force a single theme on all users, set THEME_DARK = None (an empty
+# dict counts as unset too). A theme designated as the system dark theme
+# in the UI does not override this.
+# When both THEME_DEFAULT and THEME_DARK are defined (dark from here,
+# optionally replaced by a theme designated in the UI):
 # - Users can manually switch between themes
 # - OS preference detection is automatically enabled
 #

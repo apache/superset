@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-03 06:27+0000\n"
+"POT-Creation-Date: 2026-12-10 10:36+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: th\n"
@@ -473,6 +473,12 @@ msgstr "%(suggestion)s แทนที่จะเป็น \"%(undefinedParamet
 msgid "%(total)s %(children)s"
 msgstr ""
 
+#, python-format
+msgid ""
+"%(username)s is named in %(setting)s; change that setting before deleting"
+" the account."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy, python-format
@@ -501,6 +507,14 @@ msgstr ""
 
 #, python-format
 msgid "%s (Unavailable)"
+msgstr ""
+
+#, python-format
+msgid "%s (already added)"
+msgstr ""
+
+#, python-format
+msgid "%s (archived)"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -642,11 +656,25 @@ msgid "%s chart"
 msgid_plural "%s charts"
 msgstr[0] "แผนภูมิ %s รายการ"
 
+#, python-format
+msgid "%s chart has a cache timeout of 0, so its cached data never expires."
+msgid_plural "%s charts have a cache timeout of 0, so their cached data never expires."
+msgstr[0] ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s chart updated"
 msgid_plural "%s charts updated"
 msgstr[0] "อัปเดตแผนภูมิแล้ว %s รายการ"
+
+#, python-format
+msgid ""
+"%s chart, dashboard or filter uses this semantic view and will show an "
+"error until it is restored."
+msgid_plural ""
+"%s charts, dashboards or filters use this semantic view and will show an "
+"error until it is restored."
+msgstr[0] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
@@ -760,6 +788,16 @@ msgid "%s key"
 msgid_plural "%s keys"
 msgstr[0] "%s คีย์"
 
+#, python-format
+msgid "%s loaded chart freshly queried"
+msgid_plural "%s loaded charts freshly queried"
+msgstr[0] ""
+
+#, python-format
+msgid "%s loaded chart served from cache"
+msgid_plural "%s loaded charts served from cache"
+msgstr[0] ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
@@ -774,18 +812,6 @@ msgstr[0] "%s เมตริก"
 msgid "%s min ago"
 msgid_plural "%s min ago"
 msgstr[0] "%s นาทีที่แล้ว"
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid ""
-"%s of the selected items is a semantic view, which cannot be archived: it"
-" will be deleted permanently and cannot be recovered."
-msgid_plural ""
-"%s of the selected items are semantic views, which cannot be archived: "
-"they will be deleted permanently and cannot be recovered."
-msgstr[0] ""
-"รายการที่เลือกมี %s รายการเป็นมุมมองเชิงความหมาย ซึ่งไม่สามารถเก็บถาวรได้"
-" รายการเหล่านี้จะถูกลบถาวรและไม่สามารถกู้คืนได้"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
@@ -1103,6 +1129,12 @@ msgstr "... และอีก %s รายการ"
 msgid "0 Selected"
 msgstr "เลือก 0 รายการ"
 
+msgid "0.5 (more detail)"
+msgstr ""
+
+msgid "1 (default)"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -1302,6 +1334,9 @@ msgstr "1M"
 #, fuzzy
 msgid "1T"
 msgstr "1T"
+
+msgid "2 (smoother)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
@@ -1765,6 +1800,9 @@ msgstr ""
 "ตัวอย่าง: {\"user_id\":\"int\"} ตรวจสอบประเภทข้อมูลที่รองรับได้ที่ไลบรารี"
 " Pandas ของ Python"
 
+msgid "A download reason is required"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -2001,6 +2039,9 @@ msgstr ""
 msgid "A readable URL for your dashboard"
 msgstr "URL ที่อ่านได้สำหรับแดชบอร์ดของคุณ"
 
+msgid "A reason is required to download data."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -2033,6 +2074,11 @@ msgstr "มีกฎที่ใช้ชื่อนี้อยู่แล้
 msgid "A saved query with this name already exists"
 msgstr ""
 
+msgid ""
+"A semantic layer cannot be deleted while it contains semantic views. Its "
+"semantic views could not be listed."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -2041,6 +2087,11 @@ msgid ""
 msgstr ""
 "ตัวกรองคิวรีเชิงความหมายไม่ถูกต้อง ตรวจสอบตัวดำเนินการและค่า "
 "แล้วลองอีกครั้ง"
+
+msgid ""
+"A semantic view with the same name and definition already exists in this "
+"semantic layer. Delete or rename it before restoring this one."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -2296,6 +2347,9 @@ msgstr "สำเร็จ"
 #, fuzzy
 msgid "Access token"
 msgstr "โทเค็นการเข้าถึง"
+
+msgid "Accessible"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ja, lv,
 # ru, uk]
@@ -2599,6 +2653,9 @@ msgstr ""
 "เครื่องหมายจุลภาคจะแยกค่าเป็นหลายรายการ "
 "หากต้องการใส่เครื่องหมายจุลภาคภายในค่า ให้ครอบด้วยเครื่องหมายคำพูดคู่: "
 "\"San Francisco, CA\""
+
+msgid "Add condition"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk]
@@ -3037,11 +3094,6 @@ msgstr "แดชบอร์ดที่ได้รับผลกระทบ
 #, fuzzy
 msgid "Affected Datasets"
 msgstr "ชุดข้อมูลที่ได้รับผลกระทบ"
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "Affected semantic views"
-msgstr "มุมมองเชิงความหมายที่ได้รับผลกระทบ"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
@@ -3550,19 +3602,14 @@ msgstr "ตามลำดับตัวอักษร"
 msgid "Already at this version"
 msgstr "เป็นเวอร์ชันนี้อยู่แล้ว"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-#, fuzzy
 msgid ""
 "Also known as a box and whisker plot, this visualization compares the "
 "distributions of a related metric across multiple groups. The box in the "
 "middle emphasizes the mean, median, and inner 2 quartiles. The whiskers "
-"around each box visualize the min, max, range, and outer 2 quartiles."
+"around each box visualize the min, max, range, and outer 2 quartiles. "
+"Switch to the violin style to also show the full shape of each "
+"distribution."
 msgstr ""
-"หรือที่รู้จักกันในชื่อแผนภูมิกล่องและหนวด "
-"การแสดงผลนี้เปรียบเทียบการกระจายของตัวชี้วัดที่เกี่ยวข้องในหลายกลุ่ม "
-"กล่องตรงกลางเน้นค่าเฉลี่ย ค่ามัธยฐาน และควอร์ไทล์ภายใน 2 ค่า หนวดรอบๆ "
-"กล่องแต่ละกล่องแสดงค่าต่ำสุด ค่าสูงสุด ช่วง และควอร์ไทล์ภายนอก 2 ค่า"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -3606,6 +3653,16 @@ msgstr "เกิดข้อผิดพลาด"
 #, fuzzy, python-format
 msgid "An alert named \"%(name)s\" already exists"
 msgstr "มีการแจ้งเตือนชื่อ \"%(name)s\" อยู่แล้ว"
+
+msgid ""
+"An alert or report uses this semantic view. Remove or repoint it before "
+"archiving the view."
+msgstr ""
+
+msgid ""
+"An archived semantic view has the same name and definition. Restore it "
+"from Recently Archived, or delete it permanently."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -4009,6 +4066,10 @@ msgstr ""
 #, fuzzy, python-format
 msgid "An error occurred while importing %s: %s"
 msgstr "เกิดข้อผิดพลาดขณะนำเข้า %s: %s"
+
+#, python-format
+msgid "An error occurred while importing CSS templates: %s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
@@ -4548,6 +4609,9 @@ msgstr "ใช้ตัวกรอง"
 msgid "Apply another dashboard filter"
 msgstr "ใช้ตัวกรองแดชบอร์ดอื่น"
 
+msgid "Apply conditional color formatting to columns"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk]
 #, fuzzy
@@ -4631,6 +4695,18 @@ msgstr "เก็บถาวรแผนภูมิที่เลือกห
 msgid "Archive selected dashboards?"
 msgstr "เก็บถาวรแดชบอร์ดที่เลือกหรือไม่?"
 
+#, python-format
+msgid ""
+"Archive the other semantic view, %s? You can restore it from Recently "
+"Archived."
+msgid_plural ""
+"Archive the other semantic views, %s? You can restore them from Recently "
+"Archived."
+msgstr[0] ""
+
+msgid "Archive the other semantic views?"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "Archived"
@@ -4641,10 +4717,10 @@ msgstr "เก็บถาวรแล้ว"
 msgid "Archived %s item(s)"
 msgstr "เก็บถาวร %s รายการแล้ว"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid "Archived %s item(s); permanently deleted %s semantic view(s)"
-msgstr "เก็บถาวร %s รายการแล้ว ลบมุมมองเชิงความหมาย %s รายการอย่างถาวรแล้ว"
+#, python-format
+msgid "Archived %s semantic view"
+msgid_plural "Archived %s semantic views"
+msgstr[0] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -4666,6 +4742,12 @@ msgstr "ต้องกู้คืนรายการที่เก็บถ
 #, fuzzy, python-format
 msgid "Archived: %s"
 msgstr "เก็บถาวรแล้ว: %s"
+
+msgid ""
+"Archiving is blocked while an alert or report uses a selected semantic "
+"view. Charts and dashboards on archived semantic views show an error "
+"until the views are restored."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -5492,12 +5574,21 @@ msgstr ""
 "                ตามค่าต่ำสุด/สูงสุดของข้อมูล โปรดทราบว่าฟีเจอร์นี้จะขยาย\n"
 "                ช่วงแกนเท่านั้น ไม่สามารถลดขอบเขตข้อมูลได้"
 
+msgid "Box"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
 #, fuzzy
 msgid "Box Plot"
 msgstr "แผนภูมิกล่อง"
+
+msgid ""
+"Box shows quartiles and whiskers. Violin also draws the shape of each "
+"distribution as a smoothed curve, which reveals clusters and multiple "
+"peaks that a box can hide."
+msgstr ""
 
 msgid "Break"
 msgstr ""
@@ -5727,6 +5818,9 @@ msgstr "แม่แบบ CSS"
 msgid "CSS template not found."
 msgstr "ไม่พบแม่แบบ CSS"
 
+msgid "CSS template parameters are invalid."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh,
 # zh_TW]
@@ -5739,6 +5833,12 @@ msgstr "แม่แบบ CSS"
 #, fuzzy
 msgid "CSS templates could not be deleted."
 msgstr "ไม่สามารถลบแม่แบบ CSS ได้"
+
+msgid "CSS templates could not be imported."
+msgstr ""
+
+msgid "CSS templates imported"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ja, lv,
 # ru, uk]
@@ -5847,6 +5947,18 @@ msgstr "แคชแล้ว"
 #, fuzzy, python-format
 msgid "Cached %s"
 msgstr "แคชแล้ว %s"
+
+#, python-format
+msgid "Cached %s, expires %s"
+msgstr ""
+
+#, python-format
+msgid "Cached %s, no expiry set"
+msgstr ""
+
+#, python-format
+msgid "Cached data: up to %s old"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
@@ -5964,6 +6076,9 @@ msgstr ""
 #, fuzzy
 msgid "Cannot access the query"
 msgstr "ไม่สามารถเข้าถึงคำค้นหาได้"
+
+msgid "Cannot archive semantic views"
+msgstr ""
 
 #, python-format
 msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
@@ -6090,6 +6205,9 @@ msgstr "คาร์โตไดอะแกรม"
 #, fuzzy
 msgid "Catalog"
 msgstr "แคตาล็อก"
+
+msgid "Catalog name"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -6892,6 +7010,9 @@ msgstr "เลือกแผนภูมิสำหรับแสดงบน
 #, fuzzy
 msgid "Choose a chart or dashboard not both"
 msgstr "เลือกแผนภูมิหรือแดชบอร์ด ไม่ใช่ทั้งสองอย่าง"
+
+msgid "Choose a data connection to browse schemas, tables, and views."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
@@ -8684,6 +8805,11 @@ msgstr ""
 "การลบอาจทำให้แผนภูมิและแดชบอร์ดเสียหาย"
 
 msgid ""
+"Could not check which charts and dashboards use this semantic view. "
+"Archiving it may make them unavailable."
+msgstr ""
+
+msgid ""
 "Could not check which charts will be removed. Restoring may remove charts"
 " added after this version."
 msgstr ""
@@ -9170,6 +9296,9 @@ msgstr "ปีปัจจุบัน"
 msgid "Currently rendered: %s"
 msgstr "แสดงผลปัจจุบัน: %s"
 
+msgid "Curve smoothness"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -9494,6 +9623,11 @@ msgstr "ฟ้าอมเขียวเข้ม"
 #, fuzzy
 msgid "Dark mode"
 msgstr "โหมดมืด"
+
+msgid ""
+"Dark mode is turned off by the THEME_DARK configuration setting, so a "
+"system dark theme would have no effect"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, ko, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk,
@@ -10053,6 +10187,13 @@ msgstr "ฐานข้อมูล"
 #, fuzzy
 msgid "Dataset"
 msgstr "ชุดข้อมูล"
+
+#, python-format
+msgid ""
+"Dataset \"%(name)s\" already exists in Recently Archived. Restore it to "
+"use the existing dataset, or delete it permanently before creating a new "
+"dataset with the same name."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, ru, sk, sl, uk]
@@ -11071,17 +11212,6 @@ msgstr ""
 "แต่อาจไม่สามารถใช้งานได้อีกต่อไป"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid ""
-"Deleting this semantic layer also permanently deletes any semantic views "
-"it contains. This cannot be undone. The affected views could not be "
-"listed."
-msgstr ""
-"การลบเลเยอร์เชิงความหมายนี้จะลบมุมมองเชิงความหมายทั้งหมดที่อยู่ในเลเยอร์นี้อย่างถาวรด้วย"
-" ไม่สามารถยกเลิกการดำเนินการนี้ได้ "
-"ไม่สามารถแสดงรายการมุมมองที่ได้รับผลกระทบได้"
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
 "Deletion is blocked by %s dependent assets (%s archived). Remove or "
@@ -11128,6 +11258,9 @@ msgstr "วิธีการส่ง"
 #, fuzzy
 msgid "Density"
 msgstr "ความหนาแน่น"
+
+msgid "Density requires numeric values"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -11627,6 +11760,9 @@ msgstr "กระจายตาม"
 msgid "Distribution"
 msgstr "การกระจาย"
 
+msgid "Distribution style"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -11712,6 +11848,9 @@ msgstr "ดาวน์โหลดเป็นรูปภาพ"
 #, fuzzy
 msgid "Download is on the way"
 msgstr "กำลังดาวน์โหลด"
+
+msgid "Download reason"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
@@ -11822,6 +11961,11 @@ msgstr "วาดเส้นแบ่งสำหรับขีดแกน y 
 #, fuzzy
 msgid "Draw split lines for the main value axis ticks."
 msgstr "วาดเส้นแบ่งสำหรับเครื่องหมายขีดของแกนค่าหลัก"
+
+msgid ""
+"Draws a narrow box plot inside each violin to mark the median and "
+"quartiles."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -12002,17 +12146,19 @@ msgstr ""
 "ค่าหมดเวลา 0 หมายความว่าแคชไม่มีวันหมดอายุ และ -1 จะข้ามแคช "
 "โปรดทราบว่าค่านี้จะใช้ค่าหมดเวลาสากลหากไม่ได้กำหนดไว้"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
-#, fuzzy
 msgid ""
-"Duration (in seconds) of the caching timeout for this chart. Set to -1 to"
-" bypass the cache. Note this defaults to the dataset's timeout if "
-"undefined."
+"Duration (in seconds) of the caching timeout for charts of this dataset. "
+"A timeout of 0 indicates that the cache never expires, and -1 bypasses "
+"the cache. Note this defaults to the database's timeout, then the global "
+"timeout if undefined."
 msgstr ""
-"ระยะเวลา (เป็นวินาที) ของการหมดเวลาแคชสำหรับแผนภูมินี้ ตั้งค่าเป็น -1 "
-"เพื่อข้ามแคช "
-"โปรดทราบว่าค่านี้จะใช้ค่าหมดเวลาของชุดข้อมูลหากไม่ได้กำหนดไว้"
+
+msgid ""
+"Duration (in seconds) of the caching timeout for this chart. A timeout of"
+" 0 indicates that the cache never expires, and -1 bypasses the cache. "
+"Note this defaults to the dataset's timeout, then the database's timeout,"
+" then the global timeout if undefined."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -13640,6 +13786,13 @@ msgstr "ส่งออกเป็น PDF"
 #, fuzzy
 msgid "Export cancelled"
 msgstr "ยกเลิกการส่งออกแล้ว"
+
+msgid ""
+"Export cannot re-execute scripts that modify data or schema, opaque "
+"control-flow blocks on any engine, or BigQuery statements that cannot be "
+"fully parsed. Export stored results instead; if unavailable, run a "
+"standalone read-only query to export the data."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
@@ -15553,6 +15706,9 @@ msgstr "เส้นทาง HTTP"
 msgid "HTTPS will be used to connect to the Druid SQL endpoint."
 msgstr ""
 
+msgid "HTTPS will be used to connect to the Trino coordinator."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #. do-not-translate
@@ -16000,6 +16156,9 @@ msgstr "ละเว้นตำแหน่งที่เป็น null"
 msgid "Ignore time"
 msgstr "ละเว้นเวลา"
 
+msgid "Ignore unrecognized fields and import the rest"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -16034,6 +16193,9 @@ msgstr "นำเข้า"
 #, fuzzy, python-format
 msgid "Import %s"
 msgstr "นำเข้า %s"
+
+msgid "Import CSS templates"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, lv, ru,
 # uk]
@@ -16111,6 +16273,17 @@ msgstr "นำเข้าธีม"
 #, fuzzy
 msgid "Imported"
 msgstr "นำเข้าแล้ว"
+
+#, python-format
+msgid "Imported %(num)d CSS template"
+msgid_plural "Imported %(num)d CSS templates"
+msgstr[0] ""
+
+#, python-format
+msgid ""
+"Imported, but skipped fields not recognized by this version of Superset: "
+"%s"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk]
@@ -16663,6 +16836,10 @@ msgstr "ลองจิจูด/ละติจูดไม่ถูกต้�
 msgid "Invalid metric object: %(metric)s"
 msgstr "ออบเจกต์เมตริกไม่ถูกต้อง: %(metric)s"
 
+#, python-format
+msgid "Invalid metric or column: %(error)s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -16994,6 +17171,9 @@ msgstr ""
 "ไม่รองรับเทมเพลต Jinja ในการแปลงค่าพาร์ทิชัน "
 "การแปลงจะถูกประเมินในบริบทและเวลาที่แตกต่างจากคิวรีของแผนภูมิ "
 "ดังนั้นเทมเพลตจะไม่แสดงผลในลักษณะเดียวกัน"
+
+msgid "Join"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
@@ -18307,12 +18487,6 @@ msgstr ""
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
-msgid "Manage your databases"
-msgstr "จัดการฐานข้อมูลของคุณ"
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
-#, fuzzy
 msgid "Mandatory"
 msgstr "จำเป็น"
 
@@ -19457,6 +19631,13 @@ msgstr "ตัวคูณ"
 msgid "Multiplier for hexagon elevation"
 msgstr ""
 
+#, python-format
+msgid ""
+"Multiplies the automatically chosen kernel bandwidth. Higher values give "
+"a smoother curve; lower values follow the data more closely. Must be "
+"between %s and %s."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -19550,6 +19731,9 @@ msgid "Name"
 msgstr "ชื่อ"
 
 msgid "Name a group of items at this level."
+msgstr ""
+
+msgid "Name cannot consist of whitespace only."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
@@ -19967,18 +20151,6 @@ msgstr "ไม่พบข้อมูล"
 msgid "No data in file"
 msgstr "ไม่มีข้อมูลในไฟล์"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, es,
-# ja, lv, mi, ru, sk, uk]
-#, fuzzy
-msgid "No databases available"
-msgstr "ไม่มีฐานข้อมูลที่ใช้งานได้"
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
-#, fuzzy
-msgid "No databases match your search"
-msgstr "ไม่มีฐานข้อมูลที่ตรงกับการค้นหาของคุณ"
-
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
 #, fuzzy
@@ -20228,6 +20400,10 @@ msgid ""
 msgstr ""
 "ไม่มีเลเยอร์เชิงความหมายให้คุณใช้งาน "
 "โปรดขอให้ผู้ดูแลระบบตั้งค่าเลเยอร์เชิงความหมายหรือให้สิทธิ์การเข้าถึงแก่คุณ"
+
+#, python-format
+msgid "No semantic views were archived because alerts or reports depend on %s."
+msgstr ""
 
 #, python-format
 msgid "No semantic views were deleted because other assets depend on %s."
@@ -20989,6 +21165,11 @@ msgstr "สามารถใช้ได้เฉพาะที่อยู่
 msgid "Only exact match is available for non-string columns."
 msgstr "มีเฉพาะการจับคู่แบบตรงทั้งหมดสำหรับคอลัมน์ที่ไม่ใช่ข้อความ"
 
+msgid ""
+"Only needed when the server uses a private CA or a self-signed "
+"certificate. Paste the CA_BUNDLE contents."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
 #, fuzzy
@@ -21283,6 +21464,9 @@ msgstr ""
 "และไปทางสีค่าสูงสำหรับค่าที่สูงกว่า แทนที่จะเป็นสีเดียวที่จางเข้าและออก "
 "สำหรับ % ของคอลัมน์ที่ใช้ผลรวมของคอลัมน์ "
 "จุดกึ่งกลางที่คำนวณได้ต้องอยู่ภายในช่วงสีด้วย มิฉะนั้นกฎจะใช้สีเดียว"
+
+msgid "Optional: CA certificate (PEM)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
@@ -21718,6 +21902,11 @@ msgid ""
 msgstr ""
 "ยังไม่ได้ยืนยันการตัดพาร์ทิชันบน %(mapped)s "
 "ดูตัวอย่างการแปลงค่าเพื่อตรวจสอบ"
+
+msgid ""
+"Partition time-series options are not yet supported on semantic views. "
+"Choose \"Not Time Series\" or use a Line or Bar chart."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -23489,6 +23678,9 @@ msgstr "ลบธีมเริ่มต้นของระบบ"
 msgid "Remove color mapping"
 msgstr "ลบการแมปสี"
 
+msgid "Remove condition"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 #, fuzzy
@@ -24132,6 +24324,9 @@ msgstr "รีเซ็ตรหัสผ่าน %(app_name)s ของคุ�
 #, fuzzy
 msgid "Resize"
 msgstr "ปรับขนาด"
+
+msgid "Resize column"
+msgstr ""
 
 #, python-format
 msgid "Resize widget from the %s corner"
@@ -25562,6 +25757,9 @@ msgstr "ค้นหาคอลัมน์..."
 msgid "Search editors"
 msgstr "ค้นหาผู้แก้ไข"
 
+msgid "Search groups"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 #, fuzzy
@@ -25574,11 +25772,17 @@ msgstr "ค้นหาในตัวกรอง"
 msgid "Search metrics by key or label"
 msgstr "ค้นหาเมตริกและคอลัมน์"
 
+msgid "Search rules"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, lv, ru,
 # uk]
 #, fuzzy
 msgid "Search tags"
 msgstr "ค้นหาแท็ก"
+
+msgid "Search users"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, lv, ru,
 # uk]
@@ -25598,11 +25802,29 @@ msgstr "ค้นหา..."
 msgid "Searches all text fields: Name, Description, Database & Schema"
 msgstr "ค้นหาในช่องข้อความทั้งหมด: ชื่อ คำอธิบาย ฐานข้อมูล และสคีมา"
 
+msgid "Searches first name, last name, username and email"
+msgstr ""
+
+msgid "Searches name, description, group key and clause"
+msgstr ""
+
+msgid "Searches name, label and description"
+msgstr ""
+
+msgid "Searches username, first name, last name and email"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, ko, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
 msgid "Second"
 msgstr "วินาที"
+
+msgid "Second column"
+msgstr ""
+
+msgid "Second operator"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -25791,6 +26013,9 @@ msgstr "เลือกคอลัมน์"
 #, fuzzy
 msgid "Select a dashboard"
 msgstr "เลือกแดชบอร์ด"
+
+msgid "Select a data connection"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, es, fa,
 # fr, ja, lv, mi, ru, sl, uk]
@@ -26117,6 +26342,9 @@ msgstr "เลือกผู้แก้ไข"
 #, fuzzy
 msgid "Select file"
 msgstr "เลือกไฟล์"
+
+msgid "Select files"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
@@ -26606,6 +26834,9 @@ msgstr[0] ""
 "แหล่งข้อมูลเชิงความหมายถูกใช้งานโดยสินทรัพย์ที่เกี่ยวข้อง %(count)s "
 "รายการ และไม่สามารถลบได้"
 
+msgid "Semantic view"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
 # zh_TW]
@@ -26618,6 +26849,9 @@ msgstr "ไม่สามารถสร้างชุดข้อมูลไ
 #, fuzzy
 msgid "Semantic view could not be deleted."
 msgstr "ไม่สามารถลบแม่แบบ CSS ได้"
+
+msgid "Semantic view could not be restored."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, tr, uk, zh,
@@ -26664,6 +26898,9 @@ msgstr "มุมมองเชิงความหมาย"
 #, fuzzy
 msgid "Semantic views cannot enforce guest row-level security rules."
 msgstr "มุมมองเชิงความหมายไม่สามารถบังคับใช้กฎความปลอดภัยระดับแถวสำหรับผู้เยี่ยมชมได้"
+
+msgid "Semantic views in this layer"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -27331,6 +27568,9 @@ msgstr ""
 msgid "Show info tooltip"
 msgstr "แสดงคำอธิบายเพิ่มเติม"
 
+msgid "Show inner box"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -27705,6 +27945,9 @@ msgstr "จำเป็นต้องระบุการข้ามแถว
 #, fuzzy
 msgid "Skip spaces after delimiter"
 msgstr "ข้ามช่องว่างหลังตัวคั่น"
+
+msgid "Skip to main content"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, fr, ja,
 # lv, ru, sk, uk]
@@ -28828,6 +29071,11 @@ msgstr "Superset พบข้อผิดพลาดขณะรันคำส
 msgid "Superset encountered an unexpected error."
 msgstr "Superset พบข้อผิดพลาดที่ไม่คาดคิด"
 
+msgid ""
+"Superset needs at least one active administrator, and this is the last "
+"one."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -29559,6 +29807,22 @@ msgstr ""
 msgid "The Length filter requires a numeric value."
 msgstr "ตัวกรองความยาวต้องใช้ค่าตัวเลข"
 
+#, python-format
+msgid ""
+"The PDF shows %s of %s columns. Use CSV or Excel export to get all the "
+"data."
+msgstr ""
+
+#, python-format
+msgid ""
+"The PDF shows %s of %s rows and %s of %s columns. Use CSV or Excel export"
+" to get all the data."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s rows. Use CSV or Excel export to get all the data."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid "The SQL query mutator removed all executable statements from this query."
@@ -29591,6 +29855,17 @@ msgid ""
 "The Snowflake connection could not be established. Check the account "
 "identifier, connection address, network access, and authentication "
 "settings, then retry the import."
+msgstr ""
+
+msgid ""
+"The Trino catalog to connect to (e.g. hive, iceberg). To also set a "
+"default schema, enter it as catalog/schema (e.g. hive/sales)."
+msgstr ""
+
+msgid ""
+"The Trino server's SSL certificate could not be verified. If it was "
+"issued by a private CA or is self-signed, add the CA certificate under "
+"Root certificate."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
@@ -29692,6 +29967,15 @@ msgstr ""
 
 #, python-format
 msgid "The canvas will be restored to %s."
+msgstr ""
+
+#, python-format
+msgid ""
+"The catalog '%(catalog)s' does not exist on this Trino server. Check the "
+"Catalog name."
+msgstr ""
+
+msgid "The catalog does not exist on this Trino server. Check the Catalog name."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
@@ -30162,14 +30446,6 @@ msgstr "ระยะห่างระหว่างเซลล์ เป็�
 msgid "The draft changed since your revision; reload it."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
-# de, es, fa, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk]
-#, fuzzy
-msgid ""
-"The duration of time in seconds before the cache is invalidated. Set to "
-"-1 to bypass the cache."
-msgstr "ระยะเวลาเป็นวินาทีก่อนที่แคชจะหมดอายุ ตั้งค่าเป็น -1 เพื่อข้ามแคช"
-
 msgid ""
 "The embedded guest private key could not be read. Provide a PEM private "
 "key and its correct passphrase (leave the passphrase empty for an "
@@ -30603,6 +30879,22 @@ msgstr ""
 "จำนวนแถวที่แสดงถูกจำกัดไว้ที่ %(rows)d แถว "
 "โดยคิวรีและรายการแบบเลื่อนลงสำหรับขีดจำกัด"
 
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints."
+msgstr ""
+
+#, python-format
+msgid ""
+"The number of rows displayed is limited to %(rows)d due to memory "
+"constraints. CSV downloads rerun eligible read-only queries up to the "
+"query limit. Scripts with writes, opaque control-flow blocks on any "
+"engine, and BigQuery statements that cannot be fully parsed export only "
+"stored rows, which may remain memory-capped. Without stored results, "
+"their downloads fail."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -30817,6 +31109,14 @@ msgstr ""
 "ไม่พบคิวรีที่เชื่อมต่อกับผลลัพธ์เหล่านี้ "
 "คุณต้องเรียกใช้คิวรีต้นฉบับอีกครั้ง"
 
+msgid "The query contains no executable statements."
+msgstr ""
+
+msgid ""
+"The query contains no executable statements. Please write a query and try"
+" again."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -30869,6 +31169,11 @@ msgstr "คิวรีมีข้อผิดพลาดทางไวยา
 msgid "The query returned no data"
 msgstr "คิวรีไม่มีข้อมูลที่ส่งคืน"
 
+msgid ""
+"The query used a function (e.g. sequence()) that generated more entries "
+"than the engine allows. Reduce the range or step size."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy, python-format
@@ -30910,11 +31215,6 @@ msgid ""
 msgstr ""
 "รัศมีของจุดฟีเจอร์ในหน่วยที่ระบุด้านล่าง "
 "ขนาดที่เรนเดอร์สุดท้ายคือค่านี้คูณด้วยมาตราส่วนรัศมีจุด"
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
-#, fuzzy, python-format
-msgid "The remaining %s will be moved to Recently Archived."
-msgstr "ส่วนที่เหลืออีก %s จะถูกย้ายไปที่ \"เก็บถาวรล่าสุด\""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -31770,6 +32070,9 @@ msgid ""
 "scheduled."
 msgstr "เกิดปัญหาในการรีเฟรชแดชบอร์ดของคุณ เราจะลองอีกครั้งใน %s ตามกำหนดการ"
 
+msgid "There was an error connecting to the database"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, lv, ru,
 # uk]
 #, fuzzy
@@ -32083,6 +32386,12 @@ msgstr "เกิดปัญหาในการส่งออกแดชบ
 #, fuzzy
 msgid "There was an issue exporting the selected queries"
 msgstr "เกิดปัญหาในการส่งออกการสืบค้นที่เลือก"
+
+msgid "There was an issue exporting the selected template"
+msgstr ""
+
+msgid "There was an issue exporting the selected templates"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja, lv, ru,
 # uk]
@@ -32824,6 +33133,9 @@ msgstr ""
 "ฟิลด์นี้ใช้เป็นตัวระบุเฉพาะเพื่อแนบเมตริกกับแผนภูมิ "
 "และยังใช้เป็นนามแฝงในคำสั่ง SQL อีกด้วย"
 
+msgid "This file contains fields this version of Superset does not recognize"
+msgstr ""
+
 msgid ""
 "This file is not a supported dashboard export. Re-export the dashboard "
 "from a compatible Superset version, then retry with the new ZIP file."
@@ -33157,14 +33469,64 @@ msgstr "ส่วนนี้มีตัวเลือกที่ช่วย
 msgid "This section contains validation errors"
 msgstr "ส่วนนี้มีข้อผิดพลาดในการตรวจสอบ"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
+#, python-format
 msgid ""
-"This semantic layer has no dependent semantic views. This cannot be "
-"undone."
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic view. Open Recently Archived and delete it permanently "
+"first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"archived semantic views. Open Recently Archived and delete them "
+"permanently first."
+msgstr[0] ""
+
+#, python-format
+msgid ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic view. Delete it first."
+msgid_plural ""
+"This semantic layer cannot be deleted because it still contains %s "
+"semantic views. Delete them first."
+msgstr[0] ""
+
+msgid "This semantic layer contains no semantic views. This cannot be undone."
 msgstr ""
-"เลเยอร์เชิงความหมายนี้ไม่มีมุมมองเชิงความหมายที่เกี่ยวข้อง "
-"การดำเนินการนี้ไม่สามารถย้อนกลับได้"
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Open"
+" Recently Archived and delete it permanently before deleting the semantic"
+" layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Open Recently Archived and delete them permanently before deleting the "
+"semantic layer."
+msgstr[0] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s archived semantic view. Turn"
+" soft delete back on to delete it permanently from Recently Archived "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s archived semantic views. "
+"Turn soft delete back on to delete them permanently from Recently "
+"Archived before deleting the semantic layer."
+msgstr[0] ""
+
+#, python-format
+msgid ""
+"This semantic layer still contains %(count)s semantic view. Delete it "
+"before deleting the semantic layer."
+msgid_plural ""
+"This semantic layer still contains %(count)s semantic views. Delete them "
+"before deleting the semantic layer."
+msgstr[0] ""
+
+msgid ""
+"This semantic layer still contains semantic views. Delete them before "
+"deleting the semantic layer."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -33334,18 +33696,6 @@ msgstr ""
 #, fuzzy, python-format
 msgid "This will abort (stop) the task for all %s subscriber(s)."
 msgstr "การดำเนินการนี้จะยกเลิก (หยุด) งานสำหรับผู้ติดตามทั้งหมด %s ราย"
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
-msgid ""
-"This will also permanently delete its %s semantic view. This cannot be "
-"undone."
-msgid_plural ""
-"This will also permanently delete its %s semantic views. This cannot be "
-"undone."
-msgstr[0] ""
-"การดำเนินการนี้จะลบมุมมองเชิงความหมาย %s ที่เกี่ยวข้องอย่างถาวรด้วย "
-"ไม่สามารถย้อนกลับได้"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, pl, pt_BR, ru, sk, sl, uk]
@@ -34121,6 +34471,14 @@ msgstr "ทริกเกอร์การแจ้งเตือนเมื
 #, fuzzy
 msgid "Trigger now"
 msgstr "เรียกใช้ทันที"
+
+msgid "Trino denied access. Check that the username and password are correct."
+msgstr ""
+
+msgid ""
+"Trino requires an encrypted connection when a password is used. Turn on "
+"SSL and check that the port serves HTTPS (usually 443)."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ja, lv,
 # ru, uk]
@@ -35156,6 +35514,9 @@ msgstr "ใช้มาตราส่วนลอการิทึม"
 msgid "Use a log scale for the Y-axis"
 msgstr "ใช้มาตราส่วนลอการิทึมสำหรับแกน Y"
 
+msgid "Use a logarithmic scale for the Y axis"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -35818,6 +36179,12 @@ msgstr "วิวพอร์ต"
 msgid "Views must be a list of objects"
 msgstr "มุมมองต้องเป็นรายการของออบเจ็กต์"
 
+msgid "Violin"
+msgstr ""
+
+msgid "Violin style"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk]
 #, fuzzy
@@ -36345,6 +36712,11 @@ msgstr "เมื่อเปิดใช้งาน แกนจะแสด�
 msgid "When enabled, users are able to visualize SQL Lab results in Explore."
 msgstr "เมื่อเปิดใช้งาน ผู้ใช้จะสามารถแสดงผลลัพธ์ SQL Lab ใน Explore ได้"
 
+msgid ""
+"When grouping by a column, sort the rows by the first time series column,"
+" descending (otherwise ascending), when the table first loads."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -36788,6 +37160,9 @@ msgstr "รายการที่เกี่ยวข้องที่จะ
 msgid "Whisker/outlier options"
 msgstr "ตัวเลือก Whisker/ค่าผิดปกติ"
 
+msgid "Why are you downloading this data?"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: lv, ru, uk]
 #, fuzzy
 msgid "Why do I need to create a database?"
@@ -37029,6 +37404,9 @@ msgstr "รูปแบบแกน Y"
 #, fuzzy
 msgid "Y Axis Label"
 msgstr "ป้ายกำกับแกน Y"
+
+msgid "Y Axis Log Scale"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -37386,6 +37764,9 @@ msgstr ""
 "คุณไม่สามารถลบตัวกรองเวลาสุดท้ายได้ "
 "เนื่องจากใช้สำหรับตัวกรองช่วงเวลาในแดชบอร์ด"
 
+msgid "You cannot delete your own account."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "You do not have access to the data behind this chart (tables: %s)."
@@ -37553,6 +37934,9 @@ msgstr "คุณไม่มีสิทธิ์อ่านแท็ก"
 #, fuzzy
 msgid "You don't have permission to export images"
 msgstr "คุณไม่มีสิทธิ์อ่านแท็ก"
+
+msgid "You don't have permission to import CSS templates."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, tr, uk, zh, zh_TW]
@@ -38360,6 +38744,10 @@ msgstr[0] "ไม่สามารถลบได้ เนื่องจา�
 msgid "cannot be empty"
 msgstr "ต้องไม่ว่างเปล่า"
 
+#, python-format
+msgid "cannot exceed %s"
+msgstr ""
+
 msgid "canvases"
 msgstr ""
 
@@ -38692,6 +39080,14 @@ msgstr "deckGL"
 msgid "default"
 msgstr "ค่าเริ่มต้น"
 
+#, python-format
+msgid "density_bandwidth must be a number between %(min)s and %(max)s"
+msgstr ""
+
+#, python-format
+msgid "density_points must be an integer between %(min)s and %(max)s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -38757,6 +39153,9 @@ msgstr ""
 msgid "e.g. 5432"
 msgstr "เช่น 5432"
 
+msgid "e.g. 8080 (443 for HTTPS)"
+msgstr ""
+
 msgid "e.g. 8082 (8888 for the router)"
 msgstr ""
 
@@ -38788,6 +39187,9 @@ msgid "e.g. default"
 msgstr "เช่น default"
 
 msgid "e.g. embedded_viewer"
+msgstr ""
+
+msgid "e.g. hive or hive/sales"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
@@ -39291,6 +39693,10 @@ msgstr "มากกว่า {max} {name}"
 msgid "multi-value type icon"
 msgstr "ไอคอนประเภทหลายค่า"
 
+#, python-format
+msgid "must be at least %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -39541,6 +39947,9 @@ msgstr "คิวรี"
 msgid "query_context is invalid: %(details)s"
 msgstr ""
 
+msgid "query_context is required"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "query_context must be a JSON object"
@@ -39659,6 +40068,9 @@ msgstr "วินาที"
 #, fuzzy
 msgid "semantic layer"
 msgstr "เลเยอร์เชิงความหมาย"
+
+msgid "semantic view"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy

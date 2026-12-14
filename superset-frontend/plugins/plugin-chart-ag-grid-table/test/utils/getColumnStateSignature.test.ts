@@ -80,3 +80,15 @@ test('a function aggFunc is distinguishable from "None"', () => {
   );
   expect(customAgg).not.toEqual(none);
 });
+
+test('BigInt values in the filter model do not break the signature', () => {
+  // json-bigint can surface BigInt values (e.g. large IDs) in set filters.
+  const signature = (id: bigint) =>
+    getColumnStateSignature([{ colId: 'id' }], [], {
+      id: { filterType: 'set', values: [id] },
+    });
+
+  expect(signature(9007199254740993n)).not.toEqual(
+    signature(9007199254740995n),
+  );
+});
