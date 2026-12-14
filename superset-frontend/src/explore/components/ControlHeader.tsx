@@ -22,6 +22,7 @@ import { t } from '@apache-superset/core/translation';
 import { css, useTheme, SupersetTheme } from '@apache-superset/core/theme';
 import { FormLabel, InfoTooltip, Tooltip } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
+import { VisuallyHidden } from 'src/components/Accessibility';
 
 type ValidationError = string;
 
@@ -61,17 +62,6 @@ const iconStyles = css`
       overflow: visible;
     }
   }
-`;
-
-// Keeps the error text available to assistive technology while the visual
-// presentation stays the error icon and its tooltip.
-const screenReaderOnly = css`
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
 `;
 
 const ControlHeader: FC<ControlHeaderProps> = ({
@@ -242,13 +232,14 @@ const ControlHeader: FC<ControlHeaderProps> = ({
             </span>
           )}
         </FormLabel>
-        {/* Not a live region: controls often start invalid, so an alert
-            would announce on load. The control input references this text
+        {/* Screen-reader-only; the visual presentation stays the error icon
+            and its tooltip. Not a live region: controls often start invalid,
+            so an alert would announce on load. The control input references this text
             through aria-describedby instead. */}
         {validationErrors?.length > 0 && (
-          <span id={errorId ?? fallbackErrorId} css={screenReaderOnly}>
+          <VisuallyHidden id={errorId ?? fallbackErrorId}>
             {validationErrors.join(' ')}
-          </span>
+          </VisuallyHidden>
         )}
         {renderOptionalIcons()}
       </div>

@@ -5426,6 +5426,43 @@ test('identifies a missing alert name after the name field is blurred', async ()
   expect(nameInput).not.toHaveAttribute('aria-describedby');
 });
 
+test('does not flash a name error while typing the first character', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, false, false)} />, {
+    useRedux: true,
+  });
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /add/i })).toBeDisabled();
+  });
+  const nameInput = screen.getByPlaceholderText(/enter alert name/i);
+
+  // Records every node added to the DOM, so an error that renders for a
+  // single commit and is removed by the next one is still caught.
+  const addedText: string[] = [];
+  const observer = new MutationObserver(mutations => {
+    mutations.forEach(mutation =>
+      mutation.addedNodes.forEach(node => {
+        addedText.push(node.textContent ?? '');
+      }),
+    );
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+
+  await userEvent.type(nameInput, 'M');
+  await waitFor(() => expect(nameInput).toHaveValue('M'));
+  observer.takeRecords().forEach(mutation =>
+    mutation.addedNodes.forEach(node => {
+      addedText.push(node.textContent ?? '');
+    }),
+  );
+  observer.disconnect();
+
+  expect(addedText.some(text => text.includes('Alert name is required'))).toBe(
+    false,
+  );
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(nameInput).not.toHaveAttribute('aria-invalid');
+});
+
 test('identifies missing editors after the pre-filled editor is removed', async () => {
   render(<AlertReportModal {...generateMockedProps(false, false, false)} />, {
     useRedux: true,

@@ -626,7 +626,9 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   const [currentAlert, setCurrentAlert] = useState<AlertFormState | null>();
   const [isHidden, setIsHidden] = useState<boolean>(true);
   // Inline General errors show only once the user has touched the field, so
-  // a new alert does not open with errors.
+  // a new alert does not open with errors. They read the current values
+  // rather than validationStatus, which only catches up in an effect after
+  // render and would briefly announce a stale "required" error.
   const [touchedFields, setTouchedFields] = useState<{
     name?: boolean;
     editors?: boolean;
@@ -2576,9 +2578,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                     error={
                       currentAlert &&
                       touchedFields.name &&
-                      validationStatus[Sections.General].errors.includes(
-                        TRANSLATIONS.NAME_ERROR_TEXT,
-                      )
+                      !currentAlert.name?.length
                         ? isReport
                           ? t('Report name is required')
                           : t('Alert name is required')
@@ -2603,9 +2603,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                     error={
                       currentAlert &&
                       touchedFields.editors &&
-                      validationStatus[Sections.General].errors.includes(
-                        TRANSLATIONS.EDITORS_ERROR_TEXT,
-                      )
+                      !currentAlert.editors?.length
                         ? t('At least one editor is required')
                         : undefined
                     }
