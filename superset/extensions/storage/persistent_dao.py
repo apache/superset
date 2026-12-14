@@ -682,12 +682,19 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
                 entry.is_encrypted = encrypt
                 entry.frontend_access = access
                 # Written outright rather than left to change detection,
-                # which skips the column when the loaded copy already holds
-                # `access` but the stored row no longer does.
+                # which skips a column whose loaded copy already holds the
+                # new value even when the stored row no longer does; the
+                # payload and its access level must land together.
                 db.session.query(ExtensionStorage).filter(
                     ExtensionStorage.id == entry.id
                 ).update(
-                    {ExtensionStorage.frontend_access: access},
+                    {
+                        ExtensionStorage.value: stored_value,
+                        ExtensionStorage.value_size: new_size,
+                        ExtensionStorage.codec: codec,
+                        ExtensionStorage.is_encrypted: encrypt,
+                        ExtensionStorage.frontend_access: access,
+                    },
                     synchronize_session=False,
                 )
             else:

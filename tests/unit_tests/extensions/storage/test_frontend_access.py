@@ -524,23 +524,29 @@ def test_persistent_rest_write_rechecks_access_in_the_update(
 def test_backend_overwrite_stores_its_access_level_over_a_stale_copy(
     mock_get_ext: MagicMock, storage_app: Flask, session: Session
 ) -> None:
-    """A backend write stores its access level even when the session still
-    holds the row as it was before another writer widened it."""
+    """A backend write stores its value and access level even when the
+    session still holds the row as it was before another writer changed
+    both."""
     mock_get_ext.return_value = _extension("readwrite")
     _backend_set(storage_app, "doc", 1, "none")
     held = session.query(ExtensionStorage).filter_by(key="doc").one()
     session.query(ExtensionStorage).filter_by(id=held.id).update(
-        {ExtensionStorage.frontend_access: "read"}, synchronize_session=False
+        {
+            ExtensionStorage.frontend_access: "read",
+            ExtensionStorage.value: b"99",
+        },
+        synchronize_session=False,
     )
     assert held.frontend_access == "none"
 
-    _backend_set(storage_app, "doc", 2, "none")
+    _backend_set(storage_app, "doc", 1, "none")
 
     assert (
         session.query(ExtensionStorage.frontend_access).filter_by(id=held.id).scalar()
         == "none"
     )
     assert _rest(storage_app, "get_persistent", "doc") == (200, {"result": None})
+    assert _backend_get(storage_app, "doc") == 1
 
 
 # ── Required permission ───────────────────────────────────────────────────────
