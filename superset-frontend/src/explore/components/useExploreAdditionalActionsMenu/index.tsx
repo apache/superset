@@ -65,6 +65,7 @@ import {
 } from 'src/utils/downloadReason';
 import { openVersionHistoryPanel } from 'src/features/versionHistory/reducer';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
+import { findPermission } from 'src/utils/findPermission';
 import { canOverwriteSlice } from 'src/explore/exploreUtils/canOverwriteSlice';
 import {
   LOG_ACTIONS_CHART_DOWNLOAD_AS_IMAGE,
@@ -395,6 +396,11 @@ export const useExploreAdditionalActionsMenu = (
   const [isDropdownVisible, setIsDropdownVisible] = useState(false);
   const [dashboardSearchTerm, setDashboardSearchTerm] = useState('');
   const deferredDashboardSearchTerm = useDeferredValue(dashboardSearchTerm);
+  // Key Explore renders the chart under (`#chart-id-<key>`). Unsaved charts
+  // have no slice, so this falls back to the unsaved chart id.
+  const chartKey = useSelector<ExploreState, number | undefined>(state =>
+    state.explore ? getChartKey(state.explore) : undefined,
+  );
   const chart = useSelector<ExploreState, ChartState | undefined>(state =>
     state.explore ? state.charts?.[getChartKey(state.explore)] : undefined,
   );
@@ -436,6 +442,14 @@ export const useExploreAdditionalActionsMenu = (
   // that's gated server-side). Editing properties, however, always PUTs the
   // chart, so it additionally needs the write permission above.
   const canEditProperties = canModifySlice && canWriteChart;
+  // The generated SQL is returned only to roles with "can view query on
+  // Dashboard". Without it "View query" would open an empty modal and "Run in
+  // SQL Lab" would find no SQL to open, so both entries are left out.
+  const canViewQuery = findPermission(
+    'can_view_query',
+    'Dashboard',
+    user?.roles,
+  );
 
   const dataExportDisabled = !canDownloadCSV;
   const imageExportDisabled = !canExportImage;
@@ -814,7 +828,7 @@ export const useExploreAdditionalActionsMenu = (
           icon: <Icons.FileOutlined />,
           disabled: !canDownloadCSV,
           onClick: () => {
-            const sliceSelector = `#chart-id-${slice?.slice_id}`;
+            const sliceSelector = `#chart-id-${chartKey ?? slice?.slice_id}`;
             exportPivotExcel(
               `${sliceSelector} .pvtTable`,
               slice?.slice_name ?? t('pivoted_xlsx'),
@@ -1183,31 +1197,34 @@ export const useExploreAdditionalActionsMenu = (
     }
 
     // View query
-    menuItems.push({
-      key: MENU_KEYS.VIEW_QUERY,
-      label: (
-        <ModalTrigger
-          triggerNode={
-            <div data-test="view-query-menu-item">{t('View query')}</div>
-          }
-          modalTitle={t('View query')}
-          modalBody={
-            <ViewQueryModal
-              chartId={slice?.slice_id}
-              latestQueryFormData={latestQueryFormData as QueryFormData}
-              ownState={ownState}
-            />
-          }
-          draggable
-          resizable
-          responsive
-        />
-      ),
-      onClick: () => setIsDropdownVisible(false),
-    });
+    if (canViewQuery) {
+      menuItems.push({
+        key: MENU_KEYS.VIEW_QUERY,
+        label: (
+          <ModalTrigger
+            triggerNode={
+              <div data-test="view-query-menu-item">{t('View query')}</div>
+            }
+            modalTitle={t('View query')}
+            modalBody={
+              <ViewQueryModal
+                chartId={slice?.slice_id}
+                latestQueryFormData={latestQueryFormData as QueryFormData}
+                ownState={ownState}
+              />
+            }
+            draggable
+            resizable
+            responsive
+          />
+        ),
+        onClick: () => setIsDropdownVisible(false),
+      });
+    }
 
     // Run in SQL Lab
     if (
+      canViewQuery &&
       datasource &&
       !datasource.endsWith(`__${DatasourceType.SemanticView}`)
     ) {
@@ -1230,6 +1247,8 @@ export const useExploreAdditionalActionsMenu = (
     canDownloadCSV,
     canEditProperties,
     canModifySlice,
+    canViewQuery,
+    chartKey,
     copyLink,
     dashboards,
     dashboardMenuItems,

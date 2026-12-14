@@ -86,6 +86,15 @@ def test_find_disallowed_addresses_domain_allowlist() -> None:
     assert disallowed == ["nope@other.org"]
 
 
+def test_find_disallowed_addresses_local_and_ip_domains() -> None:
+    disallowed = find_disallowed_addresses(
+        ["me@localmailserver", "me@192.168.6.7", "nope@other.org"],
+        allowed_domains=["localmailserver", "192.168.6.7"],
+        known_emails=None,
+    )
+    assert disallowed == ["nope@other.org"]
+
+
 def test_find_disallowed_addresses_users_only() -> None:
     disallowed = find_disallowed_addresses(
         ["user@example.com", "ghost@example.com"],
@@ -195,7 +204,27 @@ def test_valid_domain_wildcard_patterns(pattern: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "pattern", ["*", "*.preset.*", "pre*set.io", "preset.*.io", "preset..*"]
+    "pattern", ["localmailserver", "192.168.6.7", "*.localmailserver"]
+)
+def test_valid_domain_single_label_and_ip_patterns(pattern: str) -> None:
+    from superset.reports.utils import EMAIL_DOMAIN_REGEX
+
+    assert EMAIL_DOMAIN_REGEX.fullmatch(pattern)
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "*",
+        "*.preset.*",
+        "pre*set.io",
+        "preset.*.io",
+        "preset..*",
+        "192.168.6",
+        "192.168.6.7.8",
+        "example.com.",
+        ".example.com",
+    ],
 )
 def test_invalid_domain_wildcard_patterns(pattern: str) -> None:
     from superset.reports.utils import EMAIL_DOMAIN_REGEX
