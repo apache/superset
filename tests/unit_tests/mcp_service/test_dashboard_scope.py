@@ -2283,3 +2283,14 @@ def test_dataset_query_windows_the_always_filtered_main_column(
     rewritten = _scoped_request(tool_name, {11: chart_form_data}, efd, table)
     assert set(_windows(rewritten)) == expected
     assert _tile_where_bounds(chart_form_data, efd, table) == expected
+
+
+def test_adhoc_column_granularity_is_skipped_not_a_crash() -> None:
+    """A non-string ``granularity_sqla`` is not a column name to window on."""
+    scope = make_scope({11: {"time_range": "Last week"}})
+    form_data = {"granularity_sqla": {"sqlExpression": "ds", "label": "ds"}}
+    with dashboard([11], chart_form_data={11: form_data}):
+        try:
+            dashboard_constraints(scope, dataset_ids={3})
+        except MCPDashboardScopeError:
+            pass

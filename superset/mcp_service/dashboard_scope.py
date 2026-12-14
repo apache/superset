@@ -836,7 +836,7 @@ def _chart_filter_time_column(
     legacy = [form_data.get("granularity") or form_data.get("granularity_sqla")]
     if efd.get("granularity_sqla") is None or efd.get("time_column") is not None:
         legacy.append(form_data.get("time_column"))
-    columns.update(column for column in legacy if column)
+    columns.update(column for column in legacy if isinstance(column, str) and column)
     column = next(iter(columns)) if len(columns) == 1 else None
     return column if isinstance(column, str) and column else None
 

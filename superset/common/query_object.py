@@ -810,6 +810,11 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             cache_dict["post_processing"] = post_processing_for_cache
         if self.time_offsets:
             cache_dict["time_offsets"] = self.time_offsets
+            # Which filters the range replaced decides the comparison columns
+            # joined onto the main result, so queries differing only here must
+            # not share a cache entry.
+            if self.time_range_targets is not None:
+                cache_dict["time_range_targets"] = sorted(self.time_range_targets)
 
         # Resolved bounds are normally excluded so a relative range ("Last 7
         # days") keeps one key as time passes; ``time_range`` stands in for them.
