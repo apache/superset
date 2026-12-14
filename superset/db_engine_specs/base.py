@@ -610,10 +610,14 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             types.Date(),
             GenericDataType.TEMPORAL,
         ),
+        # TIME (time of day, with or without a time zone) has no date part, so
+        # a date range filter on it never matches. Keep the SQLAlchemy
+        # ``Time`` type for literal handling but don't classify it as temporal.
+        # ``^timestamp`` above claims the TIMESTAMP family first.
         (
             re.compile(r"^time", re.IGNORECASE),
             types.Time(),
-            GenericDataType.TEMPORAL,
+            GenericDataType.STRING,
         ),
         (
             re.compile(r"^interval", re.IGNORECASE),
@@ -2161,6 +2165,23 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             return sql
 
         return _TRAILING_LIMIT_OFFSET.sub(r" OFFSET \2 LIMIT \1\3", sql, count=1)
+
+    @classmethod
+    def alias_unnamed_projections(cls, sql: str) -> str:
+        """
+        Make the auto-generated names of unaliased projections referenceable.
+
+        Called on a virtual dataset's rendered SQL before it is wrapped in a
+        subquery. Some engines report an unaliased expression (e.g. ``count(*)``)
+        under a display-only name such as ``_col0`` that an outer query can't
+        reference, so a dataset column synced from that name breaks every chart.
+        Engines with that behavior override this to alias such expressions with
+        the reported name. The default returns the SQL unchanged.
+
+        :param sql: The rendered SQL of a virtual dataset
+        :return: The SQL to wrap as the virtual table
+        """
+        return sql
 
     @classmethod
     def get_cte_query(cls, sql: str) -> str | None:
