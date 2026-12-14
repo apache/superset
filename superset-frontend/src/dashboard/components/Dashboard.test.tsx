@@ -436,25 +436,34 @@ const changeHash = (hash: string) =>
     window.dispatchEvent(new HashChangeEvent('hashchange'));
   });
 
-test('should open the tabs leading to a component when the URL hash changes', () => {
-  const layout = {
-    ...props.layout,
-    'TAB-target': {
-      ...newComponentFactory('TAB'),
-      id: 'TAB-target',
-      parents: ['ROOT_ID', 'TABS-parent'],
-    },
-  };
-  renderDashboard({ layout });
+test.each(['TAB-other', 'other'])(
+  'opens a changed hash ahead of active_tabs=%s',
+  activeTab => {
+    window.history.replaceState(
+      {},
+      '',
+      `/dashboard/1/?active_tabs=${activeTab}`,
+    );
+    const layout = {
+      ...props.layout,
+      'TAB-target': {
+        ...newComponentFactory('TAB'),
+        id: 'TAB-target',
+        parents: ['ROOT_ID', 'TABS-parent'],
+      },
+    };
+    renderDashboard({ layout });
 
-  changeHash('TAB-target');
+    changeHash('TAB-target');
 
-  expect(mockSetDirectPath).toHaveBeenCalledWith([
-    'ROOT_ID',
-    'TABS-parent',
-    'TAB-target',
-  ]);
-});
+    expect(mockSetDirectPath).toHaveBeenCalledWith([
+      'ROOT_ID',
+      'TABS-parent',
+      'TAB-target',
+    ]);
+    expect(mockSetDirectPath).toHaveBeenCalledTimes(1);
+  },
+);
 
 test('should ignore a URL hash that is not in the layout', () => {
   renderDashboard();
