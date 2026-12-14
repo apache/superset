@@ -27,6 +27,8 @@ import {
 } from '@superset-ui/core';
 // TODO: tests shouldn't depend on plugins
 import { sections } from '@superset-ui/chart-controls';
+import { getControlsState } from 'src/explore/store';
+import { controlPanel as timeTableControlPanel } from 'src/visualizations/TimeTable/config/controlPanel';
 import TableChartPlugin from '../../../plugins/plugin-chart-table/src';
 import { BigNumberTotalChartPlugin } from '../../../plugins/plugin-chart-echarts/src';
 import {
@@ -649,4 +651,145 @@ test('collects candlestick OHLC metrics into standardized controls', () => {
     'high_col',
     'low_col',
   ]);
+});
+
+test('switching a dataset Time-series Table to Table preserves its time filter', () => {
+  getChartControlPanelRegistry().registerValue(
+    VizType.TimeTable,
+    timeTableControlPanel,
+  );
+  getChartControlPanelRegistry().registerValue(
+    VizType.Table,
+    new TableChartPlugin().controlPanel,
+  );
+  const formData: QueryFormData = {
+    datasource: '30__table',
+    viz_type: VizType.TimeTable,
+    granularity_sqla: 'ds',
+    time_range: 'Last week',
+    metrics: ['count'],
+    adhoc_filters: [],
+  };
+  const datasource = {
+    type: 'table',
+    main_dttm_col: 'default_date',
+    columns: [
+      { column_name: 'default_date', is_dttm: true },
+      { column_name: 'ds', is_dttm: true },
+    ],
+    metrics: [{ metric_name: 'count', expression: 'count(*)' }],
+  };
+  const sourceState = { form_data: formData, datasource, controls: {} };
+  const { controlsState } = new StandardizedFormData(formData).transform(
+    VizType.Table,
+    {
+      ...sourceState,
+      controls: getControlsState(sourceState, formData),
+    },
+  );
+
+  expect(controlsState.adhoc_filters.value).toEqual([
+    expect.objectContaining({
+      clause: 'WHERE',
+      subject: 'ds',
+      operator: 'TEMPORAL_RANGE',
+      comparator: 'Last week',
+      expressionType: 'SIMPLE',
+    }),
+  ]);
+});
+
+test('a viz switch checks the carried-over Sort by against the new chart metrics', () => {
+  // On a semantic view, Sort by may name only a metric the chart queries. The
+  // controls are refreshed against the target chart's form data, not the
+  // source chart's.
+  getChartControlPanelRegistry().registerValue('sort_source', {
+    controlPanelSections: [
+      {
+        label: 'query',
+        controlSetRows: [
+          ['metrics'],
+          ['percent_metrics'],
+          ['timeseries_limit_metric'],
+        ],
+      },
+    ],
+  });
+  getChartControlPanelRegistry().registerValue('sort_target', {
+    controlPanelSections: [
+      {
+        label: 'query',
+        controlSetRows: [['metrics'], ['timeseries_limit_metric']],
+      },
+    ],
+  });
+  const formData = {
+    datasource: '7__semantic_view',
+    viz_type: 'sort_source',
+    metrics: ['a'],
+    percent_metrics: ['b'],
+    timeseries_limit_metric: 'b',
+  } as unknown as QueryFormData;
+  const datasource = {
+    id: 7,
+    type: 'semantic_view',
+    columns: [],
+    metrics: [
+      { metric_name: 'a', expression: 'a' },
+      { metric_name: 'b', expression: 'b' },
+    ],
+  };
+
+  const { formData: target, controlsState } = new StandardizedFormData(
+    formData,
+  ).transform('sort_target', { form_data: formData, controls: {}, datasource });
+
+  expect(target.percent_metrics).toBeUndefined();
+  expect(target.timeseries_limit_metric).toBe('b');
+  expect(controlsState.timeseries_limit_metric.validationErrors).toHaveLength(
+    1,
+  );
+  getChartControlPanelRegistry().remove('sort_source');
+  getChartControlPanelRegistry().remove('sort_target');
+});
+
+test('a viz switch keeps the dashboard colour context for colour controls', () => {
+  getChartControlPanelRegistry().registerValue('colour_source', {
+    controlPanelSections: [
+      { label: 'query', controlSetRows: [['metrics'], ['color_scheme']] },
+    ],
+  });
+  getChartControlPanelRegistry().registerValue('colour_target', {
+    controlPanelSections: [
+      { label: 'query', controlSetRows: [['metrics'], ['color_scheme']] },
+    ],
+  });
+  const formData = {
+    datasource: '3__table',
+    viz_type: 'colour_source',
+    metrics: ['a'],
+    dashboardId: 9,
+    dashboard_color_scheme: 'supersetColors',
+    label_colors: { a: '#fff' },
+    shared_label_colors: ['a'],
+    map_label_colors: { a: '#000' },
+    color_namespace: 'ns',
+  } as unknown as QueryFormData;
+
+  const { controlsState } = new StandardizedFormData(formData).transform(
+    'colour_target',
+    {
+      form_data: formData,
+      controls: {},
+      datasource: { id: 3, type: 'table', columns: [], metrics: [] },
+    },
+  );
+
+  expect(controlsState.color_scheme.hasDashboardColorScheme).toBe(true);
+  expect(controlsState.color_scheme.hasCustomLabelsColor).toBe(true);
+  expect(controlsState.color_scheme.sharedLabelsColors).toEqual(['a']);
+  expect(controlsState.color_scheme.mapLabelsColors).toEqual({ a: '#000' });
+  expect(controlsState.color_scheme.colorNamespace).toBe('ns');
+  getChartControlPanelRegistry().remove('colour_source');
+  getChartControlPanelRegistry().remove('colour_target');
 });

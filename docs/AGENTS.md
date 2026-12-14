@@ -23,10 +23,10 @@ This guide helps LLMs work with the Apache Superset documentation site built wit
 
 ## 📍 Current Directory Context
 
-You are currently in the `/docs` subdirectory of the Apache Superset repository. When referencing files from the main codebase, use `../` to access the parent directory.
+This guide covers the `docs/` subdirectory of the Apache Superset repository. Run the commands below from `docs/`, and reach the main codebase from there with `../`.
 
 ```
-/Users/evan_1/GitHub/superset/     # Main repository root
+superset/                          # Main repository root
 ├── superset/                      # Python backend code
 ├── superset-frontend/             # React/TypeScript frontend
 └── docs/                         # Documentation site (YOU ARE HERE)
@@ -681,7 +681,7 @@ FEATURE_FLAGS = {
 
 ### Cross-Referencing Pattern
 
-The following paths are relative to this guide (`docs/DOCS_CLAUDE.md`).
+The following paths are relative to this guide (`docs/AGENTS.md`).
 Recalculate the prefix from the file being edited instead of copying it
 unchanged.
 
