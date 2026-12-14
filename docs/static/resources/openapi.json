@@ -5516,6 +5516,11 @@
             "description": "A string representing the anchor.",
             "type": "string"
           },
+          "chartStates": {
+            "description": "An object mapping chart ids to their client-side state, such as table sort order, so the rendered screenshot matches the dashboard.",
+            "nullable": true,
+            "type": "object"
+          },
           "dataMask": {
             "additionalProperties": {},
             "description": "An object representing the data mask.",
