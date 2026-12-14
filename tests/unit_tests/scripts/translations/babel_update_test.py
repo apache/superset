@@ -409,3 +409,73 @@ def test_the_trailing_line_strip_keeps_the_last_entry_intact(
             f"{path.name} must end with its last entry intact and no trailing "
             f"blank line; the strip removed the wrong line:\n{text[-80:]!r}"
         )
+
+
+def _run_with_extracted_date(tmp_path: Path, committed: str | None) -> str:
+    """Run the real script with real msgcat; pybabel extract stamps a new date."""
+    _require_msgcat()
+    root = tmp_path / "repo"
+    script = _stage_script(root)
+    pot = root / "superset" / "translations" / "messages.pot"
+    if committed is not None:
+        pot.write_text(committed, encoding="utf-8")
+
+    extracted = (
+        'msgid ""\nmsgstr ""\n'
+        '"POT-Creation-Date: 2030-01-02 03:04+0000\\n"\n'
+        '"Content-Type: text/plain; charset=utf-8\\n"\n\n'
+        'msgid "zebra"\nmsgstr ""\n'
+    )
+    stub_dir = tmp_path / "bin"
+    stub_dir.mkdir()
+    _add_interpreter_shims(stub_dir)
+    pybabel = stub_dir / "pybabel"
+    pybabel.write_text(
+        "#!/bin/bash\n"
+        'if [ "$1" = "extract" ]; then\n'
+        "  while [ $# -gt 0 ]; do\n"
+        f'    if [ "$1" = "-o" ]; then printf \'%s\' \'{extracted}\' > "$2"; fi\n'
+        "    shift\n"
+        "  done\n"
+        "fi\n"
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    pybabel.chmod(pybabel.stat().st_mode | stat.S_IEXEC)
+
+    bash = shutil.which("bash")
+    msgcat = shutil.which("msgcat")
+    assert bash, "bash is required to run the script under test"
+    assert msgcat, "guaranteed present by _require_msgcat above"
+    proc = subprocess.run(  # noqa: S603
+        [bash, str(script)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={
+            "PATH": f"{stub_dir}:{Path(msgcat).parent}:/usr/bin:/bin",
+            "HOME": str(tmp_path),
+        },
+    )
+    assert proc.returncode == 0, f"script failed: {proc.stderr}"
+    return pot.read_text(encoding="utf-8")
+
+
+def test_regenerating_keeps_the_committed_creation_date(tmp_path: Path) -> None:
+    """A fresh timestamp on every run made every two regenerating branches conflict."""
+    committed = (
+        'msgid ""\nmsgstr ""\n'
+        '"POT-Creation-Date: 2020-05-06 07:08+0000\\n"\n'
+        '"Content-Type: text/plain; charset=utf-8\\n"\n'
+    )
+    pot = _run_with_extracted_date(tmp_path, committed)
+
+    assert '"POT-Creation-Date: 2020-05-06 07:08+0000\\n"' in pot, pot
+    assert "2030-01-02" not in pot, pot
+    assert 'msgid "zebra"' in pot, pot
+
+
+def test_a_first_extraction_keeps_its_own_creation_date(tmp_path: Path) -> None:
+    pot = _run_with_extracted_date(tmp_path, None)
+
+    assert '"POT-Creation-Date: 2030-01-02 03:04+0000\\n"' in pot, pot

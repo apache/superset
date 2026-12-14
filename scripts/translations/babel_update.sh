@@ -40,6 +40,11 @@ cat <<'EOF'> "$LICENSE_TMP"
 EOF
 
 cd $ROOT_DIR
+# Extraction stamps POT-Creation-Date with the current time. Kept as committed,
+# the header only changes when someone edits it, so two branches that both
+# regenerate the template no longer conflict on that one line.
+POT_CREATION_DATE=$(grep -m1 '^"POT-Creation-Date: ' superset/translations/messages.pot 2>/dev/null)
+
 # --add-comments=i18n:: carry translator context from the source into the
 # catalogs. A comment tagged `i18n:` on the line above a translatable call is
 # extracted as a `#. i18n: ...` comment on that entry, and (like the
@@ -67,6 +72,14 @@ msgcat --sort-output --no-wrap --no-location superset/translations/messages.pot 
 
 cat $LICENSE_TMP superset/translations/messages.pot > messages.pot.tmp \
   && mv messages.pot.tmp superset/translations/messages.pot
+
+if [ -n "$POT_CREATION_DATE" ]; then
+  POT_CREATION_DATE="$POT_CREATION_DATE" awk '
+    !done && /^"POT-Creation-Date: / { print ENVIRON["POT_CREATION_DATE"]; done = 1; next }
+    { print }
+  ' superset/translations/messages.pot > messages.pot.tmp \
+    && mv messages.pot.tmp superset/translations/messages.pot || exit 1
+fi
 
 # Stamp do-not-translate msgids (superset/translations/do-not-translate.txt) with
 # a `#. do-not-translate` extracted comment. Extracted comments
