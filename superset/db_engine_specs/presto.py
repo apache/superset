@@ -1150,9 +1150,11 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
             *cls.get_database_custom_errors(database_name).items(),
             *cls.custom_errors.items(),
         ]:
-            if message and regex.search(raw_message):
-                for name in MESSAGE_PLACEHOLDER_REGEX.findall(str(message)):
+            if regex.search(raw_message):
+                # the first match is the one the base class formats
+                for name in MESSAGE_PLACEHOLDER_REGEX.findall(str(message or "")):
                     context.setdefault(name, "")
+                break
         return super().extract_errors(ex, context, database_name)
 
     @classmethod
@@ -1393,6 +1395,7 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
                 to_process.append((get_children(column)[0], level + 1))
 
                 # unnest array objects data into new rows
+                malformed = 0
                 i = 0
                 while i < len(data):
                     row = data[i]
@@ -1402,9 +1405,7 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
                             row[name] = values = destringify(values)
                         except ValueError:
                             # leave a cell that isn't valid JSON as it is
-                            logger.warning(
-                                "Unable to parse ARRAY value in column %s", name
-                            )
+                            malformed += 1
                             values = None
                     if values:
                         # how many extra rows we need to unnest the data?
@@ -1428,6 +1429,13 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
 
                     i += 1
 
+                if malformed:
+                    logger.warning(
+                        "Unable to parse %d ARRAY value(s) in column %s",
+                        malformed,
+                        name,
+                    )
+
             if column["type"] and column["type"].startswith("ROW("):
                 # expand columns; we append them to the left so they are added
                 # immediately after the parent
@@ -1436,6 +1444,7 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
                 expanded_columns.extend(expanded)
 
                 # expand row objects into new columns
+                malformed = 0
                 for row in data:
                     values = row.get(name) or []
                     if isinstance(values, str):
@@ -1443,14 +1452,19 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
                             values = cast(Optional[list[Any]], destringify(values))
                         except ValueError:
                             # leave a cell that isn't valid JSON as it is
-                            logger.warning(
-                                "Unable to parse ROW value in column %s", name
-                            )
+                            malformed += 1
                             values = None
                         else:
                             row[name] = values
                     for value, col in zip(values or [], expanded, strict=False):
                         row[col["column_name"]] = value
+
+                if malformed:
+                    logger.warning(
+                        "Unable to parse %d ROW value(s) in column %s",
+                        malformed,
+                        name,
+                    )
 
         data = [
             {k["column_name"]: row.get(k["column_name"], "") for k in all_columns}
