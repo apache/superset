@@ -20,6 +20,7 @@ import {
   type ReactNode,
   ChangeEvent,
   useMemo,
+  useRef,
   useState,
   useCallback,
   useEffect,
@@ -165,6 +166,8 @@ function PropertiesModal({
   // empty until the user asks for it: the lookup scans the event log
   const [cacheUsageLines, setCacheUsageLines] = useState<string[]>([]);
   const [cacheUsageLoading, setCacheUsageLoading] = useState(false);
+  // a ref, because a second click can arrive before the loading state renders
+  const cacheUsageRequested = useRef(false);
 
   const chartId = slice.slice_id;
   const extraFields = useMemo(
@@ -341,7 +344,11 @@ function PropertiesModal({
   };
 
   const loadCacheUsage = () => {
-    // the link is disabled meanwhile, so an older response cannot win
+    // one request at a time, so an older response cannot win
+    if (cacheUsageRequested.current) {
+      return;
+    }
+    cacheUsageRequested.current = true;
     setCacheUsageLoading(true);
     setCacheUsageLines([t('Loading...')]);
     SupersetClient.get({
@@ -359,7 +366,10 @@ function PropertiesModal({
         const { error } = await getClientErrorObject(response);
         setCacheUsageLines([t('Could not load usage data: %s', error)]);
       })
-      .finally(() => setCacheUsageLoading(false));
+      .finally(() => {
+        cacheUsageRequested.current = false;
+        setCacheUsageLoading(false);
+      });
   };
 
   // get the editors of this slice
