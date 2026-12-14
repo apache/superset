@@ -590,6 +590,18 @@ def test_empty_cached_history_retains_sql(
     assert " ".join(query.executed_sql.split()) == "SELECT 1 AS one"
 
 
+def test_comment_only_cached_history_retains_sql(
+    mocker: MockerFixture, session: Session, database: Database
+) -> None:
+    """A cache hit for comment-only SQL records the prepared SQL."""
+    mocker.patch.object(SQLExecutor, "_get_from_cache", return_value=cached_result())
+    result = database.execute("-- comment only")
+    query = session.get(Query, result.query_id)
+    assert result.status == QueryStatus.SUCCESS
+    assert result.is_cached is True
+    assert query.executed_sql == query.sql == ""
+
+
 @pytest.mark.asyncio
 async def test_expired_sqlalchemy_error_cleans_up_before_deadline(
     mocker: MockerFixture, session: Session, database: Database
