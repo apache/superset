@@ -81,6 +81,14 @@ REFUSED_METADATA = {
             "manage_dashboard_markdown",
             {"dashboard_id": 42, "add": [{"component_type": "header", "text": "X"}]},
         ),
+        (
+            "move_dashboard_component",
+            {
+                "dashboard_id": 42,
+                "component_id": "CHART-1",
+                "placement": {"target_tab": "GRID_ID"},
+            },
+        ),
     ],
 )
 @pytest.mark.asyncio
