@@ -673,6 +673,38 @@ THEME_DEFAULT = {
 }
 ```
 
+### Status and dataset-type labels
+
+The `Published`/`Draft` status label on dashboards and the `Physical`/`Virtual`
+dataset type label can be restyled with `label*` tokens, four per label
+variant (16 in total). Each variant takes `Color`, `Bg`, `BorderColor`, and
+`IconColor`:
+
+| Token prefix | Styles | Default text color | Default icon color |
+| --- | --- | --- | --- |
+| `labelPublished` | "Published" dashboard status label | `colorSuccessText` | `colorSuccess` |
+| `labelDraft` | "Draft" dashboard status label | `colorPrimaryText` | `colorPrimary` |
+| `labelDatasetPhysical` | "Physical" dataset type label | `colorPrimaryText` | `colorPrimary` |
+| `labelDatasetVirtual` | "Virtual" dataset type label | `colorPrimary` | the icon's own default |
+
+For example, `labelPublishedColor`, `labelPublishedBg`, `labelPublishedBorderColor`,
+and `labelPublishedIconColor` are the four Published tokens.
+
+The `Bg` and `BorderColor` tokens have no default value: when unset, the label
+keeps the background and border of its built-in style. All 16 tokens are
+optional.
+
+```python
+THEME_DEFAULT = {
+    "token": {
+        "labelPublishedColor": "#1b6e3c",
+        "labelPublishedBg": "#e6f4ea",
+        "labelDraftColor": "#8a5a00",
+        "labelDraftBg": "#fff4e0",
+    }
+}
+```
+
 ## Advanced Features
 
 - **System Themes**: Manage system-wide default and dark themes via UI or configuration
