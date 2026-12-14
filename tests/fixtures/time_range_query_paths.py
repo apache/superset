@@ -28,6 +28,12 @@ from pytest_mock import MockerFixture
 
 from superset.extensions import security_manager
 from superset.utils import json
+from tests.fixtures.time_range_enforcement import (
+    as_user,
+    set_limits as set_global,
+    tr,
+    use_dashboards,
+)
 
 NOW = "2026-10-21 12:00:00"
 
@@ -37,10 +43,6 @@ BAD_GLOBAL = {"schema_version": 1, "max_span": "x"}
 
 class SqlRanError(Exception):
     pass
-
-
-def set_global(mocker: MockerFixture, limits: Any) -> None:
-    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": limits})
 
 
 def make_dataset(temporal: bool = True, dataset_id: int = 7) -> Any:
@@ -110,33 +112,6 @@ def time_filter(
             "extraFormData": extra_form_data or ({key: value} if value else {}),
         },
     }
-
-
-def use_dashboards(mocker: MockerFixture, *dashboards: Any) -> Any:
-    by_id = {dashboard.id: dashboard for dashboard in dashboards}
-    return mocker.patch(
-        "superset.daos.dashboard.DashboardDAO.find_by_id",
-        side_effect=lambda model_id, **kwargs: by_id.get(model_id),
-    )
-
-
-def as_user(mocker: MockerFixture, kind: str, can_open: bool = True) -> Any:
-    """
-    ``alpha``: ``datasource_access`` on the dataset. ``rbac``: dashboard access
-    only. ``guest``: embedded guest. ``can_open``: what ``can_access_dashboard``
-    returns.
-    """
-    mocker.patch.object(security_manager, "is_guest_user", return_value=kind == "guest")
-    mocker.patch.object(security_manager, "can_access_schema", return_value=False)
-    mocker.patch.object(security_manager, "can_access", return_value=kind == "alpha")
-    mocker.patch.object(security_manager, "is_editor", return_value=False)
-    return mocker.patch.object(
-        security_manager, "can_access_dashboard", return_value=can_open
-    )
-
-
-def tr(value: str) -> dict[str, Any]:
-    return {"col": "ds", "op": "TEMPORAL_RANGE", "val": value}
 
 
 MODERN = "echarts_timeseries_line"
