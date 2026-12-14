@@ -16,6 +16,7 @@
 # under the License.
 
 import logging
+from copy import deepcopy
 from types import SimpleNamespace
 from typing import Any
 
@@ -27,6 +28,7 @@ from superset.dashboards.filter_scope import (
     derive_metadata_scopes,
     derive_scopes,
     get_chart_ids_in_scope,
+    remap_selected_layers,
 )
 from superset.utils import json
 
@@ -337,3 +339,63 @@ def test_selected_layers_ignore_charts_missing_from_the_layout() -> None:
         get_chart_ids_in_scope(scope, [9], build_chart_layout_items(POSITION_DATA))
         == []
     )
+
+
+def test_remap_selected_layers_rewrites_only_the_chart_id() -> None:
+    """The layer index is positional and must survive the chart id rewrite."""
+    container = {
+        "scope": {
+            "rootPath": ["ROOT_ID"],
+            "selectedLayers": [
+                "chart-101-layer-0",
+                "chart-101-layer-2",
+                "chart-102-layer-1",
+            ],
+        }
+    }
+
+    remap_selected_layers(container, {101: 1, 102: 2})
+
+    assert container["scope"] == {
+        "rootPath": ["ROOT_ID"],
+        "selectedLayers": ["chart-1-layer-0", "chart-1-layer-2", "chart-2-layer-1"],
+    }
+
+
+def test_remap_selected_layers_drops_layers_of_unknown_charts() -> None:
+    """A stale id could otherwise bind to an unrelated chart that reuses it."""
+    container = {"scope": {"selectedLayers": ["chart-101-layer-0", "chart-9-layer-0"]}}
+
+    remap_selected_layers(container, {101: 1})
+
+    assert container["scope"]["selectedLayers"] == ["chart-1-layer-0"]
+
+
+def test_remap_selected_layers_keeps_values_that_are_not_layer_keys() -> None:
+    container = {"scope": {"selectedLayers": ["custom", None, 7]}}
+
+    remap_selected_layers(container, {7: 1})
+
+    assert container["scope"]["selectedLayers"] == ["custom", None, 7]
+
+
+@pytest.mark.parametrize(
+    "container",
+    [
+        None,
+        {},
+        {"scope": None},
+        {"scope": "global"},
+        {"scope": {"rootPath": []}},
+        {"scope": {"selectedLayers": None}},
+    ],
+)
+def test_remap_selected_layers_leaves_scopes_without_layers_alone(
+    container: Any,
+) -> None:
+    """Cross-filter scopes can be the string ``global``, and dividers have none."""
+    expected = deepcopy(container)
+
+    remap_selected_layers(container, {1: 2})
+
+    assert container == expected

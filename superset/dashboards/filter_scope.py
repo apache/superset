@@ -125,6 +125,27 @@ def get_chart_ids_in_scope(
     ]
 
 
+def remap_selected_layers(container: Any, id_map: dict[int, int]) -> None:
+    """Rewrite the chart ids inside ``scope.selectedLayers``, in place.
+
+    Layer keys embed the chart id, so they have to follow any rewrite of the ids
+    in the layout. A key whose chart is not in ``id_map`` is dropped: left as is,
+    it could bind to an unrelated chart that owns the same id.
+    """
+    scope = container.get("scope") if isinstance(container, dict) else None
+    if not isinstance(scope, dict) or not isinstance(scope.get("selectedLayers"), list):
+        return
+
+    remapped: list[Any] = []
+    for layer_key in scope["selectedLayers"]:
+        match = LAYER_SELECTION_RE.match(str(layer_key))
+        if match is None:
+            remapped.append(layer_key)
+        elif (new_id := id_map.get(int(match.group(1)))) is not None:
+            remapped.append(f"chart-{new_id}-layer-{match.group(2)}")
+    scope["selectedLayers"] = remapped
+
+
 def get_tabs_in_scope(
     charts_in_scope: list[int],
     chart_layout_items: ChartLayoutItems,

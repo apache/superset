@@ -25,6 +25,7 @@ from superset.commands.importers.v1.utils import (
     find_existing_for_import,
 )
 from superset.daos.dashboard import DashboardDAO
+from superset.dashboards.filter_scope import remap_selected_layers
 from superset.models.dashboard import Dashboard
 from superset.subjects.models import Subject
 from superset.utils import json
@@ -173,6 +174,7 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
             native_filter["scope"]["excluded"] = [
                 id_map[old_id] for old_id in scope_excluded if old_id in id_map
             ]
+        remap_selected_layers(native_filter, id_map)
 
         charts_in_scope = native_filter.get("chartsInScope", [])
         if charts_in_scope:
@@ -180,12 +182,13 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
                 charts_in_scope, id_map, uuid_to_new_id
             )
 
-    # fix display control dataset references
+    # fix display control dataset and layer references
     for customization in (
         fixed.get("metadata", {}).get("chart_customization_config") or []
     ):
         for target in customization.get("targets") or []:
             _resolve_target_dataset_id(target, dataset_info, "Display control target")
+        remap_selected_layers(customization, id_map)
 
     fixed = update_cross_filter_scoping(fixed, id_map, uuid_to_new_id)
     return fixed
@@ -236,7 +239,7 @@ def _update_cross_filter_scope(
     id_map: dict[int, int],
     uuid_to_new_id: dict[str, int] | None = None,
 ) -> None:
-    """Update scope.excluded and chartsInScope in a cross-filter configuration.
+    """Update the chart ids held in the scope of a cross-filter configuration.
 
     Imported dashboard metadata is loosely validated, so malformed payloads may
     supply ``null`` or non-dict values where a cross-filter config is expected.
@@ -249,6 +252,7 @@ def _update_cross_filter_scope(
     if isinstance(scope, dict):
         if excluded := scope.get("excluded", []):
             scope["excluded"] = _remap_chart_ids(excluded, id_map, uuid_to_new_id)
+    remap_selected_layers(cross_filter_config, id_map)
 
     if charts_in_scope := cross_filter_config.get("chartsInScope", []):
         cross_filter_config["chartsInScope"] = _remap_chart_ids(

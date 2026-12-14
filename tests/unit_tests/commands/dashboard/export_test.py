@@ -20,6 +20,7 @@ import uuid
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
 import yaml
 
 from superset.utils import json
@@ -774,6 +775,97 @@ def test_stabilize_chart_ids_remaps_native_filter_scope() -> None:
     native_filter = result["metadata"]["native_filter_configuration"][0]
     assert native_filter["scope"]["excluded"] == [new_id]
     assert native_filter["chartsInScope"] == [new_id]
+
+
+@pytest.mark.parametrize(
+    "config_key", ["native_filter_configuration", "chart_customization_config"]
+)
+def test_stabilize_chart_ids_remaps_selected_layers(config_key: str) -> None:
+    """Layer keys embed a chart id, so they must track the stabilized id."""
+    from superset.commands.dashboard.export import stable_chart_id
+
+    chart_uuid = "812bc377-ac09-475a-8d34-a63f7f087bd7"
+    new_id = stable_chart_id(chart_uuid)
+
+    result = _export_with_chart(
+        chart_uuid,
+        392,
+        {
+            config_key: [
+                {
+                    "id": "ITEM-1",
+                    "scope": {
+                        "rootPath": ["ROOT_ID"],
+                        "excluded": [],
+                        "selectedLayers": ["chart-392-layer-1", "chart-999-layer-0"],
+                    },
+                }
+            ]
+        },
+    )
+
+    scope = result["metadata"][config_key][0]["scope"]
+    assert scope["selectedLayers"] == [f"chart-{new_id}-layer-1"]
+
+
+def test_stabilize_chart_ids_remaps_cross_filter_selected_layers() -> None:
+    """Cross-filter scopes are edited in the same tree, so they hold layers too."""
+    from superset.commands.dashboard.export import stable_chart_id
+
+    chart_uuid = "812bc377-ac09-475a-8d34-a63f7f087bd7"
+    new_id = stable_chart_id(chart_uuid)
+
+    result = _export_with_chart(
+        chart_uuid,
+        392,
+        {
+            "global_chart_configuration": {
+                "scope": {
+                    "rootPath": ["ROOT_ID"],
+                    "excluded": [],
+                    "selectedLayers": ["chart-392-layer-1"],
+                },
+            },
+        },
+    )
+
+    scope = result["metadata"]["global_chart_configuration"]["scope"]
+    assert scope["selectedLayers"] == [f"chart-{new_id}-layer-1"]
+
+
+@pytest.mark.parametrize(
+    "config_key", ["native_filter_configuration", "chart_customization_config"]
+)
+def test_selected_layers_survive_an_export_import_round_trip(config_key: str) -> None:
+    """
+    The exporter replaces the ids in the layout, so the importer can only
+    resolve a layer key when the exporter rewrote that key to the same id.
+    Remapping on one side alone leaves the selection unresolvable.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    chart_uuid = "812bc377-ac09-475a-8d34-a63f7f087bd7"
+    bundle = _export_with_chart(
+        chart_uuid,
+        392,
+        {
+            config_key: [
+                {
+                    "id": "ITEM-1",
+                    "scope": {
+                        "rootPath": ["ROOT_ID"],
+                        "excluded": [],
+                        "selectedLayers": ["chart-392-layer-1"],
+                    },
+                }
+            ]
+        },
+    )
+
+    imported = update_id_refs(bundle, {chart_uuid: 1001}, {})
+
+    scope = imported["metadata"][config_key][0]["scope"]
+    assert scope["selectedLayers"] == ["chart-1001-layer-1"]
 
 
 def test_stabilize_chart_ids_remaps_cross_filter_configuration() -> None:

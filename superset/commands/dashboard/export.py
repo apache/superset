@@ -38,6 +38,7 @@ from superset.dashboards.dataset_references import (
     coerce_dataset_id as _coerce_dataset_id,
     dashboard_dataset_ids,
 )
+from superset.dashboards.filter_scope import remap_selected_layers
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.semantic_layers.import_export import export_dashboard_references
@@ -271,22 +272,28 @@ def _stabilize_chart_ids(payload: dict[str, Any]) -> None:
             )
 
     def remap_scope(container: Any) -> None:
-        """Remap ``scope.excluded`` and ``chartsInScope`` of a filter container.
+        """Remap the chart ids a filter container holds in its scope.
 
         Shared by native filters and (global) cross-filter configuration, which
-        both denormalize the charts a filter applies to into these two lists.
+        both keep them in ``scope.excluded``, ``scope.selectedLayers`` and
+        ``chartsInScope``.
         """
         if not isinstance(container, dict):
             return
         scope = container.get("scope")
         if isinstance(scope, dict) and isinstance(scope.get("excluded"), list):
             scope["excluded"] = remap_ids(scope["excluded"])
+        remap_selected_layers(container, id_map)
         if isinstance(container.get("chartsInScope"), list):
             container["chartsInScope"] = remap_ids(container["chartsInScope"])
 
     if isinstance(metadata.get("native_filter_configuration"), list):
         for native_filter in metadata["native_filter_configuration"]:
             remap_scope(native_filter)
+
+    if isinstance(metadata.get("chart_customization_config"), list):
+        for customization in metadata["chart_customization_config"]:
+            remap_selected_layers(customization, id_map)
 
     if isinstance(metadata.get("global_chart_configuration"), dict):
         remap_scope(metadata["global_chart_configuration"])
