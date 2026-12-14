@@ -18,7 +18,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  \n"
 "Report-Msgid-Bugs-To: ted.korostiled@gmail.com\n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-10 17:38-0500\n"
 "PO-Revision-Date: 2026-04-30 22:04+0300\n"
 "Last-Translator: Danylo Korostil\n"
 "Language: uk\n"
@@ -412,6 +412,10 @@ msgstr "Повернуто записів: %(rows)d"
 
 #, python-format
 msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
 msgstr ""
 
 #. i18n: %(suggestion)s is one quoted parameter name.
@@ -5701,6 +5705,9 @@ msgstr "Загальний (одиниця на піксель при масшт
 msgid "Comparator option"
 msgstr "Параметр порівняння"
 
+msgid "Compare against"
+msgstr ""
+
 msgid ""
 "Compare multiple time series charts (as sparklines) and related metrics "
 "quickly."
@@ -5890,6 +5897,9 @@ msgstr "Не вдалося підʼєднатися. Перевірте пар�
 #, fuzzy
 msgid "Connection looks good!"
 msgstr "З'єднання працює!"
+
+msgid "Consecutive runs"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -6505,6 +6515,9 @@ msgstr "Нетипові поля недоступні в агрегованих
 
 msgid "Custom time filter plugin"
 msgstr "Нетиповий модуль фільтра часу"
+
+msgid "Custom time presets"
+msgstr ""
 
 msgid "Custom width of the screenshot in pixels"
 msgstr "Нетипова ширина знімку в пікселях"
@@ -7907,6 +7920,12 @@ msgstr ""
 "їх для групування, сегментації та деталізації даних. Вони визначають, "
 "наскільки детально зображені дані на діаграмі."
 
+msgid "Direction"
+msgstr ""
+
+msgid "Direction is required when mode is percent_change"
+msgstr ""
+
 msgid "Directional"
 msgstr "Спрямований"
 
@@ -8865,6 +8884,12 @@ msgstr "Введіть перетворення значення перед пе
 
 msgid "Enter alert name"
 msgstr "Введіть назву оповіщення"
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
+msgstr ""
 
 msgid "Enter duration in seconds"
 msgstr "Введіть тривалість у секундах"
@@ -10184,6 +10209,9 @@ msgstr "Закріплений колір"
 msgid "Fixed point radius"
 msgstr "Закріплений радіус"
 
+msgid "Fixed value"
+msgstr ""
+
 msgid "Flow"
 msgstr "Потік"
 
@@ -11317,6 +11345,9 @@ msgstr "Некоректний накопичувальний оператор: 
 msgid "Invalid currency code in saved metrics"
 msgstr "Некоректний код валюти у збережених показниках"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -11429,6 +11460,12 @@ msgstr "Некоректні ID вкладок: %(tab_ids)s"
 #, fuzzy, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "Некоректне значення часового фільтра для стовпця %(column)s"
+
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -13808,6 +13845,12 @@ msgstr "Нічого -> Стрілка"
 
 msgid "None -> None"
 msgstr "Нічого -> Нічого"
+
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21118,6 +21161,12 @@ msgstr "Успішно зроблено копію ролі."
 msgid "The role has been updated successfully."
 msgstr "Роль успішно оновлено."
 
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -22637,6 +22686,14 @@ msgstr "Цей фільтр ще не застосовано до жодної �
 msgid "This filter might be incompatible with current %s"
 msgstr "Цей фільтр може бути несумісним із поточним %s"
 
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
+
 msgid "This folder is currently empty"
 msgstr "Ця тека наразі порожня"
 
@@ -23401,6 +23458,9 @@ msgstr "Посилання запиту жетону"
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -23424,6 +23484,10 @@ msgid ""
 msgstr ""
 "Запитано забагато підзрізів. Максимально дозволена кількість — %(max)s, "
 "але було запитано %(count)s."
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -23582,6 +23646,11 @@ msgstr "Оповіщати, якщо..."
 #, fuzzy
 msgid "Trigger now"
 msgstr "Запустити зараз"
+
+msgid ""
+"Trigger only when the comparison is met for this many runs in a row. Only"
+" successful runs are counted."
+msgstr ""
 
 msgid "Trino denied access. Check that the username and password are correct."
 msgstr ""
@@ -26833,6 +26902,9 @@ msgstr "наприклад: xy12345.us-east-2.aws"
 #, fuzzy
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "напр., CI/CD Pipeline, Analytics Script"
+
+msgid "e.g., Last 5 minutes"
+msgstr ""
 
 msgid "edit mode"
 msgstr "режим редагування"

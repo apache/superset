@@ -770,6 +770,27 @@ def create_mul_alert_email_chart(request):
         cleanup_report_schedule(report_schedule)
 
 
+@pytest.fixture
+def create_consecutive_alert_email_chart():
+    chart = db.session.query(Slice).first()
+    report_schedule = create_report_notification(
+        email_target="target@email.com",
+        chart=chart,
+        report_type=ReportScheduleType.ALERT,
+        database=get_example_database(),
+        sql="SELECT 13 as metric",
+        validator_type=ReportScheduleValidatorType.OPERATOR,
+        validator_config_json=('{"op": ">", "threshold": 10, "consecutive_checks": 2}'),
+        force_screenshot=True,
+    )
+    # Short retention so the test doesn't need to jump years ahead
+    report_schedule.log_retention = 30
+    db.session.commit()
+    yield report_schedule
+
+    cleanup_report_schedule(report_schedule)
+
+
 @pytest.fixture(params=["alert1", "alert2"])
 def create_invalid_sql_alert_email_chart(request, app_context: AppContext):
     param_config = {
@@ -3488,6 +3509,46 @@ def test_prune_log_soft_time_out(bulk_delete_logs, create_report_email_dashboard
     with pytest.raises(SoftTimeLimitExceeded) as excinfo:
         AsyncPruneReportScheduleLogCommand().run()
     assert str(excinfo.value) == "SoftTimeLimitExceeded()"
+
+
+@pytest.mark.usefixtures(
+    "load_birth_names_dashboard_with_slices",
+    "create_consecutive_alert_email_chart",
+)
+@patch("superset.reports.notifications.email.send_email_smtp")
+@patch("superset.utils.screenshots.ChartScreenshot.get_screenshot")
+def test_consecutive_alert_still_fires_after_prune(
+    screenshot_mock,
+    email_mock,
+    create_consecutive_alert_email_chart,
+):
+    """
+    ExecuteReport Command: an alert needing 2 consecutive matches must still
+    fire when the first matching run is older than log_retention and the
+    nightly prune has run in between.
+    """
+    screenshot_mock.return_value = SCREENSHOT_FILE
+    report_schedule = create_consecutive_alert_email_chart
+
+    # First matching run: only 1 of the 2 required, so no notification.
+    with freeze_time("2020-01-01T00:00:00Z"):
+        AsyncExecuteReportScheduleCommand(
+            str(uuid4()), report_schedule.id, datetime.utcnow()
+        ).run()
+    db.session.refresh(report_schedule)
+    assert report_schedule.last_state == ReportState.NOOP
+    email_mock.assert_not_called()
+
+    # 60 days later (past the 30 day retention) the nightly prune runs,
+    # then the second matching run happens.
+    with freeze_time("2020-03-01T00:00:00Z"):
+        AsyncPruneReportScheduleLogCommand().run()
+        AsyncExecuteReportScheduleCommand(
+            str(uuid4()), report_schedule.id, datetime.utcnow()
+        ).run()
+
+    # Second consecutive match: the alert fires.
+    email_mock.assert_called_once()
 
 
 @patch("superset.commands.report.execute.logger")

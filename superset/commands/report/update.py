@@ -95,6 +95,18 @@ def _normalize_json(value: Any) -> str:
     return json.dumps(value, sort_keys=True)
 
 
+def _normalize_validator_config(value: Any) -> str:
+    """Compare validator configs with the alert-condition defaults filled in."""
+    normalized = _normalize_json(value)
+    try:
+        config = json.loads(normalized)
+    except json.JSONDecodeError:
+        return normalized
+    if isinstance(config, dict):
+        config = {"mode": "fixed", "consecutive_checks": 1, **config}
+    return _normalize_json(config)
+
+
 def _normalize_extra(value: Any) -> str:
     """Ignore an empty native-filter list added by the report modal."""
     if isinstance(value, str):
@@ -215,10 +227,12 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
             "database": self._model.database_id,
             "sql": self._model.sql,
             "validator_type": self._model.validator_type,
-            "validator_config_json": _normalize_json(self._model.validator_config_json),
+            "validator_config_json": _normalize_validator_config(
+                self._model.validator_config_json
+            ),
         }
         normalizers: dict[str, Callable[[Any], Any]] = {
-            "validator_config_json": _normalize_json,
+            "validator_config_json": _normalize_validator_config,
         }
         return self._compare_fields(ALERT_CONDITION_FIELDS, current, normalizers)
 

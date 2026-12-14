@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  Superset\n"
 "Report-Msgid-Bugs-To: dkrat7 @github.com\n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-10 17:38-0500\n"
 "PO-Revision-Date: 2026-07-29 16:16+0200\n"
 "Last-Translator: lapor-kris <lapor-kris@github.com>\n"
 "Language: sl_SI\n"
@@ -411,6 +411,10 @@ msgstr "%(rows)d vrnjenih vrstic"
 
 #, python-format
 msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
 msgstr ""
 
 #. i18n: %(suggestion)s is one quoted parameter name.
@@ -5670,6 +5674,9 @@ msgstr "Običajno (enota na slikovno piko pri povečavi 0)"
 msgid "Comparator option"
 msgstr "Možnosti komparatorja"
 
+msgid "Compare against"
+msgstr ""
+
 msgid ""
 "Compare multiple time series charts (as sparklines) and related metrics "
 "quickly."
@@ -5865,6 +5872,9 @@ msgstr "Povezava neuspešna. Preverite nastavitve povezave."
 
 msgid "Connection looks good!"
 msgstr "Povezava deluje!"
+
+msgid "Consecutive runs"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -6477,6 +6487,9 @@ msgstr "Polja po meri niso na voljo v združenih celicah toplotnega zemljevida"
 
 msgid "Custom time filter plugin"
 msgstr "Prilagojeni vtičnik za časovni filter"
+
+msgid "Custom time presets"
+msgstr ""
 
 msgid "Custom width of the screenshot in pixels"
 msgstr "Poljubna širina zaslonske slike v pikslih"
@@ -7864,6 +7877,12 @@ msgstr ""
 "prikažete podrobnosti podatkov. Dimenzije vplivajo na nivo podrobnosti "
 "pogleda."
 
+msgid "Direction"
+msgstr ""
+
+msgid "Direction is required when mode is percent_change"
+msgstr ""
+
 msgid "Directional"
 msgstr "Usmerjeni"
 
@@ -8825,6 +8844,12 @@ msgstr "Pred preverjanjem glede na podatke vnesite transformacijo vrednosti."
 
 msgid "Enter alert name"
 msgstr "Vnesite naslov opozorila"
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
+msgstr ""
 
 msgid "Enter duration in seconds"
 msgstr "Vnesite trajanje v sekundah"
@@ -10141,6 +10166,9 @@ msgstr "Izbrana barva"
 msgid "Fixed point radius"
 msgstr "Fiksni radij točk"
 
+msgid "Fixed value"
+msgstr ""
+
 msgid "Flow"
 msgstr "Potek"
 
@@ -11292,6 +11320,9 @@ msgstr "Neveljaven kumulativni operand: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "Neveljavna koda valute v shranjeni meri"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -11404,6 +11435,12 @@ msgstr "Neveljavni ID-ji zavihkov: %(tab_ids)s"
 #, fuzzy, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "Neveljavna vrednost časovnega filtra za stolpec %(column)s"
+
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -13775,6 +13812,12 @@ msgstr "Brez -> Puščica"
 
 msgid "None -> None"
 msgstr "Brez -> Brez"
+
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -20965,6 +21008,12 @@ msgstr "Vloga je bila uspešno podvojena."
 msgid "The role has been updated successfully."
 msgstr "Vloga je bila uspešno posodobljena."
 
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -22460,6 +22509,14 @@ msgstr "Ta filter še ni uporabljen v nobenem grafikonu"
 msgid "This filter might be incompatible with current %s"
 msgstr "Ta filter morda ni združljiv s trenutnim %s"
 
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
 msgid "This folder is currently empty"
@@ -23243,6 +23300,9 @@ msgstr "URI zahteve žetona"
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -23266,6 +23326,10 @@ msgid ""
 msgstr ""
 "Zahtevanih je preveč podrezin. Največja dovoljena vrednost je %(max)s, "
 "vendar so bili zahtevani %(count)s."
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -23418,6 +23482,11 @@ msgstr "Sproži opozorilo v primeru ..."
 
 msgid "Trigger now"
 msgstr "Sproži zdaj"
+
+msgid ""
+"Trigger only when the comparison is met for this many runs in a row. Only"
+" successful runs are counted."
+msgstr ""
 
 msgid "Trino denied access. Check that the username and password are correct."
 msgstr ""
@@ -26624,6 +26693,9 @@ msgstr "npr. xy12345.us-east-2.aws"
 # sr_Latn]
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "npr. cevovod CI/CD, analitični skript"
+
+msgid "e.g., Last 5 minutes"
+msgstr ""
 
 msgid "edit mode"
 msgstr "načinu urejanja"
