@@ -438,6 +438,52 @@ def test_extra_validator_accepts_positive_cache_timeout() -> None:
     assert extra["metadata_cache_timeout"]["table_cache_timeout"] == 1200
 
 
+@pytest.mark.parametrize("value", [123, None, True, 1.5, "abc", [], ["schema"]])
+def test_extra_validator_rejects_non_dict_metadata_params(value: Any) -> None:
+    """
+    Test that extra_validator rejects a present but non-dict metadata_params
+    with a validation error. Scalars used to raise an uncaught ``TypeError``
+    (a 500), and strings or lists were iterated item by item and reported as
+    invalid keys.
+    """
+    from superset.databases.schemas import DatabasePostSchema
+
+    schema = DatabasePostSchema()
+    payload = {
+        "database_name": "test_db",
+        "extra": json.dumps({"metadata_params": value}),
+    }
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load(payload)
+    assert "metadata_params in Extra field must be a mapping" in str(exc_info.value)
+
+
+def test_extra_validator_accepts_valid_metadata_params() -> None:
+    """
+    Test that extra_validator still accepts a mapping of valid MetaData
+    keyword arguments, and still rejects an unknown key inside the mapping.
+    """
+    from superset.databases.schemas import DatabasePostSchema
+
+    schema = DatabasePostSchema()
+    result = schema.load(
+        {
+            "database_name": "test_db",
+            "extra": json.dumps({"metadata_params": {"schema": "public"}}),
+        }
+    )
+    assert json.loads(result["extra"])["metadata_params"] == {"schema": "public"}
+
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load(
+            {
+                "database_name": "test_db",
+                "extra": json.dumps({"metadata_params": {"not_a_param": 1}}),
+            }
+        )
+    assert "The key not_a_param is invalid" in str(exc_info.value)
+
+
 def test_extra_validator_rejects_non_dict_metadata_cache_timeout() -> None:
     """
     Test that extra_validator rejects metadata_cache_timeout when it is not a dict.

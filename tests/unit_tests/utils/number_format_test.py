@@ -186,6 +186,16 @@ def test_currency_position_uses_request_locale() -> None:
         )
 
 
+def test_currency_position_follows_right_to_left_locale() -> None:
+    with patch("superset.utils.number_format.get_locale", return_value="ar"):
+        assert (
+            format_number_with_config(
+                ",.2f", {"symbol": "USD", "symbolPosition": None}, 1234.5
+            )
+            == "1,234.50 $"
+        )
+
+
 def test_currency_position_uses_configured_locale_without_request() -> None:
     with (
         patch("superset.utils.number_format.get_locale", return_value=None),
@@ -204,6 +214,9 @@ def test_currency_position_uses_configured_locale_without_request() -> None:
     [
         ("USD", "en_US", "prefix"),
         ("EUR", "fr_FR", "suffix"),
+        ("USD", "ar", "suffix"),
+        ("EUR", "he", "suffix"),
+        ("USD", "fa", "prefix"),
         ("ZZZ", "not_a_locale", "prefix"),
     ],
 )
