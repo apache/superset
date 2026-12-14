@@ -3536,6 +3536,7 @@
           },
           "datasource_uuid": {
             "format": "uuid",
+            "readOnly": true,
             "type": "string"
           },
           "description": {

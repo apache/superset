@@ -198,7 +198,7 @@ class TestSlice:
         assert slc.datasource_url() == "/explore/?datasource_type=table&datasource_id=2"
         assert slc.datasource_name_text() == "public.colliding_table"
 
-    def test_datasource_edit_url_and_link_use_semantic_view(self) -> None:
+    def test_semantic_view_has_edit_url_but_no_link(self) -> None:
         """Edit URL comes from the view; there is no legacy link for a view."""
         slc = self._semantic_view_slice()
 
@@ -236,6 +236,19 @@ class TestSlice:
 
         slc.semantic_view = None
         assert field.serialize("datasource_uuid", slc) is None
+
+        slc.datasource_type = "table"
+        assert field.serialize("datasource_uuid", slc) == (
+            "22222222-2222-2222-2222-222222222222"
+        )
+
+        saved_query = MagicMock()
+        saved_query.uuid = uuid.UUID("33333333-3333-3333-3333-333333333333")
+        slc.datasource_type = "saved_query"
+        slc.saved_query = saved_query
+        assert field.serialize("datasource_uuid", slc) == (
+            "33333333-3333-3333-3333-333333333333"
+        )
 
     def test_icons_has_empty_href_when_edit_url_unresolved(self) -> None:
         """An unresolved datasource renders an empty href, not the string None."""
