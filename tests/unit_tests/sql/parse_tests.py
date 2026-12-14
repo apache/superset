@@ -51,6 +51,7 @@ from superset.sql.parse import (
     find_unmatched_parenthesis,
     folds_unquoted_object_names,
     has_aggregate,
+    is_atomic_expression,
     is_constant_expression,
     JinjaSQLResult,
     KQLTokenType,
@@ -9433,6 +9434,45 @@ def test_is_constant_expression(expression: str, engine: str, expected: bool) ->
     ``FALSE`` are identifiers on SQLite, so they are not constant there.
     """
     assert is_constant_expression(expression, engine) is expected
+
+
+@pytest.mark.parametrize(
+    "expression,engine,expected",
+    [
+        ("ds", "postgresql", True),
+        ("t.ds", "postgresql", True),
+        ('"order date"', "postgresql", True),
+        ("DATE(ds)", "sqlite", True),
+        ("from_unixtime(ds)", "mysql", True),
+        # sqlglot can't parse this on MySQL; the base dialect tells its shape.
+        ("DATE_ADD(ds, 1)", "mysql", True),
+        ("IF(a, b, c)", "mysql", True),
+        ("(a + b)", "postgresql", True),
+        ("a + b", "postgresql", False),
+        ("(a) + (b)", "postgresql", False),
+        ("DATE_ADD(ds, 1) + 1", "mysql", False),
+        ("f(a) || g(b)", "postgresql", False),
+        ("a ^ (b)", "postgresql", False),
+        ("-f(a)", "postgresql", False),
+        ("x::date", "postgresql", False),
+        ("CASE WHEN a THEN b END", "postgresql", False),
+        ("CASE WHEN a THEN f(b) ELSE (c) END", "postgresql", False),
+        ("ds AS x", "postgresql", False),
+        ("ds FROM t", "postgresql", False),
+        ("f(ds) -- note", "postgresql", False),
+        ("f(ds) /* note */", "postgresql", False),
+        ("f(ds) # note", "mysql", False),
+        ("f((", "postgresql", False),
+        (")(", "postgresql", False),
+    ],
+)
+def test_is_atomic_expression(expression: str, engine: str, expected: bool) -> None:
+    """
+    A bare column, a single function call or an already parenthesized expression
+    is atomic; a top-level operator, ``CASE``, an alias, a comment, an extra
+    clause or an unparseable expression is not.
+    """
+    assert is_atomic_expression(expression, engine) is expected
 
 
 @pytest.mark.parametrize(

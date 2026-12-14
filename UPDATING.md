@@ -2216,7 +2216,11 @@ still freed, but the query runs to completion.
   `state = 'CA' OR (state = 'NY' = 1)`). Query results are otherwise unchanged,
   but the generated SQL text for calculated-column queries differs; deployments
   that key on the exact compiled SQL (custom result-cache keys, logging, or SQL
-  diffing) may observe the added parentheses. Physical columns are unaffected.
+  diffing) may observe the added parentheses. Physical columns are unaffected,
+  and on the time-grain path a calculated column that is already a single
+  operand (a bare column, one function call such as `DATE_ADD(ds, 1)`, or an
+  already parenthesized expression) is embedded as before, without extra
+  parentheses.
 
 - **[BREAKING] `SemanticLayer` and `SemanticView` are now classified in the
   Flask-AppBuilder role sets**, so `sync_role_definitions` (run on

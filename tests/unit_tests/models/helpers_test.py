@@ -4394,6 +4394,87 @@ def test_query_timestamp_expression_is_parenthesized(database: Database) -> None
     )
 
 
+@pytest.mark.parametrize("expression", ["ds", "DATE(ds)", "(a + b)"])
+def test_calculated_temporal_column_atomic_expression_is_not_regrouped(
+    database: Database, expression: str
+) -> None:
+    """
+    A calculated temporal column that is already a single operand (a bare
+    column, one function call, or already parenthesized) is embedded in the
+    time-grain template as is, without a redundant extra pair of parentheses.
+    """
+    table = _temporal_calc_table(database, expression)
+    time_col = table.get_column("ds_calc")
+    assert time_col is not None
+
+    with database.get_sqla_engine() as engine:
+        sql = str(
+            time_col.get_timestamp_expression(time_grain="P1D").compile(
+                dialect=engine.dialect,
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+
+    assert expression in sql, sql
+    assert f"(({expression}))" not in sql, sql
+    if not expression.startswith("("):
+        assert f"({expression})" not in sql, sql
+
+
+@pytest.mark.parametrize("expression", ["a + b", "CASE WHEN a > 0 THEN a ELSE b END"])
+def test_calculated_temporal_column_non_atomic_expression_is_grouped(
+    database: Database, expression: str
+) -> None:
+    """
+    Anything that isn't provably a single operand (a top-level operator, a
+    ``CASE``) is still parenthesized in the time-grain template.
+    """
+    table = _temporal_calc_table(database, expression)
+    time_col = table.get_column("ds_calc")
+    assert time_col is not None
+
+    with database.get_sqla_engine() as engine:
+        sql = str(
+            time_col.get_timestamp_expression(time_grain="P1D").compile(
+                dialect=engine.dialect,
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+
+    assert f"({expression})" in sql, sql
+
+
+def test_query_timestamp_expression_atomic_is_not_regrouped(
+    database: Database,
+) -> None:
+    """
+    ``ExploreMixin.get_timestamp_expression`` leaves a bare column name as is
+    rather than wrapping it in parentheses.
+    """
+    from superset.models.sql_lab import Query
+
+    query = Query(database=database, sql="SELECT a, b FROM t")
+    template_processor = MagicMock()
+    template_processor.process_template.side_effect = lambda sql, **kwargs: sql
+
+    expr = query.get_timestamp_expression(
+        {"column_name": "ds", "type": "TIMESTAMP"},
+        time_grain="P1D",
+        template_processor=template_processor,
+    )
+
+    with database.get_sqla_engine() as engine:
+        sql = str(
+            expr.compile(
+                dialect=engine.dialect,
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+
+    assert "(ds)" not in sql, sql
+    assert "ds" in sql, sql
+
+
 def _run_probe(
     database: Database,
     type_probe_needs_row: bool = False,

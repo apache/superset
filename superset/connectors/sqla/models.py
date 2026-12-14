@@ -1759,7 +1759,13 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
             # Parenthesized for the same reason as in ``get_sqla_col``: the
             # time-range and time-grain filters, the time-grain and epoch
             # templates and the dataset offset shift all embed the expression.
-            col = grouped_literal_column(expression, type_=type_)
+            # A single operand (bare column, one function call) is left as is.
+            col = grouped_literal_column(
+                expression,
+                type_=type_,
+                unwrap_atomic=True,
+                engine=self.db_engine_spec.engine,
+            )
         else:
             col = column(
                 db_engine_spec.prepare_identifier(
