@@ -3485,6 +3485,10 @@ msgstr ""
 msgid "Changed a metric"
 msgstr ""
 
+#, python-format
+msgid "Changed access to: %s"
+msgstr ""
+
 msgid "Changed by"
 msgstr ""
 
@@ -6665,6 +6669,9 @@ msgid "Editor"
 msgstr ""
 
 msgid "Editors"
+msgstr ""
+
+msgid "Editors is a list of subjects who can alter the canvas. Searchable by name."
 msgstr ""
 
 msgid "Editors is a list of subjects who can alter the dashboard."
@@ -14318,6 +14325,9 @@ msgstr ""
 msgid "Share"
 msgstr ""
 
+msgid "Share canvas"
+msgstr ""
+
 msgid "Share chart by email"
 msgstr ""
 
@@ -16800,6 +16810,10 @@ msgid "There was an issue cancelling the task: %s"
 msgstr ""
 
 #, python-format
+msgid "There was an issue changing access to %s: %s"
+msgstr ""
+
+#, python-format
 msgid "There was an issue creating the canvas: %s"
 msgstr ""
 
@@ -18758,6 +18772,9 @@ msgid "Viewers"
 msgstr ""
 
 msgid "Viewers cannot be added while the ENABLE_VIEWERS feature flag is disabled"
+msgstr ""
+
+msgid "Viewers is a list of subjects who can view the canvas. If no viewers are defined, the canvas is accessible to all users with appropriate datasource permissions."
 msgstr ""
 
 msgid "Viewers is a list of subjects who can view the dashboard. If no viewers are defined, the dashboard is accessible to all users with appropriate datasource permissions."
