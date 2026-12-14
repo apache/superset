@@ -31,6 +31,10 @@ import RangeFilterPlugin, { calculateStep } from './RangeFilterPlugin';
 import { RangeDisplayMode, type PluginFilterRangeProps } from './types';
 import { SingleValueType } from './SingleValueType';
 import transformProps from './transformProps';
+import {
+  injectRisonFiltersIntelligently,
+  parseRisonFilters,
+} from 'src/dashboard/util/risonFilters';
 
 const rangeProps = {
   formData: {
@@ -286,6 +290,34 @@ test('should call setDataMask with correct exact filter', () => {
   const inputs = screen.getAllByRole('spinbutton');
   expect(inputs).toHaveLength(1);
   expect(inputs[0]).toHaveValue('10');
+});
+
+test('renders the value a ?f= between filter injects', () => {
+  const { updatedDataMask } = injectRisonFiltersIntelligently(
+    parseRisonFilters('(SP_POP_TOTL:(between:!(20,50)))'),
+    {
+      range: {
+        id: 'range',
+        filterType: 'filter_range',
+        targets: [{ column: { name: 'SP_POP_TOTL' }, datasetId: 3 }],
+      },
+    },
+    {},
+  );
+
+  getWrapper({
+    filterState: updatedDataMask.range.filterState,
+    formData: { defaultValue: undefined },
+  });
+
+  const inputs = screen.getAllByRole('spinbutton');
+  expect(inputs[0]).toHaveValue('20');
+  expect(inputs[1]).toHaveValue('50');
+  expect(setDataMask).toHaveBeenCalledWith(
+    expect.objectContaining({
+      extraFormData: updatedDataMask.range.extraFormData,
+    }),
+  );
 });
 
 test('should render only the slider in slider mode', () => {

@@ -24,6 +24,9 @@ import {
 } from '@superset-ui/core';
 import rison from 'rison';
 import { navigateWithState } from 'src/utils/navigationUtils';
+import { getRangeExtraFormData } from 'src/filters/utils';
+import { SingleValueType } from 'src/filters/components/Range/SingleValueType';
+import { SelectFilterOperatorType } from 'src/filters/components/Select/types';
 
 /**
  * Synthetic dataMask key for URL Rison filters that don't match any native
@@ -248,10 +251,17 @@ export function parseRisonFilters(risonString: string): RisonFilter[] {
       );
     }
 
-    // Handle regular filters
+    // Handle regular filters, dropping an unknown operator such as
+    // `(name:(ilike:x))` like NOT and OR do, instead of sending the object as
+    // a value.
     Object.entries(parsedObj).forEach(([key, value]) => {
       if (key !== 'OR' && key !== 'NOT') {
-        filters.push(parseFilterCondition(key, value));
+        const filter = parseFilterCondition(key, value);
+        if (hasPlainComparator(filter)) {
+          filters.push(filter);
+        } else {
+          console.warn('Ignoring unsupported Rison condition:', key);
+        }
       }
     });
 
@@ -555,66 +565,155 @@ export function risonFiltersToExtraFormDataFilters(
   );
 }
 
-/**
- * Convert a Rison filter value to the format expected by a native filter.
- * Also returns extraFormData for auto-application.
- */
-function convertRisonToNativeValue(
-  risonFilter: RisonFilter,
-  nativeFilter: { filterType?: string },
-): unknown {
-  const { comparator, operator } = risonFilter;
-  const filterType = nativeFilter?.filterType;
-
-  switch (filterType) {
-    case 'filter_select':
-      if (operator === 'IN' || Array.isArray(comparator)) {
-        return Array.isArray(comparator) ? comparator : [comparator];
-      }
-      return [comparator];
-
-    case 'filter_range':
-      if (
-        operator === 'BETWEEN' &&
-        Array.isArray(comparator) &&
-        comparator.length === 2
-      ) {
-        return { min: comparator[0], max: comparator[1] };
-      }
-      return comparator;
-
-    case 'filter_time_range':
-    case 'filter_timecolumn':
-      return comparator;
-
-    default:
-      return Array.isArray(comparator) ? comparator : [comparator];
-  }
+interface MatchableNativeFilter {
+  id: string;
+  filterType?: string;
+  controlValues?: {
+    enableSingleValue?: SingleValueType | null;
+    inverseSelection?: boolean;
+    multiSelect?: boolean;
+    operatorType?: SelectFilterOperatorType;
+  };
+  targets?: { column?: { name?: string } }[];
 }
 
 /**
- * Build a complete DataMask entry for a rison filter matched to a native filter.
- * Sets both filterState.value AND extraFormData so the filter auto-applies.
+ * The operator a range filter shows in each single-value mode. Without one
+ * (a min/max range) it shows BETWEEN, >=, <= and ==.
+ */
+const SINGLE_VALUE_RANGE_OPERATORS: Record<SingleValueType, string> = {
+  [SingleValueType.Minimum]: '>=',
+  [SingleValueType.Exact]: '==',
+  [SingleValueType.Maximum]: '<=',
+};
+
+/**
+ * The `[min, max]` value RangeFilterPlugin shows for a Rison filter, with
+ * `null` for an open end, or null when the filter cannot show it: strict
+ * bounds, LIKE, negations, non-numeric values, or an operator other than the
+ * one its single-value mode shows.
+ */
+function toRangeValue(
+  risonFilter: RisonFilter,
+  enableSingleValue?: SingleValueType | null,
+): [number | null, number | null] | null {
+  const { operator, comparator } = risonFilter;
+  if (
+    enableSingleValue !== undefined &&
+    enableSingleValue !== null &&
+    SINGLE_VALUE_RANGE_OPERATORS[enableSingleValue] !== operator
+  ) {
+    return null;
+  }
+
+  let bounds: unknown[] = [];
+  if (operator === 'BETWEEN') {
+    bounds = Array.isArray(comparator) ? comparator : [];
+  } else if (!Array.isArray(comparator)) {
+    const boundsByOperator: Record<string, unknown[]> = {
+      '>=': [comparator, null],
+      '<=': [null, comparator],
+      '==': [comparator, comparator],
+    };
+    bounds = boundsByOperator[operator] ?? [];
+  }
+
+  const isBound = (bound: unknown) =>
+    bound === null || (typeof bound === 'number' && Number.isFinite(bound));
+  if (
+    bounds.length !== 2 ||
+    !bounds.every(isBound) ||
+    bounds.every(bound => bound === null)
+  ) {
+    return null;
+  }
+  return bounds as [number | null, number | null];
+}
+
+/**
+ * Whether a select filter shows a Rison filter as written: a value or list of
+ * values on a plain (not inverted, exact-match) select. Anything else would be
+ * shown as an IN, and the next Apply would replace the URL's operator with it.
+ */
+function isSelectValue(
+  risonFilter: RisonFilter,
+  controlValues: MatchableNativeFilter['controlValues'] = {},
+): boolean {
+  const { operator, comparator } = risonFilter;
+  const { inverseSelection, multiSelect, operatorType } = controlValues;
+  if (
+    (operator !== '==' && operator !== 'IN') ||
+    inverseSelection ||
+    (operatorType && operatorType !== SelectFilterOperatorType.Exact)
+  ) {
+    return false;
+  }
+  return (
+    multiSelect !== false ||
+    !Array.isArray(comparator) ||
+    comparator.length <= 1
+  );
+}
+
+/**
+ * Build a complete DataMask entry for a rison filter matched to a native
+ * filter, setting both filterState.value and extraFormData so the filter
+ * auto-applies. Returns null when the native filter cannot show the Rison
+ * filter as written, so the caller applies it as an unmatched (URL) filter.
  */
 function buildDataMaskForFilter(
   risonFilter: RisonFilter,
-  nativeFilter: {
-    id: string;
-    filterType?: string;
-    targets?: { column?: { name?: string } }[];
-  },
+  nativeFilter: MatchableNativeFilter,
   columnName: string,
 ) {
-  const convertedValue = convertRisonToNativeValue(risonFilter, nativeFilter);
+  const { comparator } = risonFilter;
+  let value: unknown;
+  let extraFormData: { filters?: QueryObjectFilterClause[] };
+
+  switch (nativeFilter.filterType) {
+    case 'filter_select':
+      if (!isSelectValue(risonFilter, nativeFilter.controlValues)) {
+        return null;
+      }
+      value = Array.isArray(comparator) ? comparator : [comparator];
+      extraFormData = {
+        filters: buildExtraFormDataFilters(risonFilter, columnName),
+      };
+      break;
+
+    case 'filter_range': {
+      const range = toRangeValue(
+        risonFilter,
+        nativeFilter.controlValues?.enableSingleValue,
+      );
+      if (!range) {
+        return null;
+      }
+      value = range;
+      // The same clauses RangeFilterPlugin emits for this value.
+      extraFormData = getRangeExtraFormData(columnName, ...range);
+      break;
+    }
+
+    case 'filter_time_range':
+    case 'filter_timecolumn':
+      value = comparator;
+      extraFormData = {
+        filters: buildExtraFormDataFilters(risonFilter, columnName),
+      };
+      break;
+
+    default:
+      value = Array.isArray(comparator) ? comparator : [comparator];
+      extraFormData = {
+        filters: buildExtraFormDataFilters(risonFilter, columnName),
+      };
+  }
 
   return {
     id: nativeFilter.id,
-    filterState: {
-      value: convertedValue,
-    },
-    extraFormData: {
-      filters: buildExtraFormDataFilters(risonFilter, columnName),
-    },
+    filterState: { value },
+    extraFormData,
     ownState: {},
   };
 }
@@ -646,19 +745,17 @@ export function injectRisonFiltersIntelligently(
 
         const dataMaskEntry = buildDataMaskForFilter(
           risonFilter,
-          { ...matchedFilter, id: filterId } as {
-            id: string;
-            filterType?: string;
-            targets?: { column?: { name?: string } }[];
-          },
+          { ...matchedFilter, id: filterId } as MatchableNativeFilter,
           columnName,
         );
 
-        updatedDataMask[filterId] = {
-          ...updatedDataMask[filterId],
-          ...dataMaskEntry,
-        };
-        return;
+        if (dataMaskEntry) {
+          updatedDataMask[filterId] = {
+            ...updatedDataMask[filterId],
+            ...dataMaskEntry,
+          };
+          return;
+        }
       }
     }
 

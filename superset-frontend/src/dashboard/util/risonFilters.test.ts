@@ -212,6 +212,13 @@ test('negated filters read back the same after encoding', () => {
   expect(parseRisonFilters(risonFiltersToString(filters))).toHaveLength(4);
 });
 
+test('drops a top-level operator it does not know', () => {
+  expect(parseRisonFilters("(name:(ilike:'acme'),year:2024)")).toEqual([
+    { subject: 'year', operator: '==', comparator: 2024 },
+  ]);
+  expect(parseRisonFilters('(name:!((ilike:x)))')).toEqual([]);
+});
+
 test('should parse comparison operators', () => {
   expect(parseRisonFilters('(sales:(gt:100000))')[0].operator).toBe('>');
   expect(parseRisonFilters('(age:(gte:18))')[0].operator).toBe('>=');
@@ -299,11 +306,10 @@ test('should convert values correctly for different filter types', () => {
   // Select filter should be array
   expect(result.updatedDataMask.filter_1.filterState?.value).toEqual(['USA']);
 
-  // Range filter should be min/max object
-  expect(result.updatedDataMask.filter_2.filterState?.value).toEqual({
-    min: 2020,
-    max: 2024,
-  });
+  // Range filter should be a [min, max] tuple, as RangeFilterPlugin expects
+  expect(result.updatedDataMask.filter_2.filterState?.value).toEqual([
+    2020, 2024,
+  ]);
 
   expect(result.unmatchedFilters).toHaveLength(0);
 });
@@ -355,10 +361,9 @@ test('should set extraFormData for auto-application on BETWEEN filters', () => {
     mockDataMask,
   );
 
-  expect(result.updatedDataMask.filter_2.filterState?.value).toEqual({
-    min: 2020,
-    max: 2024,
-  });
+  expect(result.updatedDataMask.filter_2.filterState?.value).toEqual([
+    2020, 2024,
+  ]);
   expect(result.updatedDataMask.filter_2.extraFormData).toEqual({
     filters: [
       { col: 'year', op: '>=', val: 2020 },
@@ -505,4 +510,130 @@ test('updateUrlWithUnmatchedFilters cleanup is observable by history readers', (
   expect(fakeHistory.location.search).toContain('sales');
 
   window.history.replaceState({}, '', originalLocation);
+});
+
+const injectOne = (filter: RisonFilter, nativeFilters = mockNativeFilters) =>
+  injectRisonFiltersIntelligently([filter], nativeFilters, mockDataMask);
+
+test.each([
+  ['BETWEEN', [2020, 2024], [2020, 2024]],
+  ['>=', 2020, [2020, null]],
+  ['<=', 2024, [null, 2024]],
+  ['==', 2024, [2024, 2024]],
+] as [string, RisonFilter['comparator'], (number | null)[]][])(
+  'range filter takes %s as a [min, max] tuple',
+  (operator, comparator, expected) => {
+    const result = injectOne({ subject: 'year', operator, comparator });
+
+    expect(result.unmatchedFilters).toEqual([]);
+    expect(result.updatedDataMask.filter_2.filterState?.value).toEqual(
+      expected,
+    );
+  },
+);
+
+test('range filter extraFormData matches what RangeFilterPlugin emits', () => {
+  expect(
+    injectOne({ subject: 'year', operator: '>=', comparator: 2020 })
+      .updatedDataMask.filter_2.extraFormData,
+  ).toEqual({ filters: [{ col: 'year', op: '>=', val: 2020 }] });
+  expect(
+    injectOne({ subject: 'year', operator: '==', comparator: 2024 })
+      .updatedDataMask.filter_2.extraFormData,
+  ).toEqual({ filters: [{ col: 'year', op: '==', val: 2024 }] });
+});
+
+test.each([
+  ['>', 2020],
+  ['<', 2024],
+  ['LIKE', '20%'],
+  ['!=', 2024],
+  ['IN', [2020, 2024]],
+  ['==', 'twenty'],
+  ['BETWEEN', ['a', 'b']],
+] as [string, RisonFilter['comparator']][])(
+  'range filter leaves %s %p to the URL Filters path',
+  (operator, comparator) => {
+    const filter = { subject: 'year', operator, comparator };
+    const result = injectOne(filter);
+
+    expect(result.unmatchedFilters).toEqual([filter]);
+    expect(result.updatedDataMask.filter_2).toBeUndefined();
+  },
+);
+
+test('single-value range filter only takes the operator its mode shows', () => {
+  const singleValueFilters = (enableSingleValue: number): PartialFilters => ({
+    score: {
+      id: 'score',
+      targets: [{ column: { name: 'score' }, datasetId: 1 }],
+      filterType: 'filter_range',
+      controlValues: { enableSingleValue },
+    },
+  });
+  const between = {
+    subject: 'score',
+    operator: 'BETWEEN',
+    comparator: [1, 5],
+  };
+  const gte = { subject: 'score', operator: '>=', comparator: 1 };
+  const lte = { subject: 'score', operator: '<=', comparator: 5 };
+  const eq = { subject: 'score', operator: '==', comparator: 3 };
+  // SingleValueType: Minimum = 0, Exact = 1, Maximum = 2
+  const accepted = (mode: number, filter: RisonFilter) =>
+    injectOne(filter, singleValueFilters(mode)).unmatchedFilters.length === 0;
+
+  expect([between, gte, lte, eq].map(f => accepted(0, f))).toEqual([
+    false,
+    true,
+    false,
+    false,
+  ]);
+  expect([between, gte, lte, eq].map(f => accepted(1, f))).toEqual([
+    false,
+    false,
+    false,
+    true,
+  ]);
+  expect([between, gte, lte, eq].map(f => accepted(2, f))).toEqual([
+    false,
+    false,
+    true,
+    false,
+  ]);
+});
+
+test.each([
+  ['!=', 'USA'],
+  ['NOT IN', ['USA', 'Canada']],
+  ['>', 'M'],
+  ['LIKE', 'U%'],
+  ['NOT LIKE', 'U%'],
+] as [string, RisonFilter['comparator']][])(
+  'select filter leaves %s to the URL Filters path instead of showing it as IN',
+  (operator, comparator) => {
+    const filter = { subject: 'country', operator, comparator };
+    const result = injectOne(filter);
+
+    expect(result.unmatchedFilters).toEqual([filter]);
+    expect(result.updatedDataMask.filter_1).toEqual(mockDataMask.filter_1);
+  },
+);
+
+test('NOT on a select-filter column applies through the URL Filters path', () => {
+  const result = injectRisonFiltersIntelligently(
+    parseRisonFilters('(NOT:(country:USA),year:2024)'),
+    mockNativeFilters,
+    mockDataMask,
+  );
+
+  expect(result.unmatchedFilters).toEqual([
+    { subject: 'country', operator: '!=', comparator: 'USA' },
+  ]);
+  expect(risonFiltersToExtraFormDataFilters(result.unmatchedFilters)).toEqual([
+    { col: 'country', op: '!=', val: 'USA' },
+  ]);
+  expect(risonFiltersToString(result.unmatchedFilters)).toBe(
+    '(NOT:(country:USA))',
+  );
 });
