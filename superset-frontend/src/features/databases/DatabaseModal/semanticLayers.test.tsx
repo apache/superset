@@ -38,14 +38,16 @@ jest.mock('@jsonforms/react', () => {
     ...jest.requireActual('@jsonforms/react'),
     JsonForms: ({
       onChange,
+      readonly,
     }: {
       onChange: (value: { data: object; errors: unknown[] }) => void;
+      readonly?: boolean;
     }) => {
       mockUseEffect(
         () => onChange({ data: { account: 'acme' }, errors: [] }),
         [],
       );
-      return <input aria-label="Account" readOnly />;
+      return <input aria-label="Account" readOnly disabled={readonly} />;
     },
   };
 });
@@ -96,11 +98,24 @@ beforeEach(() => {
   fetchMock.get(AVAILABLE_DB_ENDPOINT, { databases: [] });
 });
 
-const renderModal = (props: Record<string, unknown> = {}) =>
-  render(<DatabaseModal {...baseProps} {...props} />, { useRedux: true });
+const DATASET_WRITER = {
+  user: { roles: { Alpha: [['can_write', 'Dataset']] } },
+};
 
-async function connectAcme(props: Record<string, unknown> = {}) {
-  renderModal({ kind: 'semantic_layer', ...props });
+const renderModal = (
+  props: Record<string, unknown> = {},
+  initialState: object = DATASET_WRITER,
+) =>
+  render(<DatabaseModal {...baseProps} {...props} />, {
+    useRedux: true,
+    initialState,
+  });
+
+async function connectAcme(
+  props: Record<string, unknown> = {},
+  initialState?: object,
+) {
+  renderModal({ kind: 'semantic_layer', ...props }, initialState);
   fireEvent.click(await screen.findByRole('button', { name: 'Acme' }));
   const connect = await screen.findByRole('button', { name: 'Connect' });
   await waitFor(() => expect(connect).toBeEnabled());
@@ -186,6 +201,14 @@ test('"Add semantic views" opens the new semantic view dialog for the new layer'
   );
 });
 
+test('"Add semantic views" is hidden from someone who cannot create datasets', async () => {
+  await connectAcme({}, { user: { roles: {} } });
+  expect(
+    screen.queryByRole('button', { name: 'Add semantic views' }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Finish' })).toBeEnabled();
+});
+
 test('a host can take over the finish step actions', async () => {
   const onSemanticLayerConnected = jest.fn();
   await connectAcme({ onSemanticLayerConnected });
@@ -201,12 +224,16 @@ test('a host can take over the finish step actions', async () => {
 test('Back from the finish step edits the layer just created', async () => {
   await connectAcme();
   fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-  const connect = await screen.findByRole('button', { name: 'Connect' });
-  await waitFor(() => expect(connect).toBeEnabled());
+  // The layer exists, so this saves it rather than connecting another.
+  const save = await screen.findByRole('button', { name: 'Save' });
+  expect(
+    screen.queryByRole('button', { name: 'Connect' }),
+  ).not.toBeInTheDocument();
+  await waitFor(() => expect(save).toBeEnabled());
   fireEvent.change(screen.getByRole('textbox', { name: 'Display Name' }), {
     target: { value: 'Acme prod' },
   });
-  fireEvent.click(connect);
+  fireEvent.click(save);
   expect(
     await screen.findByText('Semantic layer connected'),
   ).toBeInTheDocument();
@@ -264,6 +291,9 @@ test('Back is disabled while a create is in flight', async () => {
     expect(fetchMock.callHistory.calls(CREATE_ENDPOINT)).toHaveLength(1),
   );
   expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled();
+  // The request already holds the form values, so the form is locked.
+  expect(screen.getByRole('textbox', { name: 'Display Name' })).toBeDisabled();
+  expect(screen.getByRole('textbox', { name: 'Account' })).toBeDisabled();
   finishCreate({ result: { uuid: 'layer-1' } });
   expect(
     await screen.findByText('Semantic layer connected'),

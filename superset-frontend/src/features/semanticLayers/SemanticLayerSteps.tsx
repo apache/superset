@@ -74,8 +74,11 @@ type SemanticLayerFlow = ReturnType<typeof useSemanticLayerConnect>;
 
 export interface SemanticLayerStepsOptions {
   onHide: () => void;
-  /** The finish step's "Add semantic views" action for the new layer. */
-  onAddViews: (layerUuid: string) => void;
+  /**
+   * The finish step's "Add semantic views" action for the new layer; the
+   * button is hidden when omitted.
+   */
+  onAddViews?: (layerUuid: string) => void;
   /** The finish step's Finish action; closes when omitted. */
   onFinish?: (layerUuid: string) => void;
 }
@@ -153,7 +156,7 @@ export default function semanticLayerSteps(
       <ModalFormField label={t('Display Name')} required>
         <Input
           aria-label={t('Display Name')}
-          disabled={clearing}
+          disabled={clearing || saving}
           value={name}
           onChange={event => setName(event.target.value)}
         />
@@ -164,7 +167,8 @@ export default function semanticLayerSteps(
         <Form layout="vertical" autoComplete="off">
           <JsonForms
             middleware={formMiddleware}
-            readonly={clearing}
+            // The save request already holds the form values.
+            readonly={clearing || saving}
             schema={configSchema}
             uischema={uiSchema}
             data={formData}
@@ -188,7 +192,7 @@ export default function semanticLayerSteps(
     </StepContent>
   );
 
-  const finish = (
+  const finish = onAddViews && (
     <StepContent>
       <Button
         buttonStyle="secondary"
@@ -292,7 +296,8 @@ export default function semanticLayerSteps(
               >
                 {t('Back')}
               </StyledFooterButton>
-              {saveButton(t('Connect'))}
+              {/* After Back from the finish step this updates that layer. */}
+              {saveButton(created ? t('Save') : t('Connect'))}
             </>
           ),
         };

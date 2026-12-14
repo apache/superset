@@ -24,6 +24,17 @@ assists people when migrating to a new version.
 
 ## Next
 
+- MCP `get_dashboard_layout` chart positions include `component_id` for moves.
+  Optional chart-position and component-placement fields with no value are
+  omitted rather than serialized as null. Opt-in component text and
+  `move_dashboard_component` receipts contain at most 200 characters, with
+  `text_truncated=true` for longer content; stored markdown/header text is
+  unchanged. Clients should treat omitted optional fields as absent and not
+  use these previews as full source for updates. With `include_components=true`,
+  component placements are paginated within the selected scope (default and
+  maximum `components_limit=100`). Follow `components_next_offset` with
+  `components_offset` until null; `components_total` counts the scoped placements.
+  Chart positions are not paginated by these controls.
 - Time comparison with the "Percentage change" calculation type divides by the
   absolute value of the earlier period, as Big Number with Time Comparison and
   the Table charts already do. Timeseries charts whose earlier period is negative

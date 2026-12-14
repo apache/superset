@@ -39,6 +39,7 @@ import { mergeExtraFormData, withNativeFilterProvenance } from '../../utils';
 import { onFiltersRefresh } from 'src/dashboard/actions/dashboardState';
 import dashboardStateReducer from 'src/dashboard/reducers/dashboardState';
 import FilterValue from './FilterValue';
+import { getNativeFilterLoadErrors } from 'src/dashboard/util/nativeFilterLoadErrors';
 import getFormDataWithExtraFilters from 'src/dashboard/util/charts/getFormDataWithExtraFilters';
 
 const mockRequestChartData = jest.fn();
@@ -412,6 +413,34 @@ test('renders error state when API call fails', async () => {
   expectNotInDocument('Server Error', 'Network error');
 });
 
+test('records a failed filter query for the embedded load tracker until a retry succeeds', async () => {
+  mockRequestChartData
+    .mockRejectedValueOnce({ status: 502, statusText: 'Bad Gateway' })
+    .mockResolvedValueOnce([{ data: [{ country: 'US' }] }]);
+  renderFilterValue();
+
+  const retry = await screen.findByRole('button', { name: 'Retry filter' });
+  expect(getNativeFilterLoadErrors().has('NATIVE_FILTER-1')).toBe(true);
+
+  await userEvent.click(retry);
+  await screen.findByTestId('mock-super-chart');
+  expect(getNativeFilterLoadErrors().has('NATIVE_FILTER-1')).toBe(false);
+});
+
+test('clears the recorded filter query failure on unmount', async () => {
+  mockRequestChartData.mockRejectedValueOnce({
+    status: 502,
+    statusText: 'Bad Gateway',
+  });
+  const { unmount } = renderFilterValue();
+
+  await screen.findByRole('button', { name: 'Retry filter' });
+  expect(getNativeFilterLoadErrors().has('NATIVE_FILTER-1')).toBe(true);
+
+  unmount();
+  expect(getNativeFilterLoadErrors().has('NATIVE_FILTER-1')).toBe(false);
+});
+
 test('does not expose database error details without an error_type', async () => {
   const dbError =
     'Error: Received ClickHouse exception, code: 396, DB::Exception: Limit for temporary files size exceeded. (TOO_MANY_ROWS_OR_BYTES) (for url https://db.internal:8443)';
@@ -482,6 +511,33 @@ test('does not fetch data when inView is false if filter is filter_time even wit
     filterType: 'filter_time',
   });
   renderFilterValue({ filter: requiredFirstTimeFilter, inView: false });
+
+  expect(mockRequestChartData).not.toHaveBeenCalled();
+});
+
+// A filter with a value that is not applied yet (empty extraFormData).
+const withPendingValue = (value: unknown, filterType = 'filter_select') => ({
+  ...createMockFilter({ filterType }),
+  dataMask: {
+    id: 'NATIVE_FILTER-1',
+    filterState: { value },
+    extraFormData: {},
+  },
+});
+
+test('fetches data when inView is false if the filter has a value to apply', () => {
+  mockRequestChartData.mockReturnValue(new Promise(() => {}));
+  renderFilterValue({ filter: withPendingValue(['CA']), inView: false });
+
+  expect(mockRequestChartData).toHaveBeenCalled();
+});
+
+test('does not fetch data when inView is false if a range filter was cleared', () => {
+  // [null, null] (e.g. from a cascade clear) has nothing to apply.
+  renderFilterValue({
+    filter: withPendingValue([null, null], 'filter_range'),
+    inView: false,
+  });
 
   expect(mockRequestChartData).not.toHaveBeenCalled();
 });

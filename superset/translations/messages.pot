@@ -2461,6 +2461,9 @@ msgstr ""
 msgid "Another save is in progress for this dataset. Retry the same request."
 msgstr ""
 
+msgid "Another tab at this level already uses this URL name."
+msgstr ""
+
 msgid "Ant Design Theme Editor"
 msgstr ""
 
@@ -3323,6 +3326,10 @@ msgstr ""
 
 #, python-format
 msgid "Cannot parse time string [%(human_readable)s]"
+msgstr ""
+
+#, python-format
+msgid "Cannot sort by metric %(metric)s because it is not among the chart's metrics. Add it to the chart's metrics or change the sort."
 msgstr ""
 
 msgid "Canvas"
@@ -4629,6 +4636,10 @@ msgstr ""
 msgid "Copied"
 msgstr ""
 
+#, python-format
+msgid "Copied link to the \"%s\" tab"
+msgstr ""
+
 msgid "Copied to clipboard!"
 msgstr ""
 
@@ -4657,6 +4668,12 @@ msgid "Copy code to clipboard"
 msgstr ""
 
 msgid "Copy column name"
+msgstr ""
+
+msgid "Copy link to this tab"
+msgstr ""
+
+msgid "Copy link with current filters"
 msgstr ""
 
 #, python-format
@@ -7416,6 +7433,9 @@ msgstr ""
 msgid "Extensions are not enabled on this server"
 msgstr ""
 
+msgid "Extensions failed to load: %s"
+msgstr ""
+
 msgid "Extent"
 msgstr ""
 
@@ -8258,6 +8278,9 @@ msgid "Group remaining as \"Others\""
 msgstr ""
 
 msgid "Group remaining as \"Others\" cannot be calculated for this metric on a semantic view. Turn it off, or choose a sum, count, minimum, or maximum metric."
+msgstr ""
+
+msgid "Group remaining as \"Others\" is not supported on this semantic view. Turn it off to continue."
 msgstr ""
 
 msgid "Groupable columns"
@@ -9531,6 +9554,10 @@ msgid "Linked to %(parent)s by"
 msgstr ""
 
 msgid "Linked to parent by"
+msgstr ""
+
+#, python-format
+msgid "Links to this tab use ?active_tabs=%s"
 msgstr ""
 
 msgid "List"
@@ -11091,6 +11118,9 @@ msgstr ""
 msgid "On dashboards"
 msgstr ""
 
+msgid "On semantic views you can sort only by metrics on the chart."
+msgstr ""
+
 msgid "One or many columns to group by. High cardinality groupings should include a series limit to limit the number of fetched and rendered series."
 msgstr ""
 
@@ -12568,6 +12598,9 @@ msgstr ""
 msgid "Renamed to “%s”"
 msgstr ""
 
+msgid "Renaming the tab keeps its URL name. Links that use a previous URL name keep working."
+msgstr ""
+
 msgid "Render HTML"
 msgstr ""
 
@@ -13177,6 +13210,9 @@ msgid "SEP"
 msgstr ""
 
 msgid "SQL"
+msgstr ""
+
+msgid "SQL Editor"
 msgstr ""
 
 msgid "SQL Lab"
@@ -14710,6 +14746,9 @@ msgstr ""
 msgid "Some existing alerts/reports conflict with the new configuration. Please update them first."
 msgstr ""
 
+msgid "Some extensions failed to load: %s"
+msgstr ""
+
 msgid "Some features require a larger screen. Try viewing dashboards for the best mobile experience."
 msgstr ""
 
@@ -14832,6 +14871,9 @@ msgid "Sort by data"
 msgstr ""
 
 msgid "Sort by metric"
+msgstr ""
+
+msgid "Sort by must be one of the chart's metrics on this semantic view. Choose one or clear it."
 msgstr ""
 
 msgid "Sort by original table order"
@@ -15309,6 +15351,9 @@ msgstr ""
 
 #, python-format
 msgid "Tab schema is invalid, caused by: %(error)s"
+msgstr ""
+
+msgid "Tab settings"
 msgstr ""
 
 msgid "Tab title"
@@ -16402,6 +16447,12 @@ msgstr ""
 msgid "The submitted payload has the incorrect schema."
 msgstr ""
 
+msgid "The tab in this link no longer exists, so the dashboard opened on its first tab."
+msgstr ""
+
+msgid "The tab in this link no longer exists, so the dashboard opened on the closest available tab."
+msgstr ""
+
 #, python-format
 msgid "The table \"%(table)s\" does not exist. A valid table must be used to run this query."
 msgstr ""
@@ -17343,6 +17394,9 @@ msgstr ""
 msgid "This placement has no data binding."
 msgstr ""
 
+msgid "This query asks for more rows than this semantic provider can return. Request fewer rows, add filters, or go back to an earlier page."
+msgstr ""
+
 #, python-format
 msgid "This report runs as %(username)s, who cannot access this %(kind)s. Choose a %(kind)s that user can access, or ask an administrator to update the execution account's access."
 msgstr ""
@@ -18003,6 +18057,9 @@ msgstr ""
 msgid "URL Slug"
 msgstr ""
 
+msgid "URL name"
+msgstr ""
+
 msgid "URL parameters"
 msgstr ""
 
@@ -18438,6 +18495,10 @@ msgstr ""
 msgid "Use instance default"
 msgstr ""
 
+#, python-format
+msgid "Use lowercase letters, numbers and single hyphens, up to %s characters."
+msgstr ""
+
 msgid "Use metric definition"
 msgstr ""
 
@@ -18450,6 +18511,10 @@ msgstr ""
 msgid "Use scheme colors"
 msgstr ""
 
+#, python-format
+msgid "Use suggested slug: %s"
+msgstr ""
+
 msgid "Use the Advanced Analytics options below"
 msgstr ""
 
@@ -18460,6 +18525,9 @@ msgid "Use this section if you want to query atomic rows"
 msgstr ""
 
 msgid "Use this to define a static color for all circles"
+msgstr ""
+
+msgid "Use whole seconds in Workers Analytics Engine timestamp filters."
 msgstr ""
 
 msgid "Used internally to identify the plugin. Should be set to the package name from the pluginʼs package.json"

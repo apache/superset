@@ -22,6 +22,7 @@ import { render, screen, waitFor } from 'spec/helpers/testing-library';
 import userEvent from '@testing-library/user-event';
 import downloadAsImage from 'src/utils/downloadAsImage';
 import downloadAsPdf from 'src/utils/downloadAsPdf';
+import exportPivotExcel from 'src/utils/downloadAsPivotExcel';
 import {
   useExploreAdditionalActionsMenu,
   getExportScreenshotMenuItems,
@@ -45,6 +46,10 @@ jest.mock('src/utils/downloadAsImage', () => ({
 jest.mock('src/utils/downloadAsPdf', () => ({
   __esModule: true,
   default: jest.fn(() => jest.fn()),
+}));
+jest.mock('src/utils/downloadAsPivotExcel', () => ({
+  __esModule: true,
+  default: jest.fn(),
 }));
 
 const mockDownloadAsImage = downloadAsImage as jest.MockedFunction<
@@ -701,4 +706,35 @@ test('A Big Number with Trendline chart keeps its data exports', async () => {
   await userEvent.hover(await screen.findByText('Data Export Options'));
   await userEvent.hover(await screen.findByText('Export All Data'));
   expect(await screen.findByText('Export to .CSV')).toBeInTheDocument();
+});
+
+test('Export to Pivoted Excel finds the pivot table of an unsaved chart', async () => {
+  const mockGetChartKey = exploreUtils.getChartKey as jest.Mock;
+  const { getChartKey: actualGetChartKey } = jest.requireActual(
+    'src/explore/exploreUtils',
+  );
+  mockGetChartKey.mockImplementation(actualGetChartKey);
+  try {
+    render(
+      <TestComponent {...defaultProps} slice={undefined as unknown as Slice} />,
+      {
+        useRedux: true,
+        initialState: {
+          explore: { form_data: { viz_type: 'pivot_table_v2' } },
+        },
+      },
+    );
+
+    await userEvent.hover(await screen.findByText('Data Export Options'));
+    await userEvent.hover(await screen.findByText('Export All Data'));
+    await userEvent.click(await screen.findByText('Export to Pivoted Excel'));
+
+    expect(exportPivotExcel).toHaveBeenCalledWith(
+      '#chart-id-0 .pvtTable',
+      'pivoted_xlsx',
+      mockAddWarningToast,
+    );
+  } finally {
+    mockGetChartKey.mockImplementation(() => 'test_chart_key');
+  }
 });
