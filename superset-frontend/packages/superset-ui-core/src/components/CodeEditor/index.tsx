@@ -18,7 +18,7 @@
  * under the License.
  */
 
-import { FC } from 'react';
+import { FC, useId } from 'react';
 import AceEditor, { IAceEditorProps } from 'react-ace';
 import ace from 'ace-builds/src-noconflict/ace';
 
@@ -72,7 +72,8 @@ export const CodeEditor: FC<CodeEditorProps> = ({
   setOptions,
   ...rest
 }: CodeEditorProps) => {
-  const editorName = name || Math.random().toString(36).substring(7);
+  const generatedName = useId();
+  const editorName = name || generatedName;
   const aceTheme = theme === 'light' ? 'github' : 'monokai';
 
   return (

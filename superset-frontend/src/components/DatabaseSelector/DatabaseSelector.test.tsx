@@ -20,15 +20,18 @@
 import fetchMock from 'fetch-mock';
 import {
   act,
+  createEvent,
   defaultStore as store,
+  fireEvent,
   render,
   screen,
   userEvent,
   waitFor,
+  within,
 } from 'spec/helpers/testing-library';
 import { api } from 'src/hooks/apiResources/queryApi';
 import { EmptyState } from '@superset-ui/core/components';
-import { DatabaseSelector } from '.';
+import { DatabaseSelector, DatabaseSelectorPopover } from '.';
 import type { DatabaseSelectorProps } from './types';
 
 const createProps = (): DatabaseSelectorProps => ({
@@ -184,8 +187,12 @@ function setupFetchMock() {
   fetchMock.get(databaseApiRoute, fakeDatabaseApiResult, {
     name: databaseApiRoute,
   });
-  fetchMock.get(catalogApiRoute, fakeCatalogApiResult);
-  fetchMock.get(schemaApiRoute, fakeSchemaApiResult);
+  fetchMock.get(catalogApiRoute, fakeCatalogApiResult, {
+    name: catalogApiRoute,
+  });
+  fetchMock.get(schemaApiRoute, fakeSchemaApiResult, {
+    name: schemaApiRoute,
+  });
   fetchMock.get(tablesApiRoute, fakeFunctionNamesApiResult);
 }
 
@@ -347,6 +354,71 @@ test('Should schema select display options', async () => {
   expect(infoSchemaOption).toBeInTheDocument();
 });
 
+test('shows decoded catalog dots while selecting the encoded value', async () => {
+  fetchMock.removeRoute(catalogApiRoute);
+  fetchMock.get(catalogApiRoute, {
+    result: ['demo%2Emetrics', 'shared'],
+  });
+  const props = createProps();
+  const onCatalogChange = jest.fn();
+  render(
+    <DatabaseSelector
+      {...props}
+      db={{
+        id: 1,
+        database_name: 'postgres',
+        backend: 'postgresql',
+        allow_multi_catalog: true,
+      }}
+      onCatalogChange={onCatalogChange}
+    />,
+    { useRedux: true, store },
+  );
+
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(catalogApiRoute)).toHaveLength(1),
+  );
+  await userEvent.click(
+    screen.getByRole('combobox', {
+      name: 'Select catalog or type to search catalogs',
+    }),
+  );
+  await userEvent.click(
+    await screen.findByRole('option', { name: 'demo.metrics' }),
+  );
+  expect(onCatalogChange).toHaveBeenCalledWith('demo%2Emetrics');
+});
+
+test('shows decoded schema dots for a preselected and newly selected value', async () => {
+  fetchMock.removeRoute(schemaApiRoute);
+  fetchMock.get(schemaApiRoute, {
+    result: ['feature%2Ffoo%2Emain', 'other%2Ebranch'],
+  });
+  const props = createProps();
+  const onSchemaChange = jest.fn();
+  render(
+    <DatabaseSelector
+      {...props}
+      schema="feature%2Ffoo%2Emain"
+      onSchemaChange={onSchemaChange}
+    />,
+    { useRedux: true, store },
+  );
+
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(schemaApiRoute)).toHaveLength(1),
+  );
+  await userEvent.click(
+    screen.getByRole('combobox', {
+      name: 'Select schema: feature%2Ffoo.main',
+    }),
+  );
+  await userEvent.click(
+    await screen.findByRole('option', { name: 'other.branch' }),
+  );
+  expect(onSchemaChange).toHaveBeenCalledWith('other%2Ebranch');
+});
+
 test('Sends the correct db when changing the database', async () => {
   const props = createProps();
   render(<DatabaseSelector {...props} />, { useRedux: true, store });
@@ -459,4 +531,187 @@ test('should include expose_in_sqllab filter when filterBySqlLab is true', async
     const lastCall = calls[calls.length - 1];
     expect(lastCall.url).toContain('expose_in_sqllab');
   });
+});
+
+test('does not throw or call onDbChange when pasting unmatched text into an empty database select', async () => {
+  const props = {
+    ...createProps(),
+    db: null,
+    schema: undefined,
+  };
+  render(<DatabaseSelector {...props} sqlLabMode={false} filterBySqlLab />, {
+    useRedux: true,
+    store,
+  });
+  const select = screen.getByRole('combobox', {
+    name: 'Select database or type to search databases',
+  });
+  await userEvent.click(select);
+  await screen.findByText('test-postgres');
+  const paste = createEvent.paste(select, {
+    clipboardData: {
+      getData: () => 'abc',
+    },
+  });
+  fireEvent(select, paste);
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  expect(props.onDbChange).not.toHaveBeenCalled();
+});
+
+test('does not reset schema or call onDbChange when pasting unmatched text with a selected database', async () => {
+  const props = createProps();
+  render(<DatabaseSelector {...props} sqlLabMode={false} />, {
+    useRedux: true,
+    store,
+  });
+  const select = screen.getByRole('combobox', {
+    name: /Select database or type to search databases/i,
+  });
+  await userEvent.click(select);
+  await screen.findByText('test-postgres');
+  const paste = createEvent.paste(select, {
+    clipboardData: {
+      getData: () => 'abc',
+    },
+  });
+  fireEvent(select, paste);
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  expect(props.onDbChange).not.toHaveBeenCalled();
+  expect(props.onSchemaChange).not.toHaveBeenCalled();
+});
+
+test('popover keeps schema edits staged and discards them on cancel', async () => {
+  const props = createProps();
+  render(<DatabaseSelectorPopover {...props} />, { useRedux: true, store });
+  await userEvent.click(screen.getByTestId('database-selector-trigger'));
+  const dialog = within(
+    await screen.findByRole('group', { name: 'Select Database and Schema' }),
+  );
+  await userEvent.click(
+    dialog.getByRole('combobox', { name: /^Select schema/ }),
+  );
+  await userEvent.click(
+    await screen.findByText('information_schema', { exact: true }),
+  );
+  expect(props.onSchemaChange).not.toHaveBeenCalled();
+  await userEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+  expect(props.onDbChange).not.toHaveBeenCalled();
+  expect(props.onSchemaChange).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByTestId('database-selector-trigger'));
+  expect(
+    await within(
+      await screen.findByRole('group', { name: 'Select Database and Schema' }),
+    ).findByRole('combobox', {
+      name: 'Select schema: public',
+    }),
+  ).toBeInTheDocument();
+});
+
+test('popover applies a new database and its schema only after confirmation', async () => {
+  const props = createProps();
+  render(<DatabaseSelectorPopover {...props} />, { useRedux: true, store });
+  await userEvent.click(screen.getByTestId('database-selector-trigger'));
+  const dialog = within(
+    await screen.findByRole('group', { name: 'Select Database and Schema' }),
+  );
+  await userEvent.click(
+    dialog.getByRole('combobox', {
+      name: /Select database or type to search databases/,
+    }),
+  );
+  await userEvent.click(await screen.findByText('test-mysql', { exact: true }));
+  await userEvent.click(
+    dialog.getByRole('combobox', { name: /^Select schema/ }),
+  );
+  await userEvent.click(await screen.findByRole('option', { name: 'public' }));
+  expect(props.onDbChange).not.toHaveBeenCalled();
+  expect(props.onSchemaChange).not.toHaveBeenCalled();
+  await userEvent.click(dialog.getByRole('button', { name: 'Select' }));
+  expect(props.onDbChange).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 2 }),
+  );
+  expect(props.onSchemaChange).toHaveBeenCalledWith('public');
+  expect(
+    fetchMock.callHistory.calls(databaseApiRoute).at(-1)?.url,
+  ).not.toContain('expose_in_sqllab');
+});
+
+test('confirming an unchanged popover selection preserves the current source', async () => {
+  const props = createProps();
+  render(<DatabaseSelectorPopover {...props} />, { useRedux: true, store });
+  await userEvent.click(screen.getByTestId('database-selector-trigger'));
+  await userEvent.click(
+    within(
+      await screen.findByRole('group', { name: 'Select Database and Schema' }),
+    ).getByRole('button', {
+      name: 'Select',
+    }),
+  );
+  expect(props.onDbChange).not.toHaveBeenCalled();
+  expect(props.onSchemaChange).not.toHaveBeenCalled();
+});
+
+test('clicking outside the popover dismisses the draft without changing the source', async () => {
+  const props = createProps();
+  render(<DatabaseSelectorPopover {...props} />, { useRedux: true, store });
+  await userEvent.click(screen.getByTestId('database-selector-trigger'));
+  const popover = await screen.findByRole('group', {
+    name: 'Select Database and Schema',
+  });
+  await userEvent.click(
+    within(popover).getByRole('combobox', { name: /^Select schema/ }),
+  );
+  await userEvent.click(
+    await screen.findByText('information_schema', { exact: true }),
+  );
+  await userEvent.click(document.body);
+  await waitFor(() => expect(popover).not.toBeVisible());
+  expect(props.onDbChange).not.toHaveBeenCalled();
+  expect(props.onSchemaChange).not.toHaveBeenCalled();
+});
+
+test('an empty selector opens from the keyboard and requires a connection before applying', async () => {
+  const props = createProps();
+  render(
+    <DatabaseSelectorPopover {...props} db={undefined} schema={undefined} />,
+    {
+      useRedux: true,
+      store,
+    },
+  );
+  screen.getByTestId('DatabaseSelector').focus();
+  await userEvent.keyboard('{Enter}');
+  const popover = within(
+    await screen.findByRole('group', { name: 'Select Database and Schema' }),
+  );
+  expect(popover.getByRole('button', { name: 'Select' })).toBeDisabled();
+  await userEvent.click(
+    popover.getByRole('combobox', {
+      name: /Select database or type to search databases/,
+    }),
+  );
+  await userEvent.click(await screen.findByText('test-mysql', { exact: true }));
+  await userEvent.click(popover.getByRole('button', { name: 'Select' }));
+  expect(props.onDbChange).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 2 }),
+  );
+});
+
+test('trigger auto-selects a single schema without opening the popover', async () => {
+  fetchMock.removeRoute(schemaApiRoute);
+  fetchMock.get(schemaApiRoute, {
+    result: ['only_schema'],
+  });
+  const props = createProps();
+  render(<DatabaseSelectorPopover {...props} schema={undefined} />, {
+    useRedux: true,
+    store,
+  });
+  await waitFor(() =>
+    expect(props.onSchemaChange).toHaveBeenCalledWith('only_schema'),
+  );
 });

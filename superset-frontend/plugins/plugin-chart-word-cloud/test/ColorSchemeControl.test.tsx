@@ -18,7 +18,17 @@
  */
 
 import { ColorSchemeControl } from '../src/plugin/controls';
-import { render, screen, userEvent } from 'spec/helpers/testing-library';
+import {
+  CategoricalD3,
+  CategoricalModernSunset,
+  getCategoricalSchemeRegistry,
+} from '@superset-ui/core';
+import {
+  render,
+  screen,
+  userEvent,
+  waitFor,
+} from 'spec/helpers/testing-library';
 
 const setup = (props = {}) => {
   const defaultProps = {
@@ -41,7 +51,7 @@ test('renders select with value', () => {
   // Get a color scheme from the registry to use as a test value
   const { getCategoricalSchemeRegistry } = require('@superset-ui/core');
   const registry = getCategoricalSchemeRegistry();
-  const firstScheme = registry.keys()[0];
+  const [firstScheme] = registry.keys();
 
   setup({ value: firstScheme });
   // Use role to find the input specifically
@@ -60,8 +70,7 @@ test('calls onChange when value changes', async () => {
     return;
   }
 
-  const initialScheme = schemes[0];
-  const newScheme = schemes[1];
+  const [initialScheme, newScheme] = schemes;
 
   setup({ onChange, value: initialScheme });
 
@@ -80,4 +89,36 @@ test('calls onChange when value changes', async () => {
   // Verify onChange was called with the new scheme value
   expect(onChange).toHaveBeenCalledWith(newScheme);
   expect(onChange).toHaveBeenCalledTimes(1);
+});
+
+test('portals the grouped palette popup outside the control with styles on its root', async () => {
+  const registry = getCategoricalSchemeRegistry();
+  [...CategoricalD3, ...CategoricalModernSunset].forEach(scheme =>
+    registry.registerValue(scheme.id, scheme),
+  );
+  const { container } = setup({
+    choices: registry.keys().map(s => [s, s]),
+    schemes: registry.getMap(),
+    clearable: true,
+  });
+  await userEvent.click(
+    screen.getByRole('combobox', { name: 'Select color scheme' }),
+  );
+  await waitFor(() => {
+    expect(screen.getByText('Featured color palettes')).toBeInTheDocument();
+  });
+  const popup = document.querySelector('.ant-select-dropdown')!;
+  expect(container.contains(popup)).toBe(false);
+  expect(document.body.contains(popup)).toBe(true);
+  const emotionClass = Array.from(popup.classList).find(cls =>
+    /^(superset|css)-(?!dev-only|var)/.test(cls),
+  );
+  expect(emotionClass).toBeDefined();
+  const styleText = Array.from(document.styleSheets)
+    .flatMap(sheet => Array.from(sheet.cssRules).map(rule => rule.cssText))
+    .join('\n');
+  expect(styleText).toContain(
+    `.${emotionClass} .ant-select-item-option-grouped`,
+  );
+  registry.clear();
 });

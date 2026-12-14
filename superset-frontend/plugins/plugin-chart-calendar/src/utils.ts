@@ -31,12 +31,29 @@ export const getFormattedUTCTime = (
   return getTimeFormatter(timeFormat)(date.getTime() - offset);
 };
 
-// The vendor library interprets timestamps as local time but the backend sends UTC timestamps.
-// That's why we need to add the offset
+// The vendor library interprets timestamps as local time but the backend sends
+// UTC timestamps, so build the local instant whose wall-clock fields equal the
+// UTC fields of the timestamp.
+//
+// Adding the browser's UTC offset instead is wrong on daylight-saving
+// transition days: the offset at the UTC instant and at the shifted instant
+// can differ, which lands the anchor off local midnight, in a neighbouring
+// period. The Date constructor resolves the local wall clock directly. It
+// resolves a non-existent wall clock (a spring-forward gap) forward, which
+// keeps a skipped local midnight within the same day, and an ambiguous
+// (fall-back) wall clock to the earlier instant, the one the vendor library
+// keeps for its own domains.
 export const convertUTCTimestampToLocal = (utcTimestamp: number): number => {
   const date = new Date(utcTimestamp);
-  const offsetMs = date.getTimezoneOffset() * 60 * 1000;
-  return utcTimestamp + offsetMs;
+  return new Date(
+    date.getUTCFullYear(),
+    date.getUTCMonth(),
+    date.getUTCDate(),
+    date.getUTCHours(),
+    date.getUTCMinutes(),
+    date.getUTCSeconds(),
+    date.getUTCMilliseconds(),
+  ).getTime();
 };
 
 // Escapes HTML special characters before formatter output reaches an

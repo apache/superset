@@ -152,7 +152,7 @@ test('fetches the bare dataset endpoint with no query projection', async () => {
       fetchMock.callHistory.calls('glob:*/api/v1/dataset/301'),
     ).toHaveLength(1),
   );
-  const { url } = fetchMock.callHistory.calls('glob:*/api/v1/dataset/301')[0];
+  const [{ url }] = fetchMock.callHistory.calls('glob:*/api/v1/dataset/301');
   // Characterized: the full resource, no rison ?q= column projection.
   expect(url.endsWith('/api/v1/dataset/301')).toBe(true);
 });
@@ -278,10 +278,10 @@ test('selecting a dimension persists a target that still carries datasourceType'
   await userEvent.click(await screen.findByText('Orders Users City'));
 
   await waitFor(() => expect(setPendingChartCustomization).toHaveBeenCalled());
-  const persisted =
+  const [persisted] =
     setPendingChartCustomization.mock.calls[
       setPendingChartCustomization.mock.calls.length - 1
-    ][0];
+    ];
   expect(persisted.targets[0]).toMatchObject({
     datasetId: 307,
     datasourceType: DatasourceType.SemanticView,
@@ -317,10 +317,10 @@ test('clearing the selection keeps the datasource binding intact', async () => {
     await screen.findByRole('option', { name: 'Orders State' }),
   );
   await waitFor(() => expect(setPendingChartCustomization).toHaveBeenCalled());
-  const cleared =
+  const [cleared] =
     setPendingChartCustomization.mock.calls[
       setPendingChartCustomization.mock.calls.length - 1
-    ][0];
+    ];
   expect(cleared.targets[0]).toMatchObject({
     datasetId: 308,
     datasourceType: DatasourceType.SemanticView,
@@ -531,4 +531,53 @@ test('shows no message while at least one allowed column remains', async () => {
   await userEvent.click(await screen.findByRole('combobox'));
   expect(await screen.findByText('Country')).toBeInTheDocument();
   expect(screen.queryByText(allowlistGoneMessage)).not.toBeInTheDocument();
+});
+
+test('horizontal layout keeps the 200-400px popup width constraints', async () => {
+  // The popup portals to document.body, outside HorizontalFormItem's styled
+  // scope, so the width clamp must arrive as inline popup styles instead.
+  fetchMock.get('glob:*/api/v1/dataset/325', {
+    result: { table_name: 'Vehicle Sales', columns: [{ column_name: 'city' }] },
+  });
+
+  render(
+    <GroupByFilterCard
+      customizationItem={customization([{ datasetId: 325 }])}
+      orientation="horizontal"
+    />,
+    { useRedux: true, initialState },
+  );
+
+  await userEvent.click(await screen.findByRole('combobox'));
+  await waitFor(() => {
+    expect(document.querySelector('.ant-select-dropdown')).not.toBeNull();
+  });
+  expect(document.querySelector('.ant-select-dropdown')).toHaveStyle({
+    minWidth: '200px',
+    maxWidth: '400px',
+  });
+});
+
+test('horizontal layout portals the popup out of a scrollable ancestor', async () => {
+  fetchMock.get('glob:*/api/v1/dataset/326', {
+    result: { table_name: 'Vehicle Sales', columns: [{ column_name: 'city' }] },
+  });
+
+  render(
+    <div data-test="scroller" style={{ overflow: 'auto', maxHeight: 100 }}>
+      <GroupByFilterCard
+        customizationItem={customization([{ datasetId: 326 }])}
+        orientation="horizontal"
+      />
+    </div>,
+    { useRedux: true, initialState },
+  );
+
+  await userEvent.click(await screen.findByRole('combobox'));
+  await waitFor(() => {
+    expect(document.querySelector('.ant-select-dropdown')).not.toBeNull();
+  });
+  const popup = document.querySelector('.ant-select-dropdown') as HTMLElement;
+  expect(screen.getByTestId('scroller').contains(popup)).toBe(false);
+  expect(document.body.contains(popup)).toBe(true);
 });

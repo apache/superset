@@ -19,15 +19,22 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
+from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from superset.mcp_service.chart.schemas import DataColumn, PerformanceMetadata
 from superset.mcp_service.common.cache_schemas import CacheStatus
 from superset.mcp_service.common.error_schemas import MCPBaseError
-from superset.mcp_service.common.time_range_validation import validate_time_range
+from superset.mcp_service.common.time_range_validation import (
+    calendar_dates_to_time_range,
+    END_DATE_DESCRIPTION,
+    EXPLICIT_RANGE_EXAMPLE,
+    START_DATE_DESCRIPTION,
+    validate_time_range,
+)
 from superset.mcp_service.utils.serialization import (
     JsonSafeRows,
     OptionalRowCount,
@@ -45,8 +52,46 @@ class SemanticLayerError(MCPBaseError):
     success: Literal[False] = False
 
     @classmethod
-    def create(cls, *, error: str, error_type: str) -> "SemanticLayerError":
-        return cls(error=error, error_type=error_type)
+    def create(
+        cls, *, error: str, error_type: str, error_code: str | None = None
+    ) -> "SemanticLayerError":
+        return cls(error=error, error_type=error_type, error_code=error_code)
+
+
+class ListSemanticViewsRequest(BaseModel):
+    """Search stored semantic sources without loading provider metadata."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    search: str | None = Field(default=None, max_length=200)
+    page: int = Field(default=1, ge=1, strict=True)
+    page_size: int = Field(default=25, ge=1, le=100, strict=True)
+
+
+class SemanticViewSource(BaseModel):
+    """Workspace-local semantic view identity."""
+
+    type: Literal["semantic_view"] = "semantic_view"
+    id: int
+
+
+class SemanticViewSummary(BaseModel):
+    """Stored source identity only; not a claim of query readiness."""
+
+    source: SemanticViewSource
+    uuid: UUID
+    name: str
+    provider: str
+
+
+class SemanticViewPage(BaseModel):
+    """Bounded source summaries without members, configuration or total counts."""
+
+    sources: list[SemanticViewSummary]
+    page: int
+    page_size: int
+    has_more: bool
+    next_page: int | None
 
 
 # ---------------------------------------------------------------------------
@@ -64,6 +109,10 @@ class DimensionInfo(BaseModel):
     is_dttm: bool = False
     groupby: bool = True
     filterable: bool = True
+    grains: list[str] | None = None
+    allows_default_grain: bool | None = None
+    omitted_grain: str | None = None
+    ungrained_filter: str | None = None
     source: Literal["builtin", "external"] = "builtin"
 
 
@@ -155,6 +204,14 @@ class ListMetricsRequest(BaseModel):
         return self
 
 
+class MetricDiscoveryRefusal(BaseModel):
+    """A discovery refusal for a semantic view the caller is allowed to see."""
+
+    view_id: int = Field(
+        description="ID of the visible semantic view that refused discovery."
+    )
+
+
 class MetricList(BaseModel):
     """Response schema for list_metrics."""
 
@@ -164,6 +221,20 @@ class MetricList(BaseModel):
     page_size: int
     total_pages: int
     success: Literal[True] = True
+    incomplete: bool = Field(
+        default=False,
+        description=(
+            "Some sources could not be discovered; "
+            "counts and pages cover only usable metrics."
+        ),
+    )
+    refused_views: list[MetricDiscoveryRefusal] = Field(
+        default_factory=list,
+        description=(
+            "Visible views that refused discovery, "
+            "independent of the requested metric page."
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -185,6 +256,15 @@ class GetTableFilter(BaseModel):
     val: Any = Field(
         default=None,
         description="Filter value. Use a list for 'IN'/'NOT IN' operators.",
+    )
+
+    grain: str | None = Field(
+        default=None,
+        description=(
+            "Semantic-view ISO grain; null is native, omit for the default. "
+            "Compares whole buckets with ==, !=, IN, NOT IN; refused on ranges "
+            "(>, >=, <, <=, TEMPORAL_RANGE), which compare raw values."
+        ),
     )
 
     @model_validator(mode="after")
@@ -234,6 +314,13 @@ class GetTableRequest(BaseModel):
         default_factory=list,
         description="Dimension or column names to group by.",
     )
+    dimension_grains: dict[str, str | None] = Field(
+        default_factory=dict,
+        description=(
+            "Semantic-view ISO grains by selected dimension; null is native, "
+            "omitted keys use defaults."
+        ),
+    )
     filters: list[GetTableFilter] = Field(
         default_factory=list,
         description="Optional filters to apply.",
@@ -244,11 +331,13 @@ class GetTableRequest(BaseModel):
             "Optional time range string. Use Superset relative shorthands "
             "like 'Last 7 days', 'Last 30 days', 'Last year', 'Current "
             "week', 'previous calendar year', or an ISO-8601 range like "
-            "'2024-01-01 : 2024-12-31'. Requires a temporal dimension. "
-            "Bracket shorthands like '[year]' or '[quarter]' are also "
-            "accepted and normalized to the equivalent 'Last <unit>' form."
+            f"{EXPLICIT_RANGE_EXAMPLE}; for calendar dates use start_date and "
+            "end_date instead. Requires a temporal dimension. '[year]'-style "
+            "shorthands mean 'Last <unit>'."
         ),
     )
+    start_date: date | None = Field(default=None, description=START_DATE_DESCRIPTION)
+    end_date: date | None = Field(default=None, description=END_DATE_DESCRIPTION)
     time_column: str | None = Field(
         default=None,
         description=(
@@ -309,6 +398,13 @@ class GetTableRequest(BaseModel):
     def _validate_time_range(cls, v: str | None) -> str | None:
         return validate_time_range(v)
 
+    @model_validator(mode="after")
+    def _apply_calendar_dates(self) -> "GetTableRequest":
+        self.time_range = calendar_dates_to_time_range(
+            self.time_range, self.start_date, self.end_date
+        )
+        return self
+
 
 class GetTableResponse(BaseModel):
     """Response schema for get_table."""
@@ -366,6 +462,13 @@ class GetCompatibleDimensionsRequest(BaseModel):
         default_factory=list,
         description="Dimension names already selected.",
     )
+    dimension_grains: dict[str, str | None] = Field(
+        default_factory=dict,
+        description=(
+            "Explicit grains by selected dimension name; null means native, "
+            "omitted keys use the declared default. External semantic views only."
+        ),
+    )
     dataset_id: int | None = Field(
         default=None,
         description="Built-in dataset ID to query. Provide either this or view_id.",
@@ -399,6 +502,13 @@ class GetCompatibleMetricsRequest(BaseModel):
     selected_dimensions: list[str] = Field(
         default_factory=list,
         description="Dimension names already selected.",
+    )
+    dimension_grains: dict[str, str | None] = Field(
+        default_factory=dict,
+        description=(
+            "Explicit grains by selected dimension name; null means native, "
+            "omitted keys use the declared default. External semantic views only."
+        ),
     )
     dataset_id: int | None = Field(
         default=None,

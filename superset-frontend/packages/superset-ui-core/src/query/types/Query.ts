@@ -123,6 +123,12 @@ export interface QueryObject
   /** Should the rowcount of the query be fetched */
   is_rowcount?: boolean;
 
+  /**
+   * Return each metric summed over the first `row_limit` rows: the
+   * denominators of "Row limit" percentages on a paged table.
+   */
+  is_window_totals?: boolean;
+
   /** Free-form HAVING SQL, multiple clauses are concatenated by AND */
   having?: string;
 
@@ -173,6 +179,11 @@ export interface QueryContext {
   result_format: string;
   queries: QueryObject[];
   form_data?: QueryFormData;
+  /**
+   * Client-generated id for this chart query, used to locate the query
+   * server-side so it can be cancelled while still running.
+   */
+  client_id?: string;
 }
 
 // Keep in sync with superset/errors.py

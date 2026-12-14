@@ -52,12 +52,20 @@ import findFirstParentContainerId from 'src/dashboard/util/findFirstParentContai
 import getDefaultActiveTabs from 'src/dashboard/util/getDefaultActiveTabs';
 import getEmptyLayout from 'src/dashboard/util/getEmptyLayout';
 import getLocationHash from 'src/dashboard/util/getLocationHash';
+import getDirectPathToComponent from 'src/dashboard/util/getDirectPathToComponent';
 import newComponentFactory, {
   DashboardEntity,
 } from 'src/dashboard/util/newComponentFactory';
 import removeUnreachableComponents from 'src/dashboard/util/removeUnreachableComponents';
 import { URL_PARAMS } from 'src/constants';
 import { getUrlParam } from 'src/utils/urlUtils';
+import { t } from '@apache-superset/core/translation';
+import { addWarningToast } from 'src/components/MessageToasts/actions';
+import {
+  fillTabUrlNames,
+  resolveActiveTabs,
+} from 'src/dashboard/util/tabUrlNames';
+import { parseActiveTabsParam } from 'src/dashboard/hooks/useSyncActiveTabsToUrl';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import type { DashboardChartStates } from 'src/dashboard/types/chartState';
 import extractUrlParams from '../util/extractUrlParams';
@@ -81,6 +89,7 @@ export interface HydrateChartData {
   slice_id: number;
   slice_url: string;
   slice_name: string;
+  localized_name?: string | null;
   /** Withheld by the API for charts whose datasource the viewer cannot access. */
   form_data?: JsonObject;
   description: string;
@@ -198,6 +207,7 @@ export const hydrateDashboard =
         slice_id: key,
         slice_url: slice.slice_url,
         slice_name: slice.slice_name,
+        localized_name: slice.localized_name,
         form_data: sliceFormData,
         viz_type: sliceFormData.viz_type,
         datasource: sliceFormData.datasource,
@@ -304,13 +314,10 @@ export const hydrateDashboard =
 
     // find direct link component and path from root
     const directLinkComponentId = focusedChartLayoutId || getLocationHash();
-    let directPathToChild = dashboardState.directPathToChild || [];
-    if (directLinkComponentId && layout[directLinkComponentId]) {
-      directPathToChild = (
-        (layout[directLinkComponentId] as LayoutItem).parents || []
-      ).slice();
-      directPathToChild.push(directLinkComponentId);
-    }
+    const directPathToChild =
+      getDirectPathToComponent(layout, directLinkComponentId) ||
+      dashboardState.directPathToChild ||
+      [];
 
     const rawChartCustomizations = (
       (metadata?.chart_customization_config as JsonObject[]) || []
@@ -346,12 +353,42 @@ export const hydrateDashboard =
       metadata.cross_filters_enabled as boolean | undefined,
     );
 
+    // Tab URL names are stored so that renaming a tab keeps its links working
+    fillTabUrlNames(layout);
+    // activeTabs may hold tab IDs or paths of tab URL names
+    const resolvedActiveTabs = activeTabs
+      ? resolveActiveTabs(layout, activeTabs)
+      : undefined;
+    // Permalink state can keep stale IDs (deleted tabs, or tabs of a
+    // dashboard viewed earlier in the session) while still opening on the
+    // intended tab, so only a tab named in the address bar, or a link that
+    // resolves to no tab at all, is worth a warning.
+    const requestedTabs = new Set(
+      parseActiveTabsParam(getUrlParam(URL_PARAMS.activeTabs) as string | null),
+    );
+    if (
+      resolvedActiveTabs?.unresolved.length &&
+      (!resolvedActiveTabs.tabIds.length ||
+        resolvedActiveTabs.unresolved.some(entry => requestedTabs.has(entry)))
+    ) {
+      dispatch(
+        addWarningToast(
+          resolvedActiveTabs.tabIds.length
+            ? t(
+                'The tab in this link no longer exists, so the dashboard opened on the closest available tab.',
+              )
+            : t(
+                'The tab in this link no longer exists, so the dashboard opened on its first tab.',
+              ),
+        ),
+      );
+    }
     // precedence: permalink param > stored redux value > layout default.
     // The layout default only applies to a genuinely fresh load: no permalink
     // activeTabs, no stored activeTabs, and no deep-link (directPathToChild),
     // which the live Tabs component resolves on its own.
     const seededActiveTabs =
-      activeTabs ||
+      resolvedActiveTabs?.tabIds ||
       (dashboardState?.activeTabs?.length
         ? dashboardState.activeTabs
         : undefined) ||
@@ -413,6 +450,12 @@ export const hydrateDashboard =
           // only persistent refreshFrequency will be saved to backend
           shouldPersistRefreshFrequency: false,
           css: dashboard.css || '',
+          // Display-only localized title; the canonical title lives in the
+          // header layout meta (meta.text) and is what edits/saves operate on.
+          localizedTitle: dashboard.localized_title,
+          // The canonical title this translation was resolved for, so a rename
+          // can invalidate it rather than displaying the old title's translation.
+          localizedTitleFor: dashboard.dashboard_title,
           colorNamespace: metadata?.color_namespace || null,
           colorScheme: metadata?.color_scheme || null,
           editMode: editModeOverride ?? (canEdit && editMode),

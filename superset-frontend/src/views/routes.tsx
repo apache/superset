@@ -130,6 +130,11 @@ const Tags = lazyWithRetry(
   () => import(/* webpackChunkName: "Tags" */ 'src/pages/Tags'),
 );
 
+const ExtensionPage = lazyWithRetry(
+  () =>
+    import(/* webpackChunkName: "ExtensionPage" */ 'src/pages/ExtensionPage'),
+);
+
 const Extensions = lazyWithRetry(
   () =>
     import(
@@ -146,6 +151,14 @@ const RowLevelSecurityList = lazyWithRetry(
 
 const TaskList = lazyWithRetry(
   () => import(/* webpackChunkName: "TaskList" */ 'src/pages/TaskList'),
+);
+
+const CanvasList = lazyWithRetry(
+  () => import(/* webpackChunkName: "CanvasList" */ 'src/pages/CanvasList'),
+);
+
+const CanvasPage = lazyWithRetry(
+  () => import(/* webpackChunkName: "Canvas" */ 'src/pages/Canvas'),
 );
 
 const RolesList = lazyWithRetry(
@@ -286,6 +299,13 @@ if (isFeatureEnabled(FeatureFlag.TaggingSystem)) {
   routes.push({ path: RoutePaths.TAGS, Component: Tags });
 }
 
+if (isFeatureEnabled(FeatureFlag.Canvas)) {
+  routes.push(
+    { path: RoutePaths.CANVAS_LIST, Component: CanvasList },
+    { path: RoutePaths.CANVAS, Component: CanvasPage },
+  );
+}
+
 // Recently-Archived view — gated by the soft-delete feature (T007).
 if (isFeatureEnabled(FeatureFlag.SoftDelete)) {
   routes.push({
@@ -315,6 +335,16 @@ if (authRegistrationEnabled) {
   routes.push({ path: RoutePaths.REGISTRATIONS, Component: UserRegistrations });
 }
 
+if (isFeatureEnabled(FeatureFlag.EnableExtensions)) {
+  // One host-owned route serves every contributed page, at an address the
+  // host forms from the page's id under a prefix it owns. An extension names
+  // the page, never the path.
+  routes.push({
+    path: RoutePaths.EXTENSION_PAGE,
+    Component: ExtensionPage,
+  });
+}
+
 const frontEndRoutes: Record<string, boolean> = routes
   .map(r => r.path)
   .reduce(
@@ -337,7 +367,14 @@ export const isFrontendRoute = (path?: string): boolean => {
     // (e.g., the brand-link SPA-route check in `Menu.tsx`) accept a
     // full-page-reload fallback for those URLs.
     const basePath = stripAppRoot(path.split(/[?#]/)[0]);
-    return !!frontEndRoutes[basePath];
+    if (frontEndRoutes[basePath]) {
+      return true;
+    }
+    // A contributed page's URL is concrete, so it never matches the route
+    // table's parameterised entry. The prefix is the host's own, so this
+    // needs no registry lookup and stays right for a page that registers
+    // after this module was evaluated.
+    return basePath.startsWith('/extensions/pages/');
   }
   return false;
 };

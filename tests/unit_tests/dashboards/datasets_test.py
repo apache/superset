@@ -42,7 +42,12 @@ from superset.dashboards.api import (
 from superset.dashboards.schemas import DashboardDatasetSchema
 from superset.extensions import feature_flag_manager
 from superset.models.core import Database
-from superset.models.dashboard import Dashboard, saved_chart_display_labels
+from superset.models.dashboard import (
+    _saved_semantic_member_references,
+    _semantic_view_display_labels,
+    Dashboard,
+    saved_chart_display_labels,
+)
 from superset.models.embedded_dashboard import EmbeddedDashboard
 from superset.models.slice import Slice
 from superset.security.guest_token import (
@@ -296,6 +301,40 @@ def test_dashboard_datasets_isolate_semantic_provider_failure(
     assert caplog.records[-1].exc_info is None
 
 
+@pytest.mark.parametrize("method", ["get_metrics", "get_dimensions"])
+def test_dashboard_datasets_provider_discovery_fault_logs_no_detail(
+    semantic_view: SemanticView,
+    caplog: pytest.LogCaptureFixture,
+    method: str,
+) -> None:
+    """A real discovery fault is isolated without logging provider text."""
+    chart: Slice = Slice(
+        datasource_id=semantic_view.id, datasource_type="semantic_view"
+    )
+    chart.semantic_view = semantic_view
+    dashboard: Dashboard = Dashboard(slices=[chart])
+    provider: MagicMock = MagicMock()
+    getattr(provider, method).side_effect = ValueError("secret-provider-url")
+    with patch.object(
+        SemanticView,
+        "implementation",
+        new_callable=PropertyMock,
+        return_value=provider,
+    ):
+        assert dashboard.datasets_trimmed_for_slices() == []
+    # The view, layer and real exception type share one record, so concurrent
+    # failures can be told apart.
+    assert any(
+        f"operation={method}" in record.getMessage()
+        and f"view_id={semantic_view.id}" in record.getMessage()
+        and f"layer_uuid={semantic_view.semantic_layer_uuid}" in record.getMessage()
+        and "error=ValueError" in record.getMessage()
+        for record in caplog.records
+    )
+    assert "secret-provider-url" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+
+
 def test_dashboard_table_serialization_includes_capabilities_and_parent() -> None:
     """Real table payloads expose their capabilities and database parent."""
     database: Database = Database(
@@ -354,6 +393,9 @@ def test_dashboard_table_serialization_includes_capabilities_and_parent() -> Non
         "health_check_message",
         "always_filter_main_dttm",
         "normalize_columns",
+        "partition_column",
+        "partition_mapped_column",
+        "partition_filter_mapping",
         "column_types",
         "column_names",
     }
@@ -393,8 +435,12 @@ def test_dashboard_datasets_isolate_ambiguous_view(
     )
     implementation: MagicMock = MagicMock()
     implementation.get_dimensions.return_value = {
-        Dimension("one", "event_time", pa.timestamp("us"), grain=Grains.MONTH),
-        Dimension("two", "event_time", pa.timestamp("us"), grain=Grains.MONTH),
+        Dimension(
+            "one", "event_time", pa.timestamp("us"), grains=frozenset({Grains.MONTH})
+        ),
+        Dimension(
+            "two", "event_time", pa.timestamp("us"), grains=frozenset({Grains.MONTH})
+        ),
     }
     implementation.get_metrics.return_value = []
     implementation.features = frozenset()
@@ -424,9 +470,11 @@ def test_dashboard_datasets_isolate_ambiguous_view(
             SemanticView,
             "implementation",
             property(
-                lambda self: implementation
-                if self is ambiguous
-                else original_implementation.__get__(self, SemanticView)
+                lambda self: (
+                    implementation
+                    if self is ambiguous
+                    else original_implementation.__get__(self, SemanticView)
+                )
             ),
         ),
         patch(
@@ -435,8 +483,9 @@ def test_dashboard_datasets_isolate_ambiguous_view(
         ),
         patch(
             "superset.models.dashboard.security_manager.can_access_datasource",
-            side_effect=lambda datasource: datasource is semantic_view
-            or can_access_ambiguous,
+            side_effect=lambda datasource: (
+                datasource is semantic_view or can_access_ambiguous
+            ),
         ),
         patch(
             "superset.dashboards.schemas.security_manager.is_guest_user",
@@ -454,12 +503,122 @@ def test_dashboard_datasets_isolate_ambiguous_view(
     assert "columns" not in datasets["2__semantic_view"]
     if can_access_ambiguous:
         assert datasets["2__semantic_view"]["metadata_error"] == (
-            "Semantic dimension 'event_time' has ambiguous variants for grain 'P1M'. "
-            "Use one dimension per name and grain."
+            "Semantic dimension 'event_time' has ambiguous definitions."
         )
     else:
         assert "metadata_error" not in datasets["2__semantic_view"]
         implementation.get_dimensions.assert_not_called()
+
+
+@pytest.mark.parametrize("can_access", [True, False])
+def test_an_inaccessible_dashboard_dataset_hides_its_partition_mapping(
+    can_access: bool,
+) -> None:
+    """
+    The mapping names two of the dataset's columns and carries the raw value
+    transform in `evaluated_transform`, so it belongs with `columns` and
+    `main_dttm_col` in `DASHBOARD_DATASET_INACCESSIBLE_FIELDS`. Without it,
+    `GET /api/v1/dashboard/<id>/datasets` handed all three to a Gamma user with
+    dashboard access and no grant on the dataset.
+    """
+    table: SqlaTable = SqlaTable(id=7, table_name="orders")
+    chart: Slice = Slice(datasource_id=7, datasource_type="table")
+    chart.table = table
+    dashboard: Dashboard = Dashboard(slices=[chart])
+    payload = {
+        "id": 7,
+        "uid": "7__table",
+        "table_name": "orders",
+        "partition_column": "dt_epoch",
+        "partition_mapped_column": "event_time",
+        "partition_filter_mapping": {
+            "partition_column": "dt_epoch",
+            "mapped_column": "event_time",
+            "evaluated_transform": "unix_timestamp(:value)",
+        },
+    }
+    with (
+        patch.object(SqlaTable, "data_for_slices", return_value=payload),
+        patch(
+            "superset.dashboards.api.security_manager.can_access_datasource",
+            return_value=can_access,
+        ),
+        patch(
+            "superset.dashboards.schemas.security_manager.is_guest_user",
+            return_value=False,
+        ),
+    ):
+        serialized: dict[str, Any] = DashboardRestApi()._serialize_dashboard_dataset(
+            *dashboard.datasets_trimmed_for_slices()[0]
+        )
+
+    fields = ("partition_column", "partition_mapped_column", "partition_filter_mapping")
+    if can_access:
+        assert all(field in serialized for field in fields)
+        assert (
+            serialized["partition_filter_mapping"]["evaluated_transform"]
+            == "unix_timestamp(:value)"
+        )
+    else:
+        assert not any(field in serialized for field in fields)
+
+
+def test_a_guest_token_dashboard_dataset_hides_its_partition_mapping() -> None:
+    """
+    Same reasoning as the inaccessible case, through the guest narrowing:
+    `evaluated_transform` is a SQL expression, which is what puts `sql` in that
+    list. Neither the dataset editor nor Explore's pruning indicator is a guest
+    surface, so nothing is lost.
+    """
+    token: GuestToken = {
+        "iat": 0,
+        "exp": 1,
+        "user": {"username": "embedded-guest"},
+        "resources": [],
+        "rls_rules": [],
+    }
+    guest: GuestUser = GuestUser(token, roles=[])
+    with (
+        patch.object(g, "user", guest, create=True),
+        # `is_guest_user` is gated on EMBEDDED_SUPERSET, as the sibling guest
+        # test above does it.
+        patch("superset.is_feature_enabled", return_value=True),
+    ):
+        payload: dict[str, Any] = DashboardDatasetSchema().dump(
+            {
+                "id": 7,
+                "uid": "7__table",
+                "partition_column": "dt_epoch",
+                "partition_mapped_column": "event_time",
+                "partition_filter_mapping": {"evaluated_transform": "lower(:value)"},
+            }
+        )
+
+    assert "partition_column" not in payload
+    assert "partition_mapped_column" not in payload
+    assert "partition_filter_mapping" not in payload
+
+
+def test_a_dataset_without_a_mapping_serializes_its_null_partition_fields() -> None:
+    """
+    `SqlaTable.data` includes all three unconditionally, and the first two are
+    `None` on any dataset without a mapping. Declared non-nullable, the
+    generated spec rejected that ordinary response under strict client
+    validation.
+    """
+    payload: dict[str, Any] = DashboardDatasetSchema().dump(
+        {
+            "id": 7,
+            "uid": "7__table",
+            "partition_column": None,
+            "partition_mapped_column": None,
+            "partition_filter_mapping": None,
+        }
+    )
+
+    assert payload["partition_column"] is None
+    assert payload["partition_mapped_column"] is None
+    assert payload["partition_filter_mapping"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -1213,6 +1372,11 @@ def test_inaccessible_fields_keep_every_entry_and_exclude_labels() -> None:
         "main_dttm_col",
         "granularity_sqla",
         "time_grain_sqla",
+        # The partition mapping names two of the dataset's columns and carries
+        # the raw value transform, so it is redacted with `columns`.
+        "partition_column",
+        "partition_mapped_column",
+        "partition_filter_mapping",
     }
     assert "chart_display_labels" not in DASHBOARD_DATASET_INACCESSIBLE_FIELDS
 
@@ -1759,6 +1923,82 @@ def test_chart_display_labels_exclude_hidden_table_controls(
     }
 
 
+@pytest.mark.parametrize(
+    "query_mode, expected",
+    [
+        ("aggregate", {"region": "Region", "revenue": "Revenue"}),
+        ("raw", {"metro": "Metro area"}),
+    ],
+)
+def test_table_v2_display_labels_ignore_retained_tree_mirrors(
+    query_mode: str, expected: dict[str, str]
+) -> None:
+    """dormant Tree settings do not change Aggregate/Raw display labels."""
+    table = _labelled_table()
+    chart = _chart(
+        11,
+        table,
+        query_mode=query_mode,
+        all_columns=["metro"],
+        groupby=["region"],
+        metrics=["revenue"],
+        tree_columns=["cost_center"],
+        tree_metrics=["margin"],
+        tree_orderby=[["cost_center", True]],
+    )
+    chart.viz_type = "ag-grid-table"
+    assert saved_chart_display_labels(table, chart) == expected
+
+
+def test_tree_mode_display_labels_use_all_level_mirrors() -> None:
+    """child display labels come from Tree mirrors, not dormant controls."""
+    table = _labelled_table()
+    chart = _chart(
+        11,
+        table,
+        query_mode="tree",
+        tree_columns=["region", "metro"],
+        groupby=["cost_center"],
+        all_columns=["cost_center"],
+        metrics=["revenue"],
+    )
+    chart.viz_type = "ag-grid-table"
+    assert saved_chart_display_labels(table, chart) == {
+        "region": "Region",
+        "metro": "Metro area",
+    }
+    assert (
+        table._active_display_form_data({"query_mode": "tree"}, "ag-grid-table") == {}
+    )
+
+
+@pytest.mark.parametrize("query_context_present", [False, True])
+def test_data_for_slices_includes_tree_child_column_labels(
+    query_context_present: bool,
+) -> None:
+    """Include child columns that the parent page query does not select."""
+    table = _labelled_table()
+    chart = _chart(
+        11,
+        table,
+        query_mode="tree",
+        levels=[{"columns": ["region"]}, {"columns": ["metro"]}],
+        tree_columns=["region", "metro"],
+    )
+    chart.viz_type = "ag-grid-table"
+    if query_context_present:
+        chart.query_context = json.dumps({"queries": [{"columns": ["region"]}]})
+
+    data = table.data_for_slices([chart])
+
+    assert data["verbose_map"] == {
+        "__timestamp": "Time",
+        "region": "Region",
+        "metro": "Metro area",
+    }
+    assert {column["column_name"] for column in data["columns"]} == {"region", "metro"}
+
+
 @pytest.mark.parametrize("model_viz_type", [None, "tree_chart", "table"])
 def test_chart_display_labels_share_saved_viz_type_resolution(
     model_viz_type: str | None,
@@ -1811,3 +2051,327 @@ def test_chart_display_labels_include_explicit_tooltip_columns() -> None:
         "region": "Region",
         "metro": "Metro area",
     }
+
+
+def _semantic_chart(chart_id: int, view: SemanticView, **params: Any) -> Slice:
+    """A saved member chart on the semantic ``view``."""
+    chart: Slice = Slice(
+        id=chart_id,
+        slice_name=f"Chart {chart_id}",
+        datasource_id=view.id,
+        datasource_type="semantic_view",
+        viz_type="table",
+        params=json.dumps(params),
+    )
+    chart.semantic_view = view
+    return chart
+
+
+def test_dashboard_datasets_guest_gets_semantic_labels_for_saved_members(
+    client: Any, full_api_access: None, semantic_view: SemanticView
+) -> None:
+    """A guest sees labels for the members its charts save, and nothing else."""
+    chart: Slice = _semantic_chart(
+        12, semantic_view, groupby=["category"], metrics=["revenue"]
+    )
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+
+    with _as_guest(_guest(DASHBOARD_UUID)):
+        call: _DatasetsCall = _get_datasets(client, dashboard)
+
+    assert call.response.status_code == 200
+    [dataset] = call.response.json["result"]
+    assert dataset["chart_display_labels"] == {
+        "12": {"category": "Category", "revenue": "Total revenue"}
+    }
+    assert dataset["uid"] == f"{semantic_view.id}__semantic_view"
+    for key in (*DASHBOARD_DATASET_INACCESSIBLE_FIELDS, *GUEST_REDACTED_FIELDS):
+        assert key not in dataset
+    body: str = call.response.get_data(as_text=True)
+    # Unselected members, provider identity and layer names never leak.
+    for hidden in (
+        "Order date",
+        "order_date",
+        "Order count",
+        "order_count",
+        "SUM(orders.amount)",
+        "Date of the order",
+        # Selected members' definitions, descriptions and formats stay hidden.
+        "products.category",
+        "Product category",
+        "$,.2f",
+    ):
+        assert hidden not in body
+    assert "semantic_view_uid_123" not in body
+    assert "Test Layer" not in body
+
+
+def test_dashboard_datasets_guest_semantic_labels_ignore_query_context_members(
+    semantic_view: SemanticView,
+) -> None:
+    """A member only the stored query context names gets no label."""
+    chart: Slice = _semantic_chart(
+        12, semantic_view, groupby=["category"], metrics=["revenue"]
+    )
+    chart.query_context = json.dumps(
+        {
+            "queries": [
+                {
+                    "columns": ["category", "order_date"],
+                    "metrics": ["revenue", "order_count"],
+                }
+            ]
+        }
+    )
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+
+    with _as_guest(_guest(DASHBOARD_UUID)):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert payload["chart_display_labels"] == {
+        "12": {"category": "Category", "revenue": "Total revenue"}
+    }
+
+
+@pytest.mark.parametrize(
+    "token_dashboard, allowlist",
+    [
+        pytest.param(DASHBOARD_UUID, [1], id="dataset-allowlist"),
+        pytest.param(OTHER_DASHBOARD_UUID, None, id="other-dashboard-token"),
+    ],
+)
+def test_dashboard_datasets_guest_without_view_grant_gets_no_semantic_labels(
+    semantic_view: SemanticView,
+    mock_implementation: MagicMock,
+    token_dashboard: str,
+    allowlist: list[int] | None,
+) -> None:
+    """A guest who cannot query the view gets no labels and starts no provider.
+
+    A token allowlist is dataset-id space, so a semantic chart under one fails
+    closed, as chart access does, even when the view's id is listed.
+    """
+    chart: Slice = _semantic_chart(
+        12, semantic_view, groupby=["category"], metrics=["revenue"]
+    )
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+
+    with _as_guest(_guest(token_dashboard, allowlist)):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert "chart_display_labels" not in payload
+    mock_implementation.get_dimensions.assert_not_called()
+    mock_implementation.get_metrics.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "rule_dataset, labelled",
+    [
+        pytest.param(None, False, id="unscoped-rule"),
+        pytest.param("1", False, id="rule-on-view-id"),
+        pytest.param("99", True, id="rule-on-other-dataset"),
+    ],
+)
+def test_dashboard_datasets_guest_rls_on_view_withholds_semantic_labels(
+    semantic_view: SemanticView,
+    mock_implementation: MagicMock,
+    rule_dataset: str | None,
+    labelled: bool,
+) -> None:
+    """Guest row rules make the view unqueryable, so it gets no labels either."""
+    chart: Slice = _semantic_chart(
+        12, semantic_view, groupby=["category"], metrics=["revenue"]
+    )
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+    guest: GuestUser = _guest(DASHBOARD_UUID)
+    guest.rls = [{"dataset": rule_dataset, "clause": "1 = 0"}]
+
+    with _as_guest(guest):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert ("chart_display_labels" in payload) is labelled
+    if not labelled:
+        mock_implementation.get_dimensions.assert_not_called()
+
+
+def test_dashboard_datasets_guest_labels_only_members_guest_may_request(
+    semantic_view: SemanticView,
+) -> None:
+    """A saved display control the guest query check rejects gets no label."""
+    chart: Slice = _semantic_chart(
+        12,
+        semantic_view,
+        metrics=["revenue"],
+        # A retained control the guest chart-data check does not admit.
+        metric_2="order_count",
+        groupby=["category"],
+    )
+    chart.viz_type = "echarts_timeseries_bar"
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+
+    with _as_guest(_guest(DASHBOARD_UUID)):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert payload["chart_display_labels"] == {
+        "12": {"category": "Category", "revenue": "Total revenue"}
+    }
+
+
+def test_dashboard_datasets_guest_labels_members_only_in_their_saved_role(
+    semantic_view: SemanticView,
+) -> None:
+    """A name saved in the other member role is not requestable, so unlabelled.
+
+    ``x`` is a metric control and ``groupby`` a column control. A dimension
+    saved under ``x`` and a metric saved under ``groupby`` cannot be requested
+    in those roles, so neither gets a label.
+    """
+    chart: Slice = _semantic_chart(
+        12,
+        semantic_view,
+        metrics=["revenue"],
+        groupby=["category", "order_count"],
+        x="order_date",
+    )
+    chart.viz_type = "echarts_timeseries_bar"
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+
+    with _as_guest(_guest(DASHBOARD_UUID)):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert payload["chart_display_labels"] == {
+        "12": {"category": "Category", "revenue": "Total revenue"}
+    }
+
+
+def test_dashboard_datasets_guest_labels_pivot_members_from_stored_query(
+    semantic_view: SemanticView,
+) -> None:
+    """Members a guest requests through the stored query context get labels."""
+    chart: Slice = _semantic_chart(
+        12, semantic_view, groupbyRows=["category"], metrics=["revenue"]
+    )
+    chart.viz_type = "pivot_table_v2"
+    chart.query_context = json.dumps(
+        {"queries": [{"columns": ["category"], "metrics": ["revenue"]}]}
+    )
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+
+    with _as_guest(_guest(DASHBOARD_UUID)):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert payload["chart_display_labels"] == {
+        "12": {"category": "Category", "revenue": "Total revenue"}
+    }
+
+
+def test_semantic_member_references_use_exact_column_references() -> None:
+    """Exact column references and dotted names count; adhoc items do not."""
+    chart: Slice = Slice(
+        id=12,
+        datasource_id=1,
+        datasource_type="semantic_view",
+        viz_type="echarts_timeseries_bar",
+        params=json.dumps(
+            {
+                "x_axis": {
+                    "label": "order_date",
+                    "sqlExpression": "order_date",
+                    "columnType": "BASE_AXIS",
+                },
+                "groupby": [
+                    "CUSTOMERS.REGION",
+                    {"label": "x", "sqlExpression": "UPPER(x)"},
+                ],
+                "metrics": [
+                    "revenue",
+                    {"expressionType": "SQL", "sqlExpression": "SUM(1)"},
+                ],
+            }
+        ),
+    )
+    assert _saved_semantic_member_references(chart) == (
+        {"order_date", "CUSTOMERS.REGION"},
+        {"revenue"},
+    )
+
+
+def test_semantic_view_display_labels_mirror_verbose_map_precedence() -> None:
+    """A dimension shadows a same-named metric, as in the full verbose map."""
+    view: MagicMock = MagicMock(spec=SemanticView)
+    view.metrics = [
+        MagicMock(metric_name="shared", verbose_name="Metric label"),
+        MagicMock(metric_name="labelled", verbose_name="Shared both"),
+        MagicMock(metric_name="plain", verbose_name=None),
+        MagicMock(metric_name="revenue", verbose_name="Revenue"),
+    ]
+    view.columns = [
+        MagicMock(column_name="shared", verbose_name=None),
+        MagicMock(column_name="labelled", verbose_name="Dimension label"),
+    ]
+    assert _semantic_view_display_labels(view) == (
+        {"labelled": "Dimension label"},
+        {"revenue": "Revenue"},
+    )
+
+
+def test_dashboard_datasets_guest_semantic_provider_failure_keeps_identity(
+    semantic_view: SemanticView, mock_implementation: MagicMock
+) -> None:
+    """A discovery fault omits labels but keeps the chart's identity payload."""
+    chart: Slice = _semantic_chart(12, semantic_view, groupby=["category"])
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+    mock_implementation.get_dimensions.side_effect = RuntimeError("secret://dsn")
+
+    with _as_guest(_guest(DASHBOARD_UUID)):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert payload["name"] == "Orders View"
+    assert "chart_display_labels" not in payload
+    assert "secret" not in json.dumps(payload)
+
+
+def test_dashboard_datasets_guest_chart_without_members_starts_no_provider(
+    semantic_view: SemanticView, mock_implementation: MagicMock
+) -> None:
+    """No saved display member means no provider discovery for labels."""
+    chart: Slice = _semantic_chart(12, semantic_view)
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+
+    with _as_guest(_guest(DASHBOARD_UUID)):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert "chart_display_labels" not in payload
+    mock_implementation.get_dimensions.assert_not_called()
+    mock_implementation.get_metrics.assert_not_called()
+
+
+@pytest.mark.parametrize("can_access_datasource", [True, False])
+def test_dashboard_datasets_non_guest_semantic_labels_unchanged(
+    semantic_view: SemanticView,
+    mock_implementation: MagicMock,
+    can_access_datasource: bool,
+) -> None:
+    """Non-guests keep the full verbose map or, without access, get no labels.
+
+    Member labels without view access are for embedded guests only, so a chart
+    viewer gets none from this path, as before.
+    """
+    chart: Slice = _semantic_chart(
+        12, semantic_view, groupby=["category"], metrics=["revenue"]
+    )
+    chart.viewers = [_viewer(1)]
+    dashboard: Dashboard = Dashboard(id=17, slices=[chart])
+
+    with _as_regular_user(
+        can_access_datasource=can_access_datasource,
+        viewer_of=lambda resource: resource is chart,
+    ):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert "chart_display_labels" not in payload
+    if can_access_datasource:
+        assert payload["verbose_map"]["category"] == "Category"
+    else:
+        assert "verbose_map" not in payload
+        mock_implementation.get_dimensions.assert_not_called()

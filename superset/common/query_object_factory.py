@@ -16,13 +16,16 @@
 # under the License.
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, TYPE_CHECKING
 
 from superset.common.chart_data import ChartDataResultType
 from superset.common.query_object import DEPRECATED_FIELDS, QueryObject
 from superset.common.utils.time_range_utils import (
     get_since_until_from_time_range,
+    get_time_range_filter,
     get_time_range_from_filters,
+    get_time_range_normalizer,
 )
 from superset.superset_typing import Column
 from superset.utils.core import (
@@ -64,6 +67,25 @@ class QueryObjectFactory:  # pylint: disable=too-few-public-methods
     ) -> QueryObject:
         if datasource_model_instance is None and datasource:
             datasource_model_instance = self._convert_to_model(datasource)
+        # Native discovery attaches these private semantics after loading its
+        # QueryContext. Stored charts and routes bypassing the public schema
+        # must retain ordinary chart coercion and dataframe normalization.
+        if isinstance(extras, Mapping) and "preserve_literal_values" in extras:
+            extras = {
+                key: value
+                for key, value in extras.items()
+                if key != "preserve_literal_values"
+            }
+        if isinstance(filters := kwargs.get("filters"), (list, tuple)) and any(
+            isinstance(predicate, Mapping) and "is_literal" in predicate
+            for predicate in filters
+        ):
+            kwargs["filters"] = [
+                {key: value for key, value in predicate.items() if key != "is_literal"}
+                if isinstance(predicate, Mapping) and "is_literal" in predicate
+                else predicate
+                for predicate in filters
+            ]
         processed_extras = self._process_extras(extras)
         result_type = kwargs.setdefault("result_type", parent_result_type)
 
@@ -81,11 +103,25 @@ class QueryObjectFactory:  # pylint: disable=too-few-public-methods
             preserve_null_row_limit=preserve_null_row_limit,
         )
 
-        processed_time_range = self._process_time_range(
-            time_range, kwargs.get("filters"), kwargs.get("columns")
+        filters, columns = kwargs.get("filters"), kwargs.get("columns")
+        granularity = kwargs.get("granularity")
+        processed_time_range = self._process_time_range(time_range, filters, columns)
+        time_filter = (
+            get_time_range_filter(filters, columns)
+            if time_range is None and granularity is None
+            else None
         )
         from_dttm, to_dttm = get_since_until_from_time_range(
-            processed_time_range, time_shift, processed_extras
+            processed_time_range,
+            time_shift,
+            processed_extras,
+            time_range_normalizer=get_time_range_normalizer(
+                datasource_model_instance,
+                granularity,
+                filter_column=time_filter.get("col")
+                if time_filter is not None
+                else None,
+            ),
         )
         kwargs["from_dttm"] = from_dttm
         kwargs["to_dttm"] = to_dttm

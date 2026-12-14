@@ -30,6 +30,7 @@ from superset.mcp_service.chart.datasource_resolver import (
     ChartDatasource,
     resolve_semantic_view,
     SEMANTIC_VIEW_ADHOC_ERROR,
+    SEMANTIC_VIEW_SORT_METRIC_ERROR,
     validate_semantic_view_config,
     validate_semantic_view_form_data,
     VIEW_NOT_FOUND_ERROR,
@@ -380,6 +381,43 @@ def test_valid_secondary_roles_are_preserved() -> None:
     assert form_data["adhoc_filters_b"][0]["comparator"] == "west"
 
 
+@pytest.mark.parametrize(
+    "viz_type", ["table", "echarts_timeseries_line", "mixed_timeseries"]
+)
+@pytest.mark.parametrize("suffix", ["", "_b"])
+@pytest.mark.parametrize(
+    ("subject", "comparator", "error_code"),
+    [
+        ("missing", "west", "CHART_VALIDATION_FAILED"),
+        ("metric_time", "2000", "INVALID_TEMPORAL_FILTER_VALUE"),
+        ("metric_time", "2000-01-01", None),
+        ("customer__region", "west", None),
+    ],
+)
+def test_retained_simple_filters_are_validated_for_every_chart_type(
+    viz_type: str, suffix: str, subject: str, comparator: str, error_code: str | None
+) -> None:
+    """Semantic rebinds validate retained B filters even on single-query charts."""
+    target = ChartDatasource(_mock_view(), DatasourceType.SEMANTIC_VIEW, 7, "events")
+    predicate = {
+        "expressionType": "SIMPLE",
+        "subject": subject,
+        "operator": "==",
+        "comparator": comparator,
+        "clause": "WHERE",
+    }
+    form_data = {"viz_type": viz_type, "adhoc_filters" + suffix: [predicate.copy()]}
+
+    error = validate_semantic_view_form_data(form_data, target)
+
+    if error_code is None:
+        assert error is None
+    else:
+        assert error is not None
+        assert error.error_code == error_code
+    assert form_data == {"viz_type": viz_type, "adhoc_filters" + suffix: [predicate]}
+
+
 @pytest.mark.parametrize("key", ["x", "y", "size", "series_limit_metric"])
 @pytest.mark.parametrize(
     "value", ["missing", {"expressionType": "SQL", "sqlExpression": "1"}]
@@ -588,7 +626,13 @@ def test_retained_bubble_saved_sort_is_accepted(viz_type: str, orderby: object) 
     )
     assert (
         validate_semantic_view_form_data(
-            {"viz_type": viz_type, "orderby": orderby, "order_desc": True}, target
+            {
+                "viz_type": viz_type,
+                "size": "revenue",
+                "orderby": orderby,
+                "order_desc": True,
+            },
+            target,
         )
         is None
     )
@@ -620,3 +664,123 @@ def test_retained_bubble_invalid_sort_is_rejected(orderby: object) -> None:
     )
     assert error is not None
     assert error.error_type == SEMANTIC_VIEW_ADHOC_ERROR
+
+
+OFF_CHART_SORT_MESSAGE: str = (
+    "Cannot sort by metric Order count because it is not among the chart's "
+    "metrics. Add it to the chart's metrics or change the sort."
+)
+
+
+def _two_metric_target() -> ChartDatasource:
+    """Return a view with a second metric that the test charts leave off."""
+    view: Mock = _mock_view()
+    view.metrics[0].verbose_name = None
+    orders: Mock = Mock()
+    orders.metric_name = "orders"
+    orders.expression = "orders"
+    orders.description = None
+    orders.verbose_name = "Order count"
+    view.metrics = [*view.metrics, orders]
+    return ChartDatasource(view, DatasourceType.SEMANTIC_VIEW, 7, "Jaffle Shop")
+
+
+_TIMESERIES: dict[str, Any] = {
+    "viz_type": "echarts_timeseries_bar",
+    "x_axis": "metric_time",
+    "groupby": ["customer__region"],
+    "metrics": ["revenue"],
+    "series_limit": 5,
+}
+_TABLE: dict[str, Any] = {
+    "viz_type": "table",
+    "query_mode": "aggregate",
+    "groupby": ["customer__region"],
+    "metrics": ["revenue"],
+}
+_PIVOT: dict[str, Any] = {
+    "viz_type": "pivot_table_v2",
+    "groupbyRows": ["customer__region"],
+    "metrics": ["revenue"],
+}
+_BUBBLE: dict[str, Any] = {
+    "viz_type": "bubble_v2",
+    "entity": "customer__region",
+    "x": "revenue",
+    "y": "revenue",
+    "size": "revenue",
+    "order_desc": True,
+}
+
+
+@pytest.mark.parametrize(
+    "form_data",
+    [
+        {**_TIMESERIES, "series_limit_metric": "orders"},
+        {**_TIMESERIES, "timeseries_limit_metric": "orders"},
+        {**_TABLE, "timeseries_limit_metric": "orders"},
+        {**_PIVOT, "series_limit_metric": "orders"},
+        {**_BUBBLE, "orderby": "orders"},
+        {
+            **_TABLE,
+            "timeseries_limit_metric": "orders",
+            "percent_metrics": ["revenue"],
+            "server_pagination": True,
+        },
+    ],
+    ids=["series-limit", "timeseries-limit", "table", "pivot", "bubble", "paged-pct"],
+)
+def test_off_chart_sort_metric_is_refused(form_data: dict[str, Any]) -> None:
+    """A sort the frontend query sends as ``orderby`` must be a chart metric."""
+    error: ChartGenerationError | None = validate_semantic_view_form_data(
+        form_data, _two_metric_target()
+    )
+    assert error is not None
+    assert error.error_type == SEMANTIC_VIEW_SORT_METRIC_ERROR
+    assert error.message == OFF_CHART_SORT_MESSAGE
+
+
+@pytest.mark.parametrize(
+    "form_data",
+    [
+        {**_TIMESERIES, "series_limit_metric": "revenue"},
+        {
+            **_TIMESERIES,
+            "metrics": ["revenue", "orders"],
+            "series_limit_metric": "orders",
+        },
+        {**_TABLE, "timeseries_limit_metric": "revenue"},
+        {**_PIVOT, "series_limit_metric": "revenue"},
+        {**_BUBBLE, "orderby": "revenue"},
+        # The window query selects only percent metrics; the host adds the
+        # page's sort metrics to it before it runs.
+        {
+            **_TABLE,
+            "timeseries_limit_metric": "revenue",
+            "percent_metrics": ["orders"],
+            "server_pagination": True,
+        },
+    ],
+    ids=["series-limit", "second-metric", "table", "pivot", "bubble", "paged-pct"],
+)
+def test_on_chart_sort_metric_is_accepted(form_data: dict[str, Any]) -> None:
+    assert validate_semantic_view_form_data(form_data, _two_metric_target()) is None
+
+
+def test_box_plot_ranks_series_by_an_off_chart_metric() -> None:
+    """Box Plot's series limit metric ranks the group limit, not ``orderby``."""
+    assert (
+        validate_semantic_view_form_data(
+            {
+                "viz_type": "box_plot",
+                "columns": ["metric_time"],
+                "groupby": ["customer__region"],
+                "metrics": ["revenue"],
+                "whiskerOptions": "Tukey",
+                "series_limit": 5,
+                "series_limit_metric": "orders",
+            },
+            _two_metric_target(),
+        )
+        is None
+    )

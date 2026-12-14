@@ -27,9 +27,15 @@ import {
 import { nanoid } from 'nanoid';
 import { t } from '@apache-superset/core/translation';
 import { styled, css, SupersetTheme } from '@apache-superset/core/theme';
-import { Icons, Button, InfoTooltip } from '@superset-ui/core/components';
+import {
+  Icons,
+  Button,
+  InfoTooltip,
+  Tooltip,
+} from '@superset-ui/core/components';
 import { FilterValue } from 'react-table';
-import Table, {
+import {
+  Table,
   type ColumnsType,
   type SortOrder,
   type SorterResult,
@@ -91,6 +97,9 @@ export default function CRUDCollection({
   pagination = false,
   filterTerm,
   filterFields,
+  rowClassName,
+  expandItemWhere,
+  expandItemNonce,
 }: CRUDCollectionProps) {
   const [expandedColumns, setExpandedColumns] = useState<
     Record<PropertyKey, boolean>
@@ -238,6 +247,36 @@ export default function CRUDCollection({
       [id]: !prev[id],
     }));
   }, []);
+
+  // Read through a ref, and keyed on the nonce alone, because callers pass an
+  // inline arrow: an effect depending on the predicate's identity would run on
+  // every render and reopen a row the user had just collapsed, which is the
+  // opposite of the additive behaviour the prop documents.
+  const expandItemWhereRef = useRef(expandItemWhere);
+  expandItemWhereRef.current = expandItemWhere;
+
+  // The collection is read through its ref too, and deliberately not a
+  // dependency: it is replaced wholesale on every cell edit, delete, add and
+  // props sync, so depending on it re-asserted the expansion afterwards and
+  // reopened a row the user had collapsed on their next edit to any row.
+  //
+  // The cost is that a nonce arriving before its target row exists never
+  // retries. Nothing can do that today -- the reveal links are rendered inside
+  // the already-loaded editor and change only the search term and the nonce,
+  // never the collection -- so widening these deps again would trade a
+  // documented behaviour for a case that cannot happen.
+  useEffect(() => {
+    const matches = expandItemWhereRef.current;
+    if (!matches || expandItemNonce === undefined) {
+      return;
+    }
+    const target = collectionArrayRef.current.find(matches);
+    if (!target) {
+      return;
+    }
+    // Merged rather than replaced, so rows the user opened stay open.
+    setExpandedColumns(prev => ({ ...prev, [target.id]: true }));
+  }, [expandItemNonce]);
 
   const handleTableChange = useCallback(
     (
@@ -388,11 +427,21 @@ export default function CRUDCollection({
             {tooltip && (
               <>
                 {' '}
-                <InfoTooltip
-                  label={t('description')}
-                  tooltip={tooltip}
+                <Tooltip
+                  title={tooltip}
                   placement="top"
-                />
+                  trigger={['hover', 'focus']}
+                >
+                  {/* Pure event-boundary wrapper: keeps the click/keydown on the
+                      info button from reaching the sortable header cell. */}
+                  {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
+                  <span
+                    onClick={e => e.stopPropagation()}
+                    onKeyDown={e => e.stopPropagation()}
+                  >
+                    <InfoTooltip label={t('description')} />
+                  </span>
+                </Tooltip>
               </>
             )}
           </>
@@ -547,6 +596,7 @@ export default function CRUDCollection({
           `
         }
         expandable={expandableConfig}
+        rowClassName={rowClassName}
         size={TableSize.Middle}
         tableLayout="auto"
       />

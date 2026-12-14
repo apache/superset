@@ -31,6 +31,7 @@ export enum FeatureFlag {
   AlertReportsFilter = 'ALERT_REPORTS_FILTER',
   AlertReportsRetry = 'ALERT_REPORTS_RETRY',
   AllowFullCsvExport = 'ALLOW_FULL_CSV_EXPORT',
+  Canvas = 'CANVAS',
   ChartPluginsExperimental = 'CHART_PLUGINS_EXPERIMENTAL',
   ConfirmDashboardDiff = 'CONFIRM_DASHBOARD_DIFF',
   CssTemplates = 'CSS_TEMPLATES',
@@ -60,6 +61,7 @@ export enum FeatureFlag {
   ListviewsDefaultCardView = 'LISTVIEWS_DEFAULT_CARD_VIEW',
   Matrixify = 'MATRIXIFY',
   MobileConsumptionMode = 'MOBILE_CONSUMPTION_MODE',
+  PartitionFilterMapping = 'PARTITION_FILTER_MAPPING',
   ScheduledQueries = 'SCHEDULED_QUERIES',
   SemanticLayers = 'SEMANTIC_LAYERS',
   SoftDelete = 'SOFT_DELETE',
@@ -76,6 +78,7 @@ export enum FeatureFlag {
   EnableDashboardDownloadWebDriverScreenshot = 'ENABLE_DASHBOARD_DOWNLOAD_WEBDRIVER_SCREENSHOT',
   TableV2TimeComparisonEnabled = 'TABLE_V2_TIME_COMPARISON_ENABLED',
   AgGridTableEnabled = 'AG_GRID_TABLE_ENABLED',
+  TableV2TreeModeEnabled = 'TABLE_V2_TREE_MODE_ENABLED',
 }
 
 export type ScheduleQueriesProps = {

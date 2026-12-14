@@ -15,7 +15,6 @@
 # specific language governing permissions and limitations
 # under the License.
 
-import ipaddress
 import logging
 from typing import Any
 from urllib.parse import urlparse
@@ -24,9 +23,7 @@ import backoff
 import requests
 from flask import current_app
 from flask_babel import gettext as __
-from requests.adapters import HTTPAdapter
-from urllib3.connection import HTTPConnection, HTTPSConnection
-from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+from urllib3.exceptions import NewConnectionError
 
 from superset import feature_flag_manager
 from superset.reports.models import ReportRecipientType
@@ -37,7 +34,7 @@ from superset.reports.notifications.exceptions import (
 )
 from superset.utils import json
 from superset.utils.decorators import statsd_gauge
-from superset.utils.network import is_safe_host, is_safe_ip
+from superset.utils.network import get_ssrf_safe_requester, is_safe_host
 
 logger = logging.getLogger(__name__)
 
@@ -63,89 +60,27 @@ def _sanitize_for_log(text: str) -> str:
     )
 
 
-def _raise_for_unsafe_peer(conn: HTTPConnection) -> None:
+def _delivery_may_have_happened(ex: Exception) -> bool:
     """
-    Validate that a connection's actual peer is publicly routable.
-
-    ``_validate_webhook_url`` resolves and checks the hostname once, ahead of
-    time; the connection opened here is resolved independently and may reach
-    a different address (DNS rebinding via a low-TTL record), so the check
-    has to be repeated against the address actually connected to.
+    Give up instead of retrying when the POST may already have reached the target:
+    the request was sent but the reply was lost (read timeout, connection dropped
+    mid-request, or a response body cut off while it was being read). Retrying then
+    re-posts the same report. A reply from the target (5xx, 429) and a connection
+    that was never opened are retried as before.
     """
-    sock = conn.sock
-    if sock is None:
-        return
-    peer = sock.getpeername()[0]
-    if not is_safe_ip(ipaddress.ip_address(peer)):
-        raise NotificationParamException("Webhook URL target host is not allowed.")
-
-
-class _PeerValidatingHTTPConnection(HTTPConnection):
-    """HTTP connection that validates the peer address on connect."""
-
-    def connect(self) -> None:
-        super().connect()
-        _raise_for_unsafe_peer(self)
-
-
-class _PeerValidatingHTTPSConnection(HTTPSConnection):
-    """HTTPS connection that validates the peer address after the handshake."""
-
-    def connect(self) -> None:
-        super().connect()
-        _raise_for_unsafe_peer(self)
-
-
-class _PeerValidatingHTTPConnectionPool(HTTPConnectionPool):
-    ConnectionCls = _PeerValidatingHTTPConnection
-
-
-class _PeerValidatingHTTPSConnectionPool(HTTPSConnectionPool):
-    ConnectionCls = _PeerValidatingHTTPSConnection
-
-
-class _PeerValidatingHTTPAdapter(HTTPAdapter):
-    """
-    Transport adapter that routes requests through connection classes which
-    validate the connected peer address, closing the TOCTOU window between
-    the hostname check in ``_validate_webhook_url`` and the connection that
-    ``send()`` actually opens.
-
-    Mirrors the peer-validation approach used for dataset-import data URIs
-    (``superset.commands.dataset.importers.v1.utils``), adapted to
-    ``requests``/``urllib3`` connection pooling instead of ``urllib``.
-    """
-
-    def init_poolmanager(self, *args: Any, **kwargs: Any) -> None:
-        super().init_poolmanager(*args, **kwargs)
-        # Assign a new dict rather than mutating the manager's dict in
-        # place -- the attribute otherwise aliases urllib3's module-global
-        # default scheme-to-pool-class mapping.
-        self.poolmanager.pool_classes_by_scheme = {
-            "http": _PeerValidatingHTTPConnectionPool,
-            "https": _PeerValidatingHTTPSConnectionPool,
-        }
-
-
-def _get_requester() -> Any:
-    """
-    Return the object used to issue the webhook POST -- either the
-    ``requests`` module itself or a ``requests.Session``, both of which
-    expose a compatible ``.post(url, ...)``.
-
-    Operators who explicitly opt into internal webhook targets via
-    ``ALERT_REPORTS_WEBHOOK_ALLOW_INTERNAL_HOSTS`` get the plain ``requests``
-    module (no peer pinning -- internal hosts are the intended destination).
-    Otherwise a session is returned whose transport pins the connection to
-    the address that was actually validated.
-    """
-    if current_app.config["ALERT_REPORTS_WEBHOOK_ALLOW_INTERNAL_HOSTS"]:
-        return requests
-    session = requests.Session()
-    adapter = _PeerValidatingHTTPAdapter()
-    session.mount("http://", adapter)
-    session.mount("https://", adapter)
-    return session
+    cause = ex.__cause__
+    if isinstance(
+        cause,
+        (requests.exceptions.ReadTimeout, requests.exceptions.ChunkedEncodingError),
+    ):
+        return True
+    if isinstance(cause, requests.exceptions.ConnectTimeout):
+        return False
+    if isinstance(cause, requests.exceptions.ConnectionError):
+        reason = cause.args[0] if cause.args else None
+        reason = getattr(reason, "reason", reason)
+        return not isinstance(reason, NewConnectionError)
+    return False
 
 
 class WebhookNotification(BaseNotification):
@@ -266,18 +201,17 @@ class WebhookNotification(BaseNotification):
         # persistently-failing target can stall a worker for minutes per bad
         # URL, starving sequential report dispatch.
         #
-        # backoff (see backoff._sync.retry_exception) samples elapsed at the
-        # start of each attempt and checks it against max_time only after that
-        # attempt fails -- so the giveup decision uses the time measured before
-        # the attempt ran, ignoring the attempt's own duration. With each
-        # request carrying the ALERT_REPORTS_WEBHOOK_TIMEOUT (default 60s), a
-        # third attempt can begin past the 120s mark (its start gated by the
-        # prior check, which still saw ~60-70s) and then run its full request
-        # timeout before the check trips. The loop therefore makes 3 attempts:
-        # total wall-clock can exceed 120s by up to one request timeout plus
-        # jitter sleeps (<=10s then <=20s). factor is kept at 10 so
-        # legitimately-transient 5xx targets are not abandoned early.
+        # backoff measures elapsed after each failed attempt and gives up once
+        # it reaches max_time; the sleep before the next attempt is capped to
+        # the time remaining. An attempt can still begin just under the 120s
+        # mark and run past it. ALERT_REPORTS_WEBHOOK_TIMEOUT (default 60s) is
+        # requests' connect/read timeout, which limits each wait for the server
+        # rather than the whole request, so 120s is a soft bound: a target that
+        # keeps trickling bytes can hold that last attempt open longer.
+        # factor is kept at 10 so legitimately-transient 5xx targets are not
+        # abandoned early.
         max_time=120,
+        giveup=_delivery_may_have_happened,
     )
     @statsd_gauge("reports.webhook.send")
     def send(self) -> None:
@@ -291,7 +225,11 @@ class WebhookNotification(BaseNotification):
         payload = self._get_req_payload()
         files = self._get_files()
         timeout = current_app.config["ALERT_REPORTS_WEBHOOK_TIMEOUT"]
-        requester = _get_requester()
+        requester = get_ssrf_safe_requester(
+            allow_unsafe_hosts=current_app.config[
+                "ALERT_REPORTS_WEBHOOK_ALLOW_INTERNAL_HOSTS"
+            ]
+        )
 
         try:
             if files:

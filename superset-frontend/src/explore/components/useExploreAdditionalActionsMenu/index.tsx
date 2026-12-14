@@ -26,6 +26,7 @@ import React, {
   SetStateAction,
 } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import {
   isFeatureEnabled,
   FeatureFlag,
@@ -33,11 +34,14 @@ import {
   JsonObject,
   LatestQueryFormData,
   QueryFormData,
+  DatasourceType,
   Behavior,
   getChartMetadataRegistry,
+  stringifyWithBigInt,
 } from '@superset-ui/core';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
+import { isTreeQueryMode } from '@superset-ui/plugin-chart-ag-grid-table';
 import {
   Icons,
   ModalTrigger,
@@ -49,13 +53,19 @@ import { useToasts } from 'src/components/MessageToasts/withToasts';
 import { exportChart, getChartKey } from 'src/explore/exploreUtils';
 import downloadAsImage from 'src/utils/downloadAsImage';
 import downloadAsPdf from 'src/utils/downloadAsPdf';
+import isImageOnlyExportViz from 'src/utils/isImageOnlyExportViz';
 import { getChartPermalink } from 'src/utils/urlUtils';
 import copyTextToClipboard from 'src/utils/copy';
 import { useHeaderReportMenuItems } from 'src/features/reports/ReportModal/HeaderReportDropdown';
 import { MenuItemTooltip } from 'src/components/Chart/DisabledMenuItemTooltip';
 import { logEvent } from 'src/logger/actions';
+import {
+  isDownloadReasonRequired,
+  requestDownloadReason,
+} from 'src/utils/downloadReason';
 import { openVersionHistoryPanel } from 'src/features/versionHistory/reducer';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
+import { findPermission } from 'src/utils/findPermission';
 import { canOverwriteSlice } from 'src/explore/exploreUtils/canOverwriteSlice';
 import {
   LOG_ACTIONS_CHART_DOWNLOAD_AS_IMAGE,
@@ -155,6 +165,19 @@ const MENU_KEYS = {
 };
 
 const VIZ_TYPES_PIVOTABLE = [VizType.PivotTable];
+
+// Data and PDF exports, dropped from the menu of image-only charts (see isImageOnlyExportViz).
+const DATA_AND_PDF_EXPORT_KEYS: string[] = [
+  MENU_KEYS.EXPORT_TO_CSV,
+  MENU_KEYS.EXPORT_TO_CSV_PIVOTED,
+  MENU_KEYS.EXPORT_TO_JSON,
+  MENU_KEYS.EXPORT_TO_XLSX,
+  MENU_KEYS.EXPORT_ALL_PDF,
+  MENU_KEYS.EXPORT_CURRENT_TO_CSV,
+  MENU_KEYS.EXPORT_CURRENT_TO_JSON,
+  MENU_KEYS.EXPORT_CURRENT_XLSX,
+  MENU_KEYS.EXPORT_CURRENT_PDF,
+];
 
 const CHART_EXPORT_SELECTOR = '.panel-body .chart-container';
 
@@ -369,10 +392,15 @@ export const useExploreAdditionalActionsMenu = (
 ): UseExploreAdditionalActionsMenuReturn => {
   const theme = useTheme();
   const { addDangerToast, addSuccessToast, addWarningToast } = useToasts();
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const [isDropdownVisible, setIsDropdownVisible] = useState(false);
   const [dashboardSearchTerm, setDashboardSearchTerm] = useState('');
   const deferredDashboardSearchTerm = useDeferredValue(dashboardSearchTerm);
+  // Key Explore renders the chart under (`#chart-id-<key>`). Unsaved charts
+  // have no slice, so this falls back to the unsaved chart id.
+  const chartKey = useSelector<ExploreState, number | undefined>(state =>
+    state.explore ? getChartKey(state.explore) : undefined,
+  );
   const chart = useSelector<ExploreState, ChartState | undefined>(state =>
     state.explore ? state.charts?.[getChartKey(state.explore)] : undefined,
   );
@@ -414,6 +442,14 @@ export const useExploreAdditionalActionsMenu = (
   // that's gated server-side). Editing properties, however, always PUTs the
   // chart, so it additionally needs the write permission above.
   const canEditProperties = canModifySlice && canWriteChart;
+  // The generated SQL is returned only to roles with "can view query on
+  // Dashboard". Without it "View query" would open an empty modal and "Run in
+  // SQL Lab" would find no SQL to open, so both entries are left out.
+  const canViewQuery = findPermission(
+    'can_view_query',
+    'Dashboard',
+    user?.roles,
+  );
 
   const dataExportDisabled = !canDownloadCSV;
   const imageExportDisabled = !canExportImage;
@@ -475,12 +511,13 @@ export const useExploreAdditionalActionsMenu = (
 
   const showDashboardSearch = (dashboards?.length ?? 0) > SEARCH_THRESHOLD;
   const vizType = latestQueryFormData?.viz_type;
+  const imageOnlyExport = isImageOnlyExportViz(vizType);
   const meta = vizType ? getChartMetadataRegistry().get(vizType) : undefined;
 
   // Detect if the chart plugin exposes the export-current-view behavior
-  const hasExportCurrentView = !!meta?.behaviors?.includes(
-    'EXPORT_CURRENT_VIEW' as Behavior,
-  );
+  const hasExportCurrentView =
+    !isTreeQueryMode(latestQueryFormData) &&
+    !!meta?.behaviors?.includes('EXPORT_CURRENT_VIEW' as Behavior);
 
   const permalinkChartState = (exploreChartState as { state?: JsonObject })
     ?.state;
@@ -602,7 +639,8 @@ export const useExploreAdditionalActionsMenu = (
     };
 
     const payload = { meta, data };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    // Rows can hold BigInt values (json-bigint) for large integer columns.
+    const blob = new Blob([stringifyWithBigInt(payload, 2)], {
       type: 'application/json;charset=utf-8;',
     });
     const link = document.createElement('a');
@@ -673,6 +711,16 @@ export const useExploreAdditionalActionsMenu = (
         t('Falling back to CSV; Excel export library not available.'),
       );
     }
+  };
+
+  /**
+   * Reason for client-side exports: '' when the flag is off, undefined when
+   * the user cancels (the caller aborts), otherwise the reason to log.
+   */
+  const requestClientDownloadReason = async (): Promise<string | undefined> => {
+    if (!isDownloadReasonRequired()) return '';
+    const reason = await requestDownloadReason();
+    return reason === null ? undefined : reason;
   };
 
   const menu = useMemo(() => {
@@ -780,7 +828,7 @@ export const useExploreAdditionalActionsMenu = (
           icon: <Icons.FileOutlined />,
           disabled: !canDownloadCSV,
           onClick: () => {
-            const sliceSelector = `#chart-id-${slice?.slice_id}`;
+            const sliceSelector = `#chart-id-${chartKey ?? slice?.slice_id}`;
             exportPivotExcel(
               `${sliceSelector} .pvtTable`,
               slice?.slice_name ?? t('pivoted_xlsx'),
@@ -895,11 +943,16 @@ export const useExploreAdditionalActionsMenu = (
         onClick: async () => {
           // Use 'results' to export the *current view* (as opposed to 'full').
           // Pass ownState so client/UI state (e.g., filters) can be respected when supported.
+          let downloadReason: string | undefined;
           if (
             !latestQueryFormData?.server_pagination &&
             ownState?.clientView &&
             ownState.clientView.columns?.length
           ) {
+            // Client-side export never reaches the backend, so collect the
+            // reason here and record it through the frontend event log.
+            downloadReason = await requestClientDownloadReason();
+            if (downloadReason === undefined) return;
             const { rows = [], columns = [] } = ownState.clientView;
             downloadClientCSV(
               rows,
@@ -923,6 +976,7 @@ export const useExploreAdditionalActionsMenu = (
             logEvent(LOG_ACTIONS_CHART_DOWNLOAD_AS_CSV, {
               chartId: slice?.slice_id,
               chartName: slice?.slice_name,
+              ...(downloadReason && { download_reason: downloadReason }),
             }),
           );
         },
@@ -998,12 +1052,16 @@ export const useExploreAdditionalActionsMenu = (
         icon: <Icons.FileOutlined />,
         disabled: !canDownloadCSV,
         onClick: async () => {
+          let downloadReason: string | undefined;
           if (
             !latestQueryFormData?.server_pagination &&
             ownState?.clientView &&
             ownState.clientView.columns?.length
           ) {
-            // Client-side filtered view → XLSX
+            // Client-side filtered view → XLSX. It never reaches the backend,
+            // so collect the reason here and record it via the frontend event log.
+            downloadReason = await requestClientDownloadReason();
+            if (downloadReason === undefined) return;
             const { rows = [], columns = [] } = ownState.clientView;
             await downloadClientXLSX(
               rows,
@@ -1019,6 +1077,7 @@ export const useExploreAdditionalActionsMenu = (
             logEvent(LOG_ACTIONS_CHART_DOWNLOAD_AS_XLS, {
               chartId: slice?.slice_id,
               chartName: slice?.slice_name,
+              ...(downloadReason && { download_reason: downloadReason }),
             }),
           );
         },
@@ -1034,7 +1093,11 @@ export const useExploreAdditionalActionsMenu = (
           key: MENU_KEYS.EXPORT_ALL_DATA_GROUP,
           type: 'submenu' as const,
           label: t('Export All Data'),
-          children: allDataChildren,
+          children: imageOnlyExport
+            ? allDataChildren.filter(
+                item => !DATA_AND_PDF_EXPORT_KEYS.includes(item.key),
+              )
+            : allDataChildren,
         },
         ...(hasExportCurrentView
           ? [
@@ -1042,7 +1105,11 @@ export const useExploreAdditionalActionsMenu = (
                 key: MENU_KEYS.EXPORT_CURRENT_VIEW_GROUP,
                 type: 'submenu' as const,
                 label: t('Export Current View'),
-                children: currentViewChildren,
+                children: imageOnlyExport
+                  ? currentViewChildren.filter(
+                      item => !DATA_AND_PDF_EXPORT_KEYS.includes(item.key),
+                    )
+                  : currentViewChildren,
               },
             ]
           : []),
@@ -1121,38 +1188,46 @@ export const useExploreAdditionalActionsMenu = (
         key: MENU_KEYS.VERSION_HISTORY,
         label: t('View version history'),
         onClick: () => {
-          dispatch(openVersionHistoryPanel('chart'));
+          dispatch(
+            openVersionHistoryPanel('chart', { focusCloseOnOpen: true }),
+          );
           setIsDropdownVisible(false);
         },
       });
     }
 
     // View query
-    menuItems.push({
-      key: MENU_KEYS.VIEW_QUERY,
-      label: (
-        <ModalTrigger
-          triggerNode={
-            <div data-test="view-query-menu-item">{t('View query')}</div>
-          }
-          modalTitle={t('View query')}
-          modalBody={
-            <ViewQueryModal
-              chartId={slice?.slice_id}
-              latestQueryFormData={latestQueryFormData as QueryFormData}
-              ownState={ownState}
-            />
-          }
-          draggable
-          resizable
-          responsive
-        />
-      ),
-      onClick: () => setIsDropdownVisible(false),
-    });
+    if (canViewQuery) {
+      menuItems.push({
+        key: MENU_KEYS.VIEW_QUERY,
+        label: (
+          <ModalTrigger
+            triggerNode={
+              <div data-test="view-query-menu-item">{t('View query')}</div>
+            }
+            modalTitle={t('View query')}
+            modalBody={
+              <ViewQueryModal
+                chartId={slice?.slice_id}
+                latestQueryFormData={latestQueryFormData as QueryFormData}
+                ownState={ownState}
+              />
+            }
+            draggable
+            resizable
+            responsive
+          />
+        ),
+        onClick: () => setIsDropdownVisible(false),
+      });
+    }
 
     // Run in SQL Lab
-    if (datasource) {
+    if (
+      canViewQuery &&
+      datasource &&
+      !datasource.endsWith(`__${DatasourceType.SemanticView}`)
+    ) {
       menuItems.push({
         key: MENU_KEYS.RUN_IN_SQL_LAB,
         label: t('Run in SQL Lab'),
@@ -1172,6 +1247,8 @@ export const useExploreAdditionalActionsMenu = (
     canDownloadCSV,
     canEditProperties,
     canModifySlice,
+    canViewQuery,
+    chartKey,
     copyLink,
     dashboards,
     dashboardMenuItems,

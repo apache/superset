@@ -43,7 +43,13 @@ from collections.abc import Mapping
 from typing import Any
 
 from superset.utils import json
-from superset.utils.core import as_list, DTTM_ALIAS, get_column_name, get_metric_name
+from superset.utils.core import (
+    as_list,
+    DTTM_ALIAS,
+    get_column_name,
+    get_metric_name,
+    remove_duplicates,
+)
 
 # Keep this mapping identical to ``queryFieldAliases`` in
 # ``superset-ui-core/src/query/extractQueryFields.ts``.  It is the shared
@@ -333,6 +339,11 @@ def is_raw_query_mode(form_data: dict[str, Any]) -> bool:
     return bool(form_data.get("all_columns"))
 
 
+# Viz types whose frontend ``buildQuery`` orders by the metric only when
+# ``sort_by_metric`` is set, and otherwise sends no ``orderby`` at all.
+_SORT_BY_METRIC_ONLY_VIZ_TYPES = frozenset({"sunburst_v2", "funnel"})
+
+
 def orderby_from_form_data(
     form_data: dict[str, Any], metrics: list[Any], viz_type: str | None = None
 ) -> list[list[Any]]:
@@ -372,10 +383,12 @@ def orderby_from_form_data(
     if not metrics:
         return []
 
-    # Sunburst's frontend adds ordering only when sort_by_metric is enabled.
-    # Do not apply the generic aggregate-chart fallback when it is explicitly
-    # false, or compile/preview selects different rows from Explore.
-    if viz_type == "sunburst_v2" and not form_data.get("sort_by_metric"):
+    # Sunburst's and Funnel's frontends add ordering only when sort_by_metric
+    # is enabled. Do not apply the generic aggregate-chart fallback when it is
+    # explicitly false, or compile/preview selects different rows from Explore.
+    if viz_type in _SORT_BY_METRIC_ONLY_VIZ_TYPES and not form_data.get(
+        "sort_by_metric"
+    ):
         return []
 
     # The drag-and-drop "sort by" control persists a list; the frontend unwraps it
@@ -682,25 +695,27 @@ def _box_temporalized_columns(
 def _table_temporalized_columns(
     form_data: dict[str, Any], columns: list[Any]
 ) -> list[Any]:
-    """Promote the first temporal table group-by to the frontend BASE_AXIS.
+    """Apply table grain to temporal group-bys and promote the first axis.
 
     Table's builder treats only physical columns named in
     ``temporal_columns_lookup`` as temporal and moves the first match to the
-    front.  Later temporal dimensions remain ordinary group-bys.
+    front.
     """
-    time_grain = form_data.get("time_grain_sqla")
+    extra_form_data = form_data.get("extra_form_data")
+    time_grain = (
+        extra_form_data.get("time_grain_sqla")
+        if isinstance(extra_form_data, Mapping)
+        and extra_form_data.get("time_grain_sqla")
+        else form_data.get("time_grain_sqla")
+    )
     temporal_lookup = form_data.get("temporal_columns_lookup") or {}
     if not time_grain or not isinstance(temporal_lookup, Mapping):
         return columns
 
-    temporal_column: dict[str, Any] | None = None
-    remaining: list[Any] = []
+    first_temporal_column: dict[str, Any] | None = None
+    result: list[Any] = []
     for column in columns:
-        if (
-            temporal_column is None
-            and isinstance(column, str)
-            and temporal_lookup.get(column)
-        ):
+        if isinstance(column, str) and temporal_lookup.get(column):
             temporal_column = {
                 "timeGrain": time_grain,
                 "columnType": "BASE_AXIS",
@@ -709,9 +724,15 @@ def _table_temporalized_columns(
                 "expressionType": "SQL",
                 "isColumnReference": True,
             }
+            first_temporal_column = first_temporal_column or temporal_column
+            result.append(temporal_column)
         else:
-            remaining.append(column)
-    return [temporal_column, *remaining] if temporal_column else columns
+            result.append(column)
+    if first_temporal_column:
+        result.remove(first_temporal_column)
+        result.insert(0, first_temporal_column)
+        return result
+    return columns
 
 
 def _histogram_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
@@ -831,18 +852,41 @@ def _pivot_grouping_sets(
     needs_rows_collapsed = show_values_as in {"percent_col", "percent_total"}
     needs_columns_collapsed = show_values_as in {"percent_row", "percent_total"}
 
+    # The metric pseudo-dimension sits first on the axis chosen by
+    # `metricsLayout`, so the fully collapsed level on that axis is drawn as
+    # each metric group's Subtotal line and is also requested by that axis's
+    # own subtotal toggle. Combined metrics draw no such line.
+    metrics_on_rows = form_data.get("metricsLayout") == "ROWS"
+    combine_metric = bool(form_data.get("combineMetric"))
+    needs_metric_row_subtotal = (
+        not combine_metric and bool(form_data.get("rowSubTotals")) and metrics_on_rows
+    )
+    needs_metric_column_subtotal = (
+        not combine_metric
+        and bool(form_data.get("colSubTotals"))
+        and not metrics_on_rows
+    )
+
     def row_prefix_needed(prefix: list[Any]) -> bool:
         if len(prefix) == len(rows):
             return True
         if not prefix:
-            return bool(form_data.get("colTotals")) or needs_rows_collapsed
+            return (
+                bool(form_data.get("colTotals"))
+                or needs_rows_collapsed
+                or needs_metric_row_subtotal
+            )
         return bool(form_data.get("rowSubTotals"))
 
     def column_prefix_needed(prefix: list[Any]) -> bool:
         if len(prefix) == len(columns):
             return True
         if not prefix:
-            return bool(form_data.get("rowTotals")) or needs_columns_collapsed
+            return (
+                bool(form_data.get("rowTotals"))
+                or needs_columns_collapsed
+                or needs_metric_column_subtotal
+            )
         return bool(form_data.get("colSubTotals"))
 
     levels = [
@@ -852,8 +896,7 @@ def _pivot_grouping_sets(
         for column_prefix in column_prefixes
         if column_prefix_needed(column_prefix)
     ]
-    if form_data.get("combineMetric"):
-        metrics_layout = form_data.get("metricsLayout")
+    if combine_metric:
 
         def forced_denominator(level: tuple[list[Any], list[Any]]) -> bool:
             row_prefix, column_prefix = level
@@ -861,7 +904,7 @@ def _pivot_grouping_sets(
                 needs_columns_collapsed and not column_prefix
             )
 
-        if metrics_layout == "ROWS":
+        if metrics_on_rows:
             levels = [
                 level
                 for level in levels
@@ -1489,7 +1532,7 @@ def _table_queries(  # noqa: C901
                 else [metric_label]
             )
         ]
-        labels = list(dict.fromkeys(labels))
+        labels = remove_duplicates(labels)
         contribution = {
             "operation": "contribution",
             "options": {
@@ -1538,7 +1581,49 @@ def _table_queries(  # noqa: C901
         )
         query["row_offset"] = 0
 
+    # The summary row is a display feature: a CSV or Excel export skips its query so a
+    # plain export is one file (several queries are bundled into a zip). The all-records
+    # query stays: the contribution step uses it as the denominator for the percent
+    # metrics, so skipping it would compute them over only the exported rows. Mirrors
+    # the Table plugin's buildQuery.
+    is_file_export = form_data.get("result_format") in {"csv", "xlsx"}
     queries = [query]
+    # 0 (no row limit) asks for the effective limit: the server resolves it for
+    # the window query and sets the page's declared window to match.
+    window_row_limit = int(form_data.get("row_limit") or 0)
+    if (
+        contribution
+        and form_data.get("server_pagination")
+        and not is_download
+        and (form_data.get("percent_metric_calculation") or "row_limit") == "row_limit"
+    ):
+        # "Row limit" percentages are shares of the first `row_limit` rows, and
+        # a paged request holds one page of them: declare that window on the
+        # page's rule and ask for the percent metrics' totals over it. The
+        # summary row keeps the undeclared rule. Mirrors the Table plugin's
+        # buildQuery.
+        page_contribution = {
+            **contribution,
+            "options": {
+                **contribution["options"],
+                "window_row_limit": window_row_limit,
+            },
+        }
+        query["post_processing"] = [
+            page_contribution if rule is contribution else rule
+            for rule in query["post_processing"]
+        ]
+        window_totals = dict(query)
+        window_totals.update(
+            {
+                "metrics": percent_metrics,
+                "row_limit": window_row_limit,
+                "row_offset": 0,
+                "post_processing": [],
+                "is_window_totals": True,
+            }
+        )
+        queries.append(window_totals)
     if form_data.get("percent_metric_calculation") == "all_records" and percent_metrics:
         all_records = dict(query)
         all_records.update(
@@ -1553,7 +1638,7 @@ def _table_queries(  # noqa: C901
             }
         )
         queries.append(all_records)
-    if form_data.get("show_totals") and metrics:
+    if not is_file_export and form_data.get("show_totals") and metrics:
         totals_aggregate = form_data.get("totals_aggregate")
         if totals_aggregate not in {"SUM", "AVG"}:
             totals_aggregate = None

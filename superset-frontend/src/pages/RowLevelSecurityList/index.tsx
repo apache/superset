@@ -26,10 +26,12 @@ import {
 import {
   ModifiedInfo,
   ListView,
+  type ListViewColumn,
   ListViewFilterOperator as FilterOperator,
   type ListViewProps,
   type ListViewFilters,
   type ListViewFetchDataConfig as FetchDataConfig,
+  ListViewTitleCell,
 } from 'src/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import withToasts from 'src/components/MessageToasts/withToasts';
@@ -48,6 +50,9 @@ import {
 } from 'src/views/CRUD/utils';
 import { QueryObjectColumns } from 'src/views/CRUD/types';
 import { WIDER_DROPDOWN_WIDTH } from 'src/components/ListView/utils';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
+import { announceIfDeferred } from 'src/core/deferredWrites';
 
 interface RLSProps {
   addDangerToast: (msg: string) => void;
@@ -100,8 +105,10 @@ function RowLevelSecurityList(props: RLSProps) {
       SupersetClient.delete({
         endpoint: `/api/v1/rowlevelsecurity/${id}`,
       }).then(
-        () => {
+        response => {
           refreshData();
+          // Still there. "Deleted" would be the one word that is not true.
+          if (announceIfDeferred(response, addSuccessToast)) return;
           addSuccessToast(t('Deleted %s', name));
         },
         createErrorHandler(errMsg =>
@@ -115,8 +122,9 @@ function RowLevelSecurityList(props: RLSProps) {
     return SupersetClient.delete({
       endpoint: `/api/v1/rowlevelsecurity/?q=${rison.encode(ids)}`,
     }).then(
-      () => {
+      response => {
         refreshData();
+        if (announceIfDeferred(response, addSuccessToast)) return;
         addSuccessToast(t(`Deleted`));
       },
       createErrorHandler(errMsg =>
@@ -135,18 +143,37 @@ function RowLevelSecurityList(props: RLSProps) {
   const canEdit = hasPerm('can_write');
   const canExport = hasPerm('can_export');
 
-  const columns = useMemo(
+  const columns = useMemo<ListViewColumn<RLSObject>[]>(
     () => [
       {
         accessor: 'name',
+        // The accessor stays, so sorting and filtering are unchanged; the cell
+        // renders the same text and makes room beside it for a contributed
+        // view -- a rule held for review has to say so where it is listed.
+        Cell: ({ row: { original } }: any) => (
+          <ListViewTitleCell
+            trailing={
+              // Beside the name rather than in a column of its own: anything
+              // an extension shows here is absent for most rows most of the
+              // time, and an always-empty column costs every reader width.
+              // `trailing` keeps it clear of the title's ellipsis.
+              <ViewListExtension
+                viewId={ViewLocations.listView.rls.nameCell}
+                viewProps={{ assetId: original.id }}
+              />
+            }
+          >
+            {original.name}
+          </ListViewTitleCell>
+        ),
         Header: t('Name'),
-        size: 'xxl',
+        layout: 'title',
         id: 'name',
       },
       {
         accessor: 'filter_type',
         Header: t('Filter Type'),
-        size: 'lg',
+        layout: 'status',
         id: 'filter_type',
       },
       {
@@ -159,20 +186,20 @@ function RowLevelSecurityList(props: RLSProps) {
         }) => <SubjectPile subjects={subjectsList || []} />,
         Header: t('Subjects'),
         accessor: 'subjects',
-        size: 'xl',
+        layout: 'people',
         id: 'subjects',
         disableSortBy: true,
       },
       {
         accessor: 'group_key',
         Header: t('Group Key'),
-        size: 'lg',
+        layout: 'text',
         id: 'group_key',
       },
       {
         accessor: 'clause',
         Header: t('Clause'),
-        size: 'xl',
+        layout: 'longtext',
         id: 'clause',
       },
       {
@@ -186,7 +213,7 @@ function RowLevelSecurityList(props: RLSProps) {
         }: any) => <ModifiedInfo date={changedOn} user={changedBy} />,
         Header: t('Last modified'),
         accessor: 'changed_on_delta_humanized',
-        size: 'xl',
+        layout: 'dateRelative',
         id: 'changed_on_delta_humanized',
       },
       {
@@ -219,6 +246,10 @@ function RowLevelSecurityList(props: RLSProps) {
                     <>
                       {t('Are you sure you want to delete')}{' '}
                       <b>{original.name}</b>
+                      <ViewListExtension
+                        viewId={ViewLocations.listView.rls.deleteConfirmation}
+                        viewProps={{ assetId: original.id }}
+                      />
                     </>
                   }
                   onConfirm={handleDelete}
@@ -239,6 +270,10 @@ function RowLevelSecurityList(props: RLSProps) {
                   )}
                 </ConfirmStatusChange>
               )}
+              <ViewListExtension
+                viewId={ViewLocations.listView.rls.actions}
+                viewProps={{ assetId: original.id }}
+              />
             </div>
           );
         },
@@ -246,7 +281,7 @@ function RowLevelSecurityList(props: RLSProps) {
         id: 'actions',
         hidden: !canEdit && !canWrite && !canExport,
         disableSortBy: true,
-        size: 'lg',
+        layout: 'actions',
       },
       {
         accessor: QueryObjectColumns.ChangedBy,
@@ -279,12 +314,16 @@ function RowLevelSecurityList(props: RLSProps) {
   const filters: ListViewFilters = useMemo(
     () => [
       {
-        Header: t('Name'),
+        Header: t('Search'),
         key: 'search',
         id: 'name',
         input: 'search',
-        operator: FilterOperator.StartsWith,
+        operator: FilterOperator.RlsAllText,
         inputName: 'rls_list_search',
+        placeholder: t('Search rules'),
+        toolTipDescription: t(
+          'Searches name, description, group key and clause',
+        ),
       },
       {
         Header: t('Filter Type'),
@@ -318,13 +357,6 @@ function RowLevelSecurityList(props: RLSProps) {
         optionFilterProps: SUBJECT_OPTION_FILTER_PROPS,
         paginate: true,
         popupStyle: { minWidth: WIDER_DROPDOWN_WIDTH },
-      },
-      {
-        Header: t('Group Key'),
-        key: 'search',
-        id: 'group_key',
-        input: 'search',
-        operator: FilterOperator.StartsWith,
       },
       {
         Header: t('Modified by'),

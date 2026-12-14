@@ -37,6 +37,10 @@ from superset.mcp_service.dataset.schemas import (
     DeleteDatasetRequest,
     DeleteDatasetResponse,
 )
+from superset.mcp_service.utils.tool_errors import (
+    internal_error_response,
+    report_tool_error,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -106,9 +110,10 @@ async def delete_dataset(
     reports which happened. The caller must be an editor of the dataset
     (owners and Admins qualify).
 
-    Charts built on the dataset stop working while it is deleted. The
+    Charts built on the dataset, and dashboard native filters or display
+    controls that target it, stop working while it is deleted. The
     ``affected_chart_count`` and ``affected_dashboard_count`` response fields
-    report how many charts and dashboards depend on it — tell the user when
+    count the charts and dashboards that depend on it — tell the user when
     they are non-zero.
 
     Example:
@@ -168,10 +173,18 @@ async def delete_dataset(
                 message = (
                     f"Permanently deleted dataset '{dataset_name}' (id={dataset_id})."
                 )
-            if chart_count:
+            dependents = [
+                f"{count} {noun}(s)"
+                for count, noun in (
+                    (chart_count, "chart"),
+                    (dashboard_count, "dashboard"),
+                )
+                if count
+            ]
+            if dependents:
                 message += (
-                    f" {chart_count} chart(s) on {dashboard_count} dashboard(s) "
-                    "depend on it and stop working while it is deleted."
+                    f" {' and '.join(dependents)} depend on it. Dependent charts "
+                    "and dashboard filters stop working while it is deleted."
                 )
             return DeleteDatasetResponse(
                 success=True,
@@ -203,15 +216,13 @@ async def delete_dataset(
             )
         except (CommandException, SQLAlchemyError, ValueError) as ex:
             _rollback()
-            await ctx.error("Dataset delete failed: %s: %s" % (type(ex).__name__, ex))
-            # Raw SQLAlchemy text can leak SQL or connection details; command
-            # and validation messages are user-facing by design.
-            if isinstance(ex, SQLAlchemyError):
-                client_error = "Dataset delete failed due to a database error."
-            else:
-                client_error = f"Dataset delete failed: {ex}"
-            return DeleteDatasetResponse(
+            await report_tool_error(
+                ctx, "Dataset delete failed", ex, dataset_id=dataset_id
+            )
+            return internal_error_response(
+                DeleteDatasetResponse,
+                "Dataset delete failed",
+                ex,
+                log=False,
                 success=False,
-                error=client_error,
-                error_type=type(ex).__name__,
             )

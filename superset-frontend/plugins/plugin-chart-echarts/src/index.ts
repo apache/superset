@@ -21,6 +21,11 @@ export { default as EchartsCandlestickChartPlugin } from './Candlestick';
 export { default as EchartsRoseChartPlugin } from './Rose';
 export { default as EchartsTimePivotChartPlugin } from './TimePivot';
 export { default as EchartsBulletChartPlugin } from './Bullet';
+export {
+  tokenizeToNumericArray,
+  isRangesInputComplete,
+  hasTrailingBlankToken,
+} from './Bullet/utils';
 export { default as EchartsTimeseriesChartPlugin } from './Timeseries';
 export { default as EchartsAreaChartPlugin } from './Timeseries/Area';
 export { default as EchartsTimeseriesBarChartPlugin } from './Timeseries/Regular/Bar';
@@ -74,6 +79,7 @@ export { DEFAULT_FORM_DATA as TimeseriesDefaultFormData } from './Timeseries/con
 
 export * from './utils/eChartOptionsSchema';
 export * from './utils/safeEChartOptionsParser';
+export { ChartLegendNamesContext } from './components/ChartLegendNamesContext';
 
 export * from './types';
 

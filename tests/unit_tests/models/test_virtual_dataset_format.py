@@ -39,6 +39,7 @@ from flask import Flask
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.sql.elements import TextClause
 
+from superset.connectors.sqla.models import SqlaTable
 from superset.exceptions import QueryObjectValidationError
 from superset.models.helpers import ExploreMixin
 from superset.sql.parse import RLSMethod, SQLStatement, Table
@@ -53,7 +54,10 @@ def virtual_datasource() -> MagicMock:
     """
     Create a mock datasource that behaves like a virtual dataset.
     """
-    datasource = MagicMock(spec=ExploreMixin)
+    # Spec'd as a dataset: get_from_clause only skips the RLS of the datasource
+    # itself when it is one.
+    datasource = MagicMock(spec=SqlaTable)
+    datasource.id = 1
 
     # Wire up real methods from ExploreMixin
     datasource.get_from_clause = ExploreMixin.get_from_clause.__get__(datasource)
@@ -62,6 +66,7 @@ def virtual_datasource() -> MagicMock:
     # Mock the database and db_engine_spec
     datasource.db_engine_spec.engine = "redshift"
     datasource.db_engine_spec.get_cte_query.return_value = None
+    datasource.db_engine_spec.alias_unnamed_projections.side_effect = lambda sql: sql
     datasource.db_engine_spec.cte_alias = "__cte"
     datasource.database.get_default_schema.return_value = "public"
     datasource.catalog = None

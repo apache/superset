@@ -17,6 +17,7 @@
  * under the License.
  */
 import { ReactNode } from 'react';
+import type { PartitionFilterMapping } from '@superset-ui/chart-controls';
 
 export type SelectOptionType = {
   value: string;
@@ -95,23 +96,33 @@ export const CurrentWeek = 'Current week';
 export const CurrentMonth = 'Current month';
 export const CurrentYear = 'Current year';
 export const CurrentQuarter = 'Current quarter';
+export const WeekToDate = 'week to date';
+export const MonthToDate = 'month to date';
+export const QuarterToDate = 'quarter to date';
+export const YearToDate = 'year to date';
 export type CurrentRangeType =
   | typeof CurrentDay
   | typeof CurrentWeek
   | typeof CurrentMonth
   | typeof CurrentQuarter
-  | typeof CurrentYear;
+  | typeof CurrentYear
+  | typeof WeekToDate
+  | typeof MonthToDate
+  | typeof QuarterToDate
+  | typeof YearToDate;
 
 export type FrameComponentProps = {
   onChange: (timeRange: string) => void;
   value: string;
   isOverflowingFilterBar?: boolean;
+  customTimePresets?: string[];
 };
 
 export interface DateFilterControlProps {
   name: string;
   onChange: (timeRange: string) => void;
   value?: string;
+  placeholder?: string;
   onOpenPopover?: () => void;
   onClosePopover?: () => void;
   isOverflowingFilterBar?: boolean;
@@ -119,5 +130,13 @@ export interface DateFilterControlProps {
   description?: ReactNode;
   label?: ReactNode;
   tooltipOnClick?: () => void;
+  /**
+   * The dataset's partition filter mapping, injected by the control's
+   * `mapStateToProps` and already gated there: it is `null` unless *this* time
+   * range is mirrored onto the partition column. The control renders it as-is,
+   * so nothing further has to be checked here.
+   */
+  partitionMapping?: PartitionFilterMapping | null;
   displayFormat?: string;
+  customTimePresets?: string[];
 }

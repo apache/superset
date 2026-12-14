@@ -69,18 +69,19 @@ def layer(
 @pytest.mark.parametrize(
     "properties,expected",
     [
-        ({"configuration": {}}, 1),
+        ({"configuration": {}}, 0),
+        ({"configuration": {"value": "new"}}, 1),
         ({"description": "changed"}, 0),
     ],
 )
-def test_save_rotates_only_submitted_configuration(
+def test_save_rotates_only_changed_configuration(
     app: Flask,
     session: Session,
     layer: SemanticLayer,
     properties: dict[str, Any],
     expected: int,
 ) -> None:
-    """Save writes its generation in the same transaction, even for unchanged config."""
+    """Save rotates generation only when the effective configuration changes."""
     command: UpdateSemanticLayerCommand = UpdateSemanticLayerCommand(
         str(layer.uuid), properties
     )
@@ -89,6 +90,67 @@ def test_save_rotates_only_submitted_configuration(
         command.run()
     session.expire_all()
     assert session.get(SemanticLayer, layer.uuid).cache_version == expected
+
+
+@pytest.mark.parametrize(
+    "stored,submitted,expected",
+    [
+        ('{ "b": 2, "a": {"x": 1} }', {"a": {"x": 1}, "b": 2}, 0),
+        ('{"value": true}', {"value": 1}, 1),
+        ("invalid JSON", {"value": "repaired"}, 1),
+        (None, {}, 1),
+        ("", {}, 1),
+        ('{"items": [1, 2]}', {"items": [2, 1]}, 1),
+    ],
+)
+def test_save_compares_configuration_content(
+    app: Flask,
+    session: Session,
+    layer: SemanticLayer,
+    stored: str | None,
+    submitted: dict[str, Any],
+    expected: int,
+) -> None:
+    """Ignore JSON formatting/key order, but preserve scalar types and list order."""
+    layer.configuration = stored
+    session.commit()
+    session.expire_all()
+    assert layer.configuration == stored
+    command: UpdateSemanticLayerCommand = UpdateSemanticLayerCommand(
+        str(layer.uuid), {"configuration": submitted}
+    )
+    command._model = layer
+    with app.app_context(), patch.object(command, "validate"):
+        command.run()
+    session.expire_all()
+    assert session.get(SemanticLayer, layer.uuid).cache_version == expected
+    if stored is None or stored == "":
+        assert layer.configuration == "{}"
+
+
+def test_noop_save_preserves_a_concurrent_configuration_change(
+    app: Flask,
+    session: Session,
+    layer: SemanticLayer,
+) -> None:
+    """A stale no-op reader must not overwrite a newer configuration/generation."""
+    layer.configuration = '{ "a": 1, "b": 2 }'
+    session.commit()
+    assert layer.configuration == '{ "a": 1, "b": 2 }'
+    session.execute(
+        SemanticLayer.__table__.update()
+        .where(SemanticLayer.uuid == layer.uuid)
+        .values(configuration='{"new": true}', cache_version=1)
+    )
+    command: UpdateSemanticLayerCommand = UpdateSemanticLayerCommand(
+        str(layer.uuid), {"configuration": {"b": 2, "a": 1}}
+    )
+    command._model = layer
+    with app.app_context(), patch.object(command, "validate"):
+        command.run()
+    session.expire_all()
+    assert layer.configuration == '{"new": true}'
+    assert layer.cache_version == 1
 
 
 def test_failed_save_rolls_back_configuration_and_version(
@@ -157,12 +219,14 @@ def test_generation_binding_precedes_provider_construction(
             cache_token=layer.metadata_generation,
             context=ANY,
             credentials=None,
+            transport=ANY,
         )
         view: SemanticView = SemanticView(name="view", semantic_layer=layer)
         assert view.metadata_generation == layer.metadata_generation
         assert view.get_extra_cache_keys({}) == [
             layer.metadata_generation,
-            "semantic-null-filters-v1",
+            "semantic-null-filters-v2",
+            "semantic-grain-selection-v2",
         ]
 
 
@@ -179,7 +243,8 @@ def test_host_generation_is_named_apart_from_provider_token(
         assert view.metadata_cache_token == view.metadata_generation
         assert view.get_extra_cache_keys({}) == [
             layer.metadata_generation,
-            "semantic-null-filters-v1",
+            "semantic-null-filters-v2",
+            "semantic-grain-selection-v2",
         ]
 
 
@@ -251,7 +316,9 @@ def test_clear_route_requires_empty_object(
     """The clear endpoint does not accept arbitrary configuration or versions."""
     command: Mock
     with (
-        patch("superset.semantic_layers.api.is_feature_enabled", return_value=True),
+        patch(
+            "superset.semantic_layers.api.is_semantic_layers_enabled", return_value=True
+        ),
         patch(
             "superset.semantic_layers.api.ClearSemanticLayerCacheCommand",
             create=True,
@@ -282,7 +349,7 @@ def test_suggestion_cache_rotates_with_metadata_generation(
     view.metrics = [Mock(metric_name="metric")]
     view.columns = [Mock(column_name="dimension")]
     view.get_compatible_metrics.return_value = []
-    view.get_compatible_dimensions.return_value = []
+    view.get_compatible_dimension_metadata.return_value = set()
     view.values_for_column.return_value = ["one"]
     cache: Mock
     with (
@@ -468,7 +535,10 @@ def test_clear_route_disabled_feature_does_no_work(
     """A disabled feature does not expose the mutation."""
     command: Mock
     with (
-        patch("superset.semantic_layers.api.is_feature_enabled", return_value=False),
+        patch(
+            "superset.semantic_layers.api.is_semantic_layers_enabled",
+            return_value=False,
+        ),
         patch(
             "superset.semantic_layers.api.ClearSemanticLayerCacheCommand",
         ) as command,
@@ -667,7 +737,8 @@ def test_cache_keys_compose_metadata_and_producer_versions(
         first_annotation: dict[str, Any] = processor._annotation_cache_context(query)
         assert first_result == [
             first_generation,
-            "semantic-null-filters-v1",
+            "semantic-null-filters-v2",
+            "semantic-grain-selection-v2",
             ("semantic-result-version", "test", "v1"),
         ]
         assert first_annotation["source_versions"] == {"7": first_generation}
@@ -716,4 +787,98 @@ def test_clear_does_not_load_expired_view_relationships(
         event.remove(session.get_bind(), "before_cursor_execute", record_statement)
     assert not any(
         statement.lstrip().upper().startswith("SELECT") for statement in statements
+    )
+
+
+@pytest.mark.parametrize("fail_write", [False, True])
+def test_field_reselection_keeps_references_and_rotates_atomically(
+    app: Flask,
+    session: Session,
+    layer: SemanticLayer,
+    fail_write: bool,
+) -> None:
+    from unittest.mock import MagicMock
+
+    from sqlalchemy import text
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from superset.commands.semantic_layer.exceptions import (
+        SemanticViewUpdateFailedError,
+    )
+    from superset.commands.semantic_layer.update import UpdateSemanticViewCommand
+    from superset.daos.semantic_layer import SemanticViewDAO
+    from superset.models.slice import Slice
+    from superset.utils import json
+
+    original: str = json.dumps({"dimensions": ["time__day"]})
+    prepared: dict[str, Any] = {"grain_config_version": 2, "dimensions": []}
+    session.execute(
+        SemanticView.__table__.insert().values(
+            id=42,
+            uuid=uuid4(),
+            name="saved",
+            semantic_layer_uuid=layer.uuid,
+            configuration=original,
+        )
+    )
+    params: str = json.dumps(
+        {"datasource": "42__semantic_view", "time_grain_sqla": "P1D"}
+    )
+    session.execute(
+        Slice.__table__.insert().values(
+            id=43,
+            slice_name="saved chart",
+            datasource_id=42,
+            datasource_type="semantic_view",
+            params=params,
+        )
+    )
+    session.commit()
+    provider: MagicMock = MagicMock()
+    provider.prepare_view_configuration.return_value = prepared
+    update: Any = SemanticViewDAO.update
+    with (
+        app.app_context(),
+        patch.object(SemanticView, "raise_for_access"),
+        patch.object(SemanticLayer, "raise_for_access"),
+        patch.object(
+            SemanticLayer,
+            "implementation",
+            new_callable=PropertyMock,
+            return_value=provider,
+        ),
+        patch(
+            "superset.commands.semantic_layer.update.current_user_can_modify_object",
+            return_value=True,
+        ),
+        patch("superset.security_manager.semantic_view_before_update"),
+        patch.object(
+            SemanticViewDAO,
+            "update",
+            side_effect=SQLAlchemyError("fixture failure") if fail_write else update,
+        ),
+    ):
+        command: UpdateSemanticViewCommand = UpdateSemanticViewCommand(
+            42, {"configuration": {"dimensions": []}}
+        )
+        if fail_write:
+            with pytest.raises(SemanticViewUpdateFailedError):
+                command.run()
+        else:
+            command.run()
+    session.expire_all()
+    restored: SemanticView = session.get(SemanticView, 42)
+    assert json.loads(restored.configuration) == (
+        json.loads(original) if fail_write else prepared
+    )
+    assert session.get(SemanticLayer, layer.uuid).cache_version == (
+        0 if fail_write else 1
+    )
+    assert session.get(Slice, 43).params == params
+    assert session.get(Slice, 43).datasource_id == 42
+    assert (
+        session.execute(
+            text("SELECT configuration FROM semantic_views WHERE id=42")
+        ).scalar_one()
+        != restored.configuration
     )

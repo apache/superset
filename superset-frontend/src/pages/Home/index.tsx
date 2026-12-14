@@ -38,6 +38,8 @@ import {
   setItem,
 } from 'src/utils/localStorageHelpers';
 import withToasts from 'src/components/MessageToasts/withToasts';
+import { resolveView, useViews } from 'src/core/views';
+import { ViewLocations } from 'src/core/viewLocations';
 import {
   CardContainer,
   createErrorHandler,
@@ -52,6 +54,7 @@ import { redirect } from 'src/utils/navigationUtils';
 import { RoutePaths } from 'src/views/routePaths';
 import { TableTab } from 'src/views/CRUD/types';
 import SubMenu, { SubMenuProps } from 'src/features/home/SubMenu';
+import { VisuallyHidden } from 'src/components/Accessibility';
 import { userHasPermission } from 'src/dashboard/util/permissionUtils';
 import { WelcomePageLastTab } from 'src/features/home/types';
 import ActivityTable from 'src/features/home/ActivityTable';
@@ -172,6 +175,7 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
     null,
   );
   const [isFetchingActivityData, setIsFetchingActivityData] = useState(true);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   const collapseState = getItem(LocalStorageKeys.HomepageCollapseState, []);
   const [activeState, setActiveState] = useState<Array<string>>(collapseState);
@@ -181,12 +185,21 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
     setItem(LocalStorageKeys.HomepageCollapseState, state);
   };
 
+  const handleRefreshActivity = () => {
+    setRefreshKey(prev => prev + 1);
+  };
+
   const SubmenuExtension = extensionsRegistry.get('home.submenu');
   const WelcomeMessageExtension = extensionsRegistry.get('welcome.message');
   const WelcomeTopExtension = extensionsRegistry.get('welcome.banner');
   const WelcomeMainExtension = extensionsRegistry.get(
     'welcome.main.replacement',
   );
+
+  // Subscribed, not read once: extensions are fetched after this page has
+  // rendered, so a one-shot read never sees them.
+  const primarySections = useViews(ViewLocations.home.sectionPrimary);
+  const contributedSections = useViews(ViewLocations.home.section);
 
   const [otherTabTitle, otherTabFilters] = useMemo(() => {
     const lastTab = bootstrapData.common?.conf
@@ -214,28 +227,42 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
 
   useEffect(() => {
     if (!otherTabFilters || WelcomeMainExtension) {
-      return;
+      return undefined;
     }
+    // Guards against out-of-order responses: if `refreshKey` changes again
+    // (e.g. a rapid follow-up delete) before this run's requests resolve,
+    // its results are discarded instead of overwriting newer state.
+    let isStale = false;
     const activeTab = getItem(LocalStorageKeys.HomepageActivityFilter, null);
-    setActiveState(collapseState.length > 0 ? collapseState : DEFAULT_TAB_ARR);
+    // Collapse state and the initial tab are only restored on first load, so
+    // later refreshes update the data without overriding user choices.
+    const isInitialLoad = refreshKey === 0;
+    if (isInitialLoad) {
+      setActiveState(
+        collapseState.length > 0 ? collapseState : DEFAULT_TAB_ARR,
+      );
+    }
     getRecentActivityObjs(user.userId!, recent, addDangerToast, otherTabFilters)
       .then(res => {
+        if (isStale) return;
         const data: ActivityData | null = {};
         data[TableTab.Other] = res.other;
         if (res.viewed) {
           const filtered = reject(res.viewed, ['item_url', null]).map(r => r);
           data[TableTab.Viewed] = filtered;
-          if (!activeTab && data[TableTab.Viewed]) {
-            setActiveChild(TableTab.Viewed);
-          } else if (!activeTab && !data[TableTab.Viewed]) {
-            setActiveChild(TableTab.Created);
-          } else setActiveChild(activeTab || TableTab.Created);
-        } else if (!activeTab) setActiveChild(TableTab.Created);
-        else setActiveChild(activeTab);
+        }
+        if (isInitialLoad) {
+          if (res.viewed) {
+            if (!activeTab) setActiveChild(TableTab.Viewed);
+            else setActiveChild(activeTab);
+          } else if (!activeTab) setActiveChild(TableTab.Created);
+          else setActiveChild(activeTab);
+        }
         setActivityData(activityData => ({ ...activityData, ...data }));
       })
       .catch(
         createErrorHandler((errMsg: unknown) => {
+          if (isStale) return;
           setActivityData(activityData => ({
             ...activityData,
             [TableTab.Viewed]: [],
@@ -257,44 +284,56 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
     Promise.all([
       getUserEditableObjects(id, 'dashboard')
         .then(r => {
-          setDashboardData(r);
+          if (!isStale) setDashboardData(r);
           return Promise.resolve();
         })
         .catch((err: unknown) => {
-          setDashboardData([]);
-          addDangerToast(
-            t('There was an issue fetching your dashboards: %s', err),
-          );
+          if (!isStale) {
+            setDashboardData([]);
+            addDangerToast(
+              t('There was an issue fetching your dashboards: %s', err),
+            );
+          }
           return Promise.resolve();
         }),
       getUserEditableObjects(id, 'chart')
         .then(r => {
-          setChartData(r);
+          if (!isStale) setChartData(r);
           return Promise.resolve();
         })
         .catch((err: unknown) => {
-          setChartData([]);
-          addDangerToast(t('There was an issue fetching your chart: %s', err));
+          if (!isStale) {
+            setChartData([]);
+            addDangerToast(
+              t('There was an issue fetching your chart: %s', err),
+            );
+          }
           return Promise.resolve();
         }),
       canReadSavedQueries
         ? getUserEditableObjects(id, 'saved_query', ownSavedQueryFilters)
             .then(r => {
-              setQueryData(r);
+              if (!isStale) setQueryData(r);
               return Promise.resolve();
             })
             .catch((err: unknown) => {
-              setQueryData([]);
-              addDangerToast(
-                t('There was an issue fetching your saved queries: %s', err),
-              );
+              if (!isStale) {
+                setQueryData([]);
+                addDangerToast(
+                  t('There was an issue fetching your saved queries: %s', err),
+                );
+              }
               return Promise.resolve();
             })
         : Promise.resolve(),
     ]).then(() => {
-      setIsFetchingActivityData(false);
+      if (!isStale) setIsFetchingActivityData(false);
     });
-  }, [otherTabFilters]);
+
+    return () => {
+      isStale = true;
+    };
+  }, [otherTabFilters, refreshKey]);
 
   const handleToggle = () => {
     setChecked(!checked);
@@ -332,16 +371,20 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
   if (isThumbnailsEnabled) {
     menuData.buttons = [
       {
-        name: (
+        name: t('Thumbnails'),
+        buttonStyle: 'link',
+        component: (
           <WelcomeNav>
             <div className="switch">
-              <Switch checked={checked} onClick={handleToggle} />
+              <Switch
+                checked={checked}
+                onClick={handleToggle}
+                aria-label={t('Thumbnails')}
+              />
               <span>{t('Thumbnails')}</span>
             </div>
           </WelcomeNav>
         ),
-        onClick: handleToggle,
-        buttonStyle: 'link',
       },
     ];
   }
@@ -354,6 +397,7 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
         <SubMenu {...menuData} />
       )}
       <WelcomeContainer>
+        <VisuallyHidden as="h1">{t('Home')}</VisuallyHidden>
         {WelcomeMessageExtension && <WelcomeMessageExtension />}
         {WelcomeTopExtension && <WelcomeTopExtension />}
         {WelcomeMainExtension && <WelcomeMainExtension />}
@@ -364,6 +408,13 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
               onChange={handleCollapse}
               ghost
               items={[
+                // Ahead of the host's own sections, which is the only thing
+                // separating these from `home.section` below.
+                ...(primarySections ?? []).map(view => ({
+                  key: view.id,
+                  label: view.name,
+                  children: resolveView(view.id),
+                })),
                 {
                   key: 'recents',
                   label: t('Recents'),
@@ -379,6 +430,7 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
                         setActiveChild={setActiveChild}
                         activityData={activityData}
                         isFetchingActivityData={isFetchingActivityData}
+                        refreshKey={refreshKey}
                       />
                     ) : (
                       <LoadingCards />
@@ -398,6 +450,7 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
                         otherTabData={activityData?.[TableTab.Other]}
                         otherTabFilters={otherTabFilters}
                         otherTabTitle={otherTabTitle}
+                        onActivityRefresh={handleRefreshActivity}
                       />
                     ),
                 },
@@ -418,6 +471,7 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
                               otherTabData={activityData?.[TableTab.Other]}
                               otherTabFilters={otherTabFilters}
                               otherTabTitle={otherTabTitle}
+                              onActivityRefresh={handleRefreshActivity}
                             />
                           ),
                       },
@@ -441,6 +495,14 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
                       },
                     ]
                   : []),
+                // After the host's own, so an extension cannot push the
+                // page's primary content below the fold. Collapsed at first,
+                // so the component fetches nothing until a reader opens it.
+                ...(contributedSections ?? []).map(view => ({
+                  key: view.id,
+                  label: view.name,
+                  children: resolveView(view.id),
+                })),
               ]}
             />
           </>
