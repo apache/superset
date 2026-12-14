@@ -1434,6 +1434,14 @@ def test_get_since_until_overflow_range_raises() -> None:
         get_since_until("Last 3000 years : today")
 
 
+def test_get_since_until_open_start_time_shift_shifts_end() -> None:
+    """An open start must not break a time shift; the end bound still shifts."""
+    assert get_since_until(" : 5000-01-01", time_shift="3000 years") == (
+        None,
+        datetime(2000, 1, 1),
+    )
+
+
 def test_datetime_eval_overflow_raises_value_error() -> None:
     """
     DATEADD past the supported range and LASTDAY at datetime.max must
