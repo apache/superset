@@ -781,7 +781,7 @@ elif not passed:
 
 The failure is counted before the check runs and given back only when the check returns `True`; anything else, or an exception, stays counted and is written to the audit log as `UserSecondFactorFailed`. Treat any result other than `True` as a refusal. Counting commits the current database transaction, so call it before staging other writes; what a failed check staged is rolled back. Import it from `superset_core.authentication.limits`, where Superset installs it at startup.
 
-Storage: the generic extension storage REST API lets a signed-in user read and change their own user-scoped keys. Keep factor secrets in server-only values (`PersistentSetOptions(server_only=True)` on set, `get(key, server_only=True)` on read) once they are available; see the server-only storage values PR, [#47420](https://github.com/apache/superset/pull/47420).
+Storage: the generic extension storage REST API lets a signed-in user read and change their own user-scoped keys.
 
 Which sign-in paths are covered:
 
