@@ -145,8 +145,8 @@ Error: %(text)s
         if content.embedded_data is None:
             return self._message_template(content=content)
 
-        # Embed data in the message
-        df = content.embedded_data
+        # Embed data in the message (copy so we do not mutate shared embedded_data)
+        df = content.embedded_data.copy()
 
         # Flatten columns/index so they show up nicely in the table
         df.columns = [
@@ -168,22 +168,17 @@ Error: %(text)s
 
         # Slack Markdown only works on messages shorter than 4k chars, so we might
         # need to truncate the data
+        truncated_row = pd.DataFrame(
+            [["..."] * len(df.columns)], columns=df.columns, index=["..."]
+        )
         for i in range(len(df) - 1):
-            truncated_df = df[: i + 1].fillna("")
-            truncated_row = pd.Series(dict.fromkeys(df.columns, "..."))
-            truncated_df = pd.concat(
-                [truncated_df, truncated_row.to_frame().T], ignore_index=True
-            )
+            truncated_df = pd.concat([df[: i + 1].fillna(""), truncated_row])
             tabulated = truncated_df.to_markdown()
             table = f"```\n{tabulated}\n```\n\n(table was truncated)"
             message = self._message_template(table=table, content=content)
             if len(message) > MAXIMUM_MESSAGE_SIZE:
                 # Decrement i and build a message that is under the limit
-                truncated_df = df[:i].fillna("")
-                truncated_row = pd.Series(dict.fromkeys(df.columns, "..."))
-                truncated_df = pd.concat(
-                    [truncated_df, truncated_row.to_frame().T], ignore_index=True
-                )
+                truncated_df = pd.concat([df[:i].fillna(""), truncated_row])
                 tabulated = truncated_df.to_markdown()
                 table = (
                     f"```\n{tabulated}\n```\n\n(table was truncated)"

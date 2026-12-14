@@ -115,7 +115,7 @@ def test_convert_dttm_base_spec_keeps_microseconds() -> None:
         ("char(255)", types.CHAR, {"length": 255}, GenericDataType.STRING, False),
         ("char", types.String, None, GenericDataType.STRING, False),
         ("integer", types.Integer, None, GenericDataType.NUMERIC, False),
-        ("time", types.Time, None, GenericDataType.TEMPORAL, True),
+        ("time", types.Time, None, GenericDataType.STRING, False),
         ("timestamp", types.TIMESTAMP, None, GenericDataType.TEMPORAL, True),
         ("boolean", types.BOOLEAN, None, GenericDataType.BOOLEAN, False),
         ("tinyint", TinyInteger, None, GenericDataType.NUMERIC, False),
@@ -1595,3 +1595,15 @@ def test_encrypted_extra_hints_oauth2_client_secret() -> None:
             "expired": None,
         }
     ]
+
+
+def test_alias_unnamed_projections() -> None:
+    """
+    Presto shares Trino's ``_col<N>`` naming, so it gets the same alias rewrite.
+    """
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+
+    sql = "SELECT regionkey, count(*) FROM nation GROUP BY regionkey"
+    assert PrestoEngineSpec.alias_unnamed_projections(sql) == (
+        "SELECT regionkey, count(*) AS _col1 FROM nation GROUP BY regionkey"
+    )

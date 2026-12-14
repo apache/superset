@@ -1071,6 +1071,64 @@ When `CACHE_REDIS_URL` is set, the MCP server uses a Redis-backed EventStore for
 
 `MCP_STATELESS_HTTP` (default `True`) controls whether requests get a fresh, ephemeral transport per HTTP round trip or a transport that stays alive for the session's lifetime. The default suits multi-pod deployments because it doesn't require session affinity -- any pod can handle any request. Its tradeoff: a client disconnecting mid-tool-call can crash not just its own session but other concurrent sessions on the same worker. Setting it to `False` avoids that, but it requires session-affinity (sticky session) routing on `Mcp-Session-Id` at the mesh/ingress layer, since a session's follow-up requests must land on the same pod that created it. See [`MCP_STATELESS_HTTP`](#core) below.
 
+### Helm Chart
+
+The [Superset Helm chart](https://github.com/apache/superset/tree/master/helm/superset)
+can deploy the MCP server as its own Deployment and Service next to the web
+server. It is off by default. Turn it on with `supersetMcp.enabled`, and choose how
+to expose it:
+
+```yaml
+# values.yaml
+# The chart's shared Ingress, off by default; supersetMcp.ingress needs it
+ingress:
+  enabled: true
+supersetMcp:
+  enabled: true
+  replicaCount: 2
+  # Route /mcp on the chart's shared Ingress to the MCP service
+  ingress:
+    enabled: true
+    path: /mcp
+  # Or, when using the Gateway API (httproute.enabled at the top level):
+  # httproute:
+  #   enabled: true
+  #   path: /mcp
+
+configOverrides:
+  mcp: |
+    MCP_SERVICE_URL = "https://superset.example.com"
+    MCP_STORE_CONFIG = {
+        "enabled": True,
+        # CACHE_REDIS_URL is set earlier in the generated config from the
+        # chart's cache.* values, including credentials and TLS
+        "CACHE_REDIS_URL": CACHE_REDIS_URL,
+    }
+```
+
+- The pods run `superset mcp run` on port `5008` (`supersetMcp.service.port`)
+  behind a `ClusterIP` Service named after the chart's full name with an `-mcp`
+  suffix (for example `my-release-superset-mcp`).
+- `supersetMcp.ingress.enabled` adds a `/mcp` path (`supersetMcp.ingress.path`) to
+  the chart's Ingress, and only takes effect when the top-level `ingress.enabled`
+  is on. `supersetMcp.httproute.enabled` does the same for the chart's HTTPRoute
+  (top-level `httproute.enabled`). With neither, the MCP server is only reachable
+  inside the cluster.
+- Startup, liveness and readiness probes call the server's `/health` endpoint,
+  which answers without authentication.
+- The MCP pods mount the same generated `superset_config.py` as the web pods, so
+  MCP settings go in `configOverrides` (as above) alongside the rest of your
+  configuration, including the [authentication](#authentication) settings.
+- With more than one replica, the Redis session store described under
+  [Multi-Pod (Kubernetes)](#multi-pod-kubernetes) applies. Reusing the
+  generated `CACHE_REDIS_URL`, as above, only works with the chart's Redis
+  settings on (`cache.enabled`, the default); otherwise give the full URL.
+- The server needs the `fastmcp` package. If your image doesn't include it,
+  install `apache-superset[fastmcp]` in a custom image.
+
+The chart README lists every `supersetMcp.*` value, including resources, pod
+disruption budget, init containers and scheduling options.
+
 ---
 
 ## Configuration Reference
@@ -1545,6 +1603,11 @@ without a traceback.
 
 This ensures that a misconfigured database connection or an unexpected exception never leaks credentials or internal topology to the LLM or its users. All regex patterns used for redaction are bounded to prevent ReDoS attacks.
 
+`get_chart_sql` returns a chart's generated SQL only to callers whose roles
+hold `can_view_query` on `Dashboard`, the permission the chart-data API and the
+"View query" action use; other callers receive a `Forbidden` error.
+`query_dataset` returns rows without the generated SQL.
+
 ---
 
 ## Performance
@@ -1856,7 +1919,35 @@ silently dropping or moving a predicate.
 
 ## Disabling chart type plugins
 
-The `generate_chart` tool dispatches per chart type (`xy`, `table`, `pie`, `gauge`, `treemap_v2`, `pivot_table`, `interactive_pivot`, `mixed_timeseries`, `handlebars`, `big_number`, `histogram`, `box_plot`, `waterfall`, `bullet`) to a registered chart type plugin. Gauge requests use the public MCP discriminator `chart_type: "gauge"`; Superset stores the corresponding native Explore visualization as `viz_type: "gauge_chart"`. Two settings let operators enable or disable individual chart type plugins at runtime, without a code deploy.
+The `generate_chart` tool dispatches each request, by its `chart_type`, to a registered chart type plugin. The built-in plugins are:
+
+| `chart_type` | Chart |
+|---|---|
+| `xy` | Line / Bar / Area / Scatter Chart |
+| `bullet` | Bullet Chart |
+| `table` | Table |
+| `pie` | Pie / Donut Chart |
+| `sunburst` | Sunburst Chart |
+| `gauge` | Gauge Chart |
+| `funnel` | Funnel Chart |
+| `radar` | Radar Chart |
+| `treemap_v2` | Treemap |
+| `bubble_v2` | Bubble Chart |
+| `pivot_table` | Pivot Table |
+| `interactive_pivot` | Interactive Pivot Table (only when the `AG_GRID_PIVOT_TABLE_ENABLED` feature flag is on) |
+| `mixed_timeseries` | Mixed Timeseries |
+| `handlebars` | Handlebars (Custom Template) |
+| `big_number` | Big Number |
+| `histogram` | Histogram |
+| `box_plot` | Box Plot |
+| `heatmap_v2` | Heatmap |
+| `waterfall` | Waterfall Chart |
+| `gantt` | Gantt Chart |
+| `country_map` | Country Map |
+| `world_map` | World Map |
+| `deck_scatter` | Geographic Points |
+
+Call `get_chart_type_schema` with a `chart_type` for its full config schema and examples. The `chart_type` is the MCP discriminator, which isn't always the stored visualization name: Gauge requests use `chart_type: "gauge"`, and Superset stores the native Explore visualization as `viz_type: "gauge_chart"`. Two settings let operators enable or disable individual chart type plugins at runtime, without a code deploy.
 
 Saved Bubble and Histogram Vega-Lite previews with zero rows return an empty
 specification instead of `NoDataError`, matching their unsaved previews.
@@ -2025,11 +2116,33 @@ the temporal restriction or binding.
 
 ### Exploring large dashboard layouts
 
-`get_dashboard_layout` returns the full parsed layout by default. For large
+`get_dashboard_layout` returns tabs and chart positions by default. For large
 dashboards, pass `tabs_only=true` to retrieve just the tab tree in `tab_tree`:
 `id`, `name` (the title), `parent_tab_id`, zero-based `depth`, and
 `chart_count` (distinct charts in the tab and its descendants). In this mode
-`tabs` and `charts` are empty by request, not because the dashboard is empty.
+`tabs`, `charts`, and `components` are empty by request, not because the dashboard is empty.
+Pass `include_components=true` to populate `components` with CHART, MARKDOWN,
+HEADER and DIVIDER layout IDs, 200-character text previews, sizes and row/column coordinates.
+`text_truncated=true` marks longer markdown or header content. Chart positions
+always include `component_id` for moves, even without `include_components`.
+Absent optional chart/placement fields and a false `text_truncated` are omitted.
+Components are opt-in so large markdown sources and duplicated chart placements
+do not inflate the default response beyond its byte limit. Component placements
+are paginated after applying the selected scope: `components_limit` (1–100,
+default 100) caps each page, and `components_offset` (default 0) selects its
+starting position. `components_total` reports the count in scope; pass the returned
+`components_next_offset` for the next page until it is null. Chart positions are
+not paginated by these controls. Explicit component responses remain subject to
+the byte limit: reduce `components_limit` or set `include_components=false` if a
+page is too large. Components follow the same scopes as charts and are always
+empty for `tabs_only=true`.
+Use those IDs with `move_dashboard_component`, or use the shared `placement`
+option when adding tiles with `manage_dashboard_markdown`. Moves require
+Dashboard write permission and dashboard editorship, refuse externally managed
+dashboards, and validate the tree before saving. When moving without
+`target_tab`, the component stays in its existing tab or untabbed grid unless a
+row ID or `beside` anchor selects another section. New additions without a target
+still default to the first tab, or the grid for an untabbed dashboard.
 Then pass `tab="<ID or exact title>"` to retrieve that tab and its descendants
 with chart positions. Matching is case-sensitive; IDs take precedence and
 ambiguous titles require an ID. Both options can be combined to summarize a
