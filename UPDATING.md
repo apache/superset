@@ -517,8 +517,9 @@ assists people when migrating to a new version.
   and only the backend can set or widen the level; REST writes can keep or
   narrow it. A key the backend has never written can still be created over
   REST, and is then `"readwrite"` (or the narrower `frontendAccess` in the
-  request) until the backend writes it, so backend code should not trust a
-  shared key's value before it has written that key itself. Entries marked `"read"` or
+  request) until the backend writes it. That includes keys whose backend
+  entry has expired or been removed, so backend code should treat values
+  it reads from shared storage as possibly frontend-supplied. Entries marked `"read"` or
   `"readwrite"` can be read, or also changed, by any user who holds the
   generic `ExtensionStorageRestApi` storage permissions. Data that should be
   gated by the extension's own permissions should stay backend-only and be

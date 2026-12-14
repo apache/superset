@@ -328,6 +328,26 @@ def test_dao_set_updates_existing_entry(mock_db: MagicMock, app: Flask) -> None:
 
 
 @patch("superset.extensions.storage.persistent_dao.db")
+def test_dao_set_recreates_an_entry_deleted_after_its_select(
+    mock_db: MagicMock, app: Flask
+) -> None:
+    """If the row is deleted between set()'s select and its UPDATE, the value
+    is stored as a new row instead of being dropped."""
+    existing = MagicMock()
+    existing.value_size = 0
+    query = mock_db.session.query.return_value.filter.return_value
+    query.first.return_value = existing
+    query.update.return_value = 0
+
+    with app.app_context():
+        ExtensionStorageDAO.set("my-ext", "key", b'{"new": true}', user_fk=1)
+
+    added_entry = mock_db.session.add.call_args[0][0]
+    assert added_entry.value == b'{"new": true}'
+    assert added_entry.frontend_access == "none"
+
+
+@patch("superset.extensions.storage.persistent_dao.db")
 def test_dao_set_defaults_codec_to_json(mock_db: MagicMock, app: Flask) -> None:
     """set() stores codec="json" on the entry when not specified."""
     mock_db.session.query.return_value.filter.return_value.first.return_value = None

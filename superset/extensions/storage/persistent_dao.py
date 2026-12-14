@@ -678,9 +678,12 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
                         synchronize_session="fetch",
                     )
                 )
-                if from_rest and not updated:
-                    raise ExtensionStorageAccessDenied()
-            else:
+                if not updated:
+                    if from_rest:
+                        raise ExtensionStorageAccessDenied()
+                    # Deleted since the select above; store it as new.
+                    entry = None
+            if entry is None:
                 entry = ExtensionStorage(
                     extension_id=extension_id,
                     key=key,
