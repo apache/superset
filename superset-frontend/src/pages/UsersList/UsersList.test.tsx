@@ -82,6 +82,18 @@ fetchMock.get(rolesEndpoint, {
 
 fetchMock.get(groupsEndpoint, { result: [] });
 
+const mockToasts = {
+  addDangerToast: jest.fn(),
+  addSuccessToast: jest.fn(),
+  addInfoToast: jest.fn(),
+  addWarningToast: jest.fn(),
+};
+jest.mock('src/components/MessageToasts/withToasts', () => ({
+  __esModule: true,
+  ...jest.requireActual('src/components/MessageToasts/withToasts'),
+  useToasts: () => mockToasts,
+}));
+
 jest.mock('src/dashboard/util/permissionUtils', () => ({
   ...jest.requireActual('src/dashboard/util/permissionUtils'),
   isUserAdmin: jest.fn(() => true),
@@ -296,4 +308,25 @@ test('open edit modal when edit button is clicked', async () => {
   expect(editAction).toBeInTheDocument();
   fireEvent.click(editAction);
   expect(screen.queryByTestId('Edit User-modal')).toBeInTheDocument();
+});
+
+test('shows why the server refused to delete a user', async () => {
+  fetchMock.delete(
+    'glob:*/api/v1/security/users/1',
+    { status: 422, body: { message: 'You cannot delete your own account.' } },
+    { name: 'delete-user' },
+  );
+  await renderAndWait();
+
+  const table = screen.getByRole('table');
+  fireEvent.click(within(table).getAllByTestId('role-list-delete-action')[0]);
+  await userEvent.type(screen.getByTestId('delete-modal-input'), 'DELETE');
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+  await waitFor(() =>
+    expect(mockToasts.addDangerToast).toHaveBeenCalledWith(
+      'There was an issue deleting user0: You cannot delete your own account.',
+    ),
+  );
+  fetchMock.removeRoute('delete-user');
 });

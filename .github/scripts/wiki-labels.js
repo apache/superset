@@ -64,7 +64,8 @@ const MAX_REVIEW_REQUESTS = 15;
 
 /**
  * Labels a page can never assign unless it is listed for that page above:
- * - anything containing "hold", because no-hold-label.yml blocks a merge
+ * - anything containing "hold", because the check-hold-label status that
+ *   wiki-labeler.yml sets blocks a merge
  *   on any label containing that word;
  * - the showtime labels, which start preview environments;
  * - a label another page owns.
@@ -291,6 +292,12 @@ async function readOptionalPage(kind, { context, core }) {
 // actions/github-script provides.
 // ---------------------------------------------------------------------------
 
+// github-script's context is a class instance whose repo is a getter, so an
+// object spread drops it. Swap in a payload with repo carried over explicitly.
+function withPayload(context, payload) {
+  return { ...context, repo: context.repo, payload };
+}
+
 /** wiki-labeler.yml: label a new PR or issue whose author is on a roster. */
 async function labelRosterAuthor({ github, context, core }) {
   const target = context.payload.pull_request ?? context.payload.issue;
@@ -335,8 +342,8 @@ async function writePathConfig({ context, core }, { required = ['holds'], option
 /**
  * wiki-labeler.yml: request reviews from the reviewers the pages name for
  * the PR's path labels and for the rosters its author is on. Never throws:
- * the labels are what gate a merge, and no-hold-label.yml needs the job to
- * succeed.
+ * the labels are what gate a merge, and a failed step would hold the PR
+ * back for no reason.
  */
 async function requestReviews({ github, context, core }, pathReviewers) {
   const pull_number = context.payload.pull_request.number;
@@ -455,6 +462,7 @@ module.exports = {
   parse,
   requestReviews,
   reviewersFor,
+  withPayload,
   rosterLabels,
   writePathConfig,
 };

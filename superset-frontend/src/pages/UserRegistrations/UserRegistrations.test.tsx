@@ -85,7 +85,7 @@ test('actions cell opens the delete confirmation and stays mounted', async () =>
     name: 'Delete user registration',
   });
   expect(deleteButtons).toHaveLength(5);
-  const firstDeleteButton = deleteButtons[0];
+  const [firstDeleteButton] = deleteButtons;
 
   await userEvent.click(firstDeleteButton);
   expect(

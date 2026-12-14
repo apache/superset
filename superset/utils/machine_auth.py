@@ -17,9 +17,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from typing import Any, Callable, TYPE_CHECKING
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from flask import current_app as app, Flask, g, request, Response, session
 from flask_login import login_user
@@ -27,16 +28,70 @@ from werkzeug.http import parse_cookie
 
 from superset.security.session_invalidation import stamp_login_time
 from superset.utils.class_utils import load_class_from_name
+from superset.utils.link_redirect import normalize_redirect_url
+from superset.utils.screenshot_utils import PlaywrightError
 
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from flask_appbuilder.security.sqla.models import User
 
+    from superset.security.guest_token import GuestUser
+
     try:
-        from playwright.sync_api import BrowserContext
+        from playwright.sync_api import APIResponse, BrowserContext, Route
     except ModuleNotFoundError:
+        APIResponse = Any
         BrowserContext = Any
+        Route = Any
+
+DEFAULT_PORTS = {"http": 80, "https": 443}
+REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+# Chromium gives up on a redirect chain after 20 hops.
+MAX_REDIRECTS = 20
+
+
+def _origin(url: str) -> tuple[str, str | None, int | None]:
+    """Scheme, host and port of ``url``.
+
+    Browsers drop an explicit default port from request URLs, so
+    ``https://host:443`` and ``https://host`` are the same origin.
+    """
+    parsed = urlparse(url)
+    scheme = parsed.scheme.lower()
+    hostname = parsed.hostname.lower() if parsed.hostname else None
+    return scheme, hostname, parsed.port or DEFAULT_PORTS.get(scheme)
+
+
+def _redirects_stay_on_origin(
+    route: Route,
+    response: APIResponse,
+    headers: dict[str, str],
+    is_same_origin: Callable[[str], bool],
+) -> bool:
+    """Whether ``response`` is a redirect whose whole chain stays on the origin.
+
+    Each hop is requested with ``route.fetch`` without following redirects, so
+    nothing is sent to a hop on another origin.
+    """
+    url = route.request.url
+    hops = 0
+    while response.status in REDIRECT_STATUSES:
+        location = response.headers.get("location")
+        if not location or hops >= MAX_REDIRECTS:
+            return False
+        # Browsers read some locations differently from urljoin (backslashes
+        # as slashes, control characters dropped), so the hop checked here
+        # might not be the one the browser requests. Such a location gets no
+        # header.
+        if normalize_redirect_url(location) != location:
+            return False
+        url = urljoin(url, location)
+        if not is_same_origin(url):
+            return False
+        response = route.fetch(url=url, headers=headers, max_redirects=0)
+        hops += 1
+    return hops > 0
 
 
 class MachineAuthProvider:
@@ -58,6 +113,12 @@ class MachineAuthProvider:
         # Short-circuit this method if we have an override configured
         if self._auth_webdriver_func_override:
             return self._auth_webdriver_func_override(browser_context, user)
+
+        # pylint: disable=import-outside-toplevel
+        from superset import security_manager
+
+        if security_manager.is_guest_user(user):
+            return self.authenticate_guest_browser_context(browser_context, user)
 
         url = urlparse(app.config["WEBDRIVER_BASEURL"])
 
@@ -83,6 +144,78 @@ class MachineAuthProvider:
                 for cookie_name, cookie_val in cookies.items()
             ]
         )
+        return browser_context
+
+    @staticmethod
+    def authenticate_guest_browser_context(
+        browser_context: BrowserContext,
+        user: GuestUser,
+    ) -> BrowserContext:
+        """
+        Authenticate the browser as an embedded guest user.
+
+        A guest user has no session identity: ``get_id()`` is ``None``, so a
+        session cookie minted by ``login_user`` carries no user and the app
+        treats the browser as anonymous. The app identifies a guest from the
+        guest token header instead, so every request the browser makes to
+        Superset carries the guest's own token (same claims and expiry) and no
+        session cookie. The app resolves that token through the regular request
+        loader, so the guest's role, resources and RLS rules apply unchanged.
+
+        The header is added through a route rather than as an extra HTTP header
+        so it is only sent to the Superset origin (scheme, host and port of
+        ``WEBDRIVER_BASEURL``), never to other hosts the page loads content from
+        (map tiles, images, etc.) or redirects to (e.g. an OAuth provider's
+        login page).
+
+        Playwright only runs a route for the first request of a redirect chain
+        and applies the headers given to ``route.continue_`` to every hop that
+        follows, whatever its origin. So the request is first sent with
+        ``route.fetch`` without following redirects. A response that is not a
+        redirect is handed to the page as is. A redirect chain is walked hop by
+        hop, and the header is only put on the browser's own request
+        (``route.continue_``) when every hop stays on the Superset origin.
+        Otherwise the page gets the redirect response and the browser follows
+        it without the header.
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset import security_manager
+
+        header_name = app.config["GUEST_TOKEN_HEADER_NAME"]
+        token = security_manager.encode_guest_token(user.guest_token)
+        base_origin = _origin(app.config["WEBDRIVER_BASEURL"])
+
+        def is_superset_request(request_url: str) -> bool:
+            return _origin(request_url) == base_origin
+
+        def add_guest_token(route: Route) -> None:
+            request = route.request
+            if not is_superset_request(request.url):
+                route.continue_()
+                return
+
+            headers = {**request.headers, header_name: token}
+            try:
+                response = route.fetch(headers=headers, max_redirects=0)
+                if request.method in ("GET", "HEAD") and _redirects_stay_on_origin(
+                    route, response, headers, is_superset_request
+                ):
+                    route.continue_(headers=headers)
+                else:
+                    route.fulfill(response=response)
+            except PlaywrightError as ex:
+                # A capture that stops while a request is in flight, a timeout or
+                # a dropped connection make these calls raise. Left uncaught, the
+                # error (whose message lists the request headers) is logged by
+                # Playwright and raised again from the next call on the shared
+                # browser, so it is handled here: only its type is logged, and the
+                # request is aborted.
+                logger.warning("Guest screenshot request failed: %s", type(ex).__name__)
+                with contextlib.suppress(PlaywrightError):
+                    route.abort()
+
+        browser_context.clear_cookies()
+        browser_context.route(is_superset_request, add_guest_token)
         return browser_context
 
     def get_cookies(self, user: User | None) -> dict[str, str]:

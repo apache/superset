@@ -1167,6 +1167,9 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         if flask_app_mutator := self.config["FLASK_APP_MUTATOR"]:
             flask_app_mutator(self.superset_app)
 
+        # Runs after the mutator so keys it supplies are taken into account.
+        self._default_recaptcha_enabled()
+
         # Sync configuration to database (themes, etc.)
         # This can be called separately in multi-tenant environments
         self.superset_app.sync_config_to_db()
@@ -1463,6 +1466,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         self.check_encryption_engine()
         self.configure_db_encrypt()
         self.setup_db()
+        self.setup_cancellation_listeners()
 
         # Check database connection and warn if unavailable
         self.check_and_warn_database_connection()
@@ -1812,6 +1816,23 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
 
         migrate.init_app(self.superset_app, db=db, directory=APP_DIR + "/migrations")
 
+    @staticmethod
+    def setup_cancellation_listeners() -> None:
+        """Register the query-cancellation ``Engine`` listeners at startup.
+
+        ``superset.sql.execution.cancellation`` attaches class-level SQLAlchemy
+        listeners to ``Engine`` when imported, and every caller imports it
+        lazily. Left to the first query in each worker, that import appends to
+        the listener deques that concurrent threads are iterating, raising
+        ``RuntimeError: deque mutated during iteration`` in those threads.
+        Registering here, before any request or worker thread exists, means
+        the lazy imports later on find the listeners already in place.
+        Idempotent across repeated app initialization.
+        """
+        from superset.sql.execution.cancellation import register_engine_listeners
+
+        register_engine_listeners()
+
     def setup_soft_delete_listener(self) -> None:
         """Register the global soft-delete filter on the SQLAlchemy Session.
 
@@ -1828,6 +1849,27 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
 
         if not event.contains(Session, "do_orm_execute", _add_soft_delete_filter):
             event.listen(Session, "do_orm_execute", _add_soft_delete_filter)
+
+    def _default_recaptcha_enabled(self) -> None:
+        """
+        Default ``RECAPTCHA_ENABLED`` to False when no reCAPTCHA keys are set.
+
+        Flask-AppBuilder's self-registration form always carries a
+        RecaptchaField, which Flask-WTF validates unless RECAPTCHA_ENABLED is
+        False. The register page only renders the widget when
+        RECAPTCHA_PUBLIC_KEY is set, so without keys every registration fails
+        validation. When exactly one key is set, validation stays on and a
+        warning is logged. An explicit RECAPTCHA_ENABLED is always respected.
+        """
+        public = self.config.get("RECAPTCHA_PUBLIC_KEY")
+        private = self.config.get("RECAPTCHA_PRIVATE_KEY")
+        if not public and not private:
+            self.config.setdefault("RECAPTCHA_ENABLED", False)
+        elif not (public and private):
+            logger.warning(
+                "reCAPTCHA is half-configured: set both RECAPTCHA_PUBLIC_KEY and "
+                "RECAPTCHA_PRIVATE_KEY, or set RECAPTCHA_ENABLED = False"
+            )
 
     def configure_wtf(self) -> None:
         if self.config["WTF_CSRF_ENABLED"]:

@@ -428,7 +428,7 @@ def _candidate(
         id=12,
         datasource_id=7,
         datasource_type="semantic_view",
-        viz_type="table",
+        viz_type=existing["viz_type"],
         slice_name="Revenue",
         params=json.dumps(existing),
     )

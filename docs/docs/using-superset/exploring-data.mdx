@@ -165,6 +165,13 @@ include the refusal message tile; dashboard images cached before this policy are
 allowed and may show the old tile until expiry or regeneration. These restrictions do not apply to ordinary
 datasets.
 
+Partition charts on semantic views support only the **Not Time Series** option.
+The other Time Series options need a timestamp column that semantic views do not
+return, so they return an explanatory message instead of chart data. As on any
+datasource, Partition computes each inner ring by adding up the outer ring, so
+inner-ring values are only meaningful for additive metrics such as sums and
+counts.
+
 For a semantic view, Pivot Table hides **Series limit** because it has no series
 columns to limit. Existing Pivot Table charts with a saved Series limit still
 run without applying that limit. Programmatic semantic-view queries with a
@@ -528,10 +535,20 @@ The **Custom** time range picker accepts natural language expressions alongside 
 - **Relative**: `Last 7 days`, `Last month`, `Last quarter`, `Last year`
 - **Anchored**: `previous calendar week`, `previous calendar month`
 - **"First of" expressions**: `first day of this week`, `first day of this month`, `first day of this quarter`, `first day of this year`, `first week of this year`
+- **"To date" expressions**: `week to date`, `month to date`, `quarter to date`, `year to date` (whole ranges only: pick them in the **Current** frame of the time range picker or send them as the `time_range` value; they cannot be used as a start or end bound)
 - **"Last of" expressions**: `last day of this week`, `last day of this month`, `last day of this quarter`, `last day of this year`, `last of the month`
 - **Offsets**: `30 days ago`, `1 year ago`, `next week`
 
 These expressions are evaluated at query time, so saved charts always display data relative to the current date.
+
+For timestamp columns, an explicit UTC offset identifies the instant used by the
+filter. Without an explicit offset, the filter uses the configured dataset
+timezone or Hour Offset. `DATE` columns and date-only strings keep the calendar
+date from the range.
+
+An inherited time comparison uses the preceding window of the same duration.
+For example, a 12-hour range compares with the 12 hours immediately before its
+start, even without an explicit UTC offset.
 
 Time ranges include the start timestamp and exclude the end timestamp. If both
 endpoints resolve to the same timestamp, the picker warns that the range is empty;
@@ -576,6 +593,29 @@ cross-filters on the underlying x-axis column, even when that column has a displ
 label. Drill by and Drill to detail also retain the column identity. Display labels
 in axes and tooltips stay unchanged. This applies to both SQL datasets and semantic
 views; Mixed Time-series retains the column identity in Drill to detail as well.
+
+### Highlight Chart Series
+
+The **Highlight** feature allows users to emphasize specific series by reducing the opacity of
+other series without hiding them. This feature is available for Line, Scatter Plot, and Bubble
+charts.
+
+To configure legend highlighting, run the chart to populate the available series and navigate to
+**Customize -> Chart Options**. Under the **Legend** section, enable **Show legend** and **Show
+control buttons in legend**.
+
+Under the **Highlight** section, configure the following controls:
+
+- **Show Highlight button in legend:** Displays the Highlight button in the chart legend.
+- **Deselected series:** Specifies which series are faded when highlighting is enabled.
+- **Deselected series opacity:** Controls the opacity of deselected series. Lower values make the
+  series less visible.
+
+Click **Highlight** in the legend to activate highlighting, and click it again to restore the
+original opacity of all series.
+
+Existing legend controls remain available. Users can click individual series names to toggle their
+visibility, use **All** to display all series, or use **Inverse** to invert the current selection.
 
 ### Semantic-view dashboard cross-filtering
 
