@@ -339,9 +339,13 @@ def test_dao_set_recreates_an_entry_deleted_after_its_select(
     query.first.return_value = existing
     query.update.return_value = 0
 
-    with app.app_context():
+    with (
+        app.app_context(),
+        patch("superset.extensions.storage.persistent_dao._check_quota") as quota,
+    ):
         ExtensionStorageDAO.set("my-ext", "key", b'{"new": true}', user_fk=1)
 
+    assert quota.call_args_list[-1].args == ("my-ext", len(b'{"new": true}'), 0)
     added_entry = mock_db.session.add.call_args[0][0]
     assert added_entry.value == b'{"new": true}'
     assert added_entry.frontend_access == "none"

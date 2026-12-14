@@ -681,7 +681,9 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
                 if not updated:
                     if from_rest:
                         raise ExtensionStorageAccessDenied()
-                    # Deleted since the select above; store it as new.
+                    # Deleted since the select above; store it as new, which
+                    # no longer gets credit for the deleted row's size.
+                    _check_quota(extension_id, new_size, 0)
                     entry = None
             if entry is None:
                 entry = ExtensionStorage(
