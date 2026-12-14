@@ -231,7 +231,7 @@ def test_execute_answers_a_table_access_denial_with_403(
     )
 
     assert response.status_code == 403
-    assert response.json["errors"] == [denial.error.to_dict()]
+    assert response.json == {"errors": [denial.error.to_dict()]}
     sql_json_executor.execute.assert_not_called()
 
 
