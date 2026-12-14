@@ -223,7 +223,8 @@ export default function semanticLayerSteps(
           header: stepHeader(
             3,
             t('Semantic layer connected'),
-            t('Add semantic views to chart its metrics and dimensions.'),
+            onAddViews &&
+              t('Add semantic views to chart its metrics and dimensions.'),
           ),
           body: finish,
           footer: (
