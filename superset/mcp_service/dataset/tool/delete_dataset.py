@@ -101,13 +101,13 @@ def _count_affected_objects(dataset_id: int) -> tuple[int, int]:
 async def delete_dataset(
     request: DeleteDatasetRequest, ctx: Context
 ) -> DeleteDatasetResponse:
-    """Archive a dataset with SOFT_DELETE on or delete permanently with it off.
+    """Confirm SOFT_DELETE is on before archiving a dataset.
 
-    Archiving (soft delete) moves it to Recently archived (trash).
-    On success, soft_deleted is true for archives and false for permanent deletes.
+    If off, deletion is permanent. Soft delete moves it to Recently archived
+    (trash). On success, soft_deleted is true for archives and false for
+    permanent deletes.
 
     Identify the dataset by numeric ID or UUID string (NOT table name).
-    Confirm SOFT_DELETE is on before using this tool to archive.
     The caller must be an editor of the dataset (owners and Admins qualify).
 
     Charts built on the dataset, and dashboard native filters or display

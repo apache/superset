@@ -154,15 +154,15 @@ def _pre_delete_refusal(
 async def delete_dashboard(
     request: DeleteDashboardRequest, ctx: Context
 ) -> DeleteDashboardResponse:
-    """Archive a dashboard with SOFT_DELETE on or delete permanently with it off.
+    """Confirm SOFT_DELETE is on before archiving a dashboard.
 
-    Archiving (soft delete) moves it to Recently archived (trash).
-    On success, soft_deleted is true for archives and false for permanent deletes.
+    If off, deletion is permanent. Soft delete moves it to Recently archived
+    (trash). On success, soft_deleted is true for archives and false for
+    permanent deletes.
 
     If managed_externally=True, do not retry or request more permissions.
 
     Identify the dashboard by numeric ID, UUID string, or slug.
-    Confirm SOFT_DELETE is on before using this tool to archive.
     The caller must be an editor of the dashboard (owners and Admins qualify).
     Deleting a dashboard does NOT delete its charts. Dashboards with
     attached alerts/reports cannot be deleted until those are removed.

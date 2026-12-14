@@ -722,8 +722,9 @@ async def test_archive_guidance_in_tool_discovery(kind: str) -> None:
     for description in (delete, restore):
         assert "Recently archived" in description
         assert "trash" in description
-    assert "SOFT_DELETE" in delete
+    assert "Confirm SOFT_DELETE is on" in delete
     assert "permanent" in delete
+    assert "permanent" in restore.lower()
     assert "soft_deleted" in delete
 
     listing: Tool = tools[f"list_{kind}s"]
