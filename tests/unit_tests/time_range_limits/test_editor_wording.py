@@ -75,63 +75,33 @@ def test_describe_rule_value(name: str, value: Rule, label: str) -> None:
 @pytest.mark.parametrize(
     "name, value, limit, expected",
     [
-        (
-            "max_span",
-            rule(13, "P1W"),
-            rule(12, "P1W"),
-            ("quantity", "Can't be longer than the admin limit (12 weeks)"),
-        ),
-        (
-            "max_span",
-            rule(366, "P1D"),
-            rule(1, "P1Y"),
-            ("quantity", "Can't be longer than the admin limit (1 year)"),
-        ),
-        (
-            "max_look_back",
-            rule(49, "PT1H"),
-            rule(2, "P1D"),
-            ("quantity", "Can't be earlier than the admin limit (2 days ago)"),
-        ),
+        ("max_span", rule(13, "P1W"), rule(12, "P1W"), ("quantity", "12 weeks")),
+        ("max_span", rule(366, "P1D"), rule(1, "P1Y"), ("quantity", "1 year")),
+        ("max_look_back", rule(49, "PT1H"), rule(2, "P1D"), ("quantity", "2 days ago")),
         ("max_look_back", rule(48, "PT1H"), rule(2, "P1D"), None),
         (
             "max_look_back",
             rule(1, "P1D"),
             rule(6, "PT1H"),
-            ("time_grain", "Can't be earlier than the admin limit (6 hours ago)"),
+            ("time_grain", "6 hours ago"),
         ),
         (
             "max_look_forward",
             rule(7, "PT1H"),
             rule(6, "PT1H"),
-            ("quantity", "Can't be later than the admin limit (6 hours from now)"),
+            ("quantity", "6 hours from now"),
         ),
         ("max_span", rule(90, "P1D"), rule(1, "P1Y"), None),
         ("max_span", rule(900, "P1Y"), None, None),
-        (
-            "max_look_back",
-            rule(3, "P1Y"),
-            rule(2, "P1Y"),
-            ("quantity", "Can't be earlier than the admin limit (2 years ago)"),
-        ),
+        ("max_look_back", rule(3, "P1Y"), rule(2, "P1Y"), ("quantity", "2 years ago")),
         (
             "max_look_forward",
             rule(2, "P1W"),
             rule(1, "P1W"),
-            ("quantity", "Can't be later than the admin limit (1 week from now)"),
+            ("quantity", "1 week from now"),
         ),
-        (
-            "max_look_forward",
-            rule(1, "P1D"),
-            rule(0, "P1D"),
-            ("quantity", "Can't be later than the admin limit (Today)"),
-        ),
-        (
-            "max_span",
-            rule(3, "P3M"),
-            rule(2, "P3M"),
-            ("quantity", "Can't be longer than the admin limit (2 quarters)"),
-        ),
+        ("max_look_forward", rule(1, "P1D"), rule(0, "P1D"), ("quantity", "Today")),
+        ("max_span", rule(3, "P3M"), rule(2, "P3M"), ("quantity", "2 quarters")),
     ],
 )
 def test_editor_field_errors_looser_than_global(
@@ -148,10 +118,16 @@ def test_editor_field_errors_looser_than_global(
     if expected is None:
         assert errors == {}
     else:
-        assert errors == {f"{name}.{expected[0]}": expected[1]}
+        field, label = expected
+        assert errors == {f"{name}.{field}": LOOSER[name].format(label)}
 
 
 _KEYS = {"max_span": "span", "max_look_back": "back", "max_look_forward": "forward"}
+LOOSER = {
+    "max_span": "Can't be longer than the admin limit ({})",
+    "max_look_back": "Can't be earlier than the admin limit ({})",
+    "max_look_forward": "Can't be later than the admin limit ({})",
+}
 
 
 def test_editor_field_errors_skip_unchanged_rules_and_no_policy() -> None:
