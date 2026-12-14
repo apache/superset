@@ -34,6 +34,9 @@ import {
 import { CheckboxChangeEvent } from '@superset-ui/core/components/Checkbox/types';
 
 import { useHistory } from 'react-router-dom';
+import { useSelector } from 'react-redux';
+import { findPermission } from 'src/utils/findPermission';
+import type { UserRoles } from 'src/types/bootstrapTypes';
 import { setItem, LocalStorageKeys } from 'src/utils/localStorageHelpers';
 import Tabs from '@superset-ui/core/components/Tabs';
 import {
@@ -941,6 +944,10 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   };
   const showDBError = validationErrors || dbErrors;
   const history = useHistory();
+  const userRoles = useSelector<
+    { user?: { roles?: UserRoles } },
+    UserRoles | undefined
+  >(state => state.user?.roles);
 
   const availableDbModel: DatabaseForm =
     // TODO: we need a centralized engine in one place
@@ -1142,20 +1149,27 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     semanticLayerUuid,
     initialType,
   });
+  // Without a host callback, the Datasets list opens the semantic view
+  // dialog only for people who can create datasets.
+  const canAddViews =
+    !!onSemanticLayerConnected ||
+    findPermission('can_write', 'Dataset', userRoles);
   const semanticSteps = semanticLayerSteps(semanticLayer, {
     onHide: onClose,
-    onAddViews: layerUuid => {
-      if (onSemanticLayerConnected) {
-        onSemanticLayerConnected(layerUuid);
-        return;
-      }
-      onClose();
-      history.push(
-        `/tablemodelview/list/?create=semantic_view&semantic_layer=${encodeURIComponent(
-          layerUuid,
-        )}`,
-      );
-    },
+    onAddViews: canAddViews
+      ? layerUuid => {
+          if (onSemanticLayerConnected) {
+            onSemanticLayerConnected(layerUuid);
+            return;
+          }
+          onClose();
+          history.push(
+            `/tablemodelview/list/?create=semantic_view&semantic_layer=${encodeURIComponent(
+              layerUuid,
+            )}`,
+          );
+        }
+      : undefined,
     onFinish: onSemanticLayerConnected,
   });
   // A failed save is shown on the form, so bring the form into view.
