@@ -209,6 +209,7 @@ class StreamingXlsxWriter:
         self._workbook.set_properties(NEUTRAL_DOCUMENT_PROPERTIES)
         self._used_sheet_names: set[str] = set()
         self.sheet_count = 0
+        self.sheets: list[tuple[str, str, int | None]] = []
 
     def add_sheet(
         self,
@@ -251,6 +252,7 @@ class StreamingXlsxWriter:
             )
 
         self.sheet_count += 1
+        self.sheets.append((name, sheet_name, written))
         return written
 
     def add_image_sheet(self, name: str, image_bytes: bytes) -> None:
@@ -273,17 +275,49 @@ class StreamingXlsxWriter:
             {"image_data": BytesIO(image_bytes)},
         )
         self.sheet_count += 1
+        self.sheets.append((name, sheet_name, None))
 
-    def add_summary_sheet(self, name: str, lines: Sequence[str]) -> None:
+    def add_summary_sheet(
+        self,
+        name: str,
+        lines: Sequence[str],
+        sheet_links: Sequence[tuple[str, str, int | None]] | None = None,
+    ) -> None:
         """
-        Write a single-column informational sheet (e.g. a list of skipped charts).
+        Write an informational summary sheet (e.g. table of contents and skipped
+        charts).
 
         Lines are written as string cells, so formula-like text is never executed.
+        When ``sheet_links`` is provided, each ``(title, sheet_name, row_count)``
+        entry is written with a clickable internal link to that worksheet.
         """
         sheet_name = sanitize_sheet_name(name, self._used_sheet_names)
         worksheet = self._workbook.add_worksheet(sheet_name)
-        for index, line in enumerate(lines):
-            worksheet.write_string(index, 0, str(line))
+        row_idx = 0
+        for line in lines:
+            worksheet.write_string(row_idx, 0, str(line))
+            row_idx += 1
+
+        if sheet_links:
+            if row_idx > 0:
+                row_idx += 1
+            worksheet.write_row(row_idx, 0, ["Chart", "Sheet", "Rows"])
+            row_idx += 1
+            for title, target_sheet, row_count in sheet_links:
+                escaped_sheet = target_sheet.replace("'", "''")
+                worksheet.write_url(
+                    row_idx,
+                    0,
+                    f"internal:'{escaped_sheet}'!A1",
+                    string=str(_sanitize_cell(title)),
+                )
+                worksheet.write_string(row_idx, 1, target_sheet)
+                if row_count is None:
+                    worksheet.write_string(row_idx, 2, "image")
+                else:
+                    worksheet.write_number(row_idx, 2, row_count)
+                row_idx += 1
+
         self.sheet_count += 1
 
     def close(self) -> None:
