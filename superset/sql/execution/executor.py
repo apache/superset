@@ -125,6 +125,17 @@ def _raise_all_statements_stripped() -> NoReturn:
     )
 
 
+def _raise_no_executable_statements() -> NoReturn:
+    """Raise a clean error for a query that has no executable statements."""
+    raise SupersetErrorException(
+        SupersetError(
+            message=__("The query contains no executable statements."),
+            error_type=SupersetErrorType.INVALID_SQL_ERROR,
+            level=ErrorLevel.ERROR,
+        )
+    )
+
+
 def _has_executable_statements(sql: str, engine: str) -> bool:
     """Best-effort check that mutated SQL still contains executable statements."""
     try:
@@ -154,9 +165,13 @@ def build_statement_blocks(
 
     Returns the (possibly re-parsed) script and the blocks to execute.
 
-    :raises SupersetErrorException: if the mutator strips the query down to
-        nothing executable (e.g. only comments/whitespace)
+    :raises SupersetErrorException: if the query has no executable
+        statements, or if the mutator strips the query down to nothing
+        executable (e.g. only comments/whitespace)
     """
+    if not parsed_script.statements:
+        _raise_no_executable_statements()
+
     blocks: list[str]
     if db_engine_spec.run_multiple_statements_as_one:
         if app.config["MUTATE_AFTER_SPLIT"]:
@@ -905,10 +920,8 @@ class SQLExecutor:
         # Resolve unconditionally, even when an explicit schema is supplied, so
         # the engine's per-query security gate always runs (parity with the
         # estimate path); the explicit schema still wins as the effective target.
-        # The resolver checks a render of the source, so the rendered script,
-        # which is what runs, is checked too.
-        self.database.db_engine_spec.raise_for_default_schema_change(original_script)
-        resolved_schema = self._resolve_query_schema(sql, opts, catalog)
+        # The resolver reads the rendered text, which is what runs, as-is.
+        resolved_schema = self._resolve_query_schema(rendered_sql, opts, catalog)
         schema = opts.schema or resolved_schema
 
         # A query without a schema still reads unqualified tables through the
@@ -1419,13 +1432,13 @@ class SQLExecutor:
         match the schema the engine uses at runtime, and engine-specific
         per-query security gates run on this path too.
 
-        :param sql: Original (pre-render) SQL the query will execute
-        :param opts: Query options (supplies schema, template params)
+        :param sql: Rendered SQL the query will execute, read as-is
+        :param opts: Query options (supplies schema)
         :param catalog: Resolved catalog
         :returns: The runtime-resolved default schema, or None
         """
         return self.database.resolve_query_default_schema(
-            sql, opts.schema, catalog, opts.template_params
+            sql, opts.schema, catalog, rendered=True
         )
 
     def _check_disallowed_tables(

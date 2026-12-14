@@ -20,6 +20,7 @@
 import logging
 from contextvars import Context
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any, Optional, TYPE_CHECKING
 from unittest import mock
 
@@ -62,7 +63,9 @@ def catalog_connection_cache(
         engine = mocker.MagicMock()
         engine.url = uri
         engine.connect.return_value.__enter__.return_value.execute.side_effect = (
-            lambda statement: [(name,) for name in visible_catalogs[uri.username]]
+            lambda statement: [
+                SimpleNamespace(name=name) for name in visible_catalogs[uri.username]
+            ]
         )
         return engine
 
@@ -2093,3 +2096,21 @@ def test_unambiguous_catalog_does_not_need_listing(
         == catalog
     )
     listing.assert_not_called()
+
+
+def test_get_catalog_names_uses_show_databases() -> None:
+    """``SHOW DATABASES`` works without a current database on the session,
+    unlike ``information_schema.databases``."""
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    inspector = mock.MagicMock()
+    conn = inspector.engine.connect.return_value.__enter__.return_value
+    conn.execute.return_value = [
+        SimpleNamespace(name="ANALYTICS"),
+        SimpleNamespace(name="SALES"),
+    ]
+
+    result = SnowflakeEngineSpec.get_catalog_names(mock.MagicMock(), inspector)
+
+    assert result == {"ANALYTICS", "SALES"}
+    assert str(conn.execute.call_args[0][0]) == "SHOW DATABASES"

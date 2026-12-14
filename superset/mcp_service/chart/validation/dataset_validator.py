@@ -348,6 +348,44 @@ class DatasetValidator:
         )
 
     @staticmethod
+    def normalize_metric_references(
+        refs: list[ColumnRef], dataset_id: int | str
+    ) -> tuple[list[ColumnRef], ChartGenerationError | None]:
+        """Normalize and validate distinct patch refs without a chart/config mapper.
+
+        Labels are query-local: identical refs across Mixed queries are validated
+        once, while different expressions sharing a label remain distinct refs.
+        """
+        context = DatasetValidator._get_dataset_context(dataset_id)
+        if context is None:
+            from superset.mcp_service.utils.error_builder import ChartErrorBuilder
+
+            return refs, ChartErrorBuilder.dataset_not_found_error(dataset_id)
+        unique = {ref.model_dump_json(): ref for ref in refs}
+        values = list(unique.values())
+        error = (
+            DatasetValidator._validate_unambiguous_references(values, context)
+            or DatasetValidator._validate_saved_metrics(values, context)
+            or DatasetValidator._validate_columns_exist(values, context, values)
+            or next(
+                iter(DatasetValidator._validate_aggregations(values, context)), None
+            )
+        )
+        if error is not None:
+            return refs, error
+        normalized = {}
+        for identity, ref in unique.items():
+            if ref.name and not ref.sql_expression:
+                canonicalize = (
+                    DatasetValidator.get_canonical_metric_name
+                    if ref.saved_metric
+                    else DatasetValidator.get_canonical_column_name
+                )
+                ref = ref.model_copy(update={"name": canonicalize(ref.name, context)})
+            normalized[identity] = ref
+        return [normalized[ref.model_dump_json()] for ref in refs], None
+
+    @staticmethod
     def validate_against_dataset(
         config: ChartConfig,
         dataset_id: int | str,
