@@ -64,7 +64,13 @@ def engine() -> Engine:
         conn.execute(
             extension_storage.insert(),
             [
-                {"id": 1, "extension_id": "acme.notes", "key": "a", "value": b"1"},
+                {
+                    "id": 1,
+                    "extension_id": "acme.notes",
+                    "user_fk": None,
+                    "key": "a",
+                    "value": b"1",
+                },
                 {
                     "id": 2,
                     "extension_id": "acme.notes",
@@ -94,8 +100,10 @@ def test_upgrade_defaults_existing_rows_to_none(engine: Engine) -> None:
     assert "frontend_access" in _columns(engine)
     table = Table("extension_storage", MetaData(), autoload_with=engine)
     with engine.connect() as conn:
-        values = conn.execute(select(table.c.frontend_access)).scalars().all()
-    assert values == ["none", "none"]
+        rows = conn.execute(
+            select(table.c.user_fk, table.c.frontend_access).order_by(table.c.id)
+        ).all()
+    assert [tuple(row) for row in rows] == [(None, "none"), (3, "none")]
 
 
 def test_upgrade_defaults_new_rows_to_none(engine: Engine) -> None:
@@ -127,4 +135,7 @@ def test_downgrade_drops_column_and_keeps_rows(engine: Engine) -> None:
     assert "frontend_access" not in _columns(engine)
     table = Table("extension_storage", MetaData(), autoload_with=engine)
     with engine.connect() as conn:
-        assert len(conn.execute(select(table)).all()) == 2
+        rows = conn.execute(
+            select(table.c.user_fk, table.c.key).order_by(table.c.id)
+        ).all()
+    assert [tuple(row) for row in rows] == [(None, "a"), (3, "b")]

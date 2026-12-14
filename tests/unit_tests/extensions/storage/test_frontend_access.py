@@ -449,6 +449,56 @@ def test_ephemeral_entries_written_before_access_levels_are_backend_only(
     assert _rest(storage_app, "get_ephemeral", "old") == (200, {"result": None})
 
 
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_ephemeral_shared_writes_are_serialized_per_key(
+    mock_get_ext: MagicMock, storage_app: Flask, ephemeral_shared_lock: MagicMock
+) -> None:
+    """Shared Tier 2 writes and deletes, from REST and from the backend, hold
+    a lock on the key across the access check and the write, so a backend
+    write taking the key back cannot land in between. User-scoped writes do
+    not lock."""
+    mock_get_ext.return_value = _extension("readwrite")
+
+    _rest(storage_app, "set_ephemeral", "k", json={"value": 1, "ttl": 60})
+    _rest(storage_app, "delete_ephemeral", "k")
+    _backend_set_ephemeral(storage_app, "k", 2, "none")
+    locked = [call.kwargs for call in ephemeral_shared_lock.call_args_list]
+    assert (
+        locked
+        == [
+            {
+                "namespace": "extension_ephemeral_shared",
+                "ttl_seconds": 5,
+                "extension_id": EXTENSION_ID,
+                "key": "k",
+            }
+        ]
+        * 3
+    )
+
+    ephemeral_shared_lock.reset_mock()
+    _rest(storage_app, "set_ephemeral", "k", query="", json={"value": 1, "ttl": 60})
+    ephemeral_shared_lock.assert_not_called()
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_persistent_rest_delete_rechecks_access_in_the_delete(
+    mock_get_ext: MagicMock, storage_app: Flask
+) -> None:
+    """The REST delete repeats the access check in the DELETE statement, so a
+    row the backend takes back after the delete's select survives it."""
+    mock_get_ext.return_value = _extension("readwrite")
+    _backend_set(storage_app, "doc", 1, "none")
+
+    # Stands in for the row having been `readwrite` when it was selected.
+    with patch(
+        "superset.extensions.storage.persistent_dao.check_delete", return_value=True
+    ):
+        _rest(storage_app, "delete_persistent", "doc")
+
+    assert _backend_get(storage_app, "doc") == 1
+
+
 # ── Required permission ───────────────────────────────────────────────────────
 
 

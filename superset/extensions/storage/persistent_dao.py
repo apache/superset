@@ -731,6 +731,21 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         )
         if entry is None or not check_delete(entry.frontend_access, frontend_cap):
             return False
+        if frontend_cap is not None:
+            # Repeat the access check in the DELETE itself, so a backend
+            # `set` that takes the row back after the select above is not
+            # undone by this request.
+            removed = (
+                db.session.query(ExtensionStorage)
+                .filter(
+                    ExtensionStorage.id == entry.id,
+                    ExtensionStorage.frontend_access.in_(
+                        levels_allowing(frontend_cap, write=True)
+                    ),
+                )
+                .delete(synchronize_session="fetch")
+            )
+            return removed > 0
         db.session.delete(entry)
         db.session.flush()
         return True

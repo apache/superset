@@ -18,12 +18,19 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
+import backoff
 from flask import current_app
 from flask_babel import gettext as _
 
-from superset.exceptions import SupersetGenericErrorException
+from superset.distributed_lock import DistributedLock
+from superset.exceptions import (
+    AcquireDistributedLockFailedException,
+    SupersetGenericErrorException,
+)
 from superset.extensions import cache_manager
 from superset.extensions.storage.access import (
     access_for_write,
@@ -78,6 +85,33 @@ def _validate_value_size(encoded: bytes) -> None:
                 max_size=max_size,
             )
         )
+
+
+#: TTL for the lock that serializes writes to one shared key (see
+#: `_shared_key_lock`); the guarded section is a cache read and a write.
+SHARED_LOCK_TTL_SECONDS = 5
+
+
+@contextmanager
+def _shared_key_lock(extension_id: str, key: str, shared: bool) -> Iterator[None]:
+    """Serialize writes and deletes to one shared key.
+
+    A REST write checks the entry's `frontend_access` and then writes, and
+    the cache offers no compare-and-set. Holding this lock across both, in
+    REST and backend writes alike, keeps a backend write that takes a key
+    back to `"none"` from landing between a REST request's check and its
+    write. User-scoped keys carry no frontend access and are not locked.
+    """
+    if not shared:
+        yield
+        return
+    with DistributedLock(
+        namespace="extension_ephemeral_shared",
+        ttl_seconds=SHARED_LOCK_TTL_SECONDS,
+        extension_id=extension_id,
+        key=key,
+    ):
+        yield
 
 
 def _envelope_access(envelope: dict[str, Any]) -> str:
@@ -157,6 +191,13 @@ class ExtensionEphemeralDAO:
         return get_codec(codec).decode(value)
 
     @staticmethod
+    @backoff.on_exception(
+        backoff.expo,
+        AcquireDistributedLockFailedException,
+        factor=0.1,
+        base=2,
+        max_tries=8,
+    )
     def set(
         extension_id: str,
         key: str,
@@ -187,20 +228,29 @@ class ExtensionEphemeralDAO:
         encoded = get_codec(codec).encode(value)
         _validate_value_size(encoded)
         cache_key = ExtensionEphemeralDAO._cache_key(extension_id, key, shared)
-        current = None
-        if frontend_cap is not None:
-            existing = cache_manager.extension_ephemeral_state_cache.get(cache_key)
-            current = _envelope_access(existing) if existing is not None else None
-        envelope = {
-            "codec": codec,
-            "value": base64.b64encode(encoded).decode("ascii"),
-            "frontend_access": access_for_write(frontend_access, current, frontend_cap),
-        }
-        cache_manager.extension_ephemeral_state_cache.set(
-            cache_key, envelope, timeout=ttl
-        )
+        cache = cache_manager.extension_ephemeral_state_cache
+        with _shared_key_lock(extension_id, key, shared):
+            current = None
+            if frontend_cap is not None:
+                existing = cache.get(cache_key)
+                current = _envelope_access(existing) if existing is not None else None
+            envelope = {
+                "codec": codec,
+                "value": base64.b64encode(encoded).decode("ascii"),
+                "frontend_access": access_for_write(
+                    frontend_access, current, frontend_cap
+                ),
+            }
+            cache.set(cache_key, envelope, timeout=ttl)
 
     @staticmethod
+    @backoff.on_exception(
+        backoff.expo,
+        AcquireDistributedLockFailedException,
+        factor=0.1,
+        base=2,
+        max_tries=8,
+    )
     def delete(
         extension_id: str,
         key: str,
@@ -214,10 +264,12 @@ class ExtensionEphemeralDAO:
         it may read but not change raises `ExtensionStorageAccessDenied`.
         """
         cache_key = ExtensionEphemeralDAO._cache_key(extension_id, key, shared)
-        if frontend_cap is not None:
-            existing = cache_manager.extension_ephemeral_state_cache.get(cache_key)
-            if existing is None or not check_delete(
-                _envelope_access(existing), frontend_cap
-            ):
-                return
-        cache_manager.extension_ephemeral_state_cache.delete(cache_key)
+        cache = cache_manager.extension_ephemeral_state_cache
+        with _shared_key_lock(extension_id, key, shared):
+            if frontend_cap is not None:
+                existing = cache.get(cache_key)
+                if existing is None or not check_delete(
+                    _envelope_access(existing), frontend_cap
+                ):
+                    return
+            cache.delete(cache_key)
