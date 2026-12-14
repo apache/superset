@@ -175,22 +175,25 @@ const timeFilterValue = (mask?: { filterState?: { value?: unknown } }) =>
  * URL of every signed-in view.
  */
 const linkTimeFilterValues = (
-  linkMask: DataMaskStateWithId,
+  linkMask: DataMaskStateWithId | undefined,
   filterConfig: NativeFilterConfigEntry[],
-  ids: string[] = Object.keys(linkMask),
-): Record<string, string> =>
-  Object.fromEntries(
+  ids?: string[],
+): Record<string, string> => {
+  if (!linkMask) return {};
+  const linkedIds = ids ?? Object.keys(linkMask);
+  return Object.fromEntries(
     filterConfig
       .filter(
         filter =>
           filter.filterType === 'filter_time' &&
-          ids.includes(filter.id) &&
+          linkedIds.includes(filter.id) &&
           linkMask[filter.id] &&
           timeFilterValue(linkMask[filter.id]) !==
             timeFilterValue(filter.defaultDataMask),
       )
       .map(filter => [filter.id, timeFilterValue(linkMask[filter.id])]),
   );
+};
 
 const toSharedState = (
   source: SharedStateSource,
@@ -562,7 +565,8 @@ export const DashboardPage: FC<PageProps> = ({
             injectionResult.updatedDataMask,
           ).filter(
             filterId =>
-              injectionResult.updatedDataMask[filterId] !== dataMask[filterId],
+              injectionResult.updatedDataMask[filterId] !==
+              dataMask?.[filterId],
           );
           linkTimeFilters = {
             ...Object.fromEntries(

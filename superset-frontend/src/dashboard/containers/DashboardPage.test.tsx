@@ -1952,3 +1952,66 @@ test('a failed link names no Time Range filter; Try again names the one it sets'
     }),
   );
 });
+
+const urlParamsOnlyPermalink = {
+  state: {
+    urlParams: [['native_filters', `(${timeFilterConfig.id}:'Last week')`]],
+  },
+};
+
+test.each([
+  ['on', { TIME_RANGE_LIMITS: true }],
+  ['off', {}],
+])(
+  'a permalink holding only URL params hydrates without filter state, limits flag %s',
+  async (_, flags) => {
+    window.featureFlags = flags;
+    jest
+      .spyOn(SupersetClient, 'get')
+      .mockResolvedValue({ json: { result: {} } } as never);
+    try {
+      mockFetchPermalinkValue.mockResolvedValue(urlParamsOnlyPermalink);
+      withUrlParam('permalink_key', 'perma');
+      renderPersistingDashboard(withTimeFilter);
+
+      await waitForHydration();
+      expect(hydratedDataMask()).toBeUndefined();
+      expect(hydratedLinkTimeFilters()).toEqual({});
+    } finally {
+      window.featureFlags = {};
+    }
+  },
+);
+
+test('Try again on a permalink holding only URL params hydrates it', async () => {
+  mockFetchPermalinkValue
+    .mockRejectedValueOnce(new Error('network'))
+    .mockRejectedValueOnce(new Error('network'))
+    .mockResolvedValue(urlParamsOnlyPermalink);
+  withUrlParam('permalink_key', 'perma');
+  renderPersistingDashboard(withTimeFilter);
+
+  await screen.findByText(FAILED_BANNER);
+  const hydrations = (hydrateDashboard as jest.Mock).mock.calls.length;
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+  await waitFor(() =>
+    expect((hydrateDashboard as jest.Mock).mock.calls.length).toBe(
+      hydrations + 1,
+    ),
+  );
+  expect(hydratedDataMask()).toBeUndefined();
+  expect(hydratedLinkTimeFilters()).toEqual({});
+  expect(screen.queryByText(FAILED_BANNER)).not.toBeInTheDocument();
+});
+
+test('Rison filters apply over a permalink holding only URL params', async () => {
+  mockFetchPermalinkValue.mockResolvedValue(urlParamsOnlyPermalink);
+  withUrlParam('permalink_key', 'perma');
+  window.history.replaceState({}, '', '/?permalink_key=perma&f=(country:US)');
+  renderPersistingDashboard(withTimeFilter);
+
+  await waitForHydration();
+  expect(hydratedDataMask()[liveCountryMask.id]).toBeDefined();
+  expect(hydratedLinkTimeFilters()).toEqual({});
+});
