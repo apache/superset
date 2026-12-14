@@ -695,6 +695,15 @@ class DashboardScreenshotPostSchema(Schema):
         ),
         metadata={"description": "A list of tuples, each containing two strings."},
     )
+    chartStates = fields.Dict(  # noqa: N815
+        allow_none=True,
+        metadata={
+            "description": (
+                "An object mapping chart ids to their client-side state, such as "
+                "table sort order, so the rendered screenshot matches the dashboard."
+            )
+        },
+    )
 
 
 class ChartFavStarResponseResult(Schema):
