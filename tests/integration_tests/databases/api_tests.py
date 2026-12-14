@@ -1260,18 +1260,35 @@ class TestDatabaseApi(SupersetTestCase):
             assert database.impersonate_user is True
             assert database.parameters["project_id"] == "my-project"
             with (
+                mock.patch.dict(
+                    "superset.models.core._ENGINE_CACHE", clear=True
+                ) as engine_cache,
                 mock.patch(
                     "superset.utils.oauth2.get_oauth2_access_token",
                     return_value="test-token",
                 ) as token,
                 mock.patch(
-                    "sqlalchemy_bigquery.BigQueryDialect.do_ping", return_value=True
+                    "sqlalchemy_bigquery.BigQueryDialect.do_ping",
+                    side_effect=lambda conn: conn.dbapi_connection._client.location
+                    == "EU",
                 ) as ping,
             ):
-                rv = self.client.post("api/v1/database/test_connection/", json=payload)
+                # The modal tests the URI and edited Secure Extra before saving.
+                rv = self.client.post(
+                    "api/v1/database/test_connection/",
+                    json={
+                        "database_name": database_name,
+                        "sqlalchemy_uri": database.sqlalchemy_uri,
+                        "impersonate_user": True,
+                        "extra": payload["extra"],
+                        "masked_encrypted_extra": json.dumps({"location": "EU"}),
+                    },
+                )
                 assert rv.status_code == 200, rv.get_json()
                 assert token.call_args.args[1] == database.id
                 ping.assert_called_once()
+                assert not engine_cache
+                assert "location" not in database.get_encrypted_extra()
 
                 token.return_value = None
                 rv = self.client.post("api/v1/database/test_connection/", json=payload)

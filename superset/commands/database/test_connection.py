@@ -120,9 +120,9 @@ class TestConnectionDatabaseCommand(BaseCommand):
         self._context = context
         self._uri = uri
 
-    def _connection_for_test(self, database: Database) -> Database:
-        # Connect-time token lookup needs the stored database ID. Never bind a
-        # saved user's authorization to a different destination or OAuth client.
+    def _reuse_oauth2_database_id(self, database: Database) -> None:
+        # Keep all submitted options on the transient connection. Only reuse
+        # the token lookup ID for the same destination and OAuth client.
         if (
             self._model is not None
             and not self._identity_changed
@@ -134,8 +134,7 @@ class TestConnectionDatabaseCommand(BaseCommand):
             and (config := database.get_oauth2_config()) is not None
             and self._model.get_oauth2_config() == config
         ):
-            return self._model
-        return database
+            database.id = self._model.id
 
     def run(  # noqa: C901
         self,
@@ -184,7 +183,7 @@ class TestConnectionDatabaseCommand(BaseCommand):
 
             database.set_sqlalchemy_uri(self._uri)
             database.db_engine_spec.mutate_db_for_connection_test(database)
-            database = self._connection_for_test(database)
+            self._reuse_oauth2_database_id(database)
 
             event_logger.log_with_context(
                 action=get_log_connection_action(
@@ -194,7 +193,8 @@ class TestConnectionDatabaseCommand(BaseCommand):
                 engine=engine_name,
             )
 
-            with database.get_sqla_engine() as engine:
+            # Unsaved edits must never reuse or populate the saved engine cache.
+            with database.get_sqla_engine(cacheable=False) as engine:
                 try:
                     alive = ping(engine)
                 except MissingOAuth2TokenError:
@@ -270,7 +270,11 @@ class TestConnectionDatabaseCommand(BaseCommand):
             raise SupersetErrorsException(errors, status=400) from ex
         except OAuth2RedirectError as ex:
             # The API treats redirects as success during initial setup.
-            if self._model is not None and database is self._model:
+            if (
+                self._model is not None
+                and database is not None
+                and database.id is not None
+            ):
                 raise DatabaseTestConnectionUnexpectedError([ex.error]) from ex
             raise
         except SupersetSecurityException as ex:

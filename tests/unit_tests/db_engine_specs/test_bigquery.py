@@ -2220,7 +2220,7 @@ def test_df_to_sql_uses_oauth2_token(
     to_gbq.assert_called_once_with(
         df,
         destination_table=f"{catalog or 'my-project'}.dataset.tbl",
-        project_id="my-project",
+        project_id="billing-project",
         bigquery_client=user_client,
         if_exists="replace",
     )

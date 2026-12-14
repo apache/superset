@@ -57,15 +57,15 @@ remain available when user impersonation is disabled.
 
    A database-specific `oauth2_client_info` object in **Secure Extra** can supply
    the client configuration instead. Its `secret` is masked when read back.
-3. Create a BigQuery connection using `bigquery://<project-id>` (optionally with
-   a dataset and query parameters, such as `?location=EU`). The dynamic connection
-   form also accepts `project_id` without service-account credentials. Use
-   **Default Schema** to specify the default dataset. Enable
-   **Impersonate logged in user** under **Advanced → Security** and add
-   `"use_bigquery_oauth2": true` to the connection's **Extra** JSON object.
-   Both settings are required, including when using a database-specific client.
-   Registering a global client alone leaves existing connections on their current credentials.
-4. Save the connection, then run a query in SQL Lab. Follow the Google consent
+3. Select **Google BigQuery**, then choose **Connect this database with a
+   SQLAlchemy URI string instead**. Enter `bigquery://<project-id>`. You can
+   include a default dataset and location, as in `bigquery://my-project/sales?location=EU`.
+4. Open **Advanced → Security**. Select **Impersonate logged in user**, then
+   **Use BigQuery OAuth2**. Both settings are required. Registering a global
+   client alone leaves existing connections on their current credentials.
+   For API clients, set `impersonate_user` to `true` and include
+   `"use_bigquery_oauth2": true` in the JSON string sent as `extra`.
+5. Save the connection, then run a query in SQL Lab. Follow the Google consent
    prompt to authorize your own account. Each user authorizes separately.
 
 The default scope is `https://www.googleapis.com/auth/bigquery`. Set `scope` in the
@@ -79,7 +79,8 @@ Queries, metadata requests, cost estimates and uploads use the authenticated use
 client. Retained service-account credentials do not override it. The connection's
 default dataset, query settings (including `maximum_bytes_billed`), location and
 `billing_project_id` engine parameter are preserved. Uploads default to the
-project in the connection URI even when a different project pays for the job.
+project in the connection URI. If you set `billing_project_id`, that project
+pays for the load job.
 
 Superset automatically separates cached query results and metadata by user
 for BigQuery OAuth2 connections. This prevents a chart from serving results

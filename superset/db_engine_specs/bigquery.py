@@ -333,8 +333,8 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
                 "description": (
                     "Each user authorizes Superset against their own Google "
                     "account and queries run with their BigQuery IAM permissions. "
-                    "Enable 'Impersonate logged in user' on the connection and "
-                    "set use_bigquery_oauth2 to true in Extra. Register a client under "
+                    "Enable 'Impersonate logged in user' and 'Use BigQuery OAuth2' "
+                    "under Advanced > Security. Register a client under "
                     "DATABASE_OAUTH2_CLIENTS['Google BigQuery'] in "
                     "superset_config.py, or as oauth2_client_info in Secure Extra. "
                     "Use a plain bigquery://{project_id} URI without service "
@@ -869,7 +869,9 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
                 to_gbq_kwargs["destination_table"] = str(
                     table.qualify(catalog=engine.url.host)
                 )
-                to_gbq_kwargs["bigquery_client"] = cls._get_client(engine, database)
+                client = cls._get_client(engine, database)
+                to_gbq_kwargs["bigquery_client"] = client
+                to_gbq_kwargs["project_id"] = client.project
             elif creds := engine.dialect.credentials_info:
                 to_gbq_kwargs["credentials"] = (
                     service_account.Credentials.from_service_account_info(creds)

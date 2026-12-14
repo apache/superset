@@ -1049,6 +1049,8 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         schema: str | None = None,
         nullpool: bool = True,
         source: utils.QuerySource | None = None,
+        *,
+        cacheable: bool = True,
     ) -> Engine:
         """
         Context manager for a SQLAlchemy engine.
@@ -1057,6 +1059,8 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         context manager (as opposed to the engine directly) is important because we need
         to potentially establish SSH tunnels before the connection is created, and clean
         them up once the engine is no longer used.
+
+        Set ``cacheable=False`` for a private engine when testing unsaved edits.
         """
 
         sqlalchemy_uri = self.sqlalchemy_uri_decrypted
@@ -1106,7 +1110,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                         nullpool=nullpool,
                         source=source,
                         sqlalchemy_uri=sqlalchemy_uri,
-                        cacheable=not prequeries,
+                        cacheable=cacheable and not prequeries,
                     )
                     from superset.sql.execution.cancellation import cancellable_engine
 

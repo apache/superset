@@ -267,6 +267,7 @@ export interface ExtraJson {
   disable_drill_to_detail?: boolean;
   allow_multi_catalog?: boolean;
   per_user_caching?: boolean; // in Security
+  use_bigquery_oauth2?: boolean;
   engine_params?: {
     catalog?: Record<string, string>;
     connect_args?: {

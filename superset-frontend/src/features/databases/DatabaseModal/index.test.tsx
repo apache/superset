@@ -631,6 +631,54 @@ test('late edit fetch after X then creating uses POST without the old id', async
   await expectFreshCreateAfterEdit('Late X');
 });
 
+test('BigQuery OAuth2 opt-in reaches Test connection and Connect', async () => {
+  const resourceHook = jest.spyOn(hooks, 'useSingleViewResource');
+  const previousImplementation = resourceHook.getMockImplementation()!;
+  resourceHook.mockImplementation(realUseSingleViewResource);
+  const testEndpoint = 'glob:*/api/v1/database/test_connection/';
+  fetchMock.post(testEndpoint, { message: 'OK' });
+  try {
+    setup();
+    await userEvent.type(await screen.findByRole('combobox'), 'BigQuery');
+    await userEvent.click(
+      await screen.findByRole('option', { name: 'Google BigQuery' }),
+    );
+    await userEvent.click(await screen.findByTestId('sqla-connect-btn'));
+    fireEvent.change(await screen.findByTestId('sqlalchemy-uri-input'), {
+      target: { value: 'bigquery://my-project' },
+    });
+    await userEvent.click(screen.getByRole('tab', { name: /advanced/i }));
+    await userEvent.click(screen.getByTestId('security-label-test'));
+    const oauth = screen.getByLabelText('Use BigQuery OAuth2');
+    expect(oauth).not.toBeChecked();
+    expect(oauth).toBeDisabled();
+    await userEvent.click(screen.getByLabelText(/impersonate logged in user/i));
+    await userEvent.click(oauth);
+    expect(oauth).toBeChecked();
+    await userEvent.click(screen.getByRole('tab', { name: /basic/i }));
+    await userEvent.click(
+      screen.getByRole('button', { name: /test connection/i }),
+    );
+    const connect = screen.getByRole('button', { name: 'Connect' });
+    await waitFor(() => expect(connect).toBeEnabled());
+    await userEvent.click(connect);
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls(DATABASE_CONNECT_ENDPOINT),
+      ).toHaveLength(1),
+    );
+    [testEndpoint, DATABASE_CONNECT_ENDPOINT].forEach(endpoint => {
+      const body = JSON.parse(
+        fetchMock.callHistory.lastCall(endpoint)!.options.body as string,
+      );
+      expect(body.impersonate_user).toBe(true);
+      expect(JSON.parse(body.extra).use_bigquery_oauth2).toBe(true);
+    });
+  } finally {
+    resourceHook.mockImplementation(previousImplementation);
+  }
+});
+
 test('failed BigQuery connect preserves its error and pasted credentials', async () => {
   const resourceHook = jest.spyOn(hooks, 'useSingleViewResource');
   const previousImplementation = resourceHook.getMockImplementation()!;
