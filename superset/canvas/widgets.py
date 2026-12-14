@@ -26,6 +26,7 @@ from superset_core.canvas import StoredWidget
 from superset import db, security_manager
 from superset.daos.widget import WidgetDAO
 from superset.widgets.models import Widget
+from superset.widgets.sandbox import can_author_sandbox, SANDBOX_TYPE
 
 
 def _uuids(widget_ids: Iterable[str]) -> list[UUID]:
@@ -67,6 +68,17 @@ class DatabaseWidgetResolver:
         if not uuids:
             return set()
         readable = WidgetDAO.find_by_ids(uuids, id_column="uuid")  # type: ignore[arg-type]
+        # Creating a canvas from a definition and restoring old placements
+        # also go through here, without necessarily replaying an add operation.
+        if (
+            any(widget.widget_type == SANDBOX_TYPE for widget in readable)
+            and not can_author_sandbox()
+        ):
+            return {
+                str(widget.uuid)
+                for widget in readable
+                if widget.widget_type != SANDBOX_TYPE
+            }
         return {str(widget.uuid) for widget in readable}
 
     def widgets(self, widget_ids: Iterable[str]) -> dict[str, StoredWidget]:

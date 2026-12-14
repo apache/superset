@@ -365,7 +365,13 @@ class CanvasSandboxRestApi(BaseSupersetApi):
             404:
               $ref: '#/components/responses/404'
         """
-        if not sandbox_enabled() or CanvasDAO.find_by_id_or_uuid(id_or_uuid) is None:
+        if not sandbox_enabled():
+            return self.response_404()
+        # Like the definition endpoint, use CanvasDAO's CanvasAccessFilter.
+        # An unreadable canvas and a missing one must be indistinguishable.
+        try:
+            _get_canvas(id_or_uuid)
+        except CanvasNotFoundError:
             return self.response_404()
         capabilities = {
             "export_csv": security_manager.can_access("can_csv", "Superset"),

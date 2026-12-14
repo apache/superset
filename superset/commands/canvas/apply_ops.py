@@ -346,14 +346,22 @@ def checked_widgets(
                     "widget_type",
                     {"/widgetType": [f"unknown widget {stored.widget_type!r}"]},
                 )
-            if stored.widget_type == SANDBOX_TYPE:
-                # Recheck new bindings against current grants, allowing retitles.
+            row = rows.get(widget_id)
+            # A rename leaves both the document and its bindings untouched.
+            # Draft edits are saved without replaying set_props, so recheck
+            # the author's grants here for every content write.
+            if stored.widget_type == SANDBOX_TYPE and (
+                row is None
+                or row.props != stored.props
+                or row.schema_version != stored.schema_version
+                or stored.schema_version != widget.schema_version
+            ):
                 props, _ = entity_props(
                     stored.widget_type,
                     stored.props,
                     stored.schema_version,
                     widget_types,
-                    previous=rows[widget_id].props if widget_id in rows else None,
+                    previous=row.props if row is not None else None,
                 )
             else:
                 props = checked_props(widget, stored.props, stored.schema_version)

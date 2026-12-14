@@ -27,6 +27,15 @@ under the License.
 This experimental widget is for custom layouts that declarative widgets cannot
 express. Use a standard widget or an ECharts template for ordinary charts.
 
+## Proposed trust model
+
+[SIP-250](https://github.com/apache/superset/issues/47119) is open for discussion.
+This prototype would let trusted authors run JavaScript over data fetched with
+a viewer’s permissions. The author could see different data from that viewer.
+The sandbox isolates the host application, but cannot guarantee confidentiality
+of rows sent to the page. Discuss this proposed change to the security model on
+the SIP before enabling it in a deployment.
+
 ## Enable for trusted authors
 
 Enable both `CANVAS` and `SANDBOXED_WIDGETS` in `FEATURE_FLAGS`, restart Superset
@@ -34,6 +43,11 @@ and run `superset init`. Grant `can_write` on `SandboxedWidget` only to trusted
 authors who already have the required Canvas and widget permissions. Gamma and
 Alpha do not receive this grant by default. Disabling the flag hides the type
 and stops the sandbox endpoint and named data requests. Stored content remains.
+
+Creating a document, placing an existing HTML widget, or changing its content,
+bindings or schema version requires the extra grant. Publishing a draft rechecks
+the grant. Editors can still rename a widget or manage its viewers with their
+usual permissions.
 
 An author can influence what a viewer sees and what the page does with the
 rows it receives. Review the entire source and all bindings before publishing.

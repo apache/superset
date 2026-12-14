@@ -1762,6 +1762,16 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         csp_warning = self.config["CONTENT_SECURITY_POLICY_WARNING"]
 
         if talisman_enabled:
+            from flask import Response
+
+            # Flask runs after-request handlers in reverse order. Talisman
+            # applies its global referrer policy even on views with a local CSP.
+            @self.superset_app.after_request
+            def sandbox_referrer_policy(response: Response) -> Response:
+                if request.endpoint == "CanvasSandboxRestApi.get_sandbox":
+                    response.headers["Referrer-Policy"] = "no-referrer"
+                return response
+
             talisman.init_app(self.superset_app, **talisman_config)
 
         show_csp_warning = False

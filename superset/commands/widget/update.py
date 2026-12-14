@@ -96,12 +96,6 @@ class UpdateWidgetCommand(UpdateMixin, BaseCommand):
         ):
             raise WidgetRevisionConflictError(self._model.revision)
 
-        if self._model.widget_type == SANDBOX_TYPE:
-            try:
-                require_sandbox_author()
-            except ValueError as ex:
-                raise WidgetForbiddenError() from ex
-
         exceptions: list[ValidationError] = []
         compute_subjects(self._model, self._properties, exceptions)
         self._validate_props(self._model, exceptions)
@@ -111,6 +105,12 @@ class UpdateWidgetCommand(UpdateMixin, BaseCommand):
     def _validate_props(self, model: Widget, exceptions: list[ValidationError]) -> None:
         if "props" not in self._properties and "schema_version" not in self._properties:
             return
+        if model.widget_type == SANDBOX_TYPE:
+            try:
+                require_sandbox_author()
+            except ValueError as ex:
+                raise WidgetForbiddenError() from ex
+
         try:
             props, version = entity_props(
                 model.widget_type,

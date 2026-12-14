@@ -125,8 +125,6 @@ def current_props(
     widget: type[Widget], props: dict[str, Any], version: int | None
 ) -> dict[str, Any]:
     """``props`` written at ``version`` (default current), at the current one."""
-    if widget.widget_type == SANDBOX_TYPE:
-        require_sandbox_author()
     try:
         upgraded = widget.upgrade_props(props, version or widget.schema_version)
     except PropsVersionError as ex:
@@ -266,6 +264,8 @@ def entity_props(
         )
     upgraded = checked_props(widget, props, version)
     try:
+        if widget_type == SANDBOX_TYPE:
+            require_sandbox_author()
         denied = newly_unreadable(upgraded, previous, widget_type)
     except ValueError as ex:
         raise WidgetContentError("props", {"/props": [str(ex)]}) from ex
@@ -538,7 +538,7 @@ class _Applier:
         if widget is None:
             raise ValueError(f"{op.id!r} does not hold a registered widget")
         props = current_props(widget, op.props, op.schema_version)
-        self.check_bindings(props, node.get("props"))
+        self.check_bindings(props, node.get("props"), widget.widget_type)
         node["props"] = props
         node["schemaVersion"] = widget.schema_version
         return AppliedOperation(logged, [Touch(op.id, FieldGroup.PROPS)])
@@ -678,6 +678,8 @@ class _Applier:
         else:
             assert op.widget_id is not None  # noqa: S101
             widget_type = self.resolver.widget_types({op.widget_id}).get(op.widget_id)
+            if widget_type == SANDBOX_TYPE:
+                require_sandbox_author()
             widget = self.widget_types.get(widget_type or "")
             name = widget.name if widget is not None else "widget"
             node = {"widgetId": op.widget_id}
@@ -698,8 +700,10 @@ class _Applier:
     def check_bindings(
         props: dict[str, Any],
         previous: dict[str, Any] | None,
-        widget_type: str | None = None,
+        widget_type: str,
     ) -> None:
+        if widget_type == SANDBOX_TYPE:
+            require_sandbox_author()
         if denied := newly_unreadable(props, previous, widget_type):
             raise ValueError(
                 f"unknown dataset {min(denied)}, or no access to it",

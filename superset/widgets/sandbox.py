@@ -37,12 +37,16 @@ def sandbox_enabled() -> bool:
     )
 
 
-def require_sandbox_author() -> None:
+def can_author_sandbox() -> bool:
     from superset import security_manager
 
-    if not sandbox_enabled() or not security_manager.can_access(
+    return sandbox_enabled() and security_manager.can_access(
         "can_write", "SandboxedWidget"
-    ):
+    )
+
+
+def require_sandbox_author() -> None:
+    if not can_author_sandbox():
         raise ValueError("Sandboxed HTML requires can_write on SandboxedWidget")
 
 
