@@ -1923,7 +1923,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
 
     // Set the model passed in props; an engine that isn't available leaves
     // the shortcut so the picker loads normally.
-    if (availableDbs && dbEngine && !setDatabaseModel(dbEngine)) {
+    if (availableDbs && engineShortcut && !setDatabaseModel(dbEngine)) {
       setLeftEngineShortcut(true);
     }
   }, [availableDbs]);
@@ -2883,7 +2883,10 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
                         />
                         <Button
                           buttonStyle="secondary"
-                          onClick={getAvailableDbs}
+                          onClick={() => {
+                            setLoading(true);
+                            getAvailableDbs();
+                          }}
                         >
                           {t('Try again')}
                         </Button>
@@ -2901,7 +2904,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
                         {semanticLayerPicker}
                       </>
                     )}
-                    {renderAvailableSelector()}
+                    {!availableDbsFailed && renderAvailableSelector()}
                     <StyledUploadWrapper>
                       <Upload
                         name="databaseFile"

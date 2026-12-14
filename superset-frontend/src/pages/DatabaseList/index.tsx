@@ -315,12 +315,10 @@ function DatabaseList({
   );
   const canWriteLayer = canConnectSemanticLayers(fullUser.roles);
   // From the user's roles, not `_info`, so a `?connect=` link opening on the
-  // first render already knows whether to offer databases.
-  const canConnectDatabase = findPermission(
-    'can_write',
-    'Database',
-    fullUser.roles,
-  );
+  // first render already knows whether to offer databases. The engine list
+  // needs can_read too.
+  const canConnectDatabase =
+    canReadDatabase && findPermission('can_write', 'Database', fullUser.roles);
 
   // Standard database list view resource (used when SL flag is OFF)
   const {
@@ -717,7 +715,7 @@ function DatabaseList({
     name: databasesLabel(),
   };
 
-  if (canCreate || canWriteLayer) {
+  if ((showSemanticLayers ? canConnectDatabase : canCreate) || canWriteLayer) {
     const openDatabaseModal = () =>
       handleDatabaseEditModal({ modalOpen: true });
 

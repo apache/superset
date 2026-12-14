@@ -2082,16 +2082,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
             newDatasourceButtonRef.current?.focus();
           }}
           onCreateLayer={
-            canCreateLayer
-              ? () => {
-                  if (
-                    isFeatureEnabled(SEMANTIC_LAYERS_FLAG) &&
-                    findPermission('can_write', 'SemanticLayer', user?.roles)
-                  ) {
-                    setSemanticSetup('layer');
-                  }
-                }
-              : undefined
+            canCreateLayer ? () => setSemanticSetup('layer') : undefined
           }
           onSuccess={refreshData}
           addDangerToast={addDangerToast}

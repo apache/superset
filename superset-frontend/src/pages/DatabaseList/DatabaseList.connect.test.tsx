@@ -270,3 +270,22 @@ test('semantic layer write access without read access does not offer semantic la
   ).toBeInTheDocument();
   expect(fetchMock.callHistory.calls(TYPES_ENDPOINT)).toHaveLength(0);
 });
+
+test('database write access without read access does not offer databases', async () => {
+  setupMocks([]);
+  renderList([['can_write', 'Database'], ...LAYER_WRITER]);
+  await userEvent.click(await screen.findByTestId('btn-create-database'));
+  // The engine list needs can_read, so the picker offers semantic layers only.
+  expect(
+    await screen.findByText('Select a semantic layer to connect'),
+  ).toBeInTheDocument();
+  expect(
+    fetchMock.callHistory.calls('glob:*/api/v1/database/available*'),
+  ).toHaveLength(0);
+});
+
+test('a database writer gets the button before the permissions request returns', async () => {
+  setupMocks(['can_read', 'can_write'], () => new Promise(() => {}));
+  renderList(DATABASE_WRITER);
+  expect(await screen.findByTestId('btn-create-database')).toBeInTheDocument();
+});

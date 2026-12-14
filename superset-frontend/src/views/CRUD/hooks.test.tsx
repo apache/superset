@@ -1571,3 +1571,26 @@ test('useAvailableDatabases: an older request that fails late does not replace a
   expect(result.current[0]).toEqual({ databases: [{ name: 'PostgreSQL' }] });
   expect(result.current[2]).toBe(false);
 });
+
+test('useAvailableDatabases: an older request that succeeds late does not replace a newer result', async () => {
+  let finishFirst!: (value: unknown) => void;
+  jest
+    .spyOn(SupersetClient, 'get')
+    .mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finishFirst = resolve;
+        }),
+    )
+    .mockResolvedValueOnce({
+      json: { databases: [{ name: 'PostgreSQL' }] },
+    } as unknown as JsonResponse);
+  const { result } = renderHook(() => useAvailableDatabases());
+  act(() => result.current[1]());
+  act(() => result.current[1]());
+  await waitFor(() =>
+    expect(result.current[0]).toEqual({ databases: [{ name: 'PostgreSQL' }] }),
+  );
+  await act(async () => finishFirst({ json: { databases: [] } }));
+  expect(result.current[0]).toEqual({ databases: [{ name: 'PostgreSQL' }] });
+});
