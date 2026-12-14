@@ -136,6 +136,11 @@ test('a time axis keeps tooltip templates for ECharts to fill', () => {
   });
 
   expect((tooltip as Rec).formatter).toBe('{yyyy}: {c}');
+  const polar = withNumberFormats({
+    angleAxis: { type: 'time' },
+    tooltip: { formatter: '{yyyy}: {c}' },
+  });
+  expect((polar.tooltip as Rec).formatter).toBe('{yyyy}: {c}');
 });
 
 test('value labels of scalar data get the default format', () => {
@@ -151,6 +156,22 @@ test('value labels of scalar data get the default format', () => {
   expect(labelFormatter(bar)({ value: 3919615.659999997 })).toBe('3.92M');
   expect(line.label).toEqual({ show: true });
   expect(pie.label).toEqual({ show: true });
+});
+
+test('an axis that need not start at zero keeps every digit', () => {
+  const option = withNumberFormats({
+    yAxis: [
+      { scale: true },
+      { min: 2018, axisLabel: { formatter: '{value} kg' } },
+      { min: 0 },
+    ],
+  });
+  const [scaled, offset, fromZero] = option.yAxis as Rec[];
+  const formatterOf = (axis: Rec) => (axis.axisLabel as Rec).formatter as Fn;
+
+  expect(formatterOf(scaled)(1001200)).toBe('1,001,200');
+  expect(formatterOf(offset)(2018)).toBe('2,018 kg');
+  expect(formatterOf(fromZero)(1001200)).toBe('1M');
 });
 
 test('value axes format their labels unless they set a formatter', () => {

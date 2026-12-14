@@ -189,6 +189,17 @@ function withSeriesFormat(item: unknown, templates: boolean): unknown {
 
 const axisLabelDefault = (value: unknown): string => formatNumberValue(value);
 
+// The default format keeps three significant digits, so on an axis that need
+// not start at zero (`scale`, or a `min`) neighbouring ticks can read the same:
+// years 2016 and 2018 both as `2.02k`. Such an axis keeps every digit, grouped.
+const axisLabelFull = (value: unknown): string =>
+  typeof value === 'number' && Number.isFinite(value)
+    ? getNumberFormatter(',')(value)
+    : formatNumberValue(value);
+
+const isOffsetAxis = (axis: Option): boolean =>
+  axis.scale === true || (axis.min !== undefined && axis.min !== 0);
+
 function withAxisFormat(axis: unknown, defaultType: string): unknown {
   if (!isPlainObject(axis)) return axis;
   const record = axis as Option;
@@ -198,10 +209,11 @@ function withAxisFormat(axis: unknown, defaultType: string): unknown {
     ? (record.axisLabel as Option)
     : {};
   const { formatter } = axisLabel;
+  const format = isOffsetAxis(record) ? axisLabelFull : axisLabelDefault;
   if (formatter === undefined) {
     return {
       ...record,
-      axisLabel: { ...axisLabel, formatter: axisLabelDefault },
+      axisLabel: { ...axisLabel, formatter: format },
     };
   }
   if (typeof formatter === 'string' && formatter.includes('{value}')) {
@@ -210,7 +222,7 @@ function withAxisFormat(axis: unknown, defaultType: string): unknown {
       axisLabel: {
         ...axisLabel,
         formatter: (value: unknown) =>
-          formatter.replace(/\{value\}/g, formatNumberValue(value)),
+          formatter.replace(/\{value\}/g, format(value)),
       },
     };
   }
@@ -223,7 +235,7 @@ const mapOneOrMany = (
 ): unknown => (Array.isArray(value) ? value.map(apply) : apply(value));
 
 const hasTimeAxis = (option: Option): boolean =>
-  ['xAxis', 'yAxis', 'singleAxis'].some(key => {
+  ['xAxis', 'yAxis', 'singleAxis', 'angleAxis', 'radiusAxis'].some(key => {
     const axes = option[key];
     return (Array.isArray(axes) ? axes : [axes]).some(
       axis => isPlainObject(axis) && (axis as Option).type === 'time',

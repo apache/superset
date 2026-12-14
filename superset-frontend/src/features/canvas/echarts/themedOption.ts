@@ -116,27 +116,25 @@ type LegendSide = 'top' | 'bottom' | 'left' | 'right';
 function legendSide(legend: unknown): LegendSide | undefined {
   const first = Array.isArray(legend) ? legend[0] : legend;
   if (!isPlainObject(first)) return undefined;
-  const { show, orient, top, bottom, left, right } = first as Option;
+  const { show, orient, top, left, right } = first as Option;
   if (show === false) return undefined;
   if (orient === 'vertical' || top === 'middle') {
     return left === 'right' || (left === undefined && right !== undefined)
       ? 'right'
       : 'left';
   }
-  return top === 'bottom' || (top === undefined && bottom !== undefined)
-    ? 'bottom'
-    : 'top';
+  // ECharts places a horizontal legend at the bottom unless `top` is set.
+  return top === undefined || top === 'bottom' ? 'bottom' : 'top';
 }
 
-// ECharts centers a pie in the whole chart with a 75% radius, so its outside
-// labels run under a legend. Shrunk and moved away from the legend instead.
+// ECharts centers a pie in the whole chart, so its outside labels can run
+// under a legend. Moved away from the legend instead.
 const PIE_CENTER: Record<LegendSide, string[]> = {
   top: ['50%', '56%'],
   bottom: ['50%', '44%'],
   left: ['58%', '50%'],
   right: ['42%', '50%'],
 };
-const PIE_RADIUS = '60%';
 
 function pieLayout(item: unknown, side: LegendSide | undefined): unknown {
   if (
@@ -147,11 +145,7 @@ function pieLayout(item: unknown, side: LegendSide | undefined): unknown {
   ) {
     return item;
   }
-  return {
-    ...(item as Option),
-    radius: PIE_RADIUS,
-    ...(side ? { center: PIE_CENTER[side] } : {}),
-  };
+  return side ? { ...(item as Option), center: PIE_CENTER[side] } : item;
 }
 
 const withColor = (item: Option, color: string | undefined): Option => {

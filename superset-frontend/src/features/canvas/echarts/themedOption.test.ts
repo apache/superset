@@ -106,8 +106,7 @@ test('colors labels outside shapes with the theme text color', () => {
     {
       type: 'pie',
       label: { show: true, color: '#eee', textBorderColor: '#141414' },
-      radius: '60%',
-      center: ['50%', '56%'],
+      center: ['50%', '44%'],
     },
   ]);
 });
@@ -144,8 +143,11 @@ test('moves a pie away from its legend unless the option places it', () => {
         .series as Record<string, unknown>[]
     )[0];
 
-  expect(pie({})).toMatchObject({ radius: '60%', center: ['50%', '56%'] });
+  expect(pie({})).toMatchObject({ center: ['50%', '44%'] });
+  expect(pie({})).not.toHaveProperty('radius');
   expect(pie({ top: 'bottom' })).toMatchObject({ center: ['50%', '44%'] });
+  expect(pie({ top: 'top' })).toMatchObject({ center: ['50%', '56%'] });
+  expect(pie({ top: 0 })).toMatchObject({ center: ['50%', '56%'] });
   expect(pie({ orient: 'vertical', left: 'left' })).toMatchObject({
     center: ['58%', '50%'],
   });
