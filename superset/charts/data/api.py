@@ -1056,10 +1056,7 @@ class ChartDataRestApi(ChartRestApi):
         SQLAlchemy database engine and raise in ``get_query_str()``, so they
         must use the non-streaming ``ChartDataCommand`` export path.
         """
-        return (
-            getattr(query_context.datasource, "type", None)
-            != DatasourceType.SEMANTIC_VIEW
-        )
+        return query_context.datasource.type != DatasourceType.SEMANTIC_VIEW
 
     @staticmethod
     def _should_stream_before_execution(
