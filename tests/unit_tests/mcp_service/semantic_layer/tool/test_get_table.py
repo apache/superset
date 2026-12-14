@@ -290,6 +290,18 @@ async def test_get_table_dataset_error_uses_http_guest_rule_without_context_leak
             "<= 2024-01-31.",
         ),
         (
+            # A provider's result-limit refusal is expected and keeps host text,
+            # rather than the masked GENERIC_BACKEND_ERROR of a provider fault.
+            SemanticLayerQueryRejectedError(
+                SemanticQueryErrorCode.RESULT_LIMIT_EXCEEDED
+            ),
+            "RESULT_LIMIT_EXCEEDED",
+            "QueryValidationError",
+            "This query asks for more rows than this semantic provider can "
+            "return. Request fewer rows, add filters, or go back to an earlier "
+            "page.",
+        ),
+        (
             QueryObjectValidationError("The selected column is invalid."),
             "INVALID_QUERY",
             "ValidationError",
@@ -1255,6 +1267,30 @@ def test_get_table_time_grain_query(grain: str, temporal_view: MagicMock) -> Non
         "columnType": "BASE_AXIS",
         "timeGrain": "P1M",
     }
+
+
+def test_get_table_calendar_dates_reach_the_temporal_filter(
+    temporal_view: MagicMock,
+) -> None:
+    """Inclusive start_date/end_date arrive as the half-open TEMPORAL_RANGE."""
+    request: GetTableRequest = GetTableRequest(
+        view_id=5,
+        metrics=["bookings"],
+        dimensions=["metric_time"],
+        time_grain="P1M",
+        start_date="2025-01-01",
+        end_date="2025-08-31",
+    )
+    resolved: Any = get_table_module._resolve_external_view(request)
+    assert not isinstance(resolved, SemanticLayerError)
+    query: dict[str, Any] = get_table_module._build_query_dict(
+        request, resolved.time_col, resolved.grain_column
+    )
+    assert {
+        "col": "metric_time",
+        "op": "TEMPORAL_RANGE",
+        "val": "2025-01-01 : 2025-09-01",
+    } in query["filters"]
 
 
 def test_get_table_unsupported_time_grain(temporal_view: MagicMock) -> None:
