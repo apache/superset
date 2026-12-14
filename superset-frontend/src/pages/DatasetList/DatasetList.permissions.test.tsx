@@ -380,11 +380,9 @@ test('read-only user sees no delete or duplicate buttons in row', async () => {
     expect(screen.getByText(dataset.table_name)).toBeInTheDocument();
   });
 
-  // Find the dataset row
   const row = screen.getByText(dataset.table_name).closest('tr');
   expect(row).toBeInTheDocument();
 
-  // Verify no delete button in the row
   const deleteButton = within(row!).queryByTestId('delete');
   expect(deleteButton).not.toBeInTheDocument();
 
@@ -392,7 +390,6 @@ test('read-only user sees no delete or duplicate buttons in row', async () => {
   const duplicateButton = within(row!).queryByTestId('copy');
   expect(duplicateButton).not.toBeInTheDocument();
 
-  // Verify no edit button
   const editButton = within(row!).queryByTestId('edit');
   expect(editButton).not.toBeInTheDocument();
 });
@@ -421,7 +418,6 @@ test('write user sees edit, delete, and export actions', async () => {
   const deleteButton = within(row!).getByTestId('delete');
   expect(deleteButton).toBeInTheDocument();
 
-  // Should have export button
   const exportButton = within(row!).getByTestId('download');
   expect(exportButton).toBeInTheDocument();
 

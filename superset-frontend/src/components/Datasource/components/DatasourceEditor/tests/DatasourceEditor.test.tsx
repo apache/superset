@@ -596,11 +596,9 @@ test('shows the default datetime column in dropdown', async () => {
   const columnsButton = screen.getByTestId('collection-tab-Columns');
   await userEvent.click(columnsButton);
 
-  // Find the Default Column Settings section
   const defaultColumnSettings = screen.getByTestId('default-column-settings');
   expect(defaultColumnSettings).toBeInTheDocument();
 
-  // Find the default datetime column dropdown
   const defaultDatetimeDropdown = screen.getByRole('combobox', {
     name: 'Default datetime column',
   });
@@ -619,7 +617,6 @@ test('default datetime dropdown shows only temporal columns', async () => {
   const columnsButton = screen.getByTestId('collection-tab-Columns');
   await userEvent.click(columnsButton);
 
-  // Find the default datetime column dropdown
   const defaultDatetimeDropdown = screen.getByRole('combobox', {
     name: 'Default datetime column',
   });
@@ -681,7 +678,6 @@ test('resets loading state when request aborted', async () => {
   const props = createProps();
   const { unmount } = await asyncRender(props);
 
-  // Navigate to Usage tab
   const usageTab = screen.getByRole('tab', { name: /usage/i });
   await userEvent.click(usageTab);
 
@@ -784,11 +780,9 @@ test('can search metrics by metric name', async () => {
   const testProps = createProps();
   await asyncRender(testProps);
 
-  // Navigate to Metrics tab
   const metricsTab = screen.getByTestId('collection-tab-Metrics');
   await userEvent.click(metricsTab);
 
-  // Find the search input
   const searchInput = screen.getByPlaceholderText(
     'Search metrics by key or label',
   );
@@ -805,7 +799,6 @@ test('can search metrics by metric name', async () => {
   expect(screen.getByText('sum__num')).toBeInTheDocument();
   expect(screen.queryByText('avg__num')).not.toBeInTheDocument();
 
-  // Clear search
   await userEvent.clear(searchInput);
 
   // Verify all metrics are shown again
@@ -819,7 +812,6 @@ test('can search metrics by verbose name', async () => {
   const testProps = createProps();
   await asyncRender(testProps);
 
-  // Navigate to Metrics tab
   const metricsTab = screen.getByTestId('collection-tab-Metrics');
   await userEvent.click(metricsTab);
 
@@ -861,11 +853,9 @@ test('can search columns by name', async () => {
   const testProps = createProps();
   await asyncRender(testProps);
 
-  // Navigate to Columns tab
   const columnsTab = screen.getByTestId('collection-tab-Columns');
   await userEvent.click(columnsTab);
 
-  // Find the search input
   const searchInput = screen.getByPlaceholderText('Search columns by name');
   expect(searchInput).toBeInTheDocument();
 
@@ -881,7 +871,6 @@ test('can search columns by name', async () => {
     expect(filteredColumns.length).toBeLessThan(initialColumns.length);
   });
 
-  // Clear search
   await userEvent.clear(searchInput);
 
   // Verify all columns are shown again
@@ -940,7 +929,6 @@ test('can search calculated columns by name', async () => {
 
   await asyncRender(testProps);
 
-  // Navigate to Calculated Columns tab
   const calculatedColumnsTab = screen.getByTestId(
     'collection-tab-Calculated columns',
   );
@@ -952,7 +940,6 @@ test('can search calculated columns by name', async () => {
     expect(screen.getByDisplayValue('is_california')).toBeInTheDocument();
   });
 
-  // Find the search input
   const searchInput = screen.getByPlaceholderText(
     'Search calculated columns by name',
   );
@@ -970,7 +957,6 @@ test('can search calculated columns by name', async () => {
     expect(screen.queryByDisplayValue('upper_name')).not.toBeInTheDocument();
   });
 
-  // Clear search
   await userEvent.clear(searchInput);
 
   // Verify all calculated columns are shown again

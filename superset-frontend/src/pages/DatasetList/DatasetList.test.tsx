@@ -294,7 +294,6 @@ test('typing in name filter updates input value and triggers API with decoded se
   // Type in search box and press Enter to trigger search
   await userEvent.type(searchInput, 'sales{enter}');
 
-  // Verify input value updated
   await waitFor(() => {
     expect(searchInput).toHaveValue('sales');
   });
@@ -308,7 +307,6 @@ test('typing in name filter updates input value and triggers API with decoded se
       // Get latest API call
       const { url } = calls[calls.length - 1];
 
-      // Verify URL contains search filter
       expect(url).toContain('filters');
 
       // Extract and decode rison query param using URL parser
@@ -493,7 +491,6 @@ test('displays datasets with warning_markdown', async () => {
     expect(screen.getByText(datasetWithWarning.table_name)).toBeInTheDocument();
   });
 
-  // Verify the dataset row exists
   const datasetRow = screen
     .getByText(datasetWithWarning.table_name)
     .closest('tr');
@@ -514,7 +511,6 @@ test('displays dataset with multiple editors', async () => {
     expect(screen.getByText(datasetWithEditors.table_name)).toBeInTheDocument();
   });
 
-  // Verify row exists with the dataset
   const datasetRow = screen
     .getByText(datasetWithEditors.table_name)
     .closest('tr');

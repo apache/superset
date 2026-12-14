@@ -387,7 +387,7 @@ export const exportChart = async ({
     ownState,
   });
 
-  // Check if streaming export handler is provided (from dashboard Chart.jsx)
+  // Check if streaming export handler is provided (from dashboard Chart.tsx)
   if (onStartStreamingExport) {
     // Streaming uses native fetch — apply appRoot prefix here since useStreamingExport
     // does not go through SupersetClient (which would add it automatically).

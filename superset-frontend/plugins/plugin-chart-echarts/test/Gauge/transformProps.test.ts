@@ -82,7 +82,6 @@ describe('Echarts Gauge transformProps', () => {
     expect(result.width).toBe(800);
     expect(result.height).toBe(600);
 
-    // Test series data
     const seriesData = (result.echartOptions as any).series[0].data;
     expect(seriesData).toHaveLength(1);
     expect(seriesData[0].value).toBe(16595);
@@ -132,7 +131,6 @@ describe('Echarts Gauge transformProps', () => {
     expect(result.width).toBe(800);
     expect(result.height).toBe(600);
 
-    // Test series data
     const seriesData = (result.echartOptions as any).series[0].data;
     expect(seriesData).toHaveLength(2);
 
@@ -193,7 +191,6 @@ describe('Echarts Gauge transformProps', () => {
     expect(result.width).toBe(800);
     expect(result.height).toBe(600);
 
-    // Test series data
     const seriesData = (result.echartOptions as any).series[0].data;
     expect(seriesData).toHaveLength(2);
 
@@ -266,7 +263,6 @@ describe('Echarts Gauge transformProps', () => {
       [1, '#ff7f0e'],
     ]);
 
-    // Test series data
     const seriesData = (result.echartOptions.series as any)[0].data;
     expect(seriesData).toHaveLength(2);
 
