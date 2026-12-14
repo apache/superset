@@ -43,7 +43,7 @@ from superset.security.guest_token import (
     GuestTokenRlsRule,
     GuestTokenUser,
 )
-from superset.sql.parse import Table
+from superset.sql.parse import process_jinja_sql, Table
 from superset.utils.core import (
     DatasourceType,
     backend,
@@ -2130,7 +2130,7 @@ class TestSecurityManager(SupersetTestCase):
         with self.assertRaises(SupersetSecurityException):  # noqa: PT027
             security_manager.raise_for_access(query=query, force_dataset_match=True)
 
-    @patch("superset.security.manager.process_jinja_sql")
+    @patch("superset.security.manager.process_jinja_sql", wraps=process_jinja_sql)
     @patch("superset.connectors.sqla.models.SqlaTable.query_datasources_by_name")
     @patch("superset.security.SupersetSecurityManager.is_editor")
     @patch("superset.security.SupersetSecurityManager.can_access")
@@ -2142,10 +2142,8 @@ class TestSecurityManager(SupersetTestCase):
         mock_process_jinja,
     ):
         """
-        Re-validation (results fetch, CSV export, streaming export) does not
-        carry template_params, so the security manager parses
-        ``executed_sql`` (the rendered SQL that actually ran) directly without
-        calling ``process_jinja_sql`` on ``query.sql``.
+        Results fetch and export lack the original template parameters. Parse
+        the executed SQL directly and scan the source only for partition macros.
         """
         query = Mock(
             database=get_example_database(),
@@ -2161,9 +2159,9 @@ class TestSecurityManager(SupersetTestCase):
         with self.assertRaises(SupersetSecurityException):  # noqa: PT027
             security_manager.raise_for_access(query=query, force_dataset_match=True)
 
-        # executed_sql is parsed directly as already-rendered SQL, never re-read
-        # through Jinja on query.sql
-        mock_process_jinja.assert_not_called()
+        mock_process_jinja.assert_called_once_with(
+            query.sql, query.database, partition_macros_only=True
+        )
         mock_query_datasources.assert_called_once()
         assert mock_query_datasources.call_args.args[1] == "foo"
         assert mock_query_datasources.call_args.kwargs["schema"] == "bar"

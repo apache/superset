@@ -1382,14 +1382,65 @@ def test_raise_for_access_checks_executed_sql_as_is(
 
 
 @with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
-def test_raise_for_access_executed_sql_skips_jinja_parse_of_source(
+@pytest.mark.parametrize("force_dataset_match", [False, True])
+def test_executed_sql_requires_partition_macro_table_access(
+    mocker: MockerFixture, app_context: None, force_dataset_match: bool
+) -> None:
+    """A partition value in executed SQL hides the table read by the macro."""
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    grants = {"sales.orders"}
+    mocker.patch.object(
+        sm,
+        "can_access",
+        side_effect=lambda permission, name: (
+            permission == "datasource_access" and name in grants
+        ),
+    )
+    mocker.patch.object(
+        SqlaTable,
+        "query_datasources_by_name",
+        side_effect=lambda db, name, schema, catalog: [
+            _name_match_datasource(mocker, is_virtual=False, perm=f"{schema}.{name}")
+        ],
+    )
+    database = mocker.MagicMock(backend="trino", database_name="warehouse")
+    database.db_engine_spec.engine = "trino"
+    database.db_engine_spec.case_insensitive_catalogs = False
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "sales"
+    query = mocker.MagicMock(database=database, catalog=None, schema="sales")
+    query.sql = (
+        "SELECT * FROM orders WHERE ds = "
+        "'{{ trino.latest_partition('private.partitions') }}'"
+    )
+    query.executed_sql = "SELECT * FROM orders WHERE ds = '2024-01-01'"
+
+    def check_access() -> None:
+        """Use the chart-data or strict SQL Lab access check."""
+        sm.raise_for_access(
+            query=query, force_dataset_match=force_dataset_match, allow_editorship=False
+        )
+
+    with pytest.raises(SupersetSecurityException, match=r"private\.partitions"):
+        check_access()
+
+    grants.add("private.partitions")
+    check_access()
+
+    grants.remove("sales.orders")
+    with pytest.raises(SupersetSecurityException, match=r"sales\.orders"):
+        check_access()
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_raise_for_access_executed_sql_denies_unauthorized_non_jinja_source(
     mocker: MockerFixture, app_context: None
 ) -> None:
     """
-    Re-validating a stored query's ``executed_sql`` (e.g. results fetch or CSV
-    export) does not Jinja-parse ``query.sql``. A stored query that ran with
-    templating off and contains non-Jinja syntax surfaces the normal access
-    error rather than a raw ``TemplateError``.
+    A source that is invalid Jinja still requires access to the tables in
+    the stored SQL when fetching or exporting results.
     """
     sm = SupersetSecurityManager(appbuilder)
     mocker.patch.object(sm, "can_access_database", return_value=False)

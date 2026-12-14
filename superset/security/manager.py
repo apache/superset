@@ -84,6 +84,7 @@ from flask_babel import lazy_gettext as _
 from flask_jwt_extended import get_jwt_identity, verify_jwt_in_request
 from flask_jwt_extended.exceptions import NoAuthorizationError
 from flask_login import AnonymousUserMixin, LoginManager
+from jinja2.exceptions import TemplateError
 from jwt.api_jwt import _jwt_global_obj
 from sqlalchemy import (
     and_,
@@ -6621,10 +6622,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     rendered=use_rendered_sql,
                 )
                 if stored_executed_sql is not None:
-                    # A stored ``executed_sql`` already ran; parse it directly
-                    # without reading ``query.sql`` as a Jinja template (which
-                    # fails with ``TemplateError`` when the query ran with
-                    # templating off).
+                    # Parse the SQL that ran without rendering it again.
                     parsed_script = SQLScript(
                         stored_executed_sql,
                         engine=database.db_engine_spec.engine,
@@ -6632,6 +6630,17 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     parsed_tables: set[Table] = set()
                     for parsed_statement in parsed_script.statements:
                         parsed_tables |= parsed_statement.tables
+                    # A query-backed chart can run the partition macros again.
+                    # Only their results appear in the executed SQL.
+                    try:
+                        parsed_tables |= process_jinja_sql(
+                            typed_query.sql or "",
+                            database,
+                            partition_macros_only=True,
+                        ).tables
+                    except TemplateError:
+                        # SQL executed with templating off can be invalid Jinja.
+                        pass
                     parse_result = JinjaSQLResult(
                         script=parsed_script,
                         tables=parsed_tables,
