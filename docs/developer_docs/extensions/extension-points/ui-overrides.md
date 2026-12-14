@@ -86,7 +86,7 @@ renders instead of Superset's default.
 | `home.submenu` | `ComponentType<SubMenuProps>` | Home page header | Replaces the page's sub-menu. Receives the default menu's props: `name`, `buttons`, `activeChild`. |
 | `welcome.message` | `ComponentType` | Home page, top of the content | Adds the component. |
 | `welcome.banner` | `ComponentType` | Home page, after `welcome.message` | Adds the component. |
-| `welcome.main.replacement` | `ComponentType` | Home page, after `welcome.banner` | Adds the component. When both `welcome.banner` and `welcome.main.replacement` are set, the default Recents, Dashboards, Charts and Saved queries sections are hidden. |
+| `welcome.main.replacement` | `ComponentType` | Home page, after `welcome.banner` | Adds the component. When both `welcome.banner` and `welcome.main.replacement` are set, the default Recents, Dashboards, Charts and Saved queries sections are hidden. Setting `welcome.main.replacement` stops those sections from loading their data, so set `welcome.banner` too, or they stay in their loading state. |
 | `root.context.provider` | `ComponentType<{ children }>` | Around the whole app, including embedded dashboards | Wraps the app inside Superset's own providers (theme, Redux store, router query params). Must render `children`. |
 
 ### Dashboards and charts
@@ -95,10 +95,10 @@ renders instead of Superset's default.
 | --- | ----- | ----- | -------- |
 | `dashboard.nav.right` | `ComponentType` | Dashboard header, outside edit mode | Adds the component before the header's action buttons. |
 | `dashboard.slice.header` | `ComponentType<{ sliceId, dashboardId }>` | Each chart's header on a dashboard, outside edit mode | Adds the component as the first of the header's controls. |
-| `dashboard.slice.header.menu` | `(context: { sliceId, sliceName, dashboardId }) => MenuItem[]` | Each chart's more-options (…) menu on a dashboard | Adds the returned items at the top of the menu, followed by a divider. Items need their own `onClick`. An empty array adds nothing; a function that throws or returns a non-array is logged and ignored. |
+| `dashboard.slice.header.menu` | `(context: { sliceId, sliceName, dashboardId }) => MenuItem[]` | Each chart's more-options (…) menu on a dashboard | Adds the returned items at the top of the menu, followed by a divider. Items need their own `onClick`. An empty array or a non-array return adds nothing; a function that throws is logged and ignored. |
 | `explore.chart.header` | `ComponentType<ExploreChartHeaderProps>` | Above the chart in Explore | Replaces the wrapper around the chart's status pills (row count, timer, cached indicator), which are passed as `children`; render them to keep them. `ExploreChartHeaderProps` doesn't declare `children`, so type the component as `ComponentType<PropsWithChildren<ExploreChartHeaderProps>>`. Receives `chartId`, `queriesResponse`, `sliceFormData`, `queryFormData`, `latestQueryFormData`, `lastRendered`, `chartUpdateStartTime`, `chartUpdateEndTime`, `queryController` and `triggerQuery`. |
 | `load.drillby.options` | `(datasetId: number, formData) => Promise<JsonResponse>` | Drill by, in a chart's context menu | Replaces the request for the dataset's drill-by columns; the dataset is read from `response.json.result`. Column labels still come from Superset's API when it is reachable. Not used for semantic views. |
-| `filter.dateFilterControl` | `ComponentType<DateFilterControlProps>` | Time range control in Explore, ad hoc filters, native filter configuration, and the dataset editor's default time filter | Replaces the date range control. Receives `name`, `value`, `onChange(timeRange)` and display props such as `overlayStyle` and `isOverflowingFilterBar`. |
+| `filter.dateFilterControl` | `ComponentType<DateFilterControlProps>` | Time range control in Explore, ad hoc filters, the dashboard's native time range filter and its configuration, the time filter in the alert and report modal, and the dataset editor's default time filter | Replaces the date range control. Receives `name`, `value`, `onChange(timeRange)` and display props such as `overlayStyle` and `isOverflowingFilterBar`. |
 | `versionHistory.panel.footer` | `ComponentType<{ entityType }>` | Bottom of the chart and dashboard version history panel | Adds the component. See [Version history footer](./version-history.md). |
 
 ### Embedding
