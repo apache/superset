@@ -264,6 +264,17 @@ async def test_bound_mixed_yoy_percentage_copy_saved_data_endpoint(
     session.flush()
     mocker.patch.object(security_manager, "raise_for_access")
     mocker.patch("superset.commands.chart.create.populate_subjects")
+    # The SQL assertions below read ``query``, which chart-data responses only
+    # carry for roles with "can view query on Dashboard".
+    can_access = security_manager.can_access
+    mocker.patch.object(
+        security_manager,
+        "can_access",
+        side_effect=lambda permission, view: (
+            (permission, view) == ("can_view_query", "Dashboard")
+            or can_access(permission, view)
+        ),
+    )
     created = await _save_copy_via_tool(
         source,
         mixed_yoy_percentage_config(

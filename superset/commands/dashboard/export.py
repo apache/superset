@@ -81,7 +81,19 @@ def append_charts(
     # if we have ROOT_ID/GRID_ID, append orphan charts to a new row inside the grid
     row_hash = None
     if "ROOT_ID" in position and "GRID_ID" in position["ROOT_ID"]["children"]:
-        row_hash = f"ROW-N-{len(position['GRID_ID']['children'])}"
+        # The row id must be fresh: numbering by the grid's child count alone
+        # can revisit an id that a previous export already created (for
+        # example after another row was deleted), which would overwrite that
+        # row's node and drop its charts from the layout. Probe upward from
+        # the child count until the id is unused as both a position key and
+        # a grid child, so existing rows are never overwritten and the grid
+        # never gains a duplicate child entry.
+        grid_children = position["GRID_ID"]["children"]
+        row_number = len(grid_children)
+        row_hash = f"ROW-N-{row_number}"
+        while row_hash in position or row_hash in grid_children:
+            row_number += 1
+            row_hash = f"ROW-N-{row_number}"
         position["GRID_ID"]["children"].append(row_hash)
         position[row_hash] = {
             "children": chart_hashes,

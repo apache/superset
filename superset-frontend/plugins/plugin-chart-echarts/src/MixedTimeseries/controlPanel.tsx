@@ -41,6 +41,7 @@ import {
   isDataset,
   sections,
   sharedControls,
+  sortBySelectedMetrics,
   DEFAULT_SORT_SERIES_DATA,
   SORT_SERIES_CHOICES,
 } from '@superset-ui/chart-controls';
@@ -695,7 +696,10 @@ function createQuerySection(
       [
         {
           name: `timeseries_limit_metric${controlSuffix}`,
-          config: withDatasource(sharedControls.timeseries_limit_metric),
+          config: {
+            ...withDatasource(sharedControls.timeseries_limit_metric),
+            ...sortBySelectedMetrics([`metrics${controlSuffix}`]),
+          },
         },
       ],
       [

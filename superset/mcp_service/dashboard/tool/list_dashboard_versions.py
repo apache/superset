@@ -59,14 +59,21 @@ async def list_dashboard_versions(
     {"identifier": 42, "page": 1, "page_size": 20}
     ```
 
+    Continue with ``offset=next_offset`` until it is null. The byte budget
+    may return fewer versions; ``truncated`` flags a cut page or changes.
+    If ``total_count`` changes, restart at page 1 without ``offset``.
     When ``permission_denied`` is true, do not retry; ask the user.
     """
     await ctx.info(
-        "Listing dashboard versions: identifier=%s page=%s"
-        % (request.identifier, request.page)
+        "Listing dashboard versions: identifier=%s page=%s offset=%s"
+        % (request.identifier, request.page, request.offset)
     )
     response: VersionListResponse = list_object_versions(
-        dashboard_versions(), request.identifier, request.page, request.page_size
+        dashboard_versions(),
+        request.identifier,
+        request.page,
+        request.page_size,
+        offset=request.offset,
     )
     if response.permission_denied:
         await ctx.warning(
