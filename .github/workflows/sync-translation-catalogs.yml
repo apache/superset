@@ -24,6 +24,7 @@ concurrency:
 jobs:
   sync-translation-catalogs:
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions:
       contents: write
       pull-requests: write
@@ -38,7 +39,7 @@ jobs:
         uses: $/.github/actions/setup-backend/
 
       - name: Install gettext tools
-        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
+        uses: awalsh128/cache-apt-pkgs-action@54581a8d1a80cd2e5c3a14980b06d1d12531a9a0 # v2.0.1
         with:
           packages: gettext
           version: 1.0

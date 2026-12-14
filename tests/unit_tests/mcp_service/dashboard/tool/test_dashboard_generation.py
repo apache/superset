@@ -138,6 +138,14 @@ def mock_chart_access() -> Iterator[None]:
         yield
 
 
+@pytest.fixture(autouse=True)
+def stop_started_patches() -> Iterator[None]:
+    """Stop the patches the setup helper starts, so they don't leak into other
+    test files on the same worker."""
+    yield
+    patch.stopall()
+
+
 def _mock_chart(id: int = 1, slice_name: str = "Test Chart") -> Mock:
     """Create a mock chart object."""
     chart = Mock()
@@ -241,8 +249,7 @@ def _setup_generate_dashboard_mocks(
     mock_dashboard_cls.tags = _RealDashboard.tags
 
     # Prevent Subject DB queries during dashboard creation.
-    # The mock is started here and will be cleaned up by patch.stopall()
-    # or when the test process ends.
+    # Stopped after each test by ``stop_started_patches``.
     patch("superset.subjects.utils.get_user_subject", return_value=None).start()
 
 
@@ -668,6 +675,8 @@ class TestGenerateDashboard:
             assert "my-slug" in err
             assert "already in use" in err
             assert "different slug" in err or "Choose a different" in err
+            assert "dashboards_slug_key" not in err
+            assert "DETAIL" not in err
             assert result.structured_content["dashboard"] is None
             assert mock_db_session.rollback.call_count >= 1
 
@@ -721,6 +730,8 @@ class TestGenerateDashboard:
             assert err is not None
             assert "constraint" in err
             assert "slug" not in err.lower()
+            assert "dashboard_slices_slice_id_fkey" not in err
+            assert "INSERT INTO" not in err
 
     @patch("superset.models.dashboard.Dashboard")
     @patch("superset.daos.dashboard.DashboardDAO.find_by_id")

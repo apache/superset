@@ -371,3 +371,45 @@ def test_validate_sql_generic_exception(
     assert "PrestoDBSQLValidator" in error.error.message
     assert "Unexpected error occurred" in error.error.message
     mock_validator.validate.assert_not_called()
+
+
+def test_validate_sql_reads_partitions_in_the_selected_schema(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    The access check qualifies a table named in ``latest_partition`` with the
+    request's schema, so rendering reads the partitions of that same table,
+    not of the connection's default schema.
+    """
+    from superset.jinja_context import PrestoTemplateProcessor
+    from superset.sql.parse import Table
+
+    mocker.patch(
+        "superset.commands.database.validate_sql.get_template_processor",
+        side_effect=lambda database: PrestoTemplateProcessor(database=database),
+    )
+    mock_database.db_engine_spec.latest_partition.return_value = (
+        ["ds"],
+        ["2024-01-01"],
+    )
+
+    data = {
+        "sql": "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('t') }}'",
+        "catalog": "hive",
+        "schema": "selected",
+        "template_params": {},
+    }
+    ValidateSQLCommand(model_id=1, data=data).run()
+
+    assert mock_database.db_engine_spec.latest_partition.call_args.kwargs[
+        "table"
+    ] == Table("t", "selected", "hive")
+    mock_validator.validate.assert_called_once_with(
+        "SELECT * FROM t WHERE ds = '2024-01-01'",
+        "hive",
+        "selected",
+        mock_database,
+    )

@@ -253,7 +253,7 @@ test('calls fetchData on sort', async () => {
     // sort-header[0] is the first data column ('id'); the select-all
     // column header carries `data-test="header-toggle-all"` instead
     // of `sort-header` (see TableCollection's `header.cell` slot).
-    const sortHeader = screen.getAllByTestId('sort-header')[0];
+    const [sortHeader] = screen.getAllByTestId('sort-header');
     await userEvent.click(sortHeader);
 
     expect(mockedPropsComprehensive.fetchData).toHaveBeenCalledWith({
@@ -399,6 +399,26 @@ test('calls fetchData on card view sort', async () => {
     await userEvent.click(sortOption);
 
     expect(mockedPropsComprehensive.fetchData).toHaveBeenCalled();
+  } finally {
+    cleanupListView();
+  }
+});
+
+test('names the view toggle buttons after the view they show', () => {
+  setupListView();
+  try {
+    factory({
+      renderCard: jest.fn(),
+      data: [],
+      count: 0,
+      initialSort: [{ id: 'something' }],
+    });
+    expect(
+      screen.getByRole('button', { name: 'Grid view' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'List view' }),
+    ).toBeInTheDocument();
   } finally {
     cleanupListView();
   }

@@ -509,7 +509,7 @@ _EAGER_CONSTANT_ALLOWLIST: dict[str, dict[str, int]] = {
         "__('Unable to connect to database \"%(database)s\".')": 1,
     },
     "reports/schemas.py": {
-        "_('Value must be greater than 0')": 5,
+        "_('Value must be greater than 0')": 4,
         "_('Custom width of the screenshot in pixels')": 2,
         "_('Enable automatic retries on report failure')": 2,
         "_('Maximum number of retry attempts (1–10)')": 2,

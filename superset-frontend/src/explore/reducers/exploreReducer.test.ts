@@ -37,6 +37,7 @@ import { controlPanel as timeTableControlPanel } from 'src/visualizations/TimeTa
 import {
   findControlItem,
   getControlConfig,
+  getControlState,
   getControlStateFromControlConfig,
   getFormDataFromControls,
 } from 'src/explore/controlUtils';
@@ -46,6 +47,7 @@ import {
 // `VizTypeControl.test.tsx` reaches the plugins themselves the same way.
 import calendarControlPanel from '../../../plugins/plugin-chart-calendar/src/controlPanel';
 import horizonControlPanel from '../../../plugins/plugin-chart-horizon/src/controlPanel';
+import boxPlotControlPanel from '../../../plugins/plugin-chart-echarts/src/BoxPlot/controlPanel';
 import roseControlPanel from '../../../plugins/plugin-chart-echarts/src/Rose/controlPanel';
 import timePivotControlPanel from '../../../plugins/plugin-chart-echarts/src/TimePivot/controlPanel';
 import pairedTTestControlPanel from '../../../plugins/plugin-chart-paired-t-test/src/controlPanel';
@@ -375,6 +377,62 @@ test.each(CHARTS_WITH_A_TIME_RANGE_CONTROL)(
 );
 
 type ReducerAction = Parameters<typeof exploreReducer>[1];
+
+test('switching to Box clears curve smoothness errors until Violin is selected again', () => {
+  const registry = getChartControlPanelRegistry();
+  registry.registerValue(VizType.BoxPlot, boxPlotControlPanel);
+  try {
+    const form_data = {
+      datasource: '1__table',
+      viz_type: VizType.BoxPlot,
+      distribution_style: 'violin',
+      density_bandwidth: 1,
+    };
+    const controlPanelState = { controls: {}, form_data };
+    const initialState: ExploreState = {
+      form_data,
+      controls: {
+        distribution_style: getControlState(
+          'distribution_style',
+          VizType.BoxPlot,
+          controlPanelState,
+          'violin',
+        )!,
+        density_bandwidth: getControlState(
+          'density_bandwidth',
+          VizType.BoxPlot,
+          controlPanelState,
+          1,
+        )!,
+      },
+    };
+
+    const invalidViolin = exploreReducer(
+      initialState,
+      setControlValue('density_bandwidth', '9') as ReducerAction,
+    );
+    const smoothnessError = ['Curve smoothness cannot exceed 5'];
+    expect(invalidViolin.controls.density_bandwidth.validationErrors).toEqual(
+      smoothnessError,
+    );
+
+    const box = exploreReducer(
+      invalidViolin,
+      setControlValue('distribution_style', 'box') as ReducerAction,
+    );
+    expect(box.controls.density_bandwidth.validationErrors).toEqual([]);
+
+    const violin = exploreReducer(
+      box,
+      setControlValue('distribution_style', 'violin') as ReducerAction,
+    );
+    expect(violin.controls.density_bandwidth.validationErrors).toEqual(
+      smoothnessError,
+    );
+  } finally {
+    registry.remove(VizType.BoxPlot);
+  }
+});
 
 type MirrorControlState = ControlState & { mirroredValue?: unknown };
 
@@ -758,3 +816,280 @@ test.each([
   expect(updated.slice?.editors).toEqual([8]);
   expect(updated.sliceName).toBe('Renamed');
 });
+
+// Sort by on a semantic view may name only a metric on the chart. Removing that
+// metric from the chart clears the sort visibly, instead of leaving a value the
+// provider will refuse.
+const SORT_METRICS = [
+  { metric_name: 'orders', expression: 'orders' },
+  { metric_name: 'large_orders', expression: 'large_orders' },
+  { metric_name: 'revenue', expression: 'revenue' },
+];
+
+function sortByState(
+  type: DatasourceType,
+  formData: Record<string, unknown>,
+): ExploreState {
+  const form_data = {
+    datasource: `7__${type}`,
+    viz_type: VizType.Table,
+    ...formData,
+  } as unknown as QueryFormData;
+  const datasource = {
+    id: 7,
+    type,
+    columns: [{ column_name: 'customer' }],
+    metrics: SORT_METRICS,
+  } as unknown as ExploreState['datasource'];
+  const panelState = { controls: {}, form_data, datasource };
+  const build = (config: ControlConfig, value: unknown) =>
+    getControlStateFromControlConfig(
+      config,
+      panelState,
+      value as Parameters<typeof getControlStateFromControlConfig>[2],
+    )!;
+  return {
+    form_data,
+    datasource,
+    controls: {
+      metrics: build(
+        sharedControls.metrics as unknown as ControlConfig,
+        form_data.metrics,
+      ),
+      percent_metrics: build(
+        sharedControls.metrics as unknown as ControlConfig,
+        form_data.percent_metrics,
+      ),
+      timeseries_limit_metric: build(
+        sharedControls.timeseries_limit_metric as unknown as ControlConfig,
+        form_data.timeseries_limit_metric,
+      ),
+    },
+  } as ExploreState;
+}
+
+const setChartMetrics = (state: ExploreState, metrics: string[]) =>
+  exploreReducer(
+    state,
+    setControlValue('metrics', metrics) as Parameters<typeof exploreReducer>[1],
+  );
+
+test('removing the sorted metric from a semantic-view chart clears Sort by', () => {
+  const state = sortByState(DatasourceType.SemanticView, {
+    metrics: ['large_orders', 'orders'],
+    timeseries_limit_metric: 'orders',
+  });
+
+  const after = setChartMetrics(state, ['large_orders']);
+
+  expect(after.form_data.timeseries_limit_metric).toBeNull();
+  expect(after.controls.timeseries_limit_metric.value).toBeNull();
+  expect(after.controls.timeseries_limit_metric.validationErrors).toEqual([]);
+  expect(
+    (
+      after.controls.timeseries_limit_metric.savedMetrics as {
+        metric_name: string;
+      }[]
+    ).map(m => m.metric_name),
+  ).toEqual(['large_orders']);
+});
+
+test('Sort by stays when the removed metric is still on the chart elsewhere', () => {
+  const state = sortByState(DatasourceType.SemanticView, {
+    metrics: ['large_orders', 'orders'],
+    percent_metrics: ['orders'],
+    timeseries_limit_metric: 'orders',
+  });
+
+  const after = setChartMetrics(state, ['large_orders']);
+
+  expect(after.form_data.timeseries_limit_metric).toBe('orders');
+  expect(after.controls.timeseries_limit_metric.validationErrors).toEqual([]);
+});
+
+test('Sort by stays when a different metric is removed', () => {
+  const state = sortByState(DatasourceType.SemanticView, {
+    metrics: ['large_orders', 'orders'],
+    timeseries_limit_metric: 'orders',
+  });
+
+  const after = setChartMetrics(state, ['orders']);
+
+  expect(after.form_data.timeseries_limit_metric).toBe('orders');
+});
+
+test('a saved semantic-view sort by a metric not on the chart is flagged and kept', () => {
+  const state = sortByState(DatasourceType.SemanticView, {
+    metrics: ['large_orders', 'revenue'],
+    timeseries_limit_metric: 'orders',
+  });
+
+  expect(state.controls.timeseries_limit_metric.value).toBe('orders');
+  expect(state.controls.timeseries_limit_metric.validationErrors).toEqual([
+    "Sort by must be one of the chart's metrics on this semantic view. Choose one or clear it.",
+  ]);
+
+  // Editing an unrelated metric does not rewrite the stale sort either.
+  const after = setChartMetrics(state, ['large_orders']);
+  expect(after.form_data.timeseries_limit_metric).toBe('orders');
+  expect(after.controls.timeseries_limit_metric.validationErrors).toHaveLength(
+    1,
+  );
+});
+
+test('removing the sorted metric on a dataset keeps Sort by', () => {
+  const state = sortByState(DatasourceType.Table, {
+    metrics: ['large_orders', 'orders'],
+    timeseries_limit_metric: 'orders',
+  });
+
+  const after = setChartMetrics(state, ['large_orders']);
+
+  expect(after.form_data.timeseries_limit_metric).toBe('orders');
+  expect(after.controls.timeseries_limit_metric.value).toBe('orders');
+  expect(after.controls.timeseries_limit_metric.validationErrors).toEqual([]);
+});
+
+test('changing a simple filter on a semantic-view chart leaves Sort by alone', () => {
+  // A simple ad hoc filter is not a metric: reading it as one used to throw.
+  const state = sortByState(DatasourceType.SemanticView, {
+    metrics: ['orders'],
+    timeseries_limit_metric: 'orders',
+    adhoc_filters: [
+      {
+        expressionType: 'SIMPLE',
+        subject: 'customer',
+        operator: '==',
+        comparator: 'a',
+        clause: 'WHERE',
+      },
+    ],
+  });
+
+  const after = exploreReducer(
+    state,
+    setControlValue('adhoc_filters', []) as Parameters<
+      typeof exploreReducer
+    >[1],
+  );
+
+  expect(after.form_data.adhoc_filters).toEqual([]);
+  expect(after.form_data.timeseries_limit_metric).toBe('orders');
+});
+
+test('a Sort by error appears when a table switches back to aggregate mode', () => {
+  expect(
+    sharedControls.timeseries_limit_metric.validationDependencies,
+  ).toContain('query_mode');
+});
+
+test('compatibility updates stored grain choices without erasing an invalid saved choice', () => {
+  const initial: ExploreState = {
+    datasource: {
+      id: 1,
+      type: DatasourceType.SemanticView,
+      time_grain_sqla: [
+        ['P1D', 'Day'],
+        ['P1M', 'Month'],
+      ],
+      columns: [],
+      metrics: [],
+      column_formats: {},
+      verbose_map: {},
+      main_dttm_col: 'event_time',
+      datasource_name: 'Fixture',
+      description: null,
+    },
+    form_data: {
+      datasource: '1__semantic_view',
+      viz_type: VizType.Table,
+      x_axis: 'event_time',
+      time_grain_sqla: 'P1D',
+    },
+    controls: {
+      time_grain_sqla: { ...sharedControls.time_grain_sqla, value: 'P1D' },
+    },
+  };
+  const verified = exploreReducer(
+    initial,
+    setCompatibility({
+      status: 'verified',
+      metrics: [],
+      dimensions: ['event_time'],
+      dimensionSupport: {
+        event_time: {
+          grains: ['P1M'],
+          allows_default_grain: false,
+          omitted_grain: 'P1M',
+          ungrained_filter: 'P1M',
+        },
+      },
+    }) as Parameters<typeof exploreReducer>[1],
+  );
+  expect(verified.controls.time_grain_sqla.choices).toEqual([['P1M', 'Month']]);
+  expect(verified.controls.time_grain_sqla.value).toBe('P1D');
+  expect(verified.controls.time_grain_sqla.clearable).toBe(false);
+  const later = exploreReducer(verified, {
+    type: 'SET_FORCE_QUERY',
+    force: true,
+  });
+  expect(later.controls.time_grain_sqla.choices).toEqual([['P1M', 'Month']]);
+  const failed = exploreReducer(
+    later,
+    setCompatibility({ status: 'failed' }) as Parameters<
+      typeof exploreReducer
+    >[1],
+  );
+  expect(failed.controls.time_grain_sqla.choices).toEqual(
+    initial.datasource?.time_grain_sqla,
+  );
+  expect(failed.controls.time_grain_sqla.value).toBe('P1D');
+  expect(failed.controls.time_grain_sqla.clearable).toBe(true);
+});
+
+test.each([
+  ['orders', 0],
+  ['revenue', 1],
+] as const)(
+  'Table query-mode round trip restores Sort by validation for %s',
+  (sortMetric, errorCount) => {
+    const initial = sortByState(DatasourceType.SemanticView, {
+      query_mode: 'aggregate',
+      metrics: ['orders'],
+      percent_metrics: [],
+      timeseries_limit_metric: sortMetric,
+    });
+    const raw = exploreReducer(
+      initial,
+      setControlValue('query_mode', 'raw') as Parameters<
+        typeof exploreReducer
+      >[1],
+    );
+    expect(raw.controls.timeseries_limit_metric.validationErrors).toEqual([]);
+    const stashed = exploreReducer(
+      raw,
+      setStashFormData(true, ['metrics', 'percent_metrics']) as Parameters<
+        typeof exploreReducer
+      >[1],
+    );
+    expect(stashed.form_data.metrics).toBeUndefined();
+    const aggregate = exploreReducer(
+      stashed,
+      setControlValue('query_mode', 'aggregate') as Parameters<
+        typeof exploreReducer
+      >[1],
+    );
+    const restored = exploreReducer(
+      aggregate,
+      setStashFormData(false, ['metrics', 'percent_metrics']) as Parameters<
+        typeof exploreReducer
+      >[1],
+    );
+    expect(restored.form_data.metrics).toEqual(['orders']);
+    expect(restored.form_data.timeseries_limit_metric).toBe(sortMetric);
+    expect(restored.controls.timeseries_limit_metric.value).toBe(sortMetric);
+    expect(
+      restored.controls.timeseries_limit_metric.validationErrors,
+    ).toHaveLength(errorCount);
+  },
+);

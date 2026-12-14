@@ -40,6 +40,19 @@ _FFM_PATH = "superset.extensions.feature_flag_manager"
 # field assertion rejects missing or fully unconstrained output schemas.
 EXPECTED_TOOL_OUTPUT_FIELDS = {
     "add_chart_to_existing_dashboard": "dashboard_url",
+    "apply_canvas_draft_ops": "revision",
+    "commit_canvas_draft": "canvas_revision",
+    "create_canvas_draft": "token",
+    "delete_canvas_draft": "error",
+    "get_canvas_draft": "definition",
+    "create_canvas": "revision",
+    "get_canvas": "definition",
+    "list_canvases": "canvases",
+    "preview_widget": "sample_rows",
+    "get_canvas_data": "widgets",
+    "update_canvas": "revision",
+    "get_widget_control_schema": "control_schema",
+    "list_widget_types": "widget_types",
     "apply_dashboard_filters": "permalink_key",
     "create_dataset": "table_name",
     "create_dataset_column": "column",
@@ -56,6 +69,7 @@ EXPECTED_TOOL_OUTPUT_FIELDS = {
     "find_users": "users",
     "generate_bug_report": "report",
     "generate_chart": "chart",
+    "duplicate_chart": "chart",
     "generate_dashboard": "dashboard",
     "generate_explore_link": "form_data_key",
     "get_annotation_layer_info": "descr",
@@ -86,9 +100,12 @@ EXPECTED_TOOL_OUTPUT_FIELDS = {
     "get_task_info": "task_type",
     "get_theme_info": "theme_name",
     "get_user_info": "username",
+    "get_widget_info": "widget_type",
     "health_check": "status",
     "list_annotation_layers": "annotation_layers",
+    "list_chart_versions": "versions",
     "list_charts": "charts",
+    "list_dashboard_versions": "versions",
     "list_dashboards": "dashboards",
     "list_databases": "databases",
     "list_datasets": "datasets",
@@ -104,8 +121,10 @@ EXPECTED_TOOL_OUTPUT_FIELDS = {
     "list_tasks": "tasks",
     "list_themes": "themes",
     "list_users": "users",
+    "list_widgets": "widgets",
     "manage_dashboard_certification": "changed_fields",
     "manage_dashboard_markdown": "components",
+    "move_dashboard_component": "component",
     "manage_dashboard_owners": "owners",
     "manage_dashboard_roles": "roles",
     "manage_native_filters": "filters",
@@ -113,7 +132,9 @@ EXPECTED_TOOL_OUTPUT_FIELDS = {
     "query_dataset": "applied_filters",
     "remove_chart_from_dashboard": "removed_layout_keys",
     "restore_chart": "restored_id",
+    "restore_chart_version": "restored_to",
     "restore_dashboard": "restored_id",
+    "restore_dashboard_version": "restored_to",
     "restore_dataset": "restored_id",
     "save_sql_query": "label",
     "update_chart": "chart",
@@ -137,34 +158,44 @@ EXPECTED_TOP_LEVEL_OUTPUT_FIELDS = {
 
 MUTATING_TOOLS = {
     "add_chart_to_existing_dashboard",
+    "apply_canvas_draft_ops",
     "apply_dashboard_filters",
+    "commit_canvas_draft",
+    "create_canvas",
+    "create_canvas_draft",
     "create_dataset",
     "create_dataset_column",
     "create_dataset_metric",
     "create_theme",
     "create_virtual_dataset",
+    "delete_canvas_draft",
     "delete_chart",
     "delete_dashboard",
     "delete_dataset",
     "delete_dataset_column",
     "delete_dataset_metric",
     "duplicate_dashboard",
+    "duplicate_chart",
     "execute_sql",
     "generate_chart",
     "generate_dashboard",
     "generate_explore_link",
     "manage_dashboard_certification",
     "manage_dashboard_markdown",
+    "move_dashboard_component",
     "manage_dashboard_owners",
     "manage_dashboard_roles",
     "manage_native_filters",
     "remove_chart_from_dashboard",
     "restore_chart",
+    "restore_chart_version",
     "restore_dashboard",
+    "restore_dashboard_version",
     "restore_dataset",
     "save_sql_query",
     "update_chart",
     "update_chart_preview",
+    "update_canvas",
     "update_dashboard",
     "update_dataset",
     "update_dataset_column",
@@ -185,6 +216,8 @@ NON_COMMITTING_MUTATING_TOOLS = {
 
 
 DESTRUCTIVE_TOOLS = {
+    "commit_canvas_draft",
+    "delete_canvas_draft",
     "delete_chart",
     "delete_dashboard",
     "delete_dataset",
@@ -196,6 +229,8 @@ DESTRUCTIVE_TOOLS = {
     "manage_dashboard_roles",
     "manage_native_filters",
     "remove_chart_from_dashboard",
+    "restore_chart_version",
+    "restore_dashboard_version",
     "update_chart",
     "update_dashboard",
     "update_dataset",
@@ -285,6 +320,7 @@ def _run(coro):
 # Their optional fields must not advertise a default, or a client that
 # materialises defaults sends nulls for everything the caller never named.
 OMITTED_MEANS_UNCHANGED_TOOLS = (
+    "duplicate_chart",
     "update_chart",
     "update_dashboard",
     "update_dataset",
@@ -703,6 +739,8 @@ def test_no_disabled_tools_returns_full_instructions() -> None:
     assert "- health_check:" in full
     assert "- list_tasks:" in full
     assert "- get_task_info:" in full
+    assert "- list_widgets:" in full
+    assert "- get_widget_info:" in full
     assert full == also_full
 
 
@@ -732,6 +770,60 @@ def test_task_tools_removed_when_global_task_framework_disabled(
     removed = {call.args[0] for call in mock_remove.call_args_list}
     assert "list_tasks" in removed
     assert "get_task_info" in removed
+
+
+def test_canvas_tools_removed_when_canvas_disabled(gtf_ffm: MagicMock) -> None:
+    """Canvas and widget tools follow the CANVAS flag, like their APIs."""
+    gtf_ffm.is_feature_enabled.side_effect = lambda flag: flag != "CANVAS"
+
+    flask_app = _make_flask_app_mock(set())
+
+    with (
+        patch("superset.mcp_service.flask_singleton.app", flask_app),
+        patch.object(mcp.local_provider, "remove_tool") as mock_remove,
+    ):
+        init_fastmcp_server()
+
+    removed = {call.args[0] for call in mock_remove.call_args_list}
+    assert {
+        "list_canvases",
+        "get_canvas",
+        "create_canvas",
+        "update_canvas",
+        "create_canvas_draft",
+        "get_canvas_draft",
+        "apply_canvas_draft_ops",
+        "commit_canvas_draft",
+        "delete_canvas_draft",
+        "preview_widget",
+        "get_canvas_data",
+        "list_widget_types",
+        "get_widget_control_schema",
+        "list_widgets",
+        "get_widget_info",
+    } <= removed
+    assert "list_tasks" not in removed
+
+
+def test_commit_canvas_draft_removed_when_agents_may_not_publish(
+    gtf_ffm: MagicMock,
+) -> None:
+    gtf_ffm.is_feature_enabled.return_value = True
+    flask_app = _make_flask_app_mock(set())
+    flask_app.config.get.side_effect = lambda key, default=None: {
+        "MCP_DISABLED_TOOLS": set(),
+        "MCP_CANVAS_AGENT_PUBLISH": False,
+    }.get(key, default)
+
+    with (
+        patch("superset.mcp_service.flask_singleton.app", flask_app),
+        patch.object(mcp.local_provider, "remove_tool") as mock_remove,
+    ):
+        init_fastmcp_server()
+
+    removed = {call.args[0] for call in mock_remove.call_args_list}
+    assert "commit_canvas_draft" in removed
+    assert "apply_canvas_draft_ops" not in removed
 
 
 def test_config_guard_tools_excluded_from_instructions(
@@ -764,6 +856,8 @@ def test_config_guard_tools_excluded_from_instructions(
     assert len(captured) == 1
     assert "list_tasks" in captured[0]
     assert "get_task_info" in captured[0]
+    assert "list_widgets" in captured[0]
+    assert "get_widget_info" in captured[0]
 
 
 def test_instructions_generated_after_disabled_tools_removed() -> None:
@@ -881,3 +975,29 @@ async def test_deleted_state_documentation_matches_list_schemas() -> None:
     statement = re.search(r"`deleted_state` is only defined on ([^.]+)\.", doc)
     assert statement is not None
     assert set(re.findall(r"`(list_\w+)`", statement[1])) == supported
+
+
+VERSION_HISTORY_TOOLS: set[str] = {
+    "list_chart_versions",
+    "list_dashboard_versions",
+    "restore_chart_version",
+    "restore_dashboard_version",
+}
+
+
+@pytest.mark.asyncio
+async def test_version_history_tools_are_registered_and_closed_to_guests() -> None:
+    """Version history is edit-gated: never on the embedded-guest allow-list,
+    and never served from the principal-blind response cache."""
+    from superset.mcp_service.mcp_config import (
+        MCP_CACHE_CONFIG,
+        MCP_GUEST_ALLOWED_TOOLS,
+    )
+
+    names: set[str] = {tool.name for tool in await mcp.list_tools()}
+    assert VERSION_HISTORY_TOOLS <= names
+    assert VERSION_HISTORY_TOOLS.isdisjoint(MCP_GUEST_ALLOWED_TOOLS)
+    assert VERSION_HISTORY_TOOLS <= set(MCP_CACHE_CONFIG["excluded_tools"])
+    instructions: str = get_default_instructions()
+    for name in VERSION_HISTORY_TOOLS:
+        assert name in instructions

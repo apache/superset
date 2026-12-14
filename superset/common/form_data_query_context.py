@@ -688,25 +688,27 @@ def _box_temporalized_columns(
 def _table_temporalized_columns(
     form_data: dict[str, Any], columns: list[Any]
 ) -> list[Any]:
-    """Promote the first temporal table group-by to the frontend BASE_AXIS.
+    """Apply table grain to temporal group-bys and promote the first axis.
 
     Table's builder treats only physical columns named in
     ``temporal_columns_lookup`` as temporal and moves the first match to the
-    front.  Later temporal dimensions remain ordinary group-bys.
+    front.
     """
-    time_grain = form_data.get("time_grain_sqla")
+    extra_form_data = form_data.get("extra_form_data")
+    time_grain = (
+        extra_form_data.get("time_grain_sqla")
+        if isinstance(extra_form_data, Mapping)
+        and extra_form_data.get("time_grain_sqla")
+        else form_data.get("time_grain_sqla")
+    )
     temporal_lookup = form_data.get("temporal_columns_lookup") or {}
     if not time_grain or not isinstance(temporal_lookup, Mapping):
         return columns
 
-    temporal_column: dict[str, Any] | None = None
-    remaining: list[Any] = []
+    first_temporal_column: dict[str, Any] | None = None
+    result: list[Any] = []
     for column in columns:
-        if (
-            temporal_column is None
-            and isinstance(column, str)
-            and temporal_lookup.get(column)
-        ):
+        if isinstance(column, str) and temporal_lookup.get(column):
             temporal_column = {
                 "timeGrain": time_grain,
                 "columnType": "BASE_AXIS",
@@ -715,9 +717,15 @@ def _table_temporalized_columns(
                 "expressionType": "SQL",
                 "isColumnReference": True,
             }
+            first_temporal_column = first_temporal_column or temporal_column
+            result.append(temporal_column)
         else:
-            remaining.append(column)
-    return [temporal_column, *remaining] if temporal_column else columns
+            result.append(column)
+    if first_temporal_column:
+        result.remove(first_temporal_column)
+        result.insert(0, first_temporal_column)
+        return result
+    return columns
 
 
 def _histogram_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
@@ -1566,7 +1574,49 @@ def _table_queries(  # noqa: C901
         )
         query["row_offset"] = 0
 
+    # The summary row is a display feature: a CSV or Excel export skips its query so a
+    # plain export is one file (several queries are bundled into a zip). The all-records
+    # query stays: the contribution step uses it as the denominator for the percent
+    # metrics, so skipping it would compute them over only the exported rows. Mirrors
+    # the Table plugin's buildQuery.
+    is_file_export = form_data.get("result_format") in {"csv", "xlsx"}
     queries = [query]
+    # 0 (no row limit) asks for the effective limit: the server resolves it for
+    # the window query and sets the page's declared window to match.
+    window_row_limit = int(form_data.get("row_limit") or 0)
+    if (
+        contribution
+        and form_data.get("server_pagination")
+        and not is_download
+        and (form_data.get("percent_metric_calculation") or "row_limit") == "row_limit"
+    ):
+        # "Row limit" percentages are shares of the first `row_limit` rows, and
+        # a paged request holds one page of them: declare that window on the
+        # page's rule and ask for the percent metrics' totals over it. The
+        # summary row keeps the undeclared rule. Mirrors the Table plugin's
+        # buildQuery.
+        page_contribution = {
+            **contribution,
+            "options": {
+                **contribution["options"],
+                "window_row_limit": window_row_limit,
+            },
+        }
+        query["post_processing"] = [
+            page_contribution if rule is contribution else rule
+            for rule in query["post_processing"]
+        ]
+        window_totals = dict(query)
+        window_totals.update(
+            {
+                "metrics": percent_metrics,
+                "row_limit": window_row_limit,
+                "row_offset": 0,
+                "post_processing": [],
+                "is_window_totals": True,
+            }
+        )
+        queries.append(window_totals)
     if form_data.get("percent_metric_calculation") == "all_records" and percent_metrics:
         all_records = dict(query)
         all_records.update(
@@ -1581,7 +1631,7 @@ def _table_queries(  # noqa: C901
             }
         )
         queries.append(all_records)
-    if form_data.get("show_totals") and metrics:
+    if not is_file_export and form_data.get("show_totals") and metrics:
         totals_aggregate = form_data.get("totals_aggregate")
         if totals_aggregate not in {"SUM", "AVG"}:
             totals_aggregate = None

@@ -75,6 +75,8 @@ import UploadDataModal from 'src/features/databases/UploadDataModel';
 import { uploadUserPerms } from 'src/views/CRUD/utils';
 import { useThemeContext } from 'src/theme/ThemeProvider';
 import { useThemeMenuItems } from 'src/hooks/useThemeMenuItems';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
 import { useLanguageMenuItems } from './LanguagePicker';
 import {
   ExtensionConfigs,
@@ -82,6 +84,7 @@ import {
   RightMenuProps,
 } from './types';
 import { asIcon, NAVBAR_MENU_POPUP_OFFSET } from './commonMenuData';
+import { clearSavedDashboardFilters } from 'src/dashboard/util/dashboardFilterPersistence';
 
 const extensionsRegistry = getExtensionsRegistry();
 
@@ -375,6 +378,10 @@ const RightMenu = ({
     try {
       window.localStorage.removeItem('redux');
       window.sessionStorage.removeItem('login_attempted');
+      // Saved dashboard filter selections can be business-sensitive, so they
+      // must not stay behind for the next person using this browser. Startup
+      // also clears them (see preamble.ts) for logouts that skip this handler.
+      clearSavedDashboardFilters();
       // Purge the namespaced Cache API store so cached GET responses are not
       // retained on the device after the session ends. Best-effort: the
       // returned promise is not awaited since logout navigates away.
@@ -747,6 +754,7 @@ const RightMenu = ({
 
   return (
     <StyledDiv align={align}>
+      <ViewListExtension viewId={ViewLocations.navbar.right} />
       {canDatabase && (
         <DatabaseModal
           onHide={handleOnHideModal}

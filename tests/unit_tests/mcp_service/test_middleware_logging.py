@@ -1523,3 +1523,37 @@ class TestAppContextFixForAuditRows:
 
         mock_get_app_context_manager.assert_called_once()
         mock_event_logger.log.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["on_call_tool", "on_message"])
+@pytest.mark.parametrize("guest", [False, True])
+@pytest.mark.parametrize("raises", [False, True])
+async def test_logging_clears_guest_principal(
+    method: str, guest: bool, raises: bool
+) -> None:
+    """Neither logging entry point may leave a resolved identity for the next call."""
+    from superset.mcp_service.auth import _mcp_guest_var
+
+    async def call_next(context: Any) -> str:
+        """Simulate auth resolving a principal before completing or failing."""
+        _mcp_guest_var.set(guest)
+        if raises:
+            raise ValueError("invalid argument")
+        return "ok"
+
+    token = _mcp_guest_var.set(None)
+    try:
+        with (
+            patch("superset.mcp_service.middleware.event_logger"),
+            patch("superset.mcp_service.middleware.get_user_id", return_value=None),
+        ):
+            call = getattr(LoggingMiddleware(), method)
+            if raises:
+                with pytest.raises(ValueError, match="invalid argument"):
+                    await call(_make_context(), call_next)
+            else:
+                assert await call(_make_context(), call_next) == "ok"
+        assert _mcp_guest_var.get() is None
+    finally:
+        _mcp_guest_var.reset(token)

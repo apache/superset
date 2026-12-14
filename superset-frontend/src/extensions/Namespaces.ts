@@ -28,28 +28,38 @@
 
 import type {
   authentication,
+  canvas,
+  charts,
   chat,
   commands,
   core,
+  dashboard,
+  deferredWrites,
   editors,
   extensions,
   menus,
   navigation,
   sqlLab,
+  theme,
   views,
 } from 'src/core';
 
 /** The host namespaces exposed to extensions on `window.superset`. */
 export interface Namespaces {
   authentication: typeof authentication;
+  canvas: typeof canvas;
   core: typeof core;
+  charts: typeof charts;
   chat: typeof chat;
   commands: typeof commands;
+  dashboard: typeof dashboard;
+  deferredWrites: typeof deferredWrites;
   editors: typeof editors;
   extensions: typeof extensions;
   menus: typeof menus;
   navigation: typeof navigation;
   sqlLab: typeof sqlLab;
+  theme: typeof theme;
   views: typeof views;
 }
 

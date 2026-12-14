@@ -54,6 +54,24 @@ def budgeted_bytes(text: str) -> int:
 
 TOOL_BUDGETS = {
     "add_chart_to_existing_dashboard": 1_500,
+    # Includes the canonical Canvas operation grammar inlined in the input
+    # schema: 6,336 bytes, rounded up plus the standard 100-byte headroom.
+    # Grew by the `swap` operation, which exchanges two siblings' places.
+    "apply_canvas_draft_ops": 6_500,
+    "commit_canvas_draft": 800,
+    "create_canvas_draft": 800,
+    "delete_canvas_draft": 600,
+    "get_canvas_draft": 700,
+    # Includes the same operation grammar for the optional initial operations:
+    # 6,336 bytes, rounded up plus the standard 100-byte headroom.
+    "create_canvas": 6_500,
+    "get_canvas": 700,
+    "get_canvas_data": 1_600,
+    "get_widget_control_schema": 1_100,
+    "list_canvases": 800,
+    "list_widget_types": 700,
+    "preview_widget": 1_600,
+    "update_canvas": 900,
     "apply_dashboard_filters": 4_100,
     "create_dataset": 1_800,
     "create_dataset_column": 2_400,
@@ -66,6 +84,7 @@ TOOL_BUDGETS = {
     "delete_dataset_column": 1_200,
     "delete_dataset_metric": 1_300,
     "duplicate_dashboard": 1_900,
+    "duplicate_chart": 4_800,
     "execute_sql": 2_100,
     "find_users": 1_500,
     "generate_bug_report": 2_600,
@@ -80,13 +99,16 @@ TOOL_BUDGETS = {
     "get_chart_sql": 2_100,
     "get_chart_type_schema": 900,
     "get_compatible_dimensions": 1_500,
-    "get_compatible_metrics": 1_500,
+    # Includes dimension_grains: 1,591 bytes, rounded up plus the standard
+    # 100-byte headroom.
+    "get_compatible_metrics": 1_700,
     "get_dashboard_data": 2_400,
     "get_dashboard_datasets": 1_100,
     # Includes bounded dropdown discovery/proposal schemas: 4,926 bytes,
     # with an explicit 5,000-byte budget for the full snapshot guidance.
     "get_dashboard_info": 5_000,
-    "get_dashboard_layout": 1_600,
+    # Includes component page bounds and offsets.
+    "get_dashboard_layout": 2_000,
     "get_database_info": 1_400,
     # Progressive discovery adds bounded summary/member request fields (2,935 bytes).
     "get_dataset_info": 3_100,
@@ -98,20 +120,24 @@ TOOL_BUDGETS = {
     "get_role_info": 900,
     "get_saved_query_info": 1_200,
     "get_schema": 1_100,
-    # Includes semantic_selection_version and its explicit-reselection guidance:
-    # 3,957 bytes, rounded up plus the standard 100-byte headroom.
-    "get_table": 4_100,
+    # Includes semantic_selection_version, explicit-reselection guidance,
+    # dimension_grains and filter grain: 4,198 bytes, rounded up plus the
+    # standard 100-byte headroom.
+    "get_table": 4_300,
     "get_tag_info": 1_000,
     "get_task_info": 1_100,
     "get_theme_info": 1_000,
     "get_user_info": 1_000,
+    "get_widget_info": 1_100,
     "health_check": 700,
     "list_annotation_layers": 2_700,
     # Include the deleted_state edit/restore audience and under-enumeration
     # caveats from #44128: 5,149 and 4,626 bytes, plus the headroom above.
     # list_datasets states the same caveats for trashed datasets: 4,949 bytes.
     # Keep the complete-schema parity test below alongside these size limits.
+    "list_chart_versions": 1_300,
     "list_charts": 5_300,
+    "list_dashboard_versions": 1_300,
     "list_dashboards": 4_800,
     "list_databases": 3_500,
     "list_datasets": 5_100,
@@ -127,8 +153,11 @@ TOOL_BUDGETS = {
     "list_tasks": 2_700,
     "list_themes": 3_000,
     "list_users": 2_900,
+    "list_widgets": 3_000,
     "manage_dashboard_certification": 1_900,
-    "manage_dashboard_markdown": 7_000,
+    # Including shared placement: 7,201 bytes total, plus standard headroom.
+    "manage_dashboard_markdown": 7_400,
+    "move_dashboard_component": 3_000,
     "manage_dashboard_owners": 2_200,
     "manage_dashboard_roles": 1_900,
     # Includes filter-bar dividers, select-filter default values, time-column
@@ -139,10 +168,12 @@ TOOL_BUDGETS = {
     "query_dataset": 3_700,
     "remove_chart_from_dashboard": 1_300,
     "restore_chart": 1_100,
+    "restore_chart_version": 1_300,
     "restore_dashboard": 1_000,
+    "restore_dashboard_version": 1_300,
     "restore_dataset": 1_100,
     "save_sql_query": 1_600,
-    "update_chart": 4_500,
+    "update_chart": 5_500,
     "update_chart_preview": 2_200,
     "update_dashboard": 4_200,
     "update_dataset": 2_300,

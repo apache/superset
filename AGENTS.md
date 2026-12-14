@@ -2,9 +2,9 @@
 
 Apache Superset is a data visualization platform with Flask/Python backend and React/TypeScript frontend.
 
-## Run Pre-commit Before Pushing
+## Run pre-commit hooks Before Pushing
 
-Always run pre-commit against the files changed by the current branch before
+Always run pre-commit hooks against the files changed by the current branch before
 pushing. This matches CI and keeps unrelated failures already present on
 `master` from blocking otherwise independent work.
 
@@ -12,15 +12,15 @@ pushing. This matches CI and keeps unrelated failures already present on
 # Stage your changes first
 git add .
 
-# Run pre-commit on staged files
-pre-commit run
+# Run pre-commit hooks on staged files
+prek run
 
 # If there are auto-fixes, stage them and commit
 git add .
 git commit --amend  # or new commit
 ```
 
-Use `pre-commit run --all-files` when auditing or repairing the repository-wide
+Use `prek run --all-files` when auditing or repairing the repository-wide
 baseline. If that check finds failures in files untouched by the current branch,
 fix them in a separate branch rather than adding unrelated changes to the
 current pull request.
@@ -50,7 +50,7 @@ Common pre-commit failures:
 
 ### Backend Type Safety
 - **Add type hints** - All new Python code needs proper typing
-- **MyPy compliance** - Run `pre-commit run mypy` to validate
+- **MyPy compliance** - Run `prek run mypy` to validate
 - **SQLAlchemy typing** - Use proper model annotations
 
 ### UUID Migration
@@ -95,6 +95,14 @@ Automated scanners (LLM-based code scanners, static analyzers, dependency tools)
 
 Findings that cannot identify both should be filed as questions, not vulnerabilities. This requirement exists to ensure every reported issue is testable against the published security model and to keep speculative or pattern-match-only reports out of the triage queue.
 
+## Hold Labels for Sensitive Paths
+
+A PR touching certain paths is automatically tagged with a `hold:audit-*` label and blocked from merging until a reviewer removes it: `check-hold-label` is a required status check in `.asf.yaml`, set by `wiki-labeler.yml`, and it fails while any `hold:*` label is present.
+
+The labels, the paths that trigger each one, and what to check before removing it are kept in one place, the [Audit Hold Paths](https://github.com/apache/superset/wiki/Audit-Hold-Paths) wiki page (raw markdown: `https://raw.githubusercontent.com/wiki/apache/superset/Audit-Hold-Paths.md`). `wiki-labeler.yml` reads that page, so it is always what CI enforces. Read the section for a label before acting on a PR that carries it.
+
+Removing the label is an explicit acknowledgment that the specific risk described there was checked and is either not present or has been addressed - not a formality to clear once the rest of the review looks fine.
+
 ## Key Directories
 
 ```
@@ -126,7 +134,7 @@ superset/
 
 ### Python Backend  
 - **Type hints required** for all new code
-- **MyPy compliant** - run `pre-commit run mypy`
+- **MyPy compliant** - run `prek run mypy`
 - **SQLAlchemy models** with proper typing
 - **pytest** for testing
 
@@ -137,12 +145,19 @@ superset/
 ### Code Comments
 - **Avoid time-specific language** - Don't use words like "now", "currently", "today" in code comments as they become outdated
 - **Write timeless comments** - Comments should remain accurate regardless of when they're read
+- **Architecture decisions** - See the [decision index](docs/decisions/README.md). For durable design choices, state the invariant next to the code and link directly to its decision record.
 
 ## Documentation Requirements
 
 - **docs/**: Update for any user-facing changes
 - **UPDATING.md**: Add breaking changes here
 - **Docstrings**: Required for new functions/classes
+
+## AI Context Files: Ownership and Stale-Content Checks
+
+- **Context files**: `AGENTS.md` (`CLAUDE.md`, `GEMINI.md`, `GPT.md`, and `.github/copilot-instructions.md` symlink to it), `docs/AGENTS.md` (with `docs/CLAUDE.md`, `docs/GEMINI.md` and `docs/GPT.md` symlinked to it), and the Cursor guide file named under Platform-Specific Instructions. A path named in one context file must resolve from the repo root.
+- **Ownership notes**: every change to a context file should name the owning area in the pull request description (for example, the docs area for `docs/AGENTS.md`), so reviewers from that area are requested. Ownership is recorded per change; no owner is implied by this file alone.
+- **Stale-content check**: when a documented path moves or a docs section is reorganized, update every context file that names it in the same change. Before merging a change that moves docs, verify each path named in the context files resolves. A dead pointer found at any time should be fixed promptly in its own small change.
 
 ## Developer Portal: Storybook-to-MDX Documentation
 
@@ -169,6 +184,9 @@ The Developer Portal auto-generates MDX documentation from Storybook stories. **
 - Output: `docs/developer_docs/components/`
 
 ## Architecture Patterns
+
+### Ratified Architectural Decisions (SIPs)
+Superset Improvement Proposals (SIPs) that have passed a `[VOTE]` record the project's agreed architectural decisions, policies, and patterns. The wiki keeps a one-paragraph abstract of each, grouped by status and linked to its issue: [Superset Improvement Proposals (SIPs)](https://github.com/apache/superset/wiki/Superset-Improvement-Proposals-(SIPs)). Check it when opening or reviewing a PR that touches an area a SIP covers, and follow the SIP rather than introducing a competing pattern. The linked SIP issue is authoritative over the abstract.
 
 ### Security & Features
 - **Security model**: see the top-level [Security and Threat Model](#security-and-threat-model) section and [`SECURITY.md`](SECURITY.md)
@@ -258,20 +276,20 @@ curl -f http://localhost:8088/health || echo "❌ Setup required - see https://s
 
 ```bash
 # Install hooks
-pre-commit install
+prek install
 
 # IMPORTANT: Stage your changes first!
 git add .                        # Pre-commit only checks staged files
 
 # Quick validation (faster than --all-files)
-pre-commit run                   # Staged files only
-pre-commit run mypy              # Python type checking
-pre-commit run format            # Code formatting
-pre-commit run eslint            # Frontend linting
+prek run                   # Staged files only
+prek run mypy              # Python type checking
+prek run ruff-format       # Python formatting
+prek run oxlint-frontend   # Frontend linting
 ```
 
 **Important pre-commit usage notes:**
-- **Stage files first**: Run `git add .` before `pre-commit run` to check only changed files (much faster)
+- **Stage files first**: Run `git add .` before `prek run` to check only changed files (much faster)
 - **Virtual environment**: Activate your Python virtual environment before running pre-commit
   ```bash
   # Common virtual environment locations (yours may differ):
@@ -307,10 +325,10 @@ pre-commit run eslint            # Frontend linting
 
 ---
 
-**LLM Note**: This codebase is actively modernizing toward full TypeScript and type safety. Always run `pre-commit run` to validate changes. Follow the ongoing refactors section to avoid deprecated patterns.
+**LLM Note**: This codebase is actively modernizing toward full TypeScript and type safety. Always run `prek run` to validate changes. Follow the ongoing refactors section to avoid deprecated patterns.
 
 ## Active Technologies
-- TypeScript (React 17-style functional components, Node 24 toolchain); Python 3.11+ + Redux chart store (`state.charts`), `@superset-ui/core/components` (`CodeSyntaxHighlighter`, `Loading`), `@apache-superset/core` (translation, theme, `Alert`), `src/components` `CopyToClipboard`; backend `QueryObjectValidationError` + `_get_query` result-type handler (sc-104912-semantic-view-show-sql)
+- TypeScript (React 17-style functional components, Node 26 toolchain); Python 3.11+ + Redux chart store (`state.charts`), `@superset-ui/core/components` (`CodeSyntaxHighlighter`, `Loading`), `@apache-superset/core` (translation, theme, `Alert`), `src/components` `CopyToClipboard`; backend `QueryObjectValidationError` + `_get_query` result-type handler (sc-104912-semantic-view-show-sql)
 - N/A — no persisted change; displays data already carried on the chart-data response (sc-104912-semantic-view-show-sql)
 
 ## Recent Changes
