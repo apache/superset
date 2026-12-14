@@ -202,7 +202,6 @@ class TestExecuteSql:
             assert data["statements"][0]["data"] is None
             assert data["statements"][0]["executed_sql"] is None
 
-            # Verify Database.execute() was called with correct QueryOptions
             mock_database.execute.assert_called_once()
             call_args = mock_database.execute.call_args
             assert call_args[0][0] == request["sql"]
@@ -655,7 +654,6 @@ class TestExecuteSql:
             data = result.structured_content
             assert data["success"] is True
 
-            # Verify schema and catalog were passed to QueryOptions
             call_args = mock_database.execute.call_args
             options = call_args[0][1]
             assert options.schema == "sales"
@@ -703,7 +701,6 @@ class TestExecuteSql:
             # Use structured_content for dictionary access (Pydantic model responses)
             data = result.structured_content
             assert data["success"] is True
-            # Verify dry_run was passed
             call_args = mock_database.execute.call_args
             options = call_args[0][1]
             assert options.dry_run is True
@@ -1063,7 +1060,6 @@ class TestExecuteSql:
     @pytest.mark.asyncio
     async def test_execute_sql_invalid_limit(self, mcp_server):
         """Test validation of invalid limit values."""
-        # Test limit too low
         request = {
             "database_id": 1,
             "sql": "SELECT 1",
@@ -1074,7 +1070,6 @@ class TestExecuteSql:
             with pytest.raises(ToolError, match="greater than or equal to 1"):
                 await client.call_tool("execute_sql", {"request": request})
 
-        # Test limit too high
         request = {
             "database_id": 1,
             "sql": "SELECT 1",
@@ -1148,7 +1143,6 @@ class TestExecuteSql:
             data = result.structured_content
             assert data["success"] is True
 
-            # Verify force_refresh was passed to CacheOptions
             call_args = mock_database.execute.call_args
             options = call_args[0][1]
             assert options.cache is not None

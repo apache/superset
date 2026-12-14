@@ -91,13 +91,9 @@ def _suppress_third_party_warnings() -> None:
         "ignore",
         message=r"authlib\.jose module is deprecated",
     )
-    # Same treatment for the pkg_resources warning suppressed at package
-    # init time. Confirmed non-redundant: warnings.filters can be reset
-    # between the package import and this call (e.g. pytest's warnings
-    # plugin resets it around every test -- test_suppress_third_party_warnings
-    # below fails without this line, proving the reset scenario is real,
-    # not hypothetical), so re-registering here is load-bearing, not
-    # belt-and-suspenders.
+    # Reinstall the package-level pkg_resources filter because callers such as pytest
+    # can reset warnings.filters after import (see
+    # test_suppress_third_party_warnings).
     warnings.filterwarnings(
         "ignore",
         message=r"pkg_resources is deprecated as an API",
