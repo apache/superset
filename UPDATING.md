@@ -791,6 +791,13 @@ assists people when migrating to a new version.
   on Teradata will regroup, and cached results may show the old buckets until
   they expire.
 
+- The `Week starting Sunday` and `Week starting Monday` time grains for Amazon
+  DynamoDB and MongoDB now keep the first day of a week in that week. SQLite's
+  `'weekday N'` modifier leaves a date that is already weekday `N` unchanged, so
+  `'weekday N', '-7 days'` put every Sunday (or Monday) in the week before.
+  Existing charts using these grains will regroup, and cached results may show
+  the old buckets until they expire.
+
 - [45929](https://github.com/apache/superset/pull/45929): Partition filter
   mapping (`PARTITION_FILTER_MAPPING`) only applies on engines whose spec sets
   `supports_partition_filter_mapping = True`: Hive and Impala, plus the specs
