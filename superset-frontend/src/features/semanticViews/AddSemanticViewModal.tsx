@@ -245,7 +245,11 @@ export default function AddSemanticViewModal({
   const viewsGenRef = useRef(0);
 
   const [authentication, setAuthentication] = useState<{
-    error: SupersetError<{ url: string; tab_id: string }>;
+    error: SupersetError<{
+      url: string;
+      tab_id: string;
+      redirect_uri?: string;
+    }>;
     retry: () => void;
   }>();
   const captureAuthenticationError = useCallback(
@@ -270,6 +274,9 @@ export default function AddSemanticViewModal({
             extra: {
               url: oauthError.extra.url,
               tab_id: oauthError.extra.tab_id,
+              ...(typeof oauthError.extra.redirect_uri === 'string'
+                ? { redirect_uri: oauthError.extra.redirect_uri }
+                : {}),
             },
           },
           retry,
@@ -770,9 +777,13 @@ export default function AddSemanticViewModal({
         v => selectedViewNames.includes(v.name) && !v.already_added,
       ).length;
 
-  const handleSave = async () => {
+  const handleSave = async (
+    pendingNames = selectedViewNames,
+  ): Promise<void> => {
     if (!selectedLayerUuid || newViewCount === 0) return;
     const gen = fetchGenRef.current;
+    const viewsGen = viewsGenRef.current;
+    const configurationSnapshot = JSON.stringify(runtimeData);
     setSaving(true);
     setCreationErrors([]);
     try {
@@ -787,7 +798,7 @@ export default function AddSemanticViewModal({
         return;
       }
       const viewsToCreate = availableViews
-        .filter(v => selectedViewNames.includes(v.name) && !v.already_added)
+        .filter(v => pendingNames.includes(v.name) && !v.already_added)
         .map(v => ({
           name: v.name,
           semantic_layer_uuid: selectedLayerUuid,
@@ -796,6 +807,7 @@ export default function AddSemanticViewModal({
 
       let body: unknown;
       let authenticationRequired = false;
+      let remainingNames = viewsToCreate.map(view => view.name);
       try {
         const { json } = await SupersetClient.post({
           endpoint: '/api/v1/semantic_view/',
@@ -806,8 +818,15 @@ export default function AddSemanticViewModal({
         authenticationRequired = await captureAuthenticationError(
           error,
           () => {
-            if (selectedLayerUuid)
-              fetchViews(selectedLayerUuid, runtimeDataRef.current, gen);
+            if (
+              gen === fetchGenRef.current &&
+              viewsGen === viewsGenRef.current &&
+              configurationSnapshot ===
+                JSON.stringify(runtimeDataRef.current) &&
+              remainingNames.length > 0
+            ) {
+              handleSave(remainingNames);
+            }
           },
           () => gen === fetchGenRef.current,
         );
@@ -839,6 +858,9 @@ export default function AddSemanticViewModal({
         errors: parsedErrors,
         failedCount,
       } = parseCreationResult(body);
+      // An OAuth response can include views committed before authorization
+      // became necessary. Retry only the unfinished part of that request.
+      remainingNames = remainingNames.filter(name => !created.includes(name));
       const errors =
         authenticationRequired && failedCount === 0 ? [] : parsedErrors;
       // Committed creations must refresh the parent even after this modal closes.
@@ -957,7 +979,7 @@ export default function AddSemanticViewModal({
     <StandardModal
       show={show}
       onHide={onHide}
-      onSave={handleSave}
+      onSave={() => handleSave()}
       title={
         existingView
           ? t('Re-select fields for %s', existingView.name)

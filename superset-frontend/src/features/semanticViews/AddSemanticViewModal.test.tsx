@@ -2251,17 +2251,34 @@ test('runtime schema authorization retries with the latest nondependency edits',
   expect(props.addDangerToast).not.toHaveBeenCalled();
 });
 
-test.each([false, true])(
-  'offers authorization during Add and preserves partial creations (%s)',
-  async partial => {
+test.each([
+  { partial: false, interrupt: 'none' },
+  { partial: true, interrupt: 'none' },
+  { partial: true, interrupt: 'close' },
+  { partial: true, interrupt: 'layer' },
+  { partial: true, interrupt: 'configuration' },
+])(
+  'resumes pending Add after OAuth (partial=$partial, interrupt=$interrupt)',
+  async ({ partial, interrupt }) => {
     const props = createProps();
     let needsAuthentication = true;
     mockedGet.mockResolvedValue({
-      json: { result: [{ uuid: 'layer-1', name: 'Personal layer' }] },
+      json: {
+        result: [
+          { uuid: 'layer-1', name: 'Personal layer' },
+          { uuid: 'layer-2', name: 'Other layer' },
+        ],
+      },
     });
     mockedPost.mockImplementation(({ endpoint }: { endpoint: string }) => {
       if (endpoint.endsWith('/schema/runtime'))
-        return Promise.resolve({ json: { result: { properties: {} } } });
+        return Promise.resolve({
+          json: {
+            result: {
+              properties: { note: { type: 'string', title: 'Note' } },
+            },
+          },
+        });
       if (endpoint.endsWith('/views'))
         return Promise.resolve({
           json: {
@@ -2298,12 +2315,24 @@ test.each([false, true])(
         });
       return Promise.resolve({
         json: {
-          result: { created: [{ uuid: 'customers-uuid', name: 'customers' }] },
+          result: {
+            created: (partial ? ['customers'] : ['orders', 'customers']).map(
+              name => ({ uuid: `${name}-uuid`, name }),
+            ),
+          },
         },
       });
     });
-    render(<AddSemanticViewModal {...props} />);
+    const { rerender } = render(<AddSemanticViewModal {...props} />);
     await selectOption('Semantic layer', 'Personal layer');
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Note' }), {
+      target: { value: 'initial settings' },
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByRole('combobox', { name: 'Semantic views' }),
+      ).toBeEnabled(),
+    );
     await selectOption('Semantic views', 'orders');
     await selectOption('Semantic views', 'customers');
     await userEvent.click(
@@ -2316,6 +2345,25 @@ test.each([false, true])(
     expect(props.onHide).not.toHaveBeenCalled();
     expect(props.onSuccess).toHaveBeenCalledTimes(partial ? 1 : 0);
     needsAuthentication = false;
+    if (interrupt === 'close')
+      rerender(<AddSemanticViewModal {...props} show={false} />);
+    if (interrupt === 'layer')
+      await selectOption('Semantic layer', 'Other layer');
+    if (interrupt === 'configuration') {
+      fireEvent.change(screen.getByRole('textbox', { name: 'Note' }), {
+        target: { value: 'changed settings' },
+      });
+      await waitFor(() =>
+        expect(mockedPost).toHaveBeenCalledWith(
+          expect.objectContaining({
+            endpoint: '/api/v1/semantic_layer/layer-1/views',
+            jsonPayload: expect.objectContaining({
+              runtime_data: { note: 'changed settings' },
+            }),
+          }),
+        ),
+      );
+    }
     await act(async () => {
       window.dispatchEvent(
         new StorageEvent('storage', {
@@ -2329,10 +2377,23 @@ test.each([false, true])(
         screen.queryByRole('link', { name: 'provide authorization' }),
       ).not.toBeInTheDocument(),
     );
-    await selectOption('Semantic views', 'customers');
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Add 1 view(s)' }),
-    );
+    const creationRequests = () =>
+      mockedPost.mock.calls.filter(
+        ([request]) => request.endpoint === '/api/v1/semantic_view/',
+      );
+    if (interrupt !== 'none') {
+      expect(creationRequests()).toHaveLength(1);
+      expect(props.onHide).not.toHaveBeenCalled();
+      return;
+    }
     await waitFor(() => expect(props.onHide).toHaveBeenCalledTimes(1));
+    expect(creationRequests()).toHaveLength(2);
+    expect(creationRequests()[1][0].jsonPayload.views).toEqual(
+      (partial ? ['customers'] : ['orders', 'customers']).map(name => ({
+        name,
+        semantic_layer_uuid: 'layer-1',
+        configuration: { note: 'initial settings' },
+      })),
+    );
   },
 );

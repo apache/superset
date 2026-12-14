@@ -46,10 +46,14 @@ from flask_appbuilder.const import API_PERMISSIONS_RIS_KEY
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from flask_babel import lazy_gettext as t, ngettext
 from marshmallow import ValidationError
-from pydantic import ValidationError as PydanticValidationError
+from pydantic import BaseModel, ValidationError as PydanticValidationError
 from sqlalchemy.orm import load_only, Query
 from superset_core.semantic_layers.config import SemanticCredentialReadiness
 from superset_core.semantic_layers.errors import SemanticViewConfigurationError
+from superset_core.semantic_layers.layer import (
+    SemanticLayer as SemanticLayerProvider,
+    SemanticLayerAuthenticationRequiredError,
+)
 from superset_core.semantic_layers.oauth2 import OAuth2Config
 from superset_core.semantic_layers.transport import ProviderRequestError
 
@@ -297,6 +301,71 @@ def _parse_partial_config(
         return config_class.model_validate(config, context={"partial": True})
     except (PydanticValidationError, ValueError):
         return None
+
+
+def _enrich_configuration_schema(
+    cls: type[SemanticLayerProvider[Any, Any]],
+    parsed_config: BaseModel | None,
+    readiness: SemanticCredentialReadiness,
+) -> tuple[dict[str, Any], str | None, str | None]:
+    """Keep the form usable while distinguishing reconnect from discovery failures."""
+    warning: str | None = None
+    authentication_action: str | None = None
+    credentials: dict[str, Any] = {}
+    if parsed_config is not None:
+        from superset.semantic_layers.oauth2_client import discovery_credentials
+
+        try:
+            credentials = discovery_credentials(
+                cls, parsed_config.model_dump(mode="python")
+            )
+        except SemanticLayerAuthenticationRequiredError as ex:
+            authentication_action = ex.action_id
+            readiness = SemanticCredentialReadiness.UNRESOLVED
+            credentials = {"credentials": None}
+        except ValueError:
+            readiness = SemanticCredentialReadiness.UNRESOLVED
+            credentials = {"credentials": None}
+    try:
+        schema: dict[str, Any] = cls.get_configuration_schema(
+            parsed_config,
+            transport=build_provider_transport(),
+            readiness=readiness,
+            **credentials,
+        )
+    except SemanticLayerAuthenticationRequiredError as ex:
+        authentication_action = ex.action_id
+        schema = cls.get_configuration_schema(
+            None,
+            transport=build_provider_transport(),
+            readiness=SemanticCredentialReadiness.UNRESOLVED,
+        )
+    except OAuth2RedirectError:
+        raise
+    except Exception as ex:  # pylint: disable=broad-except
+        # Keep public guidance stable; log safe failure locations.
+        warning = str(
+            t(
+                "Could not load metadata for this configuration; "
+                "showing the default form. See the server logs for details."
+            )
+        )
+        log_provider_failure(
+            "Error enriching semantic layer configuration schema",
+            ex,
+            # Preview has no persisted view or layer; never use submitted IDs.
+            view_id=None,
+            layer_uuid=None,
+        )
+        # Connection or query failures during schema enrichment should not
+        # prevent the form from rendering — return the base schema instead.
+        schema = cls.get_configuration_schema(
+            None,
+            transport=build_provider_transport(),
+            readiness=SemanticCredentialReadiness.UNRESOLVED,
+        )
+
+    return schema, authentication_action, warning
 
 
 _SEMANTIC_VIEW_PURGE_BINDING: SoftDeleteBinding = SoftDeleteBinding(
@@ -1614,51 +1683,9 @@ class SemanticLayerRestApi(BaseSupersetApi):
                 if parsed_config is None:
                     readiness = SemanticCredentialReadiness.UNRESOLVED
 
-            warning: str | None = None
-            credentials: dict[str, Any] = {}
-            if parsed_config is not None:
-                from superset_core.semantic_layers.layer import (
-                    SemanticLayerAuthenticationRequiredError,
-                )
-
-                from superset.semantic_layers.oauth2_client import discovery_credentials
-
-                try:
-                    credentials = discovery_credentials(
-                        cls, parsed_config.model_dump(mode="python")
-                    )
-                except (SemanticLayerAuthenticationRequiredError, ValueError):
-                    readiness = SemanticCredentialReadiness.UNRESOLVED
-                    credentials = {"credentials": None}
-            try:
-                schema: dict[str, Any] = cls.get_configuration_schema(
-                    parsed_config,
-                    transport=build_provider_transport(),
-                    readiness=readiness,
-                    **credentials,
-                )
-            except Exception as ex:  # pylint: disable=broad-except
-                # Keep public guidance stable; log safe failure locations.
-                warning = str(
-                    t(
-                        "Could not load metadata for this configuration; "
-                        "showing the default form. See the server logs for details."
-                    )
-                )
-                log_provider_failure(
-                    "Error enriching semantic layer configuration schema",
-                    ex,
-                    # Preview has no persisted view or layer; never use submitted IDs.
-                    view_id=None,
-                    layer_uuid=None,
-                )
-                # Connection or query failures during schema enrichment should not
-                # prevent the form from rendering — return the base schema instead.
-                schema = cls.get_configuration_schema(
-                    None,
-                    transport=build_provider_transport(),
-                    readiness=SemanticCredentialReadiness.UNRESOLVED,
-                )
+            schema, authentication_action, warning = _enrich_configuration_schema(
+                cls, parsed_config, readiness
+            )
 
             if parsed_config is not None and isinstance(
                 cls.get_oauth2_config(parsed_config), OAuth2Config
@@ -1676,6 +1703,12 @@ class SemanticLayerRestApi(BaseSupersetApi):
                     asdict(action)
                     for action in cls.get_configuration_actions(parsed_config)
                 ]
+            for action in actions:
+                if (
+                    action["id"] == authentication_action
+                    and action["status"] == "connected"
+                ):
+                    action["status"] = "required"
 
         payload: dict[str, Any] = {"result": schema, "actions": actions}
         if warning:

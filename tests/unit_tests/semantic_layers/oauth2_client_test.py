@@ -1501,3 +1501,61 @@ def test_connected_draft_status_preserves_secretstr_client_binding(
     assert result.json["actions"][0]["status"] == "connected"
     assert "client-secret" not in result.text
     assert "personal" not in result.text
+
+
+@pytest.mark.parametrize(
+    "app", [{"FEATURE_FLAGS": {"SEMANTIC_LAYERS": True}}], indirect=True
+)
+def test_schema_enrichment_auth_failure_enables_reconnect(
+    flow: SimpleNamespace,
+    client: Any,
+    full_api_access: None,
+    mocker: Any,
+) -> None:
+    """A rejected unexpired token leaves the static form and Connect available."""
+    from superset_core.semantic_layers.config import SemanticCredentialReadiness
+    from superset_core.semantic_layers.layer import (
+        SemanticLayerAuthenticationRequiredError,
+    )
+
+    from superset.semantic_layers.oauth2_client import _binding
+
+    mocker.patch(
+        "superset.semantic_layers.api.db", SimpleNamespace(session=flow.session)
+    )
+    mocker.patch(
+        "superset.extensions.storage.secrets.get_current_user_id", return_value=42
+    )
+    SecretsState.set(
+        TOKEN_KEY,
+        {
+            "access_token": "revoked-test-token",
+            "expires_at": time.time() + 3600,
+            "binding": _binding(Provider.get_oauth2_config(Configuration())),
+        },
+    )
+    static_schema = {"type": "object", "properties": {"endpoint": {"type": "string"}}}
+    schema = mocker.patch.object(
+        Provider,
+        "get_configuration_schema",
+        create=True,
+        side_effect=[SemanticLayerAuthenticationRequiredError("oauth2"), static_schema],
+    )
+    result = client.post(
+        "/api/v1/semantic_layer/schema/configuration",
+        json={
+            "type": "test",
+            "configuration": flow.config,
+            "draft_uuid": flow.identifier,
+        },
+    )
+    assert result.status_code == 200
+    assert result.json["result"] == static_schema
+    assert result.json["actions"][0]["status"] == "required"
+    assert "warning" not in result.json
+    assert "revoked-test-token" not in result.text
+    assert schema.call_count == 2
+    assert schema.call_args.args == (None,)
+    assert (
+        schema.call_args.kwargs["readiness"] == SemanticCredentialReadiness.UNRESOLVED
+    )
