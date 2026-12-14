@@ -38,6 +38,8 @@ PYTHON_DATE_FORMAT_SEPARATORS = frozenset(" -/:.,_+")
 # directive renders to its widest form.
 _PYTHON_DATE_FORMAT_PROBE = datetime(2024, 12, 31, 23, 59, 58, 123456, timezone.utc)
 
+_PYTHON_DATE_FORMAT_YEAR_DIRECTIVES = frozenset("GYy")
+
 
 def _is_iso_python_date_format(fmt: str) -> bool:
     """Whether ``fmt`` renders an ISO 8601 timestamp."""
@@ -57,23 +59,24 @@ def is_valid_python_date_format(fmt: str) -> bool:
     - an epoch marker from ``EPOCH_FORMATS`` (``epoch_s``, ``epoch_ms``, ...);
     - a ``strftime`` format made of the directives in
       ``PYTHON_DATE_FORMAT_DIRECTIVES``, with ASCII letters, digits and the
-      characters in ``PYTHON_DATE_FORMAT_SEPARATORS`` between them, that reads
-      back with ``strptime`` (e.g. ``%d/%m/%Y``, ``%Y%m%d``,
-      ``%Y-%m-%dT%H:%M:%S.%f``);
+      characters in ``PYTHON_DATE_FORMAT_SEPARATORS`` between them, that has
+      a year directive (``%Y``, ``%y`` or ``%G``) and reads back with
+      ``strptime`` (e.g. ``%d/%m/%Y``, ``%Y%m%d``, ``%Y-%m-%dT%H:%M:%S.%f``);
     - any format that renders an ISO 8601 timestamp, the rule before non-ISO
       formats were allowed, so values accepted then are still accepted.
     """
     if fmt in EPOCH_FORMATS:
         return True
 
-    has_directive = False
+    has_year = False
     i = 0
     while i < len(fmt):
         char = fmt[i]
         if char == "%":
-            if fmt[i + 1 : i + 2] not in PYTHON_DATE_FORMAT_DIRECTIVES:
+            directive = fmt[i + 1 : i + 2]
+            if directive not in PYTHON_DATE_FORMAT_DIRECTIVES:
                 return _is_iso_python_date_format(fmt)
-            has_directive = True
+            has_year = has_year or directive in _PYTHON_DATE_FORMAT_YEAR_DIRECTIVES
             i += 2
         elif (char.isascii() and char.isalnum()) or (
             char in PYTHON_DATE_FORMAT_SEPARATORS
@@ -82,13 +85,15 @@ def is_valid_python_date_format(fmt: str) -> bool:
         else:
             return _is_iso_python_date_format(fmt)
 
-    if not has_directive:
+    # Without a year (``%H``, ``%p``, ``%a``, ...) every value reads back as
+    # 1900-01-01, so only the earlier ISO rule can accept the format.
+    if not has_year:
         return _is_iso_python_date_format(fmt)
 
     try:
         datetime.strptime(_PYTHON_DATE_FORMAT_PROBE.strftime(fmt), fmt)
     except (ValueError, re.error):
-        return False
+        return _is_iso_python_date_format(fmt)
     return True
 
 

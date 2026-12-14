@@ -42,6 +42,11 @@ from superset.datasets.schemas import (
         "%Y%m%d",
         "%Y-%m-%d %H:%M:%S%z",
         "%G-W%V-%u",
+        # ISO week formats accepted by the earlier rule, which ``strptime``
+        # can't read back without a weekday or with ``%Y``.
+        "%G-W%V",
+        "%Y-W%V",
+        "%Y-W%V-%u",
         # Non-ISO formats, which engines such as PostgreSQL parse
         # (``TO_TIMESTAMP``) and pandas reads back with the same pattern.
         "%d%m%Y",
@@ -50,7 +55,7 @@ from superset.datasets.schemas import (
         "%d-%m-%Y %H:%M",
         "%Y/%m/%dT%H:%M:%S.%f",
         "%d-%b-%Y",
-        "%I:%M %p",
+        "%d/%m/%y",
         # No directive but renders ISO 8601, accepted by the earlier rule.
         "2024-01-01",
     ],
@@ -72,6 +77,12 @@ def test_validate_python_date_format(payload) -> None:
         '%Y-%m-%d"',
         "%Y-%m-%d\\",
         "%Y-%m-%d; x",
+        # No year directive, so every value would read as 1900.
+        "%H",
+        "%p",
+        "%a",
+        "%I:%M %p",
+        "%m/%d",
     ],
 )
 def test_validate_python_date_format_raises(payload) -> None:
