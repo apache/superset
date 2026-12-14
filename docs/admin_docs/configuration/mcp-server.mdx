@@ -966,9 +966,9 @@ MCP_SERVICE_HOST = "0.0.0.0"
 MCP_SERVICE_PORT = 5008
 MCP_DEV_USERNAME = "admin"  # or enable JWT auth
 
-# If behind a reverse proxy, set the public-facing URL so
+# If behind a reverse proxy, set the public-facing base URL so
 # MCP-generated links (chart previews, SQL Lab URLs) resolve correctly:
-MCP_SERVICE_URL = "https://superset.example.com"
+WEBDRIVER_BASEURL_USER_FRIENDLY = "https://superset.example.com"
 ```
 
 **Start both processes:**
@@ -1097,7 +1097,7 @@ supersetMcp:
 
 configOverrides:
   mcp: |
-    MCP_SERVICE_URL = "https://superset.example.com"
+    WEBDRIVER_BASEURL_USER_FRIENDLY = "https://superset.example.com"
     MCP_STORE_CONFIG = {
         "enabled": True,
         # CACHE_REDIS_URL is set earlier in the generated config from the
@@ -1141,7 +1141,7 @@ All MCP settings go in `superset_config.py`. Defaults are defined in `superset/m
 | -------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `MCP_SERVICE_HOST`   | `"localhost"` | Host the MCP server binds to                                                                                                                                                                                                                                                 |
 | `MCP_SERVICE_PORT`   | `5008`        | Port the MCP server binds to                                                                                                                                                                                                                                                 |
-| `MCP_SERVICE_URL`    | `None`        | Public base URL for MCP-generated links (set this when behind a reverse proxy)                                                                                                                                                                                               |
+| `WEBDRIVER_BASEURL_USER_FRIENDLY` | `"http://0.0.0.0:8080/"` | Base URL used for links the MCP tools return (chart previews, SQL Lab URLs); set it to the public URL when behind a reverse proxy |
 | `MCP_DEBUG`          | `False`       | Enable debug logging                                                                                                                                                                                                                                                         |
 | `MCP_DEV_USERNAME`   | --            | Superset username for development mode (no auth)                                                                                                                                                                                                                             |
 | `MCP_STATELESS_HTTP` | `True`        | Streamable-HTTP session mode. `True` gives each request a fresh, ephemeral transport, torn down as soon as that request completes; a client disconnecting mid-tool-call can crash not just its own session but other concurrent sessions on the same worker. `False` keeps the transport alive for the session's lifetime, avoiding that crash, but requires session-affinity routing on `Mcp-Session-Id` for multi-pod deployments (see [Multi-Pod (Kubernetes)](#multi-pod-kubernetes)). |
@@ -1149,7 +1149,7 @@ All MCP settings go in `superset_config.py`. Defaults are defined in `superset/m
 | `MCP_CANVAS_AGENT_PUBLISH` | `True` | Whether agents may publish canvas drafts. `False` removes `commit_canvas_draft`, so drafts are published from the canvas page. |
 | `MCP_DISABLED_TOOLS` | `set()`       | Set of tool names to remove from the MCP server at startup. Disabled tools are never advertised to AI clients during tool discovery. Useful when a custom extension tool should replace a built-in Superset tool. See [Disabling built-in tools](#disabling-built-in-tools). |
 | `MCP_STRUCTURED_OUTPUT_ENABLED` | `False` | Advertise native tool `outputSchema` metadata and return matching `structuredContent`. The text-only default supports clients and transport bridges that cannot encode structured results. Enable only after validating every MCP client and bridge used by the deployment. |
-| `MCP_DISABLED_CHART_PLUGINS` | `frozenset()` | Set of chart type plugin names (e.g. `"handlebars"`) to hide from `generate_chart`. Does not affect `get_chart_type_schema`. See [Disabling chart type plugins](#disabling-chart-type-plugins). |
+| `MCP_DISABLED_CHART_PLUGINS` | `frozenset()` | Set of chart type plugin names (e.g. `"handlebars"`) to hide from `generate_chart` and `get_chart_type_schema`, which returns a `DISABLED_CHART_TYPE` error for them. See [Disabling chart type plugins](#disabling-chart-type-plugins). |
 | `MCP_CHART_PLUGIN_ENABLED_FUNC` | `None`        | Callable `(chart_type: str) -> bool` evaluated per registry lookup for dynamic enable/disable decisions. Takes precedence over `MCP_DISABLED_CHART_PLUGINS` when set. See [Disabling chart type plugins](#disabling-chart-type-plugins). |
 
 ### Authentication
@@ -1967,7 +1967,7 @@ Set `MCP_DISABLED_CHART_PLUGINS` in your `superset_config.py` to a set of chart 
 MCP_DISABLED_CHART_PLUGINS = {"handlebars"}
 ```
 
-Disabled chart types stay registered but are filtered out at lookup time: they're never listed in `generate_chart`'s supported chart types, and `generate_chart` calls for them are rejected. `get_chart_type_schema` consults its own static schema/example map rather than the registry filter, so a disabled chart type's schema remains queryable through that tool even though `generate_chart` will reject it.
+Disabled chart types stay registered but are filtered out at lookup time: they're never listed in `generate_chart`'s supported chart types, `generate_chart` calls for them are rejected, and `get_chart_type_schema` returns a `DISABLED_CHART_TYPE` error listing the enabled chart types instead of a schema.
 
 ### Dynamic predicate
 
