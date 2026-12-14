@@ -1176,6 +1176,28 @@ def is_uuid_native_type(native_type: Optional[str]) -> bool:
     )
 
 
+def needs_string_cast_for_like(
+    generic_type: Optional[utils.GenericDataType],
+    native_type: Optional[str],
+    sqla_type: Any,
+) -> bool:
+    """
+    Return True if a column must be cast to a string before LIKE/ILIKE.
+
+    Non-string columns always need the cast. Native UUID columns (see issue
+    #41795) and TIME columns report ``GenericDataType.STRING`` but are
+    rejected by LIKE/ILIKE without a cast on engines such as PostgreSQL
+    (``operator does not exist: time ~~* unknown``). TIME is recognized by its
+    SQLAlchemy type, so an adhoc column that refers to a TIME dataset column,
+    which has no native type here, is caught too.
+    """
+    return (
+        generic_type != utils.GenericDataType.STRING
+        or is_uuid_native_type(native_type)
+        or isinstance(sqla_type, sa.types.Time)
+    )
+
+
 def convert_uuids(obj: Any) -> Any:
     """
     Convert UUID objects to str so we can use yaml.safe_dump
@@ -4809,6 +4831,46 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             )
 
     @staticmethod
+    def _week_join_key(value: Any, time_grain: str) -> str:
+        """
+        Return the week join key for ``value`` under a Week grain.
+
+        The key is formatted from the value's grain bucket date, not the
+        value itself. ``%U``/``%W`` number the days before the year's
+        first Sunday/Monday as week 00 of the new year, but those days
+        belong to the previous year's last bucket (for week-starting
+        grains) or the new year's first bucket (for week-ending grains,
+        via the trailing Dec 29-31 days). Keying a shifted date directly
+        therefore produces a week-00 key that no bucket row ever carries,
+        and the year-boundary comparison value silently joins to nothing.
+        Bucket-aligned values are their own bucket date, so this only
+        changes keys in those boundary windows. The bucket step is done
+        on the wall-clock value so tz-aware timestamps key by calendar
+        day across DST transitions.
+        """
+        if time_grain == TimeGrain.WEEK_STARTING_SUNDAY:
+            fmt, delta = "%Y-W%U", -((value.weekday() - 6) % 7)
+        elif time_grain == TimeGrain.WEEK_ENDING_SATURDAY:
+            fmt, delta = "%Y-W%U", (5 - value.weekday()) % 7
+        elif time_grain == TimeGrain.WEEK_ENDING_SUNDAY:
+            fmt, delta = "%Y-W%W", (6 - value.weekday()) % 7
+        else:  # WEEK and WEEK_STARTING_MONDAY
+            fmt, delta = "%Y-W%W", -value.weekday()
+
+        # Bucket arithmetic must be wall-clock: on tz-aware values a
+        # timedelta counts 24-hour periods rather than calendar days, so
+        # a week containing a DST change lands an hour short and keys
+        # into the previous week.
+        naive = value.replace(tzinfo=None) if getattr(value, "tzinfo", None) else value
+        try:
+            bucket = naive + timedelta(days=delta)
+        except (OverflowError, ValueError):
+            # Bucket date is outside the representable range (e.g. the
+            # first days of year 1); keep the direct key for those values.
+            bucket = value
+        return bucket.strftime(fmt)
+
+    @staticmethod
     def generate_join_column(
         row: pd.Series,
         column_index: int,
@@ -4825,18 +4887,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 else:
                     value = value + DateOffset(**normalize_time_delta(time_offset))
 
-            if time_grain in (
-                TimeGrain.WEEK_STARTING_SUNDAY,
-                TimeGrain.WEEK_ENDING_SATURDAY,
-            ):
-                return value.strftime("%Y-W%U")
-
-            if time_grain in (
-                TimeGrain.WEEK,
-                TimeGrain.WEEK_STARTING_MONDAY,
-                TimeGrain.WEEK_ENDING_SUNDAY,
-            ):
-                return value.strftime("%Y-W%W")
+            if time_grain in WEEK_GRAINS:
+                return ExploreMixin._week_join_key(value, time_grain)
 
             if time_grain == TimeGrain.MONTH:
                 return value.strftime("%Y-%m")
@@ -5470,6 +5522,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         from_sql = _normalize_mssql_virtual_dataset_sql(
             from_sql, parsed_script, self.db_engine_spec.engine
         )
+
+        # Give unaliased expressions the name the engine reported for them
+        # (e.g. Trino's ``_col0``), so the outer query can reference the
+        # dataset columns synced from those names.
+        from_sql = self.db_engine_spec.alias_unnamed_projections(from_sql)
 
         cte = self.db_engine_spec.get_cte_query(from_sql)
         from_clause = (
@@ -8650,16 +8707,20 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         utils.FilterOperator.NOT_LIKE,
                         utils.FilterOperator.NOT_ILIKE,
                     }:
-                        # Native UUID columns report GenericDataType.STRING but
-                        # reject LIKE/ILIKE without a cast (see issue #41795)
-                        needs_string_cast_for_like: bool = (
-                            target_generic_type != GenericDataType.STRING
-                            or is_uuid_native_type(col_type)
+                        # An adhoc column has no native type here, so fall
+                        # back to the SQLAlchemy type of the expression, which
+                        # carries the dataset column's type when it refers to one.
+                        like_sqla_type = (
+                            col_spec.sqla_type
+                            if col_spec
+                            else getattr(sqla_col, "type", None)
                         )
                         # NULL rows are identified on the column itself, not on
                         # its string cast.
                         null_check_col = sqla_col
-                        if needs_string_cast_for_like:
+                        if needs_string_cast_for_like(
+                            target_generic_type, col_type, like_sqla_type
+                        ):
                             sqla_col = sa.cast(sqla_col, sa.String)
 
                         if op == utils.FilterOperator.LIKE:
