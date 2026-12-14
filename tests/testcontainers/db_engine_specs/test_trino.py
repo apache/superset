@@ -24,7 +24,12 @@ Trino, despite sharing lineage with Presto, is not.
 from collections.abc import Iterator
 from datetime import datetime
 
+from threading import Event, Thread
+from typing import Any
+from unittest.mock import patch
+
 import pytest
+from cachelib import SimpleCache
 from sqlalchemy import (
     Column,
     create_engine,
@@ -37,6 +42,7 @@ from sqlalchemy import (
 from sqlalchemy.engine import Engine
 
 from superset.db_engine_specs.trino import TrinoEngineSpec
+from superset.models.core import Database
 from superset.sql.parse import Table
 from superset.utils.core import GenericDataType
 
@@ -141,3 +147,78 @@ def test_epoch_templates_keep_subsecond_and_pre_epoch_values(
     )
     with engine.connect() as conn:
         assert conn.execute(text(sql)).scalar() == expected
+
+def test_stop_cancels_a_trino_chart_while_execute_is_blocked(engine: Engine) -> None:
+    """Observe the real Trino query reach ADMINISTRATIVELY_KILLED after Stop."""
+    from superset.db_engine_specs.exceptions import SupersetDBAPIProgrammingError
+    from superset.tasks.query_cancel import (
+        _cancel_id_sink,
+        _registry_key,
+        cancel_chart_query_for_user,
+        cancellable_chart_query,
+        capture_cancel_id,
+        ChartQueryStoppedError,
+        CursorPhase,
+    )
+    from tests.integration_tests.test_app import app
+
+    database = Database(
+        id=35347,
+        database_name="trino-cancel",
+        sqlalchemy_uri=engine.url.render_as_string(hide_password=False),
+    )
+    cache = SimpleCache()
+    published = Event()
+    query_ids: list[str] = []
+    stopped: list[bool] = []
+
+    def stop() -> None:
+        if published.wait(20):
+            with app.app_context():
+                stopped.append(cancel_chart_query_for_user("trino-run"))
+
+    with (
+        app.test_request_context(),
+        patch("superset.utils.core.get_user_id", return_value=42),
+        patch("superset.extensions.cache_manager._chart_query_cancel_cache", cache),
+        patch("superset.daos.database.DatabaseDAO.find_by_id", return_value=database),
+        cancellable_chart_query("trino-run", database),
+    ):
+        sink = _cancel_id_sink.get()
+        assert sink is not None
+
+        def notify(cursor: Any, db: Database, phase: CursorPhase) -> None:
+            sink(cursor, db, phase)
+            if phase == CursorPhase.SUBMITTED:
+                query_ids.append(cursor.query_id)
+                published.set()
+
+        stopper = Thread(target=stop)
+        stopper.start()
+        try:
+            with capture_cancel_id(notify):
+                with pytest.raises(
+                    (SupersetDBAPIProgrammingError, ChartQueryStoppedError),
+                    match="ADMINISTRATIVELY_KILLED|Query was stopped",
+                ):
+                    database.get_df(
+                        "SELECT sum(a.extendedprice * b.extendedprice) AS total "
+                        "FROM tpch.tiny.lineitem a CROSS JOIN tpch.tiny.lineitem b"
+                    )
+        finally:
+            stopper.join(25)
+
+    assert not stopper.is_alive()
+    assert stopped == [True]
+    assert len(query_ids) == 1
+    assert cache.get(_registry_key(42, "trino-run")) is None
+    with engine.connect() as connection:
+        state, error_code = connection.execute(
+            text(
+                "SELECT state, error_code FROM system.runtime.queries "
+                "WHERE query_id = :query_id"
+            ),
+            {"query_id": query_ids[0]},
+        ).one()
+    assert state == "FAILED"
+    assert error_code == "ADMINISTRATIVELY_KILLED"

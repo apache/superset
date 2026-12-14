@@ -30,8 +30,9 @@ the warehouse query kept running. This module adds the missing seam:
 
 Engines that expose a cancel id before execution are captured when the cursor
 opens; engines that expose it only once a statement is submitted (Impala) are
-captured after each submission. Engines that expose none capture nothing and are
-simply not cancellable (the abort still frees the task).
+captured after each submission. For blocking drivers that expose an id during
+execution (Trino), ``execute_with_cancel_id`` publishes it while execute waits.
+Engines that expose none capture nothing and are simply not cancellable.
 
 The same seam backs Explore's Stop button on the *synchronous* path. There the
 cancel has to arrive on a different request (and likely a different worker) than
@@ -47,7 +48,8 @@ from __future__ import annotations
 
 import logging
 from contextlib import closing, contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
+from threading import Event, Thread
 from typing import Any, Callable, cast, Iterator, TYPE_CHECKING
 
 from flask import current_app
@@ -187,6 +189,63 @@ def notify_cursor(
         raise
     except Exception:  # noqa: BLE001 pylint: disable=broad-except
         logger.warning("Cancel-id capture failed", exc_info=True)
+
+
+def execute_with_cancel_id(cursor: Any, sql: str, database: "Database") -> None:
+    """Publish a late engine cancel id while the driver's execute is blocked.
+
+    Only engines explicitly supporting concurrent id reads use a watcher, and
+    only when a chart cancellation sink is active. Execution stays on the caller's
+    thread. The watcher inherits its Flask and execution context, and is joined
+    before the caller can send any further cursor notifications or release it.
+    """
+    spec = database.db_engine_spec
+    if _cancel_id_sink.get() is None or not spec.has_query_id_during_execute:
+        spec.execute(cursor, sql, database)
+        return
+
+    # A reused cursor still names the preceding statement until the driver
+    # submits this one. Never publish that finished statement as the live one.
+    try:
+        previous_id = capture_cancel_query_id(database, cursor)
+    except Exception:  # noqa: BLE001 pylint: disable=broad-except
+        logger.warning("Cancel-id capture failed", exc_info=True)
+        spec.execute(cursor, sql, database)
+        return
+    finished = Event()
+
+    stopped: list[Exception] = []
+
+    def watch() -> None:
+        while not finished.wait(0.1):
+            try:
+                cancel_id = capture_cancel_query_id(database, cursor)
+                if cancel_id is not None and cancel_id != previous_id:
+                    notify_cursor(cursor, database, CursorPhase.SUBMITTED)
+                    return
+            except (ChartQueryAbortedError, ChartQueryStoppedError) as ex:
+                # The sink cancelled the operation after an early Stop/abort.
+                # Propagate on the execution thread once the driver unblocks.
+                stopped.append(ex)
+                return
+            except Exception:  # noqa: BLE001 pylint: disable=broad-except
+                logger.warning("Cancel-id capture failed", exc_info=True)
+                return
+
+    watcher = Thread(
+        target=copy_context().run,
+        args=(watch,),
+        name="chart-query-cancel",
+    )
+    watcher.start()
+    try:
+        spec.execute(cursor, sql, database)
+    finally:
+        # No notification may outlive the statement or race handle retirement.
+        finished.set()
+        watcher.join()
+        if stopped:
+            raise stopped[0]
 
 
 @contextmanager

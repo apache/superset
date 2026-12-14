@@ -519,6 +519,11 @@ tutorial dashboard to see the four charts side by side and compare the different
 
 ### Stopping chart queries
 
+For authenticated Explore users, **Stop** also cancels a running Trino query in
+the database, including when Stop is pressed before Trino assigns its query ID.
+The Trino connection must have permission to call `system.runtime.kill_query`.
+Closing the browser tab is not a substitute for pressing **Stop**.
+
 In Explore, a mouse, touch, pen, or Enter/Space key press that starts on **Stop** will not
 update the chart if the query finishes while the button is held, including when
 the browser delivers the release click without pointer metadata. With multiple touch

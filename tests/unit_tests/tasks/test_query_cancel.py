@@ -1680,14 +1680,10 @@ class _FakeTrinoCursor:
         return [("user-row",)]
 
 
-def test_engine_with_an_id_only_after_execute_is_unchanged(
+def test_trino_publishes_its_id_after_a_fast_execute(
     mocker: MockerFixture, task_context: tuple[TaskContext, list[dict[str, Any]]]
 ) -> None:
-    """Trino's id is read when the cursor opens, as before, so it is never found.
-
-    Engines that expose the id before execution are never read after it, so the
-    task stays non-abortable, as it was.
-    """
+    """A statement that finishes before the polling tick still publishes its id."""
     from superset.db_engine_specs.trino import TrinoEngineSpec
     from superset.tasks.async_queries import _capture_query_cancellation
 
@@ -1714,7 +1710,272 @@ def test_engine_with_an_id_only_after_execute_is_unchanged(
 
     assert df["v"].tolist() == ["user-row"]
     assert cursor.query_id is not None
-    assert get_cancel_query_id.call_count == 1
-    assert get_cancel_query_id.spy_return is None
-    assert ctx._abort_handlers == []
-    assert writes == []
+    assert get_cancel_query_id.call_count >= 2
+    assert get_cancel_query_id.spy_return == cursor.query_id
+    assert len(ctx._abort_handlers) == 1
+    assert _persisted(writes) == [cursor.query_id, None]
+
+
+class _BlockingTrinoCursor(_FakeTrinoCursor):
+    """Expose each id while execute waits for a controlled release."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = threading.Event()
+        self.finished = threading.Event()
+        self.before_id: Callable[[], None] = lambda: None
+        self.statements: list[str] = []
+        self.executing_thread: int | None = None
+
+    def execute(self, sql: str) -> None:
+        self.executing_thread = threading.get_ident()
+        self.statements.append(sql)
+        self.before_id()
+        self.query_id = f"20261214_000000_{len(self.statements):05d}_abcde"
+        try:
+            assert self.release.wait(5), "The query was never cancelled"
+        finally:
+            self.finished.set()
+
+
+def _trino_database(mocker: MockerFixture, cursor: _FakeTrinoCursor) -> Database:
+    """Use the real chart execution path with a controllable Trino cursor."""
+    from superset.db_engine_specs.trino import TrinoEngineSpec
+
+    database = Database(
+        id=9, database_name="trino", sqlalchemy_uri="trino://user@trino:8080/hive"
+    )
+    mocker.patch.object(
+        Database,
+        "db_engine_spec",
+        new_callable=mocker.PropertyMock,
+        return_value=TrinoEngineSpec,
+    )
+    mocker.patch("superset.models.core.event_logger", new=MagicMock())
+    mocker.patch.object(database, "get_sqla_engine")
+    connection = mocker.patch.object(database, "get_raw_connection")
+    connection.return_value.__enter__.return_value.cursor.return_value = cursor
+    return database
+
+
+@pytest.mark.parametrize("early_stop", [False, True])
+def test_trino_stop_cancels_while_execute_is_blocked(
+    mocker: MockerFixture, early_stop: bool
+) -> None:
+    """Stop before or after id discovery kills the running statement."""
+    from superset.tasks.query_cancel import (
+        _registry_key,
+        cancel_chart_query_for_user,
+        cancellable_chart_query,
+        ChartQueryStoppedError,
+    )
+
+    cursor = _BlockingTrinoCursor()
+    database = _trino_database(mocker, cursor)
+    cache = _FakeCache()
+    published = threading.Event()
+    from superset.tasks.query_cancel import _StopSink
+
+    publish = _StopSink._publish
+
+    def publish_handle(sink: Any, cur: Any) -> None:
+        publish(sink, cur)
+        published.set()
+
+    mocker.patch.object(_StopSink, "_publish", publish_handle)
+    mocker.patch("superset.daos.database.DatabaseDAO.find_by_id", return_value=database)
+    cancelled: list[str] = []
+
+    def cancel(db: Database, cancel_id: str, *args: Any, **kwargs: Any) -> bool:
+        assert db is database
+        assert not cursor.finished.is_set()
+        cancelled.append(cancel_id)
+        cursor.release.set()
+        return True
+
+    mocker.patch("superset.tasks.query_cancel.cancel_chart_query", side_effect=cancel)
+    with _registry_env(42, cache):
+        if early_stop:
+
+            def stop_before_id() -> None:
+                cancel_chart_query_for_user("run")
+
+            cursor.before_id = stop_before_id
+            stopper = None
+        else:
+
+            def stop() -> None:
+                assert published.wait(5)
+                cancel_chart_query_for_user("run")
+
+            stopper = threading.Thread(target=stop)
+            stopper.start()
+        try:
+            with cancellable_chart_query("run", database):
+                if early_stop:
+                    with pytest.raises(ChartQueryStoppedError):
+                        database.get_df("SELECT 'user-row' AS v; SELECT 'never'")
+                else:
+                    database.get_df("SELECT 'user-row' AS v")
+        finally:
+            cursor.release.set()
+            if stopper is not None:
+                stopper.join(5)
+                assert not stopper.is_alive()
+
+    assert cancelled == [cursor.query_id]
+    assert len(cursor.statements) == 1
+    assert cursor.executing_thread == threading.get_ident()
+    assert _registry_key(42, "run") not in cache.store
+    assert not any(t.name == "chart-query-cancel" for t in threading.enumerate())
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_trino_watcher_stops_when_execute_ends_without_an_id(
+    mocker: MockerFixture, failure: bool
+) -> None:
+    """Success and driver failure both join a watcher that captured nothing."""
+    from superset.tasks.query_cancel import execute_with_cancel_id
+
+    cursor = _FakeTrinoCursor()
+    database = _trino_database(mocker, cursor)
+    execute = mocker.patch.object(database.db_engine_spec, "execute")
+    if failure:
+        execute.side_effect = RuntimeError("driver failed")
+    sink = MagicMock()
+    with capture_cancel_id(sink):
+        if failure:
+            with pytest.raises(RuntimeError, match="driver failed"):
+                execute_with_cancel_id(cursor, "SELECT 1", database)
+        else:
+            execute_with_cancel_id(cursor, "SELECT 1", database)
+    sink.assert_not_called()
+    assert not any(t.name == "chart-query-cancel" for t in threading.enumerate())
+
+
+def test_trino_without_a_sink_creates_no_watcher(mocker: MockerFixture) -> None:
+    """Ordinary callers retain the direct execution path."""
+    from superset.tasks.query_cancel import execute_with_cancel_id
+
+    cursor = _FakeTrinoCursor()
+    database = _trino_database(mocker, cursor)
+    watcher = mocker.patch("superset.tasks.query_cancel.Thread")
+    execute_with_cancel_id(cursor, "SELECT 1", database)
+    assert cursor.query_id is not None
+    watcher.assert_not_called()
+
+
+def test_trino_watcher_preserves_flask_identity_and_execution_context(
+    mocker: MockerFixture,
+) -> None:
+    """The sink runs with the caller's app, user and ContextVar values."""
+    from contextvars import ContextVar
+
+    from flask import Flask, g
+
+    from superset.tasks.query_cancel import execute_with_cancel_id
+
+    cursor = _BlockingTrinoCursor()
+    database = _trino_database(mocker, cursor)
+    marker: ContextVar[str] = ContextVar("trino_test_marker")
+    app = Flask(__name__)
+    observed: list[tuple[int, str, Any, Database, CursorPhase]] = []
+
+    def sink(cur: Any, db: Database, phase: CursorPhase) -> None:
+        try:
+            observed.append((g.user.id, marker.get(), cur, db, phase))
+        finally:
+            cursor.release.set()
+
+    with app.test_request_context():
+        g.user = SimpleNamespace(id=42)
+        token = marker.set("request")
+        try:
+            with capture_cancel_id(sink):
+                execute_with_cancel_id(cursor, "SELECT 1", database)
+        finally:
+            marker.reset(token)
+    assert cursor.finished.is_set()
+    assert observed == [(42, "request", cursor, database, CursorPhase.SUBMITTED)]
+
+
+def test_trino_reused_cursor_never_publishes_the_previous_statement(
+    mocker: MockerFixture,
+) -> None:
+    """A previous id remains visible until the next statement is submitted."""
+    from superset.tasks.query_cancel import execute_with_cancel_id
+
+    cursor = _BlockingTrinoCursor()
+    database = _trino_database(mocker, cursor)
+    ids: list[str | None] = []
+
+    def sink(cur: Any, db: Database, phase: CursorPhase) -> None:
+        ids.append(cur.query_id)
+        cursor.release.set()
+
+    with capture_cancel_id(sink):
+        execute_with_cancel_id(cursor, "SELECT 1", database)
+        previous_id = cursor.query_id
+        cursor.release.clear()
+        cursor.finished.clear()
+        observed_stale_id = threading.Event()
+        capture = database.db_engine_spec.get_cancel_query_id
+
+        def read_id(cur: Any, query: Any) -> str | None:
+            result = capture(cur, query)
+            if threading.get_ident() != cursor.executing_thread:
+                observed_stale_id.set()
+            return result
+
+        mocker.patch.object(database.db_engine_spec, "get_cancel_query_id", read_id)
+
+        def delay_submission() -> None:
+            assert observed_stale_id.wait(5)
+            assert cursor.query_id == previous_id
+
+        cursor.before_id = delay_submission
+        execute_with_cancel_id(cursor, "SELECT 2", database)
+
+    assert ids == [previous_id, cursor.query_id]
+    assert ids[0] != ids[1]
+
+
+def test_trino_async_abort_cancels_the_blocked_statement(
+    mocker: MockerFixture, task_context: tuple[TaskContext, list[dict[str, Any]]]
+) -> None:
+    """An accepted task abort is honored when Trino publishes its late id."""
+    from superset.tasks.async_queries import _capture_query_cancellation
+
+    ctx, writes = task_context
+    cursor = _BlockingTrinoCursor()
+    database = _trino_database(mocker, cursor)
+    cursor.before_id = ctx._on_abort_detected
+
+    def cancel(*args: Any, **kwargs: Any) -> bool:
+        cursor.release.set()
+        return True
+
+    cancelled = mocker.patch(
+        "superset.tasks.async_queries.cancel_chart_query", side_effect=cancel
+    )
+    with pytest.raises(ChartQueryAbortedError):
+        with _capture_query_cancellation(_chart_query(database)):
+            database.get_df("SELECT 'user-row' AS v; SELECT 'never'")
+
+    assert len(cursor.statements) == 1
+    cancelled.assert_called_once_with(database, cursor.query_id, ANY)
+    assert _persisted(writes)[-1] is None
+    assert not any(t.name == "chart-query-cancel" for t in threading.enumerate())
+
+
+def test_postgres_with_a_sink_creates_no_watcher(mocker: MockerFixture) -> None:
+    """Engines with pre-execution handles retain their execution path."""
+    from superset.tasks.query_cancel import execute_with_cancel_id
+
+    database = MagicMock(db_engine_spec=PostgresEngineSpec)
+    cursor = MagicMock()
+    watcher = mocker.patch("superset.tasks.query_cancel.Thread")
+    with capture_cancel_id(MagicMock()):
+        execute_with_cancel_id(cursor, "SELECT 1", database)
+    cursor.execute.assert_called_once_with("SELECT 1")
+    watcher.assert_not_called()

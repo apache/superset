@@ -116,6 +116,7 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
     supports_grouping_sets = True
     # The client sets queryId after its first request, then blocks in
     # execute() until rows arrive or the query ends.
+    has_query_id_before_execute = False
     has_query_id_during_execute = True
 
     # Dynamic connection ("new") form. Trino's SQLAlchemy dialect registers a
