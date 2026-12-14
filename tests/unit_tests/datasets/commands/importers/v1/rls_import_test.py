@@ -224,7 +224,10 @@ def test_missing_rule_message_explains_the_fresh_instance_order(
 
     assert excinfo.value.status == 400
     assert "MISSING_RLS" in excinfo.value.message
-    assert "placeholder virtual dataset (`SELECT 1` works)" in excinfo.value.message
+    assert (
+        "placeholder virtual dataset on any database (for example `SELECT 1`)"
+        in excinfo.value.message
+    )
 
 
 def test_names_differing_only_in_case_are_reported(

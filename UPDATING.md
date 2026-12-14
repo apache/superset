@@ -168,10 +168,10 @@ assists people when migrating to a new version.
     for example when copying a production dashboard into a development
     instance. Create rules with those names first, or remove the names from
     `rls_filters`. A rule needs a dataset when it is created, and its clause
-    applies to that dataset right away, so on an instance where none of the
-    bundle's datasets exist yet: create the rule with a placeholder virtual
-    dataset (`SELECT 1` works), import the bundle, then edit the rule to remove
-    the placeholder.
+    applies to that dataset right away. If none of the bundle's datasets exist
+    yet, create the rule with a placeholder virtual dataset on any database
+    (for example `SELECT 1`), import the bundle, then remove the placeholder
+    from the rule.
   - Adding a link requires `can_write` on Row Level Security (Admin only by
     default) and access to the dataset and to the rule's other datasets.
     Re-importing a dataset that is already linked needs neither.
@@ -179,10 +179,14 @@ assists people when migrating to a new version.
     rule without subjects, or if the dataset is already linked to a rule with
     the same group key that the bundle does not name, since rules in one group
     are ORed. Re-importing a dataset that is already linked skips these checks.
-  - As with `folders`, Superset releases without this change reject the affected
-    `datasets/` files (`Unknown field: rls_filters`). Importing them there with
-    `ignore_unknown_fields` drops the field, and the datasets are imported
-    without their RLS links: link them by hand.
+  - Older Superset versions that do not recognize `rls_filters` reject the
+    entire bundle if even one dataset YAML file contains the field. This also
+    affects database exports. Releases predating [#46876](https://github.com/apache/superset/pull/46876)
+    do not support `ignore_unknown_fields`. To import a bundle on those
+    releases, manually remove `rls_filters` from every affected file under
+    `datasets/` first. On versions that support `ignore_unknown_fields`,
+    enabling it drops the unrecognized field. In either case, recreate the
+    RLS links by hand before granting access to the imported datasets.
 
 - [46163](https://github.com/apache/superset/pull/46163): Deleting a user who has
   created or changed anything no longer fails with a foreign key error, from the

@@ -614,9 +614,10 @@ def _find_rls_filters(table_name: str, names: set[str]) -> list[RowLevelSecurity
             message + "Create rules with these names before importing, or remove "
             "them from `rls_filters` in the dataset file. A rule needs a dataset "
             "when it is created, and its clause applies to that dataset right "
-            "away: if none of the bundle's datasets exist here yet, create the "
-            "rule with a placeholder virtual dataset (`SELECT 1` works), import "
-            "the bundle, then edit the rule to remove the placeholder."
+            "away. If none of the bundle's datasets exist here yet, create the "
+            "rule with a placeholder virtual dataset on any database (for "
+            "example `SELECT 1`), import the bundle, then remove the placeholder "
+            "from the rule."
         )
     return rls_filters
 
