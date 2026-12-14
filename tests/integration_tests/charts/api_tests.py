@@ -3542,7 +3542,6 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
             db.session.query(Slice).filter(Slice.slice_name == "chart with tag").first()
         )
 
-        # get existing tag and add a new one
         new_tags = [tag.id for tag in chart.tags if tag.type == TagType.custom]
         new_tags.pop()
 

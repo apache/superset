@@ -385,7 +385,6 @@ def mock_datasource(mocker: MockerFixture) -> MagicMock:
     """
     datasource = mocker.Mock()
 
-    # Create dimensions
     time_dim: Dimension = Dimension(
         id="orders.order_date",
         name="order_date",
@@ -408,7 +407,6 @@ def mock_datasource(mocker: MockerFixture) -> MagicMock:
         definition="region",
     )
 
-    # Create metrics
     sales_metric = Metric(
         id="orders.total_sales",
         name="total_sales",
@@ -424,7 +422,6 @@ def mock_datasource(mocker: MockerFixture) -> MagicMock:
         description="Order count",
     )
 
-    # Create semantic view implementation
     implementation = MockSemanticView(
         dimensions={time_dim, category_dim, region_dim},
         metrics={sales_metric, count_metric},
@@ -2449,7 +2446,6 @@ def test_get_results_without_time_offsets(
     # Call get_results
     result = get_results(query_object)
 
-    # Verify result is a QueryResult
     assert result.df is not None
     assert "SQL" in result.query
 
@@ -2639,7 +2635,6 @@ def test_get_results_with_multiple_time_offsets(
         }
     )
 
-    # Mock results
     mock_main_result = SemanticResult(
         requests=[SemanticRequest(type="SQL", definition="MAIN QUERY")],
         results=pa.Table.from_pandas(main_df.copy()),
@@ -2757,7 +2752,6 @@ def test_get_results_with_empty_offset_result(
     # Empty offset result
     offset_df = pd.DataFrame()
 
-    # Mock results
     mock_main_result = SemanticResult(
         requests=[SemanticRequest(type="SQL", definition="MAIN QUERY")],
         results=pa.Table.from_pandas(main_df.copy()),
@@ -2819,7 +2813,6 @@ def test_get_results_with_partial_offset_match(
         }
     )
 
-    # Mock results
     mock_main_result = SemanticResult(
         requests=[SemanticRequest(type="SQL", definition="MAIN QUERY")],
         results=pa.Table.from_pandas(main_df.copy()),
@@ -2834,7 +2827,6 @@ def test_get_results_with_partial_offset_match(
         side_effect=[mock_main_result, mock_offset_result]
     )
 
-    # Create query object
     query_object = ValidatedQueryObject(
         datasource=mock_datasource,
         from_dttm=datetime(2025, 10, 15),
@@ -2848,7 +2840,6 @@ def test_get_results_with_partial_offset_match(
     # Call get_results
     result = get_results(query_object)
 
-    # Verify DataFrame structure
     expected_df = pd.DataFrame(
         {
             "category": ["Electronics", "Books", "Clothing"],
@@ -2884,7 +2875,6 @@ def test_get_results_with_multiple_dimensions(
         }
     )
 
-    # Mock results
     mock_main_result = SemanticResult(
         requests=[SemanticRequest(type="SQL", definition="MAIN QUERY")],
         results=pa.Table.from_pandas(main_df.copy()),
@@ -4191,14 +4181,12 @@ def test_get_filters_from_query_object_with_filter_loop(
     """
     Test _get_filters_from_query_object processes filter array correctly.
     """
-    # Create dimensions
     time_dim: Dimension = Dimension(
         "order_date", "order_date", pa.utf8(), "order_date", "Date"
     )
     category_dim = Dimension("category", "category", pa.utf8(), "category", "Category")
     all_dimensions = {"order_date": time_dim, "category": category_dim}
 
-    # Create mock query object with filters
     query_object = mocker.Mock()
     query_object.granularity = "order_date"
     query_object.from_dttm = datetime(2025, 10, 15)
@@ -4265,14 +4253,12 @@ def test_get_group_limit_filters_with_filter_loop(
     """
     Test _get_group_limit_filters processes filter array correctly.
     """
-    # Create dimensions
     time_dim: Dimension = Dimension(
         "order_date", "order_date", pa.utf8(), "order_date", "Date"
     )
     category_dim = Dimension("category", "category", pa.utf8(), "category", "Category")
     all_dimensions = {"order_date": time_dim, "category": category_dim}
 
-    # Create mock query object with filters
     query_object = mocker.Mock()
     query_object.granularity = "order_date"
     query_object.inner_from_dttm = datetime(2025, 9, 22)
@@ -4298,7 +4284,6 @@ def test_get_group_limit_filters_with_filter_loop(
 
     result = _get_group_limit_filters(query_object, all_dimensions)
 
-    # Should have filters
     assert result is not None
     assert isinstance(result, set)
     # Check that we have a category filter
@@ -4403,7 +4388,6 @@ def test_get_filters_from_query_object_filter_returns_none(
     Test _get_filters_from_query_object when _convert_query_object_filter returns None.
     This covers the branch where the filter conversion fails and loop continues.
     """
-    # Create dimensions
     time_dim: Dimension = Dimension(
         "order_date", "order_date", pa.utf8(), "order_date", "Date"
     )
@@ -4457,14 +4441,12 @@ def test_get_group_limit_filters_filter_returns_none(
     Test _get_group_limit_filters when _convert_query_object_filter returns None.
     This covers the branch where the filter conversion fails and loop continues.
     """
-    # Create dimensions
     time_dim: Dimension = Dimension(
         "order_date", "order_date", pa.utf8(), "order_date", "Date"
     )
     category_dim = Dimension("category", "category", pa.utf8(), "category", "Category")
     all_dimensions = {"order_date": time_dim, "category": category_dim}
 
-    # Create mock query object with filters
     query_object = mocker.Mock()
     query_object.granularity = "order_date"
     query_object.inner_from_dttm = datetime(2025, 9, 22)
@@ -4490,7 +4472,6 @@ def test_get_group_limit_filters_filter_returns_none(
 
     result = _get_group_limit_filters(query_object, all_dimensions)
 
-    # Should have filters
     assert result is not None
     assert isinstance(result, set)
     # Check that we have a category filter
@@ -4547,7 +4528,6 @@ def test_get_group_limit_filters_granularity_missing_inner_from(
     Test _get_group_limit_filters with granularity but missing inner_from_dttm.
     Covers branch 704->729 where time_dimension exists but inner_from_dttm is None.
     """
-    # Create dimensions
     time_dim: Dimension = Dimension(
         "order_date", "order_date", pa.utf8(), "order_date", "Date"
     )
@@ -4578,7 +4558,6 @@ def test_get_group_limit_filters_granularity_missing_inner_to(
     Test _get_group_limit_filters with granularity but missing inner_to_dttm.
     Covers branch 704->729 where time_dimension exists but inner_to_dttm is None.
     """
-    # Create dimensions
     time_dim: Dimension = Dimension(
         "order_date", "order_date", pa.utf8(), "order_date", "Date"
     )
