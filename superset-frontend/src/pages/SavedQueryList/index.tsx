@@ -155,6 +155,7 @@ function SavedQueryList({
     state => state.user,
   );
   const canReadTag = findPermission('can_read', 'Tag', roles);
+  const canSqlLab = findPermission('can_sqllab', 'Superset', roles);
   const [queryCurrentlyDeleting, setQueryCurrentlyDeleting] =
     useState<SavedQueryObject | null>(null);
   const [savedQueryCurrentlyPreviewing, setSavedQueryCurrentlyPreviewing] =
@@ -251,17 +252,19 @@ function SavedQueryList({
     });
   }
 
-  subMenuButtons.push({
-    icon: <Icons.PlusOutlined iconSize="m" />,
-    name: t('Query'),
-    buttonStyle: 'primary',
-    'data-test': 'add-saved-query-button',
-    onClick: () => {
-      // React Router's basename already includes the application root; passing
-      // a relative path ensures correct navigation under subdirectory deployments.
-      history.push('/sqllab?new=true');
-    },
-  });
+  if (canSqlLab) {
+    subMenuButtons.push({
+      icon: <Icons.PlusOutlined iconSize="m" />,
+      name: t('Query'),
+      buttonStyle: 'primary',
+      'data-test': 'add-saved-query-button',
+      onClick: () => {
+        // React Router's basename already includes the application root; passing
+        // a relative path ensures correct navigation under subdirectory deployments.
+        history.push('/sqllab?new=true');
+      },
+    });
+  }
 
   menuData.buttons = subMenuButtons;
 
@@ -376,9 +379,13 @@ function SavedQueryList({
           },
         }: any) => (
           <ListViewTitleCell>
-            <Link to={`/sqllab?savedQueryId=${id}`} title={label}>
-              {label}
-            </Link>
+            {canSqlLab ? (
+              <Link to={`/sqllab?savedQueryId=${id}`} title={label}>
+                {label}
+              </Link>
+            ) : (
+              <span title={label}>{label}</span>
+            )}
           </ListViewTitleCell>
         ),
         id: 'label',
@@ -511,13 +518,14 @@ function SavedQueryList({
           const handleDelete = () => setQueryCurrentlyDeleting(original);
 
           const actions = [
-            canEdit && {
-              label: 'edit-action',
-              tooltip: t('Edit query'),
-              placement: 'bottom',
-              icon: 'EditOutlined',
-              onClick: handleEdit,
-            },
+            canEdit &&
+              canSqlLab && {
+                label: 'edit-action',
+                tooltip: t('Edit query'),
+                placement: 'bottom',
+                icon: 'EditOutlined',
+                onClick: handleEdit,
+              },
             {
               label: 'preview-action',
               tooltip: t('Query preview'),
@@ -563,7 +571,14 @@ function SavedQueryList({
         id: QueryObjectColumns.ChangedBy,
       },
     ],
-    [canDelete, canEdit, canExport, copyQueryLink, handleSavedQueryPreview],
+    [
+      canDelete,
+      canEdit,
+      canExport,
+      canSqlLab,
+      copyQueryLink,
+      handleSavedQueryPreview,
+    ],
   );
 
   const filters: ListViewFilters = useMemo(
@@ -700,7 +715,7 @@ function SavedQueryList({
           onHide={() => setSavedQueryCurrentlyPreviewing(null)}
           savedQuery={savedQueryCurrentlyPreviewing}
           queries={queries}
-          openInSqlLab={openInSqlLab}
+          openInSqlLab={canSqlLab ? openInSqlLab : undefined}
           show
         />
       )}

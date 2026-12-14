@@ -30,6 +30,7 @@ from flask import current_app
 from flask_caching import Cache
 from sqlalchemy.orm.session import Session
 
+from superset import security_manager
 from superset.charts.data.api import ChartDataRestApi
 from superset.charts.schemas import ChartDataQueryContextSchema
 from superset.commands.chart.data.get_data_command import ChartDataCommand
@@ -125,7 +126,18 @@ def _request(table: SqlaTable, queries: list[dict[str, Any]]) -> tuple[Any, Any]
     """Run one synchronous chart data request; return its log fields and body."""
     api = ChartDataRestApi()
     log: MagicMock = MagicMock()
-    with current_app.test_request_context("/api/v1/chart/data"):
+    with (
+        current_app.test_request_context("/api/v1/chart/data"),
+        # The response redaction checks "can view query on Dashboard" for the
+        # requesting user, and these requests run without one.
+        patch.object(
+            security_manager,
+            "can_access",
+            side_effect=lambda permission, view: (
+                (permission, view) == ("can_view_query", "Dashboard")
+            ),
+        ),
+    ):
         response = ChartDataRestApi._get_data_response.__wrapped__(
             api, _command(table, queries), add_extra_log_payload=log
         )

@@ -174,3 +174,11 @@ def test_connect_make_label_compatible(column_name: str, expected_result: str) -
 
     label = spec.make_label_compatible(column_name)
     assert label == expected_result
+
+
+def test_epoch_to_dttm() -> None:
+    from superset.db_engine_specs.drill import DrillEngineSpec as spec  # noqa: N813
+
+    # TO_DATE(<epoch ms>) returns a DATE and loses the time of day
+    assert spec.epoch_to_dttm().format(col="ts") == "TO_TIMESTAMP(ts)"
+    assert spec.epoch_ms_to_dttm().format(col="ts") == "TO_TIMESTAMP((ts/1000))"
