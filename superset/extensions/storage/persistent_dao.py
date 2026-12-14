@@ -374,8 +374,8 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
       arguments and query `db.session` directly, so `base_filter` does not
       apply to them. The ambient `persistent_state` accessors pass the id of
       the extension context they run in. The REST API passes the id from the
-      URL and, for shared requests, a `frontend_cap` that limits the call to
-      rows the frontend may reach (see `superset.extensions.storage.access`).
+      URL and, for shared requests, `from_rest=True`, which limits the call
+      to rows the frontend may reach (see `superset.extensions.storage.access`).
     * `find_all`/`find_one_or_none`/`filter_by`/`query`/`create`/`update`/
       `delete` (inherited from `BaseDAO`) — general-purpose DAO access for
       backend extension code that needs to enumerate or bulk-manage its own
@@ -401,22 +401,19 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         user_fk: int | None = None,
         resource_type: str | None = None,
         resource_uuid: str | None = None,
-        frontend_cap: str | None = None,
+        from_rest: bool = False,
     ) -> ExtensionStorage | None:
         """Return the raw storage entry. The value field may be encrypted.
 
-        :param frontend_cap: for a REST request on the shared scope, the
-            extension's cap; an entry the frontend may not read is then
-            reported as missing.
+        :param from_rest: True for a REST request on the shared scope; an
+            entry the frontend may not read is then reported as missing.
         """
         filters = _scope_filter(
             extension_id, key, user_fk, resource_type, resource_uuid
         )
-        if frontend_cap is not None:
+        if from_rest:
             filters.append(
-                ExtensionStorage.frontend_access.in_(
-                    levels_allowing(frontend_cap, write=False)
-                )
+                ExtensionStorage.frontend_access.in_(levels_allowing(write=False))
             )
         return db.session.query(ExtensionStorage).filter(and_(*filters)).first()
 
@@ -480,7 +477,7 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         resource_uuid: str | None = None,
         page: int = 0,
         page_size: int = 10,
-        frontend_cap: str | None = None,
+        from_rest: bool = False,
     ) -> tuple[list[ExtensionStorageListEntry], int]:
         """List entries in the given scope, most recently changed first.
 
@@ -497,9 +494,9 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         large) `value` column is fetched for any row, so an oversized
         request fails fast rather than reading data it will then reject.
 
-        :param frontend_cap: for a REST request on the shared scope, the
-            extension's cap; entries the frontend may not read are left out
-            of both the page and the count.
+        :param from_rest: True for a REST request on the shared scope;
+            entries the frontend may not read are left out of both the page
+            and the count.
         :returns: (entries, total_count). `entries[i].value` is the raw
             (decrypted) payload — see `ExtensionStorageListEntry`.
         :raises ExtensionStorageListPayloadTooLarge: if the requested page's
@@ -508,11 +505,9 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         filters = _list_scope_filter(
             extension_id, user_fk, resource_type, resource_uuid
         )
-        if frontend_cap is not None:
+        if from_rest:
             filters.append(
-                ExtensionStorage.frontend_access.in_(
-                    levels_allowing(frontend_cap, write=False)
-                )
+                ExtensionStorage.frontend_access.in_(levels_allowing(write=False))
             )
         base_query = db.session.query(ExtensionStorage).filter(and_(*filters))
         total_count = base_query.count()
@@ -569,15 +564,15 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         resource_uuid: str | None = None,
         encrypt: bool = False,
         frontend_access: str | None = None,
-        frontend_cap: str | None = None,
+        from_rest: bool = False,
     ) -> ExtensionStorage:
         """Upsert a storage entry.  Encrypts value when encrypt=True.
 
-        `frontend_access` is stored as given (default `"none"`) when
-        `frontend_cap` is None, i.e. for the extension's backend. For a REST
-        write on the shared scope, `frontend_cap` is the extension's cap: the
-        write is refused if the existing entry's effective access does not
-        allow it, and the stored value can only stay or narrow (see
+        `frontend_access` is stored as given (default `"none"`) for a write
+        from the extension's backend. For a REST write on the shared scope
+        (`from_rest=True`), the write is refused if the existing entry's
+        access does not allow it, and the stored value can only stay or
+        narrow (see
         `superset.extensions.storage.access.access_for_write`).
 
         The select-then-insert/update below is guarded by a distributed lock
@@ -623,7 +618,7 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
             ttl_seconds=SET_LOCK_TTL_SECONDS,
             extension_id=extension_id,
         ):
-            if frontend_cap is not None:
+            if from_rest:
                 # A REST request has read the metadata database before
                 # getting here (loading the user, at least). End that
                 # transaction so the select below is not answered from a
@@ -644,12 +639,12 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
             access = access_for_write(
                 frontend_access,
                 entry.frontend_access if entry is not None else None,
-                frontend_cap,
+                from_rest,
             )
             new_size = len(stored_value)
             existing_size = entry.value_size if entry is not None else 0
             _check_quota(extension_id, new_size, existing_size)
-            if entry is not None and frontend_cap is not None:
+            if entry is not None and from_rest:
                 # Repeat the access check in the UPDATE itself: under
                 # snapshot isolation the select above can return a value
                 # older than a backend write that took the row back.
@@ -659,7 +654,7 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
                         ExtensionStorage.id == entry.id,
                         ExtensionStorage.uuid == entry.uuid,
                         ExtensionStorage.frontend_access.in_(
-                            levels_allowing(frontend_cap, write=True)
+                            levels_allowing(write=True)
                         ),
                     )
                     .update(
@@ -754,14 +749,13 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         user_fk: int | None = None,
         resource_type: str | None = None,
         resource_uuid: str | None = None,
-        frontend_cap: str | None = None,
+        from_rest: bool = False,
     ) -> bool:
         """Delete a single entry by key. Returns True if a row was removed.
 
-        For a REST request on the shared scope, `frontend_cap` is the
-        extension's cap: an entry the frontend may not read is left alone
-        and reported as missing, and one it may read but not change raises
-        `ExtensionStorageAccessDenied`.
+        For a REST request on the shared scope (`from_rest=True`), an entry
+        the frontend may not read is left alone and reported as missing, and
+        one it may read but not change raises `ExtensionStorageAccessDenied`.
 
         A single row is all there ever is to remove: `set()` commits its
         upsert while still holding the extension-wide lock (see its
@@ -779,9 +773,9 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
             )
             .first()
         )
-        if entry is None or not check_delete(entry.frontend_access, frontend_cap):
+        if entry is None or not check_delete(entry.frontend_access, from_rest):
             return False
-        if frontend_cap is not None:
+        if from_rest:
             # Repeat the access check in the DELETE itself, so a backend
             # `set` that takes the row back after the select above is not
             # undone by this request.
@@ -790,9 +784,7 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
                 .filter(
                     ExtensionStorage.id == entry.id,
                     ExtensionStorage.uuid == entry.uuid,
-                    ExtensionStorage.frontend_access.in_(
-                        levels_allowing(frontend_cap, write=True)
-                    ),
+                    ExtensionStorage.frontend_access.in_(levels_allowing(write=True)),
                 )
                 .delete(synchronize_session="fetch")
             )

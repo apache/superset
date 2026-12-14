@@ -18,15 +18,13 @@
 
 The storage REST routes take the extension id from the URL, so a request
 cannot show which extension made it. What they serve of an extension's
-shared entries is therefore bounded twice, and the narrower bound wins:
+shared entries is therefore set per entry: `frontend_access`, which only the
+extension's backend can set or widen (`PersistentSetOptions` /
+`EphemeralSetOptions`, default `"none"`).
 
-* the extension's cap, `frontendSharedStorage.access` in its manifest;
-* the entry's own `frontend_access`, which only the extension's backend can
-  set or widen (`PersistentSetOptions` / `EphemeralSetOptions`, default
-  `"none"`).
-
-The DAOs take that cap as `frontend_cap`. `None` means the caller is the
-extension's backend, or a user-scoped request, and is not bounded here.
+The DAOs take `from_rest=True` for a REST request on the shared scope. The
+default, False, means the caller is the extension's backend, or a
+user-scoped request, and is not limited here.
 """
 
 from __future__ import annotations
@@ -55,16 +53,24 @@ class ExtensionStorageAccessDenied(SupersetGenericErrorException):
         )
 
 
-def narrower(first: str, second: str) -> FrontendAccess:
-    """The more restrictive of two access levels.
+def known(level: str | None) -> FrontendAccess:
+    """`level` if it is a known access level, else `"none"`, so a bad row
+    fails closed."""
+    for candidate in FRONTEND_ACCESS_LEVELS:
+        if level == candidate:
+            return candidate
+    return DEFAULT_FRONTEND_ACCESS
 
-    An unrecognised value counts as `"none"`, so a bad row fails closed.
-    """
-    levels = [
-        FRONTEND_ACCESS_LEVELS.index(level) if level in FRONTEND_ACCESS_LEVELS else 0
-        for level in (first, second)
+
+def narrower(first: str, second: str) -> FrontendAccess:
+    """The more restrictive of two access levels; unknown values count as
+    `"none"`."""
+    return FRONTEND_ACCESS_LEVELS[
+        min(
+            FRONTEND_ACCESS_LEVELS.index(known(first)),
+            FRONTEND_ACCESS_LEVELS.index(known(second)),
+        )
     ]
-    return FRONTEND_ACCESS_LEVELS[min(levels)]
 
 
 def allows(access: str, write: bool) -> bool:
@@ -74,42 +80,40 @@ def allows(access: str, write: bool) -> bool:
     return access in {"read", "readwrite"}
 
 
-def levels_allowing(frontend_cap: str, write: bool) -> list[FrontendAccess]:
-    """Row values whose effective access under `frontend_cap` permits the
-    operation, for filtering queries."""
-    return [
-        level
-        for level in FRONTEND_ACCESS_LEVELS
-        if allows(narrower(level, frontend_cap), write)
-    ]
+def levels_allowing(write: bool) -> list[FrontendAccess]:
+    """Row values that permit the operation over REST, for filtering
+    queries."""
+    return [level for level in FRONTEND_ACCESS_LEVELS if allows(level, write)]
 
 
 def access_for_write(
     frontend_access: str | None,
     current: str | None,
-    frontend_cap: str | None,
+    from_rest: bool,
 ) -> FrontendAccess:
     """The `frontend_access` a write stores, or raise if it may not write.
 
     :param frontend_access: what the caller asked for, if anything.
     :param current: the existing entry's value, or None for a new entry.
-    :param frontend_cap: the extension's cap for a REST request, or None
-        for a write from the extension's backend.
+    :param from_rest: True for a REST write on the shared scope, False for a
+        write from the extension's backend.
     :raises ExtensionStorageAccessDenied: if a REST write targets an entry
-        whose effective access does not permit writes.
+        whose access does not permit writes.
     """
-    if frontend_cap is None:
+    if not from_rest:
         # The backend sets the value outright, which also reclaims a key a
         # REST write created first.
-        return narrower(frontend_access or DEFAULT_FRONTEND_ACCESS, "readwrite")
-    limit = frontend_cap if current is None else narrower(current, frontend_cap)
+        return known(frontend_access or DEFAULT_FRONTEND_ACCESS)
+    # A new key created over REST is the frontend's until the backend writes
+    # it.
+    limit = "readwrite" if current is None else known(current)
     if not allows(limit, write=True):
         raise ExtensionStorageAccessDenied()
     # REST writes may keep or narrow the entry's access, never widen it.
     return narrower(frontend_access or limit, limit)
 
 
-def check_delete(current: str, frontend_cap: str | None) -> bool:
+def check_delete(current: str, from_rest: bool) -> bool:
     """Whether a delete may remove an entry whose access is `current`.
 
     Returns False, so the delete behaves as if the key were missing, when a
@@ -119,11 +123,8 @@ def check_delete(current: str, frontend_cap: str | None) -> bool:
     :raises ExtensionStorageAccessDenied: if a REST caller may read the entry
         but not change it.
     """
-    if frontend_cap is None:
+    if not from_rest or allows(current, write=True):
         return True
-    effective = narrower(current, frontend_cap)
-    if allows(effective, write=True):
-        return True
-    if allows(effective, write=False):
+    if allows(current, write=False):
         raise ExtensionStorageAccessDenied()
     return False

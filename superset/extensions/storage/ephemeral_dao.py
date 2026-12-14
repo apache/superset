@@ -37,7 +37,6 @@ from superset.extensions.storage.access import (
     allows,
     check_delete,
     DEFAULT_FRONTEND_ACCESS,
-    narrower,
 )
 from superset.extensions.storage.codecs import DEFAULT_CODEC, get_codec
 from superset.extensions.storage.utils import build_storage_key, get_current_user_id
@@ -145,8 +144,8 @@ class ExtensionEphemeralDAO:
 
     The envelope also carries the entry's `frontend_access` (see
     `superset.extensions.storage.access`); an envelope without one counts as
-    `"none"`. Methods take `frontend_cap` for REST requests on the shared
-    scope, and leave it None for the extension's backend.
+    `"none"`. Methods take `from_rest=True` for REST requests on the shared
+    scope, and leave it False for the extension's backend.
 
     Unlike Tier 3, there is no per-extension total quota here: the pluggable
     cache backend has no generic way to sum bytes across an extension's
@@ -163,22 +162,19 @@ class ExtensionEphemeralDAO:
         extension_id: str,
         key: str,
         shared: bool = False,
-        frontend_cap: str | None = None,
+        from_rest: bool = False,
     ) -> tuple[bytes, str] | None:
         """Return the raw encoded bytes and the codec they were encoded with.
 
-        :param frontend_cap: for a REST request on the shared scope, the
-            extension's cap; an entry the frontend may not read is then
-            reported as missing.
+        :param from_rest: True for a REST request on the shared scope; an
+            entry the frontend may not read is then reported as missing.
         :returns: (raw_bytes, codec), or None if not found or expired.
         """
         cache_key = ExtensionEphemeralDAO._cache_key(extension_id, key, shared)
         envelope = cache_manager.extension_ephemeral_state_cache.get(cache_key)
         if envelope is None:
             return None
-        if frontend_cap is not None and not allows(
-            narrower(_envelope_access(envelope), frontend_cap), write=False
-        ):
+        if from_rest and not allows(_envelope_access(envelope), write=False):
             return None
         return base64.b64decode(envelope["value"]), envelope["codec"]
 
@@ -211,11 +207,11 @@ class ExtensionEphemeralDAO:
         codec: str = DEFAULT_CODEC,
         shared: bool = False,
         frontend_access: str | None = None,
-        frontend_cap: str | None = None,
+        from_rest: bool = False,
     ) -> None:
         """Set a value in ephemeral state.
 
-        `frontend_access` and `frontend_cap` work as in
+        `frontend_access` and `from_rest` work as in
         `ExtensionStorageDAO.set`: the backend sets the entry's access
         outright (default `"none"`), and a REST write is refused unless the
         existing entry allows it and can only keep or narrow its access.
@@ -236,14 +232,14 @@ class ExtensionEphemeralDAO:
         cache = cache_manager.extension_ephemeral_state_cache
         with _shared_key_lock(extension_id, key, shared):
             current = None
-            if frontend_cap is not None:
+            if from_rest:
                 existing = cache.get(cache_key)
                 current = _envelope_access(existing) if existing is not None else None
             envelope = {
                 "codec": codec,
                 "value": base64.b64encode(encoded).decode("ascii"),
                 "frontend_access": access_for_write(
-                    frontend_access, current, frontend_cap
+                    frontend_access, current, from_rest
                 ),
             }
             cache.set(cache_key, envelope, timeout=ttl)
@@ -260,21 +256,21 @@ class ExtensionEphemeralDAO:
         extension_id: str,
         key: str,
         shared: bool = False,
-        frontend_cap: str | None = None,
+        from_rest: bool = False,
     ) -> None:
         """Delete a value from ephemeral state.
 
-        With `frontend_cap` set (a REST request on the shared scope), an
+        With `from_rest` set (a REST request on the shared scope), an
         entry the frontend may not read is left alone as if missing, and one
         it may read but not change raises `ExtensionStorageAccessDenied`.
         """
         cache_key = ExtensionEphemeralDAO._cache_key(extension_id, key, shared)
         cache = cache_manager.extension_ephemeral_state_cache
         with _shared_key_lock(extension_id, key, shared):
-            if frontend_cap is not None:
+            if from_rest:
                 existing = cache.get(cache_key)
                 if existing is None or not check_delete(
-                    _envelope_access(existing), frontend_cap
+                    _envelope_access(existing), from_rest
                 ):
                     return
             cache.delete(cache_key)

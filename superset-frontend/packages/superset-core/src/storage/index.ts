@@ -84,8 +84,8 @@ export interface EphemeralSetOptions {
    * For shared entries: how much of the entry the storage REST API serves
    * afterwards (`'none'`, `'read'` or `'readwrite'`). It can keep or narrow
    * the entry's current level, never widen it, and defaults to the current
-   * level, or to the extension's `frontendSharedStorage.access` cap for a
-   * new entry. Ignored for user-scoped entries.
+   * level, or to `'readwrite'` for a new entry. Ignored for user-scoped
+   * entries.
    */
   frontendAccess?: FrontendAccess;
 }
@@ -103,8 +103,8 @@ export interface PersistentSetOptions {
    * For shared entries: how much of the entry the storage REST API serves
    * afterwards (`'none'`, `'read'` or `'readwrite'`). It can keep or narrow
    * the entry's current level, never widen it, and defaults to the current
-   * level, or to the extension's `frontendSharedStorage.access` cap for a
-   * new entry. Ignored for user-scoped entries.
+   * level, or to `'readwrite'` for a new entry. Ignored for user-scoped
+   * entries.
    */
   frontendAccess?: FrontendAccess;
 }
@@ -232,18 +232,18 @@ export interface ExtensionStorage {
   /**
    * Server-side cache (Redis/Memcached) with TTL.
    * Data is scoped to the current extension and user.
-   * Use `.shared` for data visible to all users. It serves only what
-   * `frontendSharedStorage.access` in `extension.json` and each entry's own
-   * access level (set by the extension's backend) allow; see the storage docs.
+   * Use `.shared` for data visible to all users. It serves only the entries
+   * the extension's backend marked frontend-readable or frontend-writable
+   * (each entry's own access level); see the storage docs.
    */
   ephemeral: EphemeralStorageTier;
 
   /**
    * Durable database-backed storage (Tier 3).
    * Data survives server restarts and cache evictions.
-   * Use `.shared` for data visible to all users. It serves only what
-   * `frontendSharedStorage.access` in `extension.json` and each entry's own
-   * access level (set by the extension's backend) allow; see the storage docs.
+   * Use `.shared` for data visible to all users. It serves only the entries
+   * the extension's backend marked frontend-readable or frontend-writable
+   * (each entry's own access level); see the storage docs.
    */
   persistent: PersistentStorageTier;
 }

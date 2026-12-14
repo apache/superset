@@ -511,25 +511,19 @@ assists people when migrating to a new version.
   The storage REST routes (`/api/v1/extensions/<publisher>/<name>/storage/...`),
   which the frontend `ctx.storage.ephemeral.shared` and
   `ctx.storage.persistent.shared` accessors call, serve a shared entry only
-  when two settings allow it, and the narrower one applies:
-  - the extension's cap, `"frontendSharedStorage": {"access": "read"}` (or
-    `"readwrite"`) in `extension.json`; the default `"none"` refuses shared
-    requests with 403;
-  - the entry's own level, `frontend_access="read"` or `"readwrite"` on
-    `PersistentSetOptions` / `EphemeralSetOptions` when the backend writes it.
-    It defaults to `"none"`, and only the backend can set or widen it.
-
+  when the extension's backend marked it frontend-readable or
+  frontend-writable when writing it: `frontend_access="read"` or
+  `"readwrite"` on `PersistentSetOptions` / `EphemeralSetOptions`. The
+  default is `"none"`, and only the backend can set or widen the level;
+  REST writes can keep or narrow it. Entries marked `"read"` or
+  `"readwrite"` can be read, or also changed, by any user who holds the
+  generic `ExtensionStorageRestApi` storage permissions. Data that should be
+  gated by the extension's own permissions should stay backend-only and be
+  served through the extension's own API, which checks those permissions.
   A migration adds `extension_storage.frontend_access` with a default of
   `none`, so shared rows written before this change stay with the backend
-  until it writes them again with a wider level. Entries the frontend can
-  reach are open to every user holding the generic `ExtensionStorageRestApi`
-  permissions unless the extension also declares
-  `frontendSharedStorage.permission` (a resource plus read and write
-  permission names), which those routes then require. An extension whose
-  frontend uses `.shared` needs the cap in `extension.json`, a rebuild with
-  the `superset-extensions` CLI, and backend writes that set
-  `frontend_access`. User-scoped storage and backend
-  `get_context().storage.*.shared` access are unchanged. See
+  until it writes them again with a wider level. User-scoped storage and
+  backend `get_context().storage.*.shared` access are unchanged. See
   [Shared Storage from the Frontend](docs/developer_docs/extensions/storage.md#shared-storage-from-the-frontend).
 
 - `list` and `pages` are now reserved extension publisher names. An

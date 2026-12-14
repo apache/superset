@@ -322,13 +322,12 @@ def test_shared_accessor_list_uses_null_user_fk(
 
 
 @patch("superset.extensions.storage.persistent.ExtensionStorageDAO")
-def test_shared_accessor_works_in_owning_backend_context_without_opt_in(
+def test_shared_accessor_writes_backend_only_entries_by_default(
     mock_dao: MagicMock, app: Flask
 ) -> None:
-    """The owning extension's backend reaches its shared rows whatever
-    `frontendSharedStorage` says: that setting only governs the REST routes."""
+    """The owning extension's backend reaches its shared rows, and writes
+    them with `frontend_access="none"` unless it asks otherwise."""
     ctx = create_context()
-    assert ctx.extension.frontendSharedStorage.access == "none"
     mock_dao.get_decoded_value.return_value = {"version": 2}
 
     accessor = SharedPersistentStateAccessor()

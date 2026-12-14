@@ -179,7 +179,6 @@ def build_manifest(cwd: Path, remote_entry: str | None) -> Manifest:
         version=extension.version,
         permissions=extension.permissions,
         dependencies=extension.dependencies,
-        frontendSharedStorage=extension.frontendSharedStorage,
         frontend=frontend,
         backend=backend,
     )

@@ -105,9 +105,9 @@ class ExtensionStorage(CoreExtensionStorageEntry, AuditMixinNullable, Model):
     codec = Column(String(255), nullable=False, default="json")
     is_encrypted = Column(Boolean, nullable=False, default=False)
     # How much of a shared row the storage REST routes serve: "none", "read"
-    # or "readwrite", further capped by the extension's manifest (see
-    # `superset.extensions.storage.access`). Only the extension's backend
-    # sets or widens it; rows from before the column existed are "none".
+    # or "readwrite" (see `superset.extensions.storage.access`). Only the
+    # extension's backend sets or widens it; rows from before the column
+    # existed are "none".
     frontend_access = Column(
         String(16), nullable=False, default="none", server_default="none"
     )

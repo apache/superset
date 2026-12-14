@@ -252,8 +252,8 @@ def test_registering_an_extension_api_records_its_resource(app: Any) -> None:
 @pytest.mark.parametrize("app", [BOOT_ON], indirect=True)
 def test_every_storage_route_goes_through_the_scope_check(app: Any) -> None:
     """Each route that reaches extension storage is wrapped by
-    `storage_route`, which applies the manifest's `frontendSharedStorage`
-    and hands each entry's access check to the DAOs.
+    `storage_route`, which resolves the extension and scope and hands each
+    shared entry's access check to the DAOs.
 
     Walks the app's URL map rather than a list kept by hand, so a route added
     to `ExtensionStorageRestApi` without the wrapper, or another API exposing

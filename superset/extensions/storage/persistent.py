@@ -117,8 +117,8 @@ class SharedPersistentStateAccessor:
             to store the value encrypted at rest, or `codec="pickle"` to
             store a value that isn't JSON-serializable. `frontend_access`
             (default "none") sets how much of the entry the frontend storage
-            REST routes serve, within the extension's
-            `frontendSharedStorage.access` cap.
+            REST routes serve, to any user holding the generic extension storage
+            permissions.
         :raises ExtensionStorageValueTooLarge: if the encoded value exceeds
             MAX_VALUE_SIZE.
         :raises ExtensionStorageQuotaExceeded: if this write would exceed the

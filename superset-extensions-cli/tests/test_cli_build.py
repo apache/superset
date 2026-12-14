@@ -378,10 +378,6 @@ def test_build_manifest_creates_correct_manifest_structure(
         "version": "1.0.0",
         "permissions": ["read_data"],
         "dependencies": ["some_dep"],
-        "frontendSharedStorage": {
-            "access": "read",
-            "permission": {"resource": "Notes"},
-        },
     }
     extension_json = isolated_filesystem / "extension.json"
     extension_json.write_text(json.dumps(extension_data))
@@ -396,9 +392,6 @@ def test_build_manifest_creates_correct_manifest_structure(
     assert manifest.version == "1.0.0"
     assert manifest.permissions == ["read_data"]
     assert manifest.dependencies == ["some_dep"]
-    assert manifest.frontendSharedStorage.access == "read"
-    assert manifest.frontendSharedStorage.permission is not None
-    assert manifest.frontendSharedStorage.permission.resource == "Notes"
 
     # Verify frontend section
     assert manifest.frontend is not None
@@ -432,8 +425,6 @@ def test_build_manifest_handles_minimal_extension(isolated_filesystem):
     assert manifest.version == "0.1.0"
     assert manifest.permissions == []
     assert manifest.dependencies == []  # Default empty list
-    assert manifest.frontendSharedStorage.access == "none"
-    assert manifest.frontendSharedStorage.permission is None
     assert manifest.frontend is None
     assert manifest.backend is None
 

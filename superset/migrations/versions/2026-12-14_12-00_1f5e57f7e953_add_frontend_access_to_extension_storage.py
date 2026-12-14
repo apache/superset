@@ -18,9 +18,8 @@
 
 Adds a non-null ``frontend_access`` column to ``extension_storage``. It holds
 how much of a shared row the extension storage REST routes serve (``none``,
-``read`` or ``readwrite``), capped by the extension's manifest. The server
-default is ``none``, so rows written before this revision are served to the
-extension's backend only.
+``read`` or ``readwrite``). The server default is ``none``, so rows written
+before this revision are served to the extension's backend only.
 
 Revision ID: 1f5e57f7e953
 Revises: 5a779852c303

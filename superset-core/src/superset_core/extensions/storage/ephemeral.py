@@ -66,10 +66,10 @@ class EphemeralSetOptions:
     #: Name of the codec used to encode `value`, e.g. "json" (default).
     codec: str = "json"
     #: How much of this entry the frontend storage REST routes serve, for
-    #: shared entries: "none" (default), "read" or "readwrite". Capped by
-    #: `frontendSharedStorage.access` in `extension.json`. Each backend
-    #: `set` replaces the entry's value; REST writes can only narrow it.
-    #: Ignored for user-scoped entries.
+    #: shared entries: "none" (default), "read" or "readwrite". Any user
+    #: holding the generic extension storage permissions gets that access.
+    #: Each backend `set` replaces the entry's value; REST writes can only
+    #: narrow it. Ignored for user-scoped entries.
     frontend_access: FrontendAccess = "none"
 
 

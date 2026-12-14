@@ -71,8 +71,8 @@ class SharedEphemeralStateAccessor:
             `ttl` must not exceed MAX_TTL from config. `codec="pickle"`
             stores a value that isn't JSON-serializable.
             `frontend_access` (default "none") sets how much of the entry
-            the frontend storage REST routes serve, within the extension's
-            `frontendSharedStorage.access` cap.
+            the frontend storage REST routes serve, to any user
+            holding the generic extension storage permissions.
         """
         extension_id = _get_extension_id()
         ExtensionEphemeralDAO.set(

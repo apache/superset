@@ -18,15 +18,14 @@
 """How much of a shared storage entry the frontend storage REST routes serve.
 
 The frontend `.shared` accessors reach Tier 2 and Tier 3 storage through the
-host's storage REST routes. Two settings decide what those routes serve for a
-shared entry, and the narrower one wins:
-
-* the extension's cap, `frontendSharedStorage.access` in `extension.json`;
-* the entry's own `frontend_access`, set with `PersistentSetOptions` or
-  `EphemeralSetOptions` when the extension's backend writes it.
+host's storage REST routes. What those routes serve of a shared entry is set
+by the entry's own `frontend_access`, given in `PersistentSetOptions` or
+`EphemeralSetOptions` when the extension's backend writes it.
 
 Entries the backend writes default to `"none"`, so they stay with the
-backend unless it opts them in.
+backend unless it opts them in. An entry marked `"read"` or `"readwrite"`
+can be read, or also changed, by any user who holds the generic extension
+storage permissions.
 """
 
 from typing import Literal
