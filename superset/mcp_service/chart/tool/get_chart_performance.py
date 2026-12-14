@@ -28,7 +28,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
 from superset.extensions import event_logger
-from superset.mcp_service.chart.chart_utils import validate_chart_dataset
+from superset.mcp_service.chart.chart_utils import (
+    validate_chart_dataset,
+    validate_chart_semantic_view,
+)
 from superset.mcp_service.chart.schemas import (
     ChartError,
     ChartPerformance,
@@ -40,6 +43,7 @@ from superset.mcp_service.utils.tool_errors import (
     report_tool_error,
 )
 from superset.utils import chart_cache_stats
+from superset.utils.core import DatasourceType
 from superset.utils.log import DBEventLogger
 
 logger = logging.getLogger(__name__)
@@ -118,7 +122,14 @@ async def get_chart_performance(
                 error=f"No chart found with identifier: {request.identifier}",
                 error_type="NotFound",
             )
-        validation = validate_chart_dataset(chart.datasource_id, check_access=True)
+        # datasource_id is only unique within a datasource_type, and
+        # chart.datasource resolves SQL datasets only.
+        is_semantic_view = chart.datasource_type == DatasourceType.SEMANTIC_VIEW.value
+        validation = (
+            validate_chart_semantic_view(chart.datasource_id)
+            if is_semantic_view
+            else validate_chart_dataset(chart.datasource_id, check_access=True)
+        )
         if not validation.is_valid:
             return ChartError(
                 error=validation.error or "Chart's dataset is not accessible.",
@@ -127,7 +138,9 @@ async def get_chart_performance(
 
         config = current_app.config
         timeout, source = chart_cache_stats.effective_cache_timeout(
-            chart, chart.datasource, config
+            chart,
+            chart.semantic_view if is_semantic_view else chart.datasource,
+            config,
         )
         backend = str(config["DATA_CACHE_CONFIG"].get("CACHE_TYPE", "NullCache"))
         notes = [QUERY_MS_NOTE]
