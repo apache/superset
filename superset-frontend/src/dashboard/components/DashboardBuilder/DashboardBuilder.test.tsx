@@ -1131,6 +1131,7 @@ test('should keep the desktop filter bar in mobile mode when uiConfig hides the 
         hideNav: false,
         hideChartControls: false,
         emitDataMasks: false,
+        emitLoadEvents: false,
         showRowLimitWarning: false,
       });
     jest.spyOn(useNativeFiltersModule, 'useNativeFilters').mockReturnValue({
@@ -1935,6 +1936,7 @@ test.each([
           hideNav: false,
           hideChartControls: false,
           emitDataMasks: false,
+          emitLoadEvents: false,
           showRowLimitWarning: false,
         }}
       >
@@ -2032,4 +2034,22 @@ test('renders a screen-reader heading for the dashboard content', () => {
   } finally {
     restore();
   }
+});
+
+test('the initial filter error names the auto-select setting', () => {
+  const nativeFiltersSpy = jest
+    .spyOn(useNativeFiltersModule, 'useNativeFilters')
+    .mockReturnValue({
+      showDashboard: true,
+      missingInitialFilters: ['Auto'],
+      dashboardFiltersOpen: true,
+      toggleDashboardFiltersOpen: jest.fn(),
+      nativeFiltersEnabled: true,
+      hasFilters: true,
+    });
+  const { getByText } = renderForEmbedChecks();
+  expect(
+    getByText(/Auto-select when only one value is available/),
+  ).toBeInTheDocument();
+  nativeFiltersSpy.mockRestore();
 });
