@@ -657,6 +657,7 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
                     db.session.query(ExtensionStorage)
                     .filter(
                         ExtensionStorage.id == entry.id,
+                        ExtensionStorage.uuid == entry.uuid,
                         ExtensionStorage.frontend_access.in_(
                             levels_allowing(frontend_cap, write=True)
                         ),
@@ -680,6 +681,15 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
                 entry.codec = codec
                 entry.is_encrypted = encrypt
                 entry.frontend_access = access
+                # Written outright rather than left to change detection,
+                # which skips the column when the loaded copy already holds
+                # `access` but the stored row no longer does.
+                db.session.query(ExtensionStorage).filter(
+                    ExtensionStorage.id == entry.id
+                ).update(
+                    {ExtensionStorage.frontend_access: access},
+                    synchronize_session=False,
+                )
             else:
                 entry = ExtensionStorage(
                     extension_id=extension_id,
@@ -772,6 +782,7 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
                 db.session.query(ExtensionStorage)
                 .filter(
                     ExtensionStorage.id == entry.id,
+                    ExtensionStorage.uuid == entry.uuid,
                     ExtensionStorage.frontend_access.in_(
                         levels_allowing(frontend_cap, write=True)
                     ),
