@@ -314,7 +314,7 @@ def chart_data_to_dataframe(content: bytes | None) -> pd.DataFrame | None:
             for colname in colnames
         )
 
-    _convert_temporal_columns(df, query_result.get("coltypes", []))
+    _convert_temporal_columns(df, query_result.get("coltypes") or [])
 
     if indexnames := query_result.get("indexnames"):
         df.index = pd.MultiIndex.from_tuples(
