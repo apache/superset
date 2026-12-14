@@ -2401,6 +2401,31 @@ test('uses the name alone for a null value without a null option', () => {
   ).toBeInTheDocument();
 });
 
+test('leaves a select without a name unnamed instead of naming it after its value', () => {
+  render(
+    <Select labelInValue={false} options={OPTIONS} value={OPTIONS[0].value} />,
+  );
+  expect(screen.getByRole('combobox')).not.toHaveAttribute('aria-label');
+});
+
+test('keeps the form label as the name of a select without a name', () => {
+  const idProps = { id: 'form-field' };
+  render(
+    <>
+      <label htmlFor="form-field">Form field</label>
+      <Select
+        {...idProps}
+        labelInValue={false}
+        options={OPTIONS}
+        value={OPTIONS[0].value}
+      />
+    </>,
+  );
+  expect(
+    screen.getByRole('combobox', { name: 'Form field' }),
+  ).toBeInTheDocument();
+});
+
 test('uses the name alone as the accessible name when nothing is selected', () => {
   render(<Select {...defaultProps} labelInValue={false} value={undefined} />);
   expect(

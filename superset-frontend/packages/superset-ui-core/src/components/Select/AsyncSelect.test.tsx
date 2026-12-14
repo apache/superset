@@ -2813,3 +2813,36 @@ test('uses the name alone for a null value without a null option', async () => {
     await screen.findByRole('combobox', { name: 'Choice' }),
   ).toBeInTheDocument();
 });
+
+test('leaves a select without a name unnamed instead of naming it after its value', async () => {
+  render(
+    <AsyncSelect
+      labelInValue={false}
+      lazyLoading={false}
+      options={loadOptions}
+      pageSize={10}
+      value={OPTIONS[0].value}
+    />,
+  );
+  expect(await screen.findByRole('combobox')).not.toHaveAttribute('aria-label');
+});
+
+test('keeps the form label as the name of a select without a name', async () => {
+  const idProps = { id: 'form-field' };
+  render(
+    <>
+      <label htmlFor="form-field">Form field</label>
+      <AsyncSelect
+        {...idProps}
+        labelInValue={false}
+        lazyLoading={false}
+        options={loadOptions}
+        pageSize={10}
+        value={OPTIONS[0].value}
+      />
+    </>,
+  );
+  expect(
+    await screen.findByRole('combobox', { name: 'Form field' }),
+  ).toBeInTheDocument();
+});

@@ -80,8 +80,6 @@ const DASHBOARD_ALERT = t(
         Edit the color scheme in the dashboard properties.`,
 );
 
-const DASHBOARD_SCHEME_LABEL = t('Dashboard scheme');
-
 const DASHBOARD_CONTEXT_ALERT = t(
   `You are viewing this chart in a dashboard context with labels shared across multiple charts.
         The color scheme selection is disabled.`,
@@ -150,6 +148,7 @@ const ColorSchemeControl = ({
   isLinear,
   ...rest
 }: ColorSchemeControlProps) => {
+  const dashboardSchemeLabel = t('Dashboard scheme');
   const countSharedLabelsColor = sharedLabelsColors.length;
   const colorMapInstance = getLabelsColorMap();
   const chartLabels = chartId
@@ -179,11 +178,11 @@ const ColorSchemeControl = ({
   // plain text for the accessible name.
   const currentSchemeLabel = useMemo(() => {
     if (currentScheme === 'dashboard') {
-      return DASHBOARD_SCHEME_LABEL;
+      return dashboardSchemeLabel;
     }
     const schemesObject = typeof schemes === 'function' ? schemes() : schemes;
     return currentScheme ? schemesObject?.[currentScheme]?.label : undefined;
-  }, [currentScheme, schemes]);
+  }, [currentScheme, dashboardSchemeLabel, schemes]);
 
   const options = useMemo(() => {
     if (showDashboardLockedOption) {
@@ -192,7 +191,7 @@ const ColorSchemeControl = ({
           value: 'dashboard',
           label: (
             <Tooltip title={DASHBOARD_CONTEXT_TOOLTIP}>
-              {DASHBOARD_SCHEME_LABEL}
+              {dashboardSchemeLabel}
             </Tooltip>
           ),
         },
@@ -279,7 +278,14 @@ const ColorSchemeControl = ({
         searchText: opt.searchText,
       })),
     }));
-  }, [choices, hasDashboardScheme, hasSharedLabelsColor, isLinear, schemes]);
+  }, [
+    choices,
+    dashboardSchemeLabel,
+    hasDashboardScheme,
+    hasSharedLabelsColor,
+    isLinear,
+    schemes,
+  ]);
 
   // We can't pass on change directly because it receives a second
   // parameter and it would be interpreted as the error parameter

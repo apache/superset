@@ -208,18 +208,18 @@ export function getSelectedLabel(
 /**
  * Accessible name of a Select: the name followed by the selected label, e.g.
  * "Color scheme: Superset Colors". A trailing colon on the name is not
- * doubled, and a missing name falls back to the selected label.
+ * doubled. A Select without a name is left unnamed here, so that a form
+ * `<label>` or `aria-labelledby` keeps naming it instead of an `aria-label`
+ * that would hide the field name behind the selected label.
  */
 export function getAccessibleName(
   name?: string,
   selectedLabel?: string,
 ): string | undefined {
-  if (!selectedLabel) {
+  if (!selectedLabel || !name) {
     return name;
   }
-  return name
-    ? `${name.replace(/:\s*$/, '')}: ${selectedLabel}`
-    : selectedLabel;
+  return `${name.replace(/:\s*$/, '')}: ${selectedLabel}`;
 }
 
 /**
