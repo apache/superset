@@ -72,11 +72,14 @@ type CacheUsage = {
   sampled: boolean;
 };
 
-const describeCacheUsage = (usage: CacheUsage | null) => {
+// one entry per sentence, each a whole translatable string
+const describeCacheUsage = (
+  usage: CacheUsage | null,
+  message?: string,
+): string[] => {
   if (!usage) {
-    return t(
-      'Usage data is not available: event logging to the database is disabled',
-    );
+    // the server says why, already translated
+    return [message || t('Usage data is not available')];
   }
   const {
     loads,
@@ -85,14 +88,16 @@ const describeCacheUsage = (usage: CacheUsage | null) => {
     p90_query_ms: p90,
   } = usage;
   if (!loads) {
-    return t('No chart loads in the last 7 days');
+    return [t('No chart loads in the last 7 days')];
   }
   // registered in setupFormatters with the app locale, e.g. 1200 => 1s 200ms
   const formatDuration = getNumberFormatter('DURATION_SUB');
   const lines = [
-    t(
-      'Last 7 days: %s, %s from cache.',
-      tn('%s load', '%s loads', loads, loads),
+    tn(
+      'Last 7 days: %s load, %s from cache.',
+      'Last 7 days: %s loads, %s from cache.',
+      loads,
+      loads,
       getNumberFormatter(NumberFormats.PERCENT)(hitRate),
     ),
   ];
@@ -108,7 +113,7 @@ const describeCacheUsage = (usage: CacheUsage | null) => {
   if (usage.sampled) {
     lines.push(t('Based on the latest 10,000 requests only.'));
   }
-  return lines.join(' ');
+  return lines;
 };
 
 export type PropertiesModalProps = {
@@ -158,7 +163,8 @@ function PropertiesModal({
   >(null);
   const [tags, setTags] = useState<TagType[]>([]);
   // empty until the user asks for it: the lookup scans the event log
-  const [cacheUsageText, setCacheUsageText] = useState('');
+  const [cacheUsageLines, setCacheUsageLines] = useState<string[]>([]);
+  const [cacheUsageLoading, setCacheUsageLoading] = useState(false);
 
   const chartId = slice.slice_id;
   const extraFields = useMemo(
@@ -335,17 +341,25 @@ function PropertiesModal({
   };
 
   const loadCacheUsage = () => {
-    setCacheUsageText(t('Loading...'));
+    // the link is disabled meanwhile, so an older response cannot win
+    setCacheUsageLoading(true);
+    setCacheUsageLines([t('Loading...')]);
     SupersetClient.get({
       endpoint: `/api/v1/chart/${slice.slice_id}/cache_usage/`,
     })
       .then(({ json }) =>
-        setCacheUsageText(describeCacheUsage(json.result as CacheUsage | null)),
+        setCacheUsageLines(
+          describeCacheUsage(
+            json.result as CacheUsage | null,
+            json.message as string | undefined,
+          ),
+        ),
       )
       .catch(async response => {
         const { error } = await getClientErrorObject(response);
-        setCacheUsageText(t('Could not load usage data: %s', error));
-      });
+        setCacheUsageLines([t('Could not load usage data: %s', error)]);
+      })
+      .finally(() => setCacheUsageLoading(false));
   };
 
   // get the editors of this slice
@@ -558,6 +572,7 @@ function PropertiesModal({
                       <Button
                         buttonStyle="link"
                         onClick={loadCacheUsage}
+                        loading={cacheUsageLoading}
                         data-test="cache-usage-link"
                       >
                         {t('Show last 7 days usage')}
@@ -571,7 +586,9 @@ function PropertiesModal({
                         `}
                       >
                         <Typography.Text type="secondary">
-                          {cacheUsageText}
+                          {cacheUsageLines.map(line => (
+                            <div key={line}>{line}</div>
+                          ))}
                         </Typography.Text>
                       </output>
                     </div>

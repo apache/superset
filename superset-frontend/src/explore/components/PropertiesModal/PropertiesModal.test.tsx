@@ -548,9 +548,15 @@ test('Should show recent cache usage when the link is clicked', async () => {
   await renderCacheUsageModal(320, usage);
   await showUsage();
 
-  expect(await screen.findByRole('status')).toHaveTextContent(
-    'Last 7 days: 120 loads, 85% from cache. Queries that missed the cache took 1s 200ms median, 5s 100ms p90.',
-  );
+  // each sentence is its own translated string, on its own line
+  expect(
+    await screen.findByText('Last 7 days: 120 loads, 85% from cache.'),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      'Queries that missed the cache took 1s 200ms median, 5s 100ms p90.',
+    ),
+  ).toBeInTheDocument();
   expect(fetchMock.callHistory.calls(cacheUsageUrl(320))).toHaveLength(1);
   // the link stays, so focus is kept and the numbers can be refreshed
   expect(
@@ -573,11 +579,13 @@ test('Should omit query times and say when the logs were sampled', async () => {
   });
   await showUsage();
 
-  await waitFor(() =>
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Last 7 days: 1 load, 0% from cache. Based on the latest 10,000 requests only.',
-    ),
-  );
+  expect(
+    await screen.findByText('Last 7 days: 1 load, 0% from cache.'),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText('Based on the latest 10,000 requests only.'),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/^Queries that missed/)).not.toBeInTheDocument();
 });
 
 test('Should show a fallback when there were no loads', async () => {
@@ -599,7 +607,7 @@ test('Should show a fallback when there were no loads', async () => {
   ).toBeInTheDocument();
 });
 
-test('Should say when usage data is not available', async () => {
+test('Should show the reason the server gives when there is no usage data', async () => {
   await renderCacheUsageModal(324, {
     result: null,
     message: 'Event logging to the database is disabled',
@@ -607,10 +615,29 @@ test('Should say when usage data is not available', async () => {
   await showUsage();
 
   expect(
-    await screen.findByText(
-      'Usage data is not available: event logging to the database is disabled',
-    ),
+    await screen.findByText('Event logging to the database is disabled'),
   ).toBeInTheDocument();
+});
+
+test('Should fall back to a generic text when the server gives no reason', async () => {
+  await renderCacheUsageModal(325, { result: null });
+  await showUsage();
+
+  expect(
+    await screen.findByText('Usage data is not available'),
+  ).toBeInTheDocument();
+});
+
+test('Should not send a second request while one is in flight', async () => {
+  await renderCacheUsageModal(326, usage);
+  const link = screen.getByRole('button', { name: 'Show last 7 days usage' });
+  // two clicks before the first response can arrive
+  await userEvent.dblClick(link);
+
+  expect(
+    await screen.findByText('Last 7 days: 120 loads, 85% from cache.'),
+  ).toBeInTheDocument();
+  expect(fetchMock.callHistory.calls(cacheUsageUrl(326))).toHaveLength(1);
 });
 
 test('Should show the error and allow a retry when the request fails', async () => {
