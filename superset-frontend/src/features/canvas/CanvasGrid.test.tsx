@@ -260,6 +260,42 @@ test('a type with no renderer shows loading while extensions load, and unavailab
   }
 });
 
+test('a placement whose widget is gone never holds up the canvas, while extensions load or once they have', () => {
+  // A canvas whose one placement lost its widget, as when its artifact is
+  // deleted: no type, and no extension that could bring one.
+  const gone: CanvasDefinitionResult = {
+    ...result,
+    definition: {
+      ...result.definition,
+      root: { ...result.definition.root, children: ['lost'] },
+    },
+    childOrder: { root: ['lost'] },
+  };
+  const loader = ExtensionsLoader.getInstance();
+  const loading = jest.spyOn(loader, 'isLoading').mockReturnValue(true);
+  let settle = () => {};
+  const onReady = jest.spyOn(loader, 'onReady').mockImplementation(listener => {
+    settle = listener;
+    return () => {};
+  });
+  try {
+    renderGrid(emptyScopeValues(), jest.fn(), gone);
+
+    // It says so at once, never loading for the extensions.
+    expect(screen.getByText('This widget is unavailable')).toBeInTheDocument();
+    expect(screen.queryByTestId('loading-indicator')).not.toBeInTheDocument();
+
+    loading.mockReturnValue(false);
+    act(() => settle());
+
+    expect(screen.getByText('This widget is unavailable')).toBeInTheDocument();
+    expect(screen.queryByTestId('loading-indicator')).not.toBeInTheDocument();
+  } finally {
+    loading.mockRestore();
+    onReady.mockRestore();
+  }
+});
+
 test('filter values reach the nodes in the filter scope', () => {
   const onValueChange = jest.fn();
   renderGrid({ ...emptyScopeValues(), filter: { f: 'EMEA' } }, onValueChange);
