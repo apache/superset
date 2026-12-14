@@ -373,6 +373,7 @@ test('with semantic layers on, "+ > Data > Connect data" opens the shared picker
     flag => flag === ('SEMANTIC_LAYERS' as FeatureFlag),
   );
   resetUseSelectorMock([
+    ['can_read', 'Database'],
     ['can_read', 'SemanticLayer'],
     ['can_write', 'SemanticLayer'],
   ]);
@@ -383,6 +384,22 @@ test('with semantic layers on, "+ > Data > Connect data" opens the shared picker
   const modal = await screen.findByTestId('database-modal');
   expect(modal).toHaveAttribute('data-kind', 'connection');
   expect(modal).toHaveAttribute('data-databases', 'true');
+  expect(modal).toHaveAttribute('data-semantic-layers', 'true');
+});
+
+test('database write without database read offers only semantic layers, like the list page', async () => {
+  mockIsFeatureEnabled.mockImplementation(
+    flag => flag === ('SEMANTIC_LAYERS' as FeatureFlag),
+  );
+  resetUseSelectorMock([
+    ['can_read', 'SemanticLayer'],
+    ['can_write', 'SemanticLayer'],
+  ]);
+  renderMenu();
+  await openDataMenu();
+  await userEvent.click(await screen.findByText('Connect data'));
+  const modal = await screen.findByTestId('database-modal');
+  expect(modal).toHaveAttribute('data-databases', 'false');
   expect(modal).toHaveAttribute('data-semantic-layers', 'true');
 });
 
@@ -443,7 +460,7 @@ test('with semantic layers on but no semantic layer write access, the item still
   mockIsFeatureEnabled.mockImplementation(
     flag => flag === ('SEMANTIC_LAYERS' as FeatureFlag),
   );
-  resetUseSelectorMock();
+  resetUseSelectorMock([['can_read', 'Database']]);
   renderMenu();
   await openDataMenu();
   await userEvent.click(await screen.findByText('Connect database'));
@@ -452,6 +469,18 @@ test('with semantic layers on but no semantic layer write access, the item still
     'data-semantic-layers',
     'false',
   );
+});
+
+test('with semantic layers on, database write without database read gets no "Connect database"', async () => {
+  mockIsFeatureEnabled.mockImplementation(
+    flag => flag === ('SEMANTIC_LAYERS' as FeatureFlag),
+  );
+  resetUseSelectorMock();
+  renderMenu();
+  await openDataMenu();
+  expect(await screen.findByText('Upload CSV to database')).toBeInTheDocument();
+  expect(screen.queryByText('Connect database')).not.toBeInTheDocument();
+  expect(screen.queryByText('Connect data')).not.toBeInTheDocument();
 });
 
 test('with semantic layers off, semantic layer writers see no "Connect data"', async () => {

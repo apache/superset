@@ -171,6 +171,12 @@ const RightMenu = ({
   const canDashboard = findPermission('can_write', 'Dashboard', roles);
   const canChart = findPermission('can_write', 'Chart', roles);
   const canDatabase = findPermission('can_write', 'Database', roles);
+  // With semantic layers on, the engine list needs can_read too, as on the
+  // database list page.
+  const canConnectDatabase =
+    canDatabase &&
+    (!isFeatureEnabled('SEMANTIC_LAYERS' as FeatureFlag) ||
+      findPermission('can_read', 'Database', roles));
   const canWriteLayer = canConnectSemanticLayers(roles);
   const canDataset = findPermission('can_write', 'Dataset', roles);
 
@@ -213,7 +219,7 @@ const RightMenu = ({
           : {
               label: t('Connect database'),
               name: GlobalMenuDataOptions.DbConnection,
-              perm: canDatabase && !nonExamplesDBConnected,
+              perm: canConnectDatabase && !nonExamplesDBConnected,
             },
         {
           label: t('Create dataset'),
@@ -768,7 +774,7 @@ const RightMenu = ({
       {(canDatabase || canWriteLayer) && (
         <DatabaseModal
           kind="connection"
-          canConnectDatabase={canDatabase}
+          canConnectDatabase={canConnectDatabase}
           canConnectSemanticLayer={canWriteLayer}
           onHide={handleOnHideModal}
           show={showDatabaseModal}
