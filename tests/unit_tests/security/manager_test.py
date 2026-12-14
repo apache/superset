@@ -1535,7 +1535,9 @@ def test_non_strict_table_match_still_accepts_virtual_dataset(
     sm = SupersetSecurityManager(appbuilder)
     mocker.patch.object(sm, "can_access_database", return_value=False)
     mocker.patch.object(sm, "is_guest_user", return_value=False)
-    mocker.patch.object(sm, "can_access", return_value=True)
+    mocker.patch.object(
+        sm, "can_access", side_effect=lambda perm, _vm: perm == "datasource_access"
+    )
     SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
     SqlaTable.query_datasources_by_name.return_value = [
         _name_match_datasource(mocker, is_virtual=True),
