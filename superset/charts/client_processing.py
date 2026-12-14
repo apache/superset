@@ -1454,10 +1454,7 @@ def pivot_table_v2(
         """
         return verbose_map.get(raw_name, raw_name) if verbose_map else raw_name
 
-    metrics = [
-        frame_label(name)
-        for name in get_metric_names(form_data["metrics"])
-    ]
+    metrics = [frame_label(name) for name in get_metric_names(form_data["metrics"])]
     # A non-additive metric makes the chart query every rollup level at once:
     # the leaf rows describe the table, the rest are its database-computed
     # totals.
@@ -1475,8 +1472,7 @@ def pivot_table_v2(
         aggregate_function = "Sum"
     pivot_options: dict[str, Any] = {
         "rows": [
-            frame_label(name)
-            for name in get_column_names(form_data.get("groupbyRows"))
+            frame_label(name) for name in get_column_names(form_data.get("groupbyRows"))
         ],
         "columns": [
             frame_label(name)
