@@ -210,16 +210,18 @@ export interface ExtensionStorage {
   /**
    * Server-side cache (Redis/Memcached) with TTL.
    * Data is scoped to the current extension and user.
-   * Use `.shared` for data visible to all users; it is refused (HTTP 403)
-   * unless `frontendSharedStorage` in `extension.json` allows it.
+   * Use `.shared` for data visible to all users. It serves only what
+   * `frontendSharedStorage.access` in `extension.json` and each entry's own
+   * access level (set by the extension's backend) allow; see the storage docs.
    */
   ephemeral: EphemeralStorageTier;
 
   /**
    * Durable database-backed storage (Tier 3).
    * Data survives server restarts and cache evictions.
-   * Use `.shared` for data visible to all users; it is refused (HTTP 403)
-   * unless `frontendSharedStorage` in `extension.json` allows it.
+   * Use `.shared` for data visible to all users. It serves only what
+   * `frontendSharedStorage.access` in `extension.json` and each entry's own
+   * access level (set by the extension's backend) allow; see the storage docs.
    */
   persistent: PersistentStorageTier;
 }

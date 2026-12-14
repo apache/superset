@@ -294,11 +294,13 @@ def test_a_reserved_publisher_is_refused_in_the_built_manifest():
 
 
 def test_manifest_frontend_shared_storage_defaults_to_none():
-    """An extension that says nothing keeps its shared storage off REST."""
+    """An extension that says nothing keeps its shared storage off REST and
+    requires no extra permission."""
     manifest = Manifest.model_validate(
         {"publisher": "my-org", "name": "my-ext", "displayName": "My Ext"}
     )
-    assert manifest.frontendSharedStorage == "none"
+    assert manifest.frontendSharedStorage.access == "none"
+    assert manifest.frontendSharedStorage.permission is None
 
 
 @pytest.mark.parametrize("value", ["none", "read", "readwrite"])
@@ -308,20 +310,40 @@ def test_frontend_shared_storage_accepts_known_values(value: str) -> None:
         "publisher": "my-org",
         "name": "my-ext",
         "displayName": "My Ext",
-        "frontendSharedStorage": value,
+        "frontendSharedStorage": {
+            "access": value,
+            "permission": {"resource": "Notes", "read": "can_read_note"},
+        },
     }
-    assert ExtensionConfig.model_validate(fields).frontendSharedStorage == value
-    assert Manifest.model_validate(fields).frontendSharedStorage == value
+    for model in (ExtensionConfig, Manifest):
+        config = model.model_validate(fields).frontendSharedStorage
+        assert config.access == value
+        assert config.permission is not None
+        assert config.permission.resource == "Notes"
+        assert config.permission.read == "can_read_note"
+        assert config.permission.write == "can_write"
 
 
-def test_frontend_shared_storage_rejects_unknown_value() -> None:
-    """A typo fails validation instead of silently meaning `none`."""
+@pytest.mark.parametrize(
+    "value",
+    [
+        "readwrite",
+        {"access": "write"},
+        {"access": "read", "permisson": {"resource": "Notes"}},
+        {"access": "read", "permission": {"resource": ""}},
+        {"access": "read", "permission": {"resource": "Notes", "reads": "x"}},
+    ],
+    ids=["bare-string", "unknown-level", "misspelt-key", "empty-resource", "extra"],
+)
+def test_frontend_shared_storage_rejects_invalid_value(value: object) -> None:
+    """A typo fails validation instead of silently meaning `none`, or silently
+    dropping a required permission."""
     with pytest.raises(ValidationError):
         Manifest.model_validate(
             {
                 "publisher": "my-org",
                 "name": "my-ext",
                 "displayName": "My Ext",
-                "frontendSharedStorage": "write",
+                "frontendSharedStorage": value,
             }
         )

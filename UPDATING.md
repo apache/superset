@@ -497,16 +497,29 @@ assists people when migrating to a new version.
   `logout` in a custom OAuth view) to send users elsewhere or end the provider
   session.
 
-- The extension storage REST routes
-  (`/api/v1/extensions/<publisher>/<name>/storage/...`) no longer serve an
-  extension's shared scope (`?shared=true`) by default; they return 403. This
-  is what the frontend `ctx.storage.ephemeral.shared` and
-  `ctx.storage.persistent.shared` accessors call. An extension whose frontend
-  reads shared storage must set `"frontendSharedStorage": "read"` in its
-  `extension.json` (`"readwrite"` if it also writes or removes shared entries)
-  and be rebuilt with the `superset-extensions` CLI. Backend
-  `get_context().storage.*.shared` access and user-scoped storage are
-  unchanged. See
+- Extension shared storage (Tiers 2 and 3) is now backend-only by default.
+  The storage REST routes (`/api/v1/extensions/<publisher>/<name>/storage/...`),
+  which the frontend `ctx.storage.ephemeral.shared` and
+  `ctx.storage.persistent.shared` accessors call, serve a shared entry only
+  when two settings allow it, and the narrower one applies:
+  - the extension's cap, `"frontendSharedStorage": {"access": "read"}` (or
+    `"readwrite"`) in `extension.json`; the default `"none"` refuses shared
+    requests with 403;
+  - the entry's own level, `frontend_access="read"` or `"readwrite"` on
+    `PersistentSetOptions` / `EphemeralSetOptions` when the backend writes it.
+    It defaults to `"none"`, and only the backend can set or widen it.
+
+  A migration adds `extension_storage.frontend_access` with a default of
+  `none`, so shared rows written before this change stay with the backend
+  until it writes them again with a wider level. Entries the frontend can
+  reach are open to every user holding the generic `ExtensionStorageRestApi`
+  permissions unless the extension also declares
+  `frontendSharedStorage.permission` (a resource plus read and write
+  permission names), which those routes then require. An extension whose
+  frontend uses `.shared` needs the cap in `extension.json`, a rebuild with
+  the `superset-extensions` CLI, and backend writes that set
+  `frontend_access`. User-scoped storage and backend
+  `get_context().storage.*.shared` access are unchanged. See
   [Shared Storage from the Frontend](docs/developer_docs/extensions/storage.md#shared-storage-from-the-frontend).
 
 - `list` and `pages` are now reserved extension publisher names. An

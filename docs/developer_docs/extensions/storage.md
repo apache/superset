@@ -154,7 +154,7 @@ ctx.storage.ephemeral.remove('job_progress')
 
 ### Shared State
 
-For data that needs to be visible to all users. The frontend accessor needs `"frontendSharedStorage": "readwrite"` in `extension.json` (or `"read"` for `get` only); see [Shared Storage from the Frontend](#shared-storage-from-the-frontend).
+For data that needs to be visible to all users. Shared entries are backend-only by default: the frontend accessor reaches an entry only when `frontendSharedStorage.access` in `extension.json` and the entry's own `frontend_access` both allow it. See [Shared Storage from the Frontend](#shared-storage-from-the-frontend).
 
 ```typescript
 import { extensions } from '@apache-superset/core';
@@ -238,7 +238,7 @@ ctx.storage.persistent.remove('snippet:top_customers')
 
 ### Shared State
 
-For data that should be visible to all users of the extension. As with Tier 2, the frontend accessor needs `frontendSharedStorage` set in `extension.json`; the backend accessor always works.
+For data that should be visible to all users of the extension. As with Tier 2, the frontend accessor is limited by `frontendSharedStorage` and each entry's `frontend_access`; the backend accessor always works.
 
 ```typescript
 import { extensions } from '@apache-superset/core';
@@ -347,30 +347,81 @@ ExtensionStorageDAO.delete(orphaned)
 
 ## Shared Storage from the Frontend
 
-Backend code reaches its extension's shared scope (`ctx.storage.ephemeral.shared`, `ctx.storage.persistent.shared`) through the extension context, so no other extension can name it. The frontend `.shared` accessors instead go through the host's storage REST routes, which any signed-in user holding the `ExtensionStorageRestApi` permissions can call directly with any `<publisher>/<name>` in the URL. Those routes therefore serve an extension's shared scope only as far as the extension allows in its `extension.json`:
+Backend code reaches its extension's shared scope (`ctx.storage.ephemeral.shared`, `ctx.storage.persistent.shared`) through the extension context, so no other extension can name it. The frontend `.shared` accessors instead go through the host's storage REST routes, which any signed-in user holding the `ExtensionStorageRestApi` permissions can call directly with any `<publisher>/<name>` in the URL. So shared entries are backend-only by default, and the frontend reaches an entry only when two settings allow it. The narrower of the two applies.
+
+**1. The extension's cap**, `frontendSharedStorage.access` in `extension.json`:
 
 ```json
 {
   "publisher": "my-org",
   "name": "my-extension",
   "displayName": "My Extension",
-  "frontendSharedStorage": "read"
+  "frontendSharedStorage": {
+    "access": "read"
+  }
 }
 ```
 
-| `frontendSharedStorage` | Shared scope over REST (`?shared=true`)                   |
-| ----------------------- | --------------------------------------------------------- |
-| `"none"` (default)      | Refused with HTTP 403; shared entries are backend-only    |
-| `"read"`                | `get` and `list` served; `set` and `remove` refused (403) |
-| `"readwrite"`           | `get`, `list`, `set` and `remove` all served              |
+| `access`           | Shared scope over REST (`?shared=true`)                   |
+| ------------------ | --------------------------------------------------------- |
+| `"none"` (default) | Refused with HTTP 403                                     |
+| `"read"`           | `get` and `list` served; `set` and `remove` refused (403) |
+| `"readwrite"`      | `get`, `list`, `set` and `remove` all served              |
 
-Choose the narrowest value the frontend needs:
+**2. Each entry's own access**, `frontend_access`, set by the extension's backend when it writes the entry. It takes the same three values and defaults to `"none"`:
 
-- Keep the default `"none"` when the backend owns the shared data and serves it through its own API, gated by its own permissions. Any other value lets every user with the storage permissions read (and, with `"readwrite"`, change) those entries without going through that API.
-- Use `"read"` for shared values the backend writes and every user may see, such as configuration the frontend displays.
-- Use `"readwrite"` only for shared values any user of the extension may change.
+```python
+from superset_core.extensions.context import get_context
+from superset_core.extensions.storage.ephemeral import EphemeralSetOptions
+from superset_core.extensions.storage.persistent import PersistentSetOptions
 
-User-scoped storage is not affected by this setting: the REST routes always serve the calling user's own entries.
+ctx = get_context()
+
+# Served to the frontend for reading, if the cap allows it.
+ctx.storage.persistent.shared.set(
+    'display_config', {'theme': 'dark'}, PersistentSetOptions(frontend_access='read')
+)
+# Backend-only: the REST routes act as if the key did not exist.
+ctx.storage.persistent.shared.set('internal_state', {'cursor': 42})
+ctx.storage.ephemeral.shared.set(
+    'live_status', 'ok', EphemeralSetOptions(ttl=60, frontend_access='read')
+)
+```
+
+Only the backend sets or widens an entry's access; every backend `set` replaces it. Over REST:
+
+- `get` and `list` see only entries the frontend may read. `list` leaves the others out of both the page and the count, and `get` and `remove` on such an entry answer as for a missing key.
+- `set` on a new key stores it with the cap, or with the narrower `frontendAccess` level given in the request body. `set` on an existing key keeps its level or narrows it, never widens it, and is refused (403) unless the entry allows writes. A key the frontend created first goes back to the backend as soon as the backend writes it.
+- `remove` is refused (403) on an entry the frontend may read but not change.
+
+Rows stored before this setting existed count as `"none"`.
+
+### Requiring a permission
+
+With only the settings above, **any user holding the generic `ExtensionStorageRestApi` storage permissions** (which `superset init` grants to Gamma and Alpha) can read, and with `"readwrite"` change, the entries the frontend can reach. To limit them to users who hold one of your extension's own permissions, add `permission`:
+
+```json
+{
+  "frontendSharedStorage": {
+    "access": "readwrite",
+    "permission": {
+      "resource": "Notifications",
+      "read": "can_read_notification",
+      "write": "can_write_notification"
+    }
+  }
+}
+```
+
+The shared-scope routes then also check `security_manager.can_access(<read or write>, <resource>)`: `read` for `get` and `list`, `write` for `set` and `remove`. They default to `can_read` and `can_write`. `resource` is a FAB view menu, usually the `class_permission_name` of the extension's own `@api` class, so the check matches what that API already requires. A user without it gets 403. The permission does not apply to user-scoped storage.
+
+Choose the narrowest settings the frontend needs:
+
+- Keep the default when the backend owns the shared data and serves it through its own API, gated by its own permissions.
+- Use `"read"` for shared values the backend writes and users may see, such as configuration the frontend displays, and mark those entries `frontend_access='read'`.
+- Use `"readwrite"` only for shared values users of the extension may change, and declare a `permission` when not every user with the storage permissions should.
+
+User-scoped storage is not affected by any of this: the REST routes always serve the calling user's own entries.
 
 ## Working with Binary Data
 
@@ -438,7 +489,7 @@ This ensures:
 
 - Extensions cannot accidentally access each other's data
 - Users cannot see other users' data (by default)
-- Shared entries stay with the extension's backend unless it sets `frontendSharedStorage`
+- Shared entries stay with the extension's backend unless both `frontendSharedStorage` and the entry's `frontend_access` allow the frontend in
 - Clean prefix-based deletion on uninstall
 
 ## Configuration

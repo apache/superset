@@ -25,11 +25,10 @@ Two distinct schemas:
 
 from __future__ import annotations
 
-from typing import Literal
-
 from pydantic import (  # noqa: I001
     BaseModel,
     computed_field,
+    ConfigDict,
     Field,
     field_validator,
 )
@@ -41,6 +40,65 @@ from superset_core.extensions.constants import (
     TECHNICAL_NAME_PATTERN,
     VERSION_PATTERN,
 )
+from superset_core.extensions.storage.access import FrontendAccess
+
+
+class FrontendSharedStoragePermission(BaseModel):
+    """A permission the storage REST routes require for an extension's
+    shared storage, on top of the generic `ExtensionStorageRestApi` ones.
+
+    Checked as `security_manager.can_access(<read|write>, <resource>)`, the
+    same pair an `@api` class or a `@tool` names, so it usually points at a
+    permission the extension's own API already registers.
+    """
+
+    # A misspelt key must fail validation rather than drop the requirement.
+    model_config = ConfigDict(extra="forbid")
+
+    resource: str = Field(
+        ...,
+        description="FAB view menu, e.g. the extension API's class_permission_name",
+        min_length=1,
+    )
+    read: str = Field(
+        default="can_read",
+        description="Permission required for get and list",
+        min_length=1,
+    )
+    write: str = Field(
+        default="can_write",
+        description="Permission required for set and remove",
+        min_length=1,
+    )
+
+
+class FrontendSharedStorage(BaseModel):
+    """`frontendSharedStorage` in extension.json and manifest.json.
+
+    `access` caps what the storage REST routes serve of the extension's
+    shared entries. Each entry also carries its own `frontend_access`
+    (default `"none"`), set by the extension's backend, and the narrower of
+    the two applies. Without `permission`, any user holding the generic
+    `ExtensionStorageRestApi` permissions can reach whatever the two allow.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    access: FrontendAccess = Field(
+        default="none",
+        description=(
+            "Most the REST routes may serve of a shared entry: `none` "
+            "(default), `read`, or `readwrite`"
+        ),
+    )
+    permission: FrontendSharedStoragePermission | None = Field(
+        default=None,
+        description=(
+            "Permission the REST routes require, in addition to the generic "
+            "storage permissions, before serving this extension's shared "
+            "entries"
+        ),
+    )
 
 
 class BaseExtension(BaseModel):
@@ -85,15 +143,13 @@ class BaseExtension(BaseModel):
         default_factory=list,
         description="Permissions required by this extension",
     )
-    frontendSharedStorage: Literal["none", "read", "readwrite"] = Field(  # noqa: N815
-        default="none",
+    frontendSharedStorage: FrontendSharedStorage = Field(  # noqa: N815
+        default_factory=FrontendSharedStorage,
         description=(
-            "How much of this extension's shared (all-users) Tier 2 and Tier 3 "
-            "storage the host's storage REST routes expose, which is what the "
-            "frontend `.shared` accessors call. `none` keeps the shared scope "
-            "to the extension's backend; `read` also serves reads over REST; "
-            "`readwrite` also accepts writes and deletes over REST. "
-            "User-scoped storage is unaffected."
+            "What the host's storage REST routes, which the frontend "
+            "`.shared` accessors call, serve of this extension's shared "
+            "Tier 2 and Tier 3 storage. Shared storage is backend-only by "
+            "default. User-scoped storage is unaffected."
         ),
     )
 

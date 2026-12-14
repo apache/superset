@@ -25,6 +25,13 @@ from flask_babel import gettext as _
 
 from superset.exceptions import SupersetGenericErrorException
 from superset.extensions import cache_manager
+from superset.extensions.storage.access import (
+    access_for_write,
+    allows,
+    check_delete,
+    DEFAULT_FRONTEND_ACCESS,
+    narrower,
+)
 from superset.extensions.storage.codecs import DEFAULT_CODEC, get_codec
 from superset.extensions.storage.utils import build_storage_key, get_current_user_id
 
@@ -73,6 +80,11 @@ def _validate_value_size(encoded: bytes) -> None:
         )
 
 
+def _envelope_access(envelope: dict[str, Any]) -> str:
+    """The stored entry's frontend access; `"none"` for older envelopes."""
+    return envelope.get("frontend_access", DEFAULT_FRONTEND_ACCESS)
+
+
 class ExtensionEphemeralDAO:
     """Cache-backed key-value store for extensions (Tier 2).
 
@@ -92,23 +104,42 @@ class ExtensionEphemeralDAO:
     reject a non-JSON-serializable Python value (e.g. raw bytes) before it
     ever reached this DAO's own codec.
 
+    The envelope also carries the entry's `frontend_access` (see
+    `superset.extensions.storage.access`); an envelope without one counts as
+    `"none"`. Methods take `frontend_cap` for REST requests on the shared
+    scope, and leave it None for the extension's backend.
+
     Unlike Tier 3, there is no per-extension total quota here: the pluggable
     cache backend has no generic way to sum bytes across an extension's
     keys, so only a per-value size cap is enforced.
     """
 
     @staticmethod
+    def _cache_key(extension_id: str, key: str, shared: bool) -> str:
+        user_id = None if shared else get_current_user_id("ephemeral_state")
+        return build_storage_key(extension_id, key, user_id, shared)
+
+    @staticmethod
     def get_raw(
-        extension_id: str, key: str, shared: bool = False
+        extension_id: str,
+        key: str,
+        shared: bool = False,
+        frontend_cap: str | None = None,
     ) -> tuple[bytes, str] | None:
         """Return the raw encoded bytes and the codec they were encoded with.
 
+        :param frontend_cap: for a REST request on the shared scope, the
+            extension's cap; an entry the frontend may not read is then
+            reported as missing.
         :returns: (raw_bytes, codec), or None if not found or expired.
         """
-        user_id = None if shared else get_current_user_id("ephemeral_state")
-        cache_key = build_storage_key(extension_id, key, user_id, shared)
+        cache_key = ExtensionEphemeralDAO._cache_key(extension_id, key, shared)
         envelope = cache_manager.extension_ephemeral_state_cache.get(cache_key)
         if envelope is None:
+            return None
+        if frontend_cap is not None and not allows(
+            narrower(_envelope_access(envelope), frontend_cap), write=False
+        ):
             return None
         return base64.b64decode(envelope["value"]), envelope["codec"]
 
@@ -133,8 +164,15 @@ class ExtensionEphemeralDAO:
         ttl: int | None,
         codec: str = DEFAULT_CODEC,
         shared: bool = False,
+        frontend_access: str | None = None,
+        frontend_cap: str | None = None,
     ) -> None:
         """Set a value in ephemeral state.
+
+        `frontend_access` and `frontend_cap` work as in
+        `ExtensionStorageDAO.set`: the backend sets the entry's access
+        outright (default `"none"`), and a REST write is refused unless the
+        existing entry allows it and can only keep or narrow its access.
 
         :param value: The value to store, encoded with `codec` before being
             handed to the cache backend.
@@ -142,20 +180,44 @@ class ExtensionEphemeralDAO:
             MAX_TTL.
         :raises ExtensionEphemeralValueTooLarge: if the encoded value exceeds
             MAX_VALUE_SIZE.
+        :raises ExtensionStorageAccessDenied: if a REST write targets an
+            entry the frontend may not change.
         """
         ttl = _validate_ttl(ttl)
         encoded = get_codec(codec).encode(value)
         _validate_value_size(encoded)
-        user_id = None if shared else get_current_user_id("ephemeral_state")
-        cache_key = build_storage_key(extension_id, key, user_id, shared)
-        envelope = {"codec": codec, "value": base64.b64encode(encoded).decode("ascii")}
+        cache_key = ExtensionEphemeralDAO._cache_key(extension_id, key, shared)
+        current = None
+        if frontend_cap is not None:
+            existing = cache_manager.extension_ephemeral_state_cache.get(cache_key)
+            current = _envelope_access(existing) if existing is not None else None
+        envelope = {
+            "codec": codec,
+            "value": base64.b64encode(encoded).decode("ascii"),
+            "frontend_access": access_for_write(frontend_access, current, frontend_cap),
+        }
         cache_manager.extension_ephemeral_state_cache.set(
             cache_key, envelope, timeout=ttl
         )
 
     @staticmethod
-    def delete(extension_id: str, key: str, shared: bool = False) -> None:
-        """Delete a value from ephemeral state."""
-        user_id = None if shared else get_current_user_id("ephemeral_state")
-        cache_key = build_storage_key(extension_id, key, user_id, shared)
+    def delete(
+        extension_id: str,
+        key: str,
+        shared: bool = False,
+        frontend_cap: str | None = None,
+    ) -> None:
+        """Delete a value from ephemeral state.
+
+        With `frontend_cap` set (a REST request on the shared scope), an
+        entry the frontend may not read is left alone as if missing, and one
+        it may read but not change raises `ExtensionStorageAccessDenied`.
+        """
+        cache_key = ExtensionEphemeralDAO._cache_key(extension_id, key, shared)
+        if frontend_cap is not None:
+            existing = cache_manager.extension_ephemeral_state_cache.get(cache_key)
+            if existing is None or not check_delete(
+                _envelope_access(existing), frontend_cap
+            ):
+                return
         cache_manager.extension_ephemeral_state_cache.delete(cache_key)

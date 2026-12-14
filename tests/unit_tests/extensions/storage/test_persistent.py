@@ -117,6 +117,7 @@ def test_persistent_state_set_encodes_value(
         codec="json",
         user_fk=42,
         encrypt=False,
+        frontend_access="none",
     )
 
 
@@ -140,6 +141,7 @@ def test_persistent_state_set_with_encrypt_option(
         codec="json",
         user_fk=42,
         encrypt=True,
+        frontend_access="none",
     )
 
 
@@ -164,6 +166,7 @@ def test_shared_accessor_set_with_encrypt_option(
         codec="json",
         user_fk=None,
         encrypt=True,
+        frontend_access="none",
     )
 
 
@@ -325,7 +328,7 @@ def test_shared_accessor_works_in_owning_backend_context_without_opt_in(
     """The owning extension's backend reaches its shared rows whatever
     `frontendSharedStorage` says: that setting only governs the REST routes."""
     ctx = create_context()
-    assert ctx.extension.frontendSharedStorage == "none"
+    assert ctx.extension.frontendSharedStorage.access == "none"
     mock_dao.get_decoded_value.return_value = {"version": 2}
 
     accessor = SharedPersistentStateAccessor()
@@ -339,6 +342,7 @@ def test_shared_accessor_works_in_owning_backend_context_without_opt_in(
     mock_dao.set.assert_called_once()
     assert mock_dao.set.call_args.args[0] == "test-org.test-ext"
     assert mock_dao.set.call_args.kwargs["user_fk"] is None
+    assert mock_dao.set.call_args.kwargs["frontend_access"] == "none"
     mock_dao.get_decoded_value.assert_called_once_with(
         "test-org.test-ext", "config", user_fk=None
     )
