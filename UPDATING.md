@@ -137,6 +137,13 @@ assists people when migrating to a new version.
   dashboard filters on fields absent from the view. A dashboard time range on
   such a time column still refuses the chart, because the time-range indicator
   cannot show it as incompatible.
+- [46860](https://github.com/apache/superset/pull/46860): Semantic-view charts
+  that sort by a metric the query does not select are now refused before any
+  provider call, with `Cannot sort by metric <name> because it is not among the
+  chart's metrics. Add it to the chart's metrics or change the sort.`, instead
+  of reaching the provider. Saved charts that sort by a metric not on the chart
+  fail with this error after upgrade; edit the chart to change the sort or add
+  the metric. A Box Plot's "Series limit by" metric is not affected.
 - [46163](https://github.com/apache/superset/pull/46163): Deleting a user who has
   created or changed anything no longer fails with a foreign key error, from the
   Users API and from the legacy `/users/delete/<pk>` view alike. Their personal
