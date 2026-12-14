@@ -21,8 +21,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from superset.commands.sql_lab.execute import ExecuteSqlCommand
-from superset.errors import SupersetErrorType
-from superset.exceptions import SupersetErrorException
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+from superset.exceptions import SupersetErrorException, SupersetSecurityException
 from superset.sqllab.command_status import SqlJsonExecutionStatus
 from superset.sqllab.exceptions import QueryIsForbiddenToAccessException
 
@@ -410,4 +410,33 @@ def test_run_sql_json_exec_from_scratch_access_denied_precedes_statement_check(
     with pytest.raises(QueryIsForbiddenToAccessException):
         command._run_sql_json_exec_from_scratch()
 
+    sql_json_executor.execute.assert_not_called()
+
+
+@patch("superset.commands.sql_lab.execute.db")
+def test_run_keeps_the_access_denial_as_forbidden(mock_db: MagicMock) -> None:
+    """
+    ``run`` lets an access denial through as
+    ``QueryIsForbiddenToAccessException``, so the API answers 403, and the
+    error keeps the access check's own type and message.
+    """
+    command, sql_json_executor, _ = _make_command_with_rendered_sql(
+        "SELECT * FROM secret_payroll"
+    )
+    command._query_dao.find_one_or_none.return_value = None  # type: ignore[attr-defined]
+    denial = SupersetSecurityException(
+        SupersetError(
+            error_type=SupersetErrorType.TABLE_SECURITY_ACCESS_ERROR,
+            message="You need access to the following tables: secret_payroll",
+            level=ErrorLevel.WARNING,
+        )
+    )
+    command._access_validator.validate.side_effect = denial  # type: ignore[attr-defined]
+
+    with pytest.raises(QueryIsForbiddenToAccessException) as excinfo:
+        command.run()
+
+    error = excinfo.value.to_dict()
+    assert error["error_type"] == SupersetErrorType.TABLE_SECURITY_ACCESS_ERROR
+    assert error["message"] == denial.message
     sql_json_executor.execute.assert_not_called()

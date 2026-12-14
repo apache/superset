@@ -120,9 +120,13 @@ class ExecuteSqlCommand(BaseCommand):
                 "status": status,
                 "payload": self._execution_context_convertor.serialize_payload(),
             }
-        except (SupersetErrorException, SupersetErrorsException):
-            # to make sure we raising the original
-            # SupersetErrorsException || SupersetErrorsException
+        except (
+            SupersetErrorException,
+            SupersetErrorsException,
+            QueryIsForbiddenToAccessException,
+        ):
+            # Raise these as they are; an access denial must stay one so the
+            # API answers it with 403.
             raise
         except Exception as ex:
             raise SqlLabException(self._execution_context, exception=ex) from ex
