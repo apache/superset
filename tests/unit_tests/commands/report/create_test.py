@@ -58,6 +58,43 @@ def test_validate_report_extra_null_dashboard() -> None:
     assert len(exceptions) == 0
 
 
+@pytest.mark.parametrize("raw_position", ["[]", "null", '"a string"', "3"])
+def test_validate_report_extra_non_object_layout_at_create(raw_position: str) -> None:
+    """Create runs this validator too, so a non-object layout must not raise here.
+
+    ``position_json`` is nullable and only conventionally an object. Reading
+    tab ids off a list, ``None`` or a scalar raised, which this path turned
+    into a 500 on create long before the list toggle reached it.
+    """
+    dashboard = MagicMock()
+    dashboard.position_json = raw_position
+    command = CreateReportScheduleCommand({})
+    command._properties = {
+        "extra": {"dashboard": {"anchor": "TAB-1", "activeTabs": ["TAB-1"]}},
+        "dashboard": dashboard,
+    }
+
+    exceptions: list[ValidationError] = []
+    command._validate_report_extra(exceptions)
+
+    assert exceptions == []
+
+
+def test_validate_report_extra_real_layout_still_rejects_at_create() -> None:
+    """The guard must not weaken validation when the layout IS readable."""
+    command = CreateReportScheduleCommand({})
+    command._properties = {
+        "extra": {"dashboard": {"activeTabs": ["TAB-deleted"]}},
+        "dashboard": _make_dashboard({"TAB-1": {}}),
+    }
+
+    exceptions: list[ValidationError] = []
+    command._validate_report_extra(exceptions)
+
+    assert len(exceptions) == 1
+    assert "Invalid tab ids" in str(exceptions[0].messages)
+
+
 def test_validate_report_extra_empty_active_tabs() -> None:
     command = CreateReportScheduleCommand({})
     command._properties = {

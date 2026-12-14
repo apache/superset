@@ -118,6 +118,22 @@ def resolve_save_time_executor(
     return user if user is not None and user.is_active else None
 
 
+def _parse_anchor(anchor: Any) -> Any:
+    """
+    The stored anchor as delivery reads it.
+
+    A multi-tab anchor is stored as a JSON list and a single one as a bare id,
+    so a list result means delivery takes the per-tab permalink branch. Mirrors
+    the parsing in :meth:`ReportSchedule._referenced_tab_ids`.
+    """
+    if not anchor:
+        return None
+    try:
+        return json.loads(anchor)
+    except (TypeError, ValueError):
+        return anchor
+
+
 class BaseReportScheduleCommand(BaseCommand):
     _properties: dict[str, Any]
     # Set by the update/delete subclasses, absent on create -- read with
@@ -350,6 +366,11 @@ class BaseReportScheduleCommand(BaseCommand):
         ignored while ``ALERT_REPORT_TABS`` is off. The modal cannot edit
         either in those cases, so refusing the re-enable over them would leave
         the report impossible to switch back on from the UI.
+
+        An anchor holding a JSON list is delivered as one permalink per tab,
+        none of which carries ``activeTabs``, so those ids are dropped there
+        too. A report saved before this re-check existed delivered fine with a
+        deleted id among them, and must still switch back on.
         """
         report_type = self._properties.get("type", getattr(model, "type", None))
         report_format = self._properties.get(
@@ -360,18 +381,25 @@ class BaseReportScheduleCommand(BaseCommand):
             return None
 
         extra: ReportScheduleExtra | None = getattr(model, "extra", None)
-        if extra is None or is_feature_enabled("ALERT_REPORT_TABS"):
+        if extra is None:
             return extra
 
         dashboard_state = extra.get("dashboard")
         if not isinstance(dashboard_state, dict):
             return extra
-        untabbed = {
-            key: value
-            for key, value in dashboard_state.items()
-            if key not in ("anchor", "activeTabs")
+
+        dropped: tuple[str, ...]
+        if not is_feature_enabled("ALERT_REPORT_TABS"):
+            dropped = ("anchor", "activeTabs")
+        elif isinstance(_parse_anchor(dashboard_state.get("anchor")), list):
+            dropped = ("activeTabs",)
+        else:
+            return extra
+
+        kept = {
+            key: value for key, value in dashboard_state.items() if key not in dropped
         }
-        return cast(ReportScheduleExtra, {**extra, "dashboard": untabbed})
+        return cast(ReportScheduleExtra, {**extra, "dashboard": kept})
 
     def _validate_report_extra(  # noqa: C901
         self, exceptions: list[ValidationError]

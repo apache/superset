@@ -37,6 +37,7 @@ from superset.reports.models import (
     ReportScheduleType,
     ReportState,
 )
+from superset.utils import json
 
 
 def _make_model(
@@ -732,6 +733,57 @@ def test_reenable_accepted_for_deleted_tab_while_tabs_flag_is_off(
     cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
 
     cmd.validate()
+
+
+@patch.dict(
+    "superset.extensions.feature_flag_manager._feature_flags",
+    {"ALERT_REPORT_TABS": True},
+)
+def test_reenable_accepted_when_only_an_ignored_active_tab_was_deleted(
+    mocker: MockerFixture,
+) -> None:
+    """A report saved before this check must still switch back on.
+
+    Under a JSON-list anchor the per-tab permalinks carry no ``activeTabs``,
+    so a deleted id there changes nothing about what is delivered. Such a
+    report saved fine under the old rules and delivered fine; re-validating
+    the stored extra on re-enable must not start refusing it.
+    """
+    model = _make_model(mocker, model_type=ReportScheduleType.REPORT, database_id=None)
+    model.active = False
+    model.dashboard.position_json = '{"TAB-live": {}, "TAB-other": {}}'
+    model.extra = {
+        "dashboard": {
+            "anchor": json.dumps(["TAB-live", "TAB-other"]),
+            "activeTabs": ["TAB-live", "TAB-deleted"],
+        }
+    }
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
+
+    cmd.validate()
+
+
+@patch.dict(
+    "superset.extensions.feature_flag_manager._feature_flags",
+    {"ALERT_REPORT_TABS": True},
+)
+def test_reenable_still_rejected_when_a_used_anchor_tab_was_deleted(
+    mocker: MockerFixture,
+) -> None:
+    """The anchor ids that branch does apply are still enforced on re-enable."""
+    model = _make_model(mocker, model_type=ReportScheduleType.REPORT, database_id=None)
+    model.active = False
+    model.dashboard.position_json = '{"TAB-live": {}}'
+    model.extra = {"dashboard": {"anchor": json.dumps(["TAB-live", "TAB-deleted"])}}
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
+
+    with pytest.raises(ReportScheduleInvalidError) as exc_info:
+        cmd.validate()
+    assert "TAB-deleted" in _get_validation_messages(exc_info)["extra"]
 
 
 @patch.dict(
