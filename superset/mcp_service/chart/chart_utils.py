@@ -2233,6 +2233,11 @@ _MODELED_UPDATE_CONTROL_PATHS: dict[str, dict[str, tuple[tuple[str, ...], ...]]]
         "order_by_cols": (("order_by",),),
         "row_limit": (("row_limit",),),
     },
+    "SankeyChartConfig": {
+        "sort_by_metric": (("sort_by_metric",),),
+        "row_limit": (("row_limit",),),
+        "color_scheme": (("color_scheme",),),
+    },
     "WaterfallChartConfig": {
         "show_total": (("show_total",),),
         "show_legend": (("show_legend",),),

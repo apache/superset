@@ -320,22 +320,35 @@ def test_merge_radar_preserves_omitted_defaults(
 @pytest.mark.parametrize(
     "updates,expected",
     [
-        ({}, {"color_scheme": "lyftColors", "row_limit": 42}),
+        (
+            {},
+            {"color_scheme": "bnbColors", "row_limit": 50, "sort_by_metric": False},
+        ),
         (
             {"color_scheme": "googleCategory10c", "row_limit": 200},
-            {"color_scheme": "googleCategory10c", "row_limit": 200},
+            {
+                "color_scheme": "googleCategory10c",
+                "row_limit": 200,
+                "sort_by_metric": False,
+            },
+        ),
+        (
+            {"sort_by_metric": True},
+            {"color_scheme": "bnbColors", "row_limit": 50, "sort_by_metric": True},
         ),
     ],
 )
 def test_merge_sankey_preserves_omitted_defaults(
     updates: dict[str, Any], expected: dict[str, Any]
 ) -> None:
-    """Normalizing a sankey config must not mark unsent fields as set.
+    """A metric-only sankey update must keep the saved sankey controls.
 
-    ``merge_chart_form_data`` keeps an omitted color scheme or row limit only
-    when the field is absent from ``model_fields_set``. Dumping the config
-    without ``exclude_unset`` hands back one where every field is set, so an
-    update that mentions neither still resets both.
+    ``update_chart`` merges through ``merge_form_data_for_update``, which keeps
+    an omitted control only when ``SankeyChartConfig`` registers it in
+    ``_MODELED_UPDATE_CONTROL_PATHS`` and the field is absent from
+    ``model_fields_set``. Normalizing the config must therefore not mark unsent
+    fields as set either, or a update that mentions none of them resets the
+    row limit, sort flag and color scheme to the schema defaults.
     """
     from superset.mcp_service.chart.chart_utils import map_sankey_config
     from superset.mcp_service.chart.schemas import SankeyChartConfig
@@ -361,13 +374,19 @@ def test_merge_sankey_preserves_omitted_defaults(
     new_form_data = map_sankey_config(config)
     existing = {
         "viz_type": new_form_data["viz_type"],
-        "color_scheme": "lyftColors",
-        "row_limit": 42,
+        "source": "Product",
+        "target": "Revenue",
+        "groupby": ["Product", "Revenue"],
+        "metric": "count",
+        "color_scheme": "bnbColors",
+        "row_limit": 50,
+        "sort_by_metric": False,
     }
 
-    merged = merge_chart_form_data(existing, new_form_data, config)
+    merged = merge_form_data_for_update(existing, new_form_data, config)
 
     assert {key: merged[key] for key in expected} == expected
+    assert merged["metric"] == new_form_data["metric"]
 
 
 @pytest.mark.parametrize("dataset_rebind", [False, True])

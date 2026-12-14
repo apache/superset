@@ -3200,8 +3200,10 @@ class SankeyChartConfig(BaseChartConfig):
         "COUNT for ad-hoc, or set saved_metric=True for a saved dataset metric)",
     )
     sort_by_metric: bool = Field(
-        True,
-        description="Order edges by the metric descending (frontend default)",
+        False,
+        description="Order edges by the metric descending, so a row_limit keeps "
+        "the heaviest edges. Off by default, matching Explore: the shared "
+        "'Sort by metric' checkbox starts unchecked for Sankey.",
     )
     row_limit: int = Field(10000, description="Max edges queried", ge=1, le=100000)
     filters: List[FilterConfig] | None = Field(

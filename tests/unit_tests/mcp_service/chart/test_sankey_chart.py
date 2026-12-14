@@ -45,7 +45,8 @@ class TestSankeyChartConfigSchema:
         )
         assert config.source.name == "from_stage"
         assert config.target.name == "to_stage"
-        assert config.sort_by_metric is True  # shared control default
+        # the shared 'Sort by metric' checkbox starts unchecked in Explore
+        assert config.sort_by_metric is False
 
     @pytest.mark.parametrize("missing", ["source", "target", "metric"])
     def test_sankey_missing_required(self, missing: str) -> None:
@@ -205,23 +206,23 @@ class TestMapSankeyConfig:
         assert form_data["target"] == "to_stage"
         assert form_data["groupby"] == ["from_stage", "to_stage"]
         assert form_data["metric"]["label"] == "SUM(users)"
-        assert form_data["sort_by_metric"] is True
+        assert form_data["sort_by_metric"] is False  # matches Explore's default
         # orderby is applied by the query-dict builder, not stashed in form_data
         # (a top-level form_data['orderby'] is a no-op on the MCP path)
         assert "orderby" not in form_data
 
-    def test_sankey_form_data_with_filters_and_no_sort(self) -> None:
+    def test_sankey_form_data_with_filters_and_sort(self) -> None:
         config = SankeyChartConfig(
             chart_type="sankey_v2",
             source={"name": "from_stage"},
             target={"name": "to_stage"},
             metric={"name": "users", "aggregate": "SUM"},
-            sort_by_metric=False,
+            sort_by_metric=True,
             filters=[{"column": "year", "op": "=", "value": 2026}],
         )
         form_data = map_sankey_config(config)
-        assert form_data["sort_by_metric"] is False
-        assert "orderby" not in form_data  # no metric ordering when unset
+        assert form_data["sort_by_metric"] is True
+        assert "orderby" not in form_data  # ordering is applied by the builder
         assert form_data["adhoc_filters"], "filters must map to adhoc_filters"
 
     def test_sankey_saved_metric_maps_to_name_string(self) -> None:
@@ -289,6 +290,7 @@ class TestSankeyQueryContext:
             source={"name": "from_stage"},
             target={"name": "to_stage"},
             metric={"name": "users", "aggregate": "SUM"},
+            sort_by_metric=True,
         )
         form_data = map_sankey_config(config)
         queries = chart_helpers.build_query_dicts_from_form_data(form_data, 1, "table")
