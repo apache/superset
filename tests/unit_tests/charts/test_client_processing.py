@@ -7750,3 +7750,22 @@ def test_table_reads_an_unusable_comparison_column_as_absent(
     assert formatted["# m"].tolist() == ["0", "0"]
     assert formatted["△ m"].tolist() == ["1", "2"]
     assert formatted["% m"].tolist() == ["100.000%", "100.000%"]
+
+
+def test_pivot_table_v2_maps_overlapping_verbose_names_once() -> None:
+    """A verbose name equal to another column's raw name is not mapped twice."""
+    datasource = MagicMock()
+    datasource.data = {"verbose_map": {"old": "sales", "sales": "Revenue"}}
+    df = pd.DataFrame({"sales": ["a", "b"], "Revenue": [1, 2]})
+    result = pivot_table_v2(
+        df,
+        {
+            "metrics": ["sales"],
+            "groupbyRows": ["old"],
+            "groupbyColumns": [],
+            "aggregateFunction": "Sum",
+        },
+        datasource,
+        apply_number_format=False,
+    )
+    assert result.to_numpy().sum() == 3

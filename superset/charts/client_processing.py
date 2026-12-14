@@ -1443,22 +1443,20 @@ def pivot_table_v2(
     """
     verbose_map = datasource.data["verbose_map"] if datasource else None
 
-    def frame_label(label: str) -> str:
-        """Return ``label`` as it appears in ``df``.
+    def frame_label(raw_name: str) -> str:
+        """Return the name ``raw_name`` has in ``df``.
 
         Every result column is renamed through ``verbose_map`` before it gets
         here (by ``apply_client_processing`` for JSON, by
         ``QueryContextProcessor.get_data`` for CSV/XLSX), an adhoc metric's or
-        column's own label included, while ``get_metric_names`` and
-        ``get_column_names`` only map saved (string) references.
+        column's own label included. Callers pass raw (unmapped) names so each
+        is mapped exactly once, the way the frame was.
         """
-        if label in df.columns or not verbose_map:
-            return label
-        return verbose_map.get(label, label)
+        return verbose_map.get(raw_name, raw_name) if verbose_map else raw_name
 
     metrics = [
         frame_label(name)
-        for name in get_metric_names(form_data["metrics"], verbose_map)
+        for name in get_metric_names(form_data["metrics"])
     ]
     # A non-additive metric makes the chart query every rollup level at once:
     # the leaf rows describe the table, the rest are its database-computed
@@ -1478,11 +1476,11 @@ def pivot_table_v2(
     pivot_options: dict[str, Any] = {
         "rows": [
             frame_label(name)
-            for name in get_column_names(form_data.get("groupbyRows"), verbose_map)
+            for name in get_column_names(form_data.get("groupbyRows"))
         ],
         "columns": [
             frame_label(name)
-            for name in get_column_names(form_data.get("groupbyColumns"), verbose_map)
+            for name in get_column_names(form_data.get("groupbyColumns"))
         ],
         "metrics": metrics,
         "aggfunc": aggregate_function,
@@ -1495,7 +1493,7 @@ def pivot_table_v2(
         "metric_rollup_reducers": {
             frame_label(name): reducer
             for name, reducer in get_metric_rollup_reducers(
-                form_data["metrics"], verbose_map
+                form_data["metrics"]
             ).items()
         },
         "rollup_levels": rollup_levels,
