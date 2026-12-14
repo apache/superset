@@ -174,10 +174,6 @@ class UserDAO(BaseDAO[User]):
                         setting=setting,
                     )
                 )
-        if not user.active:
-            # Deleting an inactive user does not change how many active
-            # administrators there are.
-            return
         admin_role_name = current_app.config["AUTH_ROLE_ADMIN"]
         # Roles can come from the user's groups as well as directly.
         user_roles = security_manager.get_user_roles(user)
@@ -191,6 +187,13 @@ class UserDAO(BaseDAO[User]):
         db.session.query(Role).filter_by(name=admin_role_name).with_for_update(
             key_share=True
         ).one_or_none()
+        if not user.active:
+            # Inactive administrators still take the role lock above, so their
+            # deletes take turns too: concurrent deletes of users who reference
+            # each other would otherwise deadlock. They skip the count, though,
+            # because deleting an inactive user does not change how many
+            # active administrators there are.
+            return
         leaving = {u.id for u in together_with or ()} | {user.id}
         direct_admins = (
             select(assoc_user_role.c.user_id)
