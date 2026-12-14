@@ -24,12 +24,9 @@ from collections.abc import Mapping
 from typing import Any, ClassVar
 
 from superset.mcp_service.chart.chart_utils import (
-    _add_adhoc_filters,
     _xy_chart_context,
     _xy_chart_what,
-    configure_temporal_handling,
     create_metric_object,
-    is_column_truly_temporal,
     map_xy_config,
 )
 from superset.mcp_service.chart.plugin import BaseChartPlugin
@@ -288,6 +285,26 @@ class XYChartPlugin(BaseChartPlugin):
                 refs.append(ColumnRef(name=sort_col, saved_metric=is_saved))
         return refs
 
+    def finalize_update_form_data(
+        self,
+        existing_form_data: dict[str, Any],
+        new_form_data: dict[str, Any],
+        merged: dict[str, Any],
+        config: Any,
+    ) -> dict[str, Any]:
+        """Retain saved time binding and predicate metadata on same-type edits."""
+        from superset.mcp_service.chart.chart_utils import (
+            _retain_axis_time_binding,
+            _retain_mixed_temporal_filters,
+        )
+
+        if existing_form_data.get("viz_type") == new_form_data.get("viz_type"):
+            _retain_axis_time_binding(existing_form_data, merged, config)
+            _retain_mixed_temporal_filters(
+                existing_form_data, new_form_data, merged, config, secondary=False
+            )
+        return merged
+
     def to_form_data(
         self, config: Any, dataset_id: int | str | None = None
     ) -> dict[str, Any]:
@@ -299,19 +316,9 @@ class XYChartPlugin(BaseChartPlugin):
         form_data: dict[str, Any],
         temporal_columns: set[str],
     ) -> None:
-        """Undo dataset-less time defaults for a categorical semantic x-axis."""
-        if (
-            config.x is None
-            or config.x.name is None
-            or is_column_truly_temporal(
-                config.x.name, None, temporal_columns=temporal_columns
-            )
-        ):
-            return
-        configure_temporal_handling(form_data, False, config.time_grain)
-        form_data.pop("adhoc_filters", None)
-        _add_adhoc_filters(form_data, config.filters)
-        form_data.pop("x_axis_time_format", None)
+        """Rebuild with authoritative types before deciding sorting and warnings."""
+        form_data.clear()
+        form_data.update(map_xy_config(config, temporal_columns=temporal_columns))
 
     def normalize_column_refs(self, config: Any, dataset_context: Any) -> Any:
         config_dict = config.model_dump(exclude_unset=True)

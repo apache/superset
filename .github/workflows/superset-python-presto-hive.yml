@@ -9,20 +9,26 @@ on:
   pull_request:
     types: [synchronize, opened, reopened, ready_for_review]
 
-# cancel previous workflow jobs for PRs
+# A newer push to a PR cancels that PR's run. Pushes to master and release
+# branches share one group per branch without cancelling: the running suite
+# always finishes, and GitHub keeps only the newest pending run, so commits
+# that merged while the queue was backed up collapse into one run instead of
+# each taking a full set of runners. The surviving run's change detector diffs
+# from the last run that wasn't cancelled, so replaced pushes stay covered.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
   changes:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
       pull-requests: read
     outputs:
       python: ${{ steps.check.outputs.python }}
@@ -36,6 +42,8 @@ jobs:
         uses: $/.github/actions/change-detector/
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          # Covers pushes whose queued runs were replaced (see concurrency).
+          since-last-run: true
 
   test-postgres-presto:
     needs: changes
@@ -43,6 +51,9 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
+      # Declaring any permission drops the defaults, and checkout and `$/` actions
+      # need read access wherever the repository is not public.
+      contents: read
       id-token: write
     env:
       PYTHONPATH: ${{ github.workspace }}
@@ -118,6 +129,9 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
+      # Declaring any permission drops the defaults, and checkout and `$/` actions
+      # need read access wherever the repository is not public.
+      contents: read
       id-token: write
     env:
       PYTHONPATH: ${{ github.workspace }}
@@ -149,7 +163,7 @@ jobs:
       - name: Create csv upload directory
         run: sudo mkdir -p /tmp/.superset/uploads
       - name: Give write access to the csv upload directory
-        run: sudo chown -R $USER:$USER /tmp/.superset
+        run: sudo chown -R "$USER":"$USER" /tmp/.superset
       - name: Start hadoop and hive
         run: docker compose -f scripts/databases/hive/docker-compose.yml up -d
       - name: Setup Python
@@ -185,14 +199,3 @@ jobs:
           verbose: true
           use_oidc: true
           slug: apache/superset
-
-  actions-timeline:
-    needs: [test-postgres-presto, test-postgres-hive]
-    if: always()
-    runs-on: ubuntu-slim
-    permissions:
-      actions: read
-    steps:
-      - uses: Kesin11/actions-timeline@57fc93f20c6da7fbc14063c6d24a2a5627c799ad # v3.2.0
-        with:
-          expand-composite-actions: true

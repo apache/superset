@@ -31,9 +31,9 @@ Usage:
   # Dry run (print what would be translated without writing)
   python scripts/translations/backfill_po.py --lang de --dry-run
 
-  # Limit to 100 entries and use a specific model
+  # Limit to 100 entries and pin a specific model
   python scripts/translations/backfill_po.py --lang es --limit 100 \
-    --model claude-opus-4-6
+    --model claude-opus-5-5
 
 Options:
   --lang LANG        ISO language code to backfill (required)
@@ -41,7 +41,9 @@ Options:
   --limit N          Stop after translating N entries (default: unlimited)
   --min-context N    Skip entries with fewer than N existing translations across
                      reference languages (default: 0 — translate everything)
-  --model MODEL      Claude model ID (default: claude-sonnet-4-6)
+  --model MODEL      Claude model ID or alias (default: sonnet, i.e. the latest
+                     Sonnet; the alias is resolved once per run and the concrete
+                     model ID is recorded in each entry's attribution comment)
   --index PATH       Path to translation_index.json (default: auto-detect)
   --dry-run          Print translations without writing to .po file
   --no-fuzzy         Do not mark generated translations as fuzzy (default: mark fuzzy)
@@ -50,13 +52,17 @@ Options:
 from __future__ import annotations
 
 import argparse
+import copy
+import gettext
 import json
 import re
 import shutil
 import subprocess
 import sys
+import time
+from collections import Counter
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 try:
     import polib  # type: ignore[import-untyped]
@@ -66,7 +72,11 @@ except ImportError:
 
 TRANSLATIONS_DIR = Path(__file__).parent.parent.parent / "superset" / "translations"
 DEFAULT_INDEX = TRANSLATIONS_DIR / "translation_index.json"
-DEFAULT_MODEL = "claude-sonnet-4-6"
+# A Claude Code model alias rather than a pinned ID, so the script tracks the
+# latest Sonnet without edits. ``resolve_model`` turns it into the concrete ID
+# that gets recorded in the attribution comment.
+DEFAULT_MODEL = "sonnet"
+_CLAUDE_MODEL_ALIASES = frozenset({"sonnet", "opus", "haiku"})
 DEFAULT_BATCH_SIZE = 50
 
 _ASF_LICENSE_HEADER = """\
@@ -110,7 +120,7 @@ LANGUAGE_NAMES: dict[str, str] = {
     "ru": "Russian",
     "sk": "Slovak",
     "sl": "Slovenian",
-    "sr": "Serbian",
+    "sr": "Serbian (Cyrillic script)",
     "sr_Latn": "Serbian (Latin script)",
     "th": "Thai",
     "tr": "Turkish",
@@ -319,6 +329,119 @@ def _render_item(
     return lines
 
 
+# The numbers a catalog's plural formula is evaluated on.
+_PLURAL_SAMPLE = range(1000)
+# How many numbers the prompt lists for each plural form.
+_PLURAL_EXAMPLES = 6
+
+
+def _plural_formula(plural_forms: str) -> Callable[[int], int] | None:
+    """Return a catalog's ``Plural-Forms`` formula as a function of ``n``.
+
+    ``gettext.c2py`` is the evaluator ``gettext.GNUTranslations`` applies to the
+    same header in compiled catalogs. It accepts only C operators, integers and
+    ``n``, and raises ValueError for anything else. It is not part of the
+    module's public API, so a Python release without it returns None too.
+    """
+    match = re.search(r"plural\s*=\s*(.+?)\s*;?\s*$", plural_forms)
+    c2py = getattr(gettext, "c2py", None)
+    if not match or c2py is None:
+        return None
+    try:
+        return c2py(match.group(1))
+    except ValueError:
+        return None
+
+
+def plural_form_numbers(plural_forms: str) -> dict[int, list[int]]:
+    """Group the numbers 0-999 by the plural form a catalog uses for them.
+
+    Returns ``{form index: [numbers]}`` with a key for each of the header's
+    ``nplurals`` forms; a form that no number in 0-999 reaches gets an empty
+    list. Returns an empty dict when the header has no readable formula, when
+    the formula fails on a number (``n % 0``), or when it returns a form outside
+    ``0`` to ``nplurals - 1``.
+    """
+    formula = _plural_formula(plural_forms)
+    if formula is None:
+        return {}
+    nplurals = re.search(r"nplurals\s*=\s*(\d+)", plural_forms)
+    count = int(nplurals.group(1)) if nplurals else 0
+    numbers: dict[int, list[int]] = {form: [] for form in range(count)}
+    try:
+        for n in _PLURAL_SAMPLE:
+            numbers.setdefault(formula(n), []).append(n)
+    except ArithmeticError:
+        return {}
+    if count and set(numbers) != set(range(count)):
+        return {}
+    return dict(sorted(numbers.items()))
+
+
+def catalog_plural_categories(lang: str, plural_forms: str) -> dict[int, str]:
+    """Name each plural form of a catalog with its CLDR plural category.
+
+    Some models key plural forms by CLDR category ("one", "few", "other")
+    instead of by form index. The two lists differ: CLDR has "many" for
+    Spanish, whose catalog has two forms, and lists Latvian "zero" first while
+    the Latvian catalog puts it last. Each form takes the category that most
+    of its numbers in 0-999 have, because the Portuguese formula sends 0 to the
+    plural form while CLDR calls 0 "one". On a tie, a category other than
+    "other" wins. Returns an empty dict when the header or the locale cannot be
+    read, when a form has no number in 0-999, or when two forms would take the
+    same category.
+    """
+    from babel.core import Locale, UnknownLocaleError
+
+    numbers = plural_form_numbers(plural_forms)
+    try:
+        category_of = Locale.parse(lang).plural_form
+    except (ValueError, UnknownLocaleError):
+        return {}
+    categories: dict[int, str] = {}
+    for form, form_numbers in numbers.items():
+        if not form_numbers:
+            return {}
+        counts = Counter(category_of(n) for n in form_numbers)
+        categories[form] = max(counts, key=lambda c: (counts[c], c != "other"))
+    if len(set(categories.values())) < len(categories):
+        return {}
+    return categories
+
+
+def _plural_instructions(plural_forms: str) -> list[str]:
+    """Prompt lines that say how to answer a plural string for this catalog."""
+    numbers = plural_form_numbers(plural_forms)
+    if not numbers:
+        return [
+            "Note: provide ALL plural forms required by the target language "
+            "(e.g. French needs 2, Russian needs 3, Arabic needs 6).",
+        ]
+    lines = [
+        "Plural strings: answer each one with a JSON array of exactly "
+        f"{len(numbers)} strings, one per plural form, in this order:",
+    ]
+    for form, form_numbers in numbers.items():
+        if not form_numbers:
+            lines.append(f"- form {form}: no number below 1000")
+            continue
+        shown = ", ".join(str(n) for n in form_numbers[:_PLURAL_EXAMPLES])
+        more = ", …" if len(form_numbers) > _PLURAL_EXAMPLES else ""
+        lines.append(f"- form {form}: n = {shown}{more}")
+    example = ", ".join(f'"<form {form}>"' for form in numbers)
+    lines.extend(
+        [
+            f'Example value for a plural string: "<index>": [{example}]',
+            "Keep every placeholder, such as %s or %(num)d, in every form."
+            " Do not write the number itself.",
+            'Do not key the forms by category names such as "one", "few" or "other".',
+            'Answer every string without an "English plural" line with one JSON'
+            " string, not an array.",
+        ]
+    )
+    return lines
+
+
 def build_prompt(
     target_lang: str,
     batch: list[dict[str, Any]],
@@ -391,11 +514,9 @@ def build_prompt(
     # the batch is plural — batches mix singular and plural in .po order, so
     # gating on the first entry would silently drop the guidance whenever
     # the plural entries happen to land after a singular one.
-    if any(item.get("msgid_plural") for item in batch):
-        lines.append(
-            "Note: provide ALL plural forms required by the target language "
-            "(e.g. French needs 2, Russian needs 3, Arabic needs 6)."
-        )
+    plural_items = [item for item in batch if item.get("msgid_plural")]
+    if plural_items:
+        lines.extend(_plural_instructions(plural_items[0].get("plural_forms", "")))
         lines.append("")
 
     lines.append(
@@ -428,14 +549,105 @@ def parse_response(text: str, batch_size: int) -> dict[int, str]:
     # Preserve dict/list values as JSON strings so plural responses (where
     # v is a dict of plural forms) can be re-parsed downstream by
     # _apply_translation's json.loads. str(v) on a dict produces Python
-    # repr ({'0': 'x'}) which is not valid JSON.
+    # repr ({'0': 'x'}) which is not valid JSON. A null or boolean is not a
+    # translation (str() would write "None" or "True"), so its index is left
+    # out and the entry counts as not returned.
     return {
         int(k): (
             json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else str(v)
         )
         for k, v in raw.items()
-        if str(k).isdigit()
+        if str(k).isdigit() and v is not None and not isinstance(v, bool)
     }
+
+
+def _claude_command(claude_bin: str, model: str, *extra: str) -> list[str]:
+    """Build a ``claude -p`` invocation for a pure text-in/text-out request.
+
+    Tools are disabled (``--tools ""``): translation never needs file, shell or
+    web access, and running with none keeps an unattended run (e.g. the
+    scheduled CI backfill) from acting on anything the prompt happens to say.
+    """
+    return [
+        claude_bin,
+        "--model",
+        model,
+        "-p",
+        "--tools",
+        "",
+        "--no-session-persistence",
+        *extra,
+    ]
+
+
+# Seconds to wait before each retry of a failed ``claude -p`` call. Gateways
+# (and the API under load) fail individual requests transiently; without a
+# retry one such failure loses an entire batch.
+_RETRY_DELAYS: tuple[float, ...] = (10, 30)
+
+
+def _run_claude(cmd: list[str], prompt: str) -> subprocess.CompletedProcess[str]:
+    """Run a ``claude -p`` command, retrying non-zero exits with backoff.
+
+    Returns the last attempt's result; the caller decides what a final
+    failure means.
+    """
+    for delay in (*_RETRY_DELAYS, None):
+        # cmd[0] is resolved via shutil.which — not user-controlled input
+        result = subprocess.run(  # noqa: S603
+            cmd,
+            input=prompt,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode == 0 or delay is None:
+            return result
+        print(
+            f"  claude exited with code {result.returncode}; retrying in {delay:g}s …",
+            file=sys.stderr,
+        )
+        time.sleep(delay)
+    raise AssertionError("unreachable")
+
+
+def resolve_model(model: str) -> str:
+    """Resolve a model alias such as ``sonnet`` to the concrete model ID.
+
+    Anything other than a Claude Code alias (a concrete ``claude-...`` ID, or
+    a model served through another Anthropic-compatible gateway via
+    ``ANTHROPIC_BASE_URL``) is returned unchanged. For an alias, one tiny
+    request is made with JSON output and the model ID it reports is returned,
+    so every entry translated in this run is attributed to (and produced by)
+    the same pinned model. Falls back to the alias if the response can't be
+    read.
+    """
+    if model not in _CLAUDE_MODEL_ALIASES:
+        return model
+    claude_bin = shutil.which("claude")
+    if not claude_bin:
+        raise RuntimeError(
+            "claude CLI not found. Install Claude Code or add it to PATH."
+        )
+    # claude_bin is resolved via shutil.which — not user-controlled input
+    result = subprocess.run(  # noqa: S603
+        _claude_command(claude_bin, model, "--output-format", "json"),
+        input="Reply with the single word OK.",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"claude exited with code {result.returncode}:\n{result.stderr}"
+        )
+    try:
+        usage = json.loads(result.stdout).get("modelUsage") or {}
+    except (json.JSONDecodeError, AttributeError):
+        return model
+    ids = [m for m in usage if isinstance(m, str) and m.startswith("claude-")]
+    preferred = [m for m in ids if model in m]
+    return (preferred or ids or [model])[0]
 
 
 def translate_batch(
@@ -457,14 +669,7 @@ def translate_batch(
     # Pipe the prompt over stdin rather than passing it as argv: a single batch
     # with many reference languages can grow into the tens of KB and approach
     # ARG_MAX on some platforms.
-    # claude_bin is resolved via shutil.which — not user-controlled input
-    result = subprocess.run(  # noqa: S603
-        [claude_bin, "--model", model, "-p"],
-        input=prompt,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = _run_claude(_claude_command(claude_bin, model), prompt)
     if result.returncode != 0:
         raise RuntimeError(
             f"claude exited with code {result.returncode}:\n{result.stderr}"
@@ -520,14 +725,7 @@ def _translate_single_plaintext(
         lines.append("Reference translations in other languages:")
         lines.extend(ref_lines)
     prompt = "\n".join(lines)
-    # claude_bin is resolved via shutil.which — not user-controlled input
-    result = subprocess.run(  # noqa: S603
-        [claude_bin, "--model", model, "-p"],
-        input=prompt,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = _run_claude(_claude_command(claude_bin, model), prompt)
     if result.returncode != 0:
         return None
     text = result.stdout.strip()
@@ -568,38 +766,78 @@ def _resilient_translate(
         return {**left, **{k + mid: v for k, v in right.items()}}
 
 
-def _apply_plural_translation(entry: polib.POEntry, translation: str) -> None:
+_CLDR_CATEGORIES = frozenset({"zero", "one", "two", "few", "many", "other"})
+
+
+def _plural_forms_from_dict(
+    answer: dict[str, Any], categories: dict[int, str]
+) -> list[str] | None:
+    """Order a dict answer's forms by form index, or return None.
+
+    Keys are either all form indices ("0", "1", …, without gaps) or all CLDR
+    category names, which ``categories`` maps to form indices.
+    """
+    keys = set(answer)
+    if keys == {str(i) for i in range(len(keys))}:
+        return [answer[str(i)] for i in range(len(keys))]
+    if categories and keys <= _CLDR_CATEGORIES:
+        if not set(categories.values()) <= keys:
+            return None
+        return [answer[categories[form]] for form in sorted(categories)]
+    return None
+
+
+def _apply_plural_translation(
+    entry: polib.POEntry,
+    translation: str,
+    categories: dict[int, str] | None = None,
+) -> bool:
     """Distribute a model response across the entry's plural forms.
 
-    Model may return a JSON dict ({"0": "form0", "1": "form1"}), a JSON list
-    (["form0", "form1"], also valid since plural forms are ordered), a JSON
-    scalar (a single translation that fills every form), or a plain non-JSON
-    string (older models that ignore the JSON instruction).
+    The model may return a JSON list in form order (["form0", "form1"]), a JSON
+    dict keyed by form index ({"0": "form0", "1": "form1"}) or by CLDR category
+    ({"one": "form0", "other": "form1"}, mapped through ``categories``), a JSON
+    string, or a plain non-JSON string (older models that ignore the JSON
+    instruction). A string is one form, so it fills only a one-form entry.
+
+    Returns False, and leaves the entry unchanged, when the response cannot be
+    mapped onto the forms, has more or fewer forms than the entry, or holds an
+    empty or non-string form. Another number of forms means another order than
+    the catalog's: the three CLDR categories for a two-form Spanish entry, or
+    "one" and "other" for a three-form Russian entry, whose form 1 is for 2-4.
     """
     try:
-        plural_value = json.loads(translation)
+        answer = json.loads(translation)
     except (json.JSONDecodeError, ValueError):
-        for k in entry.msgstr_plural:
-            entry.msgstr_plural[k] = translation
-        return
+        answer = translation
 
-    if isinstance(plural_value, dict):
-        entry.msgstr_plural = {int(k): str(v) for k, v in plural_value.items()}
-        return
+    forms: list[Any] | None
+    if isinstance(answer, str):
+        forms = [answer]
+    elif isinstance(answer, list):
+        forms = answer
+    elif isinstance(answer, dict):
+        forms = _plural_forms_from_dict(answer, categories or {})
+    else:
+        forms = None
 
-    if isinstance(plural_value, list) and plural_value:
-        # Distribute list items across plural form indices in order; if the
-        # model returned fewer forms than the language requires, repeat the
-        # last form rather than leaving slots blank.
-        forms = [str(v) for v in plural_value]
-        for k in sorted(entry.msgstr_plural):
-            entry.msgstr_plural[k] = forms[k] if k < len(forms) else forms[-1]
-        return
+    if (
+        not forms
+        or len(forms) != len(entry.msgstr_plural)
+        or not all(isinstance(f, str) and f for f in forms)
+    ):
+        return False
+    for k, form in zip(sorted(entry.msgstr_plural), forms, strict=True):
+        entry.msgstr_plural[k] = form
+    return True
 
-    # Scalar (or empty list) — broadcast to every form.
-    fill = str(plural_value) if plural_value not in (None, []) else translation
-    for k in entry.msgstr_plural:
-        entry.msgstr_plural[k] = fill
+
+def _is_json_container(text: str) -> bool:
+    """Whether ``text`` is a JSON array or object rather than a translation."""
+    try:
+        return isinstance(json.loads(text), (list, dict))
+    except ValueError:
+        return False
 
 
 def _apply_translation(
@@ -608,10 +846,20 @@ def _apply_translation(
     item: dict[str, Any],
     model: str,
     mark_fuzzy: bool,
-) -> None:
-    """Write a translation string into a POEntry and add attribution."""
+    plural_categories: dict[int, str] | None = None,
+) -> bool:
+    """Write a translation string into a POEntry and add attribution.
+
+    Returns False, and leaves the entry unchanged, when a plural response
+    cannot be mapped onto the entry's forms, or when a singular entry gets a
+    JSON array or object. No catalog string is one, and the prompt asks for
+    arrays only for plural entries.
+    """
     if entry.msgid_plural:
-        _apply_plural_translation(entry, translation)
+        if not _apply_plural_translation(entry, translation, plural_categories):
+            return False
+    elif _is_json_container(translation):
+        return False
     else:
         entry.msgstr = translation
 
@@ -626,14 +874,20 @@ def _apply_translation(
             entry.tcomment = f"{entry.tcomment}\n{attribution}"
     else:
         entry.tcomment = attribution
+    return True
 
 
 def _build_batch_items(
     entries: list[polib.POEntry],
     index: dict[str, Any],
     lang: str,
+    plural_forms: str = "",
 ) -> list[dict[str, Any]]:
-    """Convert a list of POEntries into the dict format used by translate_batch."""
+    """Convert a list of POEntries into the dict format used by translate_batch.
+
+    Plural items carry the catalog's ``Plural-Forms`` header, from which the
+    prompt states the forms to return.
+    """
     items: list[dict[str, Any]] = []
     for entry in entries:
         if entry.msgid_plural:
@@ -642,6 +896,7 @@ def _build_batch_items(
                 "msgid_plural": entry.msgid_plural,
                 "index_key": _plural_key(entry.msgid, entry.msgid_plural),
                 "is_plural": True,
+                "plural_forms": plural_forms,
             }
         else:
             item = {
@@ -677,9 +932,11 @@ def _process_batches(
     """
     translated_count = 0
     failed_count = 0
+    plural_forms = cat.metadata.get("Plural-Forms", "") if cat is not None else ""
+    plural_categories = catalog_plural_categories(lang, plural_forms)
     for batch_start in range(0, len(missing), batch_size):
         batch_entries = missing[batch_start : batch_start + batch_size]
-        batch_items = _build_batch_items(batch_entries, index, lang)
+        batch_items = _build_batch_items(batch_entries, index, lang, plural_forms)
         end = min(batch_start + batch_size, len(missing))
         print(
             f"  Translating entries {batch_start + 1}–{end} of {len(missing)} …",
@@ -702,6 +959,24 @@ def _process_batches(
                 )
                 failed_count += 1
                 continue
+            # A dry run applies the answer to a copy, so it counts the answers
+            # a real run would reject.
+            target = copy.deepcopy(entry) if dry_run else entry
+            if not _apply_translation(
+                target,
+                translation,
+                batch_items[i],
+                model,
+                mark_fuzzy,
+                plural_categories,
+            ):
+                print(
+                    f"  WARNING: the answer has the wrong shape for index {i} "
+                    f"(msgid: {entry.msgid[:60]!r}): {translation[:120]!r}",
+                    file=sys.stderr,
+                )
+                failed_count += 1
+                continue
             if dry_run:
                 ctx = batch_items[i]["context_count"]
                 ctx_tag = f" [ctx:{ctx}]" if ctx < 3 else ""
@@ -709,9 +984,6 @@ def _process_batches(
                     f"  [{lang}]{ctx_tag} {entry.msgid[:60]!r} → {translation[:60]!r}"
                 )
             else:
-                _apply_translation(
-                    entry, translation, batch_items[i], model, mark_fuzzy
-                )
                 batch_applied += 1
             translated_count += 1
         if (
@@ -726,6 +998,39 @@ def _process_batches(
                 file=sys.stderr,
             )
     return translated_count, failed_count
+
+
+def normalize_catalog(po_path: Path) -> None:
+    """Re-serialize a catalog in the canonical form ``babel_update.sh`` writes.
+
+    polib writes long strings unwrapped and reorders some header fields, while
+    the committed catalogs are produced by ``pybabel update`` (76-column
+    wrapping). Without this pass a backfill re-wraps thousands of untouched
+    lines, burying the actual translations in the diff and churning again on
+    the next catalog sync. Only formatting changes: the entry set, comments,
+    flags and translations are preserved.
+    """
+    from babel.messages.pofile import read_po, write_po
+
+    # A sibling script; importable because this file runs as a script.
+    from literal_percent import is_literal_percent
+
+    lang = po_path.parent.parent.name
+    with open(po_path, "rb") as f:
+        catalog = read_po(f, locale=lang)
+    for message in catalog:
+        # Mirrors the post-processing at the end of babel_update.sh: Babel
+        # tags msgids like "% of total" python-format, but the ``%`` is literal.
+        msgids = message.id if isinstance(message.id, (list, tuple)) else [message.id]
+        if "python-format" in message.flags and is_literal_percent(*msgids):
+            message.flags.discard("python-format")
+            message.flags.add("no-python-format")
+    with open(po_path, "wb") as f:
+        write_po(f, catalog, width=76)
+    # babel_update.sh also strips the final blank line Babel leaves behind.
+    text = po_path.read_text(encoding="utf-8")
+    if text.endswith("\n\n"):
+        po_path.write_text(text[:-1], encoding="utf-8")
 
 
 def backfill(
@@ -814,6 +1119,9 @@ def backfill(
         print("Nothing to do.", file=sys.stderr)
         return
 
+    model = resolve_model(model)
+    print(f"Using model {model}.", file=sys.stderr)
+
     translated_count, failed_count = _process_batches(
         missing,
         index,
@@ -831,6 +1139,7 @@ def backfill(
         file=sys.stderr,
     )
     if not dry_run and translated_count > 0:
+        normalize_catalog(po_path)
         print(
             f"Translations written to {po_path} (marked #, fuzzy for review).",
             file=sys.stderr,
@@ -862,7 +1171,10 @@ def main() -> None:
     parser.add_argument(
         "--model",
         default=DEFAULT_MODEL,
-        help=f"Claude model ID (default: {DEFAULT_MODEL})",
+        help=(
+            f"Claude model ID or alias (default: {DEFAULT_MODEL}, the latest "
+            "Sonnet). Aliases are resolved to a concrete ID once per run."
+        ),
     )
     parser.add_argument(
         "--index",

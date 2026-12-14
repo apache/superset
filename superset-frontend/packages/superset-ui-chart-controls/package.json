@@ -29,9 +29,9 @@
   "dependencies": {
     "@apache-superset/core": "*",
     "@types/react": "*",
+    "colord": "^2.14.0",
     "lodash": "^4.18.1",
-    "lodash-es": "^4.18.1",
-    "tinycolor2": "*"
+    "lodash-es": "^4.18.1"
   },
   "peerDependencies": {
     "@ant-design/icons": "^5.6.1",
@@ -41,7 +41,7 @@
     "@testing-library/jest-dom": "*",
     "@testing-library/react": "*",
     "@testing-library/user-event": "*",
-    "ace-builds": "^1.45.0",
+    "ace-builds": "^1.45.2",
     "brace": "^0.11.1",
     "memoize-one": "^6.0.0",
     "react": "^18.3.0",

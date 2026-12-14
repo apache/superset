@@ -56,7 +56,7 @@ repos:
         # fixture as its ONLY input: a type that resolves one way with the
         # whole tree loaded and another way in a scoped per-PR run (e.g.
         # UUIDMixin.uuid, see tests/mypy_fixtures/uuid_mixin_nullable.py).
-        # Manual stage, so neither a local `pre-commit run --all-files` nor
+        # Manual stage, so neither a local `prek run --all-files` nor
         # the per-PR / nightly runs of the main hook pick it up; CI invokes
         # it explicitly, one fixture at a time, in
         # .github/workflows/pre-commit.yml. --no-incremental keeps it from
@@ -92,6 +92,28 @@ repos:
       - id: check-yaml
         exclude: ^helm/superset/templates/
       - id: debug-statements
+      - id: detect-private-key
+        # PEM header strings used as placeholders, UI hints and synthetic
+        # test values, not real keys.
+        exclude: |
+          (?x)^(
+            tests/integration_tests/databases/api_tests\.py|
+            tests/integration_tests/fixtures/importexport\.py|
+            tests/unit_tests/commands/databases/update_test\.py|
+            tests/unit_tests/commands/databases/validate_test\.py|
+            tests/unit_tests/databases/api_test\.py|
+            tests/unit_tests/databases/commands/importers/v1/import_test\.py|
+            tests/unit_tests/databases/schema_tests\.py|
+            tests/unit_tests/datasets/commands/bundle_secrets_test\.py|
+            tests/unit_tests/db_engine_specs/test_base\.py|
+            tests/unit_tests/db_engine_specs/test_snowflake\.py|
+            tests/unit_tests/importexport/api_test\.py|
+            tests/unit_tests/models/core_test\.py|
+            tests/unit_tests/utils/json_tests\.py|
+            superset/translations/.*|
+            docs/user_docs_versioned_docs/version-6\.0\.0/configuration/databases\.mdx|
+            superset-frontend/src/features/databases/DatabaseModal/DatabaseConnectionForm/EmbeddedCredentialsField\.tsx
+          )$|\.test\.tsx$
       - id: end-of-file-fixer
         exclude: .*/lerna\.json$|^docs/static/img/logos/
       - id: trailing-whitespace
@@ -221,3 +243,12 @@ repos:
         # Advisory until pre-existing findings are resolved; remove
         # --no-exit-codes to make this hook blocking.
         args: [--no-exit-codes, .github/]
+      - id: no-private-tracker-refs
+        name: no private issue-tracker IDs or URLs
+        # Describe the failure in plain words, or link a public
+        # apache/superset issue, instead of citing an ID or URL from a
+        # private error tracker that contributors can't open.
+        entry: 'SUPERSET-PYTHON-[0-9A-Z]+|[a-z0-9-]+\.sentry\.io/'
+        language: pygrep
+        types: [text]
+        exclude: ^\.pre-commit-config\.yaml$

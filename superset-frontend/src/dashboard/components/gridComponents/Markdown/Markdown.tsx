@@ -115,6 +115,74 @@ const MarkdownStyles = styled.div`
         font-size: ${theme.fontSizeSM}px;
       }
 
+      /* Baseline styling for raw HTML elements that used to come from
+      Bootstrap's global stylesheet, which was removed. Without it, HTML
+      written in the text box (blockquotes, code, tables, etc.) renders
+      unstyled. */
+      a {
+        color: ${theme.colorLink};
+      }
+
+      blockquote {
+        margin: 0 0 ${theme.sizeUnit * 5}px;
+        padding: ${theme.sizeUnit * 2.5}px ${theme.sizeUnit * 5}px;
+        border-inline-start: 5px solid ${theme.colorSplit};
+      }
+
+      code,
+      kbd {
+        padding: ${theme.sizeUnit / 2}px ${theme.sizeUnit}px;
+        font-family: ${theme.fontFamilyCode};
+        font-size: 90%;
+        background-color: ${theme.colorBgLayout};
+        border-radius: ${theme.borderRadius}px;
+      }
+
+      pre {
+        display: block;
+        margin: 0 0 ${theme.sizeUnit * 2.5}px;
+        padding: ${theme.sizeUnit * 2}px;
+        font-family: ${theme.fontFamilyCode};
+        font-size: ${theme.fontSizeSM}px;
+        word-break: break-all;
+        word-wrap: break-word;
+        background-color: ${theme.colorBgLayout};
+        border: 1px solid ${theme.colorBorder};
+        border-radius: ${theme.borderRadius}px;
+
+        code {
+          padding: 0;
+          font-size: inherit;
+          white-space: pre-wrap;
+          background-color: transparent;
+          border-radius: 0;
+        }
+      }
+
+      hr {
+        margin: ${theme.sizeUnit * 5}px 0;
+        border: 0;
+        border-top: 1px solid ${theme.colorSplit};
+      }
+
+      table {
+        width: 100%;
+        max-width: 100%;
+        margin-bottom: ${theme.sizeUnit * 5}px;
+
+        th,
+        td {
+          padding: ${theme.sizeUnit * 2}px;
+          border: 1px solid ${theme.colorBorder};
+          text-align: start;
+          vertical-align: top;
+        }
+
+        th {
+          font-weight: ${theme.fontWeightStrong};
+        }
+      }
+
       .dashboard-component-chart-holder {
         overflow-y: auto;
         overflow-x: hidden;

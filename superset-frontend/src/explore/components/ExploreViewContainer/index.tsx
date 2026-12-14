@@ -29,7 +29,8 @@ import {
 } from 'react';
 import { lazyWithRetry } from 'src/utils/lazyWithRetry';
 import { bindActionCreators, Dispatch } from 'redux';
-import { connect, shallowEqual, useSelector } from 'react-redux';
+import { connect, useSelector } from 'react-redux';
+import { shallowEqual } from 'src/utils/shallowEqual';
 import {
   useChangeEffect,
   useComponentDidMount,
@@ -37,6 +38,7 @@ import {
   isMatrixifyEnabled,
   isFeatureEnabled,
   FeatureFlag,
+  SupersetClient,
   QueryFormData,
   JsonObject,
   MatrixifyFormData,
@@ -47,6 +49,7 @@ import {
   ControlStateMapping,
   ControlPanelState,
 } from '@superset-ui/chart-controls';
+import { ChartLegendNamesContext } from '@superset-ui/plugin-chart-echarts';
 import { styled, css, useTheme } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import { logging } from '@apache-superset/core/utils';
@@ -54,7 +57,7 @@ import { debounce, isEqual, isObjectLike, omit, pick } from 'lodash-es';
 import { Resizable } from 're-resizable';
 import { useHistory } from 'react-router-dom';
 import type { Action, Location } from 'history';
-import { ActionButton, Tooltip } from '@superset-ui/core/components';
+import { ActionButton, Constants, Tooltip } from '@superset-ui/core/components';
 import { usePluginContext } from 'src/components';
 import { Global } from '@emotion/react';
 import { Icons } from '@superset-ui/core/components/Icons';
@@ -110,6 +113,8 @@ import SaveModal from '../SaveModal';
 import DataSourcePanel from '../DatasourcePanel';
 import ConnectedExploreChartHeader from '../ExploreChartHeader';
 import ExploreContainer from '../ExploreContainer';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
 
 // Lazy-loaded so deployments with the VersionHistory flag off never pay
 // the bundle cost of the feature's component graph.
@@ -163,6 +168,7 @@ const ExplorePanelContainer = styled.div`
       justify-content: space-between;
       .horizontal-text {
         font-size: ${theme.fontSize}px;
+        font-weight: ${theme.fontWeightStrong};
         line-height: 1.5;
         display: inline-block;
         height: auto;
@@ -428,6 +434,23 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
   /** set while the chart state of a popped history entry is being applied */
   const restoringFromHistory = useRef(false);
   const restoreTarget = useSelector(selectRestoreTarget, shallowEqual);
+  /**
+   * A transient axis title -- e.g. one cleared and then replaced, or one
+   * flushed on blur mid-edit -- can reach here. These debounce the
+   * resulting margin adjustment so a fleeting empty/non-empty value
+   * doesn't clobber a margin the user already customized.
+   */
+  const xAxisTitleMarginTimeoutRef = useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null);
+  const yAxisTitleMarginTimeoutRef = useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null);
+  // The margin timers read controls through this ref so they see the latest
+  // values (e.g. a margin picked during the debounce window), not the render
+  // that scheduled them.
+  const latestControlsRef = useRef(props.controls);
+  latestControlsRef.current = props.controls;
 
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [width, setWidth] = useState(
@@ -438,6 +461,41 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
   const isChartVersionPreviewActive = useSelector(
     selectIsChartVersionPreviewActive,
   );
+
+  const { chartStatus, latestQueryFormData, queriesResponse } = props.chart;
+  const { viz_type: vizType } = props.form_data;
+  const [renderedLegend, setRenderedLegend] = useState<{
+    response: ChartState['queriesResponse'];
+    vizType: string;
+    names: string[] | undefined;
+  }>();
+  const reportLegendNames = useCallback(
+    (names: string[] | undefined) => {
+      setRenderedLegend(previous =>
+        previous &&
+        previous.response === queriesResponse &&
+        previous.vizType === vizType &&
+        isEqual(previous.names, names)
+          ? previous
+          : { response: queriesResponse, vizType, names },
+      );
+    },
+    [queriesResponse, vizType],
+  );
+  const canUseLegendNames =
+    props.controls.highlight_deselected_series &&
+    !!queriesResponse?.length &&
+    latestQueryFormData?.viz_type === vizType &&
+    (chartStatus === 'success' || chartStatus === 'rendered') &&
+    !isMatrixifyEnabled(props.form_data as MatrixifyFormData);
+  // A new response can reach Explore before its preview has rendered.
+  const legendNames =
+    canUseLegendNames &&
+    renderedLegend &&
+    renderedLegend.response === queriesResponse &&
+    renderedLegend.vizType === vizType
+      ? renderedLegend.names
+      : undefined;
 
   const theme = useTheme();
 
@@ -473,15 +531,27 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
       [
         ...ensureIsArray(props.form_data.groupby),
         ...ensureIsArray(props.form_data.columns),
-        ...(typeof props.form_data.x_axis === 'string'
-          ? [props.form_data.x_axis]
+        ...(props.form_data.x_axis ? [props.form_data.x_axis] : []),
+        ...(props.form_data.is_timeseries &&
+        typeof props.form_data.granularity_sqla === 'string'
+          ? [props.form_data.granularity_sqla]
           : []),
-      ].filter((d): d is string => typeof d === 'string'),
+      ]
+        .map(d =>
+          typeof d === 'string'
+            ? d
+            : d?.isColumnReference
+              ? d.sqlExpression
+              : undefined,
+        )
+        .filter((d): d is string => typeof d === 'string'),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       JSON.stringify(props.form_data.groupby),
       JSON.stringify(props.form_data.columns),
       props.form_data.x_axis,
+      props.form_data.is_timeseries,
+      props.form_data.granularity_sqla,
     ],
   );
   useEffect(() => {
@@ -491,10 +561,11 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
       selectedMetrics,
       selectedDimensions,
     );
-    // props.datasource.id covers the saved-chart-loading case (M4)
+    // A viz switch resets compatibility even when member selections stay the same.
   }, [
     props.datasource.id,
     props.datasource.type,
+    props.form_data.viz_type,
     selectedMetrics,
     selectedDimensions,
   ]);
@@ -597,8 +668,26 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
   );
 
   function onStop() {
-    if (props.chart && props.chart.queryController) {
+    // Abort the in-flight HTTP request so the UI stops waiting immediately.
+    if (props.chart?.queryController) {
       props.chart.queryController.abort();
+    }
+
+    // Aborting only drops the response; the database keeps executing the query.
+    // Ask the backend to cancel it too. The backend resolves `client_id` within
+    // the requesting user's own in-flight queries, so this can only ever cancel
+    // our own query. A falsy `stopped` just means there was nothing running to
+    // cancel (or the engine has no cancel support), which is not an error.
+    const clientId = props.chart?.latestQueryId;
+    if (clientId) {
+      SupersetClient.post({
+        endpoint: '/api/v1/chart/data/stop',
+        body: JSON.stringify({ client_id: clientId }),
+        headers: { 'Content-Type': 'application/json' },
+      }).catch((error: unknown) => {
+        logging.error('Failed to stop chart query', error);
+        props.addDangerToast(t('Failed to stop query.'));
+      });
     }
   }
 
@@ -793,40 +882,48 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
         }
       }
 
-      // Automatically set axis title margins when titles are added or removed
-      if (changedControlKeys.includes('x_axis_title')) {
-        const xAxisTitle = props.controls.x_axis_title?.value || '';
-        const currentMargin = Number(
-          props.controls.x_axis_title_margin?.value ?? 0,
-        );
-
-        if (xAxisTitle && currentMargin < 30) {
-          props.actions.setControlValue('x_axis_title_margin', 30, undefined, {
-            programmatic: true,
-          });
-        } else if (!xAxisTitle && currentMargin !== 0) {
-          props.actions.setControlValue('x_axis_title_margin', 0, undefined, {
-            programmatic: true,
-          });
+      // Automatically set axis title margins when titles are added or removed.
+      // Debounced (see xAxisTitleMarginTimeoutRef above): only the value that's
+      // still current once the debounce elapses gets applied, so a value that's
+      // merely passing through on its way to something else is ignored.
+      (['x', 'y'] as const).forEach(axis => {
+        const titleKey = `${axis}_axis_title`;
+        const marginKey = `${axis}_axis_title_margin`;
+        if (!changedControlKeys.includes(titleKey)) return;
+        const timeoutRef =
+          axis === 'x'
+            ? xAxisTitleMarginTimeoutRef
+            : yAxisTitleMarginTimeoutRef;
+        if (timeoutRef.current) {
+          clearTimeout(timeoutRef.current);
         }
-      }
+        // Snapshot the state the adjustment was scheduled against. If the
+        // user picks a margin, a history entry is restored, or the viz type
+        // changes inside the window, the adjustment no longer applies.
+        const scheduledMargin = props.controls[marginKey]?.value;
+        const scheduledVizType = props.controls.viz_type?.value;
+        timeoutRef.current = setTimeout(() => {
+          const latest = latestControlsRef.current;
+          if (
+            latest.viz_type?.value !== scheduledVizType ||
+            !areObjectsEqual(latest[marginKey]?.value, scheduledMargin)
+          ) {
+            return;
+          }
+          const title = latest[titleKey]?.value || '';
+          const currentMargin = Number(latest[marginKey]?.value ?? 0);
 
-      if (changedControlKeys.includes('y_axis_title')) {
-        const yAxisTitle = props.controls.y_axis_title?.value || '';
-        const currentMargin = Number(
-          props.controls.y_axis_title_margin?.value ?? 0,
-        );
-
-        if (yAxisTitle && currentMargin < 30) {
-          props.actions.setControlValue('y_axis_title_margin', 30, undefined, {
-            programmatic: true,
-          });
-        } else if (!yAxisTitle && currentMargin !== 0) {
-          props.actions.setControlValue('y_axis_title_margin', 0, undefined, {
-            programmatic: true,
-          });
-        }
-      }
+          if (title && currentMargin < 30) {
+            props.actions.setControlValue(marginKey, 30, undefined, {
+              programmatic: true,
+            });
+          } else if (!title && currentMargin !== 0) {
+            props.actions.setControlValue(marginKey, 0, undefined, {
+              programmatic: true,
+            });
+          }
+        }, Constants.FAST_DEBOUNCE);
+      });
 
       // this should also be handled by the actions that are actually changing the controls
       const displayControlsChanged = changedControlKeys.filter(
@@ -837,6 +934,18 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
       }
     }
   }, [props.controls, props.ownState]);
+
+  useEffect(
+    () => () => {
+      if (xAxisTitleMarginTimeoutRef.current) {
+        clearTimeout(xAxisTitleMarginTimeoutRef.current);
+      }
+      if (yAxisTitleMarginTimeoutRef.current) {
+        clearTimeout(yAxisTitleMarginTimeoutRef.current);
+      }
+    },
+    [],
+  );
 
   // A restore queries the controls it just applied, so they are the last
   // queried ones - otherwise the chart would be reported as stale.
@@ -1002,8 +1111,8 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
     return dataTabErrorMessage;
   }, [props.controls]);
 
-  function renderChartContainer() {
-    return (
+  const chartPanel = useMemo(
+    () => (
       <ExploreChartPanel
         actions={{
           setForceQuery: props.actions.setForceQuery,
@@ -1038,11 +1147,12 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
         onQuery={onQuery}
         exploreState={props.exploreState}
       />
-    );
-  }
+    ),
+    [props, chartIsStale, dataTabErrorMessage, onQuery],
+  );
 
   if (props.standalone === ExploreStandaloneMode.HideNav) {
-    return renderChartContainer();
+    return chartPanel;
   }
 
   return (
@@ -1217,7 +1327,9 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
               actions={props.actions as any}
               form_data={props.form_data}
               controls={props.controls}
-              chart={props.chart}
+              chart={
+                legendNames ? { ...props.chart, legendNames } : props.chart
+              }
               datasource_type={props.datasource_type}
               isDatasourceMetaLoading={props.isDatasourceMetaLoading}
               onQuery={onQuery}
@@ -1235,12 +1347,20 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
             isCollapsed ? 'col-sm-9' : 'col-sm-7',
           )}
         >
+          {/* Inside the chart column, not above the row: above it this
+              spans the data panel and the controls too, and pushes all
+              three columns down. */}
+          <ViewListExtension viewId={ViewLocations.explore.panel} />
           {isChartVersionPreviewActive ? (
             <Suspense fallback={null}>
               <ChartVersionPreview />
             </Suspense>
           ) : (
-            renderChartContainer()
+            <ChartLegendNamesContext.Provider
+              value={canUseLegendNames ? reportLegendNames : undefined}
+            >
+              {chartPanel}
+            </ChartLegendNamesContext.Provider>
           )}
         </div>
         {isFeatureEnabled(FeatureFlag.VersionHistory) && (

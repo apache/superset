@@ -32,6 +32,7 @@ import { DeleteModal, ConfirmStatusChange } from '@superset-ui/core/components';
 import {
   ModifiedInfo,
   ListView,
+  type ListViewColumn,
   ListViewFilterOperator as FilterOperator,
   ListViewActionsBar,
   type ListViewActionProps,
@@ -42,7 +43,7 @@ import AnnotationLayerModal from 'src/features/annotationLayers/AnnotationLayerM
 import { AnnotationLayerObject } from 'src/features/annotationLayers/types';
 import { QueryObjectColumns } from 'src/views/CRUD/types';
 import { Icons } from '@superset-ui/core/components/Icons';
-import { ensureAppRoot, navigateTo } from 'src/utils/navigationUtils';
+import { ensureAppRoot } from 'src/utils/navigationUtils';
 import { WIDER_DROPDOWN_WIDTH } from 'src/components/ListView/utils';
 
 const PAGE_SIZE = 25;
@@ -62,6 +63,7 @@ function AnnotationLayersList({
   addSuccessToast,
   user,
 }: AnnotationLayersListProps) {
+  const history = useHistory();
   const {
     state: {
       loading,
@@ -130,7 +132,7 @@ function AnnotationLayersList({
   }
 
   const initialSort = [{ id: 'name', desc: true }];
-  const columns = useMemo(
+  const columns = useMemo<ListViewColumn<AnnotationLayerObject>[]>(
     () => [
       {
         accessor: 'name',
@@ -161,13 +163,13 @@ function AnnotationLayersList({
             </Typography.Link>
           );
         },
-        size: 'xxl',
+        layout: 'title',
         id: 'name',
       },
       {
         accessor: 'descr',
         Header: t('Description'),
-        size: 'xl',
+        layout: 'longtext',
         id: 'descr',
       },
       {
@@ -181,7 +183,7 @@ function AnnotationLayersList({
         }: any) => <ModifiedInfo date={changedOn} user={changedBy} />,
         Header: t('Last modified'),
         accessor: 'changed_on',
-        size: 'xl',
+        layout: 'dateRelative',
         id: 'changed_on',
       },
       {
@@ -218,7 +220,7 @@ function AnnotationLayersList({
         id: 'actions',
         disableSortBy: true,
         hidden: !canEdit && !canDelete,
-        size: 'xl',
+        layout: 'actions',
       },
       {
         accessor: QueryObjectColumns.ChangedBy,
@@ -293,8 +295,8 @@ function AnnotationLayersList({
     buttonIcon: <Icons.PlusOutlined iconSize="m" />,
   };
 
-  const onLayerAdd = (id?: number) => {
-    navigateTo(`/annotationlayer/${id}/annotation`);
+  const onLayerAdd = (id: number) => {
+    history.push(`/annotationlayer/${id}/annotation`);
   };
 
   const onModalHide = () => {

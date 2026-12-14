@@ -25,9 +25,11 @@ import pytest
 from superset_core.semantic_layers.types import (
     AggregationType,
     Dimension,
+    DimensionSelection,
     Filter,
     FilterExpression,
     FilterValues,
+    Grain,
     Grains,
     GroupLimit,
     Metric,
@@ -49,8 +51,12 @@ from superset.semantic_layers.cache_policy import (
 )
 from superset.semantic_layers.cache_repository import CachedEntry
 
-COUNTRY: Dimension = Dimension("country", "Country", pa.string())
-REVENUE: Dimension = Dimension("revenue", "Revenue", pa.float64())
+COUNTRY: DimensionSelection = DimensionSelection(
+    Dimension("country", "Country", pa.string())
+)
+REVENUE: DimensionSelection = DimensionSelection(
+    Dimension("revenue", "Revenue", pa.float64())
+)
 REVENUE_METRIC: Metric = Metric(
     id="revenue",
     name="Revenue",
@@ -61,7 +67,7 @@ REVENUE_METRIC: Metric = Metric(
 
 
 def where(
-    dimension: Dimension,
+    dimension: DimensionSelection,
     operator: Operator,
     value: FilterValues | tuple[FilterValues, ...] | frozenset[FilterValues],
 ) -> Filter:
@@ -89,6 +95,93 @@ def _candidate(
         value_key="value",
     )
     return query, entry
+
+
+COST_METRIC: Metric = replace(REVENUE_METRIC, id="cost", name="Cost")
+
+
+def _order_date(
+    grains: frozenset[Grain] = frozenset({Grains.DAY, Grains.MONTH}),
+    kind: pa.DataType | None = None,
+) -> Dimension:
+    """One catalog field; context narrowing rebuilds it with fewer grains."""
+    return Dimension(
+        "order_date", "Order date", kind or pa.timestamp("us"), grains=grains
+    )
+
+
+def _entry(
+    dimensions: frozenset[DimensionSelection], metrics: frozenset[Metric]
+) -> CachedEntry:
+    return CachedEntry(
+        filters=frozenset(),
+        dimensions=dimensions,
+        metrics=metrics,
+        limit=None,
+        offset=0,
+        order_key="",
+        group_limit_key="",
+        value_key="value",
+    )
+
+
+def test_context_narrowed_dimension_still_projects_and_rolls_up() -> None:
+    """Narrowed grain support does not change the rows a selection returns."""
+    cached: DimensionSelection = DimensionSelection(
+        _order_date(frozenset({Grains.DAY})), Grains.DAY
+    )
+    requested: DimensionSelection = DimensionSelection(_order_date(), Grains.DAY)
+    query: SemanticQuery = SemanticQuery(
+        metrics=[REVENUE_METRIC], dimensions=[requested]
+    )
+    projected: CachedEntry = _entry(
+        frozenset({cached}), frozenset({REVENUE_METRIC, COST_METRIC})
+    )
+    assert cache_policy._reuse_mode(query, projected) is ReuseMode.PROJECT
+    rolled: CachedEntry = _entry(
+        frozenset({cached, COUNTRY}), frozenset({REVENUE_METRIC})
+    )
+    assert cache_policy._reuse_mode(query, rolled) is ReuseMode.ROLLUP
+
+
+@pytest.mark.parametrize(
+    "cached",
+    [
+        DimensionSelection(_order_date(), Grains.MONTH),
+        DimensionSelection(_order_date(), None),
+        DimensionSelection(_order_date(kind=pa.date32()), Grains.DAY),
+        DimensionSelection(
+            Dimension(
+                "order_date",
+                "Order date",
+                pa.timestamp("us"),
+                definition="other",
+                grains=frozenset({Grains.DAY}),
+            ),
+            Grains.DAY,
+        ),
+    ],
+    ids=["other_grain", "native", "other_type", "other_definition"],
+)
+def test_selection_reuse_never_crosses_grain_or_definition(
+    cached: DimensionSelection,
+) -> None:
+    query: SemanticQuery = SemanticQuery(
+        metrics=[REVENUE_METRIC],
+        dimensions=[DimensionSelection(_order_date(), Grains.DAY)],
+    )
+    assert (
+        cache_policy._reuse_mode(
+            query, _entry(frozenset({cached}), frozenset({REVENUE_METRIC}))
+        )
+        is None
+    )
+    assert (
+        cache_policy._reuse_mode(
+            query, _entry(frozenset({cached, COUNTRY}), frozenset({REVENUE_METRIC}))
+        )
+        is None
+    )
 
 
 def test_reuse_modes_are_stable_wire_values() -> None:
@@ -188,6 +281,125 @@ def test_filter_implication_matrix(
     assert cache_policy.implies(new_filter, cached_filter) is expected
 
 
+@pytest.mark.parametrize(
+    "new_filter,cached_filter,expected",
+    [
+        # Empty IN is FALSE, so it proves every cached predicate it is compared to.
+        (
+            where(COUNTRY, Operator.IN, frozenset()),
+            where(COUNTRY, Operator.IN, frozenset({"GB"})),
+            True,
+        ),
+        (
+            where(COUNTRY, Operator.IN, frozenset()),
+            where(COUNTRY, Operator.IS_NOT_NULL, None),
+            True,
+        ),
+        # Empty NOT IN is TRUE for NULL rows too, so it proves no narrower cache.
+        (
+            where(COUNTRY, Operator.NOT_IN, frozenset()),
+            where(COUNTRY, Operator.IS_NOT_NULL, None),
+            False,
+        ),
+        (
+            where(COUNTRY, Operator.NOT_IN, frozenset()),
+            where(COUNTRY, Operator.NOT_IN, frozenset()),
+            True,
+        ),
+    ],
+)
+def test_empty_membership_implication(
+    new_filter: Filter,
+    cached_filter: Filter,
+    expected: bool,
+) -> None:
+    assert cache_policy.implies(new_filter, cached_filter) is expected
+
+
+@pytest.mark.parametrize(
+    "operator,expected_countries,expected_revenue",
+    [
+        (Operator.IN, None, [None]),
+        (Operator.NOT_IN, ["GB", None], [2.0, 3.0]),
+    ],
+)
+def test_cached_empty_membership_matches_sql_aggregation(
+    operator: Operator,
+    expected_countries: list[str | None] | None,
+    expected_revenue: list[float | None],
+) -> None:
+    """Empty IN keeps one ungrouped aggregate row; empty NOT IN keeps NULLs."""
+    count: Metric = replace(
+        REVENUE_METRIC, id="count", name="Count", aggregation=AggregationType.COUNT
+    )
+    minimum: Metric = replace(
+        REVENUE_METRIC, id="minimum", name="Minimum", aggregation=AggregationType.MIN
+    )
+    maximum: Metric = replace(
+        REVENUE_METRIC, id="maximum", name="Maximum", aggregation=AggregationType.MAX
+    )
+    entry: CachedEntry = CachedEntry(
+        filters=frozenset(),
+        dimensions=frozenset({COUNTRY}),
+        metrics=frozenset({REVENUE_METRIC, count, minimum, maximum}),
+        limit=None,
+        offset=0,
+        order_key="",
+        group_limit_key="",
+        value_key="value",
+    )
+    cached: SemanticResult = _semantic_result(
+        pd.DataFrame(
+            {
+                "Country": ["GB", None],
+                "Revenue": [2.0, 3.0],
+                "Count": pd.array([1, 1], dtype="int64"),
+                "Minimum": [2.0, 3.0],
+                "Maximum": [2.0, 3.0],
+            }
+        )
+    )
+    empty: Filter = where(COUNTRY, operator, frozenset())
+    capabilities: ContainmentCapabilities = ContainmentCapabilities(membership=True)
+    grouped: bool = expected_countries is not None
+    query: SemanticQuery = SemanticQuery(
+        metrics=[REVENUE_METRIC, count, minimum, maximum],
+        dimensions=[COUNTRY] if grouped else [],
+        filters={empty},
+    )
+
+    decision: ReuseDecision | None = cache_policy.select_reuse(
+        query, entry, capabilities
+    )
+    assert decision is not None
+    assert decision.leftover_filters == frozenset({empty})
+    transformed: SemanticResult = cache_transform.transform_result(
+        cached, query, decision, capabilities
+    )
+
+    expected: dict[str, object] = {
+        "Revenue": expected_revenue,
+        "Count": [1, 1] if grouped else [0],
+        "Minimum": expected_revenue,
+        "Maximum": expected_revenue,
+    }
+    if grouped:
+        expected["Country"] = expected_countries
+    assert transformed.results.to_pydict() == expected
+    if operator == Operator.IN:
+        assert transformed.results.num_rows == 1
+        assert (
+            transformed.results.column("Minimum")
+            .combine_chunks()
+            .equals(pa.array([None], type=pa.float64()))
+        )
+        assert (
+            transformed.results.column("Maximum")
+            .combine_chunks()
+            .equals(pa.array([None], type=pa.float64()))
+        )
+
+
 def test_membership_implication_does_not_merge_bool_and_integer_values() -> None:
     assert (
         cache_policy.implies(
@@ -236,7 +448,9 @@ def test_equal_boolean_and_integer_filters_are_not_contained(
 
 def test_raw_filter_cannot_target_a_shared_grained_output_name() -> None:
     """Even a raw variant cannot filter an output also representing bucket starts."""
-    grained: Dimension = replace(COUNTRY, grain=Grains.MONTH)
+    grained: DimensionSelection = DimensionSelection(
+        replace(COUNTRY.dimension, grains=frozenset({Grains.MONTH})), Grains.MONTH
+    )
     query: SemanticQuery
     entry: CachedEntry
     query, entry = _candidate(query_filters={where(COUNTRY, Operator.EQUALS, "GB")})
@@ -328,6 +542,8 @@ def test_defensive_implication_and_capability_branches_are_conservative() -> Non
         (Operator.NOT_EQUALS, 1, [False, True, False]),
         (Operator.IN, frozenset({1, None}), [True, False, False]),
         (Operator.NOT_IN, frozenset({1}), [False, True, False]),
+        (Operator.IN, frozenset(), [False, False, False]),
+        (Operator.NOT_IN, frozenset(), [True, True, True]),
     ],
 )
 def test_sql_null_semantics_for_scalar_and_membership_masks(
@@ -442,7 +658,7 @@ def test_leftover_filter_requires_cached_projection_and_capability() -> None:
     unavailable_query, unavailable_entry = _candidate(
         query_filters={
             where(
-                Dimension("cost", "Cost", pa.float64()),
+                DimensionSelection(Dimension("cost", "Cost", pa.float64())),
                 Operator.EQUALS,
                 1,
             )
@@ -493,7 +709,9 @@ def test_having_filters_must_match_exactly(predicate_type: PredicateType) -> Non
 
 
 def test_rollup_rejects_matching_having_evaluated_at_cached_grain() -> None:
-    city: Dimension = Dimension("city", "City", pa.string())
+    city: DimensionSelection = DimensionSelection(
+        Dimension("city", "City", pa.string())
+    )
     having: Filter = Filter(
         PredicateType.HAVING,
         REVENUE_METRIC,
@@ -522,7 +740,9 @@ def test_rollup_rejects_matching_having_evaluated_at_cached_grain() -> None:
 
 
 def test_leftover_dimension_cannot_be_proved_by_colliding_metric_id() -> None:
-    raw_revenue: Dimension = Dimension("revenue", "Raw revenue", pa.float64())
+    raw_revenue: DimensionSelection = DimensionSelection(
+        Dimension("revenue", "Raw revenue", pa.float64())
+    )
     query: SemanticQuery
     entry: CachedEntry
     query, entry = _candidate(
@@ -606,7 +826,9 @@ def test_limited_candidate_cannot_supply_rollup() -> None:
     query: SemanticQuery
     entry: CachedEntry
     query, entry = _candidate()
-    city: Dimension = Dimension("city", "City", pa.string())
+    city: DimensionSelection = DimensionSelection(
+        Dimension("city", "City", pa.string())
+    )
     limited_query: SemanticQuery = replace(query, limit=5)
     limited_entry: CachedEntry = replace(
         entry,
@@ -655,7 +877,9 @@ def test_ordered_candidate_cannot_supply_rollup() -> None:
     query: SemanticQuery
     entry: CachedEntry
     query, entry = _candidate()
-    city: Dimension = Dimension("city", "City", pa.string())
+    city: DimensionSelection = DimensionSelection(
+        Dimension("city", "City", pa.string())
+    )
     ordered_query: SemanticQuery = replace(
         query,
         order=[(REVENUE_METRIC, OrderDirection.DESC)],
@@ -786,7 +1010,9 @@ def test_project_transformation_drops_unrequested_metrics() -> None:
 
 
 def test_projection_uses_requested_column_order() -> None:
-    city: Dimension = Dimension("city", "City", pa.string())
+    city: DimensionSelection = DimensionSelection(
+        Dimension("city", "City", pa.string())
+    )
     query: SemanticQuery = SemanticQuery(
         metrics=[REVENUE_METRIC],
         dimensions=[city, COUNTRY],
@@ -883,7 +1109,9 @@ def test_categorical_rollup_contains_only_observed_groups(
     multiple_dimensions: bool,
 ) -> None:
     """Dictionary dimensions must not fabricate category combinations."""
-    city: Dimension = replace(COUNTRY, id="city", name="City")
+    city: DimensionSelection = DimensionSelection(
+        replace(COUNTRY.dimension, id="city", name="City")
+    )
     frame: pd.DataFrame = pd.DataFrame(
         {
             "Country": pd.Categorical(["GB", "GB"], categories=["GB", "US"]),
@@ -962,3 +1190,24 @@ def test_transform_rejects_unproven_leftover_and_rollup() -> None:
             ReuseDecision(ReuseMode.ROLLUP, frozenset()),
             ContainmentCapabilities(),
         )
+
+
+@pytest.mark.parametrize(
+    "aggregation", [AggregationType.AVG, AggregationType.COUNT_DISTINCT]
+)
+def test_finer_bucket_never_supplies_nonadditive_coarser_result(
+    aggregation: AggregationType,
+) -> None:
+    """Daily averages/distinct counts are not a monthly metric oracle."""
+    dimension: Dimension = Dimension(
+        "time", "time", pa.timestamp("us"), grains=frozenset({Grains.DAY, Grains.MONTH})
+    )
+    day: DimensionSelection = DimensionSelection(dimension, Grains.DAY)
+    month: DimensionSelection = DimensionSelection(dimension, Grains.MONTH)
+    metric: Metric = replace(REVENUE_METRIC, aggregation=aggregation)
+    query: SemanticQuery
+    entry: CachedEntry
+    query, entry = _candidate()
+    query = replace(query, metrics=[metric], dimensions=[month])
+    entry = replace(entry, metrics=frozenset({metric}), dimensions=frozenset({day}))
+    assert cache_policy.select_reuse(query, entry, ContainmentCapabilities()) is None

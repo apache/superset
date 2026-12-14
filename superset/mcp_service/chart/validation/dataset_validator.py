@@ -39,10 +39,14 @@ from superset.mcp_service.common.error_schemas import (
     ColumnSuggestion,
     DatasetContext,
 )
+from superset.mcp_service.common.temporal_filter_values import (
+    invalid_temporal_filter_value,
+)
 from superset.mcp_service.utils.error_builder import (
     MAX_DID_YOU_MEAN_CANDIDATES,
     MAX_ERROR_SUGGESTIONS,
 )
+from superset.mcp_service.utils.tool_errors import MCPValidationError
 from superset.utils.core import format_list
 
 _C = TypeVar("_C", bound=ChartConfig)
@@ -133,6 +137,41 @@ def is_dataset_column_temporal(
     return False
 
 
+def temporal_filter_storage_format(column: Any, db_engine_spec: Any) -> str | None:
+    """Return a date format only when SIMPLE filters compare raw stored values.
+
+    A native DATE/TIMESTAMP ignores python_date_format in the shared filter
+    handler. Applying it here would validate a different representation.
+    """
+    from superset.utils.core import GenericDataType
+
+    format_ = getattr(column, "python_date_format", None)
+    if not isinstance(format_, str) or not format_:
+        return None
+    spec = db_engine_spec.get_column_spec(column.type) if column.type else None
+    if spec and spec.generic_type == GenericDataType.TEMPORAL:
+        return None
+    return format_
+
+
+def is_temporal_filter_column(column: Any, db_engine_spec: Any) -> bool:
+    """Distinguish temporal SIMPLE comparisons from time-axis eligibility.
+
+    An is_dttm flag permits time-axis operations, but does not change the SQL
+    type used by filter_values_handler. Unformatted VARCHAR values remain plain
+    strings even when the column is eligible for a time axis.
+    """
+    from superset.utils.core import GenericDataType
+
+    spec = db_engine_spec.get_column_spec(column.type) if column.type else None
+    if spec and spec.generic_type == GenericDataType.TEMPORAL:
+        return True
+    return bool(
+        getattr(column, "is_dttm", False)
+        and temporal_filter_storage_format(column, db_engine_spec)
+    )
+
+
 def build_dataset_context_from_orm(dataset: Any) -> DatasetContext | None:
     """Construct a :class:`DatasetContext` from an already-fetched ORM dataset.
 
@@ -156,6 +195,16 @@ def build_dataset_context_from_orm(dataset: Any) -> DatasetContext | None:
                     else getattr(col, "is_temporal", False)
                 ),
                 "is_numeric": getattr(col, "is_numeric", False),
+                "is_temporal_filter": (
+                    is_temporal_filter_column(col, db_engine_spec)
+                    if db_engine_spec
+                    else getattr(col, "is_temporal", False)
+                ),
+                "python_date_format": (
+                    temporal_filter_storage_format(col, db_engine_spec)
+                    if db_engine_spec
+                    else None
+                ),
             }
         )
 
@@ -191,7 +240,7 @@ NORMALIZATION_EXCEPTIONS = (
 )
 
 
-class AmbiguousDatasetReferenceError(ValueError):
+class AmbiguousDatasetReferenceError(MCPValidationError):
     """A non-exact reference matches multiple names that differ only by case."""
 
     def __init__(self, name: str, matches: list[str], reference_kind: str) -> None:
@@ -299,10 +348,50 @@ class DatasetValidator:
         )
 
     @staticmethod
+    def normalize_metric_references(
+        refs: list[ColumnRef], dataset_id: int | str
+    ) -> tuple[list[ColumnRef], ChartGenerationError | None]:
+        """Normalize and validate distinct patch refs without a chart/config mapper.
+
+        Labels are query-local: identical refs across Mixed queries are validated
+        once, while different expressions sharing a label remain distinct refs.
+        """
+        context = DatasetValidator._get_dataset_context(dataset_id)
+        if context is None:
+            from superset.mcp_service.utils.error_builder import ChartErrorBuilder
+
+            return refs, ChartErrorBuilder.dataset_not_found_error(dataset_id)
+        unique = {ref.model_dump_json(): ref for ref in refs}
+        values = list(unique.values())
+        error = (
+            DatasetValidator._validate_unambiguous_references(values, context)
+            or DatasetValidator._validate_saved_metrics(values, context)
+            or DatasetValidator._validate_columns_exist(values, context, values)
+            or next(
+                iter(DatasetValidator._validate_aggregations(values, context)), None
+            )
+        )
+        if error is not None:
+            return refs, error
+        normalized = {}
+        for identity, ref in unique.items():
+            if ref.name and not ref.sql_expression:
+                canonicalize = (
+                    DatasetValidator.get_canonical_metric_name
+                    if ref.saved_metric
+                    else DatasetValidator.get_canonical_column_name
+                )
+                ref = ref.model_copy(update={"name": canonicalize(ref.name, context)})
+            normalized[identity] = ref
+        return [normalized[ref.model_dump_json()] for ref in refs], None
+
+    @staticmethod
     def validate_against_dataset(
         config: ChartConfig,
         dataset_id: int | str,
         dataset_context: DatasetContext | None = None,
+        *,
+        validate_temporal_values: bool = True,
     ) -> Tuple[bool, ChartGenerationError | None]:
         """
         Validate chart configuration against dataset schema.
@@ -312,6 +401,8 @@ class DatasetValidator:
             dataset_id: Dataset ID to validate against
             dataset_context: Pre-fetched dataset context to avoid duplicate
                 DB queries. If None, fetches from the database.
+            validate_temporal_values: Check comparator values as well as references.
+                Updates validate authored values separately from retained references.
 
         Returns:
             Tuple of (is_valid, error)
@@ -336,7 +427,7 @@ class DatasetValidator:
             return False, ambiguity_error
 
         filter_error = DatasetValidator._validate_filter_references(
-            config, dataset_context
+            config, dataset_context, validate_temporal_values=validate_temporal_values
         )
         if filter_error:
             return False, filter_error
@@ -380,9 +471,12 @@ class DatasetValidator:
 
     @staticmethod
     def _validate_filter_references(
-        config: ChartConfig, dataset_context: DatasetContext
+        config: ChartConfig,
+        dataset_context: DatasetContext,
+        *,
+        validate_temporal_values: bool = True,
     ) -> ChartGenerationError | None:
-        """Validate typed WHERE subjects through the shared resolver."""
+        """Validate typed WHERE subjects and temporal comparators."""
         filters = [
             *(getattr(config, "filters", None) or []),
             *(getattr(config, "filters_secondary", None) or []),
@@ -408,7 +502,43 @@ class DatasetValidator:
                     },
                     dataset_context,
                 )
+            if validate_temporal_values and (
+                error := DatasetValidator.validate_temporal_filter(
+                    match, filter_.column, filter_.op, filter_.value
+                )
+            ):
+                return error
         return None
+
+    @staticmethod
+    def validate_temporal_filter(
+        column: Mapping[str, Any], column_name: str, operator: str, value: Any
+    ) -> ChartGenerationError | None:
+        """Validate typed and preserved SIMPLE predicates with the same metadata."""
+        if not column.get("is_temporal_filter", column.get("is_temporal", False)):
+            return None
+        format_ = column.get("python_date_format")
+        reason = invalid_temporal_filter_value(
+            operator, value, python_date_format=format_
+        )
+        if reason is None:
+            return None
+        return ChartGenerationError(
+            error_type="invalid_temporal_filter_value",
+            message=(
+                f"Filter value for temporal column '{column_name}' is not a valid date"
+            ),
+            details=reason,
+            suggestions=(
+                [f"Use the column's stored date format {format_!r}"]
+                if format_
+                else [
+                    "Use an ISO 8601 date or datetime such as '2000-01-01'",
+                    "Pass epoch milliseconds as a number, not a string",
+                ]
+            ),
+            error_code="INVALID_TEMPORAL_FILTER_VALUE",
+        )
 
     @staticmethod
     def _validate_temporal_column(

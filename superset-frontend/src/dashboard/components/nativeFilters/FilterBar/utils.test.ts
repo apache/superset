@@ -29,12 +29,15 @@ import { createWrapper } from 'spec/helpers/testing-library';
 import {
   useChartsVerboseMaps,
   checkIsApplyDisabled,
+  getApplyState,
+  getMissingRequiredFilters,
   checkIsValidateError,
   checkIsMissingRequiredValue,
   clearedCustomizationTarget,
   getAppliedFilterLogPayload,
   getOnlyExtraFormData,
   getFiltersToApply,
+  isRequiredFirst,
 } from './utils';
 
 // Factory functions for test data
@@ -62,11 +65,13 @@ function createFilter(
   overrides: {
     enableEmptyFilter?: boolean;
     controlValues?: Record<string, unknown>;
+    name?: string;
   } = {},
 ): Filter {
-  const { enableEmptyFilter, controlValues = {} } = overrides;
+  const { enableEmptyFilter, controlValues = {}, name } = overrides;
   return {
     id,
+    ...(name !== undefined && { name }),
     controlValues: {
       ...(enableEmptyFilter !== undefined && { enableEmptyFilter }),
       ...controlValues,
@@ -203,6 +208,27 @@ test('checkIsMissingRequiredValue returns true for required filter with null val
   expect(checkIsMissingRequiredValue(filter, filterState)).toBe(true);
 });
 
+test('checkIsMissingRequiredValue returns true for required filter with [null, null] value', () => {
+  const filter = createFilter('test-filter', { enableEmptyFilter: true });
+  const filterState: FilterState = { value: [null, null] };
+
+  expect(checkIsMissingRequiredValue(filter, filterState)).toBe(true);
+});
+
+test('checkIsMissingRequiredValue returns true for required filter with empty array value', () => {
+  const filter = createFilter('test-filter', { enableEmptyFilter: true });
+  const filterState: FilterState = { value: [] };
+
+  expect(checkIsMissingRequiredValue(filter, filterState)).toBe(true);
+});
+
+test('checkIsMissingRequiredValue returns false for a partially filled range', () => {
+  const filter = createFilter('test-filter', { enableEmptyFilter: true });
+  const filterState: FilterState = { value: [null, 70] };
+
+  expect(checkIsMissingRequiredValue(filter, filterState)).toBe(false);
+});
+
 test('checkIsMissingRequiredValue returns false for required filter with valid value', () => {
   const filter = createFilter('test-filter', { enableEmptyFilter: true });
   const filterState: FilterState = { value: ['CA'] };
@@ -232,6 +258,136 @@ test('checkIsMissingRequiredValue returns falsy for filter without controlValues
   const filterState: FilterState = { value: undefined };
 
   expect(checkIsMissingRequiredValue(filter, filterState)).toBeFalsy();
+});
+
+// getApplyState tests
+test('getApplyState names a required filter out of scope when only out-of-scope filters changed', () => {
+  // A descendant cleared by a parent change on another tab: nothing in scope
+  // changed, so Apply is judged against every filter — and the name of the one
+  // blocking it has to come from that same set.
+  const inScope = createFilter('filter-in-scope', { name: 'State' });
+  const outOfScope = createFilter('filter-out-of-scope', {
+    enableEmptyFilter: true,
+    name: 'City',
+  });
+  const dataMaskSelected: DataMaskStateWithId = {
+    [inScope.id]: {
+      id: inScope.id,
+      filterState: { value: ['CA'] },
+      extraFormData: createExtraFormDataWithFilter('state', ['CA']),
+    },
+    [outOfScope.id]: createDataMaskEntry(outOfScope.id, { value: null }),
+  };
+  const dataMaskApplied: DataMaskStateWithId = {
+    [inScope.id]: {
+      id: inScope.id,
+      filterState: { value: ['CA'] },
+      extraFormData: createExtraFormDataWithFilter('state', ['CA']),
+    },
+    [outOfScope.id]: {
+      id: outOfScope.id,
+      filterState: { value: ['Oakland'] },
+      extraFormData: createExtraFormDataWithFilter('city', ['Oakland']),
+    },
+  };
+
+  const { isDisabled, missingRequiredFilters } = getApplyState(
+    dataMaskSelected,
+    dataMaskApplied,
+    [inScope],
+    [inScope, outOfScope],
+  );
+  expect(isDisabled).toBe(true);
+  expect(missingRequiredFilters.map(filter => filter.name)).toEqual(['City']);
+  // Asked about the in-scope filters alone, the blocker is invisible — which
+  // is why the two answers have to come from the same pass.
+  expect(
+    getMissingRequiredFilters(dataMaskSelected, dataMaskApplied, [inScope]),
+  ).toEqual([]);
+});
+
+test('getApplyState names a required filter that is carrying a validation error', () => {
+  // The error is drawn on the control, which may be folded away under "More
+  // filters" — so Apply has to name it rather than assume it has been seen.
+  const filter = createFilter('filter-1', {
+    enableEmptyFilter: true,
+    name: 'Channel',
+  });
+  const dataMaskSelected: DataMaskStateWithId = {
+    [filter.id]: createDataMaskEntry(filter.id, {
+      value: null,
+      validateStatus: 'error',
+    }),
+  };
+  const dataMaskApplied: DataMaskStateWithId = {
+    [filter.id]: {
+      id: filter.id,
+      filterState: { value: ['Paid Search'] },
+      extraFormData: createExtraFormDataWithFilter('channel', ['Paid Search']),
+    },
+  };
+
+  const { isDisabled, missingRequiredFilters } = getApplyState(
+    dataMaskSelected,
+    dataMaskApplied,
+    [filter],
+    [filter],
+  );
+  expect(isDisabled).toBe(true);
+  expect(missingRequiredFilters.map(f => f.name)).toEqual(['Channel']);
+});
+
+test('getApplyState names a required Range filter staged empty', () => {
+  // A range filter spells its empty state [null, null], and that is what a
+  // cascade stages into one. Reading the pair as a selection would leave Apply
+  // disabled with nothing named to explain it.
+  const filter = createFilter('filter-1', {
+    enableEmptyFilter: true,
+    name: 'Age',
+  });
+  const dataMaskSelected: DataMaskStateWithId = {
+    [filter.id]: createDataMaskEntry(filter.id, {
+      value: [null, null],
+      validateStatus: 'error',
+    }),
+  };
+  const dataMaskApplied: DataMaskStateWithId = {
+    [filter.id]: {
+      id: filter.id,
+      filterState: { value: [20, 60] },
+      extraFormData: { filters: [{ col: 'age', op: '>=', val: 20 }] },
+    },
+  };
+
+  const { isDisabled, missingRequiredFilters } = getApplyState(
+    dataMaskSelected,
+    dataMaskApplied,
+    [filter],
+    [filter],
+  );
+  expect(isDisabled).toBe(true);
+  expect(missingRequiredFilters.map(f => f.name)).toEqual(['Age']);
+});
+
+test('getApplyState names no blockers when nothing changed', () => {
+  // Apply is disabled because there is nothing to apply, which needs no
+  // explanation of its own.
+  const filter = createFilter('filter-1', {
+    enableEmptyFilter: true,
+    name: 'State',
+  });
+  const dataMask: DataMaskStateWithId = {
+    [filter.id]: createDataMaskEntry(filter.id, { value: null }),
+  };
+
+  const { isDisabled, missingRequiredFilters } = getApplyState(
+    dataMask,
+    dataMask,
+    [filter],
+    [filter],
+  );
+  expect(isDisabled).toBe(true);
+  expect(missingRequiredFilters).toEqual([]);
 });
 
 // checkIsApplyDisabled tests
@@ -746,6 +902,29 @@ test('CRITICAL: getFiltersToApply includes in-scope filters regardless of value'
   expect(result).toContain('in-scope-empty');
 });
 
+test('getFiltersToApply includes forced out-of-scope filters even without a value', () => {
+  const dataMaskSelected: DataMaskStateWithId = {
+    'cascade-cleared': {
+      id: 'cascade-cleared',
+      filterState: { value: null },
+      extraFormData: {},
+    },
+    'untouched-empty': {
+      id: 'untouched-empty',
+      filterState: { value: undefined },
+      extraFormData: {},
+    },
+  };
+
+  const result = getFiltersToApply(
+    dataMaskSelected,
+    new Set(),
+    new Set(['cascade-cleared']),
+  );
+
+  expect(result).toEqual(['cascade-cleared']);
+});
+
 test('CRITICAL: getFiltersToApply includes out-of-scope filters ONLY if they have a value', () => {
   const dataMaskSelected: DataMaskStateWithId = {
     'in-scope': {
@@ -939,4 +1118,13 @@ test('cross-filter verbose maps use each chart own labels on a shared datasource
     '14': {},
   });
   expect(datasource.verbose_map).toEqual({ shared_column: 'Dataset label' });
+});
+
+test('isRequiredFirst is true only for requiredFirst === true', () => {
+  expect(isRequiredFirst({ requiredFirst: true })).toBe(true);
+  expect(isRequiredFirst({ requiredFirst: {} as unknown as boolean })).toBe(
+    false,
+  );
+  expect(isRequiredFirst({ requiredFirst: false })).toBe(false);
+  expect(isRequiredFirst({})).toBe(false);
 });

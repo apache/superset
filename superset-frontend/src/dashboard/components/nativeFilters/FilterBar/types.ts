@@ -45,6 +45,8 @@ interface CommonFiltersBarProps {
   ) => void;
   clearAllTriggers?: Record<string, boolean>;
   onClearAllComplete?: (filterId: string) => void;
+  cascadeReinitTriggers?: Record<string, number>;
+  onCascadeReinitComplete?: (filterId: string) => void;
 }
 
 interface VerticalBarConfig {

@@ -24,6 +24,7 @@ import { useListViewResource } from 'src/views/CRUD/hooks';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 import {
   ListView,
+  type ListViewColumn,
   ListViewFilterOperator,
   type ListViewFilter,
 } from 'src/components/ListView';
@@ -76,6 +77,8 @@ function ActionLogList() {
     toggleBulkSelect,
   } = useListViewResource<ActionLogObject>(
     'log',
+    // i18n: the record of user actions listed in the Action Log view; not a
+    // logarithm and not a login
     t('Log'),
     addDangerToast,
     false,
@@ -99,28 +102,30 @@ function ActionLogList() {
         Header: t('Dashboard Id'),
         key: 'dashboard_id',
         id: 'dashboard_id',
-        input: 'search',
+        input: 'text',
         operator: ListViewFilterOperator.Equals,
+        numeric: true,
       },
       {
         Header: t('Slice Id'),
         key: 'slice_id',
         id: 'slice_id',
-        input: 'search',
+        input: 'text',
         operator: ListViewFilterOperator.Equals,
+        numeric: true,
       },
       {
         Header: t('Action'),
         key: 'action',
         id: 'action',
-        input: 'search',
+        input: 'text',
         operator: ListViewFilterOperator.Contains,
       },
       {
         Header: t('JSON'),
         key: 'json',
         id: 'json',
-        input: 'search',
+        input: 'text',
         operator: ListViewFilterOperator.Contains,
       },
       {
@@ -135,25 +140,27 @@ function ActionLogList() {
         Header: t('Referrer'),
         key: 'referrer',
         id: 'referrer',
-        input: 'search',
+        input: 'text',
         operator: ListViewFilterOperator.Equals,
       },
       {
         Header: t('Duration Ms'),
         key: 'duration_ms',
         id: 'duration_ms',
-        input: 'search',
+        input: 'text',
         operator: ListViewFilterOperator.Equals,
+        numeric: true,
       },
     ],
     [],
   );
 
-  const columns = useMemo(
+  const columns = useMemo<ListViewColumn<ActionLogObject>[]>(
     () => [
       {
         accessor: 'action',
         Header: t('Action'),
+        layout: 'text',
         Cell: ({
           row: {
             original: { action },
@@ -163,6 +170,7 @@ function ActionLogList() {
       {
         accessor: 'user',
         Header: t('User'),
+        layout: 'text',
         // The log API only orders by scalar fields (e.g. `user.username`),
         // not the `user` relationship itself.
         disableSortBy: true,
@@ -191,6 +199,7 @@ function ActionLogList() {
       {
         accessor: 'duration_ms',
         Header: t('Duration Ms'),
+        layout: 'count',
 
         Cell: ({
           row: {
@@ -201,6 +210,7 @@ function ActionLogList() {
       {
         accessor: 'dashboard_id',
         Header: t('Dashboard Id'),
+        layout: 'count',
         hidden: false,
         Cell: ({
           row: {
@@ -211,6 +221,7 @@ function ActionLogList() {
       {
         accessor: 'slice_id',
         Header: t('Slice Id'),
+        layout: 'count',
         hidden: false,
         Cell: ({
           row: {
@@ -221,6 +232,7 @@ function ActionLogList() {
       {
         accessor: 'json',
         Header: t('JSON'),
+        layout: 'longtext',
 
         Cell: ({
           row: {
@@ -267,6 +279,7 @@ function ActionLogList() {
       {
         accessor: 'referrer',
         Header: t('Referrer'),
+        layout: 'text',
 
         Cell: ({
           row: {
@@ -297,6 +310,7 @@ function ActionLogList() {
       {
         accessor: 'dttm',
         Header: t('Dttm'),
+        layout: 'timestamp',
         Cell: ({
           row: {
             original: { dttm },
