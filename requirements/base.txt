@@ -439,7 +439,7 @@ vine==5.1.0
     #   amqp
     #   celery
     #   kombu
-watchdog==7.1.0
+watchdog==7.1.1
     # via apache-superset (pyproject.toml)
 wcwidth==0.2.13
     # via prompt-toolkit
