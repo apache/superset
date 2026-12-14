@@ -258,8 +258,10 @@ class SemanticView(ABC):
         """Return cache-only freshness evidence; None preserves legacy behavior.
 
         Opted-in providers return unknown after expiry or incomplete discovery.
-        The lifetime bounds both projection methods for this immutable catalog
-        snapshot. This method must not query the upstream or renew the lifetime.
+        The host bounds its cached Explore compatibility responses for this
+        immutable catalog snapshot by the lifetime; direct projection calls,
+        such as the MCP tools, are not bounded. This method must not query the
+        upstream or renew the lifetime.
         """
         return None
 

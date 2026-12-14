@@ -199,6 +199,9 @@ export function setCompatibility(compatibility: CompatibilityResult) {
   return { type: SET_COMPATIBILITY, compatibility };
 }
 
+// setTimeout delays are limited to a signed 32-bit integer in milliseconds.
+const MAX_TIMEOUT_DELAY_MS = 2_147_483_647;
+
 let compatibilityRequestSeq = 0;
 let compatibilityExpiry: ReturnType<typeof setTimeout> | undefined;
 
@@ -276,7 +279,7 @@ export function fetchCompatibility(
           evidence.valid_for_ms > 0
             ? Math.min(
                 evidence.valid_for_ms - (performance.now() - startedAt),
-                2147483647,
+                MAX_TIMEOUT_DELAY_MS,
               )
             : 0;
         if (remaining <= 0) {

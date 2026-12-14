@@ -1078,7 +1078,9 @@ class DatasourceRestApi(BaseSupersetApi):
                     {
                         **result,
                         "_created_at": created_at,
-                        "_expires_at": created_at + evidence.valid_for_ms / 1000,
+                        # The entry never outlives its TTL; bound before float math.
+                        "_expires_at": created_at
+                        + min(evidence.valid_for_ms, timeout * 1000) / 1000,
                     },
                     timeout=min(timeout, max(1, valid_for_ms // 1000)),
                 )

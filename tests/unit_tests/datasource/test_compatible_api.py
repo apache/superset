@@ -381,6 +381,76 @@ def test_evidence_quality_and_unknown_are_not_negative_proof(
         assert cache.set.call_args.args[0].startswith("compatible:v4:")
 
 
+@pytest.mark.parametrize(
+    ("current", "served"),
+    [
+        (CompatibilityEvidence("known", 5_000), "hit"),
+        (CompatibilityEvidence("known", 1_000), "hit"),
+        (CompatibilityEvidence("unknown", 5_000), "miss"),
+    ],
+)
+def test_cache_hit_is_bounded_by_current_evidence(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+    evidence_provider: tuple[MagicMock, MagicMock, SemanticView],
+    current: CompatibilityEvidence,
+    served: str,
+) -> None:
+    """Warm guidance cannot outlive or override the provider's current evidence."""
+    provider: MagicMock
+    cache: MagicMock
+    view: SemanticView
+    provider, cache, view = evidence_provider
+    mocker.patch("superset.datasource.api.time.time", return_value=100.0)
+    provider.get_compatibility_evidence.return_value = CompatibilityEvidence(
+        "known", 60_000
+    )
+    client.post("/api/v1/datasource/semantic_view/73/compatible", json={})
+    assert 59 <= cache.set.call_args.kwargs["timeout"] <= 60
+    cache.get.return_value = json.loads(json.dumps(cache.set.call_args.args[1]))
+    provider.get_compatibility_evidence.return_value = current
+    response: TestResponse = client.post(
+        "/api/v1/datasource/semantic_view/73/compatible", json={}
+    )
+    assert response.status_code == 200
+    assert response.json is not None
+    evidence: dict[str, Any] = response.json["result"]["compatibility_evidence"]
+    if served == "hit":
+        assert provider.get_compatible_metrics.call_count == 1
+        assert 0 < evidence["valid_for_ms"] <= current.valid_for_ms
+    else:
+        assert provider.get_compatible_metrics.call_count == 2
+        assert evidence["quality"] == "unknown"
+        assert response.json["result"]["compatible_metrics"] == ["m"]
+
+
+def test_large_evidence_lifetime_is_bounded_by_cache_timeout(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+    evidence_provider: tuple[MagicMock, MagicMock, SemanticView],
+) -> None:
+    """A provider's integer lifetime cannot overflow cache timestamp arithmetic."""
+    provider: MagicMock
+    cache: MagicMock
+    view: SemanticView
+    provider, cache, view = evidence_provider
+    view.cache_timeout = 300
+    mocker.patch("superset.datasource.api.time.time", return_value=100.0)
+    provider.get_compatibility_evidence.return_value = CompatibilityEvidence(
+        "known", 10**400
+    )
+    response: TestResponse = client.post(
+        "/api/v1/datasource/semantic_view/73/compatible", json={}
+    )
+    assert response.status_code == 200
+    assert response.json is not None
+    assert response.json["result"]["compatibility_evidence"]["quality"] == "known"
+    assert cache.set.call_args.kwargs["timeout"] == 300
+    assert cache.set.call_args.args[1]["_expires_at"] == 400.0
+
+
 def test_serialized_cache_does_not_renew_lifetime(
     client: FlaskClient,
     full_api_access: None,

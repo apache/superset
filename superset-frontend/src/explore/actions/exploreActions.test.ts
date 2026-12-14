@@ -601,7 +601,7 @@ test.each([
   },
 );
 
-test('reset fences replies after unmount and cancels the expiry timer', async () => {
+test('reset fences replies that arrive after unmount', async () => {
   jest.useFakeTimers();
   const dispatch = jest.fn();
   let resolve!: (value: CompatibilityResponse) => void;
@@ -666,6 +666,40 @@ test('datasource change cancels the previous expiry without affecting the new re
     expect(
       getCompatibilityActions(dispatch).at(-1).compatibility.metrics,
     ).toEqual(['legacy']);
+  } finally {
+    dispatch(actions.resetCompatibility());
+    post.mockRestore();
+    jest.useRealTimers();
+  }
+});
+
+test('lifetimes beyond the 32-bit timer limit do not expire immediately', async () => {
+  jest.useFakeTimers();
+  const dispatch = jest.fn();
+  const post = jest.spyOn(SupersetClient, 'post').mockResolvedValueOnce({
+    json: {
+      result: {
+        compatible_metrics: [],
+        compatible_dimensions: [],
+        compatibility_evidence: {
+          format_version: 1,
+          quality: 'known',
+          metadata_generation: 'G',
+          valid_for_ms: 3_000_000_000,
+        },
+      },
+    },
+  } as never);
+  try {
+    await actions.fetchCompatibility('semantic_view', 7, [], [])(dispatch);
+    jest.advanceTimersByTime(10);
+    expect(getCompatibilityActions(dispatch).at(-1).compatibility.status).toBe(
+      'verified',
+    );
+    jest.advanceTimersByTime(2_147_483_647);
+    expect(getCompatibilityActions(dispatch).at(-1).compatibility.status).toBe(
+      'unknown',
+    );
   } finally {
     dispatch(actions.resetCompatibility());
     post.mockRestore();
