@@ -130,8 +130,8 @@ The list only narrows access: listing a dataset the dashboard doesn't use grants
 ## Revoking guest tokens
 
 A guest token stays valid until it expires (`GUEST_TOKEN_JWT_EXP_SECONDS`). Two mechanisms end
-outstanding tokens earlier. Neither affects tokens issued afterwards, so the host application's
-next token request works as usual.
+outstanding tokens earlier. Tokens issued after a revocation takes effect are not affected, so
+the host application can request new ones as usual.
 
 ### All guest tokens
 
@@ -149,10 +149,15 @@ superset revoke-guest-tokens
 ```
 
 The command increments the version stored in the metadata database, and tokens issued with a
-lower version are refused from then on. Tokens issued before the setting was turned on count as
-version 0, so they are only affected once the command has run. The command also works while the
-setting is off, but the new version is not checked until the setting is turned on; it prints a
-warning in that case.
+lower version are refused from then on. Tokens issued while the setting is off count as version
+0, so once the command has been run they are refused whenever the setting is on.
+
+The command also works while the setting is off and prints a warning. The new version is not
+checked until the setting is turned on, and turning it on then refuses every token issued in the
+meantime, including ones issued after the command ran.
+
+If Superset can't read the stored version from the metadata database, it falls back to 0, so no
+token is refused by version until the read succeeds again.
 
 ### Tokens for one embedded dashboard
 
@@ -171,7 +176,11 @@ This stores a cutoff time on the embedded dashboard. Guest tokens for that dashb
 before the cutoff, or carrying no issue time, are refused; it doesn't need
 `GUEST_TOKEN_REVOCATION_ENABLED`. The cutoff defaults to the current time rounded up to the next
 second, so a token requested in the same second is refused too. Pass `before=<epoch seconds>` to
-set a different cutoff. An unknown embedded ID is ignored.
+set a different cutoff; with a future time, tokens issued before it are refused even if they were
+issued after the call. An unknown embedded ID is ignored.
+
+Each call replaces the dashboard's previous cutoff. A call with an earlier cutoff than the current
+one makes unexpired tokens issued between the two valid again.
 
 ---
 
