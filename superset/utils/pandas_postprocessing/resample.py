@@ -36,8 +36,8 @@ TimeBound = Union[datetime, str]
 # Frequency aliases that pandas deprecated in 2.2 and removed in 3.0, mapped to
 # their replacements. Saved charts and the Resample control carry the legacy
 # forms (``1T``, ``1H``, ``1M``, ``1AS``, ``1A``), so they are translated before
-# reaching pandas. Matching is on the whole, case-sensitive unit, so valid
-# aliases such as ``MS``, ``ME`` or ``min`` pass through untouched.
+# reaching pandas. Keys are case-sensitive, so valid aliases such as ``MS``,
+# ``ME`` or ``min`` are never mistaken for a legacy one.
 LEGACY_FREQ_ALIASES = {
     "T": "min",
     "H": "h",
@@ -61,33 +61,83 @@ LEGACY_FREQ_ALIASES = {
     "BAS": "BYS",
 }
 
-# optional sign and multiplier, the unit, then an optional ``-ANCHOR`` suffix
-# (``2A-DEC``, ``Q-JAN``, ``SM-15``)
-_FREQ_RULE_PATTERN = re.compile(
-    r"^(?P<multiplier>\s*[+-]?\d*)(?P<unit>[A-Za-z]+)(?P<anchor>-[A-Za-z0-9]+)?$"
+# one term of a rule: optional sign and (possibly decimal) multiplier, the unit,
+# then an optional ``-ANCHOR`` suffix (``2A-DEC``, ``Q-JAN``, ``SM-15``). A
+# compound rule such as ``1H30T`` is a sequence of terms.
+_FREQ_TERM_PATTERN = re.compile(
+    r"(?P<multiplier>\s*[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)\s*)?)"
+    r"(?P<unit>[A-Za-z]+)"
+    r"(?P<anchor>-[A-Za-z0-9]+)?"
 )
+
+
+def _is_valid_rule(rule: str) -> bool:
+    try:
+        to_offset(rule)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def _normalize_unit(unit: str) -> str:
+    """
+    Return the pandas 3 name of a single frequency unit.
+
+    pandas 2 matched units case-insensitively as a fallback (``15t``, ``1m``,
+    ``1Ms``), so the candidates mirror its lookup order: the unit itself, its
+    legacy replacement, the lowercase form (``Ms`` is milliseconds), then the
+    legacy replacement or uppercase form of the uppercased unit (``m`` is month
+    end, ``qs`` is quarter start).
+    """
+    candidates = (
+        unit,
+        LEGACY_FREQ_ALIASES.get(unit),
+        unit.lower(),
+        LEGACY_FREQ_ALIASES.get(unit.upper()),
+        unit.upper(),
+    )
+    for candidate in candidates:
+        if candidate and _is_valid_rule(candidate):
+            return candidate
+    return unit
 
 
 def normalize_resample_rule(rule: str) -> str:
     """
     Translate legacy pandas frequency aliases into their pandas 3 names.
 
-    The multiplier and any anchor suffix are kept, so ``2A-DEC`` becomes
-    ``2YE-DEC``. Rules that do not use a legacy alias, including compound rules
-    such as ``1D2h``, are returned unchanged.
+    Each unit of the rule is translated on its own, keeping its multiplier
+    (including decimal ones) and any anchor suffix: ``2A-DEC`` becomes
+    ``2YE-DEC``, ``1H30T`` becomes ``1h30min``, ``1.5H`` becomes ``1.5h`` and
+    ``15t`` becomes ``15min``; anchors are uppercased (``Q-jan`` becomes
+    ``QE-JAN``). A rule pandas already accepts is returned unchanged, and so is
+    one the translation cannot make valid, so pandas reports the rule as it was
+    written.
 
     :param rule: A pandas offset alias, e.g. ``1T`` or ``1MS``.
     :return: The equivalent rule pandas 3 accepts.
     """
-    if not isinstance(rule, str):
+    if not isinstance(rule, str) or _is_valid_rule(rule):
         return rule
-    match = _FREQ_RULE_PATTERN.match(rule)
-    if match is None:
-        return rule
-    unit = LEGACY_FREQ_ALIASES.get(match.group("unit"))
-    if unit is None:
-        return rule
-    return f"{match.group('multiplier')}{unit}{match.group('anchor') or ''}"
+    # match the terms back to back and stop at the first gap, so the parse
+    # stays linear in the length of the rule
+    end = len(rule.rstrip())
+    pos = 0
+    parts: list[str] = []
+    while pos < end:
+        term = _FREQ_TERM_PATTERN.match(rule, pos, end)
+        if term is None:
+            # not a plain sequence of terms
+            return rule
+        parts.append(
+            f"{term.group('multiplier')}"
+            f"{_normalize_unit(term.group('unit'))}"
+            # pandas 2 also read anchors case-insensitively (``Q-jan``)
+            f"{(term.group('anchor') or '').upper()}"
+        )
+        pos = term.end()
+    normalized = "".join(parts) + rule[end:]
+    return normalized if _is_valid_rule(normalized) else rule
 
 
 def _coerce_bound(

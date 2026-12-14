@@ -16,6 +16,7 @@
 # under the License.
 
 import uuid
+from typing import Any
 
 from superset.commands.dashboard import export as export_module
 
@@ -58,3 +59,96 @@ def test_append_deterministic_fields():
         assert meta["uuid"] == str(chart.uuid)
         assert meta["chartId"] == chart.id
         assert meta["sliceName"] == chart.slice_name
+
+
+def _position_with_row(row_id: str, chart_uuid: uuid.UUID) -> dict[str, Any]:
+    """A position whose grid holds a single pre-existing ROW-N row."""
+    chart_key = f"CHART-{chart_uuid}"
+    return {
+        "ROOT_ID": {"children": ["GRID_ID"], "id": "ROOT_ID", "type": "ROOT"},
+        "GRID_ID": {
+            "children": [row_id],
+            "id": "GRID_ID",
+            "parents": ["ROOT_ID"],
+            "type": "GRID",
+        },
+        row_id: {
+            "children": [chart_key],
+            "id": row_id,
+            "meta": {"0": "ROOT_ID", "background": "BACKGROUND_TRANSPARENT"},
+            "type": "ROW",
+            "parents": ["ROOT_ID", "GRID_ID"],
+        },
+        chart_key: {
+            "children": [],
+            "id": chart_key,
+            "meta": {"chartId": 1, "uuid": str(chart_uuid), "sliceName": "A"},
+            "type": "CHART",
+            "parents": ["ROOT_ID", "GRID_ID", row_id],
+        },
+    }
+
+
+def test_append_charts_does_not_overwrite_existing_row():
+    # A previous export created ROW-N-1; after another row was deleted the
+    # grid has one child, so numbering by child count would reuse ROW-N-1,
+    # overwrite its node, and drop its chart from the layout.
+    existing_uuid = uuid.UUID("33333333-3333-3333-3333-333333333333")
+    position = _position_with_row("ROW-N-1", existing_uuid)
+    orphan = DummySlice(202, uuid.UUID("44444444-4444-4444-4444-444444444444"))
+
+    new_pos = export_module.append_charts(position, [orphan])
+
+    assert new_pos["GRID_ID"]["children"] == ["ROW-N-1", "ROW-N-2"]
+    assert new_pos["ROW-N-1"]["children"] == [f"CHART-{existing_uuid}"]
+    assert new_pos[f"CHART-{existing_uuid}"]["parents"] == [
+        "ROOT_ID",
+        "GRID_ID",
+        "ROW-N-1",
+    ]
+    assert new_pos["ROW-N-2"]["children"] == [f"CHART-{orphan.uuid}"]
+    assert new_pos[f"CHART-{orphan.uuid}"]["parents"] == [
+        "ROOT_ID",
+        "GRID_ID",
+        "ROW-N-2",
+    ]
+
+
+def test_append_charts_skips_row_ids_taken_only_as_position_keys():
+    # ROW-N-0 exists as a position node but is not a grid child; the new
+    # row must still not reuse its id and overwrite the node.
+    existing_uuid = uuid.UUID("55555555-5555-5555-5555-555555555555")
+    position = _position_with_row("ROW-N-0", existing_uuid)
+    position["GRID_ID"]["children"] = []
+    orphan = DummySlice(203, uuid.UUID("66666666-6666-6666-6666-666666666666"))
+
+    new_pos = export_module.append_charts(position, [orphan])
+
+    assert new_pos["GRID_ID"]["children"] == ["ROW-N-1"]
+    assert new_pos["ROW-N-0"]["children"] == [f"CHART-{existing_uuid}"]
+
+
+def test_append_charts_skips_consecutive_taken_row_ids():
+    # Both ROW-N-1 (grid child) and ROW-N-2 (position key only) are taken,
+    # so the new row lands on ROW-N-3 and repeated appends stay distinct.
+    first_uuid = uuid.UUID("77777777-7777-7777-7777-777777777777")
+    second_uuid = uuid.UUID("88888888-8888-8888-8888-888888888888")
+    position = _position_with_row("ROW-N-1", first_uuid)
+    position.update(
+        {
+            key: value
+            for key, value in _position_with_row("ROW-N-2", second_uuid).items()
+            if key not in ("ROOT_ID", "GRID_ID")
+        }
+    )
+    orphan_1 = DummySlice(204, uuid.UUID("99999999-9999-9999-9999-999999999999"))
+    orphan_2 = DummySlice(205, uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"))
+
+    new_pos = export_module.append_charts(position, [orphan_1])
+    new_pos = export_module.append_charts(new_pos, [orphan_2])
+
+    assert new_pos["GRID_ID"]["children"] == ["ROW-N-1", "ROW-N-3", "ROW-N-4"]
+    assert new_pos["ROW-N-1"]["children"] == [f"CHART-{first_uuid}"]
+    assert new_pos["ROW-N-2"]["children"] == [f"CHART-{second_uuid}"]
+    assert new_pos["ROW-N-3"]["children"] == [f"CHART-{orphan_1.uuid}"]
+    assert new_pos["ROW-N-4"]["children"] == [f"CHART-{orphan_2.uuid}"]
