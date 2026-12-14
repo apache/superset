@@ -582,6 +582,56 @@ def test_validate_sql_oauth2_error_from_access_check_is_not_wrapped(
     mock_validator.validate.assert_not_called()
 
 
+def test_validate_sql_superset_error_from_render_is_not_wrapped(
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_template_processor: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    Any typed Superset error raised while rendering or checking keeps its own
+    status and payload, not only the access, parse and OAuth2 errors, and the
+    validator does not run.
+    """
+    from superset.exceptions import SupersetGenericDBErrorException
+
+    error = SupersetGenericDBErrorException("Unable to parse the database extra")
+    mock_template_processor.process_template.side_effect = error
+
+    data = {"sql": "SELECT * FROM t", "schema": "public", "template_params": {}}
+    with pytest.raises(SupersetGenericDBErrorException) as exc_info:
+        ValidateSQLCommand(model_id=1, data=data).run()
+
+    assert exc_info.value is error
+    assert exc_info.value.status == 400
+    mock_validator.validate.assert_not_called()
+
+
+def test_validate_sql_operational_error_from_access_check_is_wrapped(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """
+    A non-Superset error from the access check (e.g. a database error while
+    looking up the default schema) still goes to the generic validator error.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    mocker.patch(
+        "superset.security_manager.raise_for_access",
+        side_effect=OperationalError("SELECT 1", {}, Exception("connection lost")),
+    )
+
+    data = {"sql": "SELECT * FROM t", "schema": "public", "template_params": {}}
+    with pytest.raises(ValidatorSQLError) as exc_info:
+        ValidateSQLCommand(model_id=1, data=data).run()
+
+    assert "PrestoDBSQLValidator" in exc_info.value.error.message
+    mock_validator.validate.assert_not_called()
+
+
 def test_validate_sql_raw_jinja_error_is_a_400_with_line(
     mocker: MockerFixture,
     mock_database: MagicMock,

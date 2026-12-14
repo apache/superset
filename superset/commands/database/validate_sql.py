@@ -85,8 +85,9 @@ class ValidateSQLCommand(BaseCommand):
                 self._model, sql, template_params, catalog, schema
             )
         except SupersetErrorException:
-            # Errors from the access check (access, parse, OAuth2) keep their
-            # own status and payload.
+            # Typed Superset errors from rendering or the access check (access,
+            # parse, OAuth2, errors raised by macros) keep their own status
+            # and payload.
             raise
         except Exception as ex:
             raise self._to_validator_error(ex) from ex
