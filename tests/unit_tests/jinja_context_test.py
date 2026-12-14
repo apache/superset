@@ -57,10 +57,12 @@ from superset.jinja_context import (
     OpaqueTemplateError,
     PrestoTemplateProcessor,
     safe_proxy,
+    SQLSafeDict,
     SQLSafeList,
     TimeFilter,
     to_datetime,
     TrinoTemplateProcessor,
+    validate_context_types,
     WhereInMacro,
 )
 from superset.models.core import Database
@@ -939,6 +941,66 @@ def test_safe_proxy_nested_lambda() -> None:
 
     with pytest.raises(SupersetTemplateException):
         safe_proxy(func, {"foo": lambda: "bar"})
+
+
+def test_safe_proxy_preserves_nested_escaped_val() -> None:
+    """
+    Regression: ``get_filters`` is registered in templates as
+    ``partial(safe_proxy, extra_cache.get_filters)``, and its result is a
+    plain ``list[dict]`` with the ``SQLSafeList`` nested inside at
+    ``escaped_val``. The JSON round-trip in ``safe_proxy`` rebuilt that
+    nested list as a plain ``list``, discarding its safe whole-container
+    rendering -- so the documented
+    ``LIKE '{{ filter.get('escaped_val') }}'`` pattern rendered Python's
+    ``repr`` of the list, re-introducing raw quote delimiters a
+    viewer-supplied filter value could break out of.
+    """
+    cache = ExtraCache(
+        dialect=dialect(),
+        query_context_filters=[
+            {"col": "name", "op": "LIKE", "val": ["x'", "OR 1=1 --"]},
+        ],
+    )
+    [entry] = safe_proxy(cache.get_filters, "name")
+    assert isinstance(entry["escaped_val"], SQLSafeList)
+    rendered = str(entry["escaped_val"])
+    assert rendered == "x'', OR 1=1 --"
+    assert "'" not in rendered.replace("''", "")
+
+
+def test_safe_proxy_sql_safe_dict() -> None:
+    """
+    Regression: a dict-valued ``get_guest_user_attribute`` (a documented
+    JSON-native shape) returns a top-level ``SQLSafeDict`` when escaping
+    is on, but ``SQLSafeDict`` was missing from ``ALLOWED_TYPES``, so
+    ``safe_proxy`` raised ``Unsafe return type`` in a real template.
+    """
+    cache = ExtraCache(dialect=dialect())
+
+    def func() -> Any:
+        return cache._escape_value(  # pylint: disable=protected-access
+            {"theme": "dark", "id": "foo' OR 1=1 --"}
+        )
+
+    result = safe_proxy(func)
+    assert isinstance(result, SQLSafeDict)
+    rendered = str(result)
+    assert "'" not in rendered.replace("''", "")
+
+
+def test_validate_context_types_preserves_nested_sql_safe() -> None:
+    """
+    ``validate_context_types`` applies the same JSON round-trip to
+    collection context values, so it must likewise preserve nested
+    ``SQLSafeList``/``SQLSafeDict`` wrappers instead of rebuilding them
+    as plain containers.
+    """
+    context = validate_context_types(
+        {"filters": [{"escaped_val": SQLSafeList(["O''Brien", "Smith"])}]}
+    )
+    [entry] = context["filters"]
+    assert isinstance(entry["escaped_val"], SQLSafeList)
+    assert str(entry["escaped_val"]) == "O''Brien, Smith"
 
 
 @pytest.mark.parametrize(
