@@ -157,6 +157,7 @@ export interface PartitionFilterMapping {
 }
 
 export interface ControlPanelState {
+  compatibility?: import('./utils/semanticGrainChoices').SemanticGrainState['compatibility'];
   slice: {
     slice_id: number;
   };
@@ -333,6 +334,14 @@ export interface BaseControlConfig<
    * set. Use `shouldMapStateToProps` to recompute a control's own props.
    */
   validationDependencies?: string[];
+  /**
+   * For a Sort by control: the controls that hold the chart's metrics. On a
+   * semantic view, Sort by offers only those metrics, and removing the sorted
+   * metric from them clears the sort. Set it with `sortBySelectedMetrics`, which
+   * also lists them in `validationDependencies`. `null` (set by
+   * `sortByAnyMetric`) keeps every metric on offer.
+   */
+  selectedMetricControls?: string[] | null;
   /**
    * Add additional props to chart control.
    */
