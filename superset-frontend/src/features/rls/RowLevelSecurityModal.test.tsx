@@ -398,3 +398,49 @@ test('renders the form unchanged when nothing is registered', async () => {
     cleanupExtensions();
   }
 });
+
+test('ignores a late response after closing one rule and opening another', async () => {
+  const firstRule = { id: 2, name: 'First rule', filter_type: FilterType.Base };
+  let resolveFirst!: (response: typeof mockGetRuleResult) => void;
+  const pendingRule = new Promise<typeof mockGetRuleResult>(resolve => {
+    resolveFirst = resolve;
+  });
+  fetchMock.get('glob:*/api/v1/rowlevelsecurity/2', () => pendingRule, {
+    name: 'firstRule',
+  });
+
+  const { rerender } = render(
+    <RowLevelSecurityModal {...addNewRuleDefaultProps} rule={firstRule} />,
+    { useRedux: true },
+  );
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls('firstRule')).toHaveLength(1),
+  );
+  rerender(<RowLevelSecurityModal {...addNewRuleDefaultProps} show={false} />);
+  rerender(
+    <RowLevelSecurityModal
+      {...addNewRuleDefaultProps}
+      rule={{ id: 1, name: 'rls 1', filter_type: FilterType.Base }}
+    />,
+  );
+
+  try {
+    expect(await screen.findByText('Admin')).toBeInTheDocument();
+  } finally {
+    await act(async () => {
+      resolveFirst({
+        ...mockGetRuleResult,
+        result: {
+          ...mockGetRuleResult.result,
+          ...firstRule,
+          subjects: [{ id: 7, label: 'Other group', type: 3 }],
+        },
+      });
+      await fetchMock.callHistory.flush(true);
+    });
+    fetchMock.removeRoute('firstRule');
+  }
+  expect(screen.getByTestId('rule-name-test')).toHaveValue('rls 1');
+  expect(screen.getByText('Admin')).toBeInTheDocument();
+  expect(screen.queryByText('Other group')).not.toBeInTheDocument();
+});
