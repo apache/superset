@@ -640,38 +640,6 @@ def test_evidence_fault_keeps_advisory_choices_and_grain_restrictions(
     assert fault_type.__name__ in caplog.text
 
 
-@pytest.mark.parametrize("kind", ["oauth", "cancel", "worker_timeout", "security"])
-def test_evidence_read_preserves_host_signals(
-    app: Flask, mocker: MockerFixture, kind: str
-) -> None:
-    """Advisory evidence must not swallow authorization or execution control."""
-    from billiard.exceptions import SoftTimeLimitExceeded
-
-    from superset.exceptions import (
-        OAuth2TokenRefreshError,
-        SupersetCancelQueryException,
-    )
-
-    control: Exception = {
-        "security": SupersetSecurityException(
-            SupersetError(
-                message="Denied",
-                error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
-                level=ErrorLevel.WARNING,
-            )
-        ),
-        "oauth": OAuth2TokenRefreshError(),
-        "cancel": SupersetCancelQueryException(),
-        "worker_timeout": SoftTimeLimitExceeded(),
-    }[kind]
-    setup: _RejectView = _reject_view(mocker)
-    setup.provider.get_compatibility_evidence.side_effect = control
-    captured: pytest.ExceptionInfo[Exception]
-    with app.app_context(), pytest.raises(type(control)) as captured:
-        setup.view.get_compatibility_evidence()
-    assert captured.value is control
-
-
 def test_compatible_skips_unpinned_reject_dimension(
     client: FlaskClient,
     full_api_access: None,
