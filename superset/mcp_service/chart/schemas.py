@@ -110,6 +110,11 @@ from superset.utils import json
 
 logger = logging.getLogger(__name__)
 
+_DASHBOARD_TILE_HINT: str = (
+    "Dashboard-only titles (sliceNameOverride) can differ from chart names. "
+    "get_dashboard_layout pairs each tile's slice_name with chart_id."
+)
+
 
 class ChartLike(Protocol):
     """Protocol for chart-like objects with expected attributes."""
@@ -394,8 +399,8 @@ class GetChartInfoRequest(BaseModel):
         Field(
             default=None,
             description=(
-                "Chart identifier - can be numeric ID or UUID string. "
-                "Optional when form_data_key or permalink_key is provided."
+                "ID or UUID. Optional with form_data_key or permalink_key. "
+                + _DASHBOARD_TILE_HINT
             ),
             validation_alias=AliasChoices("identifier", "id", "chart_id"),
         ),
@@ -6530,6 +6535,14 @@ class ListChartsRequest(
 
     model_config = ConfigDict(extra="forbid")
 
+    search: str | None = Field(
+        default=None,
+        description=(
+            "Search chart names and descriptions. Cannot be used together "
+            "with 'filters'. " + _DASHBOARD_TILE_HINT
+        ),
+    )
+
     order_column: Annotated[
         str | None,
         Field(
@@ -6866,7 +6879,7 @@ class UpdateChartRequest(
 
     identifier: int | str = Field(
         ...,
-        description="Chart ID or UUID",
+        description="Chart ID or UUID. " + _DASHBOARD_TILE_HINT,
         validation_alias=AliasChoices("identifier", "id", "chart_id"),
     )
     config: Annotated[
@@ -7665,9 +7678,7 @@ class RestoreChartRequest(BaseModel):
 
     identifier: int | str = Field(
         ...,
-        description=(
-            "Chart identifier - numeric ID or UUID string (charts have no slug)."
-        ),
+        description=("Numeric chart ID or UUID (no slug). " + _DASHBOARD_TILE_HINT),
     )
 
     @field_validator("identifier", mode="before")
@@ -7715,9 +7726,7 @@ class DeleteChartRequest(BaseModel):
 
     identifier: int | str = Field(
         ...,
-        description=(
-            "Chart identifier - numeric ID or UUID string (charts have no slug)."
-        ),
+        description=("Numeric chart ID or UUID (no slug). " + _DASHBOARD_TILE_HINT),
     )
 
     @field_validator("identifier", mode="before")

@@ -731,3 +731,18 @@ async def test_archive_guidance_in_tool_discovery(kind: str) -> None:
     assert "deleted_state" in schema
     assert "Recently archived" in schema
     assert "trash" in schema
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name",
+    ["delete_chart", "restore_chart", "update_chart", "get_chart_info", "list_charts"],
+)
+async def test_chart_discovery_explains_dashboard_tile_titles(name: str) -> None:
+    """Point clients from a dashboard-only title to the underlying chart ID."""
+    tool: Tool | None = await mcp.get_tool(name)
+    assert tool is not None
+    schema: str = _schema_text(tool.to_mcp_tool().inputSchema)
+    assert "sliceNameOverride" in schema
+    assert "get_dashboard_layout" in schema
+    assert "chart_id" in schema
