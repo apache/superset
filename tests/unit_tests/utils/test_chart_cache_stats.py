@@ -23,34 +23,6 @@ from pytest_mock import MockerFixture
 from superset.utils import chart_cache_stats as stats_utils, json
 
 
-def test_effective_cache_timeout() -> None:
-    config = {
-        "DATA_CACHE_CONFIG": {"CACHE_DEFAULT_TIMEOUT": 600},
-        "CACHE_DEFAULT_TIMEOUT": 86400,
-    }
-    chart = MagicMock(cache_timeout=None)
-    datasource = MagicMock(cache_timeout=None)
-
-    assert stats_utils.effective_cache_timeout(chart, datasource, config) == (
-        600,
-        "DATA_CACHE_CONFIG",
-    )
-    assert stats_utils.effective_cache_timeout(
-        chart, datasource, {"DATA_CACHE_CONFIG": {}, "CACHE_DEFAULT_TIMEOUT": 86400}
-    ) == (86400, "CACHE_DEFAULT_TIMEOUT")
-    # The public property, which already falls back to the database's timeout.
-    datasource.cache_timeout = 0
-    assert stats_utils.effective_cache_timeout(chart, datasource, config) == (
-        0,
-        "dataset",
-    )
-    chart.cache_timeout = 60
-    assert stats_utils.effective_cache_timeout(chart, datasource, config) == (
-        60,
-        "chart",
-    )
-
-
 def test_summarize_chart_requests() -> None:
     now = datetime(2026, 12, 9, 12)
     rows = [

@@ -40,6 +40,7 @@ from superset.mcp_service.utils.tool_errors import (
     report_tool_error,
 )
 from superset.utils import chart_cache_stats
+from superset.utils.cache import effective_cache_timeout
 from superset.utils.core import DatasourceType
 from superset.utils.log import DBEventLogger
 
@@ -130,7 +131,7 @@ async def get_chart_performance(
             )
 
         config = current_app.config
-        timeout, source = chart_cache_stats.effective_cache_timeout(
+        timeout, source = effective_cache_timeout(
             chart,
             chart.semantic_view if is_semantic_view else chart.datasource,
             config,

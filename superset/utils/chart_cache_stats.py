@@ -15,8 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 """
-A chart's effective data cache timeout and its recent chart data requests,
-read from the ``logs`` table.
+A chart's recent chart data requests, read from the ``logs`` table.
 """
 
 from __future__ import annotations
@@ -30,25 +29,6 @@ CHART_DATA_ACTION = "ChartDataRestApi.data"
 # Newest log ids scanned. The logs table has no index on action or slice_id,
 # so the id range bounds the scan.
 SCAN_CAP = 200_000
-
-
-def effective_cache_timeout(
-    chart: Any, datasource: Any, config: dict[str, Any]
-) -> tuple[int, str]:
-    """The data cache timeout a saved chart's queries get, and where it comes
-    from, following ``QueryContextProcessor.get_cache_timeout``.
-
-    ``dataset`` covers the datasource's own fallback chain: a SQL dataset's
-    ``cache_timeout`` falls back to its database's.
-    """
-    if chart.cache_timeout is not None:
-        return chart.cache_timeout, "chart"
-    if (dataset_timeout := getattr(datasource, "cache_timeout", None)) is not None:
-        return dataset_timeout, "dataset"
-    data_timeout = config["DATA_CACHE_CONFIG"].get("CACHE_DEFAULT_TIMEOUT")
-    if data_timeout is not None:
-        return data_timeout, "DATA_CACHE_CONFIG"
-    return config["CACHE_DEFAULT_TIMEOUT"], "CACHE_DEFAULT_TIMEOUT"
 
 
 def _numbers(value: Any) -> list[float]:
