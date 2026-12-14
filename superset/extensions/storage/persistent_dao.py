@@ -41,6 +41,7 @@ from superset.exceptions import (
 from superset.extensions.storage.access import (
     access_for_write,
     check_delete,
+    ExtensionStorageAccessDenied,
     levels_allowing,
 )
 from superset.extensions.storage.codecs import DEFAULT_CODEC, get_codec
@@ -641,7 +642,32 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
             new_size = len(stored_value)
             existing_size = entry.value_size if entry is not None else 0
             _check_quota(extension_id, new_size, existing_size)
-            if entry is not None:
+            if entry is not None and frontend_cap is not None:
+                # Repeat the access check in the UPDATE itself: under
+                # snapshot isolation the select above can return a value
+                # older than a backend write that took the row back.
+                updated = (
+                    db.session.query(ExtensionStorage)
+                    .filter(
+                        ExtensionStorage.id == entry.id,
+                        ExtensionStorage.frontend_access.in_(
+                            levels_allowing(frontend_cap, write=True)
+                        ),
+                    )
+                    .update(
+                        {
+                            ExtensionStorage.value: stored_value,
+                            ExtensionStorage.value_size: new_size,
+                            ExtensionStorage.codec: codec,
+                            ExtensionStorage.is_encrypted: encrypt,
+                            ExtensionStorage.frontend_access: access,
+                        },
+                        synchronize_session="fetch",
+                    )
+                )
+                if not updated:
+                    raise ExtensionStorageAccessDenied()
+            elif entry is not None:
                 entry.value = stored_value
                 entry.value_size = new_size
                 entry.codec = codec

@@ -499,6 +499,27 @@ def test_persistent_rest_delete_rechecks_access_in_the_delete(
     assert _backend_get(storage_app, "doc") == 1
 
 
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_persistent_rest_write_rechecks_access_in_the_update(
+    mock_get_ext: MagicMock, storage_app: Flask, session: Session
+) -> None:
+    """The REST write repeats the access check in the UPDATE statement, so a
+    row the backend takes back after the write's select keeps its value."""
+    mock_get_ext.return_value = _extension("readwrite")
+    _backend_set(storage_app, "doc", 1, "none")
+
+    # Stands in for a select that still saw the row as `readwrite`.
+    with patch(
+        "superset.extensions.storage.persistent_dao.access_for_write",
+        return_value="readwrite",
+    ):
+        status, _ = _rest(storage_app, "set_persistent", "doc", json={"value": 2})
+
+    assert status == 403
+    assert _backend_get(storage_app, "doc") == 1
+    assert _stored_access(session, "doc") == "none"
+
+
 # ── Required permission ───────────────────────────────────────────────────────
 
 

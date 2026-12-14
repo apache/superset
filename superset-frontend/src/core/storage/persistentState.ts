@@ -94,6 +94,7 @@ export function createPersistentState(
           encrypt: options?.encrypt ?? false,
           codec: payload.codec,
           isBinary: payload.isBinary,
+          frontendAccess: options?.frontendAccess,
         }),
         headers: { 'Content-Type': 'application/json' },
       });
@@ -126,6 +127,7 @@ export function createPersistentState(
           encrypt: options?.encrypt ?? false,
           codec: payload.codec,
           isBinary: payload.isBinary,
+          frontendAccess: options?.frontendAccess,
         }),
         headers: { 'Content-Type': 'application/json' },
       });

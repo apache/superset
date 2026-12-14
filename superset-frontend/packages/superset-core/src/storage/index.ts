@@ -66,6 +66,12 @@ export interface StorageAccessor {
 }
 
 /**
+ * How much of a shared entry the storage REST API serves. See the
+ * extension storage docs ("Shared Storage from the Frontend").
+ */
+export type FrontendAccess = 'none' | 'read' | 'readwrite';
+
+/**
  * Options required when setting ephemeral (server-cached) state.
  */
 export interface EphemeralSetOptions {
@@ -74,6 +80,14 @@ export interface EphemeralSetOptions {
   codec?: string;
   /** Whether `value` is binary data. */
   isBinary?: boolean;
+  /**
+   * For shared entries: how much of the entry the storage REST API serves
+   * afterwards (`'none'`, `'read'` or `'readwrite'`). It can keep or narrow
+   * the entry's current level, never widen it, and defaults to the current
+   * level, or to the extension's `frontendSharedStorage.access` cap for a
+   * new entry. Ignored for user-scoped entries.
+   */
+  frontendAccess?: FrontendAccess;
 }
 
 /**
@@ -85,6 +99,14 @@ export interface PersistentSetOptions {
   codec?: string;
   /** Whether `value` is binary data. */
   isBinary?: boolean;
+  /**
+   * For shared entries: how much of the entry the storage REST API serves
+   * afterwards (`'none'`, `'read'` or `'readwrite'`). It can keep or narrow
+   * the entry's current level, never widen it, and defaults to the current
+   * level, or to the extension's `frontendSharedStorage.access` cap for a
+   * new entry. Ignored for user-scoped entries.
+   */
+  frontendAccess?: FrontendAccess;
 }
 
 /**

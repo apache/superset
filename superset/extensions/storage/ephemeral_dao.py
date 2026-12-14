@@ -101,6 +101,11 @@ def _shared_key_lock(extension_id: str, key: str, shared: bool) -> Iterator[None
     REST and backend writes alike, keeps a backend write that takes a key
     back to `"none"` from landing between a REST request's check and its
     write. User-scoped keys carry no frontend access and are not locked.
+
+    Without a Redis coordination backend the lock is kept in the metadata
+    database, so, as with Tier 3's `ExtensionStorageDAO.set`, taking it
+    commits the caller's pending session work. The lock is a lease: a writer
+    stalled past its TTL between the check and the write is not fenced off.
     """
     if not shared:
         yield
