@@ -1130,6 +1130,7 @@ test('should keep the desktop filter bar in mobile mode when uiConfig hides the 
         hideNav: false,
         hideChartControls: false,
         emitDataMasks: false,
+        emitLoadEvents: false,
         showRowLimitWarning: false,
       });
     jest.spyOn(useNativeFiltersModule, 'useNativeFilters').mockReturnValue({

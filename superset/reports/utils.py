@@ -45,9 +45,16 @@ if TYPE_CHECKING:
 EMAIL_RECIPIENT_FIELDS = ("target", "ccTarget", "bccTarget")
 
 # Simple hostname validation for the allowed e-mail domains configuration.
+# Also accepts single-label domains and IPv4 literals, so the allowlist can
+# cover the same recipients the relaxed recipient EMAIL_REGEX accepts.
 EMAIL_DOMAIN_REGEX = re.compile(
-    r"^(?!\*\..*\.\*$)(?:\*\.)?(?=.{1,253}$)([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+"
-    r"(?:[a-zA-Z]{2,63}|\*)$"
+    r"^(?!\*\..*\.\*$)(?=.{1,253}$)(?:"
+    r"(?:\*\.)?(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+"
+    r"(?:[a-zA-Z]{2,63}|\*)"
+    r"|[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+    r"|\d{1,3}(?:\.\d{1,3}){3}"
+    r"|\*\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+    r")$"
 )
 
 

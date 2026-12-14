@@ -76,3 +76,20 @@ test('a custom icon names its image role with an explicit aria-label', () => {
   ).toBeInTheDocument();
   expect(screen.getByRole('button')).toHaveAccessibleName('Import charts');
 });
+
+test('a custom icon puts its aria-label on the image span, not the inner svg', () => {
+  render(
+    <ThemeProvider theme={mockTheme}>
+      <BaseIconComponent
+        customIcons
+        component={StubSvg}
+        fileName="redo"
+        aria-label="Redo last change"
+      />
+    </ThemeProvider>,
+  );
+
+  const icon = screen.getByRole('img', { name: 'Redo last change' });
+  expect(icon.tagName).toBe('SPAN');
+  expect(icon.querySelector('svg')).not.toHaveAttribute('aria-label');
+});

@@ -60,23 +60,18 @@ export const StyledFormHeader = styled.header`
     margin: 0;
   }
 
-  h4 {
+  /* Doubled to win over antd's h4.ant-typography. */
+  && h4 {
     color: ${({ theme }) => theme.colorText};
     font-size: ${({ theme }) => theme.fontSizeLG}px;
     margin: 0;
-    padding: 0;
-    line-height: ${({ theme }) => theme.sizeUnit * 8}px;
+    padding: ${({ theme }) => theme.sizeUnit}px 0;
+    line-height: ${({ theme }) => theme.sizeUnit * 6}px;
+    text-wrap: balance;
   }
 
-  .select-db {
-    padding-bottom: ${({ theme }) => theme.sizeUnit * 2}px;
-    .helper {
-      margin: 0;
-    }
-
-    h4 {
-      margin: 0 0 ${({ theme }) => theme.sizeUnit * 4}px;
-    }
+  .select-db .helper {
+    margin: 0;
   }
 `;
 
@@ -132,8 +127,9 @@ export const antDModalStyles = (theme: SupersetTheme) => css`
     opacity: 1;
   }
 
+  /* The body fits its content up to the old fixed height, then scrolls. */
   .ant-modal-body {
-    height: ${theme.sizeUnit * MODAL_BODY_HEIGHT}px;
+    max-height: ${theme.sizeUnit * MODAL_BODY_HEIGHT}px;
   }
 
   .ant-modal-footer {
@@ -212,10 +208,26 @@ export const formStyles = (theme: SupersetTheme) => css`
 `;
 
 export const validatedFormStyles = (theme: SupersetTheme) => css`
-  label {
+  label:not(.ant-radio-button-wrapper) {
     color: ${theme.colorText};
     font-size: ${theme.fontSizeSM}px;
     margin-bottom: 0;
+  }
+
+  /* One 16px rhythm between fields. */
+  .ant-flex:has(> label) {
+    min-height: ${theme.sizeUnit * 5}px;
+  }
+  .ant-flex > label {
+    line-height: ${theme.sizeUnit * 5}px;
+  }
+  .ant-form-item-control-input-content > .ant-input,
+  .ant-form-item-control-input-content > .ant-input-affix-wrapper,
+  .ant-form-item-control-input-content > textarea {
+    margin-bottom: ${theme.sizeUnit}px;
+  }
+  .ant-form-item-control-input-content > br {
+    display: none;
   }
 `;
 
