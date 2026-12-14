@@ -98,14 +98,11 @@ def _resolve_xy_sort_name_and_metric_status(
             )
 
     if dataset_context and getattr(dataset_context, "available_metrics", None):
-        for m in dataset_context.available_metrics:
-            if m.get("name") and m["name"].lower() == raw_lower:
-                return (
-                    DatasetValidator.get_canonical_metric_name(
-                        raw_name, dataset_context
-                    ),
-                    True,
-                )
+        canonical = DatasetValidator.get_canonical_metric_name(
+            raw_name, dataset_context
+        )
+        if any(m.get("name") == canonical for m in dataset_context.available_metrics):
+            return canonical, True
 
     return DatasetValidator.get_canonical_column_name(raw_name, dataset_context), False
 

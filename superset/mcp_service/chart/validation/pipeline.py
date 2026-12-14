@@ -23,6 +23,8 @@ Orchestrates schema, dataset, and runtime validations.
 import logging
 from typing import Any, Dict, List, Tuple
 
+from pydantic import ValidationError
+
 from superset.mcp_service.chart.schemas import (
     ChartConfig,
     GenerateChartRequest,
@@ -334,7 +336,11 @@ class ValidationPipeline:
                 update={"chart_name": request.chart_name}
             )
 
-        except (GanttSemanticNormalizationError, AmbiguousDatasetReferenceError):
+        except (
+            GanttSemanticNormalizationError,
+            AmbiguousDatasetReferenceError,
+            ValidationError,
+        ):
             # These name a real, actionable schema conflict rather than a
             # transient normalization failure; callers map them to structured
             # errors instead of silently querying an unresolved reference.

@@ -2924,7 +2924,11 @@ before resolution. Exact technical spelling wins, even over another metric's
 display name. Otherwise, matching ignores case across both technical and display
 names; multiple matches return an error listing canonical candidates. The stored
 metric remains the canonical technical name, not an adhoc expression. `old` still
-requires the exact effective name/label from the chart.
+requires the exact effective name/label from the chart. Saved-metric display names
+also work in Mixed Query B limit metrics, Table and XY saved-metric sorts, and
+Bullet metric ordering. A bare XY sort can use an unambiguous display name.
+Selecting the same metric by both its technical and display name produces a
+duplicate output; validation rejects it before saving.
 
 `list_metrics` searches technical names, display names and descriptions, returning
 both the canonical `name` and `verbose_name`. Progressive `get_dataset_info`

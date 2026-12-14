@@ -30,11 +30,13 @@ from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.mcp_service.chart.chart_utils import DatasetValidationResult
 from superset.mcp_service.chart.compile import CompileResult
 from superset.mcp_service.chart.schemas import (
+    ColumnRef,
     DuplicateChartRequest,
     GenerateChartRequest,
     GenerateChartResponse,
     MixedTimeseriesChartConfig,
     UpdateChartRequest,
+    XYChartConfig,
 )
 from superset.models.core import Database
 from superset.utils import json
@@ -609,3 +611,84 @@ async def test_semantic_metric_tools_reject_ambiguous_display_names(
     assert "net_margin" in response.error.details
     for key in ("generate_create", "create", "update"):
         env[key].assert_not_called()
+
+
+@pytest.mark.parametrize("tool", ["duplicate", "update"])
+async def test_dataset_metric_alias_duplicates_fail_before_save(
+    metric_tool_env: dict[str, Any], tool: str
+) -> None:
+    """Canonicalizing two aliases of one metric must not save a broken chart."""
+    env = metric_tool_env
+    env["source"].viz_type = "echarts_timeseries_line"
+    env["source"].params = json.dumps(
+        {
+            "viz_type": "echarts_timeseries_line",
+            "x_axis": "order_date",
+            "metrics": ["Revenue"],
+        }
+    )
+    request = _semantic_metric_request(tool, "config", "Gross Margin")
+    assert isinstance(request.config, XYChartConfig)
+    request.config.y.append(ColumnRef(name="gross_margin", saved_metric=True))
+    response = await getattr(env["modules"][tool], f"{tool}_chart")(
+        request, AsyncMock()
+    )
+    assert not response.success
+    assert response.error is not None
+    assert "Duplicate column/metric labels:" in response.error.details
+    for key in ("cache", "preview", "create", "update"):
+        env[key].assert_not_called()
+
+
+@pytest.mark.parametrize("tool", ["generate", "duplicate", "update"])
+async def test_semantic_metric_alias_duplicates_fail_before_save(
+    semantic_metric_tool_env: dict[str, Any], tool: str
+) -> None:
+    """Semantic tool normalization errors retain an actionable duplicate diagnosis."""
+    env = semantic_metric_tool_env
+    request = _semantic_metric_request(tool, "config", "Gross Margin")
+    assert isinstance(request.config, XYChartConfig)
+    request.config.y.append(ColumnRef(name="gross_margin", saved_metric=True))
+    response = await getattr(env["modules"][tool], f"{tool}_chart")(
+        request, AsyncMock()
+    )
+    assert not response.success
+    assert response.error is not None
+    assert "Duplicate column/metric labels:" in response.error.details
+    for key in ("generate_create", "cache", "preview", "create", "update"):
+        env[key].assert_not_called()
+
+
+@pytest.mark.parametrize("key", ["series_limit_metric_b", "timeseries_limit_metric_b"])
+async def test_dataset_mixed_limit_metric_display_name(
+    metric_tool_env: dict[str, Any], key: str
+) -> None:
+    """Dataset copies canonicalize Query B limit metrics as well as its measures."""
+    env = metric_tool_env
+    env["source"].viz_type = "mixed_timeseries"
+    env["source"].params = json.dumps(
+        {
+            "viz_type": "mixed_timeseries",
+            "x_axis": "order_date",
+            "metrics": ["Revenue"],
+            "metrics_b": ["gross_margin"],
+        }
+    )
+    request = DuplicateChartRequest.model_validate(
+        {
+            "identifier": 42,
+            "save_chart": True,
+            "generate_preview": False,
+            "config": {
+                "chart_type": "mixed_timeseries",
+                "x": {"name": "order_date"},
+                "y": [{"name": "Revenue", "saved_metric": True}],
+                "y_secondary": [{"name": "Gross Margin", "saved_metric": True}],
+                key: {"name": "Gross Margin", "saved_metric": True},
+            },
+        }
+    )
+    response = await env["modules"]["duplicate"].duplicate_chart(request, AsyncMock())
+    assert response.success, response.error
+    form_data = json.loads(env["create"].call_args.args[0]["params"])
+    assert form_data[key] == "gross_margin"

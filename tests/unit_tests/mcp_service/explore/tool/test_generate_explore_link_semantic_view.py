@@ -281,3 +281,67 @@ async def test_semantic_explore_link_resolves_saved_metric_display_names(
         assert content["success"], content["error"]
         assert content["form_data"]["metrics"] == ["revenue"]
         permalink.assert_called_once()
+
+
+@pytest.mark.parametrize("key", ["series_limit_metric_b", "timeseries_limit_metric_b"])
+async def test_semantic_mixed_limit_metric_display_name(key: str) -> None:
+    """Both Query B limit roles resolve display names before native validation."""
+    view = _mock_view()
+    view.metrics[0].verbose_name = "Gross Margin"
+    config = {
+        "chart_type": "mixed_timeseries",
+        "x": {"name": "metric_time"},
+        "y": [{"name": "revenue", "saved_metric": True}],
+        "y_secondary": [{"name": "Gross Margin", "saved_metric": True}],
+        key: {"name": "Gross Margin", "saved_metric": True},
+    }
+    with (
+        patch(GET_DATASOURCE, return_value=view),
+        patch(PERMALINK, return_value="link"),
+    ):
+        content = await _call({"view_id": 1, "config": config})
+    assert content["success"], content["error"]
+    assert content["form_data"][key] == "revenue"
+
+
+async def test_semantic_explore_duplicate_metric_aliases_fail_before_cache() -> None:
+    """Canonical duplicates report the label conflict rather than a generation error."""
+    view = _mock_view()
+    view.metrics[0].verbose_name = "Gross Margin"
+    config = {
+        **LINE_CONFIG,
+        "y": [
+            {"name": "revenue", "saved_metric": True},
+            {"name": "Gross Margin", "saved_metric": True},
+        ],
+    }
+    with (
+        patch(GET_DATASOURCE, return_value=view),
+        patch(PERMALINK) as permalink,
+        patch(FORM_DATA_KEY) as cache,
+    ):
+        content = await _call({"view_id": 1, "config": config})
+    assert not content["success"]
+    assert "Duplicate column/metric labels:" in content["error"]["details"]
+    permalink.assert_not_called()
+    cache.assert_not_called()
+
+
+async def test_semantic_table_saved_metric_sort_display_name() -> None:
+    """Table sorting uses canonical saved identities on semantic views."""
+    view = _mock_view()
+    view.metrics[0].verbose_name = "Gross Margin"
+    config = {
+        "chart_type": "table",
+        "columns": [{"name": "Gross Margin", "saved_metric": True}],
+        "sort_by": [
+            {"column": "Gross Margin", "saved_metric": True, "ascending": True}
+        ],
+    }
+    with (
+        patch(GET_DATASOURCE, return_value=view),
+        patch(PERMALINK, return_value="link"),
+    ):
+        content = await _call({"view_id": 1, "config": config})
+    assert content["success"], content["error"]
+    assert content["form_data"]["order_by_cols"] == ['["revenue", true]']

@@ -258,15 +258,19 @@ async def generate_chart(  # noqa: C901
                     request.config, target
                 )
                 if valid:
-                    request = request.model_copy(
-                        update={
-                            "config": DatasetValidator.normalize_column_names(
-                                request.config,
-                                target.id,
-                                dataset_context=semantic_context,
-                            )
-                        }
-                    )
+                    try:
+                        request = request.model_copy(
+                            update={
+                                "config": DatasetValidator.normalize_column_names(
+                                    request.config,
+                                    target.id,
+                                    dataset_context=semantic_context,
+                                )
+                            }
+                        )
+                    except ValueError as ex:
+                        valid = False
+                        semantic_error = DatasetValidator.normalization_error(ex)
                 validation_result = ValidationResult(
                     is_valid=valid, request=request, error=semantic_error
                 )

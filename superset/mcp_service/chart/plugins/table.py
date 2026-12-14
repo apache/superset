@@ -166,6 +166,10 @@ class TableChartPlugin(BaseChartPlugin):
                 if not col.get("aggregate") and not col.get("label"):
                     raw_column_names[original_name] = col["name"]
 
+        for sort in config_dict.get("sort_by") or []:
+            if isinstance(sort, dict) and sort.get("saved_metric"):
+                sort["column"] = get_canonical_metric(sort["column"], dataset_context)
+
         DatasetValidator.normalize_filters(config_dict, dataset_context)
         normalized = TableChartConfig.model_validate(config_dict)
         if config.column_config is not None:

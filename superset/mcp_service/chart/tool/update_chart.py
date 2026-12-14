@@ -25,7 +25,7 @@ from copy import deepcopy
 from typing import Annotated, Any
 
 from fastmcp import Context
-from pydantic import Field
+from pydantic import Field, ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
@@ -860,6 +860,10 @@ def _resolve_and_normalize_update_config(  # noqa: C901
             return _validation_error_response(
                 message="Gantt chart column roles are invalid",
                 details=str(ex),
+            )
+        except ValidationError as ex:
+            return GenerateChartResponse(
+                success=False, error=DatasetValidator.normalization_error(ex)
             )
         except NORMALIZATION_EXCEPTIONS as e:
             logger.warning("Column normalization failed for chart %s: %s", chart.id, e)

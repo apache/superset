@@ -46,7 +46,7 @@ from superset.mcp_service.utils.error_builder import (
     MAX_DID_YOU_MEAN_CANDIDATES,
     MAX_ERROR_SUGGESTIONS,
 )
-from superset.mcp_service.utils.tool_errors import MCPValidationError
+from superset.mcp_service.utils.tool_errors import MCPValidationError, safe_error
 from superset.utils.core import format_list
 
 _C = TypeVar("_C", bound=ChartConfig)
@@ -68,6 +68,9 @@ def resolve_exact_first_casefold(
     reference: str,
     candidates: Iterable[_T],
     name_getter: Callable[[_T], str],
+    *,
+    aliases_getter: Callable[[_T], Iterable[str]] | None = None,
+    trim: bool = False,
 ) -> tuple[_T | None, list[str]]:
     """Resolve an exact name, or one and only one Unicode-casefold match.
 
@@ -75,21 +78,35 @@ def resolve_exact_first_casefold(
     distinct names differ only by case.  A non-exact folded reference resolves
     only when it identifies exactly one candidate; callers reject the returned
     ambiguity list rather than selecting whichever metadata row came first.
+    Optional aliases participate only in the folded pass, never the exact pass.
+    Trimming is opt-in so physical column resolution keeps its existing rules.
     """
     materialized = list(candidates)
     for candidate in materialized:
         if name_getter(candidate) == reference:
             return candidate, []
 
-    folded_reference = reference.casefold()
+    def fold(value: str) -> str:
+        """Apply the same optional whitespace policy to references and names."""
+        return (value.strip() if trim else value).casefold()
+
+    folded_reference = fold(reference)
+    if trim and not folded_reference:
+        return None, []
     folded_matches = [
         candidate
         for candidate in materialized
-        if name_getter(candidate).casefold() == folded_reference
+        if any(
+            fold(name) == folded_reference
+            for name in (
+                name_getter(candidate),
+                *(aliases_getter(candidate) if aliases_getter else ()),
+            )
+        )
     ]
     if len(folded_matches) == 1:
         return folded_matches[0], []
-    return None, [name_getter(candidate) for candidate in folded_matches]
+    return None, sorted(name_getter(candidate) for candidate in folded_matches)
 
 
 def metadata_entry_name(candidate: Mapping[str, Any] | None) -> str:
@@ -343,33 +360,32 @@ class DatasetValidator:
         metric's non-exact technical name. Count each metric only once when its
         own technical and display names are equal after normalization.
         """
-        for candidate in candidates:
-            if candidate["name"] == reference:
-                return candidate, []
-        folded = reference.strip().casefold()
-        if not folded:
-            return None, []
-        matches = [
-            candidate
-            for candidate in candidates
-            if str(candidate["name"]).strip().casefold() == folded
-            or (
-                isinstance(candidate.get("verbose_name"), str)
-                and candidate["verbose_name"].strip().casefold() == folded
-            )
-        ]
-        if len(matches) == 1:
-            return matches[0], []
-        return None, sorted(str(candidate["name"]) for candidate in matches)
+        return resolve_exact_first_casefold(
+            reference,
+            candidates,
+            metadata_entry_name,
+            aliases_getter=lambda candidate: (
+                (candidate["verbose_name"],)
+                if candidate is not None
+                and isinstance(candidate.get("verbose_name"), str)
+                else ()
+            ),
+            trim=True,
+        )
 
     @staticmethod
     def _ambiguous_reference_error(
-        reference: str, matches: list[str], reference_kind: str | None = None
+        reference: str,
+        matches: list[str],
+        reference_kind: str | None = None,
+        *,
+        include_display_names: bool = False,
     ) -> ChartGenerationError:
         """Build the common actionable error for ambiguous metadata names."""
         joined = ", ".join(repr(name) for name in matches)
+        names = "technical or display names" if include_display_names else "candidates"
         details = (
-            "The case-insensitive reference matches multiple candidates: "
+            f"The case-insensitive reference matches multiple {names}: "
             f"{joined}. Use the exact technical spelling."
         )
         if reference_kind:
@@ -383,6 +399,26 @@ class DatasetValidator:
             details=details,
             suggestions=[f"Use the exact name {name!r}" for name in matches[:10]],
             error_code="AMBIGUOUS_DATASET_REFERENCE",
+        )
+
+    @staticmethod
+    def normalization_error(error: ValueError) -> ChartGenerationError:
+        """Preserve schema guidance using the existing client-safe error renderers."""
+        from pydantic import ValidationError
+
+        from superset.mcp_service.chart.validation.schema_validator import (
+            SchemaValidator,
+        )
+
+        if isinstance(error, ValidationError):
+            return SchemaValidator._enhance_validation_error(error, {})
+        logger.warning("Chart reference normalization failed: %s", error)
+        return ChartGenerationError(
+            error_type="chart_normalization_error",
+            message="Chart references could not be canonicalized",
+            details=safe_error(error).message,
+            suggestions=["Use distinct metric outputs and exact technical names"],
+            error_code="CHART_NORMALIZATION_ERROR",
         )
 
     @staticmethod
@@ -664,7 +700,10 @@ class DatasetValidator:
             )
             if metric_ambiguity:
                 return DatasetValidator._ambiguous_reference_error(
-                    col_ref.name, metric_ambiguity, "saved metric"
+                    col_ref.name,
+                    metric_ambiguity,
+                    "saved metric",
+                    include_display_names=True,
                 )
             if metric is not None:
                 # Name matches a saved metric but the ref didn't opt into
@@ -881,6 +920,7 @@ class DatasetValidator:
                 ref.name,
                 folded_matches,
                 "saved metric" if ref.saved_metric else "physical column",
+                include_display_names=bool(ref.saved_metric),
             )
         return None
 

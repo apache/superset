@@ -1369,6 +1369,7 @@ def test_saved_metric_display_name_ambiguity(metrics: list[dict[str, str]]) -> N
     )
     assert error is not None
     assert error.error_code == "AMBIGUOUS_DATASET_REFERENCE"
+    assert "matches multiple technical or display names" in error.details
     for metric in metrics:
         assert metric["name"] in error.details
 
@@ -1450,13 +1451,14 @@ def test_metric_name_whitespace_is_trimmed_through_schema_round_trip(
 @pytest.mark.parametrize(
     "name", ["  ", " \u200b ", " DROP table ", " javascript:alert(1) ", "x" * 256]
 )
-def test_saved_metric_names_retain_sanitization(name: str) -> None:
-    """Preserving alias whitespace must not bypass input validation."""
+def test_saved_metric_names_reject_invalid_sanitized_input(name: str) -> None:
+    """Saved metric names obey the same input validation as column names."""
     with pytest.raises(ValidationError):
         ColumnRef(name=name, saved_metric=True)
 
 
-def test_xy_saved_display_name_sort_survives_mapping() -> None:
+@pytest.mark.parametrize("bare", [False, True])
+def test_xy_saved_display_name_sort_survives_mapping(bare: bool) -> None:
     """A saved-metric display-name sort must reach native x-axis sorting."""
     from superset.mcp_service.chart.chart_utils import map_config_to_form_data
 
@@ -1472,14 +1474,18 @@ def test_xy_saved_display_name_sort_survives_mapping() -> None:
         kind="bar",
         x=ColumnRef(name="region"),
         y=[ColumnRef(name="gross_margin", saved_metric=True)],
-        sort_by=SortByConfig(column="Gross Margin", saved_metric=True, ascending=True),
+        sort_by=(
+            "Gross Margin"
+            if bare
+            else SortByConfig(column="Gross Margin", saved_metric=True, ascending=True)
+        ),
     )
     normalized = DatasetValidator.normalize_column_names(
         config, 1, dataset_context=context
     )
     form_data = map_config_to_form_data(normalized, temporal_columns=set())
     assert form_data["x_axis_sort"] == "gross_margin"
-    assert form_data["x_axis_sort_asc"] is True
+    assert form_data["x_axis_sort_asc"] is (not bare)
     assert not form_data.get("_mcp_warnings")
 
 
@@ -1554,3 +1560,94 @@ def test_padded_exact_technical_metric_wins_over_display_alias() -> None:
     assert error is None
     assert refs[0].name == "Revenue"
     assert refs[0].saved_metric is True
+
+
+@pytest.mark.parametrize("ambiguous", [False, True])
+def test_xy_bare_display_sort_respects_metric_ambiguity(ambiguous: bool) -> None:
+    """Bare metric sorts use the same candidate rules as explicit saved sorts."""
+    from superset.mcp_service.chart.validation.dataset_validator import (
+        AmbiguousDatasetReferenceError,
+    )
+
+    context = DatasetContext(
+        id=1,
+        table_name="sales",
+        schema=None,
+        database_name="test",
+        available_columns=[{"name": "region", "type": "STRING"}],
+        available_metrics=[
+            {"name": "gross_margin", "verbose_name": "Margin"},
+            {
+                "name": "net_margin",
+                "verbose_name": "Margin" if ambiguous else "Net Margin",
+            },
+        ],
+    )
+    config = XYChartConfig(
+        x=ColumnRef(name="region"),
+        y=[ColumnRef(name="gross_margin", saved_metric=True)],
+        sort_by="Margin",
+    )
+    if ambiguous:
+        with pytest.raises(
+            AmbiguousDatasetReferenceError, match="gross_margin.*net_margin"
+        ):
+            DatasetValidator.normalize_column_names(config, 1, dataset_context=context)
+    else:
+        normalized = DatasetValidator.normalize_column_names(
+            config, 1, dataset_context=context
+        )
+        assert isinstance(normalized.sort_by, SortByConfig)
+        assert normalized.sort_by.column == "gross_margin"
+
+
+def test_ungrouped_bullet_display_metric_order_survives_mapping() -> None:
+    """Ungrouped Bullet order_by follows the normalized metric output."""
+    from superset.mcp_service.chart.chart_utils import map_config_to_form_data
+    from superset.mcp_service.chart.schemas import BulletChartConfig
+
+    context = DatasetContext(
+        id=1,
+        table_name="sales",
+        schema=None,
+        database_name="test",
+        available_columns=[],
+        available_metrics=[{"name": "gross_margin", "verbose_name": "Gross Margin"}],
+    )
+    config = BulletChartConfig(
+        metric=ColumnRef(name="Gross Margin", saved_metric=True),
+        order_by=[{"column": "Gross Margin", "ascending": True}],
+    )
+    normalized = DatasetValidator.normalize_column_names(
+        config, 1, dataset_context=context
+    )
+    assert normalized.order_by[0].column == "gross_margin"
+    form_data = map_config_to_form_data(normalized, temporal_columns=set())
+    assert form_data["orderby"] == [["gross_margin", True]]
+
+
+def test_dataset_pipeline_rejects_canonical_duplicate_labels() -> None:
+    """The dataset creation pipeline must not fall back to unresolved aliases."""
+    context = DatasetContext(
+        id=1,
+        table_name="sales",
+        schema=None,
+        database_name="test",
+        available_columns=[{"name": "region", "type": "STRING"}],
+        available_metrics=[{"name": "gross_margin", "verbose_name": "Gross Margin"}],
+    )
+    request = GenerateChartRequest(
+        dataset_id=1,
+        config=XYChartConfig(
+            x=ColumnRef(name="region"),
+            y=[
+                ColumnRef(name="gross_margin", saved_metric=True),
+                ColumnRef(name="Gross Margin", saved_metric=True),
+            ],
+        ),
+    )
+    with patch.object(ValidationPipeline, "_get_dataset_context", return_value=context):
+        result = ValidationPipeline.validate_request_with_warnings(request.model_dump())
+    assert not result.is_valid
+    assert result.error is not None
+    assert "Duplicate column/metric labels:" in result.error.details
