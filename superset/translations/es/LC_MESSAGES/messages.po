@@ -624,8 +624,8 @@ msgstr[1] "%s conjuntos de datos actualizados"
 #, python-format
 msgid "%s day ago"
 msgid_plural "%s days ago"
-msgstr[0] "Hace %s día"
-msgstr[1] "Hace %s días"
+msgstr[0] "hace %s día"
+msgstr[1] "hace %s días"
 
 #, python-format
 msgid "%s dependent asset is one you can't see. Ask an admin for help."
@@ -659,8 +659,8 @@ msgstr[1] "%s campos"
 #, python-format
 msgid "%s hr ago"
 msgid_plural "%s hr ago"
-msgstr[0] "Hace %s h"
-msgstr[1] "Hace %s h"
+msgstr[0] "hace %s h"
+msgstr[1] "hace %s h"
 
 #, python-format
 msgid "%s imported"
@@ -716,8 +716,8 @@ msgstr[1] "%s métricas"
 #, python-format
 msgid "%s min ago"
 msgid_plural "%s min ago"
-msgstr[0] "Hace %s min"
-msgstr[1] "Hace %s min"
+msgstr[0] "hace %s min"
+msgstr[1] "hace %s min"
 
 #, python-format
 msgid "%s operator(s)"
@@ -768,8 +768,8 @@ msgstr[1] "%s filas"
 #, python-format
 msgid "%s s ago"
 msgid_plural "%s s ago"
-msgstr[0] "Hace %s s"
-msgstr[1] "Hace %s s"
+msgstr[0] "hace %s s"
+msgstr[1] "hace %s s"
 
 #, python-format
 msgid "%s saved metric(s)"
@@ -3618,7 +3618,7 @@ msgid "Average value"
 msgstr "Valor promedio"
 
 msgid "Awaiting filter selection"
-msgstr "Esperando la selección del filtro"
+msgstr "Esperando la selección de otros filtros"
 
 msgid "Axis"
 msgstr "Eje"
@@ -3914,9 +3914,8 @@ msgstr ""
 msgid "Breakdowns"
 msgstr "Desgloses"
 
-#, fuzzy
 msgid "Breakpoint Metric"
-msgstr "Basado en una métrica"
+msgstr "Métrica de los puntos de ruptura"
 
 msgid ""
 "Breaks down the series by the category specified in this control.\n"
@@ -5150,9 +5149,8 @@ msgid "Close all other tabs"
 msgstr "Cerrar el resto de las pestañas"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Close color breakpoint editor"
-msgstr "Cerrar el editor de puntos de quiebre de color"
+msgstr "Cerrar el editor de puntos de ruptura de color"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Close preview"
@@ -5276,9 +5274,8 @@ msgstr "Colorear barras por eje Y"
 msgid "Color bounds"
 msgstr "Límites de color"
 
-#, fuzzy
 msgid "Color breakpoints"
-msgstr "Puntos de ruptura del «bucket»"
+msgstr "Puntos de ruptura de color"
 
 msgid "Color by"
 msgstr "Color por"
@@ -6374,9 +6371,8 @@ msgstr "Anchura personalizada de la captura de pantalla en píxeles"
 msgid "Custom..."
 msgstr "Personalizada..."
 
-#, fuzzy
 msgid "Customization and styling"
-msgstr "Tipo de visualización"
+msgstr "Personalización y estilo"
 
 msgid "Customization type"
 msgstr "Tipo de personalización"
@@ -7133,9 +7129,8 @@ msgstr ""
 "«Seleccionar el primer valor de filtro por defecto»"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Define color breakpoints for the data"
-msgstr "Definir puntos de quiebre de color para los datos"
+msgstr "Define los puntos de ruptura de color de los datos"
 
 msgid ""
 "Define contour layers. Isolines represent a collection of line segments "
@@ -9205,9 +9200,8 @@ msgstr ""
 msgid "Export dashboards?"
 msgstr "¿Exportar paneles de control?"
 
-#, fuzzy
 msgid "Export failed"
-msgstr "El informe ha fallado"
+msgstr "La exportación ha fallado"
 
 msgid "Export failed - please try again"
 msgstr "La exportación ha fallado; inténtalo de nuevo"
@@ -9661,7 +9655,7 @@ msgid "Fetching"
 msgstr "Recuperando"
 
 msgid "Fetching data..."
-msgstr "Obteniendo datos..."
+msgstr "Recuperando datos..."
 
 #, python-format
 msgid "Field cannot be decoded by JSON. %(msg)s"
@@ -11587,9 +11581,8 @@ msgstr "Los apellidos son obligatorios"
 msgid "Last quarter"
 msgstr "Último trimestre"
 
-#, fuzzy
 msgid "Last queried at"
-msgstr "Último trimestre"
+msgstr "Última consulta"
 
 msgid "Last run"
 msgstr "Última ejecución"
@@ -16673,9 +16666,8 @@ msgid "Save chart"
 msgstr "Guardar gráfico"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Save color breakpoint values"
-msgstr "Guardar valores de puntos de interrupción de color"
+msgstr "Guardar los valores de los puntos de ruptura de color"
 
 msgid "Save dashboard"
 msgstr "Guardar panel de control"
@@ -17278,13 +17270,11 @@ msgstr "Selecciona una columna"
 msgid "Select dimension"
 msgstr "Selecciona una dimensión"
 
-#, fuzzy
 msgid "Select dimension and values"
-msgstr "Selecciona una dimensión"
+msgstr "Selecciona una dimensión y sus valores"
 
-#, fuzzy
 msgid "Select dimension for Top N"
-msgstr "Selecciona una dimensión"
+msgstr "Selecciona una dimensión para el Top N"
 
 msgid "Select dimension values"
 msgstr "Selecciona los valores de la dimensión"
@@ -17506,13 +17496,12 @@ msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy
 msgid ""
 "Select the metric used to determine which color breakpoint range each "
 "path falls into."
 msgstr ""
-"Selecciona la métrica utilizada para determinar en qué rango de punto de "
-"quiebre de color cae cada ruta."
+"Selecciona la métrica que determina en qué intervalo de los puntos de "
+"ruptura de color cae cada ruta."
 
 #, fuzzy
 msgid "Select the type of color scheme to use."
@@ -19506,9 +19495,9 @@ msgstr ""
 "El operador %(op)s solo es compatible con columnas de varios valores "
 "(matrices)."
 
-#, python-format
+#, fuzzy, python-format
 msgid "The %s"
-msgstr "La %s"
+msgstr "Recuperado %s"
 
 #, python-format
 msgid "The %s linked to this chart may have been deleted."
@@ -19825,11 +19814,10 @@ msgstr ""
 "        Edita el esquema de color en las propiedades del panel de control."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "The color used when a value doesn't match any defined breakpoints."
 msgstr ""
-"El color utilizado cuando un valor no coincide con ningún punto de "
-"interrupción definido."
+"El color que se usa cuando un valor no coincide con ningún punto de "
+"ruptura definido."
 
 msgid ""
 "The colors of this chart might be overridden by custom label colors of "
@@ -21284,9 +21272,8 @@ msgstr ""
 "por lo que las consultas recorrerán todas las particiones."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "The values overlap other breakpoint values"
-msgstr "Los valores se superponen con otros valores de puntos de interrupción"
+msgstr "Los valores se superponen con los de otros puntos de ruptura"
 
 msgid "The version of the service"
 msgstr "La versión del servicio"
@@ -25545,9 +25532,8 @@ msgstr "No tienes acceso a esta vista semántica."
 msgid "You don't have permission to access this resource."
 msgstr "No tienes permiso para acceder a este recurso."
 
-#, fuzzy
 msgid "You don't have permission to copy to clipboard"
-msgstr "No tienes permisos para modificar el valor."
+msgstr "No tienes permiso para copiar al portapapeles"
 
 msgid "You don't have permission to export data"
 msgstr "No tienes permiso para exportar datos"
