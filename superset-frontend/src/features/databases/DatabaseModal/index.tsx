@@ -41,6 +41,7 @@ import { setItem, LocalStorageKeys } from 'src/utils/localStorageHelpers';
 import Tabs from '@superset-ui/core/components/Tabs';
 import {
   Button,
+  Flex,
   Icons,
   LabeledErrorBoundInput as ValidatedInput,
   Modal,
@@ -886,7 +887,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
   const replacedSecrets =
     editedTokens ??
     (lastEditedTokens.id === db?.id ? lastEditedTokens.tokens : {});
-  const [availableDbs, getAvailableDbs] = useAvailableDatabases();
+  const [availableDbs, getAvailableDbs, availableDbsFailed] =
+    useAvailableDatabases();
   const [
     validationErrors,
     getValidation,
@@ -1538,7 +1540,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
         // eslint-disable-next-line camelcase
         (db: DatabaseObject) => db.name === database_name,
       )[0];
-      if (!selectedDbModel) return;
+      if (!selectedDbModel) return false;
       const {
         engine,
         parameters,
@@ -1573,6 +1575,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
         setDB({ type: ActionType.AddTableCatalogSheet });
       }
     }
+    return true;
   };
 
   const renderAddDatabaseAlert = () => {
@@ -1918,9 +1921,10 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
       setLoading(false);
     }
 
-    if (availableDbs && dbEngine) {
-      // set model if passed into props
-      setDatabaseModel(dbEngine);
+    // Set the model passed in props; an engine that isn't available leaves
+    // the shortcut so the picker loads normally.
+    if (availableDbs && dbEngine && !setDatabaseModel(dbEngine)) {
+      setLeftEngineShortcut(true);
     }
   }, [availableDbs]);
 
@@ -2861,7 +2865,32 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
                     {isSharedPicker && (
                       <h4 className="connection-section">{t('Databases')}</h4>
                     )}
-                    {renderPreferredSelector()}
+                    {availableDbsFailed ? (
+                      <Flex
+                        className="available"
+                        vertical
+                        gap="small"
+                        align="flex-start"
+                      >
+                        <Alert
+                          type="error"
+                          role="alert"
+                          showIcon
+                          closable={false}
+                          message={t(
+                            'Unable to load databases. Try again or ask your administrator for help.',
+                          )}
+                        />
+                        <Button
+                          buttonStyle="secondary"
+                          onClick={getAvailableDbs}
+                        >
+                          {t('Try again')}
+                        </Button>
+                      </Flex>
+                    ) : (
+                      renderPreferredSelector()
+                    )}
                     {/* Featured choices of both kinds come before the full
                         database list, so semantic layers show without scrolling. */}
                     {isSharedPicker && (

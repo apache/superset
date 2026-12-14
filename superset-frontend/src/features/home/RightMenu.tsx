@@ -71,6 +71,7 @@ import {
 } from 'src/types/bootstrapTypes';
 import { RootState } from 'src/dashboard/types';
 import DatabaseModal from 'src/features/databases/DatabaseModal';
+import { canConnectSemanticLayers } from 'src/features/semanticLayers/label';
 import UploadDataModal from 'src/features/databases/UploadDataModel';
 import { uploadUserPerms } from 'src/views/CRUD/utils';
 import { useThemeContext } from 'src/theme/ThemeProvider';
@@ -170,9 +171,7 @@ const RightMenu = ({
   const canDashboard = findPermission('can_write', 'Dashboard', roles);
   const canChart = findPermission('can_write', 'Chart', roles);
   const canDatabase = findPermission('can_write', 'Database', roles);
-  const canWriteLayer =
-    isFeatureEnabled(FeatureFlag.SemanticLayers) &&
-    findPermission('can_write', 'SemanticLayer', roles);
+  const canWriteLayer = canConnectSemanticLayers(roles);
   const canDataset = findPermission('can_write', 'Dataset', roles);
 
   const { canUploadData, canUploadCSV, canUploadColumnar, canUploadExcel } =

@@ -63,10 +63,11 @@ const userWith = (perms: Perm[]) => ({
   createdOn: '2026-01-01T00:00:00',
 });
 
-const setupMocks = (databasePermissions: string[]) => {
-  fetchMock.get('glob:*/api/v1/database/_info*', {
-    permissions: databasePermissions,
-  });
+const setupMocks = (
+  databasePermissions: string[],
+  info: () => unknown = () => ({ permissions: databasePermissions }),
+) => {
+  fetchMock.get('glob:*/api/v1/database/_info*', info);
   fetchMock.get('glob:*/api/v1/database/?q=*', { result: [], count: 0 });
   fetchMock.get('glob:*/api/v1/database/related/*', { result: [], count: 0 });
   fetchMock.get('glob:*/api/v1/semantic_layer/connections/*', {
@@ -232,4 +233,40 @@ test('?connect=<type> is ignored without the flag', async () => {
   await screen.findByTestId('btn-create-database');
   expect(fetchMock.callHistory.calls(TYPES_ENDPOINT)).toHaveLength(0);
   expect(window.location.search).toContain('connect=acme');
+});
+
+test('?connect=<type> opens the shared picker before the permissions request returns', async () => {
+  window.history.replaceState({}, '', '/databaseview/list/?connect=acme');
+  let finishInfo!: (value: unknown) => void;
+  setupMocks(
+    ['can_read', 'can_write'],
+    () =>
+      new Promise(resolve => {
+        finishInfo = resolve;
+      }),
+  );
+  renderList([...DATABASE_WRITER, ...LAYER_WRITER]);
+  expect(
+    await screen.findByText('Enter your Acme connection details'),
+  ).toBeInTheDocument();
+  await waitFor(() => expect(finishInfo).toBeDefined());
+  const available = 'glob:*/api/v1/database/available*';
+  // Database engines load for the shared picker from the first render.
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(available)).toHaveLength(1),
+  );
+  finishInfo({ permissions: ['can_read', 'can_write'] });
+  await screen.findByTestId('btn-create-database');
+  expect(fetchMock.callHistory.calls(available)).toHaveLength(1);
+});
+
+test('semantic layer write access without read access does not offer semantic layers', async () => {
+  setupMocks(['can_read', 'can_write']);
+  renderList([...DATABASE_WRITER, ['can_write', 'SemanticLayer']]);
+  await userEvent.click(await screen.findByTestId('btn-create-database'));
+  // The provider list needs can_read, so the picker offers databases only.
+  expect(
+    await screen.findByText('Select a database to connect'),
+  ).toBeInTheDocument();
+  expect(fetchMock.callHistory.calls(TYPES_ENDPOINT)).toHaveLength(0);
 });

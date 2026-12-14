@@ -372,7 +372,10 @@ test('with semantic layers on, "+ > Data > Connect data" opens the shared picker
   mockIsFeatureEnabled.mockImplementation(
     flag => flag === ('SEMANTIC_LAYERS' as FeatureFlag),
   );
-  resetUseSelectorMock([['can_write', 'SemanticLayer']]);
+  resetUseSelectorMock([
+    ['can_read', 'SemanticLayer'],
+    ['can_write', 'SemanticLayer'],
+  ]);
   renderMenu();
   await openDataMenu();
   await userEvent.click(await screen.findByText('Connect data'));
@@ -387,7 +390,13 @@ test('a semantic-layer-only writer gets "Connect data" with only semantic layers
   mockIsFeatureEnabled.mockImplementation(
     flag => flag === ('SEMANTIC_LAYERS' as FeatureFlag),
   );
-  resetUseSelectorMock([['can_write', 'SemanticLayer']], false);
+  resetUseSelectorMock(
+    [
+      ['can_read', 'SemanticLayer'],
+      ['can_write', 'SemanticLayer'],
+    ],
+    false,
+  );
   renderMenu();
   await openDataMenu();
   await userEvent.click(await screen.findByText('Connect data'));
@@ -400,7 +409,10 @@ test('a semantic layer connected from the navbar refreshes the Data connections 
   mockIsFeatureEnabled.mockImplementation(
     flag => flag === ('SEMANTIC_LAYERS' as FeatureFlag),
   );
-  resetUseSelectorMock([['can_write', 'SemanticLayer']]);
+  resetUseSelectorMock([
+    ['can_read', 'SemanticLayer'],
+    ['can_write', 'SemanticLayer'],
+  ]);
   renderMenu();
   await openDataMenu();
   await userEvent.click(await screen.findByText('Connect data'));
@@ -417,7 +429,10 @@ test('"Connect data" stays available once databases exist, for semantic layers',
   fetchMock.modifyRoute(getDatabaseWithNameFilterMockUrl, {
     response: { result: [...mockNonExamplesDB], count: 2 },
   });
-  resetUseSelectorMock([['can_write', 'SemanticLayer']]);
+  resetUseSelectorMock([
+    ['can_read', 'SemanticLayer'],
+    ['can_write', 'SemanticLayer'],
+  ]);
   renderMenu();
   await openDataMenu();
   expect(await screen.findByText('Create dataset')).toBeInTheDocument();
@@ -440,7 +455,10 @@ test('with semantic layers on but no semantic layer write access, the item still
 });
 
 test('with semantic layers off, semantic layer writers see no "Connect data"', async () => {
-  resetUseSelectorMock([['can_write', 'SemanticLayer']]);
+  resetUseSelectorMock([
+    ['can_read', 'SemanticLayer'],
+    ['can_write', 'SemanticLayer'],
+  ]);
   renderMenu();
   await openDataMenu();
   expect(await screen.findByText('Connect database')).toBeInTheDocument();

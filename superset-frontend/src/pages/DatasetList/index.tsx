@@ -110,6 +110,7 @@ import SemanticViewEditModal from 'src/features/semanticViews/SemanticViewEditMo
 import AddSemanticViewModal from 'src/features/semanticViews/AddSemanticViewModal';
 import DatabaseModal from 'src/features/databases/DatabaseModal';
 import {
+  canConnectSemanticLayers,
   datasetLabel,
   datasetLabelLower,
   datasetsLabel,
@@ -779,9 +780,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
   // A layer the connect flow's finish step hands to the semantic view dialog.
   const [connectedLayerUuid, setConnectedLayerUuid] = useState<string>();
   const newDatasourceButtonRef = useRef<HTMLButtonElement>(null);
-  const canCreateLayer =
-    isFeatureEnabled(SEMANTIC_LAYERS_FLAG) &&
-    findPermission('can_write', 'SemanticLayer', user?.roles);
+  const canCreateLayer = canConnectSemanticLayers(user?.roles);
   const [importingDataset, showImportModal] = useState<boolean>(false);
   const [passwordFields, setPasswordFields] = useState<string[]>([]);
   const [preparingExport, setPreparingExport] = useState<boolean>(false);

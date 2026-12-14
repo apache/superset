@@ -73,6 +73,7 @@ import { WIDER_DROPDOWN_WIDTH } from 'src/components/ListView/utils';
 import { ModalTitleWithIcon } from 'src/components/ModalTitleWithIcon';
 import type User from 'src/types/User';
 import {
+  canConnectSemanticLayers,
   databaseLabel,
   databaseLabelLower,
   databasesLabel,
@@ -312,9 +313,14 @@ function DatabaseList({
     'SemanticLayer',
     fullUser.roles,
   );
-  const canWriteLayer =
-    showSemanticLayers &&
-    findPermission('can_write', 'SemanticLayer', fullUser.roles);
+  const canWriteLayer = canConnectSemanticLayers(fullUser.roles);
+  // From the user's roles, not `_info`, so a `?connect=` link opening on the
+  // first render already knows whether to offer databases.
+  const canConnectDatabase = findPermission(
+    'can_write',
+    'Database',
+    fullUser.roles,
+  );
 
   // Standard database list view resource (used when SL flag is OFF)
   const {
@@ -1226,7 +1232,7 @@ function DatabaseList({
       />
       <DatabaseModal
         kind="connection"
-        canConnectDatabase={canCreate}
+        canConnectDatabase={canConnectDatabase}
         canConnectSemanticLayer={canWriteLayer}
         initialType={connectType}
         show={connectModalOpen}

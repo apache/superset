@@ -18148,6 +18148,9 @@ msgstr ""
 msgid "Unable to load dashboard"
 msgstr ""
 
+msgid "Unable to load databases. Try again or ask your administrator for help."
+msgstr ""
+
 msgid "Unable to load semantic layer types. Try again or ask your administrator for help."
 msgstr ""
 
