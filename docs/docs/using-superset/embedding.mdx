@@ -113,7 +113,7 @@ try {
 - A mask set before the dashboard has finished loading is applied once it loads. The promise resolves as soon as the mask is queued, not when it's applied, so `getDataMask` called right after can still return the earlier state until loading finishes.
 - The promise rejects when the embedded Superset doesn't support `setDataMask`, instead of doing nothing.
 
-`setDataMask` is newer than the other methods. It needs a Superset version that includes it and an `@superset-ui/embedded-sdk` release later than 0.4.0.
+`setDataMask` is newer than the other methods. It needs a Superset version that includes it and an `@superset-ui/embedded-sdk` release later than 0.4.0. That SDK release is also the first with the `PortClosedError` export, with `unmount()` closing the message channel and rejecting calls still waiting for a reply, and with the theme applied again after the dashboard navigates. In 0.4.0, `unmount()` only removes the iframe and stops refreshing the guest token.
 
 ## Guest data access
 
