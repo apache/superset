@@ -438,8 +438,8 @@ controls: the purge dry-run switch does not disable version-history pruning.
 ### Pruning the purge audit log
 
 Every scheduled or forced purge attempt writes a row to the purge audit log
-(`purge_audit_log`). Roots that stay blocked or keep failing are retried on
-later runs and add records, so without pruning the table keeps growing. The
+(`purge_audit_log`). Roots that keep failing, or whose block reason changes,
+add records on later runs, so without pruning the table keeps growing. The
 `deletion_retention.prune_purge_audit` task trims it. It is **off by default**;
 the task runs on schedule but removes nothing until you opt in.
 
@@ -502,8 +502,9 @@ Before you enable it:
   lock through its delete, so a purge's audit write can wait on it. On
   PostgreSQL with no lock timeout the write waits and succeeds; with a lock or
   statement timeout, on MySQL (`innodb_lock_wait_timeout`) and on SQLite, it
-  fails instead. What happens next depends on the caller: the scheduled purge
-  task skips that cycle and retries on its next run, the REST purge refuses,
+  fails once the wait exceeds that timeout. What happens next depends on the
+  caller: the scheduled purge task skips that object and retries it on the
+  next run, the REST purge refuses,
   and the CLI `force-purge` goes ahead without an audit record. Lock time
   grows with the batch size and how much history each entity has. Run pruning
   off-peak if the overlap is noticeable. MySQL before 8.0, MariaDB before 10.2,
@@ -512,7 +513,7 @@ Before you enable it:
 
 Monitor the `deletion_retention.prune_purge_audit.*` metrics: `removed.<category>`
 and `carried_over` gauges, plus `success`, `invalid_config`,
-`skipped_disabled` and `failed` counters. A run skipped for invalid
+`skipped_disabled`, `skipped_invalid_config` and `failed` counters. A run skipped for invalid
 configuration reports `carried_over=0`, which does not mean the backlog is
 empty.
 
