@@ -128,7 +128,7 @@ def test_get_chart_cache_usage_async(session: Session) -> None:
     session.add_all(
         [
             # a miss: the 202 that queued the query, then the repeat request
-            _log({"async_mode": True, "tab_id": "a"}, duration_ms=30),
+            _log({"async_mode": True, "async_submitted": True}, duration_ms=30),
             _log({"is_cached": [True]}, duration_ms=40),
             # a hit answered from the cache right away
             _log({"async_mode": True, "is_cached": True}, duration_ms=10),
@@ -153,8 +153,8 @@ def test_get_chart_cache_usage_async_abandoned(session: Session) -> None:
     session.add_all(
         [
             # the user left before the task finished: no repeat request
-            _log({"async_mode": True, "tab_id": "a"}, duration_ms=30),
-            _log({"async_mode": True, "tab_id": "b"}, duration_ms=30),
+            _log({"async_mode": True, "async_submitted": True}, duration_ms=30),
+            _log({"async_mode": True, "async_submitted": True}, duration_ms=30),
             # hits answered from the cache right away
             _log({"async_mode": True, "is_cached": True}, duration_ms=10),
             _log({"async_mode": True, "is_cached": [True, True]}, duration_ms=10),
@@ -165,6 +165,34 @@ def test_get_chart_cache_usage_async_abandoned(session: Session) -> None:
     usage = LogDAO.get_chart_cache_usage(1)
 
     assert (usage["loads"], usage["cache_hits"], usage["cache_misses"]) == (4, 2, 2)
+
+
+def test_get_chart_cache_usage_async_failed(session: Session) -> None:
+    """An async request that fails before the job is queued is a plain miss: only
+    a row marked ``async_submitted`` cancels a repeat request."""
+    Log.__table__.create(session.get_bind())
+    session.add_all(
+        [
+            # rejected (e.g. a 400): ``async_mode`` from the body, nothing else
+            _log({"async_mode": True}, duration_ms=30),
+            # a query arg is a string, not the marker the 202 path writes
+            _log({"async_mode": True, "async_submitted": "true"}, duration_ms=50),
+            # unrelated cache hits of other renders
+            _log({"is_cached": [True]}, duration_ms=40),
+            _log({"is_cached": [True]}, duration_ms=40),
+        ]
+    )
+    session.flush()
+
+    assert LogDAO.get_chart_cache_usage(1) == {
+        "loads": 4,
+        "cache_hits": 2,
+        "cache_misses": 2,
+        "hit_rate": 0.5,
+        "median_query_ms": 30,
+        "p90_query_ms": 50,
+        "sampled": False,
+    }
 
 
 def test_get_chart_cache_usage_sampled(mocker: MockerFixture, session: Session) -> None:

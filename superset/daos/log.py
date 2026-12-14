@@ -211,12 +211,16 @@ class LogDAO(BaseDAO[Log]):
           path and a scalar when the async path answers from the cache. A render
           is a hit when every query was served from the cache, otherwise a miss
           (including ``null``, ``false`` and a missing value, e.g. an error).
-        - With ``GLOBAL_ASYNC_QUERIES`` a miss is answered with a 202 (an
-          ``async_mode`` row without ``is_cached``) and the client then repeats
-          the request without ``async_mode`` to read the warmed cache, which is
+        - With ``GLOBAL_ASYNC_QUERIES`` a miss is answered with a 202 (a row
+          the API marks ``async_submitted``) and the client then repeats the
+          request without ``async_mode`` to read the warmed cache, which is
           logged as a hit. Each 202 is counted as a miss and cancels one hit that
           was sent without ``async_mode``, so one render counts once. This is a
           heuristic: a task that fails or is cancelled leaves no repeat request.
+          An ``async_mode`` row with neither key is a request that failed before
+          the job was queued, or a 202 logged before the marker existed. It is
+          an ordinary miss and cancels nothing, so such an old 202 and its
+          repeat request count as two loads until they leave the window.
 
         Query time is the median and p90 ``duration_ms`` of the misses, which is
         the time a render waits when the cache is cold. 202 rows only measure
@@ -261,7 +265,10 @@ class LogDAO(BaseDAO[Log]):
             ):
                 continue
             renders += 1
-            if "is_cached" not in record and record.get("async_mode"):
+            # The 202 path logs this as a real bool (a query arg is a string): a
+            # request that sets ``async_mode`` and fails before queueing must not
+            # cancel a hit.
+            if record.get("async_submitted") is True:
                 queued += 1
                 continue
             is_cached = record.get("is_cached")
