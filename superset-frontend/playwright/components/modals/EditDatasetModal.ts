@@ -51,23 +51,14 @@ export class EditDatasetModal extends Modal {
     );
   }
 
-  /**
-   * Override element getter to use specific locator
-   */
   override get element(): Locator {
     return this.specificLocator;
   }
 
-  /**
-   * Click the Save button to save changes
-   */
   async clickSave(): Promise<void> {
     await this.clickFooterButton('Save');
   }
 
-  /**
-   * Click the Cancel button to discard changes
-   */
   async clickCancel(): Promise<void> {
     await this.clickFooterButton('Cancel');
   }
@@ -81,9 +72,6 @@ export class EditDatasetModal extends Modal {
     await lockButton.click();
   }
 
-  /**
-   * Gets the dataset name input component
-   */
   private get nameInput(): Input {
     return new Input(
       this.page,
