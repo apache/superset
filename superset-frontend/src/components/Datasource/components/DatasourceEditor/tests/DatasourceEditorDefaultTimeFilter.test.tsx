@@ -85,7 +85,12 @@ const routeProps = { history: {}, location: {}, match: {} };
 
 test('sizes the default time filter button from theme tokens to match the Select', async () => {
   const props = createProps();
-  const theme = { ...supersetTheme, controlHeight: 48, fontHeight: 20 };
+  const theme = {
+    ...supersetTheme,
+    controlHeight: 48,
+    fontSize: 16,
+    lineHeight: 1.5,
+  };
   render(
     <ThemeProvider theme={theme}>
       <DatasourceEditor {...props} {...routeProps} />
@@ -115,7 +120,6 @@ test('sizes the default time filter button from theme tokens to match the Select
     )
     .map(rule => rule.style.height)
     .filter(Boolean);
-  expect(heights).toEqual([
-    `${theme.sizeXL + theme.controlHeight - theme.fontHeight}px`,
-  ]);
+  // sizeXL 32 + controlHeight 48 - round(16 * 1.5) = 56
+  expect(heights).toEqual(['56px']);
 });
