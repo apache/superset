@@ -33,7 +33,12 @@ from superset.time_range_limits.policy import (
     TimeRangeLimitsUnavailableError,
 )
 from superset.utils import json
-from tests.fixtures.time_range_policy import ALIAS_ADDONS, set_limits_flag
+from tests.fixtures.time_range_policy import (
+    ALIAS_ADDONS,
+    DEMO_GLOBAL,
+    policy,
+    set_limits_flag,
+)
 
 NOW = datetime(2026, 10, 16, 14, 30)
 DEEPLY_NESTED_JSON = "[" * 1100 + "]" * 1100
@@ -58,24 +63,6 @@ DEFAULT_GRAINS = [
 # Superset's legacy aliases, enabled as addons.
 
 Rule = tuple[int, str]
-
-
-def policy(
-    max_span: Rule | None = None,
-    max_look_back: Rule | None = None,
-    max_look_forward: Rule | None = None,
-) -> dict[str, Any]:
-    def rule(value: Rule | None) -> dict[str, Any] | None:
-        if value is None:
-            return None
-        return {"quantity": value[0], "time_grain": value[1]}
-
-    return {
-        "schema_version": 1,
-        "max_span": rule(max_span),
-        "max_look_back": rule(max_look_back),
-        "max_look_forward": rule(max_look_forward),
-    }
 
 
 DEFAULT_POLICY = policy((90, "P1D"), (13, "P1M"), (0, "P1D"))
@@ -397,8 +384,8 @@ def with_rule(name: str, value: Any) -> dict[str, Any]:
         pytest.param(with_rule("max_span", "9 weeks"), id="rule-string"),
         pytest.param(with_rule("max_span", {}), id="rule-empty"),
         pytest.param(policy((True, "P1W")), id="quantity-true"),
-        pytest.param(policy((9.0, "P1W")), id="quantity-float"),  # type: ignore[arg-type]
-        pytest.param(policy(("9", "P1W")), id="quantity-str"),  # type: ignore[arg-type]
+        pytest.param(policy((9.0, "P1W")), id="quantity-float"),
+        pytest.param(policy(("9", "P1W")), id="quantity-str"),
         pytest.param(policy(None, (-1, "P1D")), id="quantity-negative"),
         pytest.param(policy((10000, "P1W")), id="quantity-too-big"),
         pytest.param(policy(None, None, (10000, "P1D")), id="look-forward-too-big"),
@@ -2630,7 +2617,6 @@ def test_error_type_is_in_the_frontend_enum() -> None:
     assert "  TIME_RANGE_LIMIT:" not in source
 
 
-EXAMPLE_GLOBAL = policy((12, "P1W"), (12, "P1M"), (3, "P1M"))
 ZERO_WINDOW = "Look-back and look-forward can't both be 0: no time range would fit."
 
 
@@ -2641,7 +2627,7 @@ def limits_on(mocker: MockerFixture) -> None:
 
 def check(
     raw: Any,
-    global_policy: Any = EXAMPLE_GLOBAL,
+    global_policy: Any = DEMO_GLOBAL,
     stored: Any = None,
     level: str = "dashboard",
 ) -> dict[str, list[str]]:
@@ -2658,7 +2644,7 @@ def comparison(
     raw: Any,
     expected: Any = None,
     *,
-    global_policy: Any = EXAMPLE_GLOBAL,
+    global_policy: Any = DEMO_GLOBAL,
     stored: Any = None,
     level: str = "dashboard",
 ) -> tuple[Any, Any, Any, str, Any]:
@@ -2698,7 +2684,7 @@ GLOBAL_NO_FORWARD = policy(None, (12, "P1M"), (0, "P1D"))
     "enabled,config,cases",
     [
         stricter_case("accepts_tighter_or_equal-0", comparison(policy((9, "P1W")))),
-        stricter_case("accepts_tighter_or_equal-1", comparison(EXAMPLE_GLOBAL)),
+        stricter_case("accepts_tighter_or_equal-1", comparison(DEMO_GLOBAL)),
         stricter_case(
             "accepts_tighter_or_equal-2", comparison(policy((1, "P1W"), (0, "P1M")))
         ),
@@ -2838,7 +2824,7 @@ GLOBAL_NO_FORWARD = policy(None, (12, "P1M"), (0, "P1D"))
                 comparison(ZERO_BOTH, global_policy=None),
                 enabled=False,
             )
-            for index, global_policy in enumerate([{}, ZERO_BOTH, EXAMPLE_GLOBAL])
+            for index, global_policy in enumerate([{}, ZERO_BOTH, DEMO_GLOBAL])
         ),
         *(
             stricter_case(
@@ -2925,9 +2911,7 @@ def test_importers_look_up_the_stored_row_only_on_errors(
     row.json_metadata = row.extra
     for helper in (extra_limits_errors, _json_metadata_limits_errors):
         find_existing = mocker.Mock(return_value=row if stored else None)
-        with patch.dict(
-            current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": EXAMPLE_GLOBAL}
-        ):
+        with patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": DEMO_GLOBAL}):
             result = helper(text, find_existing)
         assert find_existing.call_count == int(looked_up)
         assert {
@@ -3383,9 +3367,7 @@ def test_policy_as_dict() -> None:
     )
 
     assert policy_as_dict(None) == NO_POLICY
-    assert policy_as_dict(parse_time_range_limits(EXAMPLE_GLOBAL)) == as_api(
-        EXAMPLE_GLOBAL
-    )
+    assert policy_as_dict(parse_time_range_limits(DEMO_GLOBAL)) == as_api(DEMO_GLOBAL)
 
 
 def test_explore_limits_payload_bad_global_and_dataset(
@@ -3396,7 +3378,7 @@ def test_explore_limits_payload_bad_global_and_dataset(
         TimeRangeLimitsUnavailableError,
     )
 
-    set_global(mocker, EXAMPLE_GLOBAL)
+    set_global(mocker, DEMO_GLOBAL)
     mocker.patch.dict(current_app.config, {"TIME_GRAIN_DENYLIST": ["P1W"]})
     bad = table(9, {"time_range_limits": policy((0, "P1D"))})
     with pytest.raises(TimeRangeLimitsUnavailableError) as ex:
@@ -3412,13 +3394,13 @@ def test_explore_limits_payload_bad_global_and_dataset(
 def test_explore_limits_payload(mocker: MockerFixture) -> None:
     from superset.time_range_limits.policy import explore_limits_payload
 
-    set_global(mocker, EXAMPLE_GLOBAL)
+    set_global(mocker, DEMO_GLOBAL)
     mocker.patch.dict(os.environ, {"TZ": "Europe/Warsaw"})
     with_policy = table(1, {"time_range_limits": policy((4, "P1W"))})
 
     assert explore_limits_payload(with_policy, NOW) == {
         "schema_version": 1,
-        "global": as_api(EXAMPLE_GLOBAL),
+        "global": as_api(DEMO_GLOBAL),
         "dataset": as_api(policy((4, "P1W"))),
         "timezone": "Europe/Warsaw",
     }
@@ -3715,8 +3697,8 @@ def test_restored_limits_looser_than_the_global_are_refused(
     from superset.commands.exceptions import TimeRangeLimitsRestoreError
     from superset.time_range_limits.policy import check_restored_limits
 
-    set_global(mocker, EXAMPLE_GLOBAL)
-    looser = {**EXAMPLE_GLOBAL, "max_span": {"quantity": 13, "time_grain": "P1W"}}
+    set_global(mocker, DEMO_GLOBAL)
+    looser = {**DEMO_GLOBAL, "max_span": {"quantity": 13, "time_grain": "P1W"}}
     prefix = "json_metadata.time_range_limits"
 
     with pytest.raises(TimeRangeLimitsRestoreError) as excinfo:
@@ -3734,7 +3716,7 @@ def test_restored_limits_looser_than_the_global_are_refused(
         restored_text(looser), restored_text(looser), "dashboard", prefix
     )
     check_restored_limits(
-        restored_text(EXAMPLE_GLOBAL), restored_text(looser), "dashboard", prefix
+        restored_text(DEMO_GLOBAL), restored_text(looser), "dashboard", prefix
     )
     check_restored_limits("{}", restored_text(looser), "dashboard", prefix)
 
@@ -3745,8 +3727,8 @@ def test_restored_limits_with_a_bad_shape_are_refused(
     from superset.commands.exceptions import TimeRangeLimitsRestoreError
     from superset.time_range_limits.policy import check_restored_limits
 
-    set_global(mocker, EXAMPLE_GLOBAL)
-    bad = {**EXAMPLE_GLOBAL, "max_span": {"quantity": 0, "time_grain": "P1W"}}
+    set_global(mocker, DEMO_GLOBAL)
+    bad = {**DEMO_GLOBAL, "max_span": {"quantity": 0, "time_grain": "P1W"}}
 
     with pytest.raises(TimeRangeLimitsRestoreError) as excinfo:
         check_restored_limits(
@@ -3772,7 +3754,7 @@ def test_restored_limits_under_a_bad_global_are_unavailable(
 
     with pytest.raises(TimeRangeLimitsUnavailableError):
         check_restored_limits(
-            restored_text(EXAMPLE_GLOBAL),
+            restored_text(DEMO_GLOBAL),
             None,
             "dashboard",
             "json_metadata.time_range_limits",
@@ -3785,8 +3767,8 @@ def test_restored_limits_are_not_checked_while_the_flag_is_off(
     from superset.time_range_limits.policy import check_restored_limits
 
     set_limits_flag(mocker, False)
-    set_global(mocker, EXAMPLE_GLOBAL)
-    looser = {**EXAMPLE_GLOBAL, "max_span": {"quantity": 13, "time_grain": "P1W"}}
+    set_global(mocker, DEMO_GLOBAL)
+    looser = {**DEMO_GLOBAL, "max_span": {"quantity": 13, "time_grain": "P1W"}}
 
     check_restored_limits(
         restored_text(looser), None, "dashboard", "json_metadata.time_range_limits"

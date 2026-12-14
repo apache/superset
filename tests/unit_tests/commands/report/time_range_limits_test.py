@@ -35,12 +35,12 @@ from pytest_mock import MockerFixture
 from superset.extensions import feature_flag_manager
 from superset.time_range_limits.policy import FEATURE_FLAG
 from superset.utils import json
+from tests.fixtures.time_range_policy import days_policy as policy
 from tests.fixtures.time_range_query_paths import (
     as_user,
     BAD_GLOBAL,
     layout,
     NOW,
-    policy,
     saved_chart,
     set_global,
     time_filter,

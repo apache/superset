@@ -38,12 +38,12 @@ from tests.fixtures.time_range_enforcement import (
     make_context,
     make_dashboard,
     make_dataset,
-    policy,
     set_limits,
     tr,
     use_dashboards,
     use_datasource,
 )
+from tests.fixtures.time_range_policy import policy
 from tests.fixtures.time_range_request_paths import run_worker_task
 from tests.unit_tests.conftest import with_feature_flags
 

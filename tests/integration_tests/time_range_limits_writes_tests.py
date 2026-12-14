@@ -80,6 +80,7 @@ from tests.integration_tests.test_app import app
 from tests.integration_tests.time_range_limits_utils import (
     GLOBAL_90_DAYS,
     query_context,
+    span_policy,
     TABLE_NAME as DATA_TABLE_NAME,
 )
 from tests.integration_tests.time_range_limits_write_utils import (
@@ -90,15 +91,6 @@ from tests.integration_tests.time_range_limits_write_utils import (
 FLAG_ON = {FEATURE_FLAG: True}
 TABLE_NAME = "time_range_limits_writes"
 DATA_TABLE_SQL = f"SELECT * FROM {DATA_TABLE_NAME}"  # noqa: S608
-
-
-def span_policy(days: int) -> dict[str, Any]:
-    return {
-        "schema_version": 1,
-        "max_span": {"quantity": days, "time_grain": "P1D"},
-        "max_look_back": None,
-        "max_look_forward": None,
-    }
 
 
 GLOBAL_14_DAYS = {"TIME_RANGE_LIMITS_GLOBAL": span_policy(14)}

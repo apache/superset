@@ -41,8 +41,8 @@ from superset.common.db_query_status import QueryStatus
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
 from superset.utils import json
-from tests.fixtures.time_range_enforcement import make_dataset, policy, set_limits
-from tests.fixtures.time_range_policy import set_limits_flag
+from tests.fixtures.time_range_enforcement import make_dataset, set_limits
+from tests.fixtures.time_range_policy import policy, set_limits_flag
 
 
 def test_sanitize_filename_basic():

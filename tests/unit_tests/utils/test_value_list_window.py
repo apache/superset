@@ -37,12 +37,11 @@ from superset.time_range_limits.policy import (
     value_list_window,
 )
 from superset.utils import json
-from tests.fixtures.time_range_policy import patch_limits_flag
+from tests.fixtures.time_range_policy import days_policy as policy, patch_limits_flag
 from tests.fixtures.time_range_query_paths import (
     as_user,
     BAD_GLOBAL,
     NOW,
-    policy,
     set_global,
     tr,
     use_dashboards,

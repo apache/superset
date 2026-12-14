@@ -44,7 +44,7 @@ from superset.semantic_layers.models import (
 )
 from superset.semantic_layers.transport import build_provider_transport
 from superset.utils import json
-from tests.fixtures.time_range_policy import patch_limits_flag
+from tests.fixtures.time_range_policy import days_policy, patch_limits_flag
 from tests.fixtures.time_range_semantic_views import (
     CATEGORY,
     ORDER_DATE,
@@ -106,18 +106,11 @@ def flag_on() -> Iterator[None]:
         yield
 
 
-def policy(span: int | None = None, back: int | None = None) -> dict[str, Any]:
-    return {
-        "schema_version": 1,
-        "max_span": {"quantity": span, "time_grain": "P1D"} if span else None,
-        "max_look_back": {"quantity": back, "time_grain": "P1D"} if back else None,
-        "max_look_forward": None,
-    }
-
-
 @pytest.fixture
 def look_back_30(mocker: MockerFixture) -> None:
-    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": policy(back=30)})
+    mocker.patch.dict(
+        current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": days_policy(back=30)}
+    )
 
 
 OLD = "2000-01-01 : 2001-01-01"
@@ -329,7 +322,9 @@ def test_a_filter_grain_does_not_widen_the_range_it_bounds(
 ) -> None:
     view = GrainedOrdersView()
     serve(mocker, view)
-    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": policy(span=7)})
+    mocker.patch.dict(
+        current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": days_policy(span=7)}
+    )
     response = client.post(
         "/api/v1/chart/data",
         json=body(
@@ -414,7 +409,9 @@ def test_non_temporal_view_ignores_broken_global(
     client: FlaskClient, stub_orders: SemanticViewABC, mocker: MockerFixture
 ) -> None:
     """A non-temporal semantic view is exempt in the same way as a dataset."""
-    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": policy(span=-1)})
+    mocker.patch.dict(
+        current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": days_policy(span=-1)}
+    )
     response = client.post("/api/v1/chart/data", json=body())
     assert response.status_code == 200, response.json
     classified = client.post(
@@ -496,7 +493,7 @@ def test_the_dashboard_limit_applies_to_a_chart_on_the_view(
     status: int,
 ) -> None:
     as_user(mocker, "admin")
-    use_dashboard(mocker, semantic_dashboard(policy(back=5), slice_type))
+    use_dashboard(mocker, semantic_dashboard(days_policy(back=5), slice_type))
     request_body = body(columns=[X_AXIS], filters=[tr("order_date", RECENT)])
     request_body["form_data"] = {"dashboardId": 3, "slice_id": 11}
 
@@ -521,12 +518,16 @@ def test_the_async_worker_rejects_a_query_tightened_while_queued(
     from tests.fixtures.time_range_request_paths import run_worker_task
 
     as_user(mocker, "admin")
-    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": policy(back=30)})
+    mocker.patch.dict(
+        current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": days_policy(back=30)}
+    )
     query_context = semantic_context(
         [query(columns=[X_AXIS], filters=[tr("order_date", RECENT)])]
     )
     check(query_context)
-    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": policy(back=5)})
+    mocker.patch.dict(
+        current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": days_policy(back=5)}
+    )
     sql = mocker.patch.object(query_context, "get_df_payload_result")
 
     result, _transition, task_context = run_worker_task(mocker, query_context)
@@ -573,7 +574,7 @@ def test_filters_dashboard_id_applies_the_dashboard_limit_to_a_saved_chart(
 
     as_user(mocker, "admin")
     mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": None})
-    use_dashboard(mocker, semantic_dashboard(policy(back=5)))
+    use_dashboard(mocker, semantic_dashboard(days_policy(back=5)))
     saved = MagicMock(id=11, params="{}", viz_type="table")
     request_body = body(columns=[X_AXIS], filters=[tr("order_date", RECENT)])
     request_body["form_data"] = {"slice_id": 11}
@@ -907,7 +908,8 @@ def test_a_dataset_policy_never_applies_to_a_view_with_the_same_id(
     as_user(mocker, "admin")
     mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": None})
     result = save_check(
-        semantic_chart(request_body=RECENT_CHART), datasets={VIEW_ID: policy(back=5)}
+        semantic_chart(request_body=RECENT_CHART),
+        datasets={VIEW_ID: days_policy(back=5)},
     )
     assert listed(result)["charts"] == []
 
@@ -981,7 +983,7 @@ def test_a_chart_report_applies_the_saved_dashboard_limit(
 ) -> None:
     as_user(mocker, "admin")
     mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": None})
-    use_dashboard(mocker, semantic_dashboard(policy(back=5)))
+    use_dashboard(mocker, semantic_dashboard(days_policy(back=5)))
     chart = semantic_chart(request_body=RECENT_CHART, dashboardId=3)
 
     errors = report_errors(report_state(chart, mocker))
@@ -1103,7 +1105,7 @@ def test_an_unbuildable_chart_report_fails_with_only_its_saved_dashboard_limit(
 ) -> None:
     as_user(mocker, "admin")
     mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": None})
-    use_dashboard(mocker, semantic_dashboard(policy(back=5)))
+    use_dashboard(mocker, semantic_dashboard(days_policy(back=5)))
     chart = semantic_chart(request_body=None, dashboardId=3, time_range=RECENT)
     chart.query_context = json.dumps({"form_data": json.loads(chart.params)})
 

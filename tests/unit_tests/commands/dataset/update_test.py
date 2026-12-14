@@ -45,23 +45,8 @@ from superset.models.core import Database
 from superset.sql.parse import Table
 from superset.subjects.exceptions import SubjectsNotFoundValidationError
 from superset.utils import json
+from tests.fixtures.time_range_policy import policy
 from tests.unit_tests.conftest import with_feature_flags
-
-
-def policy(
-    max_span: tuple[Any, str] | None = None,
-    max_look_back: tuple[Any, str] | None = None,
-    max_look_forward: tuple[Any, str] | None = None,
-) -> dict[str, Any]:
-    def rule(value: tuple[Any, str] | None) -> dict[str, Any] | None:
-        return {"quantity": value[0], "time_grain": value[1]} if value else None
-
-    return {
-        "schema_version": 1,
-        "max_span": rule(max_span),
-        "max_look_back": rule(max_look_back),
-        "max_look_forward": rule(max_look_forward),
-    }
 
 
 def test_update_dataset_not_found(mocker: MockerFixture) -> None:

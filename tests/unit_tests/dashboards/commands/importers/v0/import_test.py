@@ -29,6 +29,7 @@ from superset.commands.dashboard.importers import v0
 from superset.models.dashboard import Dashboard
 from superset.time_range_limits.adjustments import TimeRangeAdjustmentsRequiredError
 from superset.utils import json
+from tests.fixtures.time_range_policy import days_policy
 from tests.unit_tests.conftest import with_feature_flags
 
 # A minimal unversioned dashboard export carrying an embedded dataset. The
@@ -97,15 +98,6 @@ def test_import_dashboards_skips_check_without_user(mocker: MockerFixture) -> No
 
     can_access.assert_not_called()
     import_dataset.assert_called_once()
-
-
-def days_policy(days: int) -> dict[str, object]:
-    return {
-        "schema_version": 1,
-        "max_span": {"quantity": days, "time_grain": "P1D"},
-        "max_look_back": None,
-        "max_look_forward": None,
-    }
 
 
 def legacy_file(

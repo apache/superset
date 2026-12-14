@@ -27,7 +27,7 @@ from sqlalchemy.sql import select
 
 from superset.time_range_limits.adjustments import TimeRangeAdjustmentsRequiredError
 from superset.utils import json
-from tests.fixtures.time_range_policy import set_limits_flag
+from tests.fixtures.time_range_policy import DEMO_GLOBAL, set_limits_flag, span_policy
 from tests.unit_tests.fixtures.assets_configs import (
     charts_config_1,
     charts_config_2,
@@ -664,23 +664,6 @@ def test_import_removes_dashboard_charts(
     assert len(dashboard_ids) == expected_number_of_dashboards
 
 
-DEMO_GLOBAL = {
-    "schema_version": 1,
-    "max_span": {"quantity": 12, "time_grain": "P1W"},
-    "max_look_back": {"quantity": 12, "time_grain": "P1M"},
-    "max_look_forward": {"quantity": 3, "time_grain": "P1M"},
-}
-
-
-def span(quantity: int) -> dict[str, Any]:
-    return {
-        "schema_version": 1,
-        "max_span": {"quantity": quantity, "time_grain": "P1W"},
-        "max_look_back": None,
-        "max_look_forward": None,
-    }
-
-
 def assets_bundle(limits: Any, dataset_limits: Any = None) -> dict[str, str]:
     dashboards = copy.deepcopy(dashboards_config_1)
     for config in dashboards.values():
@@ -735,7 +718,7 @@ def test_import_assets_rejects_a_looser_override(limits: None) -> None:
     from superset.commands.importers.v1.assets import ImportAssetsCommand
 
     with pytest.raises(CommandInvalidError):
-        ImportAssetsCommand(assets_bundle(span(13))).run()
+        ImportAssetsCommand(assets_bundle(span_policy(13))).run()
     assert count_assets() == (0, 0, 0)
 
 
@@ -746,13 +729,17 @@ def test_import_assets_rejects_a_looser_dataset_extra(limits: None) -> None:
     from superset.connectors.sqla.models import SqlaTable
 
     with pytest.raises(CommandInvalidError):
-        ImportAssetsCommand(assets_bundle(span(9), dataset_limits=span(13))).run()
+        ImportAssetsCommand(
+            assets_bundle(span_policy(9), dataset_limits=span_policy(13))
+        ).run()
     assert count_assets() == (0, 0, 0)
 
-    ImportAssetsCommand(assets_bundle(span(9), dataset_limits=span(12))).run()
+    ImportAssetsCommand(
+        assets_bundle(span_policy(9), dataset_limits=span_policy(12))
+    ).run()
     assert count_assets()[2] > 0
     for dataset in db.session.query(SqlaTable):
-        assert json.loads(dataset.extra)["time_range_limits"] == span(12)
+        assert json.loads(dataset.extra)["time_range_limits"] == span_policy(12)
 
 
 def test_import_assets_accepts_a_stricter_override(limits: None) -> None:
@@ -760,10 +747,10 @@ def test_import_assets_accepts_a_stricter_override(limits: None) -> None:
     from superset.commands.importers.v1.assets import ImportAssetsCommand
     from superset.models.dashboard import Dashboard
 
-    ImportAssetsCommand(assets_bundle(span(12))).run()
+    ImportAssetsCommand(assets_bundle(span_policy(12))).run()
 
     dashboard = db.session.query(Dashboard).one()
-    assert json.loads(dashboard.json_metadata)["time_range_limits"] == span(12)
+    assert json.loads(dashboard.json_metadata)["time_range_limits"] == span_policy(12)
 
 
 def test_import_assets_overwrite_clamps_an_inherited_override(
@@ -775,12 +762,12 @@ def test_import_assets_overwrite_clamps_an_inherited_override(
     from superset.commands.importers.v1.assets import ImportAssetsCommand
     from superset.models.dashboard import Dashboard
 
-    contents = assets_bundle(span(20))
+    contents = assets_bundle(span_policy(20))
     global_limits = current_app.config["TIME_RANGE_LIMITS_GLOBAL"]
     mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": None})
     ImportAssetsCommand(contents).run()
     dashboard = db.session.query(Dashboard).one()
-    assert dashboard.params_dict["time_range_limits"] == span(20)
+    assert dashboard.params_dict["time_range_limits"] == span_policy(20)
 
     mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": global_limits})
     with pytest.raises(TimeRangeAdjustmentsRequiredError) as excinfo:
@@ -792,11 +779,11 @@ def test_import_assets_overwrite_clamps_an_inherited_override(
     ]
     assert [item["new_label"] for item in excinfo.value.payload()] == ["12 weeks"]
     dashboard = db.session.query(Dashboard).one()
-    assert dashboard.params_dict["time_range_limits"] == span(20)
+    assert dashboard.params_dict["time_range_limits"] == span_policy(20)
 
     ImportAssetsCommand(contents, overwrite=True, adjust_time_ranges=True).run()
     dashboard = db.session.query(Dashboard).one()
-    assert dashboard.params_dict["time_range_limits"] == span(12)
+    assert dashboard.params_dict["time_range_limits"] == span_policy(12)
 
 
 def test_import_assets_refuses_an_unfittable_time_default_with_422(
@@ -813,7 +800,8 @@ def test_import_assets_refuses_an_unfittable_time_default_with_422(
 
     zero_hours = {"quantity": 0, "time_grain": "PT1H"}
     contents = assets_bundle(
-        span(20), dataset_limits={**span(12), "max_look_forward": zero_hours}
+        span_policy(20),
+        dataset_limits={**span_policy(12), "max_look_forward": zero_hours},
     )
     file_name = "dashboards/Video_Game_Sales_11.yaml"
     config = yaml.safe_load(contents[file_name])
@@ -821,11 +809,11 @@ def test_import_assets_refuses_an_unfittable_time_default_with_422(
         {"id": "NATIVE_FILTER-time", "filterType": "filter_time"}
     ]
     contents[file_name] = yaml.safe_dump(config)
-    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": span(20)})
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": span_policy(20)})
     ImportAssetsCommand(contents).run()
     mocker.patch.dict(
         current_app.config,
-        {"TIME_RANGE_LIMITS_GLOBAL": {**span(12), "max_look_back": zero_hours}},
+        {"TIME_RANGE_LIMITS_GLOBAL": {**span_policy(12), "max_look_back": zero_hours}},
     )
 
     with pytest.raises(TimeRangeDefaultsInvalidError) as excinfo:
@@ -837,7 +825,7 @@ def test_import_assets_refuses_an_unfittable_time_default_with_422(
         "json_metadata.native_filter_configuration.NATIVE_FILTER-time.defaultDataMask"
     ]
     dashboard = db.session.query(Dashboard).one()
-    assert dashboard.params_dict["time_range_limits"] == span(20)
+    assert dashboard.params_dict["time_range_limits"] == span_policy(20)
 
 
 def test_import_assets_flag_off_accepts_a_looser_override(
@@ -849,10 +837,10 @@ def test_import_assets_flag_off_accepts_a_looser_override(
 
     set_limits_flag(mocker, False)
 
-    ImportAssetsCommand(assets_bundle(span(13))).run()
+    ImportAssetsCommand(assets_bundle(span_policy(13))).run()
 
     dashboard = db.session.query(Dashboard).one()
-    assert json.loads(dashboard.json_metadata)["time_range_limits"] == span(13)
+    assert json.loads(dashboard.json_metadata)["time_range_limits"] == span_policy(13)
 
 
 def test_import_assets_under_a_bad_global_writes_nothing(
@@ -865,7 +853,7 @@ def test_import_assets_under_a_bad_global_writes_nothing(
 
     mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": {}})
     with pytest.raises(ImportFailedError):
-        ImportAssetsCommand(assets_bundle(span(1))).run()
+        ImportAssetsCommand(assets_bundle(span_policy(1))).run()
     assert count_assets() == (0, 0, 0)
 
 

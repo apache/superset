@@ -40,7 +40,7 @@ from superset.models.slice import Slice
 from superset.tags.models import TaggedObject
 from superset.utils import json
 from superset.utils.core import override_user
-from tests.fixtures.time_range_policy import set_limits_flag
+from tests.fixtures.time_range_policy import DEMO_GLOBAL, set_limits_flag
 from tests.integration_tests.fixtures.importexport import chart_config
 
 
@@ -882,12 +882,6 @@ def test_import_tag_savepoint_keeps_session_usable(
     assert session_with_schema.query(TaggedObject).count() == 1
 
 
-DEMO_GLOBAL = {
-    "schema_version": 1,
-    "max_span": {"quantity": 12, "time_grain": "P1W"},
-    "max_look_back": {"quantity": 12, "time_grain": "P1M"},
-    "max_look_forward": {"quantity": 3, "time_grain": "P1M"},
-}
 DATASET_FILE = "datasets/imported_dataset.yaml"
 
 

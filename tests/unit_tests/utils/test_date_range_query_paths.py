@@ -33,7 +33,7 @@ from superset.time_range_limits.policy import (
     TimeRangeLimitError,
 )
 from superset.utils import json
-from tests.fixtures.time_range_policy import patch_limits_flag
+from tests.fixtures.time_range_policy import days_policy as policy, patch_limits_flag
 from tests.fixtures.time_range_query_paths import (
     as_user,
     BAD_GLOBAL,
@@ -41,7 +41,6 @@ from tests.fixtures.time_range_query_paths import (
     make_dataset,
     MODERN,
     NOW,
-    policy,
     saved_chart,
     set_global,
     SqlRanError,

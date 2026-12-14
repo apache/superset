@@ -45,7 +45,7 @@ from superset.tags.models import TaggedObject
 from superset.time_range_limits.adjustments import TimeRangeAdjustmentsRequiredError
 from superset.utils import json
 from superset.utils.core import override_user
-from tests.fixtures.time_range_policy import set_limits_flag
+from tests.fixtures.time_range_policy import DEMO_GLOBAL, set_limits_flag, span_policy
 from tests.integration_tests.fixtures.importexport import dashboard_config
 
 
@@ -768,22 +768,7 @@ def test_import_slug_collision_requires_overwrite_permission(
     session.rollback()
 
 
-DEMO_GLOBAL = {
-    "schema_version": 1,
-    "max_span": {"quantity": 12, "time_grain": "P1W"},
-    "max_look_back": {"quantity": 12, "time_grain": "P1M"},
-    "max_look_forward": {"quantity": 3, "time_grain": "P1M"},
-}
 DASHBOARD_FILE = "dashboards/imported_dashboard.yaml"
-
-
-def span(quantity: int, time_grain: str = "P1W") -> dict[str, Any]:
-    return {
-        "schema_version": 1,
-        "max_span": {"quantity": quantity, "time_grain": time_grain},
-        "max_look_back": None,
-        "max_look_forward": None,
-    }
 
 
 @pytest.fixture
@@ -879,7 +864,7 @@ def test_import_v1_dashboard_rejects_a_looser_override(
     session_with_schema: Session, time_range_limits_enabled: None
 ) -> None:
     with pytest.raises(CommandInvalidError) as excinfo:
-        ImportDashboardsCommand(bundle(span(13))).run()
+        ImportDashboardsCommand(bundle(span_policy(13))).run()
 
     assert excinfo.value.normalized_messages()[DASHBOARD_FILE] == {
         "metadata": {
@@ -895,7 +880,9 @@ def test_import_v1_dashboard_rejects_a_looser_dataset_extra(
     session_with_schema: Session, time_range_limits_enabled: None
 ) -> None:
     with pytest.raises(CommandInvalidError) as excinfo:
-        ImportDashboardsCommand(bundle(span(9), dataset_limits=span(13))).run()
+        ImportDashboardsCommand(
+            bundle(span_policy(9), dataset_limits=span_policy(13))
+        ).run()
 
     assert excinfo.value.normalized_messages()["datasets/imported_dataset.yaml"] == {
         "extra": {
@@ -920,7 +907,7 @@ def test_import_v1_dashboard_dataset_extra_under_a_bad_global(
     mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": {}})
 
     with pytest.raises(TimeRangeLimitsUnavailableError):
-        ImportDashboardsCommand(bundle(None, dataset_limits=span(9))).run()
+        ImportDashboardsCommand(bundle(None, dataset_limits=span_policy(9))).run()
     assert count_assets() == (0, 0, 0)
 
 
@@ -930,11 +917,11 @@ def test_import_v1_dashboard_overwrite_clamps_an_unchanged_stale_override(
     can_overwrite: None,
     mocker: MockerFixture,
 ) -> None:
-    stale = span(20)
+    stale = span_policy(20)
     add_existing("Stale", {"time_range_limits": stale}, commit=False)
 
     contents = with_dashboard(
-        bundle(stale, dataset_limits=span(4)),
+        bundle(stale, dataset_limits=span_policy(4)),
         filters=[
             {
                 "id": "NATIVE_FILTER-time",
@@ -948,19 +935,19 @@ def test_import_v1_dashboard_overwrite_clamps_an_unchanged_stale_override(
     dashboard = db.session.query(Dashboard).one()
     assert dashboard.dashboard_title == "Test dash"
     metadata = json.loads(dashboard.json_metadata)
-    assert metadata["time_range_limits"] == span(12)
+    assert metadata["time_range_limits"] == span_policy(12)
     mask = metadata["native_filter_configuration"][0]["defaultDataMask"]
     expected = 'DATEADD(DATETIME("today"), -4, week) : today'
     assert mask["filterState"]["value"] == expected
     assert mask["extraFormData"]["time_range"] == expected
 
     with pytest.raises(TimeRangeAdjustmentsRequiredError) as excinfo:
-        ImportDashboardsCommand(bundle(span(21)), overwrite=True).run()
+        ImportDashboardsCommand(bundle(span_policy(21)), overwrite=True).run()
     assert [
         (item["old_label"], item["new_label"]) for item in excinfo.value.payload()
     ] == [("21 weeks", "12 weeks")]
     db.session.refresh(dashboard)
-    assert json.loads(dashboard.json_metadata)["time_range_limits"] == span(12)
+    assert json.loads(dashboard.json_metadata)["time_range_limits"] == span_policy(12)
 
 
 def stale_dashboard_bundle(deleted_at: datetime | None = None) -> dict[str, str]:
@@ -968,9 +955,9 @@ def stale_dashboard_bundle(deleted_at: datetime | None = None) -> dict[str, str]
     20-week span a 12-week global made stale, and a bundle that overwrites it
     with a "No filter" default."""
 
-    add_existing("Stale", {"time_range_limits": span(20)}, deleted_at=deleted_at)
+    add_existing("Stale", {"time_range_limits": span_policy(20)}, deleted_at=deleted_at)
     return with_dashboard(
-        bundle(span(20), dataset_limits=span(4)),
+        bundle(span_policy(20), dataset_limits=span_policy(4)),
         filters=[
             {
                 "id": "NATIVE_FILTER-time",
@@ -1065,7 +1052,7 @@ def test_import_v1_dashboard_asks_before_adjusting_time_ranges(
     row = stored_row()
     assert (row.deleted_at is not None) is archived
     assert row.dashboard_title == "Stale"
-    assert row.params_dict == {"time_range_limits": span(20)}
+    assert row.params_dict == {"time_range_limits": span_policy(20)}
     assert db.session.query(Slice).count() == 0
 
     fingerprint = excinfo.value.fingerprint if with_fingerprint else None
@@ -1081,7 +1068,7 @@ def test_import_v1_dashboard_asks_before_adjusting_time_ranges(
     assert dashboard.dashboard_title == "Test dash"
     metadata = dashboard.params_dict
     assert metadata["time_range_limits"] == {
-        **span(20),
+        **span_policy(20),
         "max_span": STALE_ADJUSTMENTS[0]["new"],
     }
     mask = metadata["native_filter_configuration"][0]["defaultDataMask"]
@@ -1116,7 +1103,8 @@ def test_import_v1_reimporting_the_same_file_after_a_fit_asks_again(
     import_with_consent(contents)
     dashboard = db.session.query(Dashboard).one()
     assert (
-        dashboard.params_dict["time_range_limits"]["max_span"] == span(12)["max_span"]
+        dashboard.params_dict["time_range_limits"]["max_span"]
+        == span_policy(12)["max_span"]
     )
     if archive:
         dashboard.deleted_at = datetime(2026, 1, 1)
@@ -1138,7 +1126,8 @@ def test_import_v1_reimporting_the_same_file_after_a_fit_asks_again(
     dashboard = db.session.query(Dashboard).one()
     assert dashboard.deleted_at is None
     assert (
-        dashboard.params_dict["time_range_limits"]["max_span"] == span(12)["max_span"]
+        dashboard.params_dict["time_range_limits"]["max_span"]
+        == span_policy(12)["max_span"]
     )
 
 
@@ -1150,11 +1139,11 @@ def test_import_v1_looser_file_over_a_dashboard_without_limits_asks(
 ) -> None:
     add_existing("No limits", {})
 
-    adjustments = import_with_consent(bundle(span(20)))
+    adjustments = import_with_consent(bundle(span_policy(20)))
 
     assert adjustments == [STALE_ADJUSTMENTS[0]]
     dashboard = db.session.query(Dashboard).one()
-    assert dashboard.params_dict["time_range_limits"] == span(12)
+    assert dashboard.params_dict["time_range_limits"] == span_policy(12)
 
 
 def test_import_v1_dashboard_asks_again_when_the_changes_differ_from_the_preview(
@@ -1215,8 +1204,8 @@ def test_import_v1_dashboard_agrees_to_a_migrated_filter_box_on_retry(
 
     v1_importer = importers.v1
 
-    add_existing("Stale", {"time_range_limits": span(20)})
-    contents = bundle(span(20))
+    add_existing("Stale", {"time_range_limits": span_policy(20)})
+    contents = bundle(span_policy(20))
     chart = yaml.safe_load(contents["charts/imported_chart.yaml"])
     chart["viz_type"] = "filter_box"
     chart["params"] = {"date_filter": True, "time_range": "No filter"}
@@ -1288,13 +1277,13 @@ def test_import_v1_dashboard_that_fits_imports_without_asking(
     can_overwrite: None,
     mocker: MockerFixture,
 ) -> None:
-    add_existing("Fits", {"time_range_limits": span(9)})
+    add_existing("Fits", {"time_range_limits": span_policy(9)})
 
-    ImportDashboardsCommand(bundle(span(9)), overwrite=True).run()
+    ImportDashboardsCommand(bundle(span_policy(9)), overwrite=True).run()
 
     dashboard = db.session.query(Dashboard).one()
     assert dashboard.dashboard_title == "Test dash"
-    assert dashboard.params_dict["time_range_limits"] == span(9)
+    assert dashboard.params_dict["time_range_limits"] == span_policy(9)
 
 
 def test_import_v1_dashboard_flag_off_imports_stale_ranges_unchanged(
@@ -1309,7 +1298,7 @@ def test_import_v1_dashboard_flag_off_imports_stale_ranges_unchanged(
     ImportDashboardsCommand(contents, overwrite=True).run()
 
     metadata = db.session.query(Dashboard).one().params_dict
-    assert metadata["time_range_limits"] == span(20)
+    assert metadata["time_range_limits"] == span_policy(20)
     mask = metadata["native_filter_configuration"][0]["defaultDataMask"]
     assert mask == {"filterState": {"value": "No filter"}}
 
@@ -1323,9 +1312,9 @@ def test_import_v1_dashboard_refuses_a_clamp_to_zero_look_back_and_forward(
     from flask import current_app
 
     zero_days = {"quantity": 0, "time_grain": "P1D"}
-    global_limits = {**span(12), "max_look_back": zero_days}
+    global_limits = {**span_policy(12), "max_look_back": zero_days}
     stale = {
-        **span(12),
+        **span_policy(12),
         "max_look_back": {"quantity": 5, "time_grain": "P1D"},
         "max_look_forward": zero_days,
     }
@@ -1358,9 +1347,9 @@ def test_import_v1_dashboard_rolls_back_when_the_time_default_cannot_be_fitted(
 ) -> None:
     from flask import current_app
 
-    stale = span(20)
+    stale = span_policy(20)
     zero_hours = {"quantity": 0, "time_grain": "PT1H"}
-    dataset_limits = {**span(12), "max_look_forward": zero_hours}
+    dataset_limits = {**span_policy(12), "max_look_forward": zero_hours}
     contents = with_dashboard(
         bundle(stale, dataset_limits=dataset_limits),
         filters=[{"id": "NATIVE_FILTER-time", "filterType": "filter_time"}],
@@ -1369,7 +1358,7 @@ def test_import_v1_dashboard_rolls_back_when_the_time_default_cannot_be_fitted(
     ImportDashboardsCommand(contents).run()
     mocker.patch.dict(
         current_app.config,
-        {"TIME_RANGE_LIMITS_GLOBAL": {**span(12), "max_look_back": zero_hours}},
+        {"TIME_RANGE_LIMITS_GLOBAL": {**span_policy(12), "max_look_back": zero_hours}},
     )
 
     with pytest.raises(CommandInvalidError) as excinfo:
@@ -1395,18 +1384,18 @@ def test_import_v1_dashboard_restoring_a_soft_deleted_row_clamps_its_stale_overr
     can_overwrite: None,
     mocker: MockerFixture,
 ) -> None:
-    stale = span(20)
+    stale = span_policy(20)
     add_existing("Stale", {"time_range_limits": stale}, deleted_at=datetime(2026, 1, 1))
 
     with pytest.raises(TimeRangeAdjustmentsRequiredError):
-        ImportDashboardsCommand(bundle(span(21)), overwrite=True).run()
+        ImportDashboardsCommand(bundle(span_policy(21)), overwrite=True).run()
     assert db.session.query(Dashboard).count() == 0
 
     ImportDashboardsCommand(bundle(stale), adjust_time_ranges=True).run()
 
     dashboard = db.session.query(Dashboard).one()
     assert dashboard.deleted_at is None
-    assert json.loads(dashboard.json_metadata)["time_range_limits"] == span(12)
+    assert json.loads(dashboard.json_metadata)["time_range_limits"] == span_policy(12)
 
 
 def test_import_v1_dashboard_clamps_limits_when_metadata_is_omitted(
@@ -1416,14 +1405,16 @@ def test_import_v1_dashboard_clamps_limits_when_metadata_is_omitted(
     mocker: MockerFixture,
 ) -> None:
     add_existing(
-        "Stale", {"time_range_limits": span(20), "refresh_frequency": 60}, commit=False
+        "Stale",
+        {"time_range_limits": span_policy(20), "refresh_frequency": 60},
+        commit=False,
     )
     contents = with_dashboard(bundle(None), drop_metadata=True)
 
     ImportDashboardsCommand(contents, overwrite=True, adjust_time_ranges=True).run()
 
     metadata = db.session.query(Dashboard).one().params_dict
-    assert metadata["time_range_limits"] == span(12)
+    assert metadata["time_range_limits"] == span_policy(12)
     assert metadata["refresh_frequency"] == 60
 
 
@@ -1456,7 +1447,7 @@ def test_import_v1_dashboard_with_a_fresh_uuid_clamps_the_slug_holders_stale_ove
 ) -> None:
     from uuid import uuid4
 
-    stale = span(20)
+    stale = span_policy(20)
     db.session.add(
         Dashboard(
             dashboard_title="Stale",
@@ -1470,13 +1461,13 @@ def test_import_v1_dashboard_with_a_fresh_uuid_clamps_the_slug_holders_stale_ove
         return with_dashboard(bundle(limits), uuid=str(uuid4()), slug="same-slug")
 
     with pytest.raises(TimeRangeAdjustmentsRequiredError):
-        ImportDashboardsCommand(fresh(span(21)), overwrite=True).run()
+        ImportDashboardsCommand(fresh(span_policy(21)), overwrite=True).run()
 
     ImportDashboardsCommand(fresh(stale), overwrite=True, adjust_time_ranges=True).run()
 
     dashboard = db.session.query(Dashboard).one()
     assert dashboard.dashboard_title == "Test dash"
-    assert json.loads(dashboard.json_metadata)["time_range_limits"] == span(12)
+    assert json.loads(dashboard.json_metadata)["time_range_limits"] == span_policy(12)
 
 
 def test_import_v1_dashboard_round_trips_without_a_global(
@@ -1486,7 +1477,7 @@ def test_import_v1_dashboard_round_trips_without_a_global(
 
     from superset.commands.dashboard.export import ExportDashboardsCommand
 
-    limits = span(9)
+    limits = span_policy(9)
     dashboard = Dashboard(
         dashboard_title="Exported",
         json_metadata=json.dumps({"time_range_limits": limits}),
@@ -1527,7 +1518,7 @@ def test_export_carries_the_dashboard_limit_not_the_global(
     from superset.commands.dashboard.export import ExportDashboardsCommand
 
     assert current_app.config["TIME_RANGE_LIMITS_GLOBAL"] == DEMO_GLOBAL
-    limits = span(9)
+    limits = span_policy(9)
     dashboard = Dashboard(
         dashboard_title="Exported",
         json_metadata=json.dumps({"time_range_limits": limits}),
@@ -1563,7 +1554,7 @@ def test_import_v1_dashboard_bad_global_is_unavailable(
 
     mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": {}})
     with pytest.raises(TimeRangeLimitsUnavailableError):
-        ImportDashboardsCommand(bundle(span(1))).run()
+        ImportDashboardsCommand(bundle(span_policy(1))).run()
     assert count_assets() == (0, 0, 0)
 
 
@@ -1572,10 +1563,10 @@ def test_import_v1_dashboard_flag_off_accepts_a_looser_override(
 ) -> None:
     set_limits_flag(mocker, False)
 
-    ImportDashboardsCommand(bundle(span(13))).run()
+    ImportDashboardsCommand(bundle(span_policy(13))).run()
 
     dashboard = db.session.query(Dashboard).one()
-    assert json.loads(dashboard.json_metadata)["time_range_limits"] == span(13)
+    assert json.loads(dashboard.json_metadata)["time_range_limits"] == span_policy(13)
 
 
 def test_import_writes_audit_row(
@@ -1602,9 +1593,9 @@ def test_import_writes_audit_row(
             current_app.test_request_context("/api/v1/dashboard/import/"),
             override_user(user),
         ):
-            ImportDashboardsCommand(bundle(span(9))).run()
-            ImportDashboardsCommand(bundle(span(8)), overwrite=True).run()
-            ImportDashboardsCommand(bundle(span(8)), overwrite=True).run()
+            ImportDashboardsCommand(bundle(span_policy(9))).run()
+            ImportDashboardsCommand(bundle(span_policy(8)), overwrite=True).run()
+            ImportDashboardsCommand(bundle(span_policy(8)), overwrite=True).run()
     finally:
         remove_audit_listener(db.session)
 
@@ -1622,7 +1613,7 @@ def test_import_writes_audit_row(
                 "path": "/api/v1/dashboard/import/",
             },
         )
-        for old, new in [(None, span(9)), (span(9), span(8))]
+        for old, new in [(None, span_policy(9)), (span_policy(9), span_policy(8))]
     ]
 
 

@@ -29,7 +29,7 @@ from superset.mcp_service.app import mcp
 from superset.mcp_service.chart.chart_utils import DatasetValidationResult
 from superset.mcp_service.dashboard.schemas import serialize_dashboard_object
 from superset.utils import json
-from tests.fixtures.time_range_policy import patch_limits_flag
+from tests.fixtures.time_range_policy import patch_limits_flag, span_policy
 
 
 @pytest.fixture
@@ -811,19 +811,7 @@ async def test_update_dashboard_literal_less_than_storage_round_trip(
     assert payload["dashboard"]["dashboard_title"] == title
 
 
-LIMITS_GLOBAL = {
-    "schema_version": 1,
-    "max_span": {"quantity": 12, "time_grain": "P1W"},
-    "max_look_back": None,
-    "max_look_forward": None,
-}
-
-
-def _limits_span(quantity: int) -> dict[str, object]:
-    return {
-        **LIMITS_GLOBAL,
-        "max_span": {"quantity": quantity, "time_grain": "P1W"},
-    }
+LIMITS_GLOBAL = span_policy(12)
 
 
 @pytest.fixture
@@ -861,7 +849,7 @@ class TestUpdateDashboardTimeRangeLimits:
                     "request": {
                         "identifier": 42,
                         "json_metadata_overrides": {
-                            "time_range_limits": _limits_span(13)
+                            "time_range_limits": span_policy(13)
                         },
                     }
                 },
@@ -899,7 +887,7 @@ class TestUpdateDashboardTimeRangeLimits:
                         "request": {
                             "identifier": 42,
                             "json_metadata_overrides": {
-                                "time_range_limits": _limits_span(1)
+                                "time_range_limits": span_policy(1)
                             },
                         }
                     },
@@ -920,7 +908,7 @@ class TestUpdateDashboardTimeRangeLimits:
         mcp_server: object,
         limits_on: None,
     ) -> None:
-        stale = _limits_span(20)
+        stale = span_policy(20)
         dash = _mock_dashboard(
             id=42, json_metadata=json.dumps({"time_range_limits": stale})
         )
@@ -956,7 +944,7 @@ def _update_dashboard_request(stack: ExitStack) -> dict[str, object]:
     stack.enter_context(patch("superset.extensions.db.session"))
     return {
         "identifier": 42,
-        "json_metadata_overrides": {"time_range_limits": _limits_span(1)},
+        "json_metadata_overrides": {"time_range_limits": span_policy(1)},
     }
 
 
@@ -997,7 +985,7 @@ def _generate_dashboard_request(stack: ExitStack) -> dict[str, object]:
     return {
         "chart_ids": [1],
         "dashboard_title": "Limited Dashboard",
-        "json_metadata_overrides": {"time_range_limits": _limits_span(1)},
+        "json_metadata_overrides": {"time_range_limits": span_policy(1)},
     }
 
 

@@ -45,12 +45,12 @@ from tests.fixtures.time_range_enforcement import (
     make_context,
     make_dashboard,
     make_dataset,
-    policy,
     set_limits,
     tr,
     use_dashboards,
     use_datasource,
 )
+from tests.fixtures.time_range_policy import policy
 from tests.unit_tests.conftest import with_feature_flags
 
 NOW = "2026-10-21 12:00:00"

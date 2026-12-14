@@ -92,22 +92,6 @@ def set_limits(mocker: MockerFixture, limits: dict[str, Any] | None) -> None:
     mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": limits})
 
 
-def policy(
-    max_span: tuple[int, str] | None = None,
-    max_look_back: tuple[int, str] | None = None,
-    max_look_forward: tuple[int, str] | None = None,
-) -> dict[str, Any]:
-    def rule(value: tuple[int, str] | None) -> dict[str, Any] | None:
-        return {"quantity": value[0], "time_grain": value[1]} if value else None
-
-    return {
-        "schema_version": 1,
-        "max_span": rule(max_span),
-        "max_look_back": rule(max_look_back),
-        "max_look_forward": rule(max_look_forward),
-    }
-
-
 def as_user(mocker: MockerFixture, kind: str, can_open: bool = True) -> Any:
     """
     ``admin``: schema access. ``alpha``: ``datasource_access`` on the dataset.
@@ -176,7 +160,6 @@ __all__ = [
     "make_context",
     "make_dashboard",
     "make_dataset",
-    "policy",
     "security_manager",
     "set_limits",
     "tr",

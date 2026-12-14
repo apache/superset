@@ -29,7 +29,7 @@ from superset import db, security_manager
 from superset.commands.dataset.exceptions import DatasetUpdateFailedError
 from superset.utils import json
 from superset.versioning.api_helpers import EntityVersionInfo
-from tests.fixtures.time_range_policy import set_limits_flag
+from tests.fixtures.time_range_policy import DEMO_GLOBAL, policy, set_limits_flag
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
@@ -1116,23 +1116,8 @@ SPAN_TOO_LONG = "Dataset maximum span must be 12 weeks or less."
 ZERO_WINDOW = "Look-back and look-forward can't both be 0: no time range would fit."
 
 
-def limits_of(
-    max_span: Rule = None, max_look_back: Rule = None, max_look_forward: Rule = None
-) -> dict[str, Any]:
-    def rule(value: Rule) -> dict[str, Any] | None:
-        return None if value is None else {"quantity": value[0], "time_grain": value[1]}
-
-    return {
-        "schema_version": 1,
-        "max_span": rule(max_span),
-        "max_look_back": rule(max_look_back),
-        "max_look_forward": rule(max_look_forward),
-    }
-
-
-DEMO_GLOBAL = limits_of((12, "P1W"), (12, "P1M"), (3, "P1M"))
 # With P1W denylisted, each of these globals is unusable.
-BAD_GLOBALS = [{}, limits_of(None, (0, "P1D"), (0, "P1D")), limits_of((12, "P1W"))]
+BAD_GLOBALS = [{}, policy(None, (0, "P1D"), (0, "P1D")), policy((12, "P1W"))]
 BAD_GLOBAL_IDS = ["empty", "zero-zero", "denylisted"]
 
 
@@ -1174,14 +1159,14 @@ def test_put_dataset_must_be_stricter_than_the_global(
     saved_dataset: Any, client: Any, full_api_access: None, mocker: MockerFixture
 ) -> None:
     set_limits(mocker, True, DEMO_GLOBAL)
-    saved = limits_of((9, "P1W"))
+    saved = policy((9, "P1W"))
     assert put(client, saved_dataset, saved).status_code == 200
     assert stored_policy(saved_dataset) == saved
 
     for looser in (
-        limits_of((13, "P1W")),
-        limits_of((3, "P1M")),
-        limits_of((2017, "PT1H")),
+        policy((13, "P1W")),
+        policy((3, "P1M")),
+        policy((2017, "PT1H")),
     ):
         response = put(client, saved_dataset, looser)
         assert response.status_code == 422
@@ -1190,7 +1175,7 @@ def test_put_dataset_must_be_stricter_than_the_global(
         }
         assert stored_policy(saved_dataset) == saved
 
-    other_unit = limits_of((2, "P1M"))
+    other_unit = policy((2, "P1M"))
     assert put(client, saved_dataset, other_unit).status_code == 200
     assert stored_policy(saved_dataset) == other_unit
 
@@ -1199,16 +1184,16 @@ def test_put_dataset_after_the_global_got_stricter(
     saved_dataset: Any, client: Any, full_api_access: None, mocker: MockerFixture
 ) -> None:
     set_limits(mocker, True, DEMO_GLOBAL)
-    saved = limits_of((9, "P1W"))
+    saved = policy((9, "P1W"))
     assert put(client, saved_dataset, saved).status_code == 200
-    set_limits(mocker, True, limits_of((2, "P1M")))
+    set_limits(mocker, True, policy((2, "P1M")))
 
     response = put(client, saved_dataset, saved, description="renamed")
     assert response.status_code == 200
     assert stored_policy(saved_dataset) == saved
     assert saved_dataset.description == "renamed"
 
-    response = put(client, saved_dataset, limits_of((10, "P1W")))
+    response = put(client, saved_dataset, policy((10, "P1W")))
     assert response.status_code == 422
     assert response.json == {
         "message": {
@@ -1219,7 +1204,7 @@ def test_put_dataset_after_the_global_got_stricter(
     }
     assert stored_policy(saved_dataset) == saved
 
-    for limits in (limits_of(), None, limits_of((1, "P1M")), limits_of((8, "P1W"))):
+    for limits in (policy(), None, policy((1, "P1M")), policy((8, "P1W"))):
         assert put(client, saved_dataset, limits).status_code == 200
         assert stored_policy(saved_dataset) == limits
 
@@ -1228,11 +1213,11 @@ def test_put_dataset_flag_off_accepts_looser_values(
     saved_dataset: Any, client: Any, full_api_access: None, mocker: MockerFixture
 ) -> None:
     set_limits(mocker, False, DEMO_GLOBAL)
-    looser = limits_of((13, "P1M"), (0, "P1D"), (0, "P1D"))
+    looser = policy((13, "P1M"), (0, "P1D"), (0, "P1D"))
     assert put(client, saved_dataset, looser).status_code == 200
     assert stored_policy(saved_dataset) == looser
 
-    bad_policies: list[Any] = [limits_of((0, "P1W")), limits_of((9, "tomorrow")), []]
+    bad_policies: list[Any] = [policy((0, "P1W")), policy((9, "tomorrow")), []]
     for bad in bad_policies:
         assert put(client, saved_dataset, bad).status_code == 200
         assert stored_policy(saved_dataset) == bad
@@ -1250,7 +1235,7 @@ def test_put_dataset_bad_global_is_a_503(
 
     set_limits(mocker, True, global_policy)
     mocker.patch.dict(current_app.config, {"TIME_GRAIN_DENYLIST": ["P1W"]})
-    limits = limits_of((1, "P1D"))
+    limits = policy((1, "P1D"))
 
     response = put(client, saved_dataset, limits)
     assert response.status_code == 503
@@ -1278,7 +1263,7 @@ def test_bad_global_only_blocks_a_changed_policy(
 ) -> None:
     from flask import current_app
 
-    stored = limits_of((9, "P1D"), (2, "P1M"))
+    stored = policy((9, "P1D"), (2, "P1M"))
     store(saved_dataset, stored)
     set_limits(mocker, True, global_policy)
     mocker.patch.dict(current_app.config, {"TIME_GRAIN_DENYLIST": ["P1W"]})
@@ -1288,7 +1273,7 @@ def test_bad_global_only_blocks_a_changed_policy(
     db.session.refresh(saved_dataset)
     assert saved_dataset.description == "new"
 
-    for changed in (limits_of((8, "P1D"), (2, "P1M")), limits_of((9, "P1D"))):
+    for changed in (policy((8, "P1D"), (2, "P1M")), policy((9, "P1D"))):
         response = put(client, saved_dataset, changed, description="other")
         assert response.status_code == 503
         assert response.json["errors"][0]["extra"]["reason_code"] == (
@@ -1309,13 +1294,13 @@ def test_put_dataset_writes_audit_row(
     )
 
     set_limits(mocker, True, DEMO_GLOBAL)
-    store(saved_dataset, limits_of((9, "P1W")))
+    store(saved_dataset, policy((9, "P1W")))
     register_audit_listener(db.session)
     try:
-        assert put(client, saved_dataset, limits_of((8, "P1W"))).status_code == 200
-        response = put(client, saved_dataset, limits_of((8, "P1W")), description="x")
+        assert put(client, saved_dataset, policy((8, "P1W"))).status_code == 200
+        response = put(client, saved_dataset, policy((8, "P1W")), description="x")
         assert response.status_code == 200
-        assert put(client, saved_dataset, limits_of((13, "P1W"))).status_code == 422
+        assert put(client, saved_dataset, policy((13, "P1W"))).status_code == 422
     finally:
         remove_audit_listener(db.session)
 
@@ -1326,8 +1311,8 @@ def test_put_dataset_writes_audit_row(
             {
                 "level": "dataset",
                 "dataset_id": saved_dataset.id,
-                "old": limits_of((9, "P1W")),
-                "new": limits_of((8, "P1W")),
+                "old": policy((9, "P1W")),
+                "new": policy((8, "P1W")),
                 "path": f"/api/v1/dataset/{saved_dataset.id}",
             },
         )

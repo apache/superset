@@ -39,7 +39,7 @@ from superset.commands.chart.restore_version import RestoreChartVersionCommand
 from superset.commands.dashboard.restore_version import RestoreDashboardVersionCommand
 from superset.commands.dataset.restore_version import RestoreDatasetVersionCommand
 from superset.commands.version_restore import BaseRestoreVersionCommand
-from tests.fixtures.time_range_policy import patch_limits_flag
+from tests.fixtures.time_range_policy import patch_limits_flag, span_policy
 
 _COMMAND_CLASSES = [
     RestoreChartVersionCommand,
@@ -184,12 +184,7 @@ def test_other_exceptions_still_pass_through_untranslated(
     restore.assert_called_once_with(cmd.model_cls, cmd._uuid, 123, entity=entity)
 
 
-_LIMITS_GLOBAL = {
-    "schema_version": 1,
-    "max_span": {"quantity": 12, "time_grain": "P1W"},
-    "max_look_back": None,
-    "max_look_forward": None,
-}
+_LIMITS_GLOBAL = span_policy(12)
 _LIMITS_COLUMNS = {
     RestoreDashboardVersionCommand: "json_metadata",
     RestoreDatasetVersionCommand: "extra",

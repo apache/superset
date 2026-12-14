@@ -54,7 +54,7 @@ from superset.exceptions import SupersetParseError, SupersetSecurityException
 from superset.models.core import Database
 from superset.utils import json
 from superset.utils.core import override_user
-from tests.fixtures.time_range_policy import set_limits_flag
+from tests.fixtures.time_range_policy import DEMO_GLOBAL, set_limits_flag, span_policy
 from tests.integration_tests.fixtures.importexport import (
     database_config,
     dataset_config as dataset_fixture,
@@ -4145,22 +4145,7 @@ def test_an_unfinished_transform_survives_the_export_import_round_trip(
     assert config["columns"][0]["partition_value_transform"] == transform
 
 
-DEMO_GLOBAL = {
-    "schema_version": 1,
-    "max_span": {"quantity": 12, "time_grain": "P1W"},
-    "max_look_back": {"quantity": 12, "time_grain": "P1M"},
-    "max_look_forward": {"quantity": 3, "time_grain": "P1M"},
-}
 DATASET_FILE = "datasets/imported_dataset.yaml"
-
-
-def span(quantity: int, time_grain: str = "P1W") -> dict[str, Any]:
-    return {
-        "schema_version": 1,
-        "max_span": {"quantity": quantity, "time_grain": time_grain},
-        "max_look_back": None,
-        "max_look_forward": None,
-    }
 
 
 def set_limits(mocker: MockerFixture, enabled: bool, global_policy: Any) -> None:
@@ -4202,17 +4187,17 @@ def count_rows() -> tuple[int, int]:
     ("limits", "field", "message"),
     [
         (
-            span(13),
+            span_policy(13),
             "max_span.quantity",
             "Dataset maximum span must be 12 weeks or less.",
         ),
         (
-            span(3, "P1M"),
+            span_policy(3, "P1M"),
             "max_span.quantity",
             "Dataset maximum span must be 12 weeks or less.",
         ),
         (
-            span(2017, "PT1H"),
+            span_policy(2017, "PT1H"),
             "max_span.quantity",
             "Dataset maximum span must be 12 weeks or less.",
         ),
@@ -4238,9 +4223,9 @@ def test_import_v1_dataset_accepts_a_stricter_extra_in_another_unit(
 ) -> None:
     from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
 
-    ImportDatasetsCommand(dataset_bundle(span(2, "P1M"))).run()
+    ImportDatasetsCommand(dataset_bundle(span_policy(2, "P1M"))).run()
     dataset = db.session.query(SqlaTable).one()
-    assert json.loads(dataset.extra)["time_range_limits"] == span(2, "P1M")
+    assert json.loads(dataset.extra)["time_range_limits"] == span_policy(2, "P1M")
 
 
 def test_import_v1_dataset_rejects_a_bad_shape(time_range_limits_enabled: None) -> None:
@@ -4248,7 +4233,7 @@ def test_import_v1_dataset_rejects_a_bad_shape(time_range_limits_enabled: None) 
     from superset.commands.exceptions import CommandInvalidError
 
     with pytest.raises(CommandInvalidError) as excinfo:
-        ImportDatasetsCommand(dataset_bundle(span(0))).run()
+        ImportDatasetsCommand(dataset_bundle(span_policy(0))).run()
 
     messages = excinfo.value.normalized_messages()[DATASET_FILE]
     assert list(messages["extra"]) == ["time_range_limits.max_span.quantity"]
@@ -4269,9 +4254,9 @@ def test_import_v1_dataset_without_extra_or_a_valid_one_is_imported(
     ImportDatasetsCommand(contents).run()
     assert db.session.query(SqlaTable).one().extra is None
 
-    ImportDatasetsCommand(dataset_bundle(span(9)), overwrite=True).run()
+    ImportDatasetsCommand(dataset_bundle(span_policy(9)), overwrite=True).run()
     dataset = db.session.query(SqlaTable).one()
-    assert json.loads(dataset.extra)["time_range_limits"] == span(9)
+    assert json.loads(dataset.extra)["time_range_limits"] == span_policy(9)
 
 
 def test_import_v1_dataset_overwrite_keeps_an_unchanged_stale_extra(
@@ -4281,7 +4266,7 @@ def test_import_v1_dataset_overwrite_keeps_an_unchanged_stale_extra(
     from superset.commands.exceptions import CommandInvalidError
     from tests.integration_tests.fixtures.importexport import database_config
 
-    stale = span(20)
+    stale = span_policy(20)
     database = Database(
         database_name=database_config["database_name"],
         uuid=uuid.UUID(database_config["uuid"]),
@@ -4304,7 +4289,7 @@ def test_import_v1_dataset_overwrite_keeps_an_unchanged_stale_extra(
     assert json.loads(dataset.extra)["time_range_limits"] == stale
 
     with pytest.raises(CommandInvalidError):
-        ImportDatasetsCommand(dataset_bundle(span(21)), overwrite=True).run()
+        ImportDatasetsCommand(dataset_bundle(span_policy(21)), overwrite=True).run()
     db.session.refresh(dataset)
     assert json.loads(dataset.extra)["time_range_limits"] == stale
 
@@ -4335,7 +4320,7 @@ def test_import_v1_dataset_restoring_a_soft_deleted_row_keeps_its_stale_extra(
     from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
     from superset.commands.exceptions import CommandInvalidError
 
-    stale = span(20)
+    stale = span_policy(20)
     _stored_dataset(
         stale,
         table_name="stale",
@@ -4344,7 +4329,7 @@ def test_import_v1_dataset_restoring_a_soft_deleted_row_keeps_its_stale_extra(
     )
 
     with pytest.raises(CommandInvalidError):
-        ImportDatasetsCommand(dataset_bundle(span(21)), overwrite=True).run()
+        ImportDatasetsCommand(dataset_bundle(span_policy(21)), overwrite=True).run()
 
     ImportDatasetsCommand(dataset_bundle(stale), overwrite=True).run()
 
@@ -4359,7 +4344,7 @@ def test_import_v1_dataset_matched_by_identity_keeps_its_stale_extra(
     from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
     from superset.commands.exceptions import CommandInvalidError
 
-    stale = span(20)
+    stale = span_policy(20)
     existing = _stored_dataset(
         stale,
         table_name=dataset_fixture["table_name"],
@@ -4369,7 +4354,7 @@ def test_import_v1_dataset_matched_by_identity_keeps_its_stale_extra(
     assert str(existing.uuid) != dataset_fixture["uuid"]
 
     with pytest.raises(CommandInvalidError):
-        ImportDatasetsCommand(dataset_bundle(span(21)), overwrite=True).run()
+        ImportDatasetsCommand(dataset_bundle(span_policy(21)), overwrite=True).run()
 
     ImportDatasetsCommand(dataset_bundle(stale), overwrite=True).run()
 
@@ -4385,10 +4370,10 @@ def test_import_v1_dataset_flag_off_accepts_a_looser_extra(
 
     set_limits(mocker, False, {})
 
-    ImportDatasetsCommand(dataset_bundle(span(13))).run()
+    ImportDatasetsCommand(dataset_bundle(span_policy(13))).run()
     assert count_rows() == (1, 1)
 
-    ImportDatasetsCommand(dataset_bundle(span(0)), overwrite=True).run()
+    ImportDatasetsCommand(dataset_bundle(span_policy(0)), overwrite=True).run()
     assert count_rows() == (1, 1)
 
 
@@ -4399,7 +4384,7 @@ def test_import_v1_dataset_no_global_accepts_any_eligible_rule(
 
     set_limits(mocker, True, None)
 
-    ImportDatasetsCommand(dataset_bundle(span(99, "P1Y"))).run()
+    ImportDatasetsCommand(dataset_bundle(span_policy(99, "P1Y"))).run()
     assert count_rows() == (1, 1)
 
 
@@ -4425,11 +4410,11 @@ def test_import_v1_dataset_bad_global_is_unavailable(
     set_limits(mocker, True, global_policy)
 
     with pytest.raises(TimeRangeLimitsUnavailableError):
-        ImportDatasetsCommand(dataset_bundle(span(9))).run()
+        ImportDatasetsCommand(dataset_bundle(span_policy(9))).run()
     assert count_rows() == (0, 0)
 
     set_limits(mocker, False, global_policy)
-    ImportDatasetsCommand(dataset_bundle(span(9))).run()
+    ImportDatasetsCommand(dataset_bundle(span_policy(9))).run()
     assert count_rows() == (1, 1)
 
 
@@ -4454,9 +4439,9 @@ def test_import_writes_audit_row(
             current_app.test_request_context("/api/v1/dataset/import/"),
             override_user(user),
         ):
-            ImportDatasetsCommand(dataset_bundle(span(9))).run()
-            ImportDatasetsCommand(dataset_bundle(span(8)), overwrite=True).run()
-            ImportDatasetsCommand(dataset_bundle(span(8)), overwrite=True).run()
+            ImportDatasetsCommand(dataset_bundle(span_policy(9))).run()
+            ImportDatasetsCommand(dataset_bundle(span_policy(8)), overwrite=True).run()
+            ImportDatasetsCommand(dataset_bundle(span_policy(8)), overwrite=True).run()
     finally:
         remove_audit_listener(db.session)
 
@@ -4474,7 +4459,7 @@ def test_import_writes_audit_row(
                 "path": "/api/v1/dataset/import/",
             },
         )
-        for old, new in [(None, span(9)), (span(9), span(8))]
+        for old, new in [(None, span_policy(9)), (span_policy(9), span_policy(8))]
     ]
 
 

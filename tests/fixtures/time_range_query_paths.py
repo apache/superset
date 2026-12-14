@@ -39,15 +39,6 @@ class SqlRanError(Exception):
     pass
 
 
-def policy(span: int | None = None, back: int | None = None) -> dict[str, Any] | None:
-    return {
-        "schema_version": 1,
-        "max_span": {"quantity": span, "time_grain": "P1D"} if span else None,
-        "max_look_back": {"quantity": back, "time_grain": "P1D"} if back else None,
-        "max_look_forward": None,
-    }
-
-
 def set_global(mocker: MockerFixture, limits: Any) -> None:
     mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": limits})
 
@@ -205,7 +196,6 @@ __all__ = [
     "json",
     "layout",
     "make_dataset",
-    "policy",
     "pytest",
     "saved_chart",
     "security_manager",

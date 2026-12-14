@@ -29,7 +29,7 @@ from superset import db
 from superset.commands.exceptions import ForbiddenError, ImportFailedError
 from superset.constants import PASSWORD_MASK
 from superset.utils import json
-from tests.fixtures.time_range_policy import set_limits_flag
+from tests.fixtures.time_range_policy import DEMO_GLOBAL, set_limits_flag
 from tests.unit_tests.conftest import with_feature_flags
 
 if TYPE_CHECKING:
@@ -1070,12 +1070,6 @@ def test_import_database_masked_encrypted_extra_not_revealed_on_host_change(
     assert encrypted["my_secret"] == PASSWORD_MASK
 
 
-DEMO_GLOBAL = {
-    "schema_version": 1,
-    "max_span": {"quantity": 12, "time_grain": "P1W"},
-    "max_look_back": {"quantity": 12, "time_grain": "P1M"},
-    "max_look_forward": {"quantity": 3, "time_grain": "P1M"},
-}
 DATASET_FILE = "datasets/imported_dataset.yaml"
 
 

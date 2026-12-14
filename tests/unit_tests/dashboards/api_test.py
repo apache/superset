@@ -26,7 +26,7 @@ from superset import db, security_manager
 from superset.commands.dashboard.exceptions import DashboardNotFoundError
 from superset.dashboards.schemas import DashboardGetResponseSchema
 from superset.utils import json
-from tests.fixtures.time_range_policy import set_limits_flag
+from tests.fixtures.time_range_policy import DEMO_GLOBAL, policy, set_limits_flag
 
 
 @pytest.fixture
@@ -637,7 +637,7 @@ def test_put_dashboard_with_a_unit_denylisted_after_the_save(
         )
 
     if limits_flag:
-        stored_limits = limits_policy((9, "P1W"))
+        stored_limits = policy((9, "P1W"))
         store(dashboard_for_put, stored_limits)
         db.session.commit()
         mocker.patch.dict(current_app.config, {"TIME_GRAIN_DENYLIST": ["P1W"]})
@@ -649,7 +649,7 @@ def test_put_dashboard_with_a_unit_denylisted_after_the_save(
         assert response.status_code == 200
         assert stored_policy(dashboard_for_put) == stored_limits
 
-        changed = limits_policy((8, "P1W"))
+        changed = policy((8, "P1W"))
         for response in (
             put(client, dashboard_for_put, changed),
             put(client, dashboard_for_put, changed, editors=[999999]),
@@ -665,7 +665,7 @@ def test_put_dashboard_with_a_unit_denylisted_after_the_save(
             assert response.status_code == 400
             assert response.json == {"message": unit_error}
 
-        response = put(client, dashboard_for_put, limits_policy((0, "P1D")))
+        response = put(client, dashboard_for_put, policy((0, "P1D")))
         assert response.status_code == 400
         assert list(response.json["message"]) == [f"{SPAN}.quantity"]
 
@@ -690,25 +690,6 @@ Rule = tuple[int, str]
 SPAN = "json_metadata.time_range_limits.max_span"
 LOOK_FORWARD = "json_metadata.time_range_limits.max_look_forward"
 ZERO_WINDOW = "Look-back and look-forward can't both be 0: no time range would fit."
-
-
-def limits_policy(
-    max_span: Rule | None = None,
-    max_look_back: Rule | None = None,
-    max_look_forward: Rule | None = None,
-) -> dict[str, Any]:
-    def rule(value: Rule | None) -> dict[str, Any] | None:
-        return None if value is None else {"quantity": value[0], "time_grain": value[1]}
-
-    return {
-        "schema_version": 1,
-        "max_span": rule(max_span),
-        "max_look_back": rule(max_look_back),
-        "max_look_forward": rule(max_look_forward),
-    }
-
-
-DEMO_GLOBAL = limits_policy((12, "P1W"), (12, "P1M"), (3, "P1M"))
 
 
 def set_global(mocker: MockerFixture, limits: Any) -> None:
@@ -762,12 +743,12 @@ def store(dashboard: Any, limits: Any) -> None:
 def test_put_dashboard_must_be_stricter_than_the_global(
     saved_dashboard: Any, client: Any, full_api_access: None, limits_on: None
 ) -> None:
-    allowed = limits_policy((9, "P1W"))
+    allowed = policy((9, "P1W"))
     assert put(client, saved_dashboard, allowed).status_code == 200
     assert stored_policy(saved_dashboard) == allowed
 
     for looser in ((13, "P1W"), (3, "P1M"), (2017, "PT1H")):
-        response = put(client, saved_dashboard, limits_policy(looser))
+        response = put(client, saved_dashboard, policy(looser))
         assert response.status_code == 422
         assert response.json == {
             "message": {
@@ -776,11 +757,11 @@ def test_put_dashboard_must_be_stricter_than_the_global(
         }
         assert stored_policy(saved_dashboard) == allowed
 
-    hours = limits_policy((72, "PT1H"))
+    hours = policy((72, "PT1H"))
     assert put(client, saved_dashboard, hours).status_code == 200
     assert stored_policy(saved_dashboard) == hours
 
-    other_unit = limits_policy((2, "P1M"))
+    other_unit = policy((2, "P1M"))
     assert put(client, saved_dashboard, other_unit).status_code == 200
     assert stored_policy(saved_dashboard) == other_unit
 
@@ -792,9 +773,9 @@ def test_put_dashboard_after_the_global_got_stricter(
     limits_on: None,
     mocker: MockerFixture,
 ) -> None:
-    saved = limits_policy((9, "P1W"))
+    saved = policy((9, "P1W"))
     assert put(client, saved_dashboard, saved).status_code == 200
-    set_global(mocker, limits_policy((2, "P1M")))
+    set_global(mocker, policy((2, "P1M")))
 
     shuffled = {key: saved[key] for key in reversed(list(saved))}
     shuffled["max_span"] = {"time_grain": "P1W", "quantity": 9}
@@ -803,7 +784,7 @@ def test_put_dashboard_after_the_global_got_stricter(
     assert stored_policy(saved_dashboard) == saved
     assert saved_dashboard.dashboard_title == "renamed"
 
-    response = put(client, saved_dashboard, limits_policy((10, "P1W")))
+    response = put(client, saved_dashboard, policy((10, "P1W")))
     assert response.status_code == 422
     assert response.json == {
         "message": {
@@ -813,10 +794,10 @@ def test_put_dashboard_after_the_global_got_stricter(
     assert stored_policy(saved_dashboard) == saved
 
     for limits in (
-        limits_policy(),
+        policy(),
         None,
-        limits_policy((1, "P1M")),
-        limits_policy((8, "P1W")),
+        policy((1, "P1M")),
+        policy((8, "P1W")),
     ):
         assert put(client, saved_dashboard, limits).status_code == 200
         assert stored_policy(saved_dashboard) == limits
@@ -838,7 +819,7 @@ def test_post_dashboard_must_be_stricter_than_the_global(
 ) -> None:
     from superset.models.dashboard import Dashboard
 
-    response = post(client, limits_policy((13, "P1W")))
+    response = post(client, policy((13, "P1W")))
     assert response.status_code == 422
     assert response.json == {
         "message": {
@@ -847,7 +828,7 @@ def test_post_dashboard_must_be_stricter_than_the_global(
     }
     assert db.session.query(Dashboard).count() == 1
 
-    allowed = limits_policy((12, "P1W"), (1, "P1M"))
+    allowed = policy((12, "P1W"), (1, "P1M"))
     response = post(client, allowed)
     assert response.status_code == 201
     created = db.session.get(Dashboard, response.json["id"])
@@ -1039,8 +1020,8 @@ def test_partial_writers_keep_the_override(
         "superset.commands.dashboard.update.security_manager.raise_for_editorship"
     )
     set_limits_flag(mocker, True)
-    set_global(mocker, limits_policy((2, "P1M")))
-    stale = limits_policy((9, "P1W"))
+    set_global(mocker, policy((2, "P1M")))
+    stale = policy((9, "P1W"))
     store(saved_dashboard, stale)
     before = json.dumps(stored_policy(saved_dashboard))
 
@@ -1057,30 +1038,30 @@ def test_flag_off_accepts_looser_values(
     set_global(mocker, DEMO_GLOBAL)
 
     for limits in (
-        limits_policy((13, "P1W")),
-        limits_policy((2, "P1M")),
-        limits_policy(None, (0, "P1D"), (0, "PT1H")),
+        policy((13, "P1W")),
+        policy((2, "P1M")),
+        policy(None, (0, "P1D"), (0, "PT1H")),
     ):
         assert put(client, saved_dashboard, limits).status_code == 200
         assert stored_policy(saved_dashboard) == limits
-    response = post(client, limits_policy((13, "P1W")))
+    response = post(client, policy((13, "P1W")))
     assert response.status_code == 201
 
-    unknown_unit = limits_policy((9, "tomorrow"))
+    unknown_unit = policy((9, "tomorrow"))
     assert put(client, saved_dashboard, unknown_unit).status_code == 200
     assert stored_policy(saved_dashboard) == unknown_unit
-    bad_policies: list[Any] = [limits_policy((0, "P1W")), []]
+    bad_policies: list[Any] = [policy((0, "P1W")), []]
     for bad in bad_policies:
         assert put(client, saved_dashboard, bad).status_code == 400
         assert stored_policy(saved_dashboard) == unknown_unit
-    assert post(client, limits_policy((0, "P1W"))).status_code == 400
+    assert post(client, policy((0, "P1W"))).status_code == 400
 
 
 # With P1W denylisted, each of these globals is unusable, for the reason given.
 BAD_GLOBALS = [
     ({}, {"source": "global", "field": "max_look_back"}),
-    (limits_policy(None, (0, "P1D"), (0, "P1D")), {"source": "global"}),
-    (limits_policy((12, "P1W")), {"source": "global", "field": "max_span.time_grain"}),
+    (policy(None, (0, "P1D"), (0, "P1D")), {"source": "global"}),
+    (policy((12, "P1W")), {"source": "global", "field": "max_span.time_grain"}),
 ]
 BAD_GLOBAL_IDS = ["empty", "zero-zero", "denylisted"]
 
@@ -1101,7 +1082,7 @@ def test_bad_global_is_a_503(
     set_limits_flag(mocker, True)
     set_global(mocker, global_policy)
     mocker.patch.dict(current_app.config, {"TIME_GRAIN_DENYLIST": ["P1W"]})
-    limits = limits_policy((1, "P1D"))
+    limits = policy((1, "P1D"))
 
     for response in (
         put(client, saved_dashboard, limits),
@@ -1155,7 +1136,7 @@ def test_bad_global_only_blocks_a_changed_policy(
 ) -> None:
     from flask import current_app
 
-    stored = limits_policy((9, "P1D"), (2, "P1M"))
+    stored = policy((9, "P1D"), (2, "P1M"))
     store(saved_dashboard, stored)
     db.session.commit()
     set_limits_flag(mocker, True)
@@ -1167,7 +1148,7 @@ def test_bad_global_only_blocks_a_changed_policy(
     db.session.refresh(saved_dashboard)
     assert saved_dashboard.dashboard_title == "renamed"
 
-    for changed in (limits_policy((8, "P1D"), (2, "P1M")), limits_policy((9, "P1D"))):
+    for changed in (policy((8, "P1D"), (2, "P1M")), policy((9, "P1D"))):
         response = put(client, saved_dashboard, changed, dashboard_title="other")
         assert response.status_code == 503
         assert response.json["errors"][0]["extra"]["reason_code"] == (
@@ -1186,12 +1167,12 @@ def test_dashboard_writes_with_a_denylisted_unit_and_the_flag_off(
     from flask import current_app
 
     set_limits_flag(mocker, False)
-    stored = limits_policy((9, "P1W"))
+    stored = policy((9, "P1W"))
     store(saved_dashboard, stored)
     db.session.commit()
     mocker.patch.dict(current_app.config, {"TIME_GRAIN_DENYLIST": ["P1W"]})
 
-    changed = limits_policy((8, "P1W"))
+    changed = policy((8, "P1W"))
     assert put(client, saved_dashboard, changed).status_code == 200
     assert stored_policy(saved_dashboard) == changed
     assert post(client, changed).status_code == 201
@@ -1204,7 +1185,7 @@ def test_dashboard_writes_with_a_denylisted_unit_and_the_flag_off(
 @pytest.mark.parametrize(
     ("limits", "key"),
     [
-        (limits_policy((0, "P1D")), f"{SPAN}.quantity"),
+        (policy((0, "P1D")), f"{SPAN}.quantity"),
         ({"max_span": None}, "json_metadata.time_range_limits.max_look_back"),
         ([], "json_metadata.time_range_limits"),
     ],

@@ -34,6 +34,7 @@ from superset.commands.dashboard.exceptions import (
 from superset.models.dashboard import Dashboard
 from superset.time_range_limits.adjustments import TimeRangeAdjustmentsRequiredError
 from superset.utils import json
+from tests.fixtures.time_range_policy import span_policy
 from tests.unit_tests.conftest import with_feature_flags
 
 
@@ -100,7 +101,7 @@ def stale_source(session: Session, default: str = "No filter") -> Dashboard:
         dashboard_title="Source",
         json_metadata=json.dumps(
             {
-                "time_range_limits": span(20),
+                "time_range_limits": span_policy(20),
                 "native_filter_configuration": [
                     {
                         "id": "NATIVE_FILTER-time",
@@ -115,15 +116,6 @@ def stale_source(session: Session, default: str = "No filter") -> Dashboard:
     session.add(source)
     session.commit()
     return source
-
-
-def span(weeks: int) -> dict[str, Any]:
-    return {
-        "schema_version": 1,
-        "max_span": {"quantity": weeks, "time_grain": "P1W"},
-        "max_look_back": None,
-        "max_look_forward": None,
-    }
 
 
 COPY_DATA = {"dashboard_title": "Copy", "json_metadata": json.dumps({"positions": {}})}
@@ -165,7 +157,7 @@ def test_copy_dashboard_asks_before_adjusting_time_ranges(
     source = stale_source(session)
     before = source.json_metadata
     expected = copy_adjustments(source)
-    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": span(12)})
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": span_policy(12)})
     mocker.patch.object(security_manager, "is_editor", return_value=True)
 
     with pytest.raises(TimeRangeAdjustmentsRequiredError) as excinfo:
@@ -194,7 +186,7 @@ def test_copy_dashboard_asks_again_when_the_changes_differ_from_the_preview(
 ) -> None:
     source = stale_source(session)
     mocker.patch.object(security_manager, "is_editor", return_value=True)
-    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": span(12)})
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": span_policy(12)})
     with pytest.raises(TimeRangeAdjustmentsRequiredError) as preview:
         CopyDashboardCommand(source, COPY_DATA).run()
     agreed = {
@@ -203,7 +195,7 @@ def test_copy_dashboard_asks_again_when_the_changes_differ_from_the_preview(
         "time_range_adjustments_fingerprint": preview.value.fingerprint,
     }
 
-    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": span(10)})
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": span_policy(10)})
     with pytest.raises(TimeRangeAdjustmentsRequiredError) as again:
         CopyDashboardCommand(session.query(Dashboard).one(), agreed).run()
 
@@ -240,7 +232,7 @@ def test_copy_dashboard_replaces_a_fixed_default_with_a_rolling_range(
     length, listed with its old dates, and saved exactly as listed."""
     source = stale_source(session, FIXED_PERIOD)
     mocker.patch.object(security_manager, "is_editor", return_value=True)
-    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": span(12)})
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": span_policy(12)})
 
     with pytest.raises(TimeRangeAdjustmentsRequiredError) as preview:
         CopyDashboardCommand(source, COPY_DATA).run()
@@ -371,7 +363,7 @@ def test_copy_dashboard_flag_off_ignores_a_fingerprint(
         },
     ).run()
 
-    assert copied.params_dict["time_range_limits"] == span(20)
+    assert copied.params_dict["time_range_limits"] == span_policy(20)
 
 
 @with_feature_flags(TIME_RANGE_LIMITS=True)
@@ -410,7 +402,7 @@ def test_copy_dashboard_asks_again_for_an_unknown_fingerprint(
 ) -> None:
     source = stale_source(session)
     mocker.patch.object(security_manager, "is_editor", return_value=True)
-    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": span(12)})
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": span_policy(12)})
     with pytest.raises(TimeRangeAdjustmentsRequiredError) as preview:
         CopyDashboardCommand(source, COPY_DATA).run()
 
@@ -434,12 +426,12 @@ def test_copy_dashboard_that_fits_copies_without_asking(
     session: Session, mocker: MockerFixture
 ) -> None:
     source = stale_source(session, "Last week")
-    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": span(20)})
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": span_policy(20)})
     mocker.patch.object(security_manager, "is_editor", return_value=True)
 
     copied = CopyDashboardCommand(source, COPY_DATA).run()
 
-    assert copied.params_dict["time_range_limits"] == span(20)
+    assert copied.params_dict["time_range_limits"] == span_policy(20)
     mask = copied.params_dict["native_filter_configuration"][0]["defaultDataMask"]
     assert mask["filterState"]["value"] == "Last week"
 
@@ -449,12 +441,12 @@ def test_copy_dashboard_flag_off_copies_stale_ranges_unchanged(
     session: Session, mocker: MockerFixture
 ) -> None:
     source = stale_source(session)
-    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": span(12)})
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": span_policy(12)})
     mocker.patch.object(security_manager, "is_editor", return_value=True)
 
     copied = CopyDashboardCommand(source, COPY_DATA).run()
 
-    assert copied.params_dict["time_range_limits"] == span(20)
+    assert copied.params_dict["time_range_limits"] == span_policy(20)
     mask = copied.params_dict["native_filter_configuration"][0]["defaultDataMask"]
     assert mask == {"filterState": {"value": "No filter"}}
 
