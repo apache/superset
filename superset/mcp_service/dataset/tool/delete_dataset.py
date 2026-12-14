@@ -101,11 +101,11 @@ def _count_affected_objects(dataset_id: int) -> tuple[int, int]:
 async def delete_dataset(
     request: DeleteDatasetRequest, ctx: Context
 ) -> DeleteDatasetResponse:
-    """Confirm SOFT_DELETE is on before archiving a dataset.
+    """Delete a saved dataset.
 
-    If off, deletion is permanent. Soft delete moves it to Recently archived
-    (trash). On success, soft_deleted is true for archives and false for
-    permanent deletes.
+    Confirm SOFT_DELETE is on to archive. If unsure, ask the user.
+    If off, deletion is permanent. On success, soft_deleted is true for
+    soft deletes to Recently archived (trash), false otherwise.
 
     Identify the dataset by numeric ID or UUID string (NOT table name).
     The caller must be an editor of the dataset (owners and Admins qualify).

@@ -723,7 +723,11 @@ async def test_archive_guidance_in_tool_discovery(kind: str) -> None:
         assert "Recently archived" in description
         assert "trash" in description
     assert "Confirm SOFT_DELETE is on" in delete
-    assert "permanent" in delete
+    assert "ask the user" in delete
+    assert "If off, deletion is permanent" in delete
+    if kind == "dashboard":
+        assert "ID, UUID or slug" in delete
+        assert "managed_externally=True" in delete
     assert "permanent" in restore.lower()
     assert "soft_deleted" in delete
 
