@@ -21,6 +21,7 @@ import {
   fireEvent,
   render,
   screen,
+  selectOption,
   waitFor,
 } from 'spec/helpers/testing-library';
 import { MemoryRouter } from 'react-router-dom';
@@ -118,4 +119,38 @@ test('deletes a canvas after confirmation', async () => {
       }),
     ).toHaveLength(1),
   );
+});
+
+test('shares a canvas by setting its editors from the list row', async () => {
+  // Re-register from scratch: the shared setup answers every related/* call
+  // with an empty result, which would leave the picker with no option.
+  fetchMock.removeRoutes();
+  fetchMock.get('glob:*/api/v1/canvas/_info*', {
+    permissions: ['can_write'],
+  });
+  fetchMock.get('glob:*/api/v1/canvas/?*', { result: canvases, count: 2 });
+  fetchMock.get('glob:*/api/v1/canvas/related/editors*', {
+    count: 1,
+    result: [{ value: 7, text: 'Alice', extra: { type: 1, active: true } }],
+  });
+  fetchMock.get('glob:*/api/v1/canvas/related/*', { count: 0, result: [] });
+  fetchMock.put('glob:*/api/v1/canvas/0', { result: {} });
+  renderList();
+
+  const [shareButton] = await screen.findAllByTestId('share-action');
+  fireEvent.click(shareButton);
+
+  expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  await selectOption('Alice', 'Editors');
+  fireEvent.click(await screen.findByTestId('modal-confirm-button'));
+
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls('glob:*/api/v1/canvas/0', { method: 'PUT' }),
+    ).toHaveLength(1),
+  );
+  const [call] = fetchMock.callHistory.calls('glob:*/api/v1/canvas/0', {
+    method: 'PUT',
+  });
+  expect(JSON.parse(call.options.body as string)).toEqual({ editors: [7] });
 });

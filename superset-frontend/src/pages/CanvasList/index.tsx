@@ -44,6 +44,7 @@ import {
 } from 'src/components';
 import { QueryObjectColumns } from 'src/views/CRUD/types';
 import { CanvasObject } from 'src/features/canvas/types';
+import CanvasShareModal from 'src/features/canvas/CanvasShareModal';
 
 const PAGE_SIZE = 25;
 
@@ -88,6 +89,7 @@ function CanvasList({
   const [canvasDeleting, setCanvasDeleting] = useState<CanvasObject | null>(
     null,
   );
+  const [canvasSharing, setCanvasSharing] = useState<CanvasObject | null>(null);
   const canWrite = hasPerm('can_write');
 
   const createCanvas = () => {
@@ -192,6 +194,13 @@ function CanvasList({
         Cell: ({ row: { original } }: any) => {
           const actions: ListViewActionProps[] = [
             {
+              label: 'share-action',
+              tooltip: t('Share canvas'),
+              placement: 'bottom',
+              icon: 'UserOutlined',
+              onClick: () => setCanvasSharing(original),
+            },
+            {
               label: 'delete-action',
               tooltip: t('Delete canvas'),
               placement: 'bottom',
@@ -277,6 +286,19 @@ function CanvasList({
           onHide={() => setCanvasDeleting(null)}
           open
           title={t('Delete canvas?')}
+        />
+      )}
+      {canvasSharing && (
+        <CanvasShareModal
+          addDangerToast={addDangerToast}
+          addSuccessToast={addSuccessToast}
+          canvasId={canvasSharing.id}
+          canvasTitle={canvasSharing.title}
+          editors={canvasSharing.editors}
+          viewers={canvasSharing.viewers}
+          onHide={() => setCanvasSharing(null)}
+          onSaved={refreshData}
+          show
         />
       )}
       <ConfirmStatusChange
