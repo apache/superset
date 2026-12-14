@@ -143,7 +143,7 @@ async def _deny_restore(
 async def restore_dataset(
     request: RestoreDatasetRequest, ctx: Context
 ) -> RestoreDatasetResponse:
-    """Restore a soft-deleted dataset from trash.
+    """Restore a soft-deleted dataset from Recently archived (trash).
 
     Identify the dataset by numeric ID or UUID string (NOT table name). Only
     datasets that were soft-deleted (moved to trash while the ``SOFT_DELETE``

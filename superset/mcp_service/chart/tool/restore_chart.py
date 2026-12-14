@@ -87,7 +87,7 @@ def _rollback() -> None:
 async def restore_chart(
     request: RestoreChartRequest, ctx: Context
 ) -> RestoreChartResponse:
-    """Restore a soft-deleted chart from trash.
+    """Restore a soft-deleted chart from Recently archived (trash).
 
     Identify the chart by numeric ID or UUID string (NOT chart name). Only
     charts that were soft-deleted (moved to trash while the ``SOFT_DELETE``

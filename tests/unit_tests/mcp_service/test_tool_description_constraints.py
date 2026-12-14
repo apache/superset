@@ -21,6 +21,7 @@ import inspect
 import re
 
 import pytest
+from fastmcp.tools import Tool
 
 from superset.mcp_service.app import mcp
 from superset.mcp_service.mcp_config import MCP_TOOL_SEARCH_CONFIG
@@ -705,3 +706,28 @@ async def test_dashboard_datasets_served_request_describes_lookup_and_caps() -> 
         assert cap["minimum"] == 0
         assert cap["maximum"] == maximum
         assert cap["default"] == maximum
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["chart", "dashboard", "dataset"])
+async def test_archive_guidance_in_tool_discovery(kind: str) -> None:
+    """Keep archive and permanent delete distinct in compact discovery."""
+    tools: dict[str, Tool] = {
+        tool.name: tool for tool in await mcp.list_tools(run_middleware=True)
+    }
+    delete: str = _truncate_description(tools[f"delete_{kind}"].description or "", 300)
+    restore: str = _truncate_description(
+        tools[f"restore_{kind}"].description or "", 300
+    )
+    for description in (delete, restore):
+        assert "Recently archived" in description
+        assert "trash" in description
+    assert "SOFT_DELETE" in delete
+    assert "permanent" in delete
+    assert "soft_deleted" in delete
+
+    listing: Tool = tools[f"list_{kind}s"]
+    schema: str = _schema_text(listing.to_mcp_tool().inputSchema)
+    assert "deleted_state" in schema
+    assert "Recently archived" in schema
+    assert "trash" in schema

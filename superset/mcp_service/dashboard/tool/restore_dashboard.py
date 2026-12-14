@@ -130,7 +130,7 @@ def _restore_error_type(ex: Exception) -> str:
 async def restore_dashboard(
     request: RestoreDashboardRequest, ctx: Context
 ) -> RestoreDashboardResponse:
-    """Restore a soft-deleted dashboard from trash.
+    """Restore a soft-deleted dashboard from Recently archived (trash).
 
     Externally managed dashboards refuse mutations with
     ``managed_externally=True``; do not retry or request more permissions.
