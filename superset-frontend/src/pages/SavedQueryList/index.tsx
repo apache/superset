@@ -544,7 +544,7 @@ function SavedQueryList({
               label: 'export-action',
               tooltip: t('Export query'),
               placement: 'bottom',
-              icon: 'UploadOutlined',
+              icon: 'DownloadOutlined',
               onClick: handleExport,
             },
             canDelete && {
