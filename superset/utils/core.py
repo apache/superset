@@ -2200,6 +2200,25 @@ def _process_datetime_column(
                 )
 
 
+def _apply_date_offset(series: pd.Series, offset: pd.DateOffset) -> pd.Series:
+    """Apply a calendar offset, tolerating DST gap/repeated-hour landings.
+
+    Tz-aware ``DateOffset`` arithmetic raises when a value lands in
+    the spring-forward gap or the repeated fall-back hour. Shifting
+    the wall-clock value and re-localizing moves gap values to the
+    first valid time and gives repeated-hour values the standard-time
+    occurrence, instead of failing the whole query.
+    """
+    try:
+        return series + offset
+    except ValueError:
+        tz = getattr(series.dtype, "tz", None)
+        if tz is None:
+            raise
+        shifted = series.dt.tz_localize(None) + offset
+        return shifted.dt.tz_localize(tz, nonexistent="shift_forward", ambiguous=False)
+
+
 def _shift_dttm_series(series: pd.Series, time_shift: str) -> pd.Series:
     """
     Shift a datetime series by a human-readable delta, per row.
@@ -2215,7 +2234,13 @@ def _shift_dttm_series(series: pd.Series, time_shift: str) -> pd.Series:
     "1 day" shift across a daylight-saving boundary spans 23 or 25
     elapsed hours rather than a fixed 24, again matching
     ``generate_join_column`` and the offset alignment paths. Sub-day
-    shifts remain fixed durations.
+    shifts remain fixed durations. A shift landing in the
+    spring-forward gap moves to the first valid time, and one landing
+    in the repeated fall-back hour takes the standard-time occurrence,
+    instead of failing the query. A bare phrase (``"1 month"``) shifts
+    forward: the direction is known here, unlike in
+    ``normalize_time_delta``, which stays strict for the comparison
+    join.
 
     Other constant phrases are applied per value through
     ``get_past_or_future``. Anchor phrases such as ``"yesterday"`` are
@@ -2235,10 +2260,23 @@ def _shift_dttm_series(series: pd.Series, time_shift: str) -> pd.Series:
     if not time_shift.strip():
         return series
 
+    # normalize_time_delta requires an ago/later suffix; the bare form
+    # is unambiguous here, where the shift direction is forward.
+    phrase = time_shift.strip()
+    if re.fullmatch(
+        r"[0-9]+\s+(?:second|minute|hour|day|week|month|quarter|year)s?",
+        phrase,
+        re.IGNORECASE,
+    ):
+        phrase = f"{phrase} later"
+
     try:
-        return series + pd.DateOffset(**normalize_time_delta(time_shift))
+        offset = pd.DateOffset(**normalize_time_delta(phrase))
     except TimeDeltaAmbiguousError:
-        pass
+        offset = None
+
+    if offset is not None:
+        return _apply_date_offset(series, offset)
 
     if not is_parseable_human_timedelta(time_shift):
         raise QueryObjectValidationError(f"Invalid time shift: {time_shift!r}")

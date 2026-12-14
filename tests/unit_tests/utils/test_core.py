@@ -559,6 +559,53 @@ def test_normalize_dttm_col_with_day_time_shift_across_dst() -> None:
     ]
 
 
+def test_normalize_dttm_col_with_day_time_shift_into_dst_gap() -> None:
+    """Shifts landing in the DST gap or repeated hour do not fail.
+
+    A "1 day" shift from 2024-03-09 02:30 lands on a wall-clock time
+    that does not exist in America/New_York, and one from
+    2024-11-02 01:30 lands in the repeated fall-back hour; plain
+    ``DateOffset`` arithmetic raises for both, failing the whole
+    query. The gap value moves forward to the first valid time and
+    the repeated-hour value takes the standard-time occurrence,
+    matching the 25-hour fall-back day; other rows are unchanged.
+    """
+    df = pd.DataFrame(
+        {
+            "date_col": pd.to_datetime(
+                ["2024-03-09 02:30:00", "2024-11-02 01:30:00", "2024-03-09 12:00:00"]
+            ).tz_localize("America/New_York")
+        }
+    )
+    dttm_cols = (
+        DateColumn(col_label="date_col", timestamp_format=None, time_shift="1 day"),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert [ts.strftime("%Y-%m-%d %H:%M %z") for ts in df["date_col"]] == [
+        "2024-03-10 03:00 -0400",
+        "2024-11-03 01:30 -0500",
+        "2024-03-10 12:00 -0400",
+    ]
+
+    # a month shift can land in the gap too
+    df = pd.DataFrame(
+        {
+            "date_col": pd.to_datetime(["2024-02-10 02:30:00"]).tz_localize(
+                "America/New_York"
+            )
+        }
+    )
+    dttm_cols = (
+        DateColumn(col_label="date_col", timestamp_format=None, time_shift="1 month"),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert df["date_col"][0].strftime("%Y-%m-%d %H:%M %z") == "2024-03-10 03:00 -0400"
+
+
 def test_normalize_dttm_col_with_constant_phrase_time_shift() -> None:
     """Constant phrases outside the ago/later form shift per row.
 
