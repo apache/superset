@@ -759,3 +759,25 @@ def test_measure_states_the_age_bound_of_the_cache_timeout(
 
     assert (result["cache_timeout"], result["max_age_s"]) == (timeout, max_age_s)
     assert any("at most" in note for note in result["notes"]) is bool(max_age_s)
+
+
+def test_measure_does_not_count_metadata_requests_as_hits(logs: Session) -> None:
+    add_events(logs, SINCE + timedelta(hours=1), 10, query_ms=[80.0])
+    # "View query" reads no data and never misses, as the chart data API logs it.
+    add_events(
+        logs,
+        SINCE + timedelta(hours=2),
+        6,
+        result_type="query",
+        result_format="json",
+        is_cached=[None],
+        cache_age_s=[None],
+        row_count=[None],
+        query_ms=[None],
+    )
+
+    after = measure("chart", 1, SINCE, 0, now=NOW)["after"]
+
+    assert (after["hits"], after["misses"], after["unknown"]) == (0, 10, 6)
+    assert after["hit_rate"] == 0.0
+    assert after["requests"] == 16

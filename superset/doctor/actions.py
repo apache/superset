@@ -472,7 +472,8 @@ def _window(
         if event.async_read_back:
             # Reads back a result an async task cached: neither a hit nor a miss.
             read_backs += 1
-        elif event.is_cached is None:
+        elif event.is_cached is None or not event.is_data:
+            # Metadata and text results read no data, so they never miss.
             unknown += 1
         elif event.is_cached:
             hits += 1

@@ -61,6 +61,12 @@ class ChartDataEvent(NamedTuple):
     query_ms: float | None
     # Seconds since the oldest cached result served was written, for hits.
     cache_age_s: float | None
+    # False for result types and formats that return metadata or text, not data.
+    is_data: bool = True
+
+
+# Result types that return metadata or SQL text, not data, so they never miss.
+NON_DATA_RESULT_TYPES = {"query", "columns", "timegrains"}
 
 
 def _is_true(value: Any) -> bool:
@@ -131,6 +137,8 @@ def parse_event(row: Any) -> ChartDataEvent:
         async_read_back=read_back,
         query_ms=ms,
         cache_age_s=age,
+        is_data=record.get("result_type") not in NON_DATA_RESULT_TYPES
+        and str(record.get("result_format") or "json").lower() == "json",
     )
 
 

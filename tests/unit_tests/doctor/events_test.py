@@ -185,3 +185,10 @@ def test_events_module_does_not_import_models_at_import_time() -> None:
         if isinstance(node, ast.ImportFrom) and node.module
     ]
     assert not [m for m in top_level if m.startswith("superset.models")]
+
+
+def test_is_data() -> None:
+    assert _event({"query_ms": [5]}).is_data is True
+    assert _event({"query_ms": [None], "result_type": "query"}).is_data is False
+    assert _event({"query_ms": [None], "result_format": "CSV"}).is_data is False
+    assert _event({"query_ms": [None], "result_format": "json"}).is_data is True
