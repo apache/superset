@@ -2768,6 +2768,22 @@ class SqlaTable(
                 extra=ex.error.extra,
             ) from ex
 
+    def _type_probed_adhoc_expression(
+        self, expression: str | None, native_type: str | None
+    ) -> ColumnElement:
+        """
+        Build the column for an adhoc expression whose type came from the probe.
+
+        A probed TIME expression reports a STRING generic type, but engines such
+        as PostgreSQL reject LIKE/ILIKE on it without a string cast. The TIME
+        type is carried on the expression, which is what the filter loop checks
+        for that cast. Other types keep an untyped column.
+        """
+        spec = self.db_engine_spec.get_column_spec(native_type) if native_type else None
+        if spec and isinstance(spec.sqla_type, sa.types.Time):
+            return literal_column(expression, type_=spec.sqla_type)
+        return literal_column(expression)
+
     def adhoc_column_to_sqla(  # pylint: disable=too-many-locals
         self,
         col: AdhocColumn,
@@ -2876,6 +2892,9 @@ class SqlaTable(
                 generic_type = col_desc[0].get("type_generic")
                 probed_type = col_desc[0].get("type")
                 native_type = str(probed_type) if probed_type is not None else None
+                sqla_column = self._type_probed_adhoc_expression(
+                    expression, native_type
+                )
 
         if is_dttm and has_timegrain:
             if (

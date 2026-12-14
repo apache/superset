@@ -328,7 +328,8 @@ test.each([null, undefined, '', 'XXXXXXXXXX'])(
     expect(input).toHaveValue(password ?? '');
     expect(screen.queryByText('anyOf-0')).not.toBeInTheDocument();
     expect(screen.queryByText('anyOf-1')).not.toBeInTheDocument();
-    expect(screen.getByText(passwordHelp)).toBeVisible();
+    // Optional help moves into the label tooltip.
+    expect(screen.queryByText(passwordHelp)).not.toBeInTheDocument();
     // The real auth union remains selectable.
     expect(screen.getByRole('radio', { name: 'Password' })).toBeInTheDocument();
     await waitFor(() => expect(onChange).toHaveBeenCalled());
@@ -357,7 +358,9 @@ test('PEM control preserves newlines and shows its shape and help', async () => 
   expect(input).toHaveAttribute('placeholder', pemPlaceholder);
   expect(input).toHaveAttribute('autoComplete', 'new-password');
   expect(screen.getByText(keyHelp)).toBeVisible();
-  expect(screen.getByText('User for this connection.')).toBeVisible();
+  expect(
+    screen.queryByText('User for this connection.'),
+  ).not.toBeInTheDocument();
   const value =
     '-----BEGIN PRIVATE KEY-----\nSYNTHETIC\n-----END PRIVATE KEY-----';
   fireEvent.change(input, { target: { value } });
@@ -391,4 +394,461 @@ test('saved masked key does not gain a PEM error or change its value', async () 
     'XXXXXXXXXX',
   );
   expect(onChange.mock.calls.at(-1)[0].errors).toEqual([]);
+});
+
+const renderForm = (
+  formSchema: JsonSchema,
+  data: Record<string, unknown> = {},
+) => {
+  const onChange = jest.fn();
+  const view = render(
+    <JsonForms
+      schema={formSchema}
+      uischema={buildUiSchema(formSchema)}
+      data={data}
+      renderers={renderers}
+      cells={cellRegistryEntries}
+      // The modal passes its form data so dynamic fields can check inputs.
+      config={{ formData: data }}
+      onChange={onChange}
+    />,
+  );
+  return { onChange, ...view };
+};
+
+test('a placeholder comes only from examples, never from the label', () => {
+  renderForm({
+    type: 'object',
+    properties: {
+      account: { type: 'string', title: 'Account', examples: ['abc123'] },
+      role: { type: 'string', title: 'Role' },
+    },
+  } as JsonSchema);
+  expect(screen.getByRole('textbox', { name: 'Account' })).toHaveAttribute(
+    'placeholder',
+    'e.g. abc123',
+  );
+  expect(screen.getByRole('textbox', { name: 'Role' })).toHaveAttribute(
+    'placeholder',
+    '',
+  );
+});
+
+test('bounded numbers use an input with a unit instead of a slider', async () => {
+  const { onChange } = renderForm(
+    {
+      type: 'object',
+      properties: {
+        timeout_seconds: {
+          type: 'integer',
+          title: 'Request timeout',
+          minimum: 1,
+          maximum: 60,
+          'x-unit': 'seconds',
+        },
+      },
+    } as JsonSchema,
+    { timeout_seconds: 30 },
+  );
+  expect(screen.queryByRole('slider')).not.toBeInTheDocument();
+  const input = screen.getByRole('spinbutton', { name: 'Request timeout' });
+  expect(input).toHaveValue('30');
+  expect(screen.getByText('seconds')).toBeInTheDocument();
+  fireEvent.change(input, { target: { value: '45' } });
+  await waitFor(() =>
+    expect(onChange.mock.calls.at(-1)[0].data.timeout_seconds).toBe(45),
+  );
+});
+
+test('an untouched number displays its default without adding configuration', async () => {
+  const { onChange } = renderForm({
+    type: 'object',
+    properties: {
+      timeout: { type: 'integer', title: 'Timeout', default: 30 },
+    },
+  } as JsonSchema);
+  expect(screen.getByRole('spinbutton', { name: 'Timeout' })).toHaveValue('30');
+  await waitFor(() => expect(onChange.mock.calls.at(-1)[0].data).toEqual({}));
+});
+
+test.each([
+  { type: 'integer' },
+  { type: ['integer', 'null'] },
+] satisfies JsonSchema[])(
+  'integer input rounds fractions for %j',
+  async integerSchema => {
+    const { onChange } = renderForm({
+      type: 'object',
+      properties: { limit: { ...integerSchema, title: 'Limit' } },
+    });
+    const input = screen.getByRole('spinbutton', { name: 'Limit' });
+    await userEvent.type(input, '2.5');
+    await userEvent.tab();
+    expect(input).toHaveValue('3');
+    await waitFor(() => {
+      expect(onChange.mock.calls.at(-1)[0].data).toEqual({ limit: 3 });
+      expect(onChange.mock.calls.at(-1)[0].errors).toEqual([]);
+    });
+  },
+);
+
+test.each([undefined, 45])(
+  'replacing a number with initial value %s does not reinsert its default',
+  async initialValue => {
+    const numberSchema: JsonSchema = {
+      type: 'object',
+      properties: {
+        timeout: { type: 'integer', title: 'Timeout', default: 30 },
+      },
+    };
+    const onChange = jest.fn();
+    function NumberForm() {
+      const [data, setData] = useState<Record<string, unknown>>(
+        initialValue === undefined ? {} : { timeout: initialValue },
+      );
+      return (
+        <JsonForms
+          schema={numberSchema}
+          uischema={buildUiSchema(numberSchema)}
+          data={data}
+          renderers={renderers}
+          cells={cellRegistryEntries}
+          onChange={change => {
+            setData(change.data);
+            onChange(change);
+          }}
+        />
+      );
+    }
+    render(<NumberForm />);
+    const input = screen.getByRole('spinbutton', { name: 'Timeout' });
+    expect(input).toHaveValue(String(initialValue ?? 30));
+    await userEvent.type(input, '{End}{Backspace}{Backspace}5', { delay: 50 });
+    expect(input).toHaveValue('5');
+    await waitFor(() =>
+      expect(onChange.mock.calls.at(-1)[0].data).toEqual({ timeout: 5 }),
+    );
+  },
+);
+
+test('clearing a nullable number stores null', async () => {
+  const { onChange } = renderForm(
+    {
+      type: 'object',
+      properties: {
+        limit: { type: ['integer', 'null'], title: 'Limit' },
+      },
+    } as JsonSchema,
+    { limit: 5 },
+  );
+  fireEvent.change(screen.getByRole('spinbutton', { name: 'Limit' }), {
+    target: { value: '' },
+  });
+  await waitFor(() =>
+    expect(onChange.mock.calls.at(-1)[0].data).toEqual({ limit: null }),
+  );
+});
+
+test('x-help-visible also shows help under a named-option select', () => {
+  renderForm({
+    type: 'object',
+    properties: {
+      region: {
+        type: 'string',
+        title: 'Region',
+        enum: ['a', 'b'],
+        'x-enumNames': ['Region A', 'Region B'],
+        description: 'Pick the region of your account.',
+        'x-help-visible': true,
+      },
+    },
+  } as JsonSchema);
+  expect(screen.getByText('Pick the region of your account.')).toBeVisible();
+});
+
+test('fields sharing an x-row render side by side', () => {
+  renderForm({
+    type: 'object',
+    properties: {
+      warehouse: { type: 'string', title: 'Warehouse', 'x-row': 'compute' },
+      role: { type: 'string', title: 'Role', 'x-row': 'compute' },
+    },
+  } as JsonSchema);
+  const rowOf = (name: string) =>
+    screen.getByRole('textbox', { name }).closest('.ant-col-sm-12')
+      ?.parentElement;
+  expect(rowOf('Warehouse')).toBeTruthy();
+  expect(rowOf('Warehouse')).toBe(rowOf('Role'));
+});
+
+test('x-hidden fields are not rendered but keep their stored value', async () => {
+  const { onChange } = renderForm(
+    {
+      type: 'object',
+      properties: {
+        token: { type: 'string', title: 'Token' },
+        max_pages: { type: 'integer', title: 'Max pages', 'x-hidden': true },
+      },
+    } as JsonSchema,
+    { token: 'synthetic', max_pages: 7 },
+  );
+  expect(
+    screen.queryByRole('spinbutton', { name: 'Max pages' }),
+  ).not.toBeInTheDocument();
+  fireEvent.change(screen.getByRole('textbox', { name: 'Token' }), {
+    target: { value: 'changed' },
+  });
+  await waitFor(() =>
+    expect(onChange.mock.calls.at(-1)[0].data).toEqual({
+      token: 'changed',
+      max_pages: 7,
+    }),
+  );
+});
+
+const advancedSchema = {
+  type: 'object',
+  properties: {
+    token: { type: 'string', title: 'Token' },
+    host: {
+      type: 'string',
+      title: 'Host',
+      minLength: 3,
+      'x-advanced': true,
+    },
+  },
+  required: ['token'],
+} as JsonSchema;
+
+test('advanced fields start collapsed and open on click', async () => {
+  renderForm(advancedSchema);
+  expect(screen.getByText('Advanced settings')).toBeVisible();
+  expect(screen.getByRole('textbox', { name: 'Token' })).toBeVisible();
+  expect(screen.queryByRole('textbox', { name: 'Host' })).toBeNull();
+  await userEvent.click(screen.getByText('Advanced settings'));
+  await waitFor(() =>
+    expect(screen.getByRole('textbox', { name: 'Host' })).toBeVisible(),
+  );
+});
+
+test('advanced settings open when one of their fields has an error', async () => {
+  render(
+    <JsonForms
+      schema={advancedSchema}
+      uischema={buildUiSchema(advancedSchema)}
+      data={{ token: 'synthetic', host: 'x' }}
+      renderers={renderers}
+      cells={cellRegistryEntries}
+      validationMode="ValidateAndShow"
+    />,
+  );
+  await waitFor(() =>
+    expect(screen.getByRole('textbox', { name: 'Host' })).toBeVisible(),
+  );
+});
+
+test('advanced settings open on an error even while errors are hidden', async () => {
+  // The modal disables saving while errors exist, so it never reaches
+  // ValidateAndShow with an error to show.
+  render(
+    <JsonForms
+      schema={advancedSchema}
+      uischema={buildUiSchema(advancedSchema)}
+      data={{ token: 'synthetic', host: 'x' }}
+      renderers={renderers}
+      cells={cellRegistryEntries}
+      validationMode="ValidateAndHide"
+    />,
+  );
+  await waitFor(() =>
+    expect(screen.getByRole('textbox', { name: 'Host' })).toBeVisible(),
+  );
+});
+
+test('advanced settings open for an error inside a nested advanced object', async () => {
+  const nestedSchema = {
+    type: 'object',
+    properties: {
+      token: { type: 'string', title: 'Token' },
+      proxy: {
+        type: 'object',
+        title: 'Proxy',
+        'x-advanced': true,
+        properties: { url: { type: 'string', title: 'URL' } },
+        required: ['url'],
+      },
+    },
+  } as JsonSchema;
+  render(
+    <JsonForms
+      schema={nestedSchema}
+      uischema={buildUiSchema(nestedSchema)}
+      data={{ token: 'synthetic', proxy: {} }}
+      renderers={renderers}
+      cells={cellRegistryEntries}
+    />,
+  );
+  await waitFor(() =>
+    expect(screen.getByRole('textbox', { name: 'URL' })).toBeVisible(),
+  );
+});
+
+test('a description that repeats the label shows no tooltip icon', () => {
+  renderForm({
+    type: 'object',
+    properties: {
+      username: {
+        type: 'string',
+        title: 'Username',
+        description: 'The username.',
+        'x-tooltip': false,
+      },
+      warehouse: {
+        type: 'string',
+        title: 'Warehouse',
+        description: 'Compute used to run queries.',
+      },
+    },
+  } as JsonSchema);
+  expect(screen.getAllByRole('img', { name: 'info-circle' })).toHaveLength(1);
+  expect(
+    screen.queryByText('Compute used to run queries.'),
+  ).not.toBeInTheDocument();
+});
+
+test.each([
+  { type: 'string' },
+  { type: 'string', enum: ['small', 'large'] },
+] satisfies JsonSchema[])(
+  'keyboard focus reaches help for %j',
+  async fieldSchema => {
+    renderForm({
+      type: 'object',
+      properties: {
+        warehouse: {
+          ...fieldSchema,
+          title: 'Warehouse',
+          description: 'Compute used to run queries.',
+        },
+      },
+    });
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    await userEvent.tab();
+    expect(screen.getByRole('img', { name: 'info-circle' })).toHaveFocus();
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'Compute used to run queries.',
+    );
+  },
+);
+
+test('x-help-visible keeps the description under the field', () => {
+  renderForm({
+    type: 'object',
+    properties: {
+      region: {
+        type: 'string',
+        title: 'Region',
+        description: 'Must match the region of your account.',
+        'x-help-visible': true,
+      },
+    },
+  } as JsonSchema);
+  expect(
+    screen.getByText('Must match the region of your account.'),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole('img', { name: 'info-circle' }),
+  ).not.toBeInTheDocument();
+});
+
+test('a discovered list waits as a disabled select until its inputs are filled', () => {
+  const pending = {
+    service_token: 'Enter a service token first',
+    account_id: 'Select an account first',
+  };
+  renderForm({
+    type: 'object',
+    properties: {
+      service_token: { type: 'string', title: 'Service token' },
+      account_id: {
+        type: 'string',
+        title: 'Account',
+        'x-dynamic': true,
+        'x-dependsOn': ['service_token'],
+        'x-pending': pending,
+      },
+      project_id: {
+        type: 'string',
+        title: 'Project',
+        'x-dynamic': true,
+        'x-dependsOn': ['service_token', 'account_id'],
+        'x-pending': pending,
+      },
+    },
+  } as JsonSchema);
+  expect(screen.getByRole('combobox', { name: 'Account' })).toBeDisabled();
+  expect(screen.getAllByText('Enter a service token first')).toHaveLength(2);
+  expect(
+    screen.queryByRole('textbox', { name: 'Account' }),
+  ).not.toBeInTheDocument();
+});
+
+test('a pending list keeps showing a stored value', () => {
+  renderForm(
+    {
+      type: 'object',
+      properties: {
+        service_token: { type: 'string', title: 'Service token' },
+        account_id: {
+          type: 'string',
+          title: 'Account',
+          'x-dynamic': true,
+          'x-dependsOn': ['service_token'],
+          'x-pending': { service_token: 'Enter a service token first' },
+        },
+      },
+    } as JsonSchema,
+    { account_id: 'acct_1' },
+  );
+  expect(screen.getByRole('combobox', { name: 'Account' })).toBeDisabled();
+  expect(screen.getByText('acct_1')).toBeInTheDocument();
+});
+
+test('a field never waits for its own value', () => {
+  renderForm({
+    type: 'object',
+    properties: {
+      mode: {
+        type: 'string',
+        title: 'Mode',
+        'x-dynamic': true,
+        'x-dependsOn': ['mode'],
+        'x-pending': { mode: 'Waiting' },
+      },
+    },
+  } as JsonSchema);
+  expect(screen.getByRole('textbox', { name: 'Mode' })).toBeEnabled();
+});
+
+test('a pending list names the first missing input', () => {
+  renderForm(
+    {
+      type: 'object',
+      properties: {
+        service_token: { type: 'string', title: 'Service token' },
+        project_id: {
+          type: 'string',
+          title: 'Project',
+          'x-dynamic': true,
+          'x-dependsOn': ['service_token', 'account_id'],
+          'x-pending': {
+            service_token: 'Enter a service token first',
+            account_id: 'Select an account first',
+          },
+        },
+      },
+    } as JsonSchema,
+    { service_token: 'synthetic' },
+  );
+  expect(screen.getByText('Select an account first')).toBeInTheDocument();
 });
