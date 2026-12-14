@@ -28,6 +28,39 @@ from tests.unit_tests.db_engine_specs.utils import assert_convert_dttm
 from tests.unit_tests.fixtures.common import dttm  # noqa: F401
 
 
+@pytest.mark.parametrize("minutes", [5, 10, 15, 30])
+def test_minute_time_grains(minutes: int) -> None:
+    """Minute grains bucket timestamps down to the start of the interval."""
+    from sqlalchemy import create_engine, text
+
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+
+    grain = f"PT{minutes}M"
+    assert grain in {item.duration for item in DuckDBEngineSpec.get_time_grains()}
+    expression = DuckDBEngineSpec.get_time_grain_expressions()[grain]
+
+    engine = create_engine("duckdb:///:memory:")
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT "  # noqa: S608
+                f"{expression.format(col='ts')} "
+                "FROM (VALUES "
+                "(TIMESTAMP '2024-03-15 10:37:42'), "
+                "(TIMESTAMP '2024-03-15 10:30:00'), "
+                "(NULL)"
+                ") AS t(ts)"
+            )
+        ).fetchall()
+
+    bucket = 37 - (37 % minutes)
+    assert rows == [
+        (datetime(2024, 3, 15, 10, bucket),),
+        (datetime(2024, 3, 15, 10, 30 - (30 % minutes)),),
+        (None,),
+    ]
+
+
 @pytest.mark.parametrize(
     "target_type,expected_result",
     [
