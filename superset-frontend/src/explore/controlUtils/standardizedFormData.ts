@@ -289,11 +289,33 @@ export class StandardizedFormData {
       };
     }
 
-    // refresh validator message
+    // refresh validator message against the target chart's form data, so a
+    // control that reads other controls' values sees the new chart's values
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     rv.controlsState = getControlsState(
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      { ...exploreState, controls: rv.controlsState } as any,
+      {
+        ...exploreState,
+        controls: rv.controlsState,
+        // Keep dashboard colour context and legacy time fields that the
+        // target's adhoc-filter initializer needs but may not have as controls.
+        form_data: {
+          ...Object.fromEntries(
+            Object.entries(exploreState.form_data ?? {}).filter(([key]) =>
+              [
+                'dashboard_color_scheme',
+                'label_colors',
+                'shared_label_colors',
+                'map_label_colors',
+                'color_namespace',
+                'granularity_sqla',
+                'time_range',
+              ].includes(key),
+            ),
+          ),
+          ...rv.formData,
+        },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       rv.formData as any,
     );
