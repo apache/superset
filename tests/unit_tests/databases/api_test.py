@@ -2764,6 +2764,58 @@ def test_table_metadata_shillelagh_error(
     assert response.status_code == 422
 
 
+def test_table_metadata_connection_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    An ``OperationalError`` that is a genuine connection failure must surface
+    as a curated 422, not an unhandled 500.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    database = mocker.MagicMock()
+    database.backend = "postgresql"
+    database.db_engine_spec.get_table_metadata.side_effect = OperationalError(
+        "connection failed",
+        None,
+        Exception("could not connect to server: Connection refused"),
+    )
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 422
+    assert "Unable to connect to the database" in response.json["message"]
+
+
+def test_table_metadata_query_level_operational_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    An ``OperationalError`` that is a query-level failure (not a connection
+    failure) must not get the curated connection message; it falls through to
+    the reflection-failure response.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    database = mocker.MagicMock()
+    database.backend = "sqlite"
+    database.db_engine_spec.get_table_metadata.side_effect = OperationalError(
+        "select", None, Exception("no such column: foo")
+    )
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 422
+    assert "Unable to connect to the database" not in response.json["message"]
+    assert "no such column" in response.json["message"]
+
+
 def test_table_metadata_no_table(
     mocker: MockerFixture,
     client: Any,
@@ -4455,6 +4507,145 @@ def test_connection_parses_encrypted_extra_once(
     paths.assert_called_once()
     expirations.assert_called_once()
     assert paths.call_args.args[0] is expirations.call_args.args[0]
+
+
+def test_event_log_never_records_a_secret_typed_into_a_database_update(
+    mocker: MockerFixture,
+    session: Session,
+    client: FlaskClient,
+    full_api_access: None,
+) -> None:
+    """
+    The Action Log keeps the request payload, so it must not keep the secrets in it.
+
+    Modelled on the route-level test in apache/superset#45353 (Hugh A Miles II).
+    """
+    from superset.databases.api import DatabaseRestApi
+    from superset.models.core import Database
+
+    canary = "CANARY-put-secret-4c1d"
+    mocker.patch.object(DatabaseRestApi.datamodel, "_session", session)
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    event_log = mocker.patch("superset.utils.log.DBEventLogger.log")
+    mocker.patch("superset.commands.database.update.SyncPermissionsCommand.run")
+    mocker.patch("superset.commands.database.update.get_username", return_value="admin")
+    mocker.patch.object(Database, "get_default_catalog", return_value=None)
+    database = Database(
+        database_name="test_database", sqlalchemy_uri="sqlite://", encrypted_extra="{}"
+    )
+    session.add(database)
+    session.commit()
+
+    response = client.put(
+        f"/api/v1/database/{database.id}",
+        json={
+            "masked_encrypted_extra": json.dumps(
+                {"oauth2_client_info": {"id": "client", "secret": canary}}
+            )
+        },
+    )
+
+    assert response.status_code == 200, response.json
+    assert event_log.called
+    assert canary not in str(event_log.call_args_list)
+
+
+@pytest.mark.parametrize("path", ["test_connection/", "validate_parameters/"])
+def test_event_log_never_records_secrets_from_connection_test_and_validation(
+    mocker: MockerFixture,
+    client: FlaskClient,
+    full_api_access: None,
+    path: str,
+) -> None:
+    """The routes that take a connection form do not log what was typed into it."""
+    canaries = {
+        "password": "CANARY-route-pw-1a2b",
+        "key": "CANARY-route-key-3c4d",
+        "key_password": "CANARY-route-keypw-5e6f",
+    }
+    event_log = mocker.patch("superset.utils.log.DBEventLogger.log")
+    mocker.patch("superset.databases.api.TestConnectionDatabaseCommand")
+    mocker.patch("superset.databases.api.ValidateDatabaseParametersCommand")
+
+    response = client.post(
+        f"/api/v1/database/{path}",
+        json={
+            "database_name": "invented-db",
+            "engine": "postgresql",
+            "configuration_method": "dynamic_form",
+            "sqlalchemy_uri": f"postgresql://someuser:{canaries['password']}@db.invalid/app",
+            "parameters": {
+                "username": "invented-user",
+                "password": canaries["password"],
+                "host": "db.invalid",
+                "port": 5432,
+                "database": "app",
+            },
+            "ssh_tunnel": {
+                "password": canaries["password"],
+                "private_key": canaries["key"],
+                "private_key_password": canaries["key_password"],
+            },
+        },
+    )
+
+    assert response.status_code == 200, response.json
+    assert event_log.called
+    logged = str(event_log.call_args_list)
+    leaked = [canary for canary in canaries.values() if canary in logged]
+    assert not leaked, leaked
+    assert "invented-db" in logged
+    assert "postgresql" in logged
+
+
+def test_event_log_never_records_import_form_secrets(
+    mocker: MockerFixture,
+    client: FlaskClient,
+    full_api_access: None,
+) -> None:
+    """The import route logs none of the secrets typed into its form fields."""
+    canaries = {
+        "passwords": "CANARY-import-pw-1a",
+        "ssh_tunnel_passwords": "CANARY-import-sshpw-2b",
+        "ssh_tunnel_private_keys": "CANARY-import-sshkey-3c",
+        "ssh_tunnel_private_key_passwords": "CANARY-import-sshkeypw-4d",
+        "encrypted_extra_secrets": "CANARY-import-extra-5e",
+    }
+    event_log = mocker.patch("superset.utils.log.DBEventLogger.log")
+    mocker.patch("superset.databases.api.is_zipfile", return_value=True)
+    mocker.patch("superset.databases.api.open_import_bundle")
+    mocker.patch(
+        "superset.databases.api.get_contents_from_bundle",
+        return_value={
+            "metadata.yaml": yaml.safe_dump(
+                {
+                    "version": "1.0.0",
+                    "type": "Database",
+                    "timestamp": "2021-01-01T00:00:00Z",
+                }
+            )
+        },
+    )
+    command = mocker.patch("superset.databases.api.ImportDatabasesCommand")
+    command.return_value.warnings = []
+
+    response = client.post(
+        "/api/v1/database/import/",
+        data={
+            "formData": (BytesIO(b"test"), "test.zip"),
+            **{
+                name: json.dumps({"databases/invented.yaml": canary})
+                for name, canary in canaries.items()
+            },
+        },
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200, response.json
+    assert event_log.called
+    logged = str(event_log.call_args_list)
+    leaked = [canary for canary in canaries.values() if canary in logged]
+    assert not leaked, leaked
 
 
 @pytest.mark.parametrize(
