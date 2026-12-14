@@ -64,20 +64,13 @@ async def _call(
     logger: Any = None,
     stats: dict[str, Any] | None = None,
     valid: bool = True,
-    semantic_view_valid: bool = True,
 ) -> tuple[dict[str, Any], MagicMock]:
     validation = MagicMock(is_valid=valid, error=None if valid else "no access")
-    view_validation = MagicMock(
-        is_valid=semantic_view_valid, error=None if semantic_view_valid else "no view"
-    )
     security_manager = MagicMock()
     security_manager.is_admin.return_value = admin
     with (
         patch.object(_mod, "_find_chart_by_identifier", return_value=chart),
-        patch.object(_mod, "validate_chart_dataset", return_value=validation),
-        patch.object(
-            _mod, "validate_chart_semantic_view", return_value=view_validation
-        ),
+        patch.object(_mod, "check_chart_data_access", return_value=validation),
         patch.object(_mod, "event_logger", logger or MagicMock(spec=DBEventLogger)),
         patch.object(
             _mod.chart_cache_stats,
@@ -191,9 +184,6 @@ async def test_semantic_view_chart_uses_its_own_view() -> None:
     chart.datasource = None
     chart.semantic_view.cache_timeout = 120
 
-    # A SQL dataset with the same id is not consulted, for access or timeout.
-    data, _ = await _call(chart, valid=False)
+    # The timeout comes from the view, not from a SQL dataset with the same id.
+    data, _ = await _call(chart)
     assert (data["cache_timeout"], data["cache_timeout_source"]) == (120, "dataset")
-
-    hidden, _ = await _call(chart, semantic_view_valid=False)
-    assert hidden["error_type"] == "DatasetNotAccessible"

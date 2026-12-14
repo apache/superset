@@ -28,7 +28,7 @@ from superset.utils import json
 
 CHART_DATA_ACTION = "ChartDataRestApi.data"
 # Newest log ids scanned. The logs table has no index on action or slice_id,
-# so the id range bounds the scan the way superset/doctor/usage.py does.
+# so the id range bounds the scan.
 SCAN_CAP = 200_000
 
 
@@ -83,7 +83,7 @@ def summarize_chart_requests(
             continue
         if not isinstance(record, dict):
             continue
-        if record.get("async_read_back") is True:
+        if str(record.get("async_read_back")).lower() in {"true", "1"}:
             # The sync read of an async result (apache/superset PR #47176):
             # not a request, so it is neither a hit nor a miss. Rows from
             # before that PR are unmarked, so async hit rates are approximate.

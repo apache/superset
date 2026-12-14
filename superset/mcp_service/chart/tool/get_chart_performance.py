@@ -28,10 +28,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
 from superset.extensions import event_logger
-from superset.mcp_service.chart.chart_utils import (
-    validate_chart_dataset,
-    validate_chart_semantic_view,
-)
+from superset.mcp_service.auth import check_chart_data_access
 from superset.mcp_service.chart.schemas import (
     ChartError,
     ChartPerformance,
@@ -125,11 +122,7 @@ async def get_chart_performance(
         # datasource_id is only unique within a datasource_type, and
         # chart.datasource resolves SQL datasets only.
         is_semantic_view = chart.datasource_type == DatasourceType.SEMANTIC_VIEW.value
-        validation = (
-            validate_chart_semantic_view(chart.datasource_id)
-            if is_semantic_view
-            else validate_chart_dataset(chart.datasource_id, check_access=True)
-        )
+        validation = check_chart_data_access(chart)
         if not validation.is_valid:
             return ChartError(
                 error=validation.error or "Chart's dataset is not accessible.",
