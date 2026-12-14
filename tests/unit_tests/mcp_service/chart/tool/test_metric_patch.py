@@ -613,9 +613,10 @@ async def test_semantic_metric_tools_reject_ambiguous_display_names(
         env[key].assert_not_called()
 
 
-@pytest.mark.parametrize("tool", ["duplicate", "update"])
+@pytest.mark.parametrize("alias", ["Gross Margin", "GROSS_MARGIN"])
+@pytest.mark.parametrize("tool", ["generate", "duplicate", "update"])
 async def test_dataset_metric_alias_duplicates_fail_before_save(
-    metric_tool_env: dict[str, Any], tool: str
+    metric_tool_env: dict[str, Any], tool: str, alias: str, mocker: MockerFixture
 ) -> None:
     """Canonicalizing two aliases of one metric must not save a broken chart."""
     env = metric_tool_env
@@ -627,7 +628,13 @@ async def test_dataset_metric_alias_duplicates_fail_before_save(
             "metrics": ["Revenue"],
         }
     )
-    request = _semantic_metric_request(tool, "config", "Gross Margin")
+    request = _semantic_metric_request(tool, "config", alias)
+    if tool == "generate":
+        request = request.model_copy(update={"view_id": None, "dataset_id": 22})
+        env["modules"]["generate"] = importlib.import_module(
+            "superset.mcp_service.chart.tool.generate_chart"
+        )
+    generate_create = mocker.patch("superset.commands.chart.create.CreateChartCommand")
     assert isinstance(request.config, XYChartConfig)
     request.config.y.append(ColumnRef(name="gross_margin", saved_metric=True))
     response = await getattr(env["modules"][tool], f"{tool}_chart")(
@@ -635,18 +642,21 @@ async def test_dataset_metric_alias_duplicates_fail_before_save(
     )
     assert not response.success
     assert response.error is not None
+    assert response.error.error_code == "VALIDATION_ERROR"
     assert "Duplicate column/metric labels:" in response.error.details
+    generate_create.assert_not_called()
     for key in ("cache", "preview", "create", "update"):
         env[key].assert_not_called()
 
 
+@pytest.mark.parametrize("alias", ["Gross Margin", "GROSS_MARGIN"])
 @pytest.mark.parametrize("tool", ["generate", "duplicate", "update"])
 async def test_semantic_metric_alias_duplicates_fail_before_save(
-    semantic_metric_tool_env: dict[str, Any], tool: str
+    semantic_metric_tool_env: dict[str, Any], tool: str, alias: str
 ) -> None:
     """Semantic tool normalization errors retain an actionable duplicate diagnosis."""
     env = semantic_metric_tool_env
-    request = _semantic_metric_request(tool, "config", "Gross Margin")
+    request = _semantic_metric_request(tool, "config", alias)
     assert isinstance(request.config, XYChartConfig)
     request.config.y.append(ColumnRef(name="gross_margin", saved_metric=True))
     response = await getattr(env["modules"][tool], f"{tool}_chart")(
@@ -654,6 +664,7 @@ async def test_semantic_metric_alias_duplicates_fail_before_save(
     )
     assert not response.success
     assert response.error is not None
+    assert response.error.error_code == "VALIDATION_ERROR"
     assert "Duplicate column/metric labels:" in response.error.details
     for key in ("generate_create", "cache", "preview", "create", "update"):
         env[key].assert_not_called()

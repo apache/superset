@@ -304,7 +304,10 @@ async def test_semantic_mixed_limit_metric_display_name(key: str) -> None:
     assert content["form_data"][key] == "revenue"
 
 
-async def test_semantic_explore_duplicate_metric_aliases_fail_before_cache() -> None:
+@pytest.mark.parametrize("alias", ["Gross Margin", "REVENUE"])
+async def test_semantic_explore_duplicate_metric_aliases_fail_before_cache(
+    alias: str,
+) -> None:
     """Canonical duplicates report the label conflict rather than a generation error."""
     view = _mock_view()
     view.metrics[0].verbose_name = "Gross Margin"
@@ -312,7 +315,7 @@ async def test_semantic_explore_duplicate_metric_aliases_fail_before_cache() -> 
         **LINE_CONFIG,
         "y": [
             {"name": "revenue", "saved_metric": True},
-            {"name": "Gross Margin", "saved_metric": True},
+            {"name": alias, "saved_metric": True},
         ],
     }
     with (
@@ -322,6 +325,8 @@ async def test_semantic_explore_duplicate_metric_aliases_fail_before_cache() -> 
     ):
         content = await _call({"view_id": 1, "config": config})
     assert not content["success"]
+    assert content["url"] == ""
+    assert content["error"]["error_code"] == "VALIDATION_ERROR"
     assert "Duplicate column/metric labels:" in content["error"]["details"]
     permalink.assert_not_called()
     cache.assert_not_called()

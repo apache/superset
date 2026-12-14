@@ -268,11 +268,20 @@ async def generate_explore_link(  # noqa: C901
                 normalized_config = DatasetValidator.normalize_column_names(
                     config, request.dataset_id
                 )
+            except ValueError as ex:
+                return GenerateExploreLinkResponse(
+                    url="",
+                    form_data={},
+                    permalink_key=None,
+                    form_data_key=None,
+                    chart_type_label=None,
+                    error=DatasetValidator.normalization_error(ex),
+                    success=False,
+                )
             except (
                 ImportError,
                 AttributeError,
                 KeyError,
-                ValueError,
                 TypeError,
             ) as norm_err:
                 logger.warning(

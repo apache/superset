@@ -1650,4 +1650,20 @@ def test_dataset_pipeline_rejects_canonical_duplicate_labels() -> None:
         result = ValidationPipeline.validate_request_with_warnings(request.model_dump())
     assert not result.is_valid
     assert result.error is not None
+    assert result.error.error_code == "VALIDATION_ERROR"
     assert "Duplicate column/metric labels:" in result.error.details
+    assert "input_value" not in result.error.details
+    assert "errors.pydantic.dev" not in result.error.details
+
+
+def test_non_schema_normalization_error_uses_safe_error_response() -> None:
+    """Non-Pydantic failures have a stable code without leaking exception text."""
+    error = ValueError("private normalization failure")
+    with patch(
+        "superset.utils.error_sanitization.is_sanitization_required", return_value=False
+    ):
+        response = DatasetValidator.normalization_error(error)
+    assert response.error_code == "CHART_NORMALIZATION_ERROR"
+    assert response.error_type == "chart_normalization_error"
+    assert "private normalization failure" not in response.details
+    assert response.suggestions

@@ -134,7 +134,10 @@ class ValidationPipeline:
             # Canonicalize against the same authorized schema used by
             # validation. Ambiguous case-insensitive matches must fail rather
             # than silently selecting one dataset field.
-            from .dataset_validator import GanttSemanticNormalizationError
+            from .dataset_validator import (
+                DatasetValidator,
+                GanttSemanticNormalizationError,
+            )
 
             try:
                 normalized_request = ValidationPipeline._normalize_column_names(
@@ -167,6 +170,12 @@ class ValidationPipeline:
                         ],
                         error_code="GANTT_SEMANTIC_VALIDATION_ERROR",
                     ),
+                )
+            except ValidationError as ex:
+                return ValidationResult(
+                    is_valid=False,
+                    request=request,
+                    error=DatasetValidator.normalization_error(ex),
                 )
             except ValueError as ex:
                 return ValidationResult(
