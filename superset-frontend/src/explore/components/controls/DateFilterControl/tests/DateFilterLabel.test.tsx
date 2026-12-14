@@ -61,6 +61,8 @@ import {
   lookForwardFailure,
   mockTimeRangeCheck,
   noValidRangeFailure,
+  policy,
+  rule,
   spanFailure,
   spanLimits,
   unboundedFailure,
@@ -752,18 +754,6 @@ const PRESETS = [
   'Current year',
   'year to date',
 ];
-
-const rule = (quantity: number, timeGrain: string) => ({
-  quantity,
-  time_grain: timeGrain,
-});
-
-const policy = (rules: Partial<Policy> = {}): Policy => ({
-  max_span: null,
-  max_look_back: null,
-  max_look_forward: null,
-  ...rules,
-});
 
 const POLICY_A = policy({
   max_span: rule(3, 'P1M'),

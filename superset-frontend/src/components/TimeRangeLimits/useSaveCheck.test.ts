@@ -18,7 +18,8 @@
  */
 import { act, renderHook } from '@testing-library/react';
 import { SupersetClient } from '@superset-ui/core';
-import { Policy, Rule, SaveCheckResult } from 'src/utils/timeRangeLimits';
+import { Policy, SaveCheckResult } from 'src/utils/timeRangeLimits';
+import { policy, rule } from 'spec/helpers/timeRangeCheck';
 import useSaveCheck, {
   SAVE_CHECK_DELAY,
   SaveCheck,
@@ -35,18 +36,6 @@ import {
 } from './policyDraft';
 
 const ENDPOINT = '/api/v1/dashboard/26/time_range_limits/charts/';
-
-const rule = (quantity: number, timeGrain: string): Rule => ({
-  quantity,
-  time_grain: timeGrain,
-});
-
-const policy = (rules: Partial<Policy> = {}): Policy => ({
-  max_span: null,
-  max_look_back: null,
-  max_look_forward: null,
-  ...rules,
-});
 
 const days = (quantity: number) =>
   policyPayload(toDraft(policy({ max_span: rule(quantity, 'P1D') })));

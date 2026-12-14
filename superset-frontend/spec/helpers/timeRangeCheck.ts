@@ -25,6 +25,8 @@ import type {
   CheckLimit,
   LimitField,
   LimitReason,
+  Policy,
+  Rule,
 } from 'src/utils/timeRangeLimits';
 
 /*
@@ -32,6 +34,19 @@ import type {
  * time range gets the answer the test gives it, word for word. Nothing here
  * works out a limit; the server's own tests cover that.
  */
+
+export const rule = (quantity: number, timeGrain: string): Rule => ({
+  quantity,
+  time_grain: timeGrain,
+});
+
+/** A policy with only the rules given. */
+export const policy = (rules: Partial<Policy> = {}): Policy => ({
+  max_span: null,
+  max_look_back: null,
+  max_look_forward: null,
+  ...rules,
+});
 
 export const CHECK_ROUTE = 'glob:*/api/v1/time_range_limits/check/';
 

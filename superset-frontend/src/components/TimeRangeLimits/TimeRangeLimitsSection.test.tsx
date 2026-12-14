@@ -29,12 +29,12 @@ import {
   EffectiveRule,
   FieldErrors,
   Policy,
-  Rule,
   RuleName,
   SaveCheckChart,
   SaveCheckResult,
   Source,
 } from 'src/utils/timeRangeLimits';
+import { policy, rule } from 'spec/helpers/timeRangeCheck';
 import TimeRangeLimitsSection, {
   TimeRangeLimitsSectionProps,
 } from './TimeRangeLimitsSection';
@@ -42,18 +42,6 @@ import { toDraft, validateTimeRangeLimits } from './policyDraft';
 import { SaveCheck } from './useSaveCheck';
 
 jest.setTimeout(60000);
-
-const rule = (quantity: number, timeGrain: string): Rule => ({
-  quantity,
-  time_grain: timeGrain,
-});
-
-const policy = (rules: Partial<Policy> = {}): Policy => ({
-  max_span: null,
-  max_look_back: null,
-  max_look_forward: null,
-  ...rules,
-});
 
 const GRAINS = [
   { value: 'PT1H', label: 'Hour' },

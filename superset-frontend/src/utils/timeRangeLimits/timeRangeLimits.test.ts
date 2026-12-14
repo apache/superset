@@ -25,7 +25,9 @@ import {
   judged,
   lookBackFailure,
   mockTimeRangeCheck,
+  policy,
   rangeFailure,
+  rule,
   spanFailure,
   unboundedFailure,
 } from 'spec/helpers/timeRangeCheck';
@@ -47,25 +49,11 @@ import {
   describeFirstFailure,
   hasLimits,
   Level,
-  Policy,
-  Rule,
   ruleDescriptions,
   ruleLabels,
   ruleShapeErrors,
   tableDatasetId,
 } from '.';
-
-const rule = (quantity: number, timeGrain: string): Rule => ({
-  quantity,
-  time_grain: timeGrain,
-});
-
-const policy = (rules: Partial<Policy> = {}): Policy => ({
-  max_span: null,
-  max_look_back: null,
-  max_look_forward: null,
-  ...rules,
-});
 
 const POLICY_A = policy({
   max_span: rule(3, 'P1M'),
