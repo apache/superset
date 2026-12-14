@@ -1020,6 +1020,57 @@ def test_missing_dashboard_references_flags_deleted_active_tabs() -> None:
     assert "TAB-deleted" in missing[0]
 
 
+def test_missing_dashboard_references_ignores_active_tabs_under_a_list_anchor() -> None:
+    """A JSON-list anchor delivers per-tab permalinks that carry no activeTabs.
+
+    ``_get_tabs_urls`` builds each url with ``"activeTabs": None``, so a
+    deleted id there cannot change what is delivered and must not refuse the
+    run. Only the anchor ids that branch really uses are worth checking.
+    """
+    from superset.utils import json
+
+    report_schedule = _reference_report(
+        position_json='{"TAB-live": {}, "TAB-other": {}}',
+        anchor=json.dumps(["TAB-live", "TAB-other"]),
+        active_tabs=["TAB-live", "TAB-deleted"],
+    )
+
+    assert report_schedule.missing_dashboard_references() == []
+
+
+def test_missing_dashboard_references_flags_a_deleted_anchor_in_a_list() -> None:
+    """The anchor ids of that same branch are still checked."""
+    from superset.utils import json
+
+    report_schedule = _reference_report(
+        position_json='{"TAB-live": {}}',
+        anchor=json.dumps(["TAB-live", "TAB-deleted"]),
+    )
+
+    missing = report_schedule.missing_dashboard_references()
+
+    assert len(missing) == 1
+    assert "TAB-deleted" in missing[0]
+
+
+def test_missing_dashboard_references_flags_active_tabs_under_a_single_anchor() -> None:
+    """A bare-string anchor keeps activeTabs, so a deleted id there still counts.
+
+    That branch of ``get_dashboard_urls`` spreads the whole stored
+    ``dashboard_state`` into one permalink, activeTabs included.
+    """
+    report_schedule = _reference_report(
+        position_json='{"TAB-live": {}}',
+        anchor="TAB-live",
+        active_tabs=["TAB-live", "TAB-deleted"],
+    )
+
+    missing = report_schedule.missing_dashboard_references()
+
+    assert len(missing) == 1
+    assert "TAB-deleted" in missing[0]
+
+
 def test_missing_dashboard_references_passes_live_tabs() -> None:
     from superset.utils import json
 

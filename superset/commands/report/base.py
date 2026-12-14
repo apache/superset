@@ -419,29 +419,37 @@ class BaseReportScheduleCommand(BaseCommand):
                 )
             )
             return
-        active_tabs = dashboard_state.get("activeTabs") or []
-        invalid_tab_ids = set(active_tabs) - set(position_data.keys())
+        # ``position_json`` is nullable and only conventionally an object, so a
+        # valid-JSON layout can still parse to a list, ``None`` or a scalar.
+        # Reading tab ids off one of those raises, which this path turns into a
+        # 500 now that the plain list toggle reaches it. Treat an unreadable
+        # layout as "cannot tell" and leave the tab ids alone, matching
+        # ``ReportSchedule._live_tab_ids``, so the report stays repairable.
+        if isinstance(position_data, dict):
+            active_tabs = dashboard_state.get("activeTabs") or []
+            invalid_tab_ids = set(active_tabs) - set(position_data.keys())
 
-        if anchor := dashboard_state.get("anchor"):
-            try:
-                anchor_list: list[str] = json.loads(anchor)
-                if _invalid_tab_ids := set(anchor_list) - set(position_data.keys()):
-                    invalid_tab_ids.update(_invalid_tab_ids)
-            except (json.JSONDecodeError, TypeError):
-                # A non-string anchor (e.g. a list or dict) can never be a valid
-                # tab-id key and is unhashable, so record its string form instead
-                # of hashing the raw value in the membership test or set.add.
-                anchor_id = anchor if isinstance(anchor, str) else str(anchor)
-                if not isinstance(anchor, str) or anchor not in position_data:
-                    invalid_tab_ids.add(anchor_id)
+            if anchor := dashboard_state.get("anchor"):
+                try:
+                    anchor_list: list[str] = json.loads(anchor)
+                    if _invalid_tab_ids := set(anchor_list) - set(position_data.keys()):
+                        invalid_tab_ids.update(_invalid_tab_ids)
+                except (json.JSONDecodeError, TypeError):
+                    # A non-string anchor (e.g. a list or dict) can never be a
+                    # valid tab-id key and is unhashable, so record its string
+                    # form instead of hashing the raw value in the membership
+                    # test or set.add.
+                    anchor_id = anchor if isinstance(anchor, str) else str(anchor)
+                    if not isinstance(anchor, str) or anchor not in position_data:
+                        invalid_tab_ids.add(anchor_id)
 
-        if invalid_tab_ids:
-            exceptions.append(
-                ValidationError(
-                    _("Invalid tab ids: %(tab_ids)s", tab_ids=str(invalid_tab_ids)),
-                    "extra",
+            if invalid_tab_ids:
+                exceptions.append(
+                    ValidationError(
+                        _("Invalid tab ids: %(tab_ids)s", tab_ids=str(invalid_tab_ids)),
+                        "extra",
+                    )
                 )
-            )
 
         self._validate_native_filters(dashboard, dashboard_state, exceptions)
 
@@ -465,7 +473,12 @@ class BaseReportScheduleCommand(BaseCommand):
             return
 
         required_keys = {"nativeFilterId", "filterType", "columnName", "filterValues"}
-        valid_filter_ids: set[str] | None = None
+        # ``None`` means the live filter ids could not be read, which is treated
+        # as "cannot tell" rather than "nothing exists" — same contract as
+        # ``ReportSchedule._live_native_filter_ids``. ``metadata_read`` keeps the
+        # lookup lazy so unrelated shape errors still report first.
+        valid_filter_ids: set[Any] | None = None
+        metadata_read = False
 
         for idx, native_filter in enumerate(native_filters):
             if not isinstance(native_filter, dict):
@@ -516,7 +529,7 @@ class BaseReportScheduleCommand(BaseCommand):
                     )
                 )
                 continue
-            if valid_filter_ids is None:
+            if not metadata_read:
                 try:
                     json_metadata = json.loads(dashboard.json_metadata or "{}")
                 except json.JSONDecodeError:
@@ -530,12 +543,18 @@ class BaseReportScheduleCommand(BaseCommand):
                         )
                     )
                     break
-                valid_filter_ids = {
-                    f["id"]
-                    for f in json_metadata.get("native_filter_configuration") or []
-                    if "id" in f
-                }
-            if filter_id not in valid_filter_ids:
+                metadata_read = True
+                if isinstance(json_metadata, dict):
+                    configuration = (
+                        json_metadata.get("native_filter_configuration") or []
+                    )
+                    if isinstance(configuration, list):
+                        valid_filter_ids = {
+                            f["id"]
+                            for f in configuration
+                            if isinstance(f, dict) and "id" in f
+                        }
+            if valid_filter_ids is not None and filter_id not in valid_filter_ids:
                 exceptions.append(
                     ValidationError(
                         _(

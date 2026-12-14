@@ -738,6 +738,75 @@ def test_reenable_accepted_for_deleted_tab_while_tabs_flag_is_off(
     "superset.extensions.feature_flag_manager._feature_flags",
     {"ALERT_REPORT_TABS": True},
 )
+@pytest.mark.parametrize("position_json", ["[]", "null", '"a string"', "3"])
+def test_reenable_survives_a_non_object_dashboard_layout(
+    mocker: MockerFixture,
+    position_json: str,
+) -> None:
+    """A layout that is valid JSON but not an object must not 500 the toggle.
+
+    ``position_json`` is nullable and only conventionally an object, so
+    ``json.loads`` can hand back a list, ``None`` or a scalar. Reading tab ids
+    off that raises, and the plain list toggle now reaches this code, so a
+    filter-only report could no longer be switched on at all.
+    """
+    model = _stale_extra_model(mocker, active=False)
+    model.dashboard.position_json = position_json
+    model.extra["dashboard"]["nativeFilters"][0]["nativeFilterId"] = (
+        "NATIVE_FILTER-live"
+    )
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
+
+    cmd.validate()
+
+
+@patch.dict(
+    "superset.extensions.feature_flag_manager._feature_flags",
+    {"ALERT_REPORT_TABS": True},
+)
+@pytest.mark.parametrize("json_metadata", ["[]", "null", '"a string"'])
+def test_reenable_survives_non_object_dashboard_metadata(
+    mocker: MockerFixture,
+    json_metadata: str,
+) -> None:
+    """Dashboard metadata that is not an object must not 500 the toggle either."""
+    model = _stale_extra_model(mocker, active=False)
+    model.dashboard.json_metadata = json_metadata
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
+
+    cmd.validate()
+
+
+@patch.dict(
+    "superset.extensions.feature_flag_manager._feature_flags",
+    {"ALERT_REPORT_TABS": True},
+)
+def test_reenable_survives_non_object_filter_configuration_entries(
+    mocker: MockerFixture,
+) -> None:
+    """A non-object entry in native_filter_configuration must not 500 either."""
+    model = _stale_extra_model(mocker, active=False)
+    model.dashboard.json_metadata = (
+        '{"native_filter_configuration": ["not-an-object", 7, null]}'
+    )
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
+
+    with pytest.raises(ReportScheduleInvalidError) as exc_info:
+        cmd.validate()
+    messages = _get_validation_messages(exc_info)
+    assert "does not exist on the dashboard" in messages["extra"]
+
+
+@patch.dict(
+    "superset.extensions.feature_flag_manager._feature_flags",
+    {"ALERT_REPORT_TABS": True},
+)
 def test_reenable_accepted_for_attachment_free_alert(
     mocker: MockerFixture,
 ) -> None:

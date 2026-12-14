@@ -332,21 +332,33 @@ class ReportSchedule(AuditMixinNullable, ExtraJSONMixin, Model):
 
     @staticmethod
     def _referenced_tab_ids(dashboard_state: Mapping[str, Any]) -> set[str]:
-        """Tab ids this report refers to, from its anchor and active tabs."""
-        tab_ids: set[str] = set()
-        active_tabs = dashboard_state.get("activeTabs")
-        if isinstance(active_tabs, list):
-            tab_ids.update(tab for tab in active_tabs if isinstance(tab, str))
-        if anchor := dashboard_state.get("anchor"):
+        """
+        Tab ids this report refers to, as delivery would actually apply them.
+
+        Which ids matter depends on the branch ``get_dashboard_urls`` takes. An
+        anchor holding a JSON list becomes one permalink per tab, each built by
+        :meth:`BaseReportState._get_tabs_urls` with ``activeTabs`` set to
+        ``None`` — so the stored ``activeTabs`` are dropped and a deleted id
+        among them cannot change what is sent. Any other anchor goes through
+        the single-permalink branch, which spreads the whole stored
+        ``dashboard_state`` and so does apply ``activeTabs``.
+        """
+        anchor = dashboard_state.get("anchor")
+        if anchor:
             try:
                 anchor_list = json.loads(anchor)
             except (TypeError, ValueError):
                 anchor_list = anchor
             if isinstance(anchor_list, list):
-                tab_ids.update(tab for tab in anchor_list if isinstance(tab, str))
-            elif isinstance(anchor, str):
-                # A single selected tab is stored as a bare id, not as JSON.
-                tab_ids.add(anchor)
+                return {tab for tab in anchor_list if isinstance(tab, str)}
+
+        tab_ids: set[str] = set()
+        active_tabs = dashboard_state.get("activeTabs")
+        if isinstance(active_tabs, list):
+            tab_ids.update(tab for tab in active_tabs if isinstance(tab, str))
+        if isinstance(anchor, str) and anchor:
+            # A single selected tab is stored as a bare id, not as JSON.
+            tab_ids.add(anchor)
         return tab_ids
 
     def missing_dashboard_references(self, *, include_tabs: bool = True) -> list[str]:
