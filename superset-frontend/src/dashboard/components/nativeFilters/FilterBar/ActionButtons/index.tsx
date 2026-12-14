@@ -17,7 +17,7 @@
  * under the License.
  */
 import { useMemo } from 'react';
-import { t } from '@apache-superset/core/translation';
+import { t, tn } from '@apache-superset/core/translation';
 import {
   DataMaskState,
   DataMaskStateWithId,
@@ -27,7 +27,7 @@ import {
 } from '@superset-ui/core';
 import { css, SupersetTheme, styled } from '@apache-superset/core/theme';
 import { Button, Tooltip, Icons, Flex } from '@superset-ui/core/components';
-import tinycolor from 'tinycolor2';
+import { colord } from 'colord';
 import { FilterBarOrientation } from 'src/dashboard/types';
 import { getFilterBarTestId } from '../utils';
 import { isChartCustomization } from '../../FiltersConfigModal/utils';
@@ -41,6 +41,7 @@ interface ActionButtonsProps {
   isApplyDisabled: boolean;
   filterBarOrientation?: FilterBarOrientation;
   hasOutOfScopeRequiredFilters?: boolean;
+  missingRequiredFilterNames?: string[];
 }
 
 const ButtonsContainer = styled.div<{ isVertical: boolean }>`
@@ -58,7 +59,7 @@ const ButtonsContainer = styled.div<{ isVertical: boolean }>`
             padding: ${theme.sizeUnit * 4}px;
             padding-top: ${theme.sizeUnit * 6}px;
             background: linear-gradient(
-              ${tinycolor(theme.colorBgLayout).setAlpha(0).toRgbString()},
+              ${colord(theme.colorBgLayout).alpha(0).toRgbString()},
               ${theme.colorBgContainer} 20%
             );
           `
@@ -77,6 +78,12 @@ const applyButtonStyle = (theme: SupersetTheme, isVertical: boolean) => css`
       margin-bottom: ${theme.sizeUnit * 3}px;
     `
   }
+`;
+
+// The tooltip needs a wrapper element, and this keeps it from changing how the
+// Apply button sits in either orientation.
+const ApplyButtonWrapper = styled.span`
+  display: inline-flex;
 `;
 
 const clearAllButtonStyle = (theme: SupersetTheme, isVertical: boolean) => css`
@@ -112,6 +119,7 @@ const ActionButtons = ({
   filterBarOrientation = FilterBarOrientation.Vertical,
   chartCustomizationItems,
   hasOutOfScopeRequiredFilters = false,
+  missingRequiredFilterNames = [],
 }: ActionButtonsProps) => {
   const isVertical = filterBarOrientation === FilterBarOrientation.Vertical;
 
@@ -146,21 +154,45 @@ const ActionButtons = ({
     return hasSelectedChanges || hasAppliedChanges || hasChartCustomizations;
   }, [dataMaskSelected, dataMaskApplied, chartCustomizationItems]);
 
+  const applyButtonElement = (
+    <Button
+      disabled={isApplyDisabled}
+      buttonStyle="primary"
+      htmlType="submit"
+      css={(theme: SupersetTheme) => applyButtonStyle(theme, isVertical)}
+      onClick={onApply}
+      {...getFilterBarTestId('apply-button')}
+    >
+      {isVertical ? t('Apply filters') : t('Apply')}
+    </Button>
+  );
+
+  // A disabled button fires no mouse events of its own, so the reason Apply is
+  // unavailable is announced from a wrapper the pointer can still reach. Only
+  // when it really is unavailable: a pending chart customization can keep
+  // Apply live while a required filter is still empty.
+  const applyButton =
+    isApplyDisabled && missingRequiredFilterNames.length ? (
+      <Tooltip
+        title={tn(
+          'This filter needs a value before the changes can be applied: %s',
+          'These filters need a value before the changes can be applied: %s',
+          missingRequiredFilterNames.length,
+          missingRequiredFilterNames.join(', '),
+        )}
+      >
+        <ApplyButtonWrapper>{applyButtonElement}</ApplyButtonWrapper>
+      </Tooltip>
+    ) : (
+      applyButtonElement
+    );
+
   return (
     <ButtonsContainer
       isVertical={isVertical}
       data-test="filterbar-action-buttons"
     >
-      <Button
-        disabled={isApplyDisabled}
-        buttonStyle="primary"
-        htmlType="submit"
-        css={(theme: SupersetTheme) => applyButtonStyle(theme, isVertical)}
-        onClick={onApply}
-        {...getFilterBarTestId('apply-button')}
-      >
-        {isVertical ? t('Apply filters') : t('Apply')}
-      </Button>
+      {applyButton}
       <Flex>
         <Button
           disabled={!isClearAllEnabled}

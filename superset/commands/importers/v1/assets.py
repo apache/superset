@@ -395,6 +395,87 @@ class ImportAssetsCommand(BaseCommand):
                         )
                     )
 
+    # Cross-references between bundle assets, as ``(referencing prefix,
+    # reference field, referenced prefix, referenced model, referenced
+    # asset name)``. ``_import`` resolves each reference against the
+    # referenced assets included in the bundle -- plus, for sparse
+    # imports, the ones already in the database -- so a reference that
+    # resolves nowhere raises an unhandled ``KeyError`` partway through
+    # the import.
+    _REFERENCES: list[tuple[str, str, str, Any, str]] = [
+        ("charts/", "dataset_uuid", "datasets/", SqlaTable, "Dataset"),
+        ("datasets/", "database_uuid", "databases/", Database, "Database"),
+        ("queries/", "database_uuid", "databases/", Database, "Database"),
+    ]
+
+    def _validate_bundle_references(self, exceptions: list[ValidationError]) -> None:
+        """
+        Collect a validation error for every bundle cross-reference that
+        ``_import`` cannot resolve (see ``_REFERENCES``), naming the file
+        that carries the reference and the asset it points to.
+
+        Only the referenced UUIDs that are missing from the bundle are
+        looked up in the database, so the cost scales with the number of
+        unresolved references rather than with the total number of stored
+        assets.
+        """
+        bundle_uuids = {
+            prefix: {uuid for _, uuid in entries}
+            for prefix, entries in self._bundle_entries_by_prefix().items()
+        }
+        for prefix, field, target_prefix, model, target_name in self._REFERENCES:
+            unresolved: dict[str, list[str]] = {}
+            for file_name, config in self._configs.items():
+                if not file_name.startswith(prefix):
+                    continue
+                target = config.get(field)
+                if not target:
+                    continue
+                target = str(target)
+                if target not in bundle_uuids[target_prefix]:
+                    unresolved.setdefault(target, []).append(file_name)
+            if unresolved:
+                self._flag_unresolved_references(
+                    unresolved, model, target_name, exceptions
+                )
+
+    def _flag_unresolved_references(
+        self,
+        unresolved: dict[str, list[str]],
+        model: Any,
+        target_name: str,
+        exceptions: list[ValidationError],
+    ) -> None:
+        """
+        Append a validation error for each reference in ``unresolved``
+        (referenced UUID -> files carrying the reference) that the
+        database cannot resolve either. Sparse imports resolve references
+        against the database, so only non-sparse imports flag a reference
+        to an asset that exists there but is not in the bundle.
+        """
+        existing = {
+            str(uuid)
+            for (uuid,) in db.session.query(model.uuid)
+            .filter(model.uuid.in_(list(unresolved)))
+            .all()
+        }
+        for target, file_names in unresolved.items():
+            if target in existing and self.sparse:
+                continue
+            if target in existing:
+                message = (
+                    f"{target_name} {target} exists in the database but "
+                    "is not included in the bundle; include it in the "
+                    "bundle or import with sparse=true"
+                )
+            else:
+                message = (
+                    f"{target_name} {target} is not included in the "
+                    "bundle and does not exist in the database"
+                )
+            for file_name in file_names:
+                exceptions.append(ValidationError({file_name: message}))
+
     def validate(self) -> None:
         exceptions: list[ValidationError] = []
         self.warnings.clear()
@@ -420,6 +501,7 @@ class ImportAssetsCommand(BaseCommand):
             warnings=self.warnings,
         )
         self._prevent_overwrite_existing_assets(exceptions)
+        self._validate_bundle_references(exceptions)
 
         if exceptions:
             raise CommandInvalidError(
