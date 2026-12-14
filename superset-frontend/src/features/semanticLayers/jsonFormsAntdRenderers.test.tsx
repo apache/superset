@@ -810,7 +810,9 @@ test('a pending list keeps showing a stored value', () => {
     } as JsonSchema,
     { account_id: 'acct_1' },
   );
-  expect(screen.getByRole('combobox', { name: 'Account' })).toBeDisabled();
+  expect(
+    screen.getByRole('combobox', { name: 'Account: acct_1' }),
+  ).toBeDisabled();
   expect(screen.getByText('acct_1')).toBeInTheDocument();
 });
 
