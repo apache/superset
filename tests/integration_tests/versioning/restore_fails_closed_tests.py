@@ -525,9 +525,7 @@ class TestRestoreFailsClosedOnPrunedChildHistory(SupersetTestCase):
         _persist_fixture_state()
         dataset: SqlaTable = _birth_names()
 
-        added: TableColumn = TableColumn(
-            column_name="sc120012_doomed", type="VARCHAR(10)"
-        )
+        added: TableColumn = TableColumn(column_name="doomed_col", type="VARCHAR(10)")
         dataset.columns.append(added)
         dataset.description = f"{dataset.description or ''}_with_doomed"
         db.session.commit()

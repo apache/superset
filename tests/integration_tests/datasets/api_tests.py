@@ -4155,7 +4155,7 @@ class TestRequiresJsonReturns400(SupersetTestCase):
         from superset.daos.dataset import DatasetDAO
 
         table: SqlaTable = SqlaTable(
-            table_name=f"sc120966_{uuidlib.uuid4().hex[:8]}",
+            table_name=f"body_less_purge_{uuidlib.uuid4().hex[:8]}",
             database=get_main_database(),
             schema=None,
         )

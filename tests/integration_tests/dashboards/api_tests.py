@@ -2804,7 +2804,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         )
         test_index: str | None = None
         if not slug_reserved_by_deleted and db.engine.dialect.name == "sqlite":
-            test_index = "uq_test_sc107581_dashboards_slug"
+            test_index = "uq_test_dashboards_slug"
             with db.engine.connect() as conn:
                 conn.execute(
                     text(f"CREATE UNIQUE INDEX {test_index} ON dashboards (slug)")
@@ -2815,7 +2815,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         uri: str = "api/v1/dashboard/"
         try:
             first: TestResponse = self.post_assert_metric(
-                uri, {"dashboard_title": "held", "slug": "sc107581-held"}, "post"
+                uri, {"dashboard_title": "held", "slug": "slug-reuse-held"}, "post"
             )
             assert first.status_code == 201
             first_id: int = json.loads(first.data.decode("utf-8"))["id"]
@@ -2825,7 +2825,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
             db.session.commit()
 
             rv: TestResponse = self.post_assert_metric(
-                uri, {"dashboard_title": "reclaim", "slug": "sc107581-held"}, "post"
+                uri, {"dashboard_title": "reclaim", "slug": "slug-reuse-held"}, "post"
             )
 
             if slug_reserved_by_deleted:
@@ -2841,7 +2841,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
             with skip_visibility_filter(db.session, Dashboard):
                 rows: list[Dashboard] = (
                     db.session.query(Dashboard)
-                    .filter(Dashboard.slug == "sc107581-held")
+                    .filter(Dashboard.slug == "slug-reuse-held")
                     .all()
                 )
             row: Dashboard
@@ -2860,8 +2860,8 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         # UUID uniqueness on SQLite; no test-created index is needed here.
         self.login(ADMIN_USERNAME)
         uri: str = "api/v1/dashboard/"
-        archived_slug: str = "sc107581-uuid-archived"
-        live_slug: str = "sc107581-uuid-live"
+        archived_slug: str = "slug-reuse-uuid-archived"
+        live_slug: str = "slug-reuse-uuid-live"
         try:
             first: TestResponse = self.post_assert_metric(
                 uri,

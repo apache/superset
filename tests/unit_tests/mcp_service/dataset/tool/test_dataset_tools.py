@@ -2720,7 +2720,7 @@ class TestListDatasetsRequestWrapper:
         """Passing search/page/page_size as top-level kwargs raises a ToolError
         that specifically mentions the unexpected arguments.
 
-        This is the exact failure pattern from story #105712: LLMs call
+        This is the exact failure pattern seen in practice: LLMs call
         ``list_datasets(search=..., page=..., page_size=...)`` instead of
         ``list_datasets(request={...})``.
         """

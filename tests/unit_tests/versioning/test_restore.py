@@ -263,7 +263,7 @@ def test_born_after_proof_uses_earliest_transaction(
     ("rows", "target_tx", "expected", "case"),
     [
         # A surviving closed terminal DELETE proves absence
-        # UNCONDITIONALLY (ratified): retention cannot erase
+        # UNCONDITIONALLY: retention cannot erase
         # its closer without erasing the DELETE row itself (the pruner's
         # close-tx predicate), and purge never touches the live parent's
         # rows — so the missing closer is a purged foreign incarnation
@@ -350,7 +350,7 @@ def test_child_state_absence_and_refusal_rules(
             True,
             "deleted before target, re-born after it",
         ),
-        # RATIFIED REVERSAL (after the #44251 CI rounds): a
+        # REVERSAL (after the #44251 CI rounds): a
         # surviving closed terminal DELETE is provable absence even when
         # its closer row is gone — retention cannot erase the closer
         # without erasing this DELETE row too (close-tx predicate), and
@@ -363,8 +363,8 @@ def test_child_state_absence_and_refusal_rules(
         ),
         # DOCUMENTED LIMITATION: an erased same-parent re-birth (8,15)
         # and its closing DELETE (15,20) look like a purged foreign
-        # incarnation. The ratified rule accepts absence, not refusal.
-        # The retention policy itself is a separate post-GA follow-up.
+        # incarnation. The rule accepts absence, not refusal.
+        # The retention policy itself is a separate concern.
         (
             [_Row(2, 5, _INSERT), _Row(5, 8, _DELETE), _Row(20, None, _INSERT)],
             10,

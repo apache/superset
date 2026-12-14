@@ -277,7 +277,7 @@ def _verify_child_history_complete(entity: Any, target_tx: int) -> None:
     Anything else means a pruned row MAY have covered ``target_tx`` —
     fail closed.
 
-    Known limitation (ratified): the fail-closed guard refuses
+    Known limitation: the fail-closed guard refuses
     every DETECTABLE pruning of needed child history, including a pruned
     closed row whose successor survives, and protects all restores
     targeting versions within the retention window. Missing evidence can
@@ -305,8 +305,8 @@ def _verify_child_history_complete(entity: Any, target_tx: int) -> None:
     from_value / to_value columns), never a full child set, so replay
     cannot reconstruct what pruning erased. Only reachable for targets
     older than the retention window (the closing DELETE row's own tx must
-    itself have been prunable). Dependency-closure retention is the
-    separate post-GA follow-up, not implemented by this guard.
+    itself have been prunable). Dependency-closure retention is a
+    separate concern, not implemented by this guard.
     """
     # pylint: disable=import-outside-toplevel
     # Local imports: the models pull in the initialised-app graph (same
@@ -425,7 +425,7 @@ def _child_state_provable_at(
       be distinguished if earlier history was erased);
     * a DELETE → provably absent, UNCONDITIONALLY — even with a closed
       end whose closer row no longer survives. Two invariants make this
-      sound (ratified): retention cannot erase the closer of
+      sound: retention cannot erase the closer of
       a surviving closed DELETE (the pruner deletes rows whose CLOSE
       transaction is pruned, so this DELETE row would have gone with
       it), and purge never touches the live parent's own rows — so a
@@ -439,13 +439,13 @@ def _child_state_provable_at(
       survives under ANOTHER parent (``foreign_closers``): the id was
       reassigned at that transaction, so absence is proved.
 
-    Known limitation (ratified): a same-parent re-birth whose window
+    Known limitation: a same-parent re-birth whose window
     ``[X, e)`` was retention-pruned via ``e`` while ``X`` survived is
     observationally identical to a purged foreign closer, and is
     accepted as absence. Only reachable for targets inside a
     retention-pruned window (older than the cutoff); the consequence is
     a silently omitted column that existed only in that window. Closing
-    it is separate post-GA dependency-closure retention work.
+    it would take dependency-closure retention, which is separate work.
     Similarly, if only a later re-insertion INSERT survives, the born-after
     branch cannot distinguish it from the child's original birth.
     """
