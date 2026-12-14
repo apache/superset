@@ -5550,15 +5550,19 @@ test.each([
 });
 
 test.each([
-  [false, { minInterval: 60000, maxInterval: undefined }],
-  [true, { minInterval: 0, maxInterval: 60000 }],
+  [TimeGranularity.MINUTE, false, 60000],
+  [TimeGranularity.MINUTE, true, 60000],
+  [TimeGranularity.QUARTER, false, 3600 * 1000 * 24 * 31 * 3],
+  [TimeGranularity.QUARTER, true, 3600 * 1000 * 24 * 31 * 3],
+  [TimeGranularity.QUARTER_YEAR, false, 3600 * 1000 * 24 * 31 * 3],
+  [TimeGranularity.QUARTER_YEAR, true, 3600 * 1000 * 24 * 31 * 3],
 ])(
-  'derives the x-axis interval from a minute time grain (forceMaxInterval: %s)',
-  (forceMaxInterval, expected) => {
+  'derives the x-axis interval from time grain %s (forceMaxInterval: %s)',
+  (timeGrainSqla, forceMaxInterval, interval) => {
     const queriesData: ChartDataResponseResult[] = [
       createTestQueryData(
         createTestData([{ 'Series A': 1 }, { 'Series A': 2 }], {
-          intervalMs: 60000,
+          intervalMs: interval,
         }),
         {
           colnames: ['Series A', '__timestamp'],
@@ -5571,8 +5575,9 @@ test.each([
       formData: {
         ...baseFormDataHorizontalBar,
         orientation: OrientationType.Vertical,
-        timeGrainSqla: TimeGranularity.MINUTE,
+        timeGrainSqla,
         forceMaxInterval,
+        xAxisLabelRotation: 45,
       },
       queriesData,
     });
@@ -5584,8 +5589,8 @@ test.each([
       maxInterval?: number;
     };
     expect(xAxis.type).toBe('time');
-    expect(xAxis.minInterval).toBe(expected.minInterval);
-    expect(xAxis.maxInterval).toBe(expected.maxInterval);
+    expect(xAxis.minInterval).toBe(forceMaxInterval ? 0 : interval);
+    expect(xAxis.maxInterval).toBe(forceMaxInterval ? interval : undefined);
   },
 );
 
