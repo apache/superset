@@ -506,6 +506,9 @@ const Row = memo((props: RowProps) => {
       depth={depth}
       onDrop={handleComponentDrop}
       editMode={editMode}
+      // Present before dragstart. Omitted in view mode so this transform
+      // does not become a containing block for position:fixed descendants.
+      className={editMode ? 'dragdroppable--contain-preview' : undefined}
     >
       {renderChild}
     </Draggable>
