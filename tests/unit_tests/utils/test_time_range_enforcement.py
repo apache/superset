@@ -2748,6 +2748,81 @@ def test_bounds_with_a_utc_offset_are_judged_as_the_sql_uses_them(
     check(context)
 
 
+def sql_grained_bounds(datasource: Any, query: dict[str, Any]) -> list[Any]:
+    """The ``(since, until)`` literals the SQL compares a truncated column with."""
+    sql = datasource.get_query_str_extended(query, mutate=False).sql
+    return [
+        datetime.fromisoformat(value)
+        for value in re.findall(r"\) (?:>=|<) '([0-9-]+ [0-9:]+)'", sql)
+    ]
+
+
+@freeze_time(NOW)
+@with_feature_flags(**FLAG_ON)
+@pytest.mark.parametrize(
+    "time_range,naive_utc,grain,expected",
+    [
+        pytest.param(
+            "2026-10-21T00:00:00+02:00 : 2026-10-21T10:00:00+02:00",
+            "2026-10-20T22:00:00 : 2026-10-21T08:00:00",
+            "P1D",
+            (datetime(2026, 10, 20), datetime(2026, 10, 22), None),
+            id="day buckets, +02:00",
+        ),
+        pytest.param(
+            "2026-10-14T23:00:00-05:00 : 2026-10-20T23:00:00-05:00",
+            "2026-10-15T04:00:00 : 2026-10-21T04:00:00",
+            "P1D",
+            (datetime(2026, 10, 15), datetime(2026, 10, 22), None),
+            id="day buckets, -05:00",
+        ),
+        pytest.param(
+            "2026-09-30T22:00:00-05:00 : 2026-10-31T21:00:00-05:00",
+            "2026-10-01T03:00:00 : 2026-11-01T02:00:00",
+            "P1M",
+            (datetime(2026, 10, 1), datetime(2026, 12, 1), None),
+            id="month buckets, -05:00",
+        ),
+    ],
+)
+def test_grained_bounds_with_a_utc_offset_are_bucketed_as_the_sql_buckets_them(
+    mocker: MockerFixture,
+    dataset: Any,
+    time_range: str,
+    naive_utc: str,
+    grain: str,
+    expected: Any,
+) -> None:
+    set_limits(mocker, policy(max_span=(90, "P1D")))
+    context = combined_context([grained(time_range, grain)])
+    twin = combined_context([grained(naive_utc, grain)])
+    since, until = (datetime.fromisoformat(bound) for bound in naive_utc.split(" : "))
+
+    assert ranges_of(context) == ranges_of(twin) == [expected]
+    assert (
+        sql_grained_bounds(dataset, context.queries[0].to_dict())
+        == sql_grained_bounds(dataset, twin.queries[0].to_dict())
+        == [since, until]
+    )
+    check(context)
+
+
+@freeze_time(NOW)
+@with_feature_flags(**FLAG_ON)
+def test_a_grained_range_with_a_utc_offset_gets_the_verdict_of_its_utc_twin(
+    mocker: MockerFixture, dataset: Any
+) -> None:
+    set_limits(mocker, policy(max_look_forward=(10, "PT1H")))
+    context = combined_context(
+        [grained("2026-10-21T00:00:00+02:00 : 2026-10-21T10:00:00+02:00", "P1D")]
+    )
+    twin = combined_context(
+        [grained("2026-10-20T22:00:00 : 2026-10-21T08:00:00", "P1D")]
+    )
+
+    assert reason_of(context) == reason_of(twin) == "MAX_LOOK_FORWARD_EXCEEDED"
+
+
 @freeze_time(NOW)
 @with_feature_flags(**FLAG_ON)
 def test_overlap_over_the_limit_names_the_overlap(

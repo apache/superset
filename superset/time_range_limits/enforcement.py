@@ -68,6 +68,7 @@ from superset.utils.core import (
     FilterOperator,
     is_adhoc_column,
 )
+from superset.utils.dates import normalize_time_bound
 
 if TYPE_CHECKING:
     from superset.common.query_context import QueryContext
@@ -165,6 +166,8 @@ def _with_grain(
     is open on both sides, so ``_combine`` drops it when the same comparison has a
     closed range. For a day or coarser grain ``since`` starts at midnight, as engines
     that truncate to a ``DATE`` compare it. An end past the calendar's edge is open.
+    A bound with a UTC offset is bucketed as its naive UTC time, as the SQL buckets
+    it, see ``naive_bound``.
     """
     if not grain:
         return since, until
@@ -179,6 +182,7 @@ def _with_grain(
     shift = timedelta(days=label)
     if since is not None:
         try:
+            since = normalize_time_bound(since)
             if _FIXED_GRAINS.get(grain, timedelta(days=1)) >= timedelta(days=1):
                 since = since.replace(hour=0, minute=0, second=0, microsecond=0)
             since = min(
@@ -188,6 +192,7 @@ def _with_grain(
             since = None
     if until is not None:
         try:
+            until = normalize_time_bound(until)
             until = max(_grain_ceil(until - shift, grain, w) for w in weekdays)
         except (OverflowError, ValueError):
             until = None
