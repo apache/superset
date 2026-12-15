@@ -180,7 +180,7 @@ class DorisEngineSpec(MySQLEngineSpec):
             DatabaseCategory.ANALYTICAL_DATABASES,
             DatabaseCategory.OPEN_SOURCE,
         ],
-        "pypi_packages": ["pydoris"],
+        "pypi_packages": ["mysqlclient", "pydoris"],
         "connection_string": (
             "doris://{username}:{password}@{host}:{port}/{catalog}.{database}"
         ),
@@ -206,6 +206,55 @@ class DorisEngineSpec(MySQLEngineSpec):
             "catalog": "Catalog name",
             "database": "Database name",
         },
+        "compatible_databases": [
+            {
+                "name": "VeloDB",
+                "description": (
+                    "VeloDB is a fully-managed cloud service and enterprise "
+                    "distribution built on Apache Doris. It provides real-time "
+                    "analytics and search with enterprise security and support. "
+                    "It provides SaaS and BYOC offers on AWS, GCP, and Azure."
+                ),
+                "logo": "velodb.svg",
+                "homepage_url": "https://velodb.io/",
+                "categories": [
+                    DatabaseCategory.ANALYTICAL_DATABASES,
+                    DatabaseCategory.SEARCH_NOSQL,
+                    DatabaseCategory.TIME_SERIES,
+                    DatabaseCategory.CLOUD_DATA_WAREHOUSES,
+                    DatabaseCategory.HOSTED_OPEN_SOURCE,
+                ],
+                "pypi_packages": ["mysqlclient", "pydoris"],
+                "connection_string": (
+                    "doris://{username}:{password}@{host}:{port}/{catalog}.{database}"
+                ),
+                "docs_url": "https://docs.velodb.io/",
+            },
+            {
+                "name": "SelectDB",
+                "description": (
+                    "SelectDB is a fully-managed cloud service and enterprise "
+                    "distribution built on Apache Doris. It provides real-time "
+                    "analytics and search with enterprise security and support. "
+                    "It provides SaaS and BYOC offers on Aliyun, Tencent Cloud, "
+                    "and Huawei Cloud."
+                ),
+                "logo": "selectdb.svg",
+                "homepage_url": "https://selectdb.com/",
+                "categories": [
+                    DatabaseCategory.ANALYTICAL_DATABASES,
+                    DatabaseCategory.SEARCH_NOSQL,
+                    DatabaseCategory.TIME_SERIES,
+                    DatabaseCategory.CLOUD_DATA_WAREHOUSES,
+                    DatabaseCategory.HOSTED_OPEN_SOURCE,
+                ],
+                "pypi_packages": ["mysqlclient", "pydoris"],
+                "connection_string": (
+                    "doris://{username}:{password}@{host}:{port}/{catalog}.{database}"
+                ),
+                "docs_url": "https://docs.selectdb.com/",
+            },
+        ],
     }
 
     column_type_mappings = (  # type: ignore
@@ -368,6 +417,13 @@ class DorisEngineSpec(MySQLEngineSpec):
             {},
         ),
     }
+
+    @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # ``MySQLEngineSpec``'s millisecond template is verified against
+        # MySQL only, so keep the generic one until it is confirmed on
+        # Doris.
+        return cls.epoch_to_dttm().replace("{col}", "(({col})/1000)")
 
     @classmethod
     def build_sqlalchemy_uri(

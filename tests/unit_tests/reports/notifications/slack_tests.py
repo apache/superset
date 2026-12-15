@@ -903,6 +903,42 @@ def test_slack_mixin_truncated_table_keeps_row_labels(
     assert labels == [f"name_{i:03d}" for i in range(len(labels) - 1)] + ["..."]
 
 
+def test_slack_mixin_table_keeps_cell_text(mock_header_data: HeaderDataType) -> None:
+    """
+    Slack shows formatted numbers as the chart does, and raw ones in full.
+    """
+    from superset.reports.notifications.base import NotificationContent
+    from superset.reports.notifications.slack_mixin import SlackMixin
+
+    df = pd.DataFrame(
+        {
+            "revenue": ["1,234,567.80", "98.00"],
+            "raw": [1234567.891, None],
+            "whole": [1500.0, 20.0],
+            "id": [9007199254740993, 2],
+            "paid": [True, False],
+            "day": pd.to_datetime(["2024-01-01", None]),
+        },
+        index=["1.10", "1.20"],
+    )
+    content = NotificationContent(
+        name="test",
+        header_data=mock_header_data,
+        embedded_data=df,
+    )
+    body = SlackMixin()._get_body(content=content)
+
+    assert (
+        """
+|      |      revenue |         raw |   whole |               id | paid   | day                 |
+|-----:|-------------:|------------:|--------:|-----------------:|:-------|:--------------------|
+| 1.10 | 1,234,567.80 | 1234567.891 |    1500 | 9007199254740993 | True   | 2024-01-01 00:00:00 |
+| 1.20 |        98.00 |             |      20 |                2 | False  |                     |
+"""  # noqa: E501
+        in body
+    )
+
+
 @patch("superset.reports.notifications.slackv2.g")
 @patch("superset.reports.notifications.slackv2.get_slack_client")
 def test_slackv2_body_omits_cta_when_include_cta_is_false(
@@ -2638,3 +2674,59 @@ def test_auto_upgrade_round_trip_v1_to_v2(
             v2_client_mock.return_value.chat_postMessage.call_args.kwargs["channel"]
             == "C12345"
         )
+
+
+def test_slack_mixin_truncation_with_duplicate_columns(mock_header_data) -> None:
+    """Truncating a Slack table with duplicate column names must not crash."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+    from superset.reports.notifications.slack import SlackNotification
+
+    # Create enough rows/text to exceed MAXIMUM_MESSAGE_SIZE (4000 chars)
+    df = pd.DataFrame(
+        [[f"row_{i}_" + "x" * 100, f"val_{i}_" + "y" * 100] for i in range(30)],
+        columns=["dup_col", "dup_col"],
+    )
+    content = NotificationContent(
+        name="dup col report",
+        header_data=mock_header_data,
+        embedded_data=df,
+    )
+    notification = SlackNotification(
+        recipient=ReportRecipients(
+            type=ReportRecipientType.SLACK,
+            recipient_config_json='{"target": "some_channel"}',
+        ),
+        content=content,
+    )
+    body = notification._get_body(content)
+    assert "(table was truncated)" in body
+    assert "..." in body
+
+
+def test_slack_mixin_does_not_mutate_embedded_data(mock_header_data) -> None:
+    """_get_body must not mutate content.embedded_data columns or index in place."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+    from superset.reports.notifications.slack import SlackNotification
+
+    df = pd.DataFrame(
+        [[1, 2]],
+        columns=pd.MultiIndex.from_tuples([("grp", "a"), ("grp", "b")]),
+        index=pd.MultiIndex.from_tuples([("row", "1")]),
+    )
+    content = NotificationContent(
+        name="multiindex report",
+        header_data=mock_header_data,
+        embedded_data=df,
+    )
+    notification = SlackNotification(
+        recipient=ReportRecipients(
+            type=ReportRecipientType.SLACK,
+            recipient_config_json='{"target": "some_channel"}',
+        ),
+        content=content,
+    )
+    notification._get_body(content)
+    assert isinstance(df.columns, pd.MultiIndex)
+    assert isinstance(df.index, pd.MultiIndex)

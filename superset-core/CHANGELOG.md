@@ -41,6 +41,9 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   `ADHOC_COLUMN_EXPRESSIONS` member is importable but reserved: declaring it
   grants no capability.
 - `StatementResult.truncated` in `superset_core.queries.types`.
+- `SemanticQueryErrorCode.RESULT_LIMIT_EXCEEDED`, for a query whose requested
+  rows lie past the provider's retrieval limit. See the
+  [query-error guide](../docs/developer_docs/semantic-query-errors.md).
 - `SemanticResultCompletenessError` for providers that cannot guarantee a complete
   result. See the [result-completeness guide](../docs/developer_docs/semantic-result-completeness.md).
 - A provider conformance test kit in `superset_core.semantic_layers.testing`; install
@@ -69,6 +72,9 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   bundle. The matching host returns them as `short_name` and `logo_url` from
   `GET /api/v1/semantic_layer/types`. See
   [display name and logo](../docs/developer_docs/extensions/extension-points/semantic-layers.md#display-name-and-logo).
+- `Widget.save_notes(props, *, widget_id)`: plain-text notes a widget type gives the editor,
+  read-only, before they save a canvas that changed a widget of that type, such
+  as what it asks of viewers. No notes by default.
 - Extension persistent storage: `server_only` on `PersistentSetOptions` and
   `PersistentListOptions`, and `get(key, *, server_only=False)` and
   `remove(key, *, server_only=False)`. A server-only entry is a separate scope that

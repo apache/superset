@@ -84,7 +84,6 @@ def calculate_dashboard_breakdown(
             without_charts=dashboards_without_charts,
         )
     except Exception:
-        # Return empty breakdown on error
         return DashboardBreakdown(
             published=0,
             unpublished=0,
@@ -104,7 +103,6 @@ def calculate_database_breakdown(
         from superset.extensions import db
         from superset.models.core import Database
 
-        # Get database types distribution
         db_types = db.session.query(
             Database.database_name, Database.sqlalchemy_uri
         ).all()
@@ -120,7 +118,6 @@ def calculate_database_breakdown(
 
         return DatabaseBreakdown(by_type=type_counts)
     except Exception:
-        # Return empty breakdown on error
         return DatabaseBreakdown(by_type={})
 
 
@@ -156,7 +153,6 @@ def calculate_instance_summary(
             avg_charts_per_dashboard=round(avg_charts_per_dashboard, 2),
         )
     except Exception:
-        # Return empty summary on error
         return InstanceSummary(
             total_dashboards=0,
             total_charts=0,
