@@ -67,7 +67,7 @@ def test_get_oauth2_access_token_base_no_token(mocker: MockerFixture) -> None:
     """
     db = mocker.patch("superset.utils.oauth2.db")
     db_engine_spec = mocker.MagicMock()
-    db.session.query().filter_by().one_or_none.return_value = None
+    db.session.query().filter_by().order_by().limit().first.return_value = None
 
     assert get_oauth2_access_token({}, 1, 1, db_engine_spec) is None
 
@@ -81,7 +81,7 @@ def test_get_oauth2_access_token_base_token_valid(mocker: MockerFixture) -> None
     token = mocker.MagicMock()
     token.access_token = "access-token"  # noqa: S105
     token.access_token_expiration = datetime(2024, 1, 2)
-    db.session.query().filter_by().one_or_none.return_value = token
+    db.session.query().filter_by().order_by().limit().first.return_value = token
 
     with freeze_time("2024-01-01"):
         assert get_oauth2_access_token({}, 1, 1, db_engine_spec) == "access-token"
@@ -101,7 +101,7 @@ def test_get_oauth2_access_token_base_refresh(mocker: MockerFixture) -> None:
     token.access_token = "access-token"  # noqa: S105
     token.access_token_expiration = datetime(2024, 1, 1)
     token.refresh_token = "refresh-token"  # noqa: S105
-    db.session.query().filter_by().one_or_none.return_value = token
+    db.session.query().filter_by().order_by().limit().first.return_value = token
 
     with freeze_time("2024-01-02"):
         assert get_oauth2_access_token({}, 1, 1, db_engine_spec) == "new-token"
@@ -122,7 +122,7 @@ def test_get_oauth2_access_token_base_no_refresh(mocker: MockerFixture) -> None:
     token.access_token = "access-token"  # noqa: S105
     token.access_token_expiration = datetime(2024, 1, 1)
     token.refresh_token = None
-    db.session.query().filter_by().one_or_none.return_value = token
+    db.session.query().filter_by().order_by().limit().first.return_value = token
 
     with freeze_time("2024-01-02"):
         assert get_oauth2_access_token({}, 1, 1, db_engine_spec) is None
@@ -147,7 +147,8 @@ def test_refresh_oauth2_token_force_refreshes_valid_token(
     token.access_token = "stale-token"  # noqa: S105
     token.access_token_expiration = datetime(2024, 1, 2)
     token.refresh_token = "refresh-token"  # noqa: S105
-    db.session.query().populate_existing().filter_by().one_or_none.return_value = token
+    token_query = db.session.query().populate_existing().filter_by()
+    token_query.order_by().limit().first.return_value = token
 
     with freeze_time("2024-01-01"):
         result = refresh_oauth2_token(
@@ -170,7 +171,8 @@ def test_force_refresh_reuses_concurrently_refreshed_token(
     mocker.patch("superset.utils.oauth2.DistributedLock")
     db_engine_spec = mocker.MagicMock()
     token = mocker.MagicMock(access_token="winning-token")  # noqa: S106
-    db.session.query().populate_existing().filter_by().one_or_none.return_value = token
+    token_query = db.session.query().populate_existing().filter_by()
+    token_query.order_by().limit().first.return_value = token
 
     result = refresh_oauth2_token(
         DUMMY_OAUTH2_CONFIG,
@@ -197,7 +199,8 @@ def test_force_refresh_commits_deletion_without_refresh_token(
         access_token="rejected-token",  # noqa: S106
         refresh_token=None,
     )
-    db.session.query().populate_existing().filter_by().one_or_none.return_value = token
+    token_query = db.session.query().populate_existing().filter_by()
+    token_query.order_by().limit().first.return_value = token
 
     result = refresh_oauth2_token(
         DUMMY_OAUTH2_CONFIG,
@@ -228,7 +231,7 @@ def test_execute_with_oauth2_retry_forces_refresh_once(
     mocker.patch("superset.utils.oauth2.g").user.id = 2
     db = mocker.patch("superset.utils.oauth2.db")
     token = mocker.MagicMock(access_token="stale-token")  # noqa: S106
-    db.session.query().filter_by().one_or_none.return_value = token
+    db.session.query().filter_by().order_by().limit().first.return_value = token
     refresh = mocker.patch(
         "superset.utils.oauth2.refresh_oauth2_token", return_value="new-token"
     )
@@ -265,7 +268,7 @@ def test_execute_with_oauth2_retry_guards_both_attempts(
     database.get_oauth2_config.return_value = DUMMY_OAUTH2_CONFIG
     mocker.patch("superset.utils.oauth2.g").user.id = 2
     db = mocker.patch("superset.utils.oauth2.db")
-    db.session.query().filter_by().one_or_none.return_value = None
+    db.session.query().filter_by().order_by().limit().first.return_value = None
     refresh = mocker.patch(
         "superset.utils.oauth2.refresh_oauth2_token", return_value="new-token"
     )
@@ -379,7 +382,7 @@ def test_execute_with_oauth2_retry_does_not_retry_unrelated_error(
     database.is_oauth2_enabled.return_value = True
     database.db_engine_spec.needs_oauth2.return_value = False
     db = mocker.patch("superset.utils.oauth2.db")
-    db.session.query().filter_by().one_or_none.return_value = None
+    db.session.query().filter_by().order_by().limit().first.return_value = None
     refresh = mocker.patch("superset.utils.oauth2.refresh_oauth2_token")
 
     with pytest.raises(RuntimeError, match="connection timed out"):
@@ -401,7 +404,7 @@ def test_execute_with_oauth2_retry_propagates_second_auth_error(
     database.get_oauth2_config.return_value = DUMMY_OAUTH2_CONFIG
     mocker.patch("superset.utils.oauth2.g").user.id = 2
     db = mocker.patch("superset.utils.oauth2.db")
-    db.session.query().filter_by().one_or_none.return_value = None
+    db.session.query().filter_by().order_by().limit().first.return_value = None
     refresh = mocker.patch(
         "superset.utils.oauth2.refresh_oauth2_token", return_value="new-token"
     )
@@ -424,7 +427,7 @@ def test_execute_with_oauth2_retry_does_not_replay_after_progress(
     database.db_engine_spec.needs_oauth2.return_value = True
     mocker.patch("superset.utils.oauth2.g").user.id = 2
     db = mocker.patch("superset.utils.oauth2.db")
-    db.session.query().filter_by().one_or_none.return_value = None
+    db.session.query().filter_by().order_by().limit().first.return_value = None
     refresh = mocker.patch("superset.utils.oauth2.refresh_oauth2_token")
 
     with pytest.raises(RuntimeError, match="stale OAuth token"):
@@ -460,7 +463,7 @@ def test_refresh_oauth2_token_deletes_token_on_oauth2_exception(
     token = mocker.MagicMock()
     token.access_token = None
     token.refresh_token = "refresh-token-sentinel"  # noqa: S105
-    db.session.query().filter_by().one_or_none.return_value = token
+    db.session.query().filter_by().order_by().limit().first.return_value = token
 
     with (
         caplog.at_level(logging.WARNING, logger="superset.utils.oauth2"),
@@ -521,7 +524,7 @@ def test_refresh_oauth2_token_starts_dance_for_vendor_exception(
     token = mocker.MagicMock()
     token.access_token = None
     token.refresh_token = "refresh-token-sentinel"  # noqa: S105
-    db.session.query().filter_by().one_or_none.return_value = token
+    db.session.query().filter_by().order_by().limit().first.return_value = token
 
     with pytest.raises(OAuth2RedirectError) as exc_info:
         with check_for_oauth2(database):
@@ -560,7 +563,7 @@ def test_refresh_oauth2_token_keeps_token_on_other_exception(
     token = mocker.MagicMock()
     token.access_token = None
     token.refresh_token = "refresh-token-sentinel"  # noqa: S105
-    db.session.query().filter_by().one_or_none.return_value = token
+    db.session.query().filter_by().order_by().limit().first.return_value = token
 
     with (
         caplog.at_level(logging.ERROR, logger="superset.utils.oauth2"),
@@ -597,7 +600,7 @@ def test_refresh_oauth2_token_no_access_token_in_response(
     token = mocker.MagicMock()
     token.access_token = None
     token.refresh_token = "refresh-token"  # noqa: S105
-    db.session.query().filter_by().one_or_none.return_value = token
+    db.session.query().filter_by().order_by().limit().first.return_value = token
 
     result = refresh_oauth2_token(DUMMY_OAUTH2_CONFIG, 1, 1, db_engine_spec)
 
@@ -624,7 +627,7 @@ def test_refresh_oauth2_token_updates_refresh_token(
     token = mocker.MagicMock()
     token.access_token = None
     token.refresh_token = "old-refresh-token"  # noqa: S105
-    db.session.query().filter_by().one_or_none.return_value = token
+    db.session.query().filter_by().order_by().limit().first.return_value = token
 
     with freeze_time("2024-01-01"):
         refresh_oauth2_token(DUMMY_OAUTH2_CONFIG, 1, 1, db_engine_spec)
@@ -654,7 +657,7 @@ def test_refresh_oauth2_token_keeps_refresh_token(
     token = mocker.MagicMock()
     token.access_token = None
     token.refresh_token = "original-refresh-token"  # noqa: S105
-    db.session.query().filter_by().one_or_none.return_value = token
+    db.session.query().filter_by().order_by().limit().first.return_value = token
 
     with freeze_time("2024-01-01"):
         refresh_oauth2_token(DUMMY_OAUTH2_CONFIG, 1, 1, db_engine_spec)
@@ -685,7 +688,7 @@ def test_refresh_oauth2_token_refreshes_when_access_token_expired_under_lock(
     token.access_token = "expired-token"  # noqa: S105
     token.access_token_expiration = datetime(2024, 1, 1)
     token.refresh_token = "refresh-token"  # noqa: S105
-    db.session.query().filter_by().one_or_none.return_value = token
+    db.session.query().filter_by().order_by().limit().first.return_value = token
 
     with freeze_time("2024-01-02"):
         result = refresh_oauth2_token(DUMMY_OAUTH2_CONFIG, 1, 1, db_engine_spec)
@@ -715,7 +718,7 @@ def test_refresh_oauth2_token_returns_existing_token_when_still_valid_under_lock
     token.access_token = "fresh-access-token"  # noqa: S105
     token.access_token_expiration = datetime(2024, 1, 2)
     token.refresh_token = "refresh-token"  # noqa: S105
-    db.session.query().filter_by().one_or_none.return_value = token
+    db.session.query().filter_by().order_by().limit().first.return_value = token
 
     with freeze_time("2024-01-01"):
         result = refresh_oauth2_token(DUMMY_OAUTH2_CONFIG, 1, 1, db_engine_spec)
@@ -742,7 +745,7 @@ def test_refresh_oauth2_token_deletes_when_no_refresh_token_under_lock(
     token.access_token = "expired-token"  # noqa: S105
     token.access_token_expiration = datetime(2024, 1, 1)
     token.refresh_token = None
-    db.session.query().filter_by().one_or_none.return_value = token
+    db.session.query().filter_by().order_by().limit().first.return_value = token
 
     with freeze_time("2024-01-02"):
         result = refresh_oauth2_token(DUMMY_OAUTH2_CONFIG, 1, 1, db_engine_spec)
@@ -765,7 +768,7 @@ def test_refresh_oauth2_token_returns_none_when_row_deleted_under_lock(
     db = mocker.patch("superset.utils.oauth2.db")
     mocker.patch("superset.utils.oauth2.DistributedLock")
     db_engine_spec = mocker.MagicMock()
-    db.session.query().filter_by().one_or_none.return_value = None
+    db.session.query().filter_by().order_by().limit().first.return_value = None
 
     result = refresh_oauth2_token(DUMMY_OAUTH2_CONFIG, 1, 1, db_engine_spec)
 
@@ -890,7 +893,7 @@ def test_get_oauth2_access_token_lock_not_acquired_no_error_log(
     token.access_token = "access-token"  # noqa: S105
     token.access_token_expiration = datetime(2024, 1, 1)
     token.refresh_token = "refresh-token"  # noqa: S105
-    db.session.query().filter_by().one_or_none.return_value = token
+    db.session.query().filter_by().order_by().limit().first.return_value = token
 
     mocker.patch(
         "superset.utils.oauth2.refresh_oauth2_token",
@@ -988,7 +991,8 @@ def test_force_refresh_waits_out_lock_contention(
     ]
     db_engine_spec = mocker.MagicMock()
     token = mocker.MagicMock(access_token="winning-token")  # noqa: S106
-    db.session.query().populate_existing().filter_by().one_or_none.return_value = token
+    token_query = db.session.query().populate_existing().filter_by()
+    token_query.order_by().limit().first.return_value = token
 
     result = force_refresh_oauth2_token(
         DUMMY_OAUTH2_CONFIG,
@@ -1015,8 +1019,10 @@ def test_force_refresh_reads_committed_token_when_lock_never_frees(
         side_effect=AcquireDistributedLockFailedException("Lock not available"),
     )
     db_engine_spec = mocker.MagicMock()
-    db.session.query().filter_by().one_or_none.return_value = mocker.MagicMock(
-        access_token="winning-token"  # noqa: S106
+    db.session.query().filter_by().order_by().limit().first.return_value = (
+        mocker.MagicMock(
+            access_token="winning-token"  # noqa: S106
+        )
     )
 
     result = force_refresh_oauth2_token(
@@ -1031,7 +1037,7 @@ def test_force_refresh_reads_committed_token_when_lock_never_frees(
     db_engine_spec.get_oauth2_fresh_token.assert_not_called()
 
     assert lock.call_count == OAUTH2_LOCK_BACKOFF_MAX_TRIES
-    db.session.query().filter_by().one_or_none.assert_called()
+    db.session.query().filter_by().order_by().limit().first.assert_called()
 
 
 def test_force_refresh_returns_none_when_no_one_refreshed(
@@ -1045,8 +1051,10 @@ def test_force_refresh_returns_none_when_no_one_refreshed(
         "superset.utils.oauth2.DistributedLock",
         side_effect=LockAlreadyHeldException("Lock already taken"),
     )
-    db.session.query().filter_by().one_or_none.return_value = mocker.MagicMock(
-        access_token="rejected-token"  # noqa: S106
+    db.session.query().filter_by().order_by().limit().first.return_value = (
+        mocker.MagicMock(
+            access_token="rejected-token"  # noqa: S106
+        )
     )
 
     result = force_refresh_oauth2_token(
@@ -1060,7 +1068,7 @@ def test_force_refresh_returns_none_when_no_one_refreshed(
     assert result is None
 
     assert lock.call_count == OAUTH2_LOCK_BACKOFF_MAX_TRIES
-    db.session.query().filter_by().one_or_none.assert_called()
+    db.session.query().filter_by().order_by().limit().first.assert_called()
 
 
 def test_execute_with_oauth2_retry_survives_lock_contention(
@@ -1087,7 +1095,7 @@ def test_execute_with_oauth2_retry_survives_lock_contention(
         side_effect=LockAlreadyHeldException("Lock already taken"),
     )
     # The rejected token is read first, then the winner's committed replacement.
-    db.session.query().filter_by().one_or_none.side_effect = [
+    db.session.query().filter_by().order_by().limit().first.side_effect = [
         mocker.MagicMock(access_token="rejected-token"),  # noqa: S106
         mocker.MagicMock(access_token="winning-token"),  # noqa: S106
     ]
@@ -1098,7 +1106,7 @@ def test_execute_with_oauth2_retry_survives_lock_contention(
     database.start_oauth2_dance.assert_not_called()
 
     assert lock.call_count == OAUTH2_LOCK_BACKOFF_MAX_TRIES
-    db.session.query().filter_by().one_or_none.assert_called()
+    db.session.query().filter_by().order_by().limit().first.assert_called()
 
 
 def _guest_user() -> GuestUser:
