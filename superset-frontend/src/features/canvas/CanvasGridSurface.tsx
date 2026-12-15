@@ -1294,7 +1294,12 @@ export default function CanvasGridSurface({
     grid,
     carried,
     gesture ? { x: gesture.dx, y: gesture.dy } : undefined,
-    `transform ${theme.motionDurationMid} ${theme.motionEaseOut}, scale ${theme.motionDurationMid} ${theme.motionEaseOut}, box-shadow ${theme.motionDurationMid} ${theme.motionEaseOut}`,
+    ['transform', 'scale', 'box-shadow', 'opacity']
+      .map(
+        property =>
+          `${property} ${theme.motionDurationMid} ${theme.motionEaseOut}`,
+      )
+      .join(', '),
   );
 
   // The page shows the gesture's pointer for as long as it runs. The pointer

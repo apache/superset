@@ -118,7 +118,11 @@ export function useFlip(
   grid: RefObject<HTMLElement | null>,
   carried: string | undefined,
   carriedShift: { x: number; y: number } | undefined,
-  /** The `transition` a slide runs under, e.g. `transform 0.2s ease-out`. */
+  /**
+   * The `transition` a slide runs under, e.g. `transform 0.2s ease-out`. It
+   * stays on the element afterwards, so it should also carry whatever the
+   * stylesheet transitions, which it overrides.
+   */
   transition: string,
 ) {
   const boxes = useRef(new Map<string, Box>());
@@ -145,6 +149,18 @@ export function useFlip(
           return;
         }
         if (!was) return;
+        // Still in the same cell: a slide already running is left to finish.
+        // A drag renders on every pointer move, and restarting a slide from
+        // wherever it has got to on each of them would never let it arrive.
+        if (
+          was.left === now.left &&
+          was.top === now.top &&
+          was.width === now.width &&
+          was.height === now.height &&
+          !(settled && settled.id === id)
+        ) {
+          return;
+        }
         // Where it is drawn now: mid-slide, or where the hand left it.
         const shifted =
           settled && settled.id === id
@@ -165,16 +181,6 @@ export function useFlip(
         element.getBoundingClientRect();
         element.style.transition = transition;
         element.style.transform = '';
-        // Home again: hand the transitions back to the stylesheet.
-        element.addEventListener(
-          'transitionend',
-          event => {
-            if (event.propertyName === 'transform') {
-              element.style.transition = '';
-            }
-          },
-          { once: true },
-        );
       });
     boxes.current.forEach((_box, id) => {
       if (!seen.has(id)) boxes.current.delete(id);
