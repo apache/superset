@@ -1296,12 +1296,21 @@ class TestDatabaseApi(SupersetTestCase):
                 ping.assert_called_once()
 
                 token.reset_mock()
+                ping.reset_mock()
+                # Changing the destination or enabling OAuth2 on an existing
+                # database requires saving the new settings before consent.
                 rv = self.client.post(
                     "api/v1/database/test_connection/",
                     json={**payload, "parameters": {"project_id": "other-project"}},
                 )
-                assert rv.status_code == 422, rv.get_json()
+                assert rv.status_code == 200, rv.get_json()
+
+                database.extra = "{}"
+                db.session.commit()
+                rv = self.client.post("api/v1/database/test_connection/", json=payload)
+                assert rv.status_code == 200, rv.get_json()
                 token.assert_not_called()
+                ping.assert_not_called()
             default_credentials.assert_not_called()
         finally:
             database = (

@@ -2008,8 +2008,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         """Scope discovery results to the identity whose grants produced them."""
         prefix = f"db:{self.id}"
         if self.db_engine_spec.requires_per_user_caching(self):
-            user_id = getattr(getattr(g, "user", None), "id", None)
-            return f"{prefix}:user:{user_id}"
+            return f"{prefix}:user:{utils.get_user_id()}"
         return prefix
 
     @cache_util.memoized_func(

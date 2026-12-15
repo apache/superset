@@ -198,7 +198,9 @@ class TestConnectionDatabaseCommand(BaseCommand):
                 try:
                     alive = ping(engine)
                 except MissingOAuth2TokenError:
-                    if self._model is None:
+                    # New and edited connections without a matching saved
+                    # identity must be saved before the user can authorize.
+                    if database.id is None:
                         return
                     raise
                 except SupersetTimeoutException as ex:

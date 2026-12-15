@@ -2012,6 +2012,9 @@ msgstr ""
 msgid "Also overwrite all assets (charts, datasets and databases)"
 msgstr ""
 
+msgid "Also select Use BigQuery OAuth2 to run queries with each user’s own Google account."
+msgstr ""
+
 msgid "Altered"
 msgstr ""
 
@@ -8563,6 +8566,9 @@ msgstr ""
 msgid "Image download failed, please refresh and try again."
 msgstr ""
 
+msgid "Impersonate logged in user"
+msgstr ""
+
 msgid "Impersonate logged in user (Presto, Trino, Drill, Hive, Databricks, Snowflake and Google Sheets)"
 msgstr ""
 
@@ -12814,6 +12820,9 @@ msgid "Required to mirror range filters, including the time range."
 msgstr ""
 
 msgid "Requires an OAuth2 client ID and secret, and “Impersonate logged in user” (Advanced → Security)."
+msgstr ""
+
+msgid "Requires impersonation and a configured OAuth2 client. Each user authorizes Superset separately."
 msgstr ""
 
 msgid "Resample"
@@ -18454,6 +18463,9 @@ msgid "Use :value for the filter bound."
 msgstr ""
 
 msgid "Use Area Proportions"
+msgstr ""
+
+msgid "Use BigQuery OAuth2"
 msgstr ""
 
 msgid "Use Handlebars syntax to create custom tooltips. Available variables are based on your tooltip contents selection above."

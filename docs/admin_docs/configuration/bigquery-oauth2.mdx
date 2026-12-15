@@ -1,5 +1,6 @@
 ---
 title: BigQuery user OAuth2
+description: Configure BigQuery connections to run queries and uploads with each user's Google credentials.
 sidebar_position: 20
 ---
 
@@ -32,7 +33,9 @@ remain available when user impersonation is disabled.
 
 1. Create a Google OAuth 2.0 web application client. Register
    `https://<superset-host>/api/v1/database/oauth2/` as an authorized redirect URI.
-2. Set the client in `superset_config.py`:
+2. To share a client across BigQuery connections, set it in `superset_config.py`.
+   For a database-specific client, you can skip this setting and enter
+   the client details in step 4.
 
    ```python
    DATABASE_OAUTH2_CLIENTS = {
@@ -55,8 +58,6 @@ remain available when user impersonation is disabled.
    DATABASE_OAUTH2_REDIRECT_URI = "https://<oauth-proxy>/api/v1/database/oauth2/"
    ```
 
-   A database-specific `oauth2_client_info` object in **Secure Extra** can supply
-   the client configuration instead. Its `secret` is masked when read back.
 3. Select **Google BigQuery**, then choose **Connect this database with a
    SQLAlchemy URI string instead**. Enter `bigquery://<project-id>`. You can
    include a default dataset and location, as in `bigquery://my-project/sales?location=EU`.
@@ -65,8 +66,31 @@ remain available when user impersonation is disabled.
    client alone leaves existing connections on their current credentials.
    For API clients, set `impersonate_user` to `true` and include
    `"use_bigquery_oauth2": true` in the JSON string sent as `extra`.
+
+   To use a client for this database only, add `oauth2_client_info` to
+   **Secure extra** in the same **Security** panel.
+
+   ```json
+   {
+     "oauth2_client_info": {
+       "id": "<client-id>.apps.googleusercontent.com",
+       "secret": "<client-secret>"
+     }
+   }
+   ```
+
+   This client takes precedence over the shared client. Superset supplies
+   the BigQuery scope and Google's authorization and token endpoints by
+   default and masks the secret when you reopen the connection.
 5. Save the connection, then run a query in SQL Lab. Follow the Google consent
-   prompt to authorize your own account. Each user authorizes separately.
+   prompt if it appears. Each user authorizes separately.
+
+:::note
+**Test Connection** can succeed before Superset checks access to BigQuery
+when you create a connection, enable OAuth2 on an existing connection, or
+change its destination or OAuth2 client. Save the changes first, then run
+a query in SQL Lab to authorize access and verify the connection.
+:::
 
 The default scope is `https://www.googleapis.com/auth/bigquery`. Set `scope` in the
 client configuration to include additional scopes if required, such as Drive
@@ -79,7 +103,8 @@ Queries, metadata requests, cost estimates and uploads use the authenticated use
 client. Retained service-account credentials do not override it. The connection's
 default dataset, query settings (including `maximum_bytes_billed`), location and
 `billing_project_id` engine parameter are preserved. Uploads default to the
-project in the connection URI. If you set `billing_project_id`, that project
+project in the connection URI. Select an existing dataset for uploads. Superset
+can create a missing table there. If you set `billing_project_id`, that project
 pays for the load job.
 
 Superset automatically separates cached query results and metadata by user
@@ -87,8 +112,7 @@ for BigQuery OAuth2 connections. This prevents a chart from serving results
 fetched under another user's Google IAM permissions, even when `CACHE_IMPERSONATION` and
 `per_user_caching` are disabled.
 
-An OAuth2 connection without a token requests authorization. During creation,
-Superset allows the connection to be saved before authorization is completed.
+An OAuth2 connection without a token requests authorization.
 A background task must carry an authenticated Superset user with a valid token.
 Tasks without a user fail instead of falling back to service-account credentials
 or ADC. Existing shared-credential connections remain unchanged.
