@@ -291,7 +291,6 @@
     "jest": "^30.5.2",
     "jest-environment-jsdom": "^30.5.2",
     "jest-html-reporter": "^4.4.2",
-    "jest-websocket-mock": "^2.5.0",
     "js-yaml-loader": "^1.2.2",
     "jsdom": "^31.0.1",
     "lerna": "^10.1.3",
