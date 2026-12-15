@@ -29,6 +29,7 @@ import { useSelector } from 'react-redux';
 import { createSelector } from '@reduxjs/toolkit';
 import { areObjectsEqual } from 'src/reduxUtils';
 import { testWithId } from 'src/utils/testUtils';
+import { isEmptyFilterValue } from 'src/dataMask/utils';
 import { RootState } from 'src/dashboard/types';
 import { withChartDisplayLabels } from 'src/dashboard/util/withChartDisplayLabels';
 import { FilterElement } from './FilterControls/types';
@@ -45,27 +46,6 @@ export const getOnlyExtraFormData = (
     },
     {},
   );
-
-/**
- * Whether a filter value carries no selection.
- *
- * `null` is a cleared value, `undefined` an uninitialized one, and an empty
- * array is a selection of nothing. Every caller that asks "does this filter
- * have a value" has to agree on this, or one of them reads a staged clear as a
- * selection.
- *
- * Nulls inside the array are the one place the filter's type matters. A range
- * spells cleared as `[null, null]`, so for it an all-null array is empty. A
- * select's `[null]` is the opposite: `<NULL>` is one of the options, and
- * picking it is a selection like any other. Pass the type wherever it is
- * known, so a required select set to `<NULL>` is not read as needing a value.
- */
-export const isEmptyFilterValue = (value: unknown, filterType?: string) =>
-  value === null ||
-  value === undefined ||
-  (Array.isArray(value) &&
-    (value.length === 0 ||
-      (filterType === 'filter_range' && value.every(item => item === null))));
 
 export const checkIsMissingRequiredValue = (
   filter: FilterElement,

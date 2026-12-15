@@ -177,6 +177,62 @@ function hydrateAction(
   };
 }
 
+test('HYDRATE_DASHBOARD keeps a required select whose saved value is NULL', () => {
+  // <NULL> is one of the options a select offers, so a saved selection of it
+  // must survive a reload rather than being replaced by the configured
+  // default. Only a range spells its cleared state with nulls.
+  const filterId = 'NATIVE_FILTER-null-select';
+  const filter = {
+    ...createFilter(filterId, 'channel', { enableEmptyFilter: true }),
+    defaultDataMask: {
+      filterState: { value: ['Paid Search'] },
+      extraFormData: {
+        filters: [{ col: 'channel', op: 'IN' as const, val: ['Paid Search'] }],
+      },
+    },
+  } as Filter;
+  const action = hydrateAction([], [filter]);
+  action.data.dataMask = {
+    [filterId]: {
+      id: filterId,
+      filterState: { value: [null] },
+      extraFormData: {
+        filters: [{ col: 'channel', op: 'IN' as const, val: [null] }],
+      },
+    },
+  } as never;
+
+  const state = reducer({}, action);
+
+  expect(state[filterId].filterState?.value).toEqual([null]);
+});
+
+test('HYDRATE_DASHBOARD restores the default for a required range saved empty', () => {
+  // The all-null pair is how a range spells cleared, so it is not a selection
+  // and the default still takes over.
+  const filterId = 'NATIVE_FILTER-empty-range';
+  const filter = {
+    ...createFilter(filterId, 'age', { enableEmptyFilter: true }),
+    filterType: 'filter_range',
+    defaultDataMask: {
+      filterState: { value: [10, 70] },
+      extraFormData: { filters: [{ col: 'age', op: '>=' as const, val: 10 }] },
+    },
+  } as Filter;
+  const action = hydrateAction([], [filter]);
+  action.data.dataMask = {
+    [filterId]: {
+      id: filterId,
+      filterState: { value: [null, null] },
+      extraFormData: {},
+    },
+  } as never;
+
+  const state = reducer({}, action);
+
+  expect(state[filterId].filterState?.value).toEqual([10, 70]);
+});
+
 test('HYDRATE_DASHBOARD filters null entries from chart_customization_config', () => {
   const customizationId = 'CHART_CUSTOMIZATION-group-1';
   const action = hydrateAction([

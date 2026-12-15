@@ -21,6 +21,7 @@
 // <- When we work with Immer, we need reassign, so disabling lint
 import { produce } from 'immer';
 import { EMPTY_FILTER_SQL_EXPRESSION } from 'src/utils/common';
+import { isEmptyFilterValue } from './utils';
 import {
   DataMask,
   DataMaskStateWithId,
@@ -131,14 +132,11 @@ function fillNativeFilters(
     // isn't undone.
     const isRequired = !!filter.controlValues?.enableEmptyFilter;
     const loadedValue = loaded?.filterState?.value;
-    const loadedHasValue =
-      loadedValue !== undefined &&
-      loadedValue !== null &&
-      !(
-        // Treat all-null arrays (range filters use [null, null] as their
-        // canonical cleared value) and empty arrays as "no value".
-        Array.isArray(loadedValue) && loadedValue.every(v => v === null)
-      );
+    // The same predicate the filter bar applies, so a value hydration treats
+    // as empty is exactly the one the filter bar would report as missing. It
+    // is type-aware: a range's [null, null] is cleared, a select's [null] is
+    // the <NULL> option and a real selection.
+    const loadedHasValue = !isEmptyFilterValue(loadedValue, filter.filterType);
     const loadedHasExtraFormData =
       !!loaded?.extraFormData && Object.keys(loaded.extraFormData).length > 0;
     const defaultHasExtraFormData =

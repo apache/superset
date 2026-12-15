@@ -76,11 +76,11 @@ import {
   isProtectedFilterKey,
   releaseFilterKeyPublish,
 } from 'src/dashboard/util/sharedFilterStateHold';
+import { isEmptyFilterValue } from 'src/dataMask/utils';
 import { isChartCustomization } from '../FiltersConfigModal/utils';
 import {
   clearedCustomizationTarget,
   getApplyState,
-  isEmptyFilterValue,
   getAppliedFilterLogPayload,
   getFiltersToApply,
   isRequiredFirst,
