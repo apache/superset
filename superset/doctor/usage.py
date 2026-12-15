@@ -198,11 +198,9 @@ def _chart_timeouts(chart_ids: list[int]) -> dict[int, _Timeout]:
     from superset.connectors.sqla.models import SqlaTable
     from superset.models.core import Database
     from superset.models.slice import Slice
+    from superset.utils.cache import default_data_cache_timeout
 
-    config = current_app.config
-    default = (config.get("DATA_CACHE_CONFIG") or {}).get("CACHE_DEFAULT_TIMEOUT")
-    if default is None:
-        default = config.get("CACHE_DEFAULT_TIMEOUT")
+    default, _ = default_data_cache_timeout(current_app.config)
     timeouts: dict[int, _Timeout] = {}
     for start in range(0, len(chart_ids), ID_CHUNK):
         for (
