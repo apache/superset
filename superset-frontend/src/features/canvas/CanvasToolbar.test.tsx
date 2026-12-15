@@ -20,6 +20,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from 'spec/helpers/testing-library';
 import { chat } from 'src/core';
@@ -464,4 +465,129 @@ test("the viewing menu holds the page's own entries", async () => {
   fireEvent.click(await screen.findByText('Version history'));
 
   expect(onClick).toHaveBeenCalled();
+});
+
+test('saving with no notes publishes straight away', async () => {
+  const saveNotes = jest.fn().mockResolvedValue([]);
+  renderToolbar({ actions: { ...actions, saveNotes } });
+
+  fireEvent.click(screen.getByTestId('canvas-draft-publish'));
+
+  await waitFor(() => expect(actions.publish).toHaveBeenCalledTimes(1));
+  expect(screen.queryByTestId('canvas-save-notes')).not.toBeInTheDocument();
+});
+
+test('notes from the changed widgets are read before the save goes ahead', async () => {
+  const saveNotes = jest.fn().mockResolvedValue([
+    {
+      widgetId: 'app-1',
+      name: 'Sales app',
+      notes: ['Loads code from cdn.example.org'],
+    },
+  ]);
+  renderToolbar({ actions: { ...actions, saveNotes } });
+
+  fireEvent.click(screen.getByTestId('canvas-draft-publish'));
+
+  const notes = await screen.findByTestId('canvas-save-notes');
+  expect(notes).toHaveTextContent('Sales app');
+  expect(notes).toHaveTextContent('Loads code from cdn.example.org');
+  expect(actions.publish).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByTestId('modal-confirm-button'));
+  await waitFor(() => expect(actions.publish).toHaveBeenCalledTimes(1));
+});
+
+test('the notes dialog saves under the same guards as the button', async () => {
+  const saveNotes = jest
+    .fn()
+    .mockResolvedValue([
+      { widgetId: 'app-1', name: 'Sales app', notes: ['Loads code'] },
+    ]);
+  const { rerender } = renderToolbar({ actions: { ...actions, saveNotes } });
+
+  fireEvent.click(screen.getByTestId('canvas-draft-publish'));
+  await screen.findByTestId('canvas-save-notes');
+  // Undo still works behind the dialog, so the draft can move on while it
+  // is open: a step still settling holds this Save back like the button's.
+  rerender(
+    <CanvasToolbar
+      canEdit
+      draftToken="tok-123"
+      onEnter={onEnter}
+      history={{ ...history, settling: true }}
+      actions={{ ...actions, saveNotes }}
+      saving={false}
+    />,
+  );
+
+  expect(screen.getByTestId('modal-confirm-button')).toBeDisabled();
+});
+
+test('the notes dialog stays open until the save is done', async () => {
+  let finish = () => {};
+  const publish = jest.fn(
+    () =>
+      new Promise<void>(resolve => {
+        finish = resolve;
+      }),
+  );
+  const saveNotes = jest
+    .fn()
+    .mockResolvedValue([
+      { widgetId: 'app-1', name: 'Sales app', notes: ['Loads code'] },
+    ]);
+  renderToolbar({ actions: { ...actions, publish, saveNotes } });
+
+  fireEvent.click(screen.getByTestId('canvas-draft-publish'));
+  await screen.findByTestId('canvas-save-notes');
+  fireEvent.click(screen.getByTestId('modal-confirm-button'));
+
+  expect(publish).toHaveBeenCalledTimes(1);
+  expect(screen.getByTestId('canvas-save-notes')).toBeInTheDocument();
+  finish();
+  await waitFor(() =>
+    expect(screen.queryByTestId('canvas-save-notes')).not.toBeInTheDocument(),
+  );
+});
+
+test('closing the notes saves nothing', async () => {
+  const saveNotes = jest
+    .fn()
+    .mockResolvedValue([
+      { widgetId: 'app-1', name: 'Sales app', notes: ['Loads code'] },
+    ]);
+  renderToolbar({ actions: { ...actions, saveNotes } });
+
+  fireEvent.click(screen.getByTestId('canvas-draft-publish'));
+  await screen.findByTestId('canvas-save-notes');
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+  expect(actions.publish).not.toHaveBeenCalled();
+});
+
+test('notes left open do not carry over to the next draft', async () => {
+  const saveNotes = jest
+    .fn()
+    .mockResolvedValue([
+      { widgetId: 'app-1', name: 'Sales app', notes: ['Loads code'] },
+    ]);
+  const toolbar = (draftToken?: string) => (
+    <CanvasToolbar
+      canEdit
+      draftToken={draftToken}
+      onEnter={onEnter}
+      history={history}
+      actions={{ ...actions, saveNotes }}
+      saving={false}
+    />
+  );
+  const { rerender } = render(toolbar('tok-123'), { useRedux: true });
+  fireEvent.click(screen.getByTestId('canvas-draft-publish'));
+  await screen.findByTestId('canvas-save-notes');
+
+  rerender(toolbar());
+  rerender(toolbar('tok-456'));
+
+  expect(screen.queryByTestId('canvas-save-notes')).not.toBeInTheDocument();
 });

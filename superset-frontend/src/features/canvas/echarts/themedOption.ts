@@ -144,6 +144,44 @@ function themedSeries(item: unknown, theme: SupersetTheme): unknown {
   return merge(defaults, series);
 }
 
+type LegendSide = 'top' | 'bottom' | 'left' | 'right';
+
+/** The side of the chart the (first) legend sits on, if one is shown. */
+function legendSide(legend: unknown): LegendSide | undefined {
+  const first = Array.isArray(legend) ? legend[0] : legend;
+  if (!isPlainObject(first)) return undefined;
+  const { show, orient, top, left, right } = first as Option;
+  if (show === false) return undefined;
+  if (orient === 'vertical' || top === 'middle') {
+    return left === 'right' || (left === undefined && right !== undefined)
+      ? 'right'
+      : 'left';
+  }
+  // ECharts places a horizontal legend at the bottom unless `top` is set.
+  return top === undefined || top === 'bottom' ? 'bottom' : 'top';
+}
+
+// ECharts centers a pie in the whole chart, so its outside labels can run
+// under a legend. Moved away from the legend instead.
+const PIE_CENTER: Record<LegendSide, string[]> = {
+  top: ['50%', '56%'],
+  bottom: ['50%', '44%'],
+  left: ['58%', '50%'],
+  right: ['42%', '50%'],
+};
+
+function pieLayout(item: unknown, side: LegendSide | undefined): unknown {
+  if (
+    !isPlainObject(item) ||
+    (item as Option).type !== 'pie' ||
+    (item as Option).center !== undefined ||
+    (item as Option).radius !== undefined
+  ) {
+    return item;
+  }
+  return side ? { ...(item as Option), center: PIE_CENTER[side] } : item;
+}
+
 const withColor = (item: Option, color: string | undefined): Option => {
   if (!color) return item;
   const itemStyle = isPlainObject(item.itemStyle)
@@ -213,6 +251,7 @@ export function themedOption(
       subtextStyle: { color: theme.colorTextSecondary },
     },
     legend: {
+      type: 'scroll',
       textStyle: { color: theme.colorTextSecondary },
       pageTextStyle: { color: theme.colorTextSecondary },
       pageIconColor: theme.colorTextSecondary,
@@ -239,10 +278,12 @@ export function themedOption(
   }
   const themed = merge(defaults, option, overrides);
   const { series } = themed;
+  const side = legendSide(themed.legend);
+  const style = (item: unknown) => pieLayout(themedSeries(item, theme), side);
   if (Array.isArray(series)) {
-    themed.series = series.map(item => themedSeries(item, theme));
+    themed.series = series.map(style);
   } else if (isPlainObject(series)) {
-    themed.series = themedSeries(series, theme);
+    themed.series = style(series);
   }
   return themed;
 }
