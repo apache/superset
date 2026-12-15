@@ -42,6 +42,7 @@ from superset.exceptions import (
     OAuth2RedirectError,
     SupersetParseError,
     SupersetSecurityException,
+    SupersetSyntaxErrorException,
     SupersetTemplateException,
 )
 from superset.extensions import event_logger
@@ -77,19 +78,16 @@ def _invalid_sql_response() -> ExecuteSqlResponse:
 async def _validate_non_destructive_sql(
     ctx: Context,
     database: Any,
+    rendered_sql: str,
     sql_preview: str,
-    sql: str,
 ) -> ExecuteSqlResponse | None:
-    """Return an error response when the SQL about to run is destructive.
+    """Return an error response when SQL cannot safely be executed.
 
-    ``sql`` is already rendered. Rendering again could inspect a different
-    string than the one execution will use.
+    :param rendered_sql: The rendered SQL that is executed, inspected as-is
     """
     with event_logger.log_context(action="mcp.execute_sql.ddl_check"):
         try:
-            # ``sql`` is the text execution will run. Parsing it here, rather
-            # than rendering again, keeps the guard on that same string.
-            script = SQLScript(sql, database.db_engine_spec.engine)
+            script = SQLScript(rendered_sql, database.db_engine_spec.engine)
             if script.has_destructive():
                 await ctx.error("Destructive DDL blocked: sql_preview=%r" % sql_preview)
                 return ExecuteSqlResponse(
@@ -110,65 +108,6 @@ async def _validate_non_destructive_sql(
             return _invalid_sql_response()
 
     return None
-
-
-async def _authorize_rendered_sql(
-    ctx: Context,
-    database: Any,
-    request: ExecuteSqlRequest,
-    template_params: dict[str, Any],
-    security_manager: Any,
-) -> str | ExecuteSqlResponse:
-    """Render once and authorize that SQL.
-
-    The source check renders independently. A template that does not always
-    produce the same SQL can name a table that check never saw. The check
-    parses the rendered text with ``already_rendered`` and does not render
-    Jinja again. ``database.execute`` then runs that same text with
-    ``template_params=None``, which also skips rendering.
-    """
-    from superset.jinja_context import get_template_processor
-    from superset.sqllab.utils import requires_dataset_match
-
-    try:
-        template_processor = get_template_processor(database=database)
-        # Partition macros resolve unqualified names against the request's
-        # catalog and schema, the same way ``SQLExecutor._render_sql_template``
-        # does. Execution below skips rendering, so this is the only render.
-        template_processor.set_default_location(request.catalog, request.schema_name)
-        rendered_sql = template_processor.process_template(
-            request.sql, **template_params
-        )
-    except (TemplateError, SupersetTemplateException):
-        await ctx.error("Query could not be rendered")
-        return _invalid_sql_response()
-
-    try:
-        security_manager.raise_for_access(
-            database=database,
-            sql=rendered_sql,
-            catalog=request.catalog,
-            schema=request.schema_name,
-            template_params=None,
-            force_dataset_match=requires_dataset_match(),
-            allow_editorship=False,
-            reject_unscoped_sql=True,
-            already_rendered=True,
-        )
-    except SupersetSecurityException as ex:
-        await ctx.warning(
-            "Access denied for rendered query on database: %s" % database.database_name
-        )
-        return ExecuteSqlResponse(
-            success=False,
-            error=ex.error.message,
-            error_type=ex.error.error_type.value,
-        )
-    except (SupersetParseError, SupersetTemplateException, TemplateError):
-        await ctx.error("Rendered query could not be parsed for access")
-        return _invalid_sql_response()
-
-    return rendered_sql
 
 
 @tool(
@@ -205,14 +144,13 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
 
     try:
         # Import inside function to avoid initialization issues
-        from superset import db, is_feature_enabled, security_manager
+        from superset import db, is_feature_enabled
         from superset.models.core import Database
-        from superset.sqllab.utils import requires_dataset_match
+        from superset.sqllab.utils import render_and_authorize_sql
 
-        # Normalize None to {} so a template is always rendered before
-        # execution. An omitted param must not skip rendering: a template
-        # that hides a table from one renderer would otherwise be authorized
-        # in its rendered form and executed raw.
+        # Rendered once below; the access check, the DDL guard and execution
+        # all use that one rendered text. SQL Lab's ``template_params``
+        # defaults to ``{}`` as well, so templates always render.
         template_params = request.template_params or {}
 
         # 1. Get database and check access
@@ -235,18 +173,18 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
 
             # Authorize through the same entry point as the SQL Lab
             # execution path (``superset/sqllab/validators.py``), so both
-            # surfaces scope a query the same way, including
-            # ``SQLLAB_REQUIRE_DATASET_MATCH``.
+            # surfaces scope a query the same way: it covers database-level
+            # access and, for a user without it, requires every table the
+            # query references to resolve to a dataset they are granted.
+            # The template is rendered once here, and the rendered text is
+            # what gets checked, inspected and executed below.
             try:
-                security_manager.raise_for_access(
-                    database=database,
-                    sql=request.sql,
+                rendered_sql = render_and_authorize_sql(
+                    database,
+                    request.sql,
+                    template_params,
                     catalog=request.catalog,
                     schema=request.schema_name,
-                    template_params=template_params,
-                    force_dataset_match=requires_dataset_match(),
-                    allow_editorship=False,
-                    reject_unscoped_sql=True,
                 )
             except SupersetSecurityException as ex:
                 await ctx.warning(
@@ -257,24 +195,22 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
                     error=ex.error.message,
                     error_type=ex.error.error_type.value,
                 )
-            except (SupersetParseError, SupersetTemplateException, TemplateError):
-                # Authorising a query the user has no database-wide grant on
-                # means rendering and parsing it, so malformed Jinja or SQL can
-                # surface here rather than in the DDL pre-check below.
+            except (
+                SupersetParseError,
+                SupersetSyntaxErrorException,
+                SupersetTemplateException,
+                TemplateError,
+            ):
+                # Rendering and checking the query parses it, so malformed
+                # Jinja or SQL surfaces here.
                 await ctx.error("Query could not be parsed for access validation")
                 return _invalid_sql_response()
-
-            rendered_sql = await _authorize_rendered_sql(
-                ctx, database, request, template_params, security_manager
-            )
-            if isinstance(rendered_sql, ExecuteSqlResponse):
-                return rendered_sql
 
         # 2. Block destructive DDL (DROP, TRUNCATE, ALTER)
         # Fail-closed: if parsing fails, block the query rather than
         # allowing potentially destructive SQL to bypass the check.
         if validation_error := await _validate_non_destructive_sql(
-            ctx, database, sql_preview, rendered_sql
+            ctx, database, rendered_sql, sql_preview
         ):
             return validation_error
 
@@ -285,12 +221,13 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
             schema=request.schema_name,
             limit=request.limit,
             timeout_seconds=request.timeout,
+            # Already rendered above: ``None`` executes the text as-is.
             template_params=None,
             dry_run=request.dry_run,
             cache=cache_opts,
         )
 
-        # 4. Execute the SQL authorized above, without rendering again.
+        # 4. Execute query
         with event_logger.log_context(action="mcp.execute_sql.query_execution"):
             result = database.execute(rendered_sql, options)
 

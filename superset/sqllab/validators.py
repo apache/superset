@@ -29,7 +29,10 @@ if TYPE_CHECKING:
 
 class CanAccessQueryValidatorImpl(CanAccessQueryValidator):
     def validate(
-        self, query: Query, template_params: Optional[dict[str, Any]] = None
+        self,
+        query: Query,
+        template_params: Optional[dict[str, Any]] = None,
+        rendered_sql: Optional[str] = None,
     ) -> None:
         security_manager.raise_for_access(
             query=query,
@@ -37,4 +40,5 @@ class CanAccessQueryValidatorImpl(CanAccessQueryValidator):
             force_dataset_match=requires_dataset_match(),
             allow_editorship=False,
             reject_unscoped_sql=True,
+            rendered_sql=rendered_sql,
         )

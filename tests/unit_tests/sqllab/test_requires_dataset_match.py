@@ -61,6 +61,7 @@ def test_execute_validator_follows_config(mocker: MockerFixture) -> None:
         force_dataset_match=False,
         allow_editorship=False,
         reject_unscoped_sql=True,
+        rendered_sql=None,
     )
 
 

@@ -139,10 +139,8 @@ class TestValidateTimeRangeSubDayLast:
     )
     @freeze_time("2026-08-05 12:00:00")
     def test_sub_day_last_normalizes(self, value: str, expected: str) -> None:
-        # get_since_until() now resolves the raw value on its own (the
-        # since > until mismatch this rewrite worked around was fixed at
-        # the source); pin that the rewrite's explicit DATEADD form stays
-        # equivalent to what the raw value already resolves to.
+        # Keep the explicit DATEADD rewrite equivalent to get_since_until() on the
+        # original value.
         raw_since, raw_until = get_since_until(time_range=value)
         assert raw_since is not None
         assert raw_until is not None
@@ -187,6 +185,7 @@ class TestValidateTimeRangeSubDayLast:
         with pytest.raises(ValueError, match="Unrecognized time_range"):
             validate_time_range("last hour")
 
+    @pytest.mark.usefixtures("utc_timezone")
     def test_next_sub_day_passes_through_unchanged(self) -> None:
         """ "Next <sub-day unit>" doesn't hit the since/until mismatch --
         get_since_until() anchors both the "now"-based since and the
