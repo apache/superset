@@ -304,6 +304,7 @@ Canvases and widgets (requires CANVAS feature flag):
 - get_canvas: Get a canvas' published definition by ID or UUID
 - create_canvas: Create an empty canvas; initial ops go into a draft of it
 - update_canvas: Change a canvas' title, slug or description
+- convert_dashboard_to_canvas: Copy a dashboard into a new canvas, with a report of what was left out
 - create_canvas_draft: Start a private draft of a canvas and get its token and link
 - get_canvas_draft: Read a draft
 - apply_canvas_draft_ops: Change a draft through operations
@@ -963,6 +964,7 @@ from superset.mcp_service.annotation_layer.tool import (  # noqa: F401, E402
 from superset.mcp_service.canvas.tool import (  # noqa: F401, E402
     apply_canvas_draft_ops,
     commit_canvas_draft,
+    convert_dashboard_to_canvas,
     create_canvas,
     create_canvas_draft,
     delete_canvas_draft,
@@ -1210,6 +1212,7 @@ CANVAS_TOOLS = (
     "get_canvas",
     "create_canvas",
     "update_canvas",
+    "convert_dashboard_to_canvas",
     "create_canvas_draft",
     "get_canvas_draft",
     "apply_canvas_draft_ops",
