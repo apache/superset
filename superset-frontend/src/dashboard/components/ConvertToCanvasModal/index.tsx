@@ -19,6 +19,7 @@
 import { useState } from 'react';
 import { useHistory } from 'react-router-dom';
 import { t } from '@apache-superset/core/translation';
+import { styled } from '@apache-superset/core/theme';
 import { Alert } from '@apache-superset/core/components';
 import { getClientErrorObject, SupersetClient } from '@superset-ui/core';
 import { Form, Input, List, Typography } from '@superset-ui/core/components';
@@ -47,6 +48,10 @@ export async function convertDashboardToCanvas(
   });
   return json as ConvertedCanvas;
 }
+
+const ModalContent = styled.div`
+  padding: ${({ theme }) => theme.sizeUnit * 4}px;
+`;
 
 interface Props {
   dashboardId: number;
@@ -101,46 +106,48 @@ export default function ConvertToCanvasModal({
       saveLoading={converting}
       title={t('Create canvas from dashboard')}
     >
-      {created ? (
-        <div data-test="convert-to-canvas-result">
-          <Typography.Paragraph>
-            {created.report.length
-              ? t(
-                  'The canvas is ready. These parts of the dashboard have no canvas equivalent and were left out:',
-                )
-              : t(
-                  'The canvas is ready. Everything on the dashboard was carried over.',
+      <ModalContent>
+        {created ? (
+          <div data-test="convert-to-canvas-result">
+            <Typography.Paragraph>
+              {created.report.length
+                ? t(
+                    'The canvas is ready. These parts of the dashboard have no canvas equivalent and were left out:',
+                  )
+                : t(
+                    'The canvas is ready. Everything on the dashboard was carried over.',
+                  )}
+            </Typography.Paragraph>
+            {created.report.length > 0 && (
+              <List
+                size="small"
+                dataSource={created.report}
+                renderItem={(issue: ConversionIssue) => (
+                  <List.Item>
+                    <Typography.Text>{issue.message}</Typography.Text>
+                  </List.Item>
                 )}
-          </Typography.Paragraph>
-          {created.report.length > 0 && (
-            <List
-              size="small"
-              dataSource={created.report}
-              renderItem={(issue: ConversionIssue) => (
-                <List.Item>
-                  <Typography.Text>{issue.message}</Typography.Text>
-                </List.Item>
-              )}
-            />
-          )}
-        </div>
-      ) : (
-        <Form layout="vertical">
-          <Typography.Paragraph>
-            {t(
-              'A new canvas is created with the same charts, filters and layout. This dashboard is not changed.',
+              />
             )}
-          </Typography.Paragraph>
-          <Form.Item label={t('Canvas title')} required>
-            <Input
-              value={title}
-              onChange={event => setTitle(event.target.value)}
-              data-test="convert-to-canvas-title"
-            />
-          </Form.Item>
-          {error && <Alert type="error" closable={false} message={error} />}
-        </Form>
-      )}
+          </div>
+        ) : (
+          <Form layout="vertical">
+            <Typography.Paragraph>
+              {t(
+                'A new canvas is created with the same charts, filters and layout. This dashboard is not changed.',
+              )}
+            </Typography.Paragraph>
+            <Form.Item label={t('Canvas title')} required>
+              <Input
+                value={title}
+                onChange={event => setTitle(event.target.value)}
+                data-test="convert-to-canvas-title"
+              />
+            </Form.Item>
+            {error && <Alert type="error" closable={false} message={error} />}
+          </Form>
+        )}
+      </ModalContent>
     </StandardModal>
   );
 }
