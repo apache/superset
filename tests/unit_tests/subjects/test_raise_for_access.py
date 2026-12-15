@@ -631,3 +631,48 @@ def test_explore_command_uses_chart_access_when_slice_exists(app_context):
     ):
         cmd.run()
         mock_sm.raise_for_access.assert_called_once_with(chart=mock_slc)
+
+
+def test_raise_for_access_sqllab_flag_off_ignores_virtual_dataset(app_context):
+    """With SQLLAB_REQUIRE_DATASET_MATCH off, a virtual dataset named after a
+    physical table does not authorize SQL Lab reads of that table."""
+    from superset.models.sql_lab import Query
+    from superset.sql.parse import Table
+
+    sm = _make_sm()
+    database = MagicMock()
+    database.database_name = "examples"
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "main"
+    query = Query(sql="SELECT * FROM t1", schema="main", catalog=None, user_id=2)
+    object.__setattr__(query, "database", database)
+
+    parse_result = MagicMock()
+    parse_result.tables = {Table("t1", "main", None)}
+    parse_result.script.has_unparseable_statement = False
+    parse_result.script.changes_default_schema.return_value = False
+
+    virtual = MagicMock(is_virtual=True, perm="[examples].[t1](id:7)")
+
+    def virtual_dataset_only(permission_name, view_name):
+        return permission_name == "datasource_access" and view_name == virtual.perm
+
+    with (
+        patch.object(sm, "can_access_all_datasources", return_value=False),
+        patch.object(sm, "can_access_all_databases", return_value=False),
+        patch.object(sm, "can_access", side_effect=virtual_dataset_only),
+        patch.object(sm, "is_editor", return_value=False),
+        patch.object(sm, "get_table_access_error_object", return_value=MagicMock()),
+        patch(
+            "superset.connectors.sqla.models.SqlaTable.query_datasources_by_name",
+            return_value=[virtual],
+        ),
+        patch("superset.security.manager.process_jinja_sql", return_value=parse_result),
+    ):
+        with pytest.raises(SupersetSecurityException):
+            sm.raise_for_access(
+                query=query,
+                force_dataset_match=False,
+                allow_editorship=False,
+                reject_unscoped_sql=True,
+            )

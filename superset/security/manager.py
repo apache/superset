@@ -6920,13 +6920,16 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     catalog=effective_catalog,
                 )
                 for datasource_ in datasources:
-                    # Under strict scoping the statement names a physical table
-                    # directly, so only a physical dataset describes the same
-                    # object. A virtual (SQL-backed) dataset merely shares the
-                    # name while wrapping its own stored query, so it is skipped
-                    # here, keeping this loop consistent with the physical-only
-                    # write-target lookup (``physical_datasets``).
-                    if force_dataset_match and datasource_.is_virtual:
+                    # The statement names a physical table, so only a physical
+                    # dataset describes the same object. A virtual dataset
+                    # shares the name and wraps its own stored query.
+                    # ``datasource_access`` on it must not authorize the
+                    # physical table under strict scoping or on SQL Lab
+                    # (``reject_unscoped_sql``). Chart and Explore leave that
+                    # flag off and keep the historical match.
+                    if (
+                        force_dataset_match or reject_unscoped_sql
+                    ) and datasource_.is_virtual:
                         continue
                     # ``datasource_access`` on a registered dataset is always
                     # sufficient. Editorship of the dataset is accepted only on
