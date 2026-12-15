@@ -2848,3 +2848,52 @@ test.each(STORED_ODD_FREQUENCIES)(
     expect(sectionMark('advanced-section')).toBe('check');
   },
 );
+
+test.each([
+  {
+    name: 'a switch stored as text',
+    policy: { auto_refresh_allowed: 'false' },
+    field: 'auto_refresh_allowed: Must be true or false.',
+  },
+  {
+    name: 'a shortest interval stored as text',
+    policy: { auto_refresh_allowed: true, minimum_refresh_interval: '300' },
+    field: 'minimum_refresh_interval: Use a whole number of seconds.',
+  },
+  {
+    name: 'a longest interval stored as text',
+    policy: { auto_refresh_allowed: true, maximum_refresh_interval: '3600' },
+    field: 'maximum_refresh_interval: Use a whole number of seconds.',
+  },
+])(
+  'with $name, Refresh settings shows Allow off and the invalid-settings banner',
+  async ({ policy, field }) => {
+    await renderRefreshModal({
+      refresh_frequency: 300,
+      auto_refresh_policy: {
+        minimum_refresh_interval: 60,
+        maximum_refresh_interval: 3600,
+        ...policy,
+      },
+    });
+    await openRefresh();
+
+    const banner = await screen.findByText(
+      'These saved refresh settings are invalid. Fix them in Advanced settings.',
+    );
+    const alert = banner.closest('[role="alert"]');
+    expect(alert).toHaveAttribute('id', 'dashboard-refresh-policy-warning');
+    expect(within(alert as HTMLElement).getByText(field)).toBeInTheDocument();
+    const allow = screen.getByRole('switch', { name: 'Allow auto-refresh' });
+    expect(allow).not.toBeChecked();
+    expect(allow).toHaveAttribute(
+      'aria-describedby',
+      expect.stringContaining('dashboard-refresh-policy-warning'),
+    );
+    expect(
+      within(defaultGroup())
+        .getAllByRole('radio')
+        .map(radio => radio.closest('label')?.textContent),
+    ).toEqual(["Don't refresh"]);
+  },
+);

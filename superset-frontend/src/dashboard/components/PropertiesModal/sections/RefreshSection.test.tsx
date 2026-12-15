@@ -513,7 +513,7 @@ test("a stored switch that is not true or false shows Allow off and offers only 
   expect(radioLabels('Default refresh frequency')).toEqual(["Don't refresh"]);
 });
 
-test("a stored bound that is not a number of seconds offers only Don't refresh", async () => {
+test("a stored bound that is not a number of seconds shows Allow off and offers only Don't refresh", async () => {
   setup({
     refresh_frequency: 0,
     auto_refresh_policy: {
@@ -524,7 +524,7 @@ test("a stored bound that is not a number of seconds offers only Don't refresh",
   });
   expect(
     await screen.findByRole('switch', { name: 'Allow auto-refresh' }),
-  ).toBeChecked();
+  ).not.toBeChecked();
   expect(radioLabels('Default refresh frequency')).toEqual(["Don't refresh"]);
 });
 

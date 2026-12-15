@@ -179,9 +179,17 @@ const RefreshSection = ({
       .map(({ value, label }): [number, string] => [value, label]);
   }, [prohibited, policy, adminList, refreshLimit, refreshFrequency]);
 
+  const isMalformedBound = (key: RefreshBoundKey) => {
+    const bound = policyObject?.[key];
+    return (
+      bound !== undefined && bound !== null && getBoundSeconds(bound) === null
+    );
+  };
   const otherWarnings = Object.entries(warnings).filter(
     ([field]) =>
-      ![FREQUENCY_FIELD, MINIMUM_FIELD, MAXIMUM_FIELD].includes(field),
+      field !== FREQUENCY_FIELD &&
+      !(field === MINIMUM_FIELD && !isMalformedBound(MINIMUM_KEY)) &&
+      !(field === MAXIMUM_FIELD && !isMalformedBound(MAXIMUM_KEY)),
   );
   const policyWarningId = 'dashboard-refresh-policy-warning';
   const policyWarning = otherWarnings.length > 0 && (
@@ -278,6 +286,8 @@ const RefreshSection = ({
       seconds !== null &&
       !standardOptions.some(option => option.value === seconds);
     const error = errors[field];
+    const inBanner = isMalformedBound(key) && Boolean(warnings[field]);
+    const warning = inBanner ? undefined : warnings[field];
     const note =
       isStale && !error
         ? t(
@@ -340,7 +350,8 @@ const RefreshSection = ({
             aria-describedby={describedBy(
               error && errorId(field),
               note && noteId(field),
-              warnings[field] && warningId(field),
+              warning && warningId(field),
+              inBanner && policyWarningId,
             )}
           />
         </ModalFormField>
@@ -350,11 +361,11 @@ const RefreshSection = ({
           </HelperText>
         )}
         <ErrorRegion messages={[{ field, message: error }]} />
-        {warnings[field] && (
+        {warning && (
           <Alert
             id={warningId(field)}
             type="warning"
-            message={warnings[field]}
+            message={warning}
             showIcon
             closable={false}
           />
@@ -375,13 +386,13 @@ const RefreshSection = ({
             <Switch
               data-test="dashboard-refresh-allowed-switch"
               aria-label={t('Allow auto-refresh')}
-              checked={policyObject ? allowed : false}
+              checked={Boolean(policyObject) && !prohibited}
               disabled={!policyObject}
               onChange={onAllowedChange}
               aria-invalid={allowedError ? true : undefined}
               aria-describedby={describedBy(
                 allowedError && errorId(ALLOWED_FIELD),
-                warnings[ALLOWED_FIELD] && policyWarningId,
+                otherWarnings.length > 0 && policyWarningId,
               )}
             />
             <Typography.Text strong>{t('Allow auto-refresh')}</Typography.Text>
