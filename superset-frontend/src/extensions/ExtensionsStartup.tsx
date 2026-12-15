@@ -46,8 +46,7 @@ import {
 import { useSelector, useDispatch } from 'react-redux';
 import { RootState } from 'src/views/store';
 import { addWarningToast } from 'src/components/MessageToasts/actions';
-import { registerChatAssistant } from 'src/features/chatAssistant';
-import getBootstrapData from 'src/utils/getBootstrapData';
+import { activateBuiltinExtensions } from './builtinExtensions';
 import ExtensionsLoader from './ExtensionsLoader';
 import 'src/extensions/Namespaces';
 
@@ -86,18 +85,14 @@ const ExtensionsStartup: React.FC<{ children?: React.ReactNode }> = ({
       views,
     };
 
+    // Built-in extensions register in the default tier, whether or not
+    // ENABLE_EXTENSIONS is on; an installed extension overrides them.
+    const builtins = activateBuiltinExtensions();
+
     // Load extensions without blocking the initial render (see #40915);
     // surface any load failure as a warning toast instead of failing silently.
     // ExtensionsLoader already logs the details of each failure, so only the
     // user-facing toast is raised here.
-    // The built-in chat assistant (BUILTIN_CHAT_ASSISTANT) registers first,
-    // so an installed chat extension, registered later, takes over (the host
-    // keeps the last one).
-    const chatAssistant = getBootstrapData().common?.conf
-      ?.BUILTIN_CHAT_ASSISTANT_ENABLED
-      ? registerChatAssistant()
-      : undefined;
-
     if (isFeatureEnabled(FeatureFlag.EnableExtensions)) {
       ExtensionsLoader.getInstance()
         .initializeExtensions()
@@ -133,7 +128,7 @@ const ExtensionsStartup: React.FC<{ children?: React.ReactNode }> = ({
           );
         });
     }
-    return () => chatAssistant?.dispose();
+    return () => builtins.forEach(builtin => builtin.dispose());
     // dispatch is stable; intentionally only re-run when the user changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);

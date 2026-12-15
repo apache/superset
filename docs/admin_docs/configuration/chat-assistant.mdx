@@ -31,7 +31,7 @@ Superset can show a minimal, built-in chat assistant ([user guide](/user-docs/us
 - **The model** runs in the user's browser by default, with [WebLLM](https://github.com/mlc-ai/web-llm) on WebGPU. No API keys, and prompts and data never leave the browser. Alternatively, it can use any OpenAI-compatible chat-completions endpoint you run.
 - **The tools** are Superset's own [MCP service](/admin-docs/configuration/mcp-server). The browser calls it as the logged-in user, with a short-lived token Superset mints, so roles and row-level security apply as usual.
 
-It registers through the same `chat` contribution API as chat extensions. If you install a chat extension, the extension takes over.
+It ships as a built-in extension: its own package in the frontend monorepo (`superset-frontend/packages/superset-chat-assistant`) that uses only the public extension API, and registers as the default `chat` contribution. If you install a chat extension, the extension takes over, and removing it brings the built-in assistant back. The MCP token and config endpoints described below stay in Superset itself.
 
 ## Setup
 

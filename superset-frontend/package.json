@@ -90,6 +90,7 @@
     "validate-release": "../RELEASING/validate_this_release.sh"
   },
   "dependencies": {
+    "@apache-superset/chat-assistant": "file:packages/superset-chat-assistant",
     "@apache-superset/core": "file:packages/superset-core",
     "@braintree/sanitize-url": "^7.1.2",
     "@deck.gl/aggregation-layers": "~9.4.0",
@@ -120,7 +121,6 @@
     "@luma.gl/gltf": "~9.4.0",
     "@luma.gl/shadertools": "~9.4.0",
     "@luma.gl/webgl": "~9.4.0",
-    "@mlc-ai/web-llm": "^0.2.89",
     "@reduxjs/toolkit": "^1.9.3",
     "@rjsf/core": "^6.11.1",
     "@rjsf/utils": "^6.11.1",

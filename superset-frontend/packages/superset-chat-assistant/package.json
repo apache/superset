@@ -1,0 +1,28 @@
+{
+  "name": "@apache-superset/chat-assistant",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Superset's built-in chat assistant: a minimal chat extension that runs a model in the browser (or on an OpenAI-compatible endpoint) and uses Superset through its MCP service.",
+  "license": "Apache-2.0",
+  "author": "Apache Software Foundation",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/apache/superset.git",
+    "directory": "superset-frontend/packages/superset-chat-assistant"
+  },
+  "files": [
+    "esm",
+    "lib"
+  ],
+  "sideEffects": false,
+  "main": "lib/index.js",
+  "module": "esm/index.js",
+  "types": "lib/index.d.ts",
+  "dependencies": {
+    "@mlc-ai/web-llm": "^0.2.89"
+  },
+  "peerDependencies": {
+    "@apache-superset/core": "*",
+    "react": "^18.3.0"
+  }
+}

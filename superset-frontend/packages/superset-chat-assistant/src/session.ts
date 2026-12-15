@@ -22,8 +22,7 @@
  * confirmation, kept outside React so it survives the panel closing and
  * moving between display modes.
  */
-import { SupersetClient } from '@superset-ui/core';
-import { navigation } from 'src/core';
+import type { ChatAssistantHost } from './index';
 import {
   ChatAgent,
   LlmProvider,
@@ -68,18 +67,50 @@ export interface SessionSnapshot {
 
 type Listener = () => void;
 
-async function fetchToken(): Promise<string> {
-  const { json } = await SupersetClient.post({
-    endpoint: '/api/v1/chat_assistant/mcp_token/',
+/**
+ * A call to the assistant's own Superset endpoints, through the public API:
+ * rooted at the deployment's application root, with the session cookie and
+ * the CSRF token.
+ */
+async function callApi<T>(
+  host: ChatAssistantHost,
+  method: 'GET' | 'POST',
+  path: string,
+): Promise<T> {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (method !== 'GET') {
+    const csrf = await host.authentication.getCSRFToken();
+    if (csrf) headers['X-CSRFToken'] = csrf;
+  }
+  const response = await fetch(host.navigation.appRoot(path), {
+    method,
+    headers,
+    credentials: 'same-origin',
   });
-  return (json as { token: string }).token;
+  if (!response.ok) {
+    throw new Error(`${method} ${path} failed: ${response.status}`);
+  }
+  return (await response.json()) as T;
 }
 
-async function fetchConfig(): Promise<ChatAssistantConfig> {
-  const { json } = await SupersetClient.get({
-    endpoint: '/api/v1/chat_assistant/config/',
-  });
-  return (json as { result: ChatAssistantConfig }).result;
+async function fetchToken(host: ChatAssistantHost): Promise<string> {
+  const json = await callApi<{ token: string }>(
+    host,
+    'POST',
+    '/api/v1/chat_assistant/mcp_token/',
+  );
+  return json.token;
+}
+
+async function fetchConfig(
+  host: ChatAssistantHost,
+): Promise<ChatAssistantConfig> {
+  const json = await callApi<{ result: ChatAssistantConfig }>(
+    host,
+    'GET',
+    '/api/v1/chat_assistant/config/',
+  );
+  return json.result;
 }
 
 /**
@@ -120,6 +151,8 @@ function toAppPath(url: string): string {
 }
 
 export class ChatSession {
+  constructor(private host: ChatAssistantHost) {}
+
   private listeners = new Set<Listener>();
 
   private snapshot: SessionSnapshot = {
@@ -156,11 +189,11 @@ export class ChatSession {
 
   private async ensureAgent(): Promise<ChatAgent> {
     if (this.agent) return this.agent;
-    const config = await fetchConfig();
+    const config = await fetchConfig(this.host);
     this.confirmWrites = !!config.confirm_writes;
     const mcp = new McpClient({
       url: config.mcp_url,
-      getToken: () => fetchToken(),
+      getToken: () => fetchToken(this.host),
     });
     const bridge = new ToolBridge(mcp);
     const provider = createProvider(config);
@@ -202,7 +235,7 @@ export class ChatSession {
               })
             : Promise.resolve(true),
         onEntry: entry => this.push(entry),
-        onNavigate: url => navigation.navigateTo(toAppPath(url)),
+        onNavigate: url => this.host.navigation.navigateTo(toAppPath(url)),
       });
       this.update({ status: { state: 'idle' } });
     } catch (error) {
@@ -219,5 +252,3 @@ export class ChatSession {
     resolve?.(ok);
   }
 }
-
-export const session = new ChatSession();

@@ -16,15 +16,28 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { chat } from 'src/core';
+import {
+  ComponentType,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { t } from '@apache-superset/core/translation';
 import { css, useTheme } from '@apache-superset/core/theme';
-import { Button } from '@superset-ui/core/components';
+import { Button } from '@apache-superset/core/components';
 import type { TranscriptEntry } from './agent';
-import { session } from './session';
+import type { ChatAssistantHost } from './index';
+import type { ChatSession } from './session';
 
-function useSession() {
+type ChatControls = Pick<ChatAssistantHost['chat'], 'open' | 'close'>;
+
+interface ChatProps {
+  session: ChatSession;
+  chat: ChatControls;
+}
+
+function useSession(session: ChatSession) {
   return useSyncExternalStore(session.subscribe, session.getSnapshot);
 }
 
@@ -115,9 +128,9 @@ const Entry = ({ entry }: { entry: TranscriptEntry }) => {
   );
 };
 
-export const ChatAssistantPanel = () => {
+export const ChatAssistantPanel = ({ session, chat }: ChatProps) => {
   const theme = useTheme();
-  const { entries, status, pending, providerLabel } = useSession();
+  const { entries, status, pending, providerLabel } = useSession(session);
   const [draft, setDraft] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -313,8 +326,21 @@ export const ChatAssistantPanel = () => {
   );
 };
 
-export const ChatAssistantTrigger = () => (
+export const ChatAssistantTrigger = ({ chat }: Pick<ChatProps, 'chat'>) => (
   <Button buttonStyle="primary" onClick={() => chat.open()}>
     {t('Assistant')}
   </Button>
 );
+
+/**
+ * The trigger and panel for one session, as the argument-less components
+ * `chat.registerChat` takes.
+ */
+export function createChatComponents(
+  session: ChatSession,
+  chat: ChatControls,
+): { Trigger: ComponentType; Panel: ComponentType } {
+  const Trigger = () => <ChatAssistantTrigger chat={chat} />;
+  const Panel = () => <ChatAssistantPanel session={session} chat={chat} />;
+  return { Trigger, Panel };
+}

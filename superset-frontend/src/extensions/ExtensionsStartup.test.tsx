@@ -434,7 +434,7 @@ test.each([403, 404])('skips the startup warning for HTTP %i', async status => {
   expect(getToasts(store)).toHaveLength(0);
 });
 
-test('registers the built-in chat assistant only when it is enabled', async () => {
+test('registers the built-in chat assistant as the default chat only when it is enabled', async () => {
   const { unmount } = render(<ExtensionsStartup />, {
     useRedux: true,
     useRouter: true,
@@ -454,6 +454,17 @@ test('registers the built-in chat assistant only when it is enabled', async () =
   await waitFor(() =>
     expect(chat.getChat()?.id).toBe('superset.chat-assistant'),
   );
+
+  // An installed chat extension takes over; disposing it restores the built-in.
+  const extensionChat = chat.registerChat(
+    { id: 'acme.chat', name: 'Acme' },
+    () => null,
+    () => null,
+  );
+  expect(chat.getChat()?.id).toBe('acme.chat');
+  extensionChat.dispose();
+  expect(chat.getChat()?.id).toBe('superset.chat-assistant');
+
   enabled.unmount();
   expect(chat.getChat()).toBeUndefined();
   (getBootstrapData as jest.Mock).mockReturnValue({ common: { conf: {} } });
