@@ -207,6 +207,10 @@ const mockFullscreenElement = (getElement: () => Element | null) => {
 beforeEach(() => {
   mockCachedSupersetGet.mockClear();
   mockGetChartDataRequest.mockReset();
+  mockGetChartDataRequest.mockResolvedValue({
+    response: {} as Response,
+    json: { result: [] },
+  });
   mockDownloadAsImage.mockClear();
   mockDownloadAsPdf.mockClear();
   mockCachedSupersetGet.mockResolvedValue({
