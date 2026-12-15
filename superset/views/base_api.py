@@ -161,7 +161,7 @@ def requires_json(f: Callable[..., Any]) -> Callable[..., Any]:
     most call sites stack FAB's ``@safe`` outside this decorator, and
     ``safe`` converts any non-``BadRequest`` exception — including a
     status-400 ``SupersetErrorException`` — into a generic 500 "Fatal
-    error" before the app-level error handler can render it (sc-120966:
+    error" before the app-level error handler can render it (so
     every body-less POST to such an endpoint 500'd). Building the
     response with the same serializer the app handler uses keeps the
     error envelope byte-identical for the call sites without ``@safe``.

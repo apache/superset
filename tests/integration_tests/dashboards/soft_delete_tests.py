@@ -752,7 +752,7 @@ class TestDashboardRestore(SupersetTestCase):
 
 
 class TestDashboardArchiveListing(SupersetTestCase):
-    """Recently-Deleted view listing (sc-111760, T017): ``deleted_at``
+    """Recently-Deleted view listing: ``deleted_at``
     ordering and a deletion-time cutoff filter work at the SQL layer and
     compose with the ``dashboard_deleted_state`` filter; the restore gate
     holds for a non-owner."""

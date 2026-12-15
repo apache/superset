@@ -701,7 +701,7 @@ test('a batch refusal cannot update a closed and reopened modal', async () => {
 });
 
 // ---------------------------------------------------------------------------
-// Large-catalog / refresh-stability regression tests (sc-107832)
+// Large-catalog / refresh-stability regression tests
 // ---------------------------------------------------------------------------
 
 /**
