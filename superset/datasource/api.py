@@ -1281,9 +1281,9 @@ class DatasourceRestApi(BaseSupersetApi):
                                   enum:
                                     - RAW_ROWS
                                     - ADHOC_METRICS
-                                    - SAMPLES
-                                    - DRILL_TO_DETAIL
-                                    - SQL_LAB
+                                    - ROW_SAMPLE
+                                    - FILTERED_ROWS
+                                    - SQL_HANDOFF
             400:
               $ref: '#/components/responses/400'
             401:

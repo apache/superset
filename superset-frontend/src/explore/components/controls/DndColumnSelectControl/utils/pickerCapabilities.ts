@@ -24,10 +24,10 @@ import {
 
 const OPERATIONS: ExplorableOperation[] = [
   'ADHOC_METRICS',
-  'DRILL_TO_DETAIL',
+  'FILTERED_ROWS',
   'RAW_ROWS',
-  'SAMPLES',
-  'SQL_LAB',
+  'ROW_SAMPLE',
+  'SQL_HANDOFF',
 ];
 
 const DEFAULT_CAPABILITIES: ColumnPickerCapabilities = {

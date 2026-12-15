@@ -133,9 +133,9 @@ export type ColumnPickerMode = 'saved' | 'simple' | 'sqlExpression';
 export type ExplorableOperation =
   | 'RAW_ROWS'
   | 'ADHOC_METRICS'
-  | 'SAMPLES'
-  | 'DRILL_TO_DETAIL'
-  | 'SQL_LAB';
+  | 'ROW_SAMPLE'
+  | 'FILTERED_ROWS'
+  | 'SQL_HANDOFF';
 
 /**
  * Provider-neutral column-picker behavior derived from datasource metadata.

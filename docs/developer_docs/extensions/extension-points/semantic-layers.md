@@ -623,8 +623,8 @@ their expression modes.
 
 The authorized datasource-info endpoint (`GET /api/v1/datasource/<type>/<id>`)
 also exposes an optional `capabilities.operations` list. These host operations
-are distinct from SDK `features`: `RAW_ROWS`, `ADHOC_METRICS`, `SAMPLES`,
-`DRILL_TO_DETAIL`, and `SQL_LAB`. SQL Lab means executable SQL hand-off, not a
+are distinct from SDK `features`: `RAW_ROWS`, `ADHOC_METRICS`, `ROW_SAMPLE`,
+`FILTERED_ROWS`, and `SQL_HANDOFF`. `SQL_HANDOFF` means executable SQL hand-off, not a
 promise of non-executing SQL preview. Ad-hoc metrics do not imply saved metrics
 or metric/dimension compatibility discovery.
 

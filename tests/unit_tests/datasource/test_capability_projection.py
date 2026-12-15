@@ -47,12 +47,12 @@ from superset.utils.core import FilterOperator
         (
             SqlaTable,
             "table",
-            ["ADHOC_METRICS", "DRILL_TO_DETAIL", "RAW_ROWS", "SAMPLES", "SQL_LAB"],
+            ["ADHOC_METRICS", "FILTERED_ROWS", "RAW_ROWS", "ROW_SAMPLE", "SQL_HANDOFF"],
         ),
         (
             Query,
             "query",
-            ["ADHOC_METRICS", "DRILL_TO_DETAIL", "RAW_ROWS", "SAMPLES", "SQL_LAB"],
+            ["ADHOC_METRICS", "FILTERED_ROWS", "RAW_ROWS", "ROW_SAMPLE", "SQL_HANDOFF"],
         ),
         (SemanticView, "semantic_view", []),
     ],
@@ -160,9 +160,9 @@ def test_sql_sample_and_detail_overrides_remain_consistent() -> None:
     source.supports_drill_to_detail = False
     declaration: ExplorableCapabilities | None = declared_capabilities(source)
     assert declaration is not None
-    assert declaration.names == ["ADHOC_METRICS", "RAW_ROWS", "SQL_LAB"]
-    assert ExplorableOperation.SAMPLES not in declaration.supported
-    assert ExplorableOperation.DRILL_TO_DETAIL not in declaration.supported
+    assert declaration.names == ["ADHOC_METRICS", "RAW_ROWS", "SQL_HANDOFF"]
+    assert ExplorableOperation.ROW_SAMPLE not in declaration.supported
+    assert ExplorableOperation.FILTERED_ROWS not in declaration.supported
 
 
 def test_operation_vocabulary_does_not_claim_security_or_preview() -> None:
@@ -170,9 +170,9 @@ def test_operation_vocabulary_does_not_claim_security_or_preview() -> None:
     assert {operation.value for operation in ExplorableOperation} == {
         "RAW_ROWS",
         "ADHOC_METRICS",
-        "SAMPLES",
-        "DRILL_TO_DETAIL",
-        "SQL_LAB",
+        "ROW_SAMPLE",
+        "FILTERED_ROWS",
+        "SQL_HANDOFF",
     }
 
 
@@ -393,10 +393,10 @@ def test_query_data_keeps_its_legacy_wire_keys() -> None:
     )
     assert source.explorable_capabilities.names == [
         "ADHOC_METRICS",
-        "DRILL_TO_DETAIL",
+        "FILTERED_ROWS",
         "RAW_ROWS",
-        "SAMPLES",
-        "SQL_LAB",
+        "ROW_SAMPLE",
+        "SQL_HANDOFF",
     ]
 
 
@@ -408,8 +408,8 @@ def test_query_subclass_detail_refusal_survives_the_declaration() -> None:
 
     declaration: ExplorableCapabilities | None = declared_capabilities(NoDetailQuery())
     assert declaration is not None
-    assert ExplorableOperation.DRILL_TO_DETAIL not in declaration.supported
-    assert ExplorableOperation.SAMPLES in declaration.supported
+    assert ExplorableOperation.FILTERED_ROWS not in declaration.supported
+    assert ExplorableOperation.ROW_SAMPLE in declaration.supported
 
 
 def test_operation_openapi_schema_matches_the_declared_vocabulary() -> None:

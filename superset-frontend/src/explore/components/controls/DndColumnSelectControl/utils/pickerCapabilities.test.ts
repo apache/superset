@@ -122,10 +122,10 @@ test('operation projection accepts the five known names and ignores unknown valu
       capabilities: {
         operations: [
           'ADHOC_METRICS',
-          'DRILL_TO_DETAIL',
+          'FILTERED_ROWS',
           'RAW_ROWS',
-          'SAMPLES',
-          'SQL_LAB',
+          'ROW_SAMPLE',
+          'SQL_HANDOFF',
           'future_operation',
           7,
         ],
@@ -133,10 +133,10 @@ test('operation projection accepts the five known names and ignores unknown valu
     }).operations,
   ).toEqual([
     'ADHOC_METRICS',
-    'DRILL_TO_DETAIL',
+    'FILTERED_ROWS',
     'RAW_ROWS',
-    'SAMPLES',
-    'SQL_LAB',
+    'ROW_SAMPLE',
+    'SQL_HANDOFF',
   ]);
 });
 

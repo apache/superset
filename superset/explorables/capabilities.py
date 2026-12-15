@@ -29,16 +29,16 @@ class ExplorableOperation(Enum):
 
     RAW_ROWS = "RAW_ROWS"
     ADHOC_METRICS = "ADHOC_METRICS"
-    SAMPLES = "SAMPLES"
-    DRILL_TO_DETAIL = "DRILL_TO_DETAIL"
-    SQL_LAB = "SQL_LAB"
+    ROW_SAMPLE = "ROW_SAMPLE"
+    FILTERED_ROWS = "FILTERED_ROWS"
+    SQL_HANDOFF = "SQL_HANDOFF"
 
 
 @dataclass(frozen=True)
 class ExplorableCapabilities:
     """An optional facet, not a required member of the Explorable protocol.
 
-    SQL Lab means executable SQL hand-off, not non-executing preview. Ad-hoc
+    ``SQL_HANDOFF`` means executable SQL hand-off, not non-executing preview. Ad-hoc
     metrics do not imply saved metrics or metric compatibility discovery.
     Provider features retain their separate SDK vocabulary. An omitted operator
     or feature set preserves legacy projection; an empty set explicitly refuses it.
@@ -81,8 +81,8 @@ def project_operation_flags(
     if declaration is None:
         return
     operations: dict[str, ExplorableOperation] = {
-        "supports_samples": ExplorableOperation.SAMPLES,
-        "supports_drill_to_detail": ExplorableOperation.DRILL_TO_DETAIL,
+        "supports_samples": ExplorableOperation.ROW_SAMPLE,
+        "supports_drill_to_detail": ExplorableOperation.FILTERED_ROWS,
         "supports_adhoc_metrics": ExplorableOperation.ADHOC_METRICS,
     }
     for key, operation in operations.items():
@@ -95,12 +95,12 @@ def sql_capabilities(*, samples: bool, drill_to_detail: bool) -> ExplorableCapab
     supported: set[ExplorableOperation] = {
         ExplorableOperation.RAW_ROWS,
         ExplorableOperation.ADHOC_METRICS,
-        ExplorableOperation.SQL_LAB,
+        ExplorableOperation.SQL_HANDOFF,
     }
     if samples:
-        supported.add(ExplorableOperation.SAMPLES)
+        supported.add(ExplorableOperation.ROW_SAMPLE)
     if drill_to_detail:
-        supported.add(ExplorableOperation.DRILL_TO_DETAIL)
+        supported.add(ExplorableOperation.FILTERED_ROWS)
     return ExplorableCapabilities(
         supported=frozenset(supported),
         supported_operators=frozenset(operator.value for operator in FilterOperator),
