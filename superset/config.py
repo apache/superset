@@ -90,6 +90,10 @@ if TYPE_CHECKING:
 # Realtime stats logger, a StatsD implementation exists
 STATS_LOGGER = DummyStatsLogger()
 
+# When True, the existing chart_data.cache.* / chart_data.query.* metrics carry a
+# ``chart_id`` tag, only if the logger sets ``supports_tags``. No new metric names.
+STATS_LOGGER_CACHE_DETAIL = False
+
 # By default will log events to the metadata database with `DBEventLogger`
 # Note that you can use `StdOutEventLogger` for debugging
 # Note that you can write your own event logger by extending `AbstractEventLogger`
@@ -3657,7 +3661,7 @@ GLOBAL_ASYNC_QUERIES_DEFAULT = True
 # (derived from the authorized principal channel), and sends a fresh one on the
 # open socket before the current one expires. No credential rides the handshake
 # or the URL. Set a strong
-# random WEBSOCKET_JWT_SECRET (>= 32 bytes) in production.
+# random WEBSOCKET_JWT_SECRET (>= 32 characters) in production.
 # The websocket server can be configured with a previous validation secret
 # during rotations; the Flask app always mints new tickets with the current key.
 # The websocket server validates the signed ticket in-band and closes sockets

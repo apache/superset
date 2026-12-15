@@ -67,6 +67,7 @@ jobs:
     # apache GHCR namespace, so a scheduled run there would only ever fail.
     if: github.repository == 'apache/superset'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
