@@ -16,6 +16,7 @@
 # under the License.
 from collections.abc import Iterator
 from typing import Any, cast
+from uuid import UUID, uuid3
 
 import pytest
 from flask import current_app
@@ -147,17 +148,39 @@ def test_malformed_claim_treated_as_default(
     assert sm._is_guest_token_revoked({GUEST_TOKEN_REVOCATION_CLAIM: "oops"}) is True
 
 
-@pytest.fixture
-def clean_key_value_store(app_context: None) -> Iterator[None]:
-    """Empty the key_value table around a test; the bump commits its writes."""
+def _revocation_uuids() -> list[UUID]:
+    """The entry keys the revocation version can live under (current + legacy)."""
+    # pylint: disable=import-outside-toplevel
+    from superset.key_value.types import SharedKey
+    from superset.key_value.utils import (
+        get_fallback_algorithms,
+        get_uuid_namespace,
+        get_uuid_namespace_with_algorithm,
+    )
+
+    key = SharedKey.GUEST_TOKEN_REVOCATION_VERSION
+    return [uuid3(get_uuid_namespace(""), key)] + [
+        uuid3(get_uuid_namespace_with_algorithm("", algorithm), key)
+        for algorithm in get_fallback_algorithms()
+    ]
+
+
+def _delete_revocation_entries() -> None:
     # pylint: disable=import-outside-toplevel
     from superset.key_value.models import KeyValueEntry
 
-    db.session.query(KeyValueEntry).delete()
+    db.session.query(KeyValueEntry).filter(
+        KeyValueEntry.uuid.in_(_revocation_uuids())
+    ).delete(synchronize_session=False)
     db.session.commit()  # pylint: disable=consider-using-transaction
+
+
+@pytest.fixture
+def clean_key_value_store(app_context: None) -> Iterator[None]:
+    """Remove the revocation entries around a test; the bump commits its writes."""
+    _delete_revocation_entries()
     yield
-    db.session.query(KeyValueEntry).delete()
-    db.session.commit()  # pylint: disable=consider-using-transaction
+    _delete_revocation_entries()
 
 
 def _stored_version() -> Any:
@@ -232,14 +255,74 @@ def test_bump_raises_on_read_error_and_keeps_version(
     assert _stored_version() == 5
 
 
-def test_bump_raises_on_invalid_stored_value(clean_key_value_store: None) -> None:
-    """A non-integer stored value makes the bump raise instead of restarting at 1."""
+def test_bump_treats_invalid_stored_value_as_default(
+    caplog: pytest.LogCaptureFixture, clean_key_value_store: None
+) -> None:
+    """A non-integer stored value is bumped from the default, as validation reads it."""
     _store_version("not-an-int")
 
-    with pytest.raises(GuestTokenRevocationVersionError, match="not-an-int"):
-        bump_guest_token_revocation_version()
+    assert bump_guest_token_revocation_version() == 1
+    assert _stored_version() == 1
+    assert "not-an-int" in caplog.text
 
-    assert _stored_version() == "not-an-int"
+
+@pytest.mark.parametrize("stored", [float("inf"), None])
+def test_bump_treats_unusable_stored_value_as_default(
+    stored: Any, clean_key_value_store: None
+) -> None:
+    """An overflowing or JSON-null stored value is bumped from the default."""
+    _store_version(stored)
+
+    assert bump_guest_token_revocation_version() == 1
+    assert _stored_version() == 1
+
+
+def test_bump_continues_from_legacy_entry(clean_key_value_store: None) -> None:
+    """With only a legacy-algorithm entry, the bump continues from its value."""
+    # pylint: disable=import-outside-toplevel
+    from superset.daos.key_value import KeyValueDAO
+    from superset.key_value.shared_entries import CODEC, RESOURCE
+
+    current_uuid, legacy_uuid, *_ = _revocation_uuids()
+    KeyValueDAO.create_entry(RESOURCE, 7, CODEC, legacy_uuid)
+    db.session.commit()  # pylint: disable=consider-using-transaction
+
+    assert bump_guest_token_revocation_version() == 8
+    assert KeyValueDAO.get_value(RESOURCE, current_uuid, CODEC) == 8
+
+
+def test_bump_continues_from_entry_created_concurrently(
+    mocker: MockerFixture, clean_key_value_store: None
+) -> None:
+    """If another bump creates the entry first, this one increments its value."""
+    # pylint: disable=import-outside-toplevel
+    from superset.daos.key_value import KeyValueDAO
+
+    get_entry = KeyValueDAO.get_entry
+    create_entry = KeyValueDAO.create_entry
+    first_read = True
+
+    def get_entry_missing_once(*args: Any, **kwargs: Any) -> Any:
+        # The first locked read misses, as if another bump had not committed yet.
+        nonlocal first_read
+        if first_read:
+            first_read = False
+            _store_version(3)
+            return None
+        return get_entry(*args, **kwargs)
+
+    def create_entry_conflicting(*args: Any, **kwargs: Any) -> Any:
+        create_entry(*args, **kwargs)
+        db.session.flush()  # raises: the row already exists
+
+    mocker.patch.object(KeyValueDAO, "get_entry", side_effect=get_entry_missing_once)
+    mocker.patch.object(
+        KeyValueDAO, "create_entry", side_effect=create_entry_conflicting
+    )
+
+    assert bump_guest_token_revocation_version() == 4
+    mocker.stopall()
+    assert _stored_version() == 4
 
 
 def test_bump_raises_on_write_error_and_keeps_version(
@@ -250,9 +333,15 @@ def test_bump_raises_on_write_error_and_keeps_version(
     from superset.daos.key_value import KeyValueDAO
 
     _store_version(5)
-    mocker.patch.object(
-        KeyValueDAO, "upsert_entry", side_effect=SQLAlchemyError("write failed")
-    )
+    upsert_entry = KeyValueDAO.upsert_entry
+
+    def stage_then_fail(*args: Any, **kwargs: Any) -> Any:
+        # Stage and flush the new value first, so only the rollback restores 5.
+        upsert_entry(*args, **kwargs)
+        db.session.flush()
+        raise SQLAlchemyError("write failed")
+
+    mocker.patch.object(KeyValueDAO, "upsert_entry", side_effect=stage_then_fail)
 
     with pytest.raises(GuestTokenRevocationVersionError):
         bump_guest_token_revocation_version()

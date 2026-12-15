@@ -75,5 +75,5 @@ def test_revoke_guest_tokens_exits_non_zero_on_failure(
 
     assert result.exit_code == 1
     assert "Invalid guest token revocation version stored" in result.output
-    assert "The revocation version was not changed." in result.output
+    assert "may not have been changed; re-running the command is safe" in result.output
     assert "Revoked outstanding guest tokens" not in result.output

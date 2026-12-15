@@ -53,7 +53,12 @@ def revoke_guest_tokens() -> None:
     try:
         new_version = bump_guest_token_revocation_version()
     except GuestTokenRevocationVersionError as ex:
-        click.secho(f"Error: {ex}. The revocation version was not changed.", fg="red")
+        click.secho(
+            f"Error: {ex}. The revocation version may not have been changed; "
+            "re-running the command is safe.",
+            fg="red",
+            err=True,
+        )
         raise click.exceptions.Exit(1) from ex
     click.secho(
         f"Revoked outstanding guest tokens. Revocation version is now {new_version}.",
