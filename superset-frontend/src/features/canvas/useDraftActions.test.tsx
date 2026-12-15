@@ -18,19 +18,25 @@
  */
 import fetchMock from 'fetch-mock';
 import {
-  createStore,
   fireEvent,
   render,
   screen,
   waitFor,
 } from 'spec/helpers/testing-library';
-import reducerIndex from 'spec/helpers/reducerIndex';
 import { useDraftActions } from './useDraftActions';
+
+const mockToasts = { addDangerToast: jest.fn(), addSuccessToast: jest.fn() };
+jest.mock('src/components/MessageToasts/withToasts', () => ({
+  __esModule: true,
+  default: (Component: unknown) => Component,
+  useToasts: () => mockToasts,
+}));
 
 const commitEndpoint = 'glob:*/api/v1/canvas/draft/commit';
 const draftEndpoint = 'glob:*/api/v1/canvas/draft';
 
 beforeEach(() => {
+  jest.clearAllMocks();
   fetchMock.removeRoutes();
   fetchMock.clearHistory();
 });
@@ -162,9 +168,8 @@ test('a publish refused because the canvas moved on hands the draft to a rebase'
   });
   const onClosed = jest.fn();
   const onCanvasChanged = jest.fn();
-  const store = createStore({}, reducerIndex);
   render(<Harness onClosed={onClosed} onCanvasChanged={onCanvasChanged} />, {
-    store,
+    useRedux: true,
   });
 
   click('Publish');
@@ -172,9 +177,7 @@ test('a publish refused because the canvas moved on hands the draft to a rebase'
   await waitFor(() => expect(onCanvasChanged).toHaveBeenCalledTimes(1));
   expect(onClosed).not.toHaveBeenCalled();
   // The rebase reports what happened; the refusal itself is not news.
-  expect(
-    (store.getState() as unknown as { messageToasts: unknown[] }).messageToasts,
-  ).toHaveLength(0);
+  expect(mockToasts.addDangerToast).not.toHaveBeenCalled();
 });
 
 test('editing stays off until the rebase after a refused publish answers', async () => {
@@ -217,18 +220,94 @@ test('a publish refused for another reason is still reported', async () => {
     body: { message: 'Widgets changed', canvasChanged: false },
   });
   const onCanvasChanged = jest.fn();
-  const store = createStore({}, reducerIndex);
   render(<Harness onClosed={jest.fn()} onCanvasChanged={onCanvasChanged} />, {
-    store,
+    useRedux: true,
   });
 
   click('Publish');
 
   await waitFor(() =>
-    expect(
-      (store.getState() as unknown as { messageToasts: { text: string }[] })
-        .messageToasts,
-    ).toEqual([expect.objectContaining({ text: 'Widgets changed' })]),
+    expect(mockToasts.addDangerToast).toHaveBeenCalledWith(
+      "This canvas changed while you were editing, so your changes couldn't be saved.",
+    ),
   );
   expect(onCanvasChanged).not.toHaveBeenCalled();
+});
+
+test('saving says the changes were saved', async () => {
+  fetchMock.post(commitEndpoint, { result: { revision: 5 } });
+  renderHarness();
+
+  click('Publish');
+
+  await waitFor(() =>
+    expect(mockToasts.addSuccessToast).toHaveBeenCalledWith('Changes saved'),
+  );
+});
+
+test('discarding says the changes were discarded', async () => {
+  fetchMock.delete(draftEndpoint, { result: 'deleted' });
+  renderHarness();
+
+  click('Discard');
+
+  await waitFor(() =>
+    expect(mockToasts.addSuccessToast).toHaveBeenCalledWith(
+      'Changes discarded',
+    ),
+  );
+});
+
+test('a save the canvas has moved past says so without the API wording', async () => {
+  fetchMock.post(commitEndpoint, {
+    status: 409,
+    body: {
+      message:
+        'The canvas changed since this draft started; start a new draft.',
+    },
+  });
+  renderHarness();
+
+  click('Publish');
+
+  await waitFor(() =>
+    expect(mockToasts.addDangerToast).toHaveBeenCalledWith(
+      "This canvas changed while you were editing, so your changes couldn't be saved.",
+    ),
+  );
+});
+
+test('a save behind a newer draft revision says to reload, not that it failed', async () => {
+  fetchMock.post(commitEndpoint, {
+    status: 409,
+    body: {
+      message: 'The draft changed since your revision; reload it.',
+      error_type: 'DraftRevisionConflict',
+    },
+  });
+  renderHarness();
+
+  click('Publish');
+
+  await waitFor(() =>
+    expect(mockToasts.addDangerToast).toHaveBeenCalledWith(
+      'The draft changed since your revision; reload it.',
+    ),
+  );
+});
+
+test('changes that are gone say so without the API wording', async () => {
+  fetchMock.delete(draftEndpoint, {
+    status: 404,
+    body: { message: 'Canvas draft not found.' },
+  });
+  renderHarness();
+
+  click('Discard');
+
+  await waitFor(() =>
+    expect(mockToasts.addDangerToast).toHaveBeenCalledWith(
+      'These changes are no longer available. They were saved, discarded or expired elsewhere.',
+    ),
+  );
 });

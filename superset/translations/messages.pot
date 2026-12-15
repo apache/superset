@@ -2719,9 +2719,6 @@ msgstr ""
 msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
 msgstr ""
 
-msgid "Ask the chat to add widgets to it."
-msgstr ""
-
 msgid "Assign a set of parameters as"
 msgstr ""
 
@@ -2866,10 +2863,10 @@ msgstr ""
 msgid "Back to current"
 msgstr ""
 
-msgid "Back to sign in"
+msgid "Back to execution log"
 msgstr ""
 
-msgid "Back to execution log"
+msgid "Back to sign in"
 msgstr ""
 
 #. i18n: the kind of system behind a connection: a database engine
@@ -3112,9 +3109,6 @@ msgid "By value: use metric values as sorting key"
 msgstr ""
 
 msgid "CC recipients"
-msgstr ""
-
-msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
 msgstr ""
 
 msgid "CREATE TABLE AS"
@@ -3532,6 +3526,12 @@ msgstr ""
 
 #, python-format
 msgid "Changed: %s"
+msgstr ""
+
+msgid "Changes discarded"
+msgstr ""
+
+msgid "Changes saved"
 msgstr ""
 
 msgid "Changes saved."
@@ -4296,6 +4296,9 @@ msgstr ""
 
 #, python-format
 msgid "Column name [%s] is duplicated"
+msgstr ""
+
+msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
 msgstr ""
 
 #, python-format
@@ -6164,6 +6167,13 @@ msgstr ""
 msgid "Discard"
 msgstr ""
 
+#, python-format
+msgid "Discard %s change(s)?"
+msgstr ""
+
+msgid "Discard changes?"
+msgstr ""
+
 msgid "Discard the value transform?"
 msgstr ""
 
@@ -6324,15 +6334,6 @@ msgid "Draft"
 msgstr ""
 
 msgid "Draft dashboard access"
-msgstr ""
-
-msgid "Draft discarded"
-msgstr ""
-
-msgid "Draft published"
-msgstr ""
-
-msgid "Draft. Only you can see these changes."
 msgstr ""
 
 #, python-format
@@ -6602,9 +6603,6 @@ msgstr ""
 msgid "Edit annotation layer properties"
 msgstr ""
 
-msgid "Edit canvas"
-msgstr ""
-
 msgid "Edit chart"
 msgstr ""
 
@@ -6674,7 +6672,13 @@ msgstr[1] ""
 msgid "Edited widget content"
 msgstr ""
 
+msgid "Editing"
+msgstr ""
+
 msgid "Editing 1 filter:"
+msgstr ""
+
+msgid "Editing could not be started."
 msgstr ""
 
 msgid "Editor"
@@ -9056,9 +9060,6 @@ msgstr ""
 msgid "Issue 1001 - The database is under an unusual load."
 msgstr ""
 
-msgid "It was published, discarded or expired, or it belongs to someone else."
-msgstr ""
-
 msgid "It won't be removed even if empty. It won't be shown in chart editing view if empty."
 msgstr ""
 
@@ -10760,6 +10761,9 @@ msgstr ""
 msgid "No results"
 msgstr ""
 
+msgid "No results for the current filters"
+msgstr ""
+
 msgid "No results found"
 msgstr ""
 
@@ -11270,6 +11274,9 @@ msgid "Opacity of deselected series."
 msgstr ""
 
 msgid "Opacity, expects values between 0 and 100"
+msgstr ""
+
+msgid "Open AI assistant"
 msgstr ""
 
 msgid "Open Datasource tab"
@@ -12940,7 +12947,7 @@ msgstr ""
 msgid "Restoring creates a new version. Your existing version history will not be lost."
 msgstr ""
 
-msgid "Restoring saves a new version, so no history is lost. Drafts started before the restore can no longer be published."
+msgid "Restoring saves a new version, so no history is lost. Unsaved changes made before the restore can no longer be saved."
 msgstr ""
 
 #, python-format
@@ -14603,7 +14610,7 @@ msgstr ""
 msgid "Show the numbers along the value axis."
 msgstr ""
 
-msgid "Show the published canvas"
+msgid "Show the saved canvas"
 msgstr ""
 
 msgid "Show total"
@@ -15538,6 +15545,9 @@ msgstr ""
 msgid "Teams recipients require disabled attachments (NONE format)"
 msgstr ""
 
+msgid "Tell the AI assistant what you want to see."
+msgstr ""
+
 msgid "Template"
 msgstr ""
 
@@ -15589,9 +15599,6 @@ msgid "That change could not be saved."
 msgstr ""
 
 msgid "That change could not be undone."
-msgstr ""
-
-msgid "That draft could not be started."
 msgstr ""
 
 #, python-format
@@ -16989,7 +16996,16 @@ msgstr ""
 msgid "These are the datasets this filter will be applied to."
 msgstr ""
 
+msgid "These changes are no longer available"
+msgstr ""
+
+msgid "These changes are no longer available. They were saved, discarded or expired elsewhere."
+msgstr ""
+
 msgid "These databases already exist. Overwriting them may lose some of your work."
+msgstr ""
+
+msgid "They were saved, discarded or expired, or they belong to someone else."
 msgstr ""
 
 #, python-format
@@ -17070,10 +17086,10 @@ msgstr ""
 msgid "This canvas changed while you were editing, so your change was undone."
 msgstr ""
 
-msgid "This canvas does not exist, or you do not have access to it"
+msgid "This canvas changed while you were editing, so your changes couldn't be saved."
 msgstr ""
 
-msgid "This canvas is empty"
+msgid "This canvas does not exist, or you do not have access to it"
 msgstr ""
 
 #, python-format
@@ -17086,8 +17102,7 @@ msgstr ""
 msgid "This chart can't be shown here because its database connection isn't set up for embedded dashboards. Please contact the dashboard's owner."
 msgstr ""
 
-#, python-format
-msgid "This chart could not be drawn: %s"
+msgid "This chart couldn't be drawn."
 msgstr ""
 
 msgid "This chart has been moved to a different filter scope."
@@ -17251,12 +17266,6 @@ msgid "This deletes the canvas for everyone. The widgets on it are not deleted."
 msgstr ""
 
 msgid "This dimension is not compatible with the current selections. Select a compatible dimension."
-msgstr ""
-
-msgid "This draft is no longer available"
-msgstr ""
-
-msgid "This draft was published, discarded or expired elsewhere."
 msgstr ""
 
 msgid "This email is already associated with an account. Please choose another one."
@@ -17552,6 +17561,9 @@ msgstr[1] ""
 msgid "This widget is unavailable"
 msgstr ""
 
+msgid "This widget's data couldn't be loaded."
+msgstr ""
+
 #, python-format
 msgid "This will abort (stop) the task for all %s subscriber(s)."
 msgstr ""
@@ -17584,6 +17596,9 @@ msgid "Thumbnails"
 msgstr ""
 
 msgid "Thursday"
+msgstr ""
+
+msgid "Tidy up layout"
 msgstr ""
 
 msgid "Time"
@@ -18901,9 +18916,6 @@ msgstr ""
 msgid "WFS"
 msgstr ""
 
-msgid "Whether the X-axis categories are ordered ascending or descending by the selected sort field."
-msgstr ""
-
 #. do-not-translate
 msgid "WMS"
 msgstr ""
@@ -19099,6 +19111,9 @@ msgid "When using this option, default value can't be set. Using this option may
 msgstr ""
 
 msgid "Where to place the ellipsis when a tooltip label is too long. Choose Off to always show the full label, or Start when labels share a common prefix."
+msgstr ""
+
+msgid "Whether the X-axis categories are ordered ascending or descending by the selected sort field."
 msgstr ""
 
 msgid "Whether the progress bar overlaps when there are multiple groups of data"
@@ -19567,6 +19582,9 @@ msgstr ""
 msgid "You can't apply cross-filter on this data point."
 msgstr ""
 
+msgid "You can't undo this."
+msgstr ""
+
 msgid "You cannot delete the last temporal filter as it's used for time range filters in dashboards."
 msgstr ""
 
@@ -19772,16 +19790,28 @@ msgstr ""
 msgid "You'll be removed from this task. It will continue running for %s other subscriber(s)."
 msgstr ""
 
+msgid "You're editing. Only you can see changes until you save. You can also ask the AI assistant or use MCP to make changes."
+msgstr ""
+
+msgid "You're editing. Only you can see changes until you save. You can also use MCP to make changes."
+msgstr ""
+
 msgid "You've changed datasets. Any controls with data (columns, metrics) that match this new dataset have been retained."
 msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr ""
 
+msgid "Your canvas is empty"
+msgstr ""
+
 msgid "Your changes could not be reapplied to the latest canvas."
 msgstr ""
 
 msgid "Your changes were accepted but are not live yet."
+msgstr ""
+
+msgid "Your changes were saved, discarded or expired elsewhere."
 msgstr ""
 
 msgid "Your changes will be lost if you leave without saving."

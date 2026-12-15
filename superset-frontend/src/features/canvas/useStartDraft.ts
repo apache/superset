@@ -80,7 +80,7 @@ export function useStartDraft(
         if (lost) addDangerToast(lost);
       } else {
         log(LOG_ACTIONS_CANVAS_ERROR, { scope: 'draft_start', has_err: true });
-        addDangerToast(t('That draft could not be started.'));
+        addDangerToast(t('Editing could not be started.'));
       }
     } catch (response) {
       if (current.current !== startedFor) return;
@@ -90,7 +90,7 @@ export function useStartDraft(
         status,
         has_err: true,
       });
-      addDangerToast(message || error || t('That draft could not be started.'));
+      addDangerToast(message || error || t('Editing could not be started.'));
     } finally {
       setStarting(false);
     }

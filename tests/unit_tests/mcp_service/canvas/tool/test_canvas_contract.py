@@ -265,6 +265,7 @@ def _assert_operation_schema(
         "set_scope",
         "set_settings",
         "swap",
+        "tidy",
     }
     assert all("op" in variant["required"] for variant in variants.values())
     # Two siblings exchange places, each keeping its own size; see `SwapOp`.
