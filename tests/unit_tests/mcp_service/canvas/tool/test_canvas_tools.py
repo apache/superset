@@ -393,6 +393,7 @@ def test_preview_merges_renderer_warnings_and_image() -> None:
 
 @pytest.mark.parametrize("unavailable", [True, False])
 def test_preview_refuses_a_widget_type_that_isnt_available(unavailable: bool) -> None:
+    from superset.mcp_service.canvas.schemas import PreviewWidgetResponse
     from superset.mcp_service.canvas.tool.preview_widget import _preview_widget_impl
     from superset.widgets.registry import registry
 
@@ -411,9 +412,13 @@ def test_preview_refuses_a_widget_type_that_isnt_available(unavailable: bool) ->
         result, image = _preview_widget_impl(1, "chart", dark=False)
 
     assert image is None
-    assert result["error_type"] == "WidgetTypeUnavailableError"
+    # As the tool answers it: through its response schema, whose error types
+    # must admit the refusal for the caller to get it at all.
+    response = PreviewWidgetResponse.model_validate(result)
+    assert response.error_type == "WidgetTypeUnavailableError"
     # The caller learns nothing of the type.
-    assert "widget_type" not in result
+    assert response.widget_type is None
+    assert widget_type not in response.model_dump_json()
     run.assert_not_called()
 
 
