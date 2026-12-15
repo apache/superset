@@ -57,7 +57,6 @@ from superset.extensions import celery_app
 from superset.models.sql_lab import Query
 from superset.result_set import SupersetResultSet
 from superset.sql.execution.executor import (
-    _check_read_only,
     build_statement_blocks,
     execute_sql_with_cursor,
 )
@@ -173,13 +172,9 @@ def _prepare_statement_blocks(
     ``SQL_QUERY_MUTATOR``/``MUTATE_AFTER_SPLIT`` identically.
     """
     parsed_script = SQLScript(rendered_query, engine=db_engine_spec.engine)
-    parsed_script, blocks = build_statement_blocks(
-        parsed_script, db_engine_spec, database
+    return build_statement_blocks(
+        parsed_script, db_engine_spec, database, read_only=read_only
     )
-    if read_only:
-        # A whole-query mutator can turn one input into several execution blocks.
-        _check_read_only(parsed_script)
-    return parsed_script, blocks
 
 
 def _finalize_successful_query(
@@ -719,7 +714,7 @@ def _execute_sql_statements(
 
     # Serialization and backend writes can outlive this check. Publication
     # uses a guarded write even if the target mutation already committed.
-    total_execution_time_ms = (now_as_float() - execution_start_time) * 1000
+    total_execution_time_ms = now_as_float() - execution_start_time
     _finalize_successful_query(
         query, original_script, execution_results, payload, total_execution_time_ms
     )

@@ -98,14 +98,27 @@ def test_read_only_requires_a_modeled_dialect(engine: str) -> None:
         )
 
 
-@pytest.mark.parametrize("sql", ["SELECT 1; UPDATE sample SET value = 2", "SELECT ("])
+@pytest.mark.parametrize("after_split", [False, True])
+@pytest.mark.parametrize("as_one", [False, True])
+@pytest.mark.parametrize(
+    "sql", ["SELECT 1; UPDATE sample SET value = 2", "SELECT 1; SELECT 2", "SELECT ("]
+)
 def test_read_only_checks_final_sync_block(
-    mocker: MockerFixture, database_with_dml: Database, sql: str
+    mocker: MockerFixture,
+    database_with_dml: Database,
+    sql: str,
+    after_split: bool,
+    as_one: bool,
 ) -> None:
-    driver = mocker.patch.object(database_with_dml.db_engine_spec, "execute")
+    spec = database_with_dml.db_engine_spec
+    mocker.patch.object(spec, "run_multiple_statements_as_one", as_one)
+    driver = mocker.patch.object(spec, "execute")
     mocker.patch.dict(
         current_app.config,
-        {"SQL_QUERY_MUTATOR": lambda *args, **kwargs: sql, "MUTATE_AFTER_SPLIT": True},
+        {
+            "SQL_QUERY_MUTATOR": lambda *args, **kwargs: sql,
+            "MUTATE_AFTER_SPLIT": after_split,
+        },
     )
     result = database_with_dml.execute("SELECT 1", QueryOptions(read_only=True))
     assert result.status == QueryStatus.FAILED
@@ -237,6 +250,7 @@ def test_read_only_rechecks_the_mutator_instead_of_reusing_results(
 
     opts = QueryOptions(read_only=True)
     assert database_with_dml.execute(sql, opts).status == QueryStatus.SUCCESS
+    connect.reset_mock()
     mocker.patch.object(
         database_with_dml,
         "mutate_sql_based_on_config",
@@ -247,7 +261,7 @@ def test_read_only_rechecks_the_mutator_instead_of_reusing_results(
     assert "read-only" in (result.error_message or "")
     get.assert_not_called()
     store.assert_not_called()
-    assert connect.call_count == 3
+    connect.assert_not_called()
 
 
 @pytest.mark.parametrize("read_only", [False, True])

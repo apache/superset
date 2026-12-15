@@ -26,6 +26,7 @@ import HtmlNavbarItem from '@theme-original/NavbarItem/HtmlNavbarItem';
 import LocaleDropdownNavbarItem from '@theme-original/NavbarItem/LocaleDropdownNavbarItem';
 import SearchNavbarItem from '@theme-original/NavbarItem/SearchNavbarItem';
 import GetStartedSplitNavbarItem from './GetStartedSplitNavbarItem';
+import GitHubStarsNavbarItem from './GitHubStarsNavbarItem';
 
 export default {
   default: DefaultNavbarItem,
@@ -38,4 +39,5 @@ export default {
   docsVersion: DocsVersionNavbarItem,
   docsVersionDropdown: DocsVersionDropdownNavbarItem,
   'custom-getStartedSplit': GetStartedSplitNavbarItem,
+  'custom-githubStars': GitHubStarsNavbarItem,
 };

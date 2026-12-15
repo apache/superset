@@ -25,6 +25,7 @@ import type {
   CurrencyFormatter,
   Currency,
   DatasourceType,
+  DataRecord,
   DataRecordValue,
   JsonObject,
   JsonValue,
@@ -156,6 +157,7 @@ export interface PartitionFilterMapping {
 }
 
 export interface ControlPanelState {
+  compatibility?: import('./utils/semanticGrainChoices').SemanticGrainState['compatibility'];
   slice: {
     slice_id: number;
   };
@@ -332,6 +334,14 @@ export interface BaseControlConfig<
    * set. Use `shouldMapStateToProps` to recompute a control's own props.
    */
   validationDependencies?: string[];
+  /**
+   * For a Sort by control: the controls that hold the chart's metrics. On a
+   * semantic view, Sort by offers only those metrics, and removing the sorted
+   * metric from them clears the sort. Set it with `sortBySelectedMetrics`, which
+   * also lists them in `validationDependencies`. `null` (set by
+   * `sortByAnyMetric`) keeps every metric on offer.
+   */
+  selectedMetricControls?: string[] | null;
   /**
    * Add additional props to chart control.
    */
@@ -567,6 +577,21 @@ export enum PercentDenominator {
   Max = 'max',
 }
 
+// How the main condition and the additional condition are combined
+export enum ConditionJoin {
+  And = 'AND',
+  Or = 'OR',
+}
+
+// One comparison, same fields as the main condition of a rule
+export type FormattingCondition = {
+  column?: string;
+  operator?: Comparator;
+  targetValue?: number | string;
+  targetValueLeft?: number;
+  targetValueRight?: number;
+};
+
 export type ConditionalFormattingConfig = {
   operator?: Comparator;
   targetValue?: number | string;
@@ -587,6 +612,8 @@ export type ConditionalFormattingConfig = {
   highColor?: RGBColor | string;
   boundUnit?: BoundUnit;
   percentDenominator?: PercentDenominator;
+  additionalCondition?: FormattingCondition;
+  conditionJoin?: ConditionJoin;
 };
 
 export type ColorFormatters = {
@@ -598,6 +625,8 @@ export type ColorFormatters = {
   getColorFromValue: (
     value: number | string | boolean | null,
   ) => string | undefined;
+  // Color for a whole row, used by rules with an additional condition
+  getColorFromRow?: (row: DataRecord) => string | undefined;
 }[];
 
 export type ResolvedColorFormatterResult = {

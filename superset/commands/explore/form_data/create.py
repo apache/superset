@@ -64,6 +64,7 @@ class CreateFormDataCommand(BaseCommand):
                     "chart_id": chart_id,
                     "form_data": form_data,
                 }
+                state = self._prepare_state(state)
                 timeout = app.config["EXPLORE_FORM_DATA_CACHE_CONFIG"].get(
                     "CACHE_DEFAULT_TIMEOUT"
                 )
@@ -78,6 +79,10 @@ class CreateFormDataCommand(BaseCommand):
         except SQLAlchemyError as ex:
             logger.exception("Error running create command")
             raise TemporaryCacheCreateFailedError() from ex
+
+    def _prepare_state(self, state: TemporaryExploreState) -> TemporaryExploreState:
+        """Allow server-side creators to attach envelope metadata before storage."""
+        return state
 
     def validate(self) -> None:
         if self._cmd_params.form_data:

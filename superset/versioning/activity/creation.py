@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Synthetic "starting version" record for the activity stream (sc-120488).
+"""Synthetic "starting version" record for the activity stream.
 
 ``operation_type=0`` transactions emit zero change records by design
 (see ``versioning/changes/listener.py``), so an entity's creation —
@@ -80,8 +80,8 @@ def build_creation_record(
     """The synthetic starting-version record for *entity*, or ``None``.
 
     ``None`` when no op=0 shadow row survives for ``(id, uuid)`` or its
-    ``version_transaction`` row is gone (retention pruned the baseline —
-    sc-115615 expiry): synthesizing from partial data would fabricate
+    ``version_transaction`` row is gone (retention pruned the
+    baseline): synthesizing from partial data would fabricate
     attribution, so the row is omitted cleanly instead.
 
     The returned dict mirrors a POST-decoration activity record (the

@@ -41,28 +41,29 @@ import { EncryptedField } from './EncryptedField';
 import { TableCatalog } from './TableCatalog';
 import { DRUID_ENGINE, DRUID_FORM_FIELD_MAP } from './DruidParameters';
 import { MSSQL_ENGINE, MSSQL_FORM_FIELD_MAP } from './MssqlParameters';
+import { TRINO_ENGINE, TRINO_FORM_FIELD_MAP } from './TrinoParameters';
 import SSHTunnelSwitch from '../SSHTunnelSwitch';
 
+// Credentials first, then connection details and options. The display name
+// follows these fields, then the SSH switch sits above its tunnel fields.
 export const FormFieldOrder = [
+  'username',
+  'password',
+  'access_token',
+  'credentials_info',
+  'service_account_info',
   'host',
   'port',
+  // The account identifies the server, so it precedes the database.
+  'account',
   'database',
   'materializedb_cluster',
   'default_catalog',
   'default_schema',
-  'username',
-  'password',
-  'access_token',
   'http_path',
   'http_path_field',
-  'database_name',
   'project_id',
   'catalog',
-  'credentials_info',
-  'service_account_info',
-  'query',
-  'encryption',
-  'account',
   'warehouse',
   'role',
   'aws_access_key_id',
@@ -71,9 +72,13 @@ export const FormFieldOrder = [
   's3_staging_dir',
   'schema_name',
   'work_group',
-  'ssh',
+  'query',
+  'encryption',
   'oauth2_client_info',
   'embedded_credentials',
+  'database_name',
+  // The SSH tunnel fields render right after the form, so the switch is last.
+  'ssh',
 ];
 
 const extensionsRegistry = getExtensionsRegistry();
@@ -125,4 +130,5 @@ export const ENGINE_FORM_FIELD_OVERRIDES: Record<
 > = {
   [DRUID_ENGINE]: DRUID_FORM_FIELD_MAP,
   [MSSQL_ENGINE]: MSSQL_FORM_FIELD_MAP,
+  [TRINO_ENGINE]: TRINO_FORM_FIELD_MAP,
 };

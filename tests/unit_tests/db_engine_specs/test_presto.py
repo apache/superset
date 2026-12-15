@@ -115,7 +115,7 @@ def test_convert_dttm_base_spec_keeps_microseconds() -> None:
         ("char(255)", types.CHAR, {"length": 255}, GenericDataType.STRING, False),
         ("char", types.String, None, GenericDataType.STRING, False),
         ("integer", types.Integer, None, GenericDataType.NUMERIC, False),
-        ("time", types.Time, None, GenericDataType.TEMPORAL, True),
+        ("time", types.Time, None, GenericDataType.STRING, False),
         ("timestamp", types.TIMESTAMP, None, GenericDataType.TEMPORAL, True),
         ("boolean", types.BOOLEAN, None, GenericDataType.BOOLEAN, False),
         ("tinyint", TinyInteger, None, GenericDataType.NUMERIC, False),
@@ -557,6 +557,10 @@ def test_get_default_catalog() -> None:
         (
             "PT15M",
             "date_trunc('minute', CAST(col AS TIMESTAMP)) - interval '1' minute * (minute(CAST(col AS TIMESTAMP)) % 15)",  # noqa: E501
+        ),
+        (
+            "PT30M",
+            "date_trunc('minute', CAST(col AS TIMESTAMP)) - interval '1' minute * (minute(CAST(col AS TIMESTAMP)) % 30)",  # noqa: E501
         ),
         (
             "PT0.5H",
@@ -1411,6 +1415,42 @@ def test_partition_query_escapes_single_quote_in_filter_value(
     assert "'2024-01-01' UNION SELECT" not in sql
 
 
+def test_partition_query_includes_ascending_order_by_fields(
+    mocker: MockerFixture,
+) -> None:
+    """Regression test for #47155.
+
+    ``_partition_query`` previously formatted ``order_by`` entries with
+    ``field + " DESC" if desc else ""``. Because ``+`` binds tighter than
+    the inline conditional, ascending entries (``desc=False``) appended
+    the empty string instead of the field name, emitting a trailing comma
+    and producing syntactically invalid SQL.
+    """
+    from superset.db_engine_specs.presto import PrestoBaseEngineSpec
+
+    database: mock.MagicMock = mocker.MagicMock()
+    database.get_extra.return_value = {}
+    table: Table = Table("my_table", "my_schema")
+
+    sql: str = PrestoBaseEngineSpec._partition_query(
+        table,
+        indexes=[{"column_names": ["ds", "event_type"]}],
+        database=database,
+        order_by=[("ds", True), ("event_type", False)],
+    )
+
+    assert "ORDER BY ds DESC, event_type" in sql
+
+    sql = PrestoBaseEngineSpec._partition_query(
+        table,
+        indexes=[{"column_names": ["ds", "event_type"]}],
+        database=database,
+        order_by=[("event_type", False)],
+    )
+
+    assert sql.rstrip().endswith("ORDER BY event_type")
+
+
 def test_mask_encrypted_extra() -> None:
     """
     The sensitive `auth_params` values are masked, while `auth_method` and
@@ -1559,3 +1599,57 @@ def test_encrypted_extra_hints_oauth2_client_secret() -> None:
             "expired": None,
         }
     ]
+
+
+def test_alias_unnamed_projections() -> None:
+    """
+    Presto shares Trino's ``_col<N>`` naming, so it gets the same alias rewrite.
+    """
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+
+    sql = "SELECT regionkey, count(*) FROM nation GROUP BY regionkey"
+    assert PrestoEngineSpec.alias_unnamed_projections(sql) == (
+        "SELECT regionkey, count(*) AS _col1 FROM nation GROUP BY regionkey"
+    )
+
+
+@pytest.mark.parametrize(
+    "spec_path",
+    [
+        "superset.db_engine_specs.presto.PrestoEngineSpec",
+        "superset.db_engine_specs.trino.TrinoEngineSpec",
+    ],
+)
+def test_epoch_subsecond_templates_keep_milliseconds(spec_path: str) -> None:
+    """
+    ``{col}/1000`` is integer division for integer columns, which drops the
+    milliseconds and truncates pre-1970 values toward zero. The millisecond
+    template divides a DOUBLE instead; the microsecond one floors to whole
+    milliseconds in DECIMAL first, so large values aren't rounded through
+    DOUBLE.
+    """
+    from importlib import import_module
+
+    module_name, class_name = spec_path.rsplit(".", 1)
+    spec = getattr(import_module(module_name), class_name)
+    assert spec.epoch_ms_to_dttm() == "from_unixtime(CAST(({col}) AS DOUBLE) / 1000)"
+    assert spec.epoch_us_to_dttm() == (
+        "from_unixtime(floor(CAST(({col}) AS DECIMAL(38, 3)) / 1000) / 1000)"
+    )
+
+    expr = spec.get_timestamp_expr(column("ts"), "epoch_ms", "P1D")
+    assert str(expr.compile()) == (
+        "date_trunc('day', CAST(from_unixtime(CAST((ts) AS DOUBLE) / 1000) "
+        "AS TIMESTAMP))"
+    )
+
+
+def test_hive_keeps_the_generic_epoch_templates() -> None:
+    """
+    Hive's ``from_unixtime`` takes whole seconds (BIGINT), so it doesn't
+    inherit the DOUBLE-based Presto/Trino templates.
+    """
+    from superset.db_engine_specs.hive import HiveEngineSpec
+
+    assert HiveEngineSpec.epoch_ms_to_dttm() == "from_unixtime((({col})/1000))"
+    assert HiveEngineSpec.epoch_us_to_dttm() == "from_unixtime((((({col})/1000))/1000))"

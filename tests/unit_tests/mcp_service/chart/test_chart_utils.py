@@ -221,6 +221,58 @@ def test_merge_heatmap_preserves_omitted_row_limit(
         ),
     ],
 )
+def test_merge_funnel_preserves_omitted_defaults(
+    updates: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    """Normalizing a funnel config must not mark unsent fields as set.
+
+    ``merge_chart_form_data`` keeps an omitted color scheme or row limit only
+    when the field is absent from ``model_fields_set``. Dumping the config
+    without ``exclude_unset`` hands back one where every field is set, so an
+    update that mentions neither still resets both.
+    """
+    from superset.mcp_service.chart.chart_utils import map_funnel_config
+    from superset.mcp_service.chart.schemas import FunnelChartConfig
+
+    config = FunnelChartConfig(
+        chart_type="funnel",
+        dimension=ColumnRef(name="product"),
+        metric=ColumnRef(name="revenue", aggregate="SUM"),
+        **updates,
+    )
+    config = DatasetValidator.normalize_column_names(
+        config,
+        dataset_id=1,
+        dataset_context=DatasetContext(
+            id=1,
+            table_name="sales",
+            database_name="db",
+            available_columns=[{"name": "Product"}, {"name": "Revenue"}],
+            available_metrics=[],
+        ),
+    )
+    new_form_data = map_funnel_config(config)
+    existing = {
+        "viz_type": new_form_data["viz_type"],
+        "color_scheme": "lyftColors",
+        "row_limit": 42,
+    }
+
+    merged = merge_chart_form_data(existing, new_form_data, config)
+
+    assert {key: merged[key] for key in expected} == expected
+
+
+@pytest.mark.parametrize(
+    "updates,expected",
+    [
+        ({}, {"color_scheme": "lyftColors", "row_limit": 42}),
+        (
+            {"color_scheme": "googleCategory10c", "row_limit": 200},
+            {"color_scheme": "googleCategory10c", "row_limit": 200},
+        ),
+    ],
+)
 def test_merge_radar_preserves_omitted_defaults(
     updates: dict[str, Any], expected: dict[str, Any]
 ) -> None:
@@ -1661,7 +1713,6 @@ class TestGenerateExploreLink:
         mock_get_base_url.return_value = "http://localhost:9001"
         form_data = {"viz_type": "table"}
 
-        # Mock dataset not found scenario
         with patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=None):
             result = generate_explore_link("999", form_data)
 
@@ -1759,7 +1810,6 @@ class TestCriticalBugFixes:
 
     def test_time_series_aggregation_fix(self) -> None:
         """Test that time series charts preserve temporal dimension."""
-        # Create a time series chart configuration
         config = XYChartConfig(
             chart_type="xy",
             kind="line",
@@ -1769,7 +1819,6 @@ class TestCriticalBugFixes:
 
         form_data = map_xy_config(config)
 
-        # Verify the fix: x_axis should be set correctly
         assert form_data["x_axis"] == "order_date"
 
         # Verify the fix: groupby should not duplicate x_axis
@@ -1778,7 +1827,6 @@ class TestCriticalBugFixes:
             "groupby", []
         )
 
-        # Verify chart type mapping
         assert form_data["viz_type"] == "echarts_timeseries_line"
 
     def test_time_series_with_explicit_group_by(self) -> None:
@@ -1793,7 +1841,6 @@ class TestCriticalBugFixes:
 
         form_data = map_xy_config(config)
 
-        # Verify x_axis is set
         assert form_data["x_axis"] == "order_date"
 
         # Verify groupby only contains the explicit group_by, not x_axis
@@ -1817,7 +1864,6 @@ class TestCriticalBugFixes:
 
         form_data = map_xy_config(config)
 
-        # Verify the fix: x_axis is set
         assert form_data["x_axis"] == "price_each"
 
         # Verify the fix: groupby is empty because group_by == x_axis
@@ -1838,7 +1884,6 @@ class TestCriticalBugFixes:
 
         form_data = map_xy_config(config)
 
-        # Verify metrics are created correctly
         metrics = form_data["metrics"]
         assert len(metrics) == 2
 
@@ -2471,6 +2516,25 @@ class TestValidateChartDataset:
         assert not result.is_valid
         assert result.dataset_id == 42
         assert "deleted" in (result.error or "").lower()
+
+    @patch("superset.mcp_service.auth.has_dataset_access")
+    @patch("superset.daos.dataset.DatasetDAO.find_by_id")
+    def test_validate_chart_dataset_database_error_hides_exception_text(
+        self, mock_find: MagicMock, mock_access: MagicMock
+    ) -> None:
+        """A database failure returns a host message, not the driver text."""
+        from sqlalchemy.exc import OperationalError
+
+        mock_find.side_effect = OperationalError(
+            "password=hunter2 host=db.internal", None, Exception("boom")
+        )
+        result = validate_chart_dataset(42)
+        assert not result.is_valid
+        assert result.dataset_id == 42
+        assert "hunter2" not in (result.error or "")
+        assert "db.internal" not in (result.error or "")
+        assert "Error validating dataset (ID: 42)" in (result.error or "")
+        assert "A database error occurred" in (result.error or "")
 
     @patch("superset.mcp_service.auth.has_dataset_access", return_value=True)
     @patch("superset.daos.dataset.DatasetDAO.find_by_id")
