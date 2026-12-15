@@ -238,10 +238,14 @@ def _refresh_oauth2_token_locked(  # noqa: C901
             if force:
                 token_session.commit()  # pylint: disable=consider-using-transaction
             raise OAuth2TokenRefreshError() from None
-        except requests.exceptions.RequestException as ex:
-            # Network failures talking to the provider (connection reset, timeout,
-            # provider 5xx) are expected infrastructure noise; the refresh token
-            # may still be valid, so keep it and surface a typed 4xx.
+        except (
+            requests.exceptions.ConnectionError,
+            requests.exceptions.Timeout,
+        ) as ex:
+            # Transport failures talking to the provider (connection reset, timeout)
+            # are expected infrastructure noise; the refresh token may still be
+            # valid, so keep it and surface a typed 4xx. HTTP error responses (e.g. a
+            # bad client secret) are deliberately not caught here.
             logger.warning(
                 "OAuth2 token refresh could not reach provider: database_id=%s "
                 "engine=%s error_type=%s",
