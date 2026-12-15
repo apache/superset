@@ -380,6 +380,17 @@
     "node": "^26.14.0",
     "npm": "^11.21.3"
   },
+  "allowScripts": {
+    "@scarf/scarf": true,
+    "@parcel/watcher": false,
+    "@swc/core": false,
+    "core-js": false,
+    "core-js-pure": false,
+    "esbuild": false,
+    "fsevents": false,
+    "nx": false,
+    "unrs-resolver": false
+  },
   "readme": "ERROR: No README data found!",
   "scarfSettings": {
     "allowTopLevel": true
