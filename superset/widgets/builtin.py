@@ -37,12 +37,15 @@ from superset_core.widgets import (
     WidgetUi,
 )
 
+from superset import security_manager
+from superset.daos.chart import ChartDAO
 from superset.daos.dataset import DatasetDAO
 from superset.exceptions import SupersetSecurityException
 from superset.utils.core import FilterOperator
 from superset.widgets.controls import (
     AgGridTableControls,
     BindingFilter,
+    ChartControls,
     EchartsControls,
     FilterBarControls,
     FilterSelectControls,
@@ -56,6 +59,7 @@ from superset.widgets.controls import (
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
+    from superset.models.slice import Slice
 
 # A widget that queries data takes runtime filters. No built-in renderer emits
 # a cross-filter yet, so none declares ``emits_filters``: agents read it as a
@@ -246,6 +250,93 @@ class AgGridTable(Widget):
     schema_version = BINDING_SCHEMA_VERSION
     migrators = BINDING_MIGRATORS
     ui = WidgetUi(default_size=(12, 8))
+
+
+def readable_chart(chart_id: Any) -> Slice | None:
+    """The saved chart ``chart_id`` names, if it exists and the caller can read it."""
+    if not isinstance(chart_id, int) or isinstance(chart_id, bool):
+        return None
+    chart = ChartDAO.find_by_id(chart_id)
+    if chart is None or not security_manager.can_access_chart(chart):
+        return None
+    return chart
+
+
+@widget(
+    widget_type="chart",
+    name="Chart",
+    description="A saved Explore chart, drawn with its own settings.",
+)
+class Chart(Widget):
+    """
+    A saved chart placed on a canvas. The canvas stores only the chart's id:
+    its query and visualization stay with the chart, so editing it in Explore
+    changes it everywhere it is placed. Filters on the canvas reach it as
+    ``extra_form_data`` on the chart's own dataset, as dashboard filters do.
+    """
+
+    controls_class = ChartControls
+    mcp_static_fields = {
+        "chartId": (
+            "Select an accessible chart id with list_charts; "
+            "choices are not enumerated here."
+        ),
+    }
+    behavior = QUERYING
+    ui = WidgetUi(default_size=(12, 8))
+
+    MAX_CHART_CHOICES: ClassVar[int] = 500
+
+    @staticmethod
+    def _populate_charts(
+        _schema: dict[str, Any],
+        node: dict[str, Any],
+        parsed: BaseModel | None,
+        _series: list[str],
+        _upstream: dict[str, Any],
+    ) -> None:
+        """
+        Populate the chart picker with charts the caller can view, up to
+        ``MAX_CHART_CHOICES`` plus the one already chosen. Left blank for the
+        base schema, as the dataset pickers are.
+        """
+        node["enum"] = []
+        node["x-enumNames"] = []
+        if parsed is None:
+            return
+        charts, _ = ChartDAO.list(
+            order_column="slice_name",
+            order_direction="asc",
+            page_size=Chart.MAX_CHART_CHOICES,
+            with_count=False,
+        )
+        chosen = getattr(parsed, "chart_id", None)
+        if chosen and chosen not in {chart.id for chart in charts}:
+            if chart := ChartDAO.find_by_id(chosen):
+                charts = [*charts, chart]
+        node["enum"] = [chart.id for chart in charts]
+        node["x-enumNames"] = [chart.slice_name or str(chart.id) for chart in charts]
+
+    enrichers: ClassVar[dict[str, EnricherFn]] = {"chartId": _populate_charts}
+
+    @classmethod
+    def validate_control_values(
+        cls, control_values: dict[str, Any] | None
+    ) -> list[dict[str, Any]]:
+        """
+        The schema's errors, plus one for a chart that does not exist or the
+        caller cannot read. Checked where the id is written, as a binding's
+        dataset is, so a canvas never places a chart its author may not see;
+        a missing chart and a forbidden one read the same.
+        """
+        errors = super().validate_control_values(control_values)
+        if errors or not control_values:
+            return errors
+        if readable_chart(control_values.get("chartId")) is None:
+            errors.append(
+                {"loc": ["chartId"], "message": "unknown chart, or no access to it"}
+            )
+        return errors
 
 
 def _readable_dataset(

@@ -1,0 +1,150 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import fetchMock from 'fetch-mock';
+import type { QueryFormData } from '@superset-ui/core';
+import type { CanvasRendererProps } from 'src/core/canvas/types';
+import { render, screen, waitFor } from 'spec/helpers/testing-library';
+import ChartRenderer, {
+  chartFilters,
+  chartFormData,
+  type SavedChart,
+} from './ChartRenderer';
+
+jest.mock('src/core/charts/AssetChart', () => ({
+  __esModule: true,
+  default: ({ formData }: { formData: QueryFormData }) => (
+    <pre data-test="asset-chart">{JSON.stringify(formData)}</pre>
+  ),
+}));
+
+const chart: SavedChart = {
+  vizType: 'table',
+  datasourceId: 3,
+  datasourceType: 'table',
+  params: { metrics: ['count'], adhoc_filters: [] },
+};
+
+const filter = (filterNodeId: string, value: unknown) => ({
+  filterNodeId,
+  value,
+});
+
+const widget = (
+  props: Record<string, unknown>,
+  filters: CanvasRendererProps['filters'] = [],
+) =>
+  ({
+    canvasId: 7,
+    nodeId: 'sales',
+    widgetType: 'chart',
+    props,
+    filters,
+    crossFilters: [],
+    refreshKey: 0,
+  }) as unknown as CanvasRendererProps;
+
+beforeEach(() => {
+  fetchMock.removeRoutes();
+  fetchMock.clearHistory();
+});
+
+test('filters on the chart dataset become query filters; others are left out', () => {
+  expect(
+    chartFilters(
+      [
+        filter('region', { datasetId: 3, column: 'region', values: ['EU'] }),
+        filter('when', { datasetId: 3, column: 'ds', timeRange: 'Last week' }),
+        filter('other', { datasetId: 9, column: 'region', values: ['US'] }),
+        filter('empty', { datasetId: 3, column: 'region', values: [] }),
+      ],
+      chart,
+    ),
+  ).toEqual([
+    { col: 'region', op: 'IN', val: ['EU'] },
+    { col: 'ds', op: 'TEMPORAL_RANGE', val: 'Last week' },
+  ]);
+});
+
+test('the form data keeps the saved params and names the chart and dataset', () => {
+  const formData = chartFormData(chart, [
+    { col: 'region', op: 'IN', val: ['EU'] },
+  ]);
+  expect(formData).toEqual({
+    metrics: ['count'],
+    adhoc_filters: [],
+    viz_type: 'table',
+    datasource: '3__table',
+    extra_form_data: { filters: [{ col: 'region', op: 'IN', val: ['EU'] }] },
+  });
+  // Without filters the saved extra_form_data is passed through untouched.
+  expect(
+    chartFormData(
+      { ...chart, params: { extra_form_data: { time_range: 'Last day' } } },
+      [],
+    ).extra_form_data,
+  ).toEqual({ time_range: 'Last day' });
+});
+
+test('the saved chart is read once and drawn with the canvas filters', async () => {
+  fetchMock.get('glob:*/api/v1/chart/42', {
+    result: {
+      viz_type: 'table',
+      datasource_id: 3,
+      datasource_type: 'table',
+      params: JSON.stringify({ metrics: ['count'] }),
+    },
+  });
+  render(
+    <ChartRenderer
+      {...widget({ chartId: 42 }, [
+        filter('region', { datasetId: 3, column: 'region', values: ['EU'] }),
+      ])}
+    />,
+    { useRedux: true },
+  );
+
+  const drawn = await screen.findByTestId('asset-chart');
+  expect(JSON.parse(drawn.textContent ?? '')).toEqual({
+    metrics: ['count'],
+    viz_type: 'table',
+    datasource: '3__table',
+    extra_form_data: { filters: [{ col: 'region', op: 'IN', val: ['EU'] }] },
+  });
+  expect(fetchMock.callHistory.calls('glob:*/api/v1/chart/42')).toHaveLength(1);
+});
+
+test('a chart that cannot be read shows the error with a retry', async () => {
+  fetchMock.get('glob:*/api/v1/chart/42', {
+    status: 404,
+    body: { message: 'Not found' },
+  });
+  render(<ChartRenderer {...widget({ chartId: 42 })} />, { useRedux: true });
+
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument(),
+  );
+  expect(screen.queryByTestId('asset-chart')).not.toBeInTheDocument();
+});
+
+test('a widget without a chart id says so instead of querying', () => {
+  render(<ChartRenderer {...widget({})} />, { useRedux: true });
+
+  expect(screen.getByText('This widget names no chart.')).toBeInTheDocument();
+  expect(fetchMock.callHistory.calls()).toHaveLength(0);
+});
