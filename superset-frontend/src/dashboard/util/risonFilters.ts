@@ -265,7 +265,10 @@ export function parseRisonFilters(risonString: string): RisonFilter[] {
       }
     });
 
-    return filters;
+    // An empty list selects nothing to filter on, and the backend rejects it.
+    return filters.filter(
+      ({ comparator }) => !Array.isArray(comparator) || comparator.length > 0,
+    );
   } catch (error) {
     console.warn('Failed to parse Rison filters:', error);
     return [];

@@ -219,6 +219,12 @@ test('drops a top-level operator it does not know', () => {
   expect(parseRisonFilters('(name:!((ilike:x)))')).toEqual([]);
 });
 
+test('drops an empty list, which the backend rejects', () => {
+  expect(parseRisonFilters('(country:!(),NOT:(region:!()),year:2024)')).toEqual(
+    [{ subject: 'year', operator: '==', comparator: 2024 }],
+  );
+});
+
 test('should parse comparison operators', () => {
   expect(parseRisonFilters('(sales:(gt:100000))')[0].operator).toBe('>');
   expect(parseRisonFilters('(age:(gte:18))')[0].operator).toBe('>=');
