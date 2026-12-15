@@ -1,5 +1,6 @@
 ---
 title: Creating Your First Dashboard
+description: Connect data, create charts, and build and customize a dashboard.
 hide_title: true
 sidebar_position: 1
 version: 1
@@ -481,6 +482,57 @@ Copying or emailing a permalink through the dashboard Share menu while fallback
 is active shares the default view and displays a warning toast. Tab and heading
 anchor links and the embedded permalink API do not display that warning.
 
+### Filtering a dashboard from the URL
+
+Add an `f` parameter to a dashboard URL to open it with filters applied. The value is a
+[Rison](https://github.com/Nanonid/rison) object that maps column names to values:
+
+| Filter | `f=` value |
+| ------ | ---------- |
+| Equal to a value | `(country:USA)` |
+| One of several values | `(country:!(USA,Canada))` |
+| Several columns (all must match) | `(country:USA,year:2024)` |
+| Greater than, at least, less than, at most | `(revenue:(gt:1000))`, `(revenue:(gte:1000))`, `(revenue:(lt:1000))`, `(revenue:(lte:1000))` |
+| Between two values (inclusive) | `(year:(between:!(2020,2024)))` |
+| SQL `LIKE` pattern (write `%` as `%25`) | `(name:(like:'Acme%25'))` |
+| Not equal, not one of | `(NOT:(status:archived))`, `(NOT:(status:!(archived,deleted)))` |
+| Either of two values for one column | `(OR:!((country:USA),(country:Canada)))` |
+
+For example:
+
+```text
+https://superset.example.com/superset/dashboard/sales/?f=(country:!(USA,Canada),year:(between:!(2020,2024)))
+```
+
+Strings that contain spaces or Rison punctuation go in single quotes, for example
+`(region:'North America')`. Browsers and other tools may percent-encode the value; Superset
+decodes it and rewrites the address bar to the readable form. A `+` in the value is read as a
+space, even when it's encoded as `%2B`, so a value that contains a literal plus sign can't be
+passed this way.
+
+Each entry is matched to a native filter on the dashboard by column name (ignoring case and
+surrounding spaces):
+
+- **When a native filter targets that column**, the entry becomes that filter's value. The
+  entry is then removed from the URL, since the dashboard's usual filter state carries it
+  from there. Use only a value or list, on a column with a select filter. Other operators
+  show in the filter bar as a plain selection, and the next **Apply** filters the charts by
+  that selection, so a `NOT` can turn into its opposite. Avoid columns with a range filter:
+  `between` stops the range control from loading, and a two-value list is applied as `IN`, not as a range.
+- **When no native filter targets that column**, the condition is sent to every chart on the
+  dashboard. Charts whose dataset has no such column ignore it, so on a dashboard that mixes
+  datasets some charts may still show unfiltered totals. The filter bar lists the condition in a
+  **URL Filters** section; remove an entry there to drop it from the charts and from the URL. On a
+  dashboard with no native filters, viewers who can't edit it don't get a filter bar, so they
+  remove the condition by editing `f` out of the address bar and reloading.
+
+`OR` is only kept when every branch is an equality or list on the same column, which turns
+it into one list. `NOT` covers equality, lists, comparisons and `like`, but not `between`.
+Other `OR` and `NOT` forms are ignored; use only the operators in the table above.
+
+As with other shared links, filters applied from the URL are not saved as the viewer's own
+filter selections unless the viewer then changes a filter.
+
 ### Mark a Dashboard as Favorite
 
 You can mark a dashboard as a favorite by clicking on the star icon next to the title of your dashboard. This makes it easier to find it in the list of dashboards or on the home page.
@@ -511,6 +563,65 @@ The following URL parameters can be used to modify how the dashboard is rendered
 For example, when running the local development build, the following will disable the
 Top Nav and remove the Filter Bar:
 `http://localhost:8088/superset/dashboard/my-dashboard/?standalone=1&show_filters=0`
+
+### Dashboard properties
+
+To change a dashboard's settings, click **Edit dashboard**, then open the **...** menu in the
+dashboard header and choose **Edit properties**. The properties modal groups settings into sections:
+general information, access, styling, refresh settings, certification, and
+advanced settings.
+
+#### Custom time range presets
+
+The **Last** tab of a dashboard's time range filters offers a fixed list of ranges
+(last day, last week, and so on). You can add your own ranges for one dashboard in
+**Advanced settings → Custom time presets**. Type a range and press Enter or type a
+comma to add it, for example `Last 5 minutes`, `Last 2 hours`, or `Last 90 days`.
+
+- Each preset has the form `Last <number> <unit>`. The number is 1 to 9999, and the
+  unit is `second`, `minute`, `hour`, `day`, `week`, `month`, `quarter`, or `year`
+  (singular or plural).
+- Presets are case-sensitive: `Last 5 minutes` is valid, but `last 5 minutes` and
+  `Last 5 Minutes` are rejected.
+- A dashboard can have up to 50 presets, and each must be unique. A range that
+  would reach back before year 1 is rejected.
+- Built-in ranges such as `Last week` are always listed. A preset like `Last 1 week` is
+  listed separately.
+
+After you save, the presets appear under **Last** in the time range picker of the
+dashboard's native time filters, after the built-in ranges. The presets are stored
+in the dashboard's JSON metadata as `custom_time_presets`, so you can also set them
+in the **JSON Metadata** editor or through the API:
+
+```json
+{
+  "custom_time_presets": ["Last 5 minutes", "Last 2 hours", "Last 90 days"]
+}
+```
+
+#### Custom CSS
+
+**Styling → CSS** applies custom CSS to the dashboard. You can start from a CSS
+template or write your own, targeting components by class name or element
+selector.
+
+Some constructs can't be saved in dashboard CSS: `@import` rules, `expression(...)`,
+and script URLs such as `javascript:`. If your CSS contains an `@import` (a Google
+Fonts stylesheet, for example), the editor shows a warning with a
+**Convert @import to inline CSS** button. The conversion runs in your browser:
+
+- Each top-level `@import` is replaced with the contents of the stylesheet it points
+  to. Relative `url(...)` references inside it, such as font files, are rewritten
+  to absolute URLs so they still load.
+- Media, `supports()`, and `layer` conditions on an import are kept by wrapping the
+  inlined rules in the matching `@media`, `@supports`, or `@layer` block.
+- Only one level is resolved. An `@import` inside a fetched stylesheet is left as
+  it is, isn't listed in the warning, and still has to be inlined or removed before saving.
+- An import that can't be fetched (blocked by CORS, a network error, an error
+  response, or a response that isn't CSS) is left in place, and a warning lists it.
+  Copy that stylesheet's contents in by hand, or remove the import, before saving.
+
+Review the converted CSS before you save the dashboard.
 
 ### Table Chart Features
 
@@ -679,6 +790,8 @@ The dropdown menu is briefly hidden while the screenshot or PDF is being capture
 
 These menu items respect your permissions: the dashboard export menu only appears if you can download, and the image/PDF options are disabled if you lack image-export permission.
 
+In a dashboard, the chart's **Download** submenu starts with an optional **File name** field. Any name entered there (spaces are removed) is used for every download format: CSV, Excel, PDF, JPEG and PNG, with the matching file extension added. If the field is left empty, each format keeps its usual default file name.
+
 ### Sharing a Specific Tab
 
 When a dashboard has tabs, each tab gets its own shareable URL. Navigate to the tab you want to share and copy the URL from your browser's address bar — the tab anchor is encoded in the URL so that anyone opening the link lands directly on that tab.
@@ -709,6 +822,14 @@ Charts can display a "Last queried at" timestamp showing when the chart data was
 ### Saving a Chart to a Specific Tab
 
 When saving or adding a chart to a dashboard from Explore, you can select which tab it should land on using the tab tree-select dropdown in the "Add to dashboard" modal.
+
+### Concurrent Dashboard Color Updates
+
+Background color synchronization preserves unrelated settings when it runs
+alongside a dashboard properties or layout save. Keys omitted by the later
+request are retained; when both requests specify the same setting, the later
+write takes precedence. Saving dashboard properties can still reset derived
+color mappings so that they are recomputed for the selected color scheme.
 
 :::resources
 
