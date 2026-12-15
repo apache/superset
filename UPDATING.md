@@ -808,6 +808,13 @@ assists people when migrating to a new version.
   on Teradata will regroup, and cached results may show the old buckets until
   they expire.
 
+- The `Minute` and `Hour` time grains for Teradata now return a `TIMESTAMP(0)`
+  truncated to the minute or hour. Previously they used
+  `TRUNC(CAST(... AS DATE), 'MI')` and `'HH'`, and a `DATE` has no time of
+  day, so both grains grouped rows by day. Existing Minute- and Hour-grain
+  charts on Teradata will show one bucket per minute or hour instead of one per
+  day, and cached results may show the old buckets until they expire.
+
 - [45929](https://github.com/apache/superset/pull/45929): Partition filter
   mapping (`PARTITION_FILTER_MAPPING`) only applies on engines whose spec sets
   `supports_partition_filter_mapping = True`: Hive and Impala, plus the specs
