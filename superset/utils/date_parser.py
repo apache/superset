@@ -114,7 +114,11 @@ def parse_human_datetime(human_readable: str) -> datetime:
 
 
 def normalize_time_delta(human_readable: str) -> dict[str, int]:
-    x_unit = r"^\s*([0-9]+)\s+(second|minute|hour|day|week|month|quarter|year)s?\s+(ago|later)*$"  # noqa: E501
+    # The ago/later suffix is required: a bare "1 year" is ambiguous
+    # (the comparison fetch reads it as a past range), so it must fail
+    # here rather than silently mean a forward shift. Callers that
+    # know the direction accept the bare form themselves.
+    x_unit = r"^\s*([0-9]+)\s+(second|minute|hour|day|week|month|quarter|year)s?\s+(ago|later)\s*$"  # noqa: E501
     matched = re.match(x_unit, human_readable, re.IGNORECASE)
     if not matched:
         raise TimeDeltaAmbiguousError(human_readable)
@@ -544,6 +548,10 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
         - No filter
         - Last X seconds/minutes/hours/days/weeks/months/years
         - Next X seconds/minutes/hours/days/weeks/months/years
+        - Week to date
+        - Month to date
+        - Quarter to date
+        - Year to date
 
     """
     separator = " : "
@@ -617,6 +625,22 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
         and separator not in time_range
     ):
         time_range = "DATETRUNC(DATEADD(DATETIME('today'), 0, YEAR), YEAR) : DATETRUNC(DATEADD(DATETIME('today'), 1, YEAR), YEAR)"  # noqa: E501
+
+    # Handle "<unit> to date" phrases, which run from the start of the
+    # current unit through the end of today, e.g. "month to date" covers
+    # the 1st of the current month up to and including today.
+    if time_range and separator not in time_range:
+        to_date_match = re.fullmatch(
+            r"(week|month|quarter|year)\s{1,5}to\s{1,5}date",
+            time_range.strip(),
+            re.IGNORECASE,
+        )
+        if to_date_match:
+            to_date_unit = to_date_match.group(1).upper()
+            time_range = (
+                f"DATETRUNC(DATETIME('today'), {to_date_unit}) : "
+                "DATEADD(DATETIME('today'), 1, DAY)"
+            )
 
     # Handle "first [subunit] of [scope] [unit]" patterns that produce a range
     # e.g., "first week of this year" -> returns start of year to end of first week
