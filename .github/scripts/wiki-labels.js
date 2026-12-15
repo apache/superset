@@ -274,7 +274,7 @@ function globMatches(glob, file) {
     for (const char of segment) {
       if (char === '*') pattern += '[^/]*';
       else if (char === '?') pattern += '[^/]';
-      else pattern += char.replace(/[.^$|]/g, '\\$&');
+      else pattern += char.replace(/[\\^$.|?*+()[\]{}]/g, '\\$&');
     }
     needSeparator = true;
   });
