@@ -506,7 +506,9 @@ https://superset.example.com/superset/dashboard/sales/?f=(country:!(USA,Canada),
 
 Strings that contain spaces or Rison punctuation go in single quotes, for example
 `(region:'North America')`. Browsers and other tools may percent-encode the value; Superset
-decodes it and rewrites the address bar to the readable form.
+decodes it and rewrites the address bar to the readable form. A `+` in the value is read as a
+space, even when it's encoded as `%2B`, so a value that contains a literal plus sign can't be
+passed this way.
 
 Each entry is matched to a native filter on the dashboard by column name (ignoring case and
 surrounding spaces):
