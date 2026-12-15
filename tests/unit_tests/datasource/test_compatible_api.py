@@ -415,6 +415,8 @@ def test_cache_hit_is_bounded_by_current_evidence(
     assert 59 <= cache.set.call_args.kwargs["timeout"] <= 60
     cache.get.return_value = json.loads(json.dumps(cache.set.call_args.args[1]))
     provider.get_compatibility_evidence.return_value = current
+    # The live projection now differs from the warm one, so a hit is visible.
+    provider.get_compatible_metrics.return_value = set(provider.get_metrics())
     response: TestResponse = client.post(
         "/api/v1/datasource/semantic_view/73/compatible", json={}
     )
@@ -422,13 +424,14 @@ def test_cache_hit_is_bounded_by_current_evidence(
     assert response.json is not None
     evidence: dict[str, Any] = response.json["result"]["compatibility_evidence"]
     assert evidence["quality"] == current.quality
+    assert response.json["result"]["compatible_metrics"] == (
+        [] if served == "hit" else ["m"]
+    )
     if served == "hit":
         assert provider.get_compatible_metrics.call_count == 1
         assert 0 < evidence["valid_for_ms"] <= current.valid_for_ms
     else:
         assert provider.get_compatible_metrics.call_count == 2
-    if current.quality == "unknown":
-        assert response.json["result"]["compatible_metrics"] == ["m"]
 
 
 def test_large_evidence_lifetime_is_bounded_by_cache_timeout(
