@@ -2224,7 +2224,9 @@ still freed, but the query runs to completion.
 
 - Calculated (expression) dataset columns are now wrapped in parentheses when
   compiled to SQL (`(<expression>)`), in `SELECT`, `GROUP BY`, `ORDER BY`,
-  `COUNT(DISTINCT ...)`, and the series-limit (top-N) prequery/JOIN paths. This
+  `COUNT(DISTINCT ...)`, the series-limit (top-N) prequery/JOIN paths, and
+  the time-grain path used when a calculated column is the temporal
+  (time/x-axis) dimension, including time-range and time-grain filters. This
   fixes a correctness bug where a bare boolean operator (e.g. `OR`) inside a
   calculated column used as a series dimension leaked into the surrounding
   operator precedence (`state = 'CA' OR state = 'NY' = 1` mis-parsing as
@@ -2232,8 +2234,10 @@ still freed, but the query runs to completion.
   but the generated SQL text for calculated-column queries differs; deployments
   that key on the exact compiled SQL (custom result-cache keys, logging, or SQL
   diffing) may observe the added parentheses. Physical columns are unaffected,
-  as are calculated columns used as a temporal (time/x-axis) dimension, which
-  resolve through a separate time-grain path (`get_timestamp_expression`).
+  and on the time-grain path a calculated column that is already a single
+  operand (a bare column, one function call such as `DATE_ADD(ds, 1)`, or an
+  already parenthesized expression, with no comment marker such as `--` or
+  `#` in its text) is embedded as before, without extra parentheses.
 
 - **[BREAKING] `SemanticLayer` and `SemanticView` are now classified in the
   Flask-AppBuilder role sets**, so `sync_role_definitions` (run on
