@@ -1693,6 +1693,12 @@ def _collect_stored_orderby_entries(
             freeze_value(entry)
             for entry in stored_chart.params_dict.get("tree_orderby") or []
         )
+    order_desc = stored_chart.params_dict.get("order_desc")
+    # An unsaved order_desc has no single default direction, so allow either.
+    directions = [not order_desc] if isinstance(order_desc, bool) else [True, False]
+    for key in ("series_limit_metric", "timeseries_limit_metric"):
+        for metric in _metric_control_values(stored_chart.params_dict.get(key)):
+            allowed.update(freeze_value([metric, asc]) for asc in directions)
     if stored_query_context:
         for query in stored_query_context.get("queries") or []:
             allowed.update(freeze_value(entry) for entry in query.get("orderby") or [])
