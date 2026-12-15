@@ -57,7 +57,8 @@ def _mock_dashboard(
     """Build a Mock with EVERY field the DashboardInfo serializer touches
     explicitly set. Without this, Mock returns auto-Mock objects for
     unset attributes, which Pydantic rejects as wrong-type."""
-    dashboard = Mock()
+    # This serializer fixture has no persistent SQLAlchemy row to lock.
+    dashboard: Mock = Mock(_sa_instance_state=None)
     dashboard.id = id
     dashboard.dashboard_title = title
     dashboard.slug = slug

@@ -325,6 +325,14 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             # (e.g. left over from when it was the physical x-axis) so helpers.py
             # doesn't emit the same WHERE condition twice: once from this
             # inferred granularity's from_dttm/to_dttm, once from the filter.
+            dropped_ranges: list[str] = [
+                val
+                for filter_ in query_object.filter
+                if filter_["op"] == "TEMPORAL_RANGE"
+                and filter_["col"] == main_dttm_col
+                and isinstance(val := filter_.get("val"), str)
+                and val
+            ]
             query_object.filter = [
                 filter_
                 for filter_ in query_object.filter
@@ -333,6 +341,14 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                     and filter_["col"] == main_dttm_col
                 )
             ]
+            # The range now lives only in ``from_dttm``/``to_dttm`` unless it is
+            # kept as ``time_range``. Consumers that resolve the range from
+            # ``time_range`` or a temporal filter, such as time comparison, would
+            # otherwise find none. An explicit ``time_range`` takes precedence,
+            # and the expression is carried verbatim so relative dates are
+            # resolved by the consumer, as for any other query.
+            if not query_object.time_range and dropped_ranges:
+                query_object.time_range = dropped_ranges[0]
             return
 
         if (
