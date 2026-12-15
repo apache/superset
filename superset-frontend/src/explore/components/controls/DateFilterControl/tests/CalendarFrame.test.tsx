@@ -54,7 +54,7 @@ test('calls onChange with the correct value when a radio button is selected', ()
     />,
   );
 
-  const secondOption = CALENDAR_RANGE_OPTIONS[1];
+  const [, secondOption] = CALENDAR_RANGE_OPTIONS;
   const radio = screen.getByLabelText(secondOption.label as string);
   fireEvent.click(radio);
 
@@ -81,7 +81,7 @@ test('ensures the third option is PreviousCalendarQuarter', () => {
     />,
   );
 
-  const thirdOption = CALENDAR_RANGE_OPTIONS[2];
+  const [, , thirdOption] = CALENDAR_RANGE_OPTIONS;
   expect(thirdOption.value).toBe(PreviousCalendarQuarter);
 
   expect(

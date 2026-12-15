@@ -180,12 +180,14 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
                 charts_in_scope, id_map, uuid_to_new_id
             )
 
-    # fix display control dataset references
+    # fix display control references
     for customization in (
         fixed.get("metadata", {}).get("chart_customization_config") or []
     ):
         for target in customization.get("targets") or []:
             _resolve_target_dataset_id(target, dataset_info, "Display control target")
+
+        _update_cross_filter_scope(customization, id_map, uuid_to_new_id)
 
     fixed = update_cross_filter_scoping(fixed, id_map, uuid_to_new_id)
     return fixed
@@ -237,6 +239,8 @@ def _update_cross_filter_scope(
     uuid_to_new_id: dict[str, int] | None = None,
 ) -> None:
     """Update scope.excluded and chartsInScope in a cross-filter configuration.
+
+    Display controls hold their scope in the same two fields, so they share this.
 
     Imported dashboard metadata is loosely validated, so malformed payloads may
     supply ``null`` or non-dict values where a cross-filter config is expected.

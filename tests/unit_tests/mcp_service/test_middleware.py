@@ -28,8 +28,10 @@ from fastmcp import FastMCP
 from fastmcp.client import Client
 from fastmcp.exceptions import ToolError, ValidationError as FastMCPValidationError
 from fastmcp.server.middleware import MiddlewareContext
+from flask import Flask
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
 
 from superset.commands.exceptions import (
     CommandInvalidError,
@@ -271,12 +273,10 @@ class TestResponseSizeGuardMiddleware:
         """Should allow responses under the byte limit."""
         middleware = ResponseSizeGuardMiddleware(max_bytes=25000)
 
-        # Create mock context
         context = MagicMock()
         context.message.name = "list_charts"
         context.message.arguments = {}
 
-        # Create mock call_next that returns small response
         small_response = {"charts": [{"id": 1, "name": "test"}]}
         call_next = AsyncMock(return_value=small_response)
 
@@ -294,12 +294,10 @@ class TestResponseSizeGuardMiddleware:
         """Should block responses over the byte limit."""
         middleware = ResponseSizeGuardMiddleware(max_bytes=100)  # Very low limit
 
-        # Create mock context
         context = MagicMock()
         context.message.name = "list_charts"
         context.message.arguments = {"page_size": 100}
 
-        # Create large response
         large_response = {
             "charts": [{"id": i, "name": f"chart_{i}"} for i in range(1000)]
         }
@@ -312,7 +310,6 @@ class TestResponseSizeGuardMiddleware:
         ):
             await middleware.on_call_tool(context, call_next)
 
-        # Verify error contains helpful information
         error_message = str(exc_info.value)
         assert "Response too large" in error_message
         assert "limit" in error_message.lower()
@@ -366,7 +363,6 @@ class TestResponseSizeGuardMiddleware:
 
         # Should return response (not blocked at 85% of limit)
         assert result == response
-        # Should log warning
         mock_logger.warning.assert_called()
 
     @pytest.mark.asyncio
@@ -389,7 +385,6 @@ class TestResponseSizeGuardMiddleware:
             await middleware.on_call_tool(context, call_next)
 
         error_message = str(exc_info.value)
-        # Should have numbered suggestions
         assert "1." in error_message
         # Should suggest reducing page_size
         assert "page_size" in error_message.lower() or "limit" in error_message.lower()
@@ -441,7 +436,6 @@ class TestResponseSizeGuardMiddleware:
         ):
             await middleware.on_call_tool(context, call_next)
 
-        # Should log to event logger
         mock_event_logger.log.assert_called()
         call_args = mock_event_logger.log.call_args
         assert call_args.kwargs["action"] == "mcp_response_size_exceeded"
@@ -672,6 +666,52 @@ class TestResponseSizeGuardMiddleware:
         assert len(result["data"]) < 200
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "tool_name", ["query_dataset", "get_chart_data", "execute_sql"]
+    )
+    @pytest.mark.parametrize("row_width", [100, 1000])
+    async def test_tight_row_budget_includes_truncation_metadata(
+        self, tool_name: str, row_width: int
+    ) -> None:
+        """Return a bounded prefix, including zero rows when only metadata fits."""
+        from superset.mcp_service.utils.response_size_utils import (
+            get_response_size_bytes,
+        )
+
+        middleware = ResponseSizeGuardMiddleware(max_bytes=500)
+        context = MagicMock()
+        context.message.name = tool_name
+        context.message.arguments = {}
+        field = "rows" if tool_name == "execute_sql" else "data"
+        response = {
+            field: [{"value": "x" * row_width}] * 200,
+            "row_count": 200,
+            "summary": "200 rows returned",
+            "warnings": ["Existing warning"],
+            "truncated": False,
+            "total_rows": 200,
+        }
+        with (
+            patch("superset.mcp_service.middleware.get_user_id", return_value=1),
+            patch("superset.mcp_service.middleware.event_logger"),
+        ):
+            result = await middleware.on_call_tool(
+                context, AsyncMock(return_value=response)
+            )
+
+        assert get_response_size_bytes(result) <= 500
+        assert result["row_count"] == len(result[field]) < 200
+        assert bool(result[field]) is (row_width == 100)
+        assert result["truncated"] is True
+        assert result["warnings"][0] == "Existing warning"
+        if tool_name == "query_dataset":
+            assert result["total_rows"] is None
+            assert f"{result['row_count']} rows returned" in result["summary"]
+            assert "truncated" in result["summary"]
+            assert len(result["warnings"]) == 2
+            assert result["warnings"][-1] not in result["_truncation_notes"]
+
+    @pytest.mark.asyncio
     async def test_truncates_get_chart_data_rows(self) -> None:
         """get_chart_data should truncate rows, not raise ToolError."""
         middleware = ResponseSizeGuardMiddleware(max_bytes=500)
@@ -880,13 +920,11 @@ class TestResponseSizeGuardMiddleware:
         assert len(result["csv_data"]) < len(large_response["csv_data"])
 
     @pytest.mark.asyncio
-    async def test_data_query_blocks_when_single_row_still_exceeds_limit(self) -> None:
+    async def test_data_query_blocks_when_metadata_exceeds_limit(self) -> None:
         """Should raise ToolError, not ship an over-budget response.
 
-        ``_bisect_row_limit`` always keeps at least one row when the
-        original list is non-empty, even if that one row alone exceeds the
-        byte limit. The middleware must re-check the truncated size and
-        fall back to the hard error rather than treating this as success.
+        Even the empty-row response needs truncation metadata. The middleware
+        must reject it if that metadata alone exceeds the byte limit.
         """
         middleware = ResponseSizeGuardMiddleware(max_bytes=50)
 
@@ -908,6 +946,38 @@ class TestResponseSizeGuardMiddleware:
             pytest.raises(ToolError),
         ):
             await middleware.on_call_tool(context, call_next)
+
+    @pytest.mark.asyncio
+    async def test_multi_query_metadata_fits_without_any_rows(self) -> None:
+        """Multi-query charts can return their metadata when no row fits."""
+        from superset.mcp_service.utils.response_size_utils import (
+            get_response_size_bytes,
+        )
+
+        context = MagicMock()
+        context.message.name = "get_chart_data"
+        context.message.arguments = {}
+        response = {
+            "data": [{"value": "x" * 1000}],
+            "row_count": 1,
+            "query_results": [
+                {"data": [{"value": "x" * 1000}], "row_count": 1},
+                {"data": [{"value": "y" * 1000}], "row_count": 1},
+            ],
+        }
+        with (
+            patch("superset.mcp_service.middleware.get_user_id", return_value=1),
+            patch("superset.mcp_service.middleware.event_logger"),
+        ):
+            result = await ResponseSizeGuardMiddleware(max_bytes=500).on_call_tool(
+                context, AsyncMock(return_value=response)
+            )
+        assert get_response_size_bytes(result) <= 500
+        assert result["data"] == []
+        assert result["row_count"] == 0
+        assert all(query["data"] == [] for query in result["query_results"])
+        assert all(query["row_count"] == 0 for query in result["query_results"])
+        assert "0 of 2 rows" in result["_truncation_notes"][0]
 
     @pytest.mark.asyncio
     async def test_data_query_under_limit_passes_through(self) -> None:
@@ -2656,8 +2726,7 @@ class TestRBACToolVisibilityMiddleware:
         return tool
 
     @pytest.mark.asyncio
-    async def test_fails_open_on_exception(self) -> None:
-        """Returns all tools when unexpected setup exception occurs (fail open)."""
+    async def test_hides_tools_when_app_context_setup_fails(self) -> None:
         tools = [self._make_tool("list_charts"), self._make_tool("generate_chart")]
         call_next = AsyncMock(return_value=tools)
         middleware = RBACToolVisibilityMiddleware()
@@ -2668,32 +2737,69 @@ class TestRBACToolVisibilityMiddleware:
         ):
             result = await middleware.on_list_tools(MagicMock(), call_next)
 
-        assert result == tools
+        assert result == []
 
     @pytest.mark.asyncio
-    async def test_fails_open_when_metadata_thread_setup_raises(self) -> None:
-        """Returns all tools when run_in_metadata_thread's own setup fails.
-
-        Unlike test_fails_open_on_exception, this failure happens before
-        _visible_tools ever runs -- e.g. the metadata pool is exhausted while
-        run_in_metadata_thread reloads the caller's ORM user -- so
-        _visible_tools's own try/except never gets a chance to fail open.
-        """
+    @pytest.mark.parametrize(
+        ("error", "attempts"),
+        [
+            (RuntimeError("metadata pool exhausted"), 1),
+            (OperationalError(None, None, OSError("connection lost")), 2),
+        ],
+    )
+    async def test_hides_tools_when_metadata_thread_setup_fails(
+        self, error: Exception, attempts: int
+    ) -> None:
         tools = [self._make_tool("list_charts"), self._make_tool("generate_chart")]
         call_next = AsyncMock(return_value=tools)
         middleware = RBACToolVisibilityMiddleware()
 
         with patch(
             "superset.mcp_service.middleware.run_in_metadata_thread",
-            side_effect=RuntimeError("metadata pool exhausted"),
-        ):
+            side_effect=error,
+        ) as run:
             result = await middleware.on_list_tools(MagicMock(), call_next)
 
-        assert result == tools
+        assert result == []
+        assert run.await_count == attempts
 
     @pytest.mark.asyncio
-    async def test_fails_open_when_user_is_none(self, app) -> None:
-        """Returns all tools when get_user_from_request returns None."""
+    async def test_retries_metadata_error_in_a_fresh_session(self, app: Flask) -> None:
+        from superset import db
+        from superset.mcp_service.app import mcp
+
+        public = await mcp.get_tool("generate_bug_report")
+        protected = await mcp.get_tool("health_check")
+        assert public is not None
+        assert protected is not None
+        sessions: list[Session] = []
+
+        def resolve_user() -> None:
+            sessions.append(db.session())
+            if len(sessions) == 1:
+                raise OperationalError(None, None, OSError("connection lost"))
+            raise MCPNoAuthSourceError("No credentials")
+
+        call_next = AsyncMock(return_value=[public, protected])
+        with (
+            patch(
+                "superset.mcp_service.flask_singleton.get_flask_app", return_value=app
+            ),
+            patch(
+                "superset.mcp_service.middleware.get_user_from_request", resolve_user
+            ),
+        ):
+            result = await RBACToolVisibilityMiddleware().on_list_tools(
+                MagicMock(), call_next
+            )
+
+        assert result == [public]
+        assert len(sessions) == 2
+        assert sessions[0] is not sessions[1]
+        call_next.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_hides_tools_when_user_is_none(self, app) -> None:
         tools = [self._make_tool("list_charts"), self._make_tool("generate_chart")]
         call_next = AsyncMock(return_value=tools)
         middleware = RBACToolVisibilityMiddleware()
@@ -2709,7 +2815,7 @@ class TestRBACToolVisibilityMiddleware:
         ):
             result = await middleware.on_list_tools(MagicMock(), call_next)
 
-        assert result == tools
+        assert result == []
 
     @pytest.mark.asyncio
     async def test_filters_tools_by_rbac(self, app) -> None:
@@ -2744,6 +2850,25 @@ class TestRBACToolVisibilityMiddleware:
         assert write_tool not in result
 
     @pytest.mark.asyncio
+    async def test_discards_partial_list_when_permission_check_fails(self, app) -> None:
+        tools = [self._make_tool("list_charts"), self._make_tool("generate_chart")]
+        with (
+            patch(
+                "superset.mcp_service.flask_singleton.get_flask_app", return_value=app
+            ),
+            patch("superset.mcp_service.middleware.get_user_from_request"),
+            patch(
+                "superset.mcp_service.middleware.is_tool_visible_to_current_user",
+                side_effect=[True, RuntimeError("permission lookup failed")],
+            ),
+        ):
+            result = await RBACToolVisibilityMiddleware().on_list_tools(
+                MagicMock(), AsyncMock(return_value=tools)
+            )
+
+        assert result == []
+
+    @pytest.mark.asyncio
     async def test_fails_closed_on_permission_error(self, app) -> None:
         """Returns empty list when credentials are invalid (PermissionError)."""
         tools = [self._make_tool("list_charts"), self._make_tool("generate_chart")]
@@ -2757,11 +2882,12 @@ class TestRBACToolVisibilityMiddleware:
             patch(
                 "superset.mcp_service.middleware.get_user_from_request",
                 side_effect=PermissionError("Invalid API key"),
-            ),
+            ) as resolve_user,
         ):
             result = await middleware.on_list_tools(MagicMock(), call_next)
 
         assert result == []
+        resolve_user.assert_called_once_with()
 
     @pytest.mark.asyncio
     async def test_fails_closed_on_bad_credentials_value_error(self, app) -> None:
@@ -2777,16 +2903,22 @@ class TestRBACToolVisibilityMiddleware:
             patch(
                 "superset.mcp_service.middleware.get_user_from_request",
                 side_effect=ValueError("User 'ghost' not found in database"),
-            ),
+            ) as resolve_user,
         ):
             result = await middleware.on_list_tools(MagicMock(), call_next)
 
         assert result == []
+        resolve_user.assert_called_once_with()
 
     @pytest.mark.asyncio
-    async def test_fails_open_when_no_auth_configured(self, app) -> None:
-        """Returns all tools when no auth source is configured at all."""
-        tools = [self._make_tool("list_charts"), self._make_tool("generate_chart")]
+    async def test_lists_only_public_tools_without_credentials(self, app) -> None:
+        from superset.mcp_service.app import mcp
+
+        public = await mcp.get_tool("generate_bug_report")
+        protected = await mcp.get_tool("health_check")
+        assert public is not None
+        assert protected is not None
+        tools = [public, protected]
         call_next = AsyncMock(return_value=tools)
         middleware = RBACToolVisibilityMiddleware()
 
@@ -2803,7 +2935,7 @@ class TestRBACToolVisibilityMiddleware:
         ):
             result = await middleware.on_list_tools(MagicMock(), call_next)
 
-        assert result == tools
+        assert result == [public]
 
 
 class TestGlobalErrorHandlerStatsMetrics:

@@ -55,6 +55,7 @@ from superset.superset_typing import FetchedRows
 from superset.utils import json as superset_json
 from superset.utils.rls import apply_rls, get_predicates_for_table
 from tests.conftest import with_config
+from tests.unit_tests.conftest import with_feature_flags
 from tests.unit_tests.models.core_test import oauth2_client_info
 
 
@@ -462,6 +463,109 @@ def test_execute_sql_statement_within_payload_limit(mocker: MockerFixture, app) 
         pytest.fail(
             "SupersetErrorException should not have been raised for payload within the limit"  # noqa: E501
         )
+
+
+def test_execute_sql_statements_resolves_schema_from_rendered_query(
+    mocker: MockerFixture, app: SupersetApp
+) -> None:
+    """
+    The default schema used by the denylist and RLS is resolved from the
+    rendered text that runs, read as-is, not from the query's Jinja source.
+    """
+
+    class StopHereError(Exception):
+        pass
+
+    query = mocker.MagicMock()
+    query.sql = "SELECT {{ 1 + 1 }} AS n FROM t"
+    query.schema = "main"
+    query.catalog = "cat"
+    query.status = "RUNNING"
+    query.select_as_cta = False
+    query.database.allow_run_async = False
+    query.database.db_engine_spec.engine = "sqlite"
+    query.database.db_engine_spec.get_disallowed_sql_functions.return_value = set()
+    probes: list[tuple[str, str, str, Any]] = []
+
+    def capture(probe: Any, *args: Any, **kwargs: Any) -> str:
+        probes.append((probe.sql, probe.schema, probe.catalog, kwargs))
+        raise StopHereError
+
+    query.database.get_default_schema_for_query.side_effect = capture
+
+    mocker.patch("superset.sql_lab.get_query", return_value=query)
+    mocker.patch("superset.sql_lab.commit_query_unless_stopped", return_value=True)
+    mocker.patch.dict(app.config, {"DISALLOWED_SQL_TABLES": {"sqlite": {"secret"}}})
+
+    with pytest.raises(StopHereError):
+        execute_sql_statements(
+            query_id=1,
+            rendered_query="SELECT 2 AS n FROM t",
+            return_results=True,
+            store_results=False,
+            start_time=None,
+            expand_data=False,
+            log_params={},
+        )
+
+    assert probes == [("SELECT 2 AS n FROM t", "main", "cat", {"rendered": True})]
+
+
+def test_execute_sql_statements_postgres_schema_without_template_params(
+    mocker: MockerFixture, app: SupersetApp
+) -> None:
+    """
+    On Postgres, a source that only renders with its template parameters
+    (``{{ p.x }}``) resolves the denylist schema from the rendered text, so
+    no ``UndefinedError`` is raised for the missing parameters.
+    """
+    from superset.jinja_context import JinjaTemplateProcessor
+    from superset.models.core import Database
+
+    class StopHereError(Exception):
+        pass
+
+    mocker.patch(
+        "superset.jinja_context.get_template_processors",
+        return_value={"postgresql": JinjaTemplateProcessor},
+    )
+    mocker.patch(
+        "superset.jinja_context.feature_flag_manager.is_feature_enabled",
+        return_value=True,
+    )
+    database = Database(
+        database_name="pg", sqlalchemy_uri="postgresql://user:pass@host/db"
+    )
+    query = mocker.MagicMock()
+    query.sql = "SELECT {{ p.x }} AS n FROM t"
+    query.schema = "main"
+    query.catalog = None
+    query.status = "RUNNING"
+    query.select_as_cta = False
+    query.database = database
+    schemas: list[Any] = []
+
+    def capture(*args: Any) -> set[str]:
+        schemas.append(args[3])
+        raise StopHereError
+
+    mocker.patch("superset.sql_lab.get_query", return_value=query)
+    mocker.patch("superset.sql_lab.commit_query_unless_stopped", return_value=True)
+    mocker.patch("superset.sql_lab.get_disallowed_tables", side_effect=capture)
+    mocker.patch.dict(app.config, {"DISALLOWED_SQL_TABLES": {"postgresql": {"secret"}}})
+
+    with pytest.raises(StopHereError):
+        execute_sql_statements(
+            query_id=1,
+            rendered_query="SELECT 1 AS n FROM t",
+            return_results=True,
+            store_results=False,
+            start_time=None,
+            expand_data=False,
+            log_params={},
+        )
+
+    assert schemas == ["main"]
 
 
 @pytest.mark.parametrize("allow_dml", [False, True])
@@ -3036,3 +3140,55 @@ def test_execute_query_preserves_rows_with_zero_query_limit(
     assert query.limiting_factor == (
         LimitingFactor.MEMORY if truncated else LimitingFactor.NOT_LIMITED
     )
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_execute_sql_statements_rejects_search_path_set_by_template_param(
+    mocker: MockerFixture, app: SupersetApp
+) -> None:
+    """
+    The Postgres ``search_path`` check runs on the SQL that executes. A ``SET``
+    that a template only emits for a given parameter value is in the rendered
+    query and is rejected, even though rendering the source without the
+    parameters leaves it out.
+    """
+    from superset.exceptions import SupersetSecurityException
+    from superset.jinja_context import get_template_processor
+    from superset.models.sql_lab import Query
+
+    database = Database(
+        database_name="pg", sqlalchemy_uri="postgresql://user:pass@host/db"
+    )
+    query = Query(
+        sql=("{% if use_other %}SET search_path TO other;{% endif %}SELECT * FROM t"),
+        schema="public",
+        limit=10,
+        select_as_cta=False,
+        status=QueryStatus.RUNNING,
+    )
+    query.database = database
+    rendered_query = get_template_processor(
+        database=database, query=query
+    ).process_template(query.sql, use_other=True)
+    assert "SET search_path" in rendered_query
+
+    mocker.patch("superset.sql_lab.get_query", return_value=query)
+    mocker.patch("superset.sql_lab.db.session.commit")
+    mocker.patch("superset.sql_lab.commit_query_unless_stopped", return_value=True)
+    connect = mocker.patch.object(
+        Database,
+        "get_raw_connection",
+        side_effect=AssertionError("the query reached the database"),
+    )
+
+    with pytest.raises(SupersetSecurityException, match="search path"):
+        execute_sql_statements(
+            query_id=1,
+            rendered_query=rendered_query,
+            return_results=True,
+            store_results=False,
+            start_time=None,
+            expand_data=False,
+            log_params={},
+        )
+    connect.assert_not_called()

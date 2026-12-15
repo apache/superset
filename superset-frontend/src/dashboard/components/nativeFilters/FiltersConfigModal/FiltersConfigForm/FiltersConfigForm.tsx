@@ -358,6 +358,9 @@ const FiltersConfigForm = (
   const dashboardId = useSelector<RootState, number>(
     state => state.dashboardInfo.id,
   );
+  const customTimePresets = useSelector<RootState, string[] | undefined>(
+    state => state.dashboardInfo?.metadata?.custom_time_presets,
+  );
   const asyncModeOverride = useAsyncModeOverride();
   const { addDangerToast } = useToasts();
   const [undoFormValues, setUndoFormValues] = useState<Record<
@@ -510,7 +513,7 @@ const FiltersConfigForm = (
       isDynamicGroupBy &&
       defaultBinding?.type === DatasourceType.SemanticView
     ) {
-      const dataset = ordinaryDatasets[0];
+      const [dataset] = ordinaryDatasets;
       return dataset
         ? { id: dataset.id, type: DatasourceType.Table }
         : undefined;
@@ -1918,6 +1921,9 @@ const FiltersConfigForm = (
                                         >
                                           <DateFilterComponent
                                             name="time_range"
+                                            customTimePresets={
+                                              customTimePresets
+                                            }
                                             onChange={timeRange => {
                                               setNativeFilterFieldValues(
                                                 form,

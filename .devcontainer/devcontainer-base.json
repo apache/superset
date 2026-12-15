@@ -2,7 +2,7 @@
   "name": "Apache Superset Development",
   // Keep this in sync with the base image in Dockerfile (ARG PY_VER)
   // Using the same base as Dockerfile, but non-slim for dev tools
-  "image": "python:3.11-bookworm",
+  "image": "python:3.12-trixie",
 
   "features": {
     "ghcr.io/devcontainers/features/docker-in-docker:2": {
@@ -10,7 +10,7 @@
       "dockerDashComposeVersion": "v2"
     },
     "ghcr.io/devcontainers/features/node:1": {
-      "version": "20"
+      "version": "26"
     },
     "ghcr.io/devcontainers/features/git:1": {},
     "ghcr.io/devcontainers/features/common-utils:2": {
