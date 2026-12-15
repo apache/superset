@@ -130,20 +130,36 @@ def remap_selected_layers(container: Any, id_map: dict[int, int]) -> None:
 
     Layer keys embed the chart id, so they have to follow any rewrite of the ids
     in the layout. A key whose chart is not in ``id_map`` is dropped: left as is,
-    it could bind to an unrelated chart that owns the same id.
+    it could bind to an unrelated chart that owns the same id. The UI stores the
+    keys as a list; the keys of a mapping are rewritten the same way, since
+    ``get_chart_ids_in_scope`` reads those too.
     """
     scope = container.get("scope") if isinstance(container, dict) else None
-    if not isinstance(scope, dict) or not isinstance(scope.get("selectedLayers"), list):
+    if not isinstance(scope, dict):
         return
+    selected_layers = scope.get("selectedLayers")
+    dropped = object()
 
-    remapped: list[Any] = []
-    for layer_key in scope["selectedLayers"]:
+    def remap(layer_key: Any) -> Any:
         match = LAYER_SELECTION_RE.match(str(layer_key))
         if match is None:
-            remapped.append(layer_key)
-        elif (new_id := id_map.get(int(match.group(1)))) is not None:
-            remapped.append(f"chart-{new_id}-layer-{match.group(2)}")
-    scope["selectedLayers"] = remapped
+            return layer_key
+        if (new_id := id_map.get(int(match.group(1)))) is None:
+            return dropped
+        return f"chart-{new_id}-layer-{match.group(2)}"
+
+    if isinstance(selected_layers, list):
+        scope["selectedLayers"] = [
+            new_key
+            for layer_key in selected_layers
+            if (new_key := remap(layer_key)) is not dropped
+        ]
+    elif isinstance(selected_layers, dict):
+        scope["selectedLayers"] = {
+            new_key: value
+            for layer_key, value in selected_layers.items()
+            if (new_key := remap(layer_key)) is not dropped
+        }
 
 
 def get_tabs_in_scope(

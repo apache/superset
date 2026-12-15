@@ -379,6 +379,26 @@ def test_remap_selected_layers_keeps_values_that_are_not_layer_keys() -> None:
     assert container["scope"]["selectedLayers"] == ["custom", None, 7]
 
 
+def test_remap_selected_layers_rewrites_the_keys_of_a_mapping() -> None:
+    """The UI stores a list, but the scope readers also accept a mapping."""
+    container = {
+        "scope": {
+            "selectedLayers": {
+                "chart-101-layer-0": {"enabled": True},
+                "chart-9-layer-0": {"enabled": True},
+                "custom-selector": {"enabled": False},
+            }
+        }
+    }
+
+    remap_selected_layers(container, {101: 1})
+
+    assert container["scope"]["selectedLayers"] == {
+        "chart-1-layer-0": {"enabled": True},
+        "custom-selector": {"enabled": False},
+    }
+
+
 @pytest.mark.parametrize(
     "container",
     [
