@@ -107,7 +107,6 @@ class ValidationPipeline:
             if not is_valid:
                 return ValidationResult(is_valid=False, error=error)
 
-            # Ensure request is not None
             if request is None:
                 return ValidationResult(is_valid=False, error=error)
             if request.dataset_id is None:
@@ -361,7 +360,6 @@ class ValidationPipeline:
         if not filters:
             return True, None
 
-        # Check for contradictory filters
         if ValidationPipeline._has_contradictory_filters(filters):
             from superset.mcp_service.utils.error_builder import (
                 ChartErrorBuilder,
@@ -380,7 +378,6 @@ class ValidationPipeline:
                 error_code="CONTRADICTORY_FILTERS",
             )
 
-        # Check for filters likely to return empty
         if empty_warnings := ValidationPipeline._check_empty_result_filters(filters):
             from superset.mcp_service.utils.error_builder import (
                 ChartErrorBuilder,
@@ -411,7 +408,6 @@ class ValidationPipeline:
                 column_filters[col] = []
             column_filters[col].append(f)
 
-        # Check for contradictions within same column
         for _col, col_filters in column_filters.items():
             # Check for > X AND < Y where X >= Y
             gt_values = [f.value for f in col_filters if f.op == ">"]
@@ -441,7 +437,6 @@ class ValidationPipeline:
             col_lower = f.column.lower()
             val_str = str(f.value).lower() if f.value is not None else ""
 
-            # Check for common empty result patterns
             if f.op == "=" and any(
                 pattern in val_str
                 for pattern in ["deleted", "archived", "inactive", "disabled"]

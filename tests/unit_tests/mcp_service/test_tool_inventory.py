@@ -95,6 +95,7 @@ TOOL_BUDGETS = {
     "get_catalog": 1_600,
     "get_chart_data": 2_900,
     "get_chart_info": 3_600,
+    "get_chart_performance": 2_100,
     "get_chart_preview": 3_400,
     "get_chart_sql": 2_100,
     "get_chart_type_schema": 900,
