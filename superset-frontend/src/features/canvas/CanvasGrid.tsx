@@ -443,6 +443,8 @@ export default function CanvasGrid({
     // Only the container knows whether it drew anything above its grid, so it
     // is the one that says so; see `stepsAside`.
     chromeAbove = false,
+    // A container may lay its children out on denser rows than the canvas.
+    gridRowUnit = rowUnit,
   ) => (
     <CanvasGridSurface
       parentId={parentId}
@@ -451,8 +453,11 @@ export default function CanvasGrid({
       childIds={childIds}
       columns={gridColumnCount}
       gap={gap}
-      rowUnit={rowUnit}
-      isContainer={nodeId => gridColumns[nodeId] !== undefined}
+      rowUnit={gridRowUnit}
+      // Every container clips rather than scrolls, tabs included: the server
+      // sizes a container to its children, so what would scroll is only a
+      // child's outline reaching into the gap around it.
+      isContainer={nodeId => !isLeaf(nodeId)}
       isCard={isLeaf}
       titlesOwnMark={titledCard}
       // What the widget is, rather than its id: the id is a slug nobody chose.
@@ -574,6 +579,7 @@ export default function CanvasGrid({
                 childId => renderNode(childId, depth + 1),
                 depth + 1,
                 options?.chromeAbove,
+                options?.rowUnit,
               )
             ) : (
               <Stack>

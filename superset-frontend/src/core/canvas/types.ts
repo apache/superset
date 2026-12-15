@@ -100,6 +100,14 @@ export interface CanvasRendererProps extends canvasApi.CanvasWidgetProps {
    * its box, so a child in the first row reaching the right edge would paint
    * over them -- unless the container's own chrome already holds that strip,
    * in which case there is nothing for the child to clear.
+   *
+   * Pass `rowUnit` for a denser grid than the canvas's, in pixels per row: a
+   * vertical filter bar stacks its filters more tightly than the 40px rows
+   * charts are laid out on. Row spans are stored unchanged; only their height
+   * on the page differs.
    */
-  renderGrid: (options?: { chromeAbove?: boolean }) => ReactNode;
+  renderGrid: (options?: {
+    chromeAbove?: boolean;
+    rowUnit?: number;
+  }) => ReactNode;
 }

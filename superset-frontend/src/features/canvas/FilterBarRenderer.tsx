@@ -23,6 +23,13 @@ import { Button } from '@superset-ui/core/components';
 import { FilterBarContext, useFilterBar } from './filterBar';
 import { CanvasBareCardsContext } from './widgetChrome';
 
+/**
+ * Rows of a vertical bar's grid, in pixels: a filter spans two rows and
+ * needs about 60px for its label and control, where the canvas's 40px rows
+ * would leave it 96px.
+ */
+export const VERTICAL_BAR_ROW_UNIT = 22;
+
 const Bar = styled.div`
   display: flex;
   flex-direction: column;
@@ -75,7 +82,9 @@ export default function FilterBarRenderer({
   const Surface = vertical ? Panel : Bar;
   const grid = (
     <CanvasBareCardsContext.Provider value={vertical}>
-      <Grid>{renderGrid()}</Grid>
+      <Grid>
+        {renderGrid(vertical ? { rowUnit: VERTICAL_BAR_ROW_UNIT } : undefined)}
+      </Grid>
     </CanvasBareCardsContext.Provider>
   );
   if (!api) return <Surface>{grid}</Surface>;
