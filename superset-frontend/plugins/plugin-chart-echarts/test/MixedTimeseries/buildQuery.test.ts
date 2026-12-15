@@ -401,7 +401,7 @@ test('ensure correct pivot columns', () => {
 });
 
 test('preserves order_desc and series_limit_metric for both queries', () => {
-  // Regression for sc-107146: toggling "Sort Descending" off in a Mixed Chart
+  // Regression: toggling "Sort Descending" off in a Mixed Chart
   // updated the displayed SQL but not the rendered result. The backend
   // series-limit subquery picks the top-N series from `order_desc`, so dropping
   // it (as `normalizeOrderBy` does) made the sort direction silently ignored.

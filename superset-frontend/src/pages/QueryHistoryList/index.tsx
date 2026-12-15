@@ -17,6 +17,7 @@
  * under the License.
  */
 import { useMemo, useState, useCallback, ReactElement, useEffect } from 'react';
+import { useSelector } from 'react-redux';
 import { Link, useHistory } from 'react-router-dom';
 import { t } from '@apache-superset/core/translation';
 import { QueryState, SupersetClient } from '@superset-ui/core';
@@ -50,6 +51,8 @@ import { Icons } from '@superset-ui/core/components/Icons';
 import QueryPreviewModal from 'src/features/queries/QueryPreviewModal';
 import { addSuccessToast } from 'src/components/MessageToasts/actions';
 import getUserName from 'src/utils/getUserName';
+import { findPermission } from 'src/utils/findPermission';
+import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
 import { extendedDayjs } from '@superset-ui/core/utils/dates';
 
 const PAGE_SIZE = 25;
@@ -124,6 +127,10 @@ function QueryList({ addDangerToast }: QueryListProps) {
     addDangerToast,
     false,
   );
+  const roles = useSelector(
+    (state: { user: UserWithPermissionsAndRoles }) => state.user.roles,
+  );
+  const canSqlLab = findPermission('can_sqllab', 'Superset', roles);
 
   const [queryCurrentlyPreviewing, setQueryCurrentlyPreviewing] =
     useState<QueryObject>();
@@ -411,6 +418,7 @@ function QueryList({ addDangerToast }: QueryListProps) {
         id: 'actions',
         disableSortBy: true,
         layout: 'actions',
+        hidden: !canSqlLab,
         Cell: ({
           row: {
             original: { id },
@@ -424,7 +432,7 @@ function QueryList({ addDangerToast }: QueryListProps) {
         ),
       },
     ],
-    [theme], // Add theme to dependencies since it's used in the columns
+    [theme, canSqlLab],
   );
 
   const filters: ListViewFilters = useMemo(
@@ -510,7 +518,11 @@ function QueryList({ addDangerToast }: QueryListProps) {
           query={queryCurrentlyPreviewing}
           queries={queries}
           fetchData={handleQueryPreview}
-          openInSqlLab={(id: number) => history.push(`/sqllab?queryId=${id}`)}
+          openInSqlLab={
+            canSqlLab
+              ? (id: number) => history.push(`/sqllab?queryId=${id}`)
+              : undefined
+          }
           show
         />
       )}

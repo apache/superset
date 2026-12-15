@@ -1231,9 +1231,11 @@ class ChartDataFilterSchema(Schema):
     )
     grain = fields.String(
         metadata={
-            "description": "Optional time grain for temporal filters",
+            "description": "Optional time grain for temporal filters. Omit it to "
+            "use the dimension's default; null compares the native value.",
             "example": "PT1M",
         },
+        allow_none=True,
     )
     isExtra = fields.Boolean(  # noqa: N815
         metadata={
@@ -1244,6 +1246,13 @@ class ChartDataFilterSchema(Schema):
 
 
 class ChartDataExtrasSchema(Schema):
+    dimension_grains: fields.Dict = fields.Dict(
+        keys=fields.String(),
+        values=fields.String(allow_none=True),
+        metadata={
+            "description": "Explicit semantic dimension grains; null selects native."
+        },
+    )
     semantic_selection_version: fields.String = fields.String(
         allow_none=True,
         metadata={
@@ -2239,7 +2248,15 @@ class ChartGetResponseSchema(Schema):
     datasource_name_text = fields.Function(lambda obj: obj.datasource_name_text())
     datasource_type = fields.String()
     datasource_url = fields.Function(lambda obj: obj.datasource_url())
-    datasource_uuid = fields.UUID(attribute="table.uuid")
+    datasource_uuid = fields.Function(
+        lambda obj: (
+            str(datasource_uuid)
+            if (datasource_uuid := getattr(obj._display_datasource(), "uuid", None))
+            else None
+        ),
+        allow_none=True,
+        metadata={"type": "string", "format": "uuid"},
+    )
 
 
 CHART_SCHEMAS = (

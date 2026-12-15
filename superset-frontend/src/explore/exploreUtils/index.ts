@@ -112,6 +112,7 @@ interface ExportChartParams {
   resultType?: string;
   force?: boolean;
   ownState?: JsonObject;
+  filename?: string;
   onStartStreamingExport?:
     | ((params: {
         url: string | null;
@@ -363,6 +364,7 @@ export const exportChart = async ({
   resultType = 'full',
   force = false,
   ownState = {},
+  filename: requestedFilename,
   onStartStreamingExport = null,
 }: ExportChartParams): Promise<void> => {
   // Only tabular downloads (csv/xlsx) are gated server-side; never prompt
@@ -404,6 +406,7 @@ export const exportChart = async ({
     try {
       const response = await SupersetClient.postBlob(url as string, {
         form_data: safeStringify(payload),
+        ...(requestedFilename ? { filename: requestedFilename } : {}),
       });
 
       const extension = resultFormat === 'xlsx' ? 'xlsx' : resultFormat;
