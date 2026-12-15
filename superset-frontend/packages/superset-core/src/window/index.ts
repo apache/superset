@@ -18,7 +18,7 @@
  */
 
 /**
- * @fileoverview Window API for Superset extensions, modelled on VS Code's `window` namespace.
+ * @fileoverview Window API for Superset extensions
  *
  * Extensions use these functions to show transient messages in Superset's
  * toast area.

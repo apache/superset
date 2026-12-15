@@ -24,7 +24,7 @@ under the License.
 
 # Window
 
-Extensions can show messages in Superset's toast area with the `window` API, modelled on VS Code's [`window`](https://code.visualstudio.com/api/references/vscode-api#window) namespace.
+Extensions can show messages in Superset's toast area with the `window` API.
 
 ```typescript
 import { window } from '@apache-superset/core';
