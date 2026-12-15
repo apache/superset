@@ -755,7 +755,7 @@ def rename_encrypted_extra(
     PR #21248 changed the database schema for security reasons. This pre-loader keeps
     Superset backwards compatible with older clients.
     """
-    if "encrypted_extra" in data:
+    if isinstance(data, dict) and "encrypted_extra" in data:
         data["masked_encrypted_extra"] = data.pop("encrypted_extra")
     return data
 

@@ -405,8 +405,6 @@ def test_non_mapping_payload_raises_validation_error(
     must raise a normal ``ValidationError``, not crash with a ``TypeError``
     from calling ``list.pop(key, default)`` in the retry/run-as
     pre_load strip mixins.
-
-    Regression test for SUPERSET-PYTHON-1CKV / SUPERSET-PYTHON-1CKT.
     """
     mocker.patch("superset.reports.schemas.is_feature_enabled", return_value=enabled)
     with pytest.raises(ValidationError):

@@ -236,8 +236,6 @@ def test_database_parameters_schema_mixin_parameters_not_a_mapping(
     A malformed payload where ``parameters`` is a list (instead of a dict)
     must raise a normal ``ValidationError``, not crash with a ``TypeError``
     from calling ``list.pop(key, default)``.
-
-    Regression test for SUPERSET-PYTHON-1CKV / SUPERSET-PYTHON-1CKT.
     """
     from superset.models.core import ConfigurationMethod
 
@@ -258,8 +256,6 @@ def test_database_parameters_schema_mixin_payload_not_a_mapping(
     A malformed top-level payload (eg. a JSON list instead of an object)
     must raise a normal ``ValidationError``, not crash with a ``TypeError``
     from calling ``list.pop(key, default)``.
-
-    Regression test for SUPERSET-PYTHON-1CKV / SUPERSET-PYTHON-1CKT.
     """
     with pytest.raises(ValidationError):
         dummy_schema.load(["not", "a", "mapping"])
