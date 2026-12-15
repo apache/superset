@@ -529,11 +529,12 @@ const injectOne = (filter: RisonFilter, nativeFilters = mockNativeFilters) =>
   injectRisonFiltersIntelligently([filter], nativeFilters, mockDataMask);
 
 // What a matched native filter is left with when its clause goes to URL
-// Filters, so its default isn't AND-ed with the clause.
-const clearedEntry = (id: string) => ({
+// Filters, so its default isn't AND-ed with the clause. A range filter gets
+// [null, null], since a null value would show its default again.
+const clearedEntry = (id: string, value: (number | null)[] | null = null) => ({
   ...mockDataMask[id],
   id,
-  filterState: { value: null },
+  filterState: { value },
   extraFormData: {},
 });
 
@@ -581,7 +582,9 @@ test.each([
     const result = injectOne(filter);
 
     expect(result.unmatchedFilters).toEqual([filter]);
-    expect(result.updatedDataMask.filter_2).toEqual(clearedEntry('filter_2'));
+    expect(result.updatedDataMask.filter_2).toEqual(
+      clearedEntry('filter_2', [null, null]),
+    );
   },
 );
 

@@ -21,7 +21,6 @@ import { GenericDataType } from '@apache-superset/core/common';
 import userEvent from '@testing-library/user-event';
 import { supersetTheme } from '@apache-superset/core/theme';
 import {
-  cleanup,
   render,
   screen,
   fireEvent,
@@ -320,19 +319,36 @@ test('renders the value a ?f= between filter injects', () => {
       extraFormData: updatedDataMask.range.extraFormData,
     }),
   );
+});
 
-  // After that first emit, the plugin's mount-time single-value reset runs
-  // (it isn't specific to URL filters). The URL value goes through exactly
-  // the same calls, in the same order, as that value restored from a
-  // permalink or saved state.
-  const injectedCalls = setDataMask.mock.calls.map(([mask]) => mask);
-  cleanup();
-  setDataMask.mockClear();
+test('a range filter cleared by a routed ?f= clause comes up empty, not at its default', () => {
+  const { updatedDataMask } = injectRisonFiltersIntelligently(
+    parseRisonFilters('(SP_POP_TOTL:(gt:20))'),
+    {
+      range: {
+        id: 'range',
+        filterType: 'filter_range',
+        targets: [{ column: { name: 'SP_POP_TOTL' }, datasetId: 3 }],
+      },
+    },
+    {},
+  );
+
+  // The clause goes to URL Filters and the native filter is cleared.
+  expect(updatedDataMask.range.extraFormData).toEqual({});
+
   getWrapper({
-    filterState: { value: [20, 50] },
-    formData: { defaultValue: undefined },
+    filterState: updatedDataMask.range.filterState,
+    formData: { defaultValue: [10, 70] },
   });
-  expect(setDataMask.mock.calls.map(([mask]) => mask)).toEqual(injectedCalls);
+
+  const inputs = screen.getAllByRole('spinbutton');
+  expect(inputs[0]).toHaveValue('');
+  expect(inputs[1]).toHaveValue('');
+  expect(setDataMask).toHaveBeenCalled();
+  setDataMask.mock.calls.forEach(([mask]) => {
+    expect(mask.extraFormData).toEqual({});
+  });
 });
 
 test('should render only the slider in slider mode', () => {

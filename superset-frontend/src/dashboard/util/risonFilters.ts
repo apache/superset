@@ -778,10 +778,15 @@ export function injectRisonFiltersIntelligently(
           !(matchedFilter as MatchableNativeFilter).controlValues
             ?.enableEmptyFilter
         ) {
+          // A range filter seeds its inputs from `value || defaultValue`, so
+          // a null value would show the default again. [null, null] is the
+          // range plugin's own empty value.
+          const clearedValue =
+            matchedFilter.filterType === 'filter_range' ? [null, null] : null;
           updatedDataMask[filterId] = {
             ...updatedDataMask[filterId],
             id: filterId,
-            filterState: { value: null },
+            filterState: { value: clearedValue },
             extraFormData: {},
           };
         }
