@@ -83,6 +83,7 @@ jobs:
     if: github.event_name == 'pull_request'
     name: Build (PR trigger)
     runs-on: ubuntu-26.04
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: docs
@@ -122,6 +123,7 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository
     name: Build (after integration tests)
     runs-on: ubuntu-26.04
+    timeout-minutes: 20
     permissions:
       contents: read
       # Required to download the diagnostics artifact from the triggering

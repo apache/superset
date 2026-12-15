@@ -16,7 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ControlSetItem, Dataset } from '@superset-ui/chart-controls';
+import {
+  ControlSetItem,
+  Dataset,
+  semanticViewOrderByChoices,
+} from '@superset-ui/chart-controls';
+import { DatasourceType } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import { isEmpty } from 'lodash-es';
 import { isAggMode, isRawMode } from './shared';
@@ -29,10 +34,14 @@ export const orderByControlSetItem: ControlSetItem = {
     description: t('Order results by selected columns'),
     multi: true,
     default: [],
-    mapStateToProps: ({ datasource }) => ({
-      choices: datasource?.hasOwnProperty('order_by_choices')
-        ? (datasource as Dataset)?.order_by_choices
-        : datasource?.columns || [],
+    mapStateToProps: ({ datasource, controls }) => ({
+      // A semantic view can only order by columns in the query.
+      choices:
+        datasource?.type === DatasourceType.SemanticView
+          ? semanticViewOrderByChoices(controls?.all_columns?.value)
+          : datasource?.hasOwnProperty('order_by_choices')
+            ? (datasource as Dataset)?.order_by_choices
+            : datasource?.columns || [],
     }),
     visibility: isRawMode,
     resetOnHide: false,

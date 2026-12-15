@@ -303,8 +303,6 @@ def test_adjust_engine_params_fully_qualified(
 
 def test_get_column_description_retry_sql_preserves_comments_and_zero_rows() -> None:
     """
-    Regression test for SC-114843.
-
     clickhouse-connect's cursor only backfills cursor.description for a
     zero-row result when the operation string starts with SELECT/WITH after
     stripping whitespace. SQL_QUERY_MUTATOR-inserted leading comments (e.g.
