@@ -945,26 +945,21 @@ def test_safe_proxy_nested_lambda() -> None:
 
 def test_safe_proxy_preserves_nested_escaped_val() -> None:
     """
-    Regression: ``get_filters`` is registered in templates as
-    ``partial(safe_proxy, extra_cache.get_filters)``, and its result is a
-    plain ``list[dict]`` with the ``SQLSafeList`` nested inside at
-    ``escaped_val``. The JSON round-trip in ``safe_proxy`` rebuilt that
-    nested list as a plain ``list``, discarding its safe whole-container
-    rendering -- so the documented
-    ``LIKE '{{ filter.get('escaped_val') }}'`` pattern rendered Python's
-    ``repr`` of the list, re-introducing raw quote delimiters a
-    viewer-supplied filter value could break out of.
+    ``get_filters`` is registered in templates as
+    ``partial(safe_proxy, extra_cache.get_filters)``. Its nested
+    ``escaped_val`` must stay a ``SQLSafeList`` through the JSON round-trip
+    so it renders as the joined escaped values, not a Python list repr.
     """
     cache = ExtraCache(
         dialect=dialect(),
         query_context_filters=[
-            {"col": "name", "op": "LIKE", "val": ["x'", "OR 1=1 --"]},
+            {"col": "name", "op": "LIKE", "val": ["O'Brien", "Smith"]},
         ],
     )
     [entry] = safe_proxy(cache.get_filters, "name")
     assert isinstance(entry["escaped_val"], SQLSafeList)
     rendered = str(entry["escaped_val"])
-    assert rendered == "x'', OR 1=1 --"
+    assert rendered == "O''Brien, Smith"
     assert "'" not in rendered.replace("''", "")
 
 
@@ -979,7 +974,7 @@ def test_safe_proxy_sql_safe_dict() -> None:
 
     def func() -> Any:
         return cache._escape_value(  # pylint: disable=protected-access
-            {"theme": "dark", "id": "foo' OR 1=1 --"}
+            {"theme": "dark", "id": "O'Brien"}
         )
 
     result = safe_proxy(func)
