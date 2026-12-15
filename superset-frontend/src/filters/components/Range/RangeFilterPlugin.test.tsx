@@ -21,6 +21,7 @@ import { GenericDataType } from '@apache-superset/core/common';
 import userEvent from '@testing-library/user-event';
 import { supersetTheme } from '@apache-superset/core/theme';
 import {
+  cleanup,
   render,
   screen,
   fireEvent,
@@ -313,11 +314,25 @@ test('renders the value a ?f= between filter injects', () => {
   const inputs = screen.getAllByRole('spinbutton');
   expect(inputs[0]).toHaveValue('20');
   expect(inputs[1]).toHaveValue('50');
-  expect(setDataMask).toHaveBeenCalledWith(
+  expect(setDataMask).toHaveBeenNthCalledWith(
+    1,
     expect.objectContaining({
       extraFormData: updatedDataMask.range.extraFormData,
     }),
   );
+
+  // After that first emit, the plugin's mount-time single-value reset runs
+  // (it isn't specific to URL filters). The URL value goes through exactly
+  // the same calls, in the same order, as that value restored from a
+  // permalink or saved state.
+  const injectedCalls = setDataMask.mock.calls.map(([mask]) => mask);
+  cleanup();
+  setDataMask.mockClear();
+  getWrapper({
+    filterState: { value: [20, 50] },
+    formData: { defaultValue: undefined },
+  });
+  expect(setDataMask.mock.calls.map(([mask]) => mask)).toEqual(injectedCalls);
 });
 
 test('should render only the slider in slider mode', () => {

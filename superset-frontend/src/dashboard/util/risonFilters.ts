@@ -572,10 +572,11 @@ interface MatchableNativeFilter {
   id: string;
   filterType?: string;
   controlValues?: {
+    enableEmptyFilter?: boolean;
     enableSingleValue?: SingleValueType | null;
     inverseSelection?: boolean;
     multiSelect?: boolean;
-    operatorType?: SelectFilterOperatorType;
+    operatorType?: SelectFilterOperatorType | null;
   };
   targets?: { column?: { name?: string } }[];
 }
@@ -626,7 +627,11 @@ function toRangeValue(
   if (
     bounds.length !== 2 ||
     !bounds.every(isBound) ||
-    bounds.every(bound => bound === null)
+    bounds.every(bound => bound === null) ||
+    // The plugin applies a pre-set value without its min > max check.
+    (bounds[0] !== null &&
+      bounds[1] !== null &&
+      (bounds[0] as number) > (bounds[1] as number))
   ) {
     return null;
   }
@@ -732,6 +737,7 @@ export function injectRisonFiltersIntelligently(
 ): IntelligentRisonInjectionResult {
   const updatedDataMask = { ...currentDataMask };
   const unmatchedFilters: RisonFilter[] = [];
+  const injectedFilterIds = new Set<string>();
 
   risonFilters.forEach(risonFilter => {
     const matchingFilterId = findMatchingNativeFilter(
@@ -757,8 +763,31 @@ export function injectRisonFiltersIntelligently(
             ...updatedDataMask[filterId],
             ...dataMaskEntry,
           };
+          injectedFilterIds.add(filterId);
           return;
         }
+
+        // The native filter can't show this clause, so it goes through URL
+        // Filters instead. Clear the native filter so its default isn't
+        // AND-ed with the clause (a `country` default of USA plus
+        // `NOT:(country:USA)` would return nothing). A required filter keeps
+        // its default: it must hold a value, and hydration restores the
+        // default whenever the loaded value is empty.
+        if (
+          !injectedFilterIds.has(filterId) &&
+          !(matchedFilter as MatchableNativeFilter).controlValues
+            ?.enableEmptyFilter
+        ) {
+          updatedDataMask[filterId] = {
+            ...updatedDataMask[filterId],
+            id: filterId,
+            filterState: { value: null },
+            extraFormData: {},
+          };
+        }
+        // Use the native filter's column spelling, which the backend resolves.
+        unmatchedFilters.push({ ...risonFilter, subject: columnName });
+        return;
       }
     }
 
