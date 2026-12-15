@@ -62,7 +62,8 @@ class ValidateSQLCommand(BaseCommand):
         :return: A List of SQLValidationAnnotation
         :raises: DatabaseNotFoundError, NoValidatorConfigFoundError
           NoValidatorFoundError, ValidatorSQLUnexpectedError, ValidatorSQLError
-          ValidatorSQL400Error
+          ValidatorSQL400Error. Non-template errors from rendering or the access
+          check propagate unchanged.
         """
         self.validate()
         if not self._validator or not self._model:
@@ -93,9 +94,9 @@ class ValidateSQLCommand(BaseCommand):
         ) as ex:
             # Template errors (e.g. syntax errors, undefined functions) are
             # problems with the query, so report them as validator errors.
-            # Anything else (e.g. a database error during the access check)
-            # is not, and propagates like on the other callers of
-            # render_and_authorize_sql.
+            # Other errors (e.g. a database error during the access check, or
+            # an exception a macro raises) propagate like on the other callers
+            # of render_and_authorize_sql.
             raise self._to_validator_error(ex) from ex
 
         try:

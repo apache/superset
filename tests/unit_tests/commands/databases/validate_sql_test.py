@@ -706,3 +706,42 @@ def test_validate_sql_raw_jinja_error_is_a_400_with_line(
     assert error.extra is not None
     assert error.extra["line"] == 2
     mock_validator.validate.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "sql,expected",
+    [
+        pytest.param(
+            "SELECT {{ 1 + 'a' }}",
+            ValidatorSQL400Error,
+            id="translated-template-error-is-a-query-error",
+        ),
+        pytest.param(
+            'SELECT {{ "{a}".format() }}',
+            KeyError,
+            id="untranslated-error-propagates",
+        ),
+    ],
+)
+def test_validate_sql_real_render_error_classification(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_validator: MagicMock,
+    mock_config: dict[str, Any],
+    sql: str,
+    expected: type[Exception],
+) -> None:
+    """
+    Errors raised by a real template render are classified by what the template
+    processor turns them into.
+    """
+    mocker.patch(
+        "superset.jinja_context.feature_flag_manager.is_feature_enabled",
+        return_value=True,
+    )
+
+    data = {"sql": sql, "schema": "public", "template_params": {}}
+    with pytest.raises(expected):
+        ValidateSQLCommand(model_id=1, data=data).run()
+
+    mock_validator.validate.assert_not_called()
