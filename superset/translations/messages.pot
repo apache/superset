@@ -5355,6 +5355,9 @@ msgstr ""
 msgid "DataFrame include at least one series"
 msgstr ""
 
+msgid "DataFrame must include at least one numeric series"
+msgstr ""
+
 msgid "DataFrame must include temporal column"
 msgstr ""
 
