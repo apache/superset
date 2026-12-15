@@ -28,8 +28,9 @@ const Bar = styled.div`
   height: 100%;
 `;
 
+// Not stretched: the buttons sit right under the filters, as on a dashboard,
+// however tall the bar is.
 const Grid = styled.div`
-  flex: 1;
   min-height: 0;
 `;
 
