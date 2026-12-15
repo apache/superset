@@ -82,6 +82,7 @@ from pydantic import (
     field_validator,
     model_serializer,
     model_validator,
+    PrivateAttr,
     SerializerFunctionWrapHandler,
     StrictBool,
     StrictFloat,
@@ -91,6 +92,16 @@ from pydantic import (
 from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import PydanticCustomError
 
+from superset.dashboards.tab_url_names import (
+    build_active_tabs_param,
+    build_tab_url,
+    get_tab_tree,
+    get_tab_url_paths,
+    is_valid_tab_url_name,
+    resolve_active_tabs,
+    TAB_PATH_SEPARATOR,
+    TAB_TYPE,
+)
 from superset.semantic_layers.access import is_semantic_layers_enabled
 
 if TYPE_CHECKING:
@@ -117,7 +128,10 @@ from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
 )
-from superset.mcp_service.common.time_range_validation import validate_time_range
+from superset.mcp_service.common.time_range_validation import (
+    EXPLICIT_RANGE_EXAMPLE,
+    validate_time_range,
+)
 from superset.mcp_service.common.version_schemas import (
     ListVersionsRequestFields,
     RestoreVersionRequestFields,
@@ -523,6 +537,13 @@ class GetDashboardInfoRequest(MetadataCacheControl):
         # default must not be able to supply one.
         json_schema_extra=_omit_mode_default,
     )
+    tab: str | None = Field(
+        default=None,
+        description=(
+            "Tab ID, URL name path (e.g. regions/emea), or exact title; "
+            "returns tab_url."
+        ),
+    )
     filter_state: dict[str, Any] | None = Field(
         default=None,
         description=(
@@ -692,7 +713,7 @@ class GetDashboardLayoutRequest(BaseModel):
     )
     tab: str | None = Field(
         default=None,
-        description=("Tab subtree: ID or exact title (IDs win)."),
+        description=("Tab subtree: ID, then URL name path (a/b), then exact title."),
     )
     untabbed_only: bool = Field(
         default=False,
@@ -850,6 +871,9 @@ class DashboardInfo(BaseModel):
         ),
     )
     url: str | None = None
+    tab_url: str | None = Field(
+        None, description="Dashboard URL opening on the requested or shared tab"
+    )
     created_on_humanized: str | None = None
     changed_on_humanized: str | None = None
     chart_count: int = 0
@@ -929,11 +953,30 @@ class DashboardInfo(BaseModel):
         ),
     )
 
+    # Raw position_json kept for tab lookups; never serialized.
+    _position_json: str | None = PrivateAttr(default=None)
+
     model_config = ConfigDict(
         from_attributes=True,
         ser_json_timedelta="iso8601",
         json_schema_extra=strip_user_directory_fields_from_schema,
     )
+
+    def find_tab_ids(self, selector: str) -> list[str]:
+        """Return the IDs of the tabs matching a tab selector."""
+        return find_tab_ids(_parse_position_json(self._position_json), selector)
+
+    def tab_url_for(self, tab_id: str) -> str | None:
+        """Return the dashboard URL opening on the given tab."""
+        position = _parse_position_json(self._position_json)
+        path = get_tab_url_paths(position).get(tab_id) if position else None
+        return build_tab_url(self.url, path) if self.url and path else None
+
+    def active_tabs_url(self, active_tabs: list[str]) -> str | None:
+        """Return the dashboard URL opening on the given active tab IDs."""
+        position = _parse_position_json(self._position_json)
+        param = build_active_tabs_param(position, active_tabs) if position else None
+        return build_tab_url(self.url, param) if self.url and param else None
 
     @model_serializer(mode="wrap")
     def _filter_fields_by_context(self, serializer: Any, info: Any) -> Dict[str, Any]:
@@ -1968,6 +2011,10 @@ class DashboardTab(BaseModel):
         default_factory=list,
         description="IDs of charts contained directly or indirectly under this tab",
     )
+    url_name: str | None = Field(
+        None, description="Tab URL path for the active_tabs URL param"
+    )
+    url: str | None = Field(None, description="Dashboard URL opening on this tab")
 
 
 class DashboardTabSummary(BaseModel):
@@ -1982,6 +2029,10 @@ class DashboardTabSummary(BaseModel):
     chart_count: int = Field(
         ...,
         description="Distinct chart IDs directly or indirectly under this tab",
+    )
+    # No per-tab url here: it would grow large tab trees by about half.
+    url_name: str | None = Field(
+        None, description="Tab URL path for the active_tabs URL param"
     )
 
 
@@ -2126,6 +2177,18 @@ class DashboardLayout(BaseModel):
         description="True when filter_state was resolved from a dashboard permalink",
     )
 
+    # Parsed position_json kept for tab lookups; never serialized.
+    _position: Dict[str, Any] | None = PrivateAttr(default=None)
+
+    def find_tab_ids(self, selector: str) -> list[str]:
+        """Return the IDs of the tabs matching a tab selector."""
+        return find_tab_ids(self._position, selector)
+
+    def with_position_of(self, other: DashboardLayout) -> DashboardLayout:
+        """Carry the parsed position_json of another layout over to this one."""
+        self._position = other._position
+        return self
+
 
 def _parse_json_metadata(json_metadata_str: str | None) -> Dict[str, Any] | None:
     """Parse json_metadata string into a dict, returning None on any failure.
@@ -2251,14 +2314,21 @@ def _record_tab(
     meta: Dict[str, Any],
     tab_ancestry: tuple[str, ...],
     tabs_by_id: Dict[str, DashboardTab],
+    url_paths: Dict[str, str] | None = None,
+    dashboard_url: str | None = None,
 ) -> None:
     """Register a TAB node into tabs_by_id keyed by component id."""
     raw_text = meta.get("text")
     tab_name = raw_text if isinstance(raw_text, str) else None
+    url_name = (url_paths or {}).get(node_id)
     tabs_by_id[node_id] = DashboardTab(
         id=node_id,
         name=tab_name,
         parent_tab_id=tab_ancestry[-1] if tab_ancestry else None,
+        url_name=url_name,
+        url=build_tab_url(dashboard_url, url_name)
+        if dashboard_url and url_name
+        else None,
     )
 
 
@@ -2292,10 +2362,50 @@ def _record_chart(
             tab.chart_ids.append(chart_id)
 
 
+def find_tab_ids(position: Dict[str, Any] | None, selector: str) -> list[str]:
+    """Return the IDs of the tabs matching a tab selector.
+
+    Tab IDs take precedence. Otherwise match paths of tab URL names (current
+    or previous, e.g. ``regions/emea``) case-insensitively and exact titles
+    case-sensitively. A title and a URL name matching different tabs are
+    ambiguous, as are duplicate titles.
+    """
+    if not position or not selector.strip():
+        return []
+    node = position.get(selector)
+    if isinstance(node, dict) and node.get("type") == TAB_TYPE:
+        tree = get_tab_tree(position)
+        return [selector] if selector in tree.scope_of else []
+    title_matches = [
+        tab_id
+        for tab_id in get_tab_tree(position).order
+        if (meta := position[tab_id].get("meta"))
+        and isinstance(meta, dict)
+        and meta.get("text") == selector
+    ]
+    path = selector.strip()
+    path_matches: list[str] = []
+    if all(
+        is_valid_tab_url_name(segment.lower())
+        for segment in path.split(TAB_PATH_SEPARATOR)
+    ):
+        resolved = resolve_active_tabs(position, [path])
+        if resolved.tab_ids and not resolved.unresolved:
+            path_matches = [resolved.tab_ids[-1]]
+    if title_matches and path_matches and path_matches[0] not in title_matches:
+        # A title naming one tab and a URL name naming another is ambiguous.
+        return title_matches + path_matches
+    return title_matches or path_matches
+
+
 def _extract_layout_from_position(
     position_json_str: str | None,
+    dashboard_url: str | None = None,
 ) -> tuple[List[DashboardTab], List[ChartPosition]]:
     """Walk position_json and return (tabs, chart_positions).
+
+    ``dashboard_url`` is the absolute dashboard URL; when given, every tab gets
+    a ``url`` that opens the dashboard on that tab.
 
     Traverses the component tree iteratively starting from ROOT_ID. Tab
     ancestry is tracked so chart placement and nested tab references stay
@@ -2309,6 +2419,7 @@ def _extract_layout_from_position(
 
     tabs_by_id: Dict[str, DashboardTab] = {}
     charts: List[ChartPosition] = []
+    url_paths = get_tab_url_paths(position)
 
     stack: List[tuple[str, tuple[str, ...]]] = [("ROOT_ID", ())]
     visited: set[str] = set()
@@ -2329,7 +2440,9 @@ def _extract_layout_from_position(
         next_ancestry = tab_ancestry
 
         if node_type == "TAB":
-            _record_tab(node_id, meta, tab_ancestry, tabs_by_id)
+            _record_tab(
+                node_id, meta, tab_ancestry, tabs_by_id, url_paths, dashboard_url
+            )
             next_ancestry = tab_ancestry + (node_id,)
         elif node_type == "CHART":
             _record_chart(node_id, meta, tab_ancestry, tabs_by_id, charts)
@@ -2340,15 +2453,9 @@ def _extract_layout_from_position(
                 if isinstance(child_id, str):
                     stack.append((child_id, next_ancestry))
 
-    tab_order = [
-        node_id
-        for node_id in position
-        if isinstance(position.get(node_id), dict)
-        and position[node_id].get("type") == "TAB"
-        and node_id in tabs_by_id
-    ]
-    tabs = [tabs_by_id[node_id] for node_id in tab_order]
-    return tabs, charts
+    # Recorded depth first in ``children`` order, the order the dashboard shows
+    # its tabs in; position_json's key order is not.
+    return list(tabs_by_id.values()), charts
 
 
 def _build_omitted_fields(
@@ -2552,6 +2659,14 @@ def _safe_user_label(value: Any) -> str | None:
     return None
 
 
+def _dashboard_absolute_url(dashboard: Any) -> str | None:
+    """Build the absolute dashboard URL the same way dashboard_serializer does."""
+    relative_url = getattr(dashboard, "url", None)  # e.g. "/dashboard/{slug_or_id}/"
+    if not isinstance(relative_url, str) or not relative_url:
+        return None
+    return f"{get_superset_base_url()}{relative_url}"
+
+
 def dashboard_serializer(dashboard: "Dashboard") -> DashboardInfo:
     include_data_model_metadata = user_can_view_data_model_metadata()
     base_url = get_superset_base_url()
@@ -2560,7 +2675,7 @@ def dashboard_serializer(dashboard: "Dashboard") -> DashboardInfo:
     json_metadata_str = getattr(dashboard, "json_metadata", None)
     position_json_str = getattr(dashboard, "position_json", None)
 
-    return DashboardInfo(
+    info = DashboardInfo(
         id=dashboard.id,
         dashboard_title=dashboard.dashboard_title or "Untitled",
         slug=dashboard.slug or "",
@@ -2614,6 +2729,9 @@ def dashboard_serializer(dashboard: "Dashboard") -> DashboardInfo:
         if dashboard.slices
         else [],
     )
+    position_json = position_json_str if isinstance(position_json_str, str) else None
+    info._position_json = position_json
+    return info
 
 
 def serialize_dashboard_object(dashboard: Any) -> DashboardInfo:
@@ -2696,7 +2814,9 @@ def dashboard_layout_serializer(
         describe_layout_components,
     )
 
-    tabs, charts = _extract_layout_from_position(position_json_str)
+    tabs, charts = _extract_layout_from_position(
+        position_json_str, _dashboard_absolute_url(dashboard)
+    )
     components = []
     if include_components:
         position = _parse_position_json(position_json_str)
@@ -2707,7 +2827,7 @@ def dashboard_layout_serializer(
         for chart in charts
         if chart.tab_id is None and chart.chart_id is not None
     }
-    return DashboardLayout(
+    layout = DashboardLayout(
         id=dashboard.id,
         dashboard_title=dashboard.dashboard_title or "Untitled",
         uuid=str(dashboard.uuid) if dashboard.uuid else None,
@@ -2717,6 +2837,8 @@ def dashboard_layout_serializer(
         untabbed_chart_count=len(untabbed_chart_ids),
         has_layout=bool(position_json_str),
     )
+    layout._position = _parse_position_json(position_json_str)
+    return layout
 
 
 class DeleteDashboardRequest(BaseModel):
@@ -2943,7 +3065,7 @@ class FilterTimeSpec(BaseNewFilterSpec):
         None,
         description=(
             "Default time range value, e.g. 'Last week', 'Last month', "
-            "'2024-01-01 : 2024-12-31'. When omitted the filter has no default."
+            f"{EXPLICIT_RANGE_EXAMPLE}. When omitted the filter has no default."
         ),
     )
 
@@ -3602,7 +3724,7 @@ class ApplyFilterValueSpec(BaseModel):
         None,
         description=(
             "Time range to apply, for a filter_time filter, e.g. "
-            "'Last week', 'Last month', '2024-01-01 : 2024-12-31'. Pass "
+            f"'Last week', 'Last month', {EXPLICIT_RANGE_EXAMPLE}. Pass "
             "'No filter' to clear the filter."
         ),
     )

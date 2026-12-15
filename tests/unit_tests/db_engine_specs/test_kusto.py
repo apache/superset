@@ -156,6 +156,15 @@ def test_sql_timegrain_expressions_are_valid_tsql(time_grain: str) -> None:
     sqlglot.parse_one(f"SELECT {actual_result}", read="tsql")
 
 
+def test_sql_timegrain_thirty_minutes() -> None:
+    actual_result = KustoSqlEngineSpec.get_timestamp_expr(
+        col=column("temporal"), pdf=None, time_grain="PT30M"
+    )
+    assert str(actual_result) == (
+        "DATEADD(minute, DATEDIFF(minute, 0, temporal) / 30 * 30, 0)"
+    )
+
+
 def test_sql_timegrain_second() -> None:
     actual_result = KustoSqlEngineSpec.get_timestamp_expr(
         col=column("temporal"), pdf=None, time_grain="PT1S"

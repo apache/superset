@@ -24,6 +24,7 @@ from flask import current_app
 from flask_appbuilder.models.sqla import Model
 from marshmallow import ValidationError
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.attributes import flag_modified
 
 from superset import db, security_manager
 from superset.commands.base import BaseCommand, UpdateMixin
@@ -548,6 +549,8 @@ class UpdateDashboardColorsConfigCommand(UpdateDashboardCommand):
     def validate(self) -> None:
         super().validate()
         assert self._model
+        # Compare authoritative colors against the same locked state we merge.
+        DashboardDAO.lock_metadata(self._model)
         if self._model.is_managed_externally and self._changes_authoritative_colors():
             raise DashboardForbiddenError()
 
@@ -583,13 +586,11 @@ class UpdateDashboardColorsConfigCommand(UpdateDashboardCommand):
         self.validate()
         assert self._model
 
-        original_changed_on = self._model.changed_on
+        DashboardDAO.merge_colors_config(self._model, self._properties)
 
-        DashboardDAO.update_colors_config(self._model, self._properties)
-
-        if not self._mark_updated:
-            db.session.commit()  # pylint: disable=consider-using-transaction
-            # restore the original changed_on value
-            self._model.changed_on = original_changed_on
+        if not self._mark_updated and db.session.is_modified(self._model):
+            # Pin the locked audit time in the metadata UPDATE, keeping the lock
+            # until the transaction commits without exposing an intermediate time.
+            flag_modified(self._model, "changed_on")
 
         return self._model
