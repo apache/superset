@@ -115,6 +115,8 @@ def convert_dashboard_to_canvas(
     charts the caller cannot read; tell the person about each entry. Pass
     ``title`` to name the canvas (the dashboard's title by default) and
     ``slug`` for a readable URL. Edit the result with ``create_canvas_draft``.
+    The canvas is published as it is created, so this tool is available only
+    where agents may publish (``MCP_CANVAS_AGENT_PUBLISH``).
     """
     return ConvertDashboardResponse.model_validate(
         _convert_dashboard_to_canvas_impl(dashboard_id, title, slug)

@@ -1239,8 +1239,9 @@ def _apply_config_guards(flask_app: Any) -> set[str]:
       IS_FEATURE_ENABLED_FUNC, etc.) are respected.
     - Canvas and widget tools: removed while the CANVAS feature flag is off,
       as the canvas and widget APIs answer 404 then.
-    - ``commit_canvas_draft``: removed while ``MCP_CANVAS_AGENT_PUBLISH`` is
-      off, so agents leave publishing to people in the UI.
+    - ``commit_canvas_draft`` and ``convert_dashboard_to_canvas``: removed
+      while ``MCP_CANVAS_AGENT_PUBLISH`` is off, so agents leave publishing to
+      people in the UI; a conversion publishes the canvas it creates.
     """
     removed: set[str] = set()
 
@@ -1256,8 +1257,9 @@ def _apply_config_guards(flask_app: Any) -> set[str]:
             _remove_tool_quietly(tool_name, "CANVAS not enabled")
             removed.add(tool_name)
     elif not flask_app.config.get("MCP_CANVAS_AGENT_PUBLISH", True):
-        _remove_tool_quietly("commit_canvas_draft", "MCP_CANVAS_AGENT_PUBLISH off")
-        removed.add("commit_canvas_draft")
+        for tool_name in ("commit_canvas_draft", "convert_dashboard_to_canvas"):
+            _remove_tool_quietly(tool_name, "MCP_CANVAS_AGENT_PUBLISH off")
+            removed.add(tool_name)
 
     return removed
 

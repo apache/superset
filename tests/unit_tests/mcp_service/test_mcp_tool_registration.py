@@ -825,8 +825,10 @@ def test_commit_canvas_draft_removed_when_agents_may_not_publish(
         init_fastmcp_server()
 
     removed = {call.args[0] for call in mock_remove.call_args_list}
-    assert "commit_canvas_draft" in removed
+    # Every tool that publishes a canvas goes; the draft tools stay.
+    assert {"commit_canvas_draft", "convert_dashboard_to_canvas"} <= removed
     assert "apply_canvas_draft_ops" not in removed
+    assert "create_canvas" not in removed
 
 
 def test_config_guard_tools_excluded_from_instructions(

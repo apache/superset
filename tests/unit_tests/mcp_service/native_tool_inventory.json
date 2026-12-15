@@ -72,10 +72,10 @@
         "readOnlyHint": false
       },
       "compact_description_chars": 192,
-      "description_chars": 722,
+      "description_chars": 860,
       "entry_bytes": {
-        "structured": 2629,
-        "text_only": 1325
+        "structured": 2769,
+        "text_only": 1465
       },
       "input_schema_bytes": 290,
       "output_schema_bytes": 1288
@@ -1699,8 +1699,8 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 707049,
-      "text_only": 293962
+      "structured": 707189,
+      "text_only": 294102
     },
     "compact_catalog_bytes": {
       "structured": 631701,
