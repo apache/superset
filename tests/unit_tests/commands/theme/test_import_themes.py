@@ -332,7 +332,9 @@ def test_import_command_sanitizes_json_data(
         ImportThemesCommand._import({"themes/imported.yaml": config})
 
     stored = mock_import.call_args.args[0]["json_data"]
-    result = superset_json.loads(stored) if isinstance(stored, str) else stored
+    # json_data is a text column, so the importer must hand it over serialized
+    assert isinstance(stored, str)
+    result = superset_json.loads(stored)
     assert "script" not in result["token"]["brandSpinnerSvg"].lower()
     assert "onload" not in result["token"]["brandSpinnerSvg"].lower()
     assert result["token"]["brandSpinnerUrl"] == ""
