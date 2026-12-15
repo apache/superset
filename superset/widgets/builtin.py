@@ -463,6 +463,9 @@ class FilterTimeRange(Widget):
     A leaf ``filter.*`` widget the viewer picks a time range with. As with
     ``filter.select``, the live range travels over the filter bus, and reaches
     the widgets in its scope as a ``TEMPORAL_RANGE`` filter on ``column``.
+    Without a dataset and column it reaches saved charts as their
+    ``time_range``, on each chart's own time column, as a dashboard's time
+    range filter does; widgets querying a ``dataBinding`` ignore it then.
     """
 
     controls_class = FilterTimeRangeControls
@@ -494,6 +497,34 @@ class FilterTimeRange(Widget):
         "datasetId": FilterSelect._populate_datasets,
         "column": _populate_columns,
     }
+
+    @classmethod
+    def validate_control_values(
+        cls, control_values: dict[str, Any] | None
+    ) -> list[dict[str, Any]]:
+        """
+        The schema's errors, plus one for a dataset without its column or a
+        column without its dataset. Checked at commit time only: while the
+        filter is being set up, a dataset alone is what populates the column
+        choices.
+        """
+        errors = super().validate_control_values(control_values)
+        if errors or not control_values:
+            return errors
+        if (control_values.get("datasetId") is None) != (
+            not control_values.get("column")
+        ):
+            errors.append(
+                {
+                    "loc": ["column"],
+                    "message": (
+                        "A time range filter takes a dataset and a column "
+                        "together, or neither to reach every saved chart's own "
+                        "time column"
+                    ),
+                }
+            )
+        return errors
 
 
 @widget(

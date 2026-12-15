@@ -27,7 +27,7 @@ import {
 } from '@superset-ui/core';
 import AssetChart from 'src/core/charts/AssetChart';
 import { applyDefaultFormData } from 'src/explore/store';
-import { runtimeFilters } from './echarts/chartData';
+import { globalTimeRange, runtimeFilters } from './echarts/chartData';
 import { dataFilters } from './useWidgetRows';
 import { WidgetError, WidgetSkeleton } from './WidgetStates';
 
@@ -97,10 +97,13 @@ export function chartFilters(
  * reads controls the chart never saved, such as a border color), the
  * identity its record carries, and the canvas's filters as
  * `extra_form_data`, the way a dashboard hands native filters to its charts.
+ * A global `timeRange` becomes the chart's `time_range`, on its own time
+ * column, as a dashboard's time range filter does.
  */
 export function chartFormData(
   chart: SavedChart,
   filters: QueryObjectFilterClause[],
+  timeRange?: string,
 ): QueryFormData {
   const saved = applyDefaultFormData({
     ...chart.params,
@@ -113,7 +116,11 @@ export function chartFormData(
       : {};
   return {
     ...saved,
-    extra_form_data: filters.length ? { ...extra, filters } : extra,
+    extra_form_data: {
+      ...extra,
+      ...(filters.length ? { filters } : {}),
+      ...(timeRange ? { time_range: timeRange } : {}),
+    },
   } as QueryFormData;
 }
 
@@ -161,12 +168,16 @@ export default function ChartRenderer(widget: CanvasRendererProps) {
   }, [chartId, attempt]);
 
   const filters = dataFilters(widget);
-  const filtersKey = JSON.stringify(runtimeFilters(filters));
+  const timeRange = globalTimeRange(filters);
+  const filtersKey = JSON.stringify([runtimeFilters(filters), timeRange]);
   const chart = state.chartId === chartId ? state.chart : undefined;
   // Identity is the signal `AssetChart` queries on: a new object per filter
   // change or refresh, the same one otherwise.
   const formData = useMemo(
-    () => (chart ? chartFormData(chart, chartFilters(filters, chart)) : null),
+    () =>
+      chart
+        ? chartFormData(chart, chartFilters(filters, chart), timeRange)
+        : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [chart, filtersKey, refreshKey],
   );

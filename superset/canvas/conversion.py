@@ -552,16 +552,14 @@ class _Converter:
                 "parent": bar_id,
             }
         if filter_type == "filter_time":
-            if not isinstance(dataset_id, int) or not isinstance(column, str):
-                self.report(
-                    "unsupported_filter",
-                    f"Time range filter {name!r} applies to each chart's own time "
-                    "column; a canvas time range filter needs one dataset column, "
-                    "so it was left out.",
-                    filter_id or None,
-                )
-                return None
-            props = {"datasetId": dataset_id, "column": column}
+            # A dashboard's time range filter names no column: it reaches each
+            # chart's own time column, which the canvas filter does too when
+            # it has no dataset and column.
+            props = (
+                {"datasetId": dataset_id, "column": column}
+                if isinstance(dataset_id, int) and isinstance(column, str)
+                else {}
+            )
             default = (
                 (config.get("defaultDataMask") or {}).get("filterState") or {}
             ).get("value")

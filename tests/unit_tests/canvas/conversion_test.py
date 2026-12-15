@@ -237,6 +237,7 @@ def test_native_filters_become_a_filter_bar_with_scopes() -> None:
                 "filterType": "filter_time",
                 "targets": [],
                 "scope": {"rootPath": ["ROOT_ID"], "excluded": [1]},
+                "defaultDataMask": {"filterState": {"value": "Last year"}},
             },
             {"id": "DIVIDER-1", "type": "DIVIDER", "title": "Section"},
         ]
@@ -247,6 +248,9 @@ def test_native_filters_become_a_filter_bar_with_scopes() -> None:
     bar = placed["filters"]
     assert bar["widgetType"] == "filter.bar"
     assert bar["layout"] == {"col": 1, "row": 1, "colSpan": 24, "rowSpan": 2}
+    # A dashboard-wide time range keeps no column: it reaches each chart's own.
+    assert placed["filter-when"]["widgetType"] == "filter.time_range"
+    assert placed["filter-when"]["props"] == {"defaultTimeRange": "Last year"}
     assert placed["filter-region"] == {
         "op": "add",
         "id": "filter-region",
@@ -259,17 +263,23 @@ def test_native_filters_become_a_filter_bar_with_scopes() -> None:
     # The grid starts under the bar.
     assert placed["tabs"]["layout"]["row"] == 3
     scopes = [op for op in result.ops if op["op"] == "set_scope"]
-    # A whole-dashboard scope is the canvas's auto scope; a tab's is explicit.
+    # A whole-dashboard scope is the canvas's auto scope; a tab's is explicit,
+    # and so is an exclusion.
     assert scopes == [
         {
             "op": "set_scope",
             "kind": "filter",
             "id": "filter-country",
             "scope": {"mode": "custom", "targets": ["orders"]},
-        }
+        },
+        {
+            "op": "set_scope",
+            "kind": "filter",
+            "id": "filter-when",
+            "scope": {"mode": "custom", "targets": ["orders"]},
+        },
     ]
     assert [(i.code, i.source) for i in result.report] == [
-        ("unsupported_filter", "NATIVE_FILTER-3"),
         ("unsupported_filter", "DIVIDER-1"),
     ]
 
