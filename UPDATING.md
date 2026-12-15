@@ -819,6 +819,13 @@ assists people when migrating to a new version.
   on Teradata will regroup, and cached results may show the old buckets until
   they expire.
 
+- The `Week` time grain for Denodo now uses `TRUNC(..., 'IW')`, so weeks
+  always start on Monday, as they do for Oracle and Teradata above. Previously
+  `'W'` aligned weeks to the weekday of the 1st of each month, so the week
+  start changed every month and each month ended with a 1–3 day stub week.
+  Existing Week-grain charts on Denodo will regroup, and cached results may
+  show the old buckets until they expire.
+
 - [45929](https://github.com/apache/superset/pull/45929): Partition filter
   mapping (`PARTITION_FILTER_MAPPING`) only applies on engines whose spec sets
   `supports_partition_filter_mapping = True`: Hive and Impala, plus the specs
