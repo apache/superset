@@ -35,6 +35,7 @@ from superset.mcp_service.chart.chart_helpers import (
     resolve_gantt_query_fields,
 )
 from superset.mcp_service.chart.chart_utils import (
+    map_config_to_form_data,
     map_gantt_config,
     merge_form_data_for_update,
     merge_gantt_ui_config,
@@ -884,6 +885,51 @@ def test_saved_query_fallback_rejects_malformed_native_order() -> None:
     }
     with pytest.raises(ValueError, match="ascending_boolean"):
         resolve_gantt_query_fields(form_data)
+
+
+@pytest.mark.parametrize(
+    ("options", "subject"),
+    [({}, "Start_Time"), ({"temporal_column": '"end_time"'}, "End_Time")],
+)
+def test_direct_gantt_mapping_resolves_delimited_time_columns(
+    options: dict[str, str], subject: str
+) -> None:
+    config = _config(
+        start_time={"name": "[start_time]"}, end_time={"name": '"end_time"'}, **options
+    )
+    with patch.object(
+        DatasetValidator, "_get_dataset_context", return_value=_dataset_context()
+    ):
+        form_data = map_config_to_form_data(config, dataset_id=1)
+    assert form_data["start_time"] == "Start_Time"
+    assert form_data["end_time"] == "End_Time"
+    assert [f["subject"] for f in form_data["adhoc_filters"]] == [subject]
+
+
+def test_direct_gantt_mapping_rejects_ambiguous_time_column() -> None:
+    config = _config(start_time={"name": "[STARTEDAT]"}, end_time={"name": "EndedAt"})
+    with (
+        patch.object(
+            DatasetValidator,
+            "_get_dataset_context",
+            return_value=_ambiguous_dataset_context(),
+        ),
+        pytest.raises(ValueError, match="is ambiguous"),
+    ):
+        map_config_to_form_data(config, dataset_id=1)
+
+
+@pytest.mark.parametrize(
+    ("field", "name"), [("start_time", "[Priority]"), ("end_time", '"Priority"')]
+)
+def test_direct_gantt_mapping_rejects_delimited_non_temporal_column(
+    field: str, name: str
+) -> None:
+    with patch.object(
+        DatasetValidator, "_get_dataset_context", return_value=_dataset_context()
+    ):
+        with pytest.raises(ValueError, match="must be temporal"):
+            map_config_to_form_data(_config(**{field: {"name": name}}), dataset_id=1)
 
 
 def test_dataset_validation_and_case_normalization() -> None:
