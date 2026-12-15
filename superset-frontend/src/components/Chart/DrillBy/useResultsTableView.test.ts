@@ -147,3 +147,40 @@ test('Uses rowcount instead of sql_rowcount for each of multiple queries', async
   });
   expect(screen.queryByText('42 rows')).not.toBeInTheDocument();
 });
+
+test('Shows dataset labels instead of raw column and metric names', async () => {
+  const columnDisplayNames = {
+    name: 'First Name',
+    sum__num: 'Total Births',
+    gender: 'Gender',
+  };
+  // Backend `collabels` take precedence, so leave them out to exercise the
+  // dataset display-name fallback.
+  const resultWithoutCollabels = MOCK_CHART_DATA_RESULT.map(
+    ({ collabels: _collabels, ...rest }) => rest,
+  );
+  const { result } = renderHook(() =>
+    useResultsTableView(
+      resultWithoutCollabels,
+      '1__table',
+      true,
+      undefined,
+      undefined,
+      undefined,
+      columnDisplayNames,
+    ),
+  );
+  render(result.current, { useRedux: true });
+
+  expect(screen.getByText('First Name')).toBeInTheDocument();
+  expect(screen.getByText('Total Births')).toBeInTheDocument();
+  expect(screen.queryByText('sum__num')).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByText('Results 2'));
+
+  await waitFor(() => {
+    expect(screen.getByText('Gender')).toBeInTheDocument();
+  });
+  // No label for this column, so the raw name stays.
+  expect(screen.getByText('year')).toBeInTheDocument();
+});

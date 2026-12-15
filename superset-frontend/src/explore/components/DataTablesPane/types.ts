@@ -50,6 +50,8 @@ export interface ResultsPaneProps {
   // reload OriginalFormattedTimeColumns from localStorage when isVisible is true
   isVisible?: boolean; // Visibility is managed by the parent tab container
   canDownload: boolean;
+  // Optional map of column/metric name -> verbose label
+  columnDisplayNames?: Record<string, string>;
   queriesResponse?: QueryData[] | null;
 }
 
@@ -76,6 +78,8 @@ export interface TableControlsProps extends DrillControlsProps {
   onInputChange: (input: string) => void;
   filterText?: string;
   columnNames: string[];
+  // Header labels for Copy, in the same order as `columnNames`
+  columnLabels?: string[];
   columnTypes: GenericDataType[];
   isLoading: boolean;
   rowcount: number;
@@ -107,6 +111,10 @@ export interface SingleQueryResultPaneProp
   datasourceId?: string;
   isVisible: boolean;
   canDownload: boolean;
+  // Optional map of column/metric name -> verbose label
+  columnDisplayNames?: Record<string, string>;
+  // The response's `label_map`, used to label pivoted multi-metric columns
+  labelMap?: Record<string, string[]>;
   rowLimit?: number;
   rowLimitOptions?: { value: number; label: string }[];
   effectiveRowLimit?: number;

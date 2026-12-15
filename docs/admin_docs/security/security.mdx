@@ -486,13 +486,13 @@ cannot modify or delete the asset.
 
 ### SQL Execution Security Considerations
 
-Apache Superset includes features designed to provide safeguards when interacting with connected databases, such as the `DISALLOWED_SQL_FUNCTIONS` configuration setting. This aims to prevent the execution of potentially harmful database functions or system variables directly from Superset interfaces like SQL Lab.
+Apache Superset includes features designed to provide safeguards when interacting with connected databases, such as the `DISALLOWED_SQL_FUNCTIONS` and `DISALLOWED_SQL_TABLES` configuration settings. These aim to prevent the execution of potentially harmful database functions or system variables, and queries against selected system catalog tables (including several PostgreSQL `information_schema` views by default), directly from Superset interfaces like SQL Lab. `SQL_MAX_PARSE_LENGTH` caps the size of SQL handed to the parser (1 MB by default). See [Configuring Superset](/admin-docs/configuration/configuring-superset#configuring-disallowed-sql-tables) for how to change them.
 
 However, it is crucial to understand the following:
 
 **Superset is Not a Database Firewall**: Superset's built-in checks, like `DISALLOWED_SQL_FUNCTIONS`, provide a layer of protection but cannot guarantee complete security against all database-level threats or advanced bypass techniques (like specific comment injection methods). They should be viewed as a supplement to, not a replacement for, robust database security.
 
-**Configuration is Key**: The effectiveness of Superset's safeguards heavily depends on proper configuration by the Superset administrator. This includes maintaining the `DISALLOWED_SQL_FUNCTIONS` list, carefully managing feature flags (like `ENABLE_TEMPLATE_PROCESSING`), and configuring other security settings appropriately.
+**Configuration is Key**: The effectiveness of Superset's safeguards heavily depends on proper configuration by the Superset administrator. This includes maintaining the `DISALLOWED_SQL_FUNCTIONS` and `DISALLOWED_SQL_TABLES` lists, carefully managing feature flags (like `ENABLE_TEMPLATE_PROCESSING`), and configuring other security settings appropriately.
 
 **Database Security is Paramount**: The ultimate responsibility for securing database access, controlling permissions, and preventing unauthorized function execution lies with the database administrators (DBAs) and security teams managing the underlying database instance.
 
@@ -895,6 +895,33 @@ For LDAP, OAuth or other externally authenticated accounts, reset the password
 with the identity provider instead. This command updates the password stored in
 Superset's metadata database; it does not change credentials in an external
 identity provider.
+
+### Password changes and sessions
+
+These rules apply to passwords stored in Superset's metadata database:
+
+- **Changing your own password** (the profile page, or `PUT /api/v1/me/`) requires
+  the current password in `current_password`. An account that has no password set
+  yet, for example one provisioned through an external auth backend, can set one
+  without it.
+- **Any password change or reset ends existing sessions.** This covers the
+  self-service change, an admin editing a user's password, and the
+  `superset fab reset-password` command above. Every session for that account
+  that signed in before the change is signed out on its next request. This
+  applies to browser (cookie) sessions only: API access tokens and API keys that
+  were already issued are not revoked.
+- **Ending a user's sessions without changing the password**: an admin can call
+  `DELETE /api/v1/security/users/<pk>/sessions`. It needs the same permission as
+  editing users through that API, leaves the account active, and records a
+  `UserSessionsTerminated` audit event.
+
+With `ENABLE_FORCE_PASSWORD_CHANGE = True` (default `False`) and `AUTH_TYPE = AUTH_DB`,
+a password an admin sets when creating a user, or when editing another user's
+password from the user list, is treated as temporary: that user must replace it at
+next sign-in. Replacing it needs `can_read` on `user` and `can_read` and `can_write`
+on `CurrentUserRestApi`; grant all three to any custom role whose members can be
+flagged. A user whose role lacks `can_read` on `user` is signed out with a message
+instead.
 
 ### Content Security Policy (CSP)
 

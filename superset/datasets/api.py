@@ -329,7 +329,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "changed_on_delta_humanized",
         "database.database_name",
         # Exposed so the Recently-Deleted view can sort archived datasets by
-        # deletion time (sc-111760).
+        # deletion time.
         "deleted_at",
     ]
     show_select_columns = [
@@ -539,7 +539,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "created_by",
         "changed_by",
         # Exposed so the Recently-Deleted view can filter archived datasets by a
-        # deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff) — sc-111760.
+        # deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff).
         "deleted_at",
         "uuid",
     ]
@@ -2202,10 +2202,16 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 for f in detailed_rls
             ]
 
-        return set_version_etag(
+        result = set_version_etag(
             self.response(200, **response),
             entity_concurrency_token(SqlaTable, table.id, table.uuid),
         )
+        # The ETag tracks the dataset's own version, but the body also carries
+        # data that changes without a new version, such as the RLS rules
+        # linked to the dataset. Keep browsers from storing it, so that a
+        # conditional request answered 304 never brings back a stale body.
+        result.headers["Cache-Control"] = "no-store"
+        return result
 
     @expose("/<int:pk>/partition_mapping/preview/", methods=("POST",))
     @protect()

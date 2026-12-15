@@ -20,6 +20,7 @@ import { renderHook } from '@testing-library/react';
 import { GenericDataType } from '@apache-superset/core/common';
 import {
   formatColumnHeader,
+  getResultColumnHeader,
   useGridColumns,
 } from '../components/useGridResultTable';
 
@@ -75,5 +76,19 @@ test('keeps labels aligned when a column is absent from the data', () => {
 test('formatColumnHeader unwraps JSON-encoded metrics', () => {
   expect(formatColumnHeader('{"label": "Custom Metric"}__contribution')).toBe(
     'Custom Metric (contribution)',
+  );
+});
+
+test('getResultColumnHeader prefers collabels over dataset display names', () => {
+  const displayNames = { region: 'Sales Region', sum__num: 'Total' };
+  expect(getResultColumnHeader('region', 0, ['Region', ''], displayNames)).toBe(
+    'Region',
+  );
+  // An empty collabel falls back to the dataset display name.
+  expect(
+    getResultColumnHeader('sum__num', 1, ['Region', ''], displayNames),
+  ).toBe('Total');
+  expect(getResultColumnHeader('sum__num', 1, undefined, displayNames)).toBe(
+    'Total',
   );
 });

@@ -213,6 +213,7 @@ from superset.tasks.thumbnails import (
     cache_dashboard_thumbnail,
 )
 from superset.tasks.utils import get_current_user
+from superset.utils import json
 from superset.utils.core import (
     get_user_id,
     parse_boolean_string,
@@ -224,6 +225,7 @@ from superset.utils.download_reason import (
     DownloadReasonRequiredError,
 )
 from superset.utils.file import get_filename
+from superset.utils.hashing import hash_from_str
 from superset.utils.i18n import (
     is_asset_translation_enabled,
     translate_many,
@@ -597,7 +599,7 @@ class DashboardRestApi(
         "created_by.first_name",
         "dashboard_title",
         # Exposed so the Recently-Deleted view can sort archived dashboards by
-        # deletion time (sc-111760).
+        # deletion time.
         "deleted_at",
         "published",
         "changed_on",
@@ -632,7 +634,7 @@ class DashboardRestApi(
         "slug",
         "description",
         # Exposed so the Recently-Deleted view can filter archived dashboards by
-        # a deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff) — sc-111760.
+        # a deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff).
         "deleted_at",
         "tags",
         "uuid",
@@ -842,10 +844,10 @@ class DashboardRestApi(
         add_extra_log_payload(
             dashboard_id=dash.id, action=f"{self.__class__.__name__}.get"
         )
-        return set_version_etag(
-            self.response(200, result=result),
-            current_entity_etag_uuid(Dashboard, dash.id, dash.uuid),
-        )
+        etag = current_entity_etag_uuid(Dashboard, dash.id, dash.uuid)
+        if etag and "charts" in result:
+            etag = f"{etag}-{hash_from_str(json.dumps(result['charts']))}"
+        return set_version_etag(self.response(200, result=result), etag)
 
     @expose("/<id_or_slug>/datasets", methods=("GET",))
     @protect()
@@ -1827,7 +1829,6 @@ class DashboardRestApi(
     @expose("/<pk>/export_as_example/", methods=("GET",))
     @protect()
     @safe
-    @permission_name("export")
     @statsd_metrics
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: (
@@ -1881,7 +1882,8 @@ class DashboardRestApi(
             500:
               $ref: '#/components/responses/500'
         """
-        # Same permission and the same audience as the bundle export.
+        # Gated by its own ``can_export_as_example`` permission. Like the bundle
+        # export, it is refused for sessions with no user id.
         if get_user_id() is None:
             return self.response_403()
 

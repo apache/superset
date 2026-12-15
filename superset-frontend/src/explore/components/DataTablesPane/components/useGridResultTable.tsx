@@ -31,6 +31,9 @@ import type { IRowNode } from 'ag-grid-community';
 const timeFormatter = getTimeFormatter(TimeFormats.DATABASE_DATETIME);
 const CONTRIBUTION_SUFFIX = '__contribution';
 
+const hasOwn = (obj: object, key: string) =>
+  Object.prototype.hasOwnProperty.call(obj, key);
+
 /**
  * Turns a resolved column label into a readable header: a `__contribution`
  * suffix becomes a localized "(contribution)" and a JSON-encoded metric is
@@ -58,16 +61,70 @@ export function formatColumnHeader(rawHeader: string): string {
 }
 
 /**
+ * Display name for a result column. A column with its own label keeps it.
+ * A pivoted column such as `sum__num, boy` has no label of its own, so the
+ * leading metric (the first part of its `label_map` entry) is swapped for
+ * the metric's label, giving `Total Births, boy`. JSON-encoded adhoc metrics
+ * and the `__contribution` suffix are cleaned up as well.
+ */
+export function getColumnHeader(
+  key: string,
+  columnDisplayNames?: Record<string, string>,
+  labelMap?: Record<string, string[]>,
+): string {
+  let rawHeader = key;
+  if (columnDisplayNames && hasOwn(columnDisplayNames, key)) {
+    rawHeader = columnDisplayNames[key] ?? key;
+  } else if (columnDisplayNames && labelMap && hasOwn(labelMap, key)) {
+    const parts = labelMap[key];
+    const leadingPart =
+      Array.isArray(parts) && parts.length > 1 ? parts[0] : '';
+    const leadingLabel =
+      leadingPart &&
+      key.startsWith(`${leadingPart}, `) &&
+      hasOwn(columnDisplayNames, leadingPart)
+        ? columnDisplayNames[leadingPart]
+        : '';
+    if (leadingLabel) {
+      rawHeader = `${leadingLabel}${key.slice(leadingPart.length)}`;
+    }
+  }
+
+  return formatColumnHeader(rawHeader);
+}
+
+/**
+ * Header for the result column at `index`. The backend's `collabels` entry
+ * wins when it is set; otherwise the header comes from the dataset's
+ * display names and the response's `label_map` (see {@link getColumnHeader}).
+ */
+export function getResultColumnHeader(
+  key: string,
+  index: number,
+  collabels?: string[],
+  columnDisplayNames?: Record<string, string>,
+  labelMap?: Record<string, string[]>,
+): string {
+  const collabel = collabels?.[index];
+  return collabel
+    ? formatColumnHeader(collabel)
+    : getColumnHeader(key, columnDisplayNames, labelMap);
+}
+
+/**
  * Builds Grid column definitions from query result metadata.
  * Assumes {@link colnames}, {@link coltypes} and {@link collabels}
  * have the same length and align. A missing or empty label falls back to the
- * column name. Only columns present in the first data row are included.
+ * dataset display names, then the column name. Only columns present in the
+ * first data row are included.
  */
 export function useGridColumns(
   colnames: string[] | undefined,
   coltypes: GenericDataType[] | undefined,
   collabels: string[] | undefined,
   data: Record<string, any>[] | undefined,
+  columnDisplayNames?: Record<string, string>,
+  labelMap?: Record<string, string[]>,
 ) {
   return useMemo(() => {
     if (!colnames || !data?.length) {
@@ -79,8 +136,12 @@ export function useGridColumns(
       .filter(([column]) => firstRowKeys.has(column))
       .map(([key, originalIndex]) => {
         const colType = coltypes?.[originalIndex];
-        const headerLabel = formatColumnHeader(
-          collabels?.[originalIndex] || key,
+        const headerLabel = getResultColumnHeader(
+          key,
+          originalIndex,
+          collabels,
+          columnDisplayNames,
+          labelMap,
         );
 
         return {
@@ -116,7 +177,7 @@ export function useGridColumns(
           },
         };
       });
-  }, [colnames, data, coltypes, collabels]);
+  }, [colnames, data, coltypes, collabels, columnDisplayNames, labelMap]);
 }
 
 export function useKeywordFilter(filterText: string) {

@@ -2090,6 +2090,7 @@ class TestDatabaseApi(SupersetTestCase):
         ):
             rv = self.client.get(uri)
         assert rv.status_code == 422
+        assert rv.json == {"message": "Binder Error: Referenced table not found"}
 
     def test_get_table_metadata_shillelagh_error(self):
         """
