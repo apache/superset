@@ -116,9 +116,11 @@ const mixedXAxisState = (
   typeGeneric: GenericDataType,
   seriesType: EchartsTimeseriesSeriesType,
   seriesTypeB: EchartsTimeseriesSeriesType,
+  extraControls: Record<string, { value: unknown }> = {},
 ) =>
   ({
     controls: {
+      ...extraControls,
       x_axis: { value: 'year' },
       datasource: {
         datasource: {
@@ -154,6 +156,35 @@ test('numeric x-axis opt-out follows a series type change between Line and Bar',
   expect(
     visibility!(mixedXAxisState(GenericDataType.Temporal, Bar, Bar), {}),
   ).toBe(false);
+});
+
+test('numeric x-axis opt-out hides while Query A is stacked', () => {
+  const control = getControl('xAxisContinuousNumeric');
+  const visibility = isCustomControlItem(control)
+    ? control.config.visibility
+    : undefined;
+  expect(visibility).toBeDefined();
+
+  const { Bar } = EchartsTimeseriesSeriesType;
+  // Query A's `stack` decides the x-axis type, and a stacked axis is always
+  // categorical, so the box could not switch it.
+  expect(
+    visibility!(
+      mixedXAxisState(GenericDataType.Numeric, Bar, Bar, {
+        stack: { value: true },
+      }),
+      {},
+    ),
+  ).toBe(false);
+  // Stacking only Query B leaves the axis type to the opt-out.
+  expect(
+    visibility!(
+      mixedXAxisState(GenericDataType.Numeric, Bar, Bar, {
+        stackB: { value: true },
+      }),
+      {},
+    ),
+  ).toBe(true);
 });
 
 test('mixed chart does not expose x-axis sort controls it cannot apply', () => {

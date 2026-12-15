@@ -377,6 +377,19 @@ test('numeric x-axis opt-out is offered only for numeric, non-forced axes', () =
       {},
     ),
   ).toBe(false);
+  // Stacked bars always use a Category axis, so the box would do nothing.
+  expect(
+    visibility!(
+      {
+        ...numeric,
+        controls: {
+          ...numeric.controls,
+          stack: { value: 'Stack' },
+        },
+      } as unknown as ControlPanelsContainerProps,
+      {},
+    ),
+  ).toBe(false);
 });
 
 const logControls = config.controlPanelSections

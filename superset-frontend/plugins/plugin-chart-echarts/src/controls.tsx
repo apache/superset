@@ -569,6 +569,10 @@ export const createXAxisContinuousNumericControl = (
     ),
     visibility: ({ controls }: ControlPanelsContainerProps) =>
       !controls?.xAxisForceCategorical?.value &&
+      // Stacked series always sit on a Category axis (see `getAxisType`), so
+      // the box could not change anything. On Mixed charts only Query A's
+      // `stack` feeds the x-axis type.
+      !controls?.stack?.value &&
       hasBarSeries(controls) &&
       checkColumnType(
         getColumnLabel(controls?.x_axis?.value as QueryFormColumn),
