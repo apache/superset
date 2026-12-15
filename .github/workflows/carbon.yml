@@ -25,7 +25,7 @@ permissions: {}
 jobs:
   estimate:
     if: github.repository == 'apache/superset'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     permissions:
       actions: read
       contents: write  # to push the badge to the badges branch
