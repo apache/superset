@@ -99,9 +99,8 @@ try:
         # (e.g. HTTP client setup, before any Session is attempted) is
         # garbage-collected with no `session` attribute at all. Python
         # reports exceptions raised in __del__ as "unraisable", which
-        # Sentry's sys.unraisablehook integration captures as a noisy
-        # error with a misleading culprit (whatever request happened to
-        # be running at GC time, often an unrelated test_connection call).
+        # error-reporting hooks can pick up with a misleading culprit
+        # (whatever request happened to be running at GC time).
         try:
             _databricks_connection_del(self)
         except AttributeError:

@@ -2633,9 +2633,8 @@ def test_databricks_connection_del_swallows_missing_session_attribute_error() ->
     """
     The patched ``Connection.__del__`` must not raise when ``self.session``
     was never assigned (e.g. the connection failed before a ``Session`` was
-    even attempted) — that AttributeError, raised from inside __del__, is
-    reported by Python as "unraisable" and gets captured by Sentry's
-    sys.unraisablehook integration as a noisy, misleadingly-attributed error.
+    even attempted), since an AttributeError raised inside __del__ is
+    reported by Python as "unraisable".
     """
     pytest.importorskip("databricks.sql")
     from databricks.sql.client import Connection
