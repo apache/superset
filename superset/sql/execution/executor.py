@@ -125,6 +125,17 @@ def _raise_all_statements_stripped() -> NoReturn:
     )
 
 
+def _raise_no_executable_statements() -> NoReturn:
+    """Raise a clean error for a query that has no executable statements."""
+    raise SupersetErrorException(
+        SupersetError(
+            message=__("The query contains no executable statements."),
+            error_type=SupersetErrorType.INVALID_SQL_ERROR,
+            level=ErrorLevel.ERROR,
+        )
+    )
+
+
 def _has_executable_statements(sql: str, engine: str) -> bool:
     """Best-effort check that mutated SQL still contains executable statements."""
     try:
@@ -154,9 +165,13 @@ def build_statement_blocks(
 
     Returns the (possibly re-parsed) script and the blocks to execute.
 
-    :raises SupersetErrorException: if the mutator strips the query down to
-        nothing executable (e.g. only comments/whitespace)
+    :raises SupersetErrorException: if the query has no executable
+        statements, or if the mutator strips the query down to nothing
+        executable (e.g. only comments/whitespace)
     """
+    if not parsed_script.statements:
+        _raise_no_executable_statements()
+
     blocks: list[str]
     if db_engine_spec.run_multiple_statements_as_one:
         if app.config["MUTATE_AFTER_SPLIT"]:
@@ -882,7 +897,7 @@ class SQLExecutor:
             unqualified tables resolve to (see ``get_unqualified_table_schemas``)
         """
         # 1. Render Jinja2 templates
-        rendered_sql = self._render_sql_template(sql, opts.template_params)
+        rendered_sql = self._render_sql_template(sql, opts)
 
         # 2. Parse SQL with SQLScript - this is the ORIGINAL script
         original_script = SQLScript(rendered_sql, self.database.db_engine_spec.engine)
@@ -905,16 +920,23 @@ class SQLExecutor:
         # Resolve unconditionally, even when an explicit schema is supplied, so
         # the engine's per-query security gate always runs (parity with the
         # estimate path); the explicit schema still wins as the effective target.
-        resolved_schema = self._resolve_query_schema(sql, opts, catalog)
+        # The resolver reads the rendered text, which is what runs, as-is.
+        resolved_schema = self._resolve_query_schema(rendered_sql, opts, catalog)
         schema = opts.schema or resolved_schema
 
         # A query without a schema still reads unqualified tables through the
         # connection's search path, so RLS and schema-qualified denylist entries
-        # match each against the schema it's read from there.
+        # match each against the schema it's read from there. Fall back to the
+        # request schema when the engine-resolved schema is undiscoverable (the
+        # resolver returns None), the same way ``get_rls_schema`` does, so a
+        # configured schema keeps its rules instead of matching on an empty one.
         from superset.utils.rls import get_unqualified_table_schemas
 
         table_schemas = get_unqualified_table_schemas(
-            self.database, catalog, schema, transformed_script.statements
+            self.database,
+            catalog,
+            resolved_schema or schema,
+            transformed_script.statements,
         )
 
         # 5. Apply RLS to transformed script only
@@ -1020,6 +1042,18 @@ class SQLExecutor:
         if not transformed_script.statements:
             return []
 
+        # Build the execution blocks through the shared builder so
+        # `SQL_QUERY_MUTATOR` / `MUTATE_AFTER_SPLIT` and
+        # `run_multiple_statements_as_one` behave exactly as they do in
+        # SQL Lab (sync and async). Splitting the transformed script
+        # directly here bypassed the mutator under the default
+        # `MUTATE_AFTER_SPLIT=False` config, and ran as-one engines'
+        # scripts as separate statements.
+        db_engine_spec = self.database.db_engine_spec
+        _, blocks = build_statement_blocks(
+            transformed_script, db_engine_spec, self.database
+        )
+
         results_list = []
 
         def execute() -> list[tuple[str, SupersetResultSet | None, float, int]]:
@@ -1036,11 +1070,13 @@ class SQLExecutor:
                     return execute_sql_with_cursor(
                         database=self.database,
                         cursor=cursor,
-                        statements=[
-                            stmt.format() for stmt in transformed_script.statements
-                        ],
+                        statements=blocks,
                         query=query,
                         log_query_fn=self._log_query,
+                        # `blocks` is a single un-split block when the engine
+                        # runs multiple statements as one; otherwise each
+                        # block is an individual statement.
+                        is_split=not db_engine_spec.run_multiple_statements_as_one,
                     )
 
         from superset.utils.oauth2 import execute_with_oauth2_retry
@@ -1049,14 +1085,32 @@ class SQLExecutor:
             self.database, execute, can_retry=lambda: not query.progress
         )
 
-        # A Stop ends execution early, before every statement has a result
-        if len(execution_results) < len(original_sqls):
+        # A Stop ends execution early, before every block has a result
+        if len(execution_results) < len(blocks):
             return []
+
+        # Pair executed blocks back to the user's statements. Counts match
+        # in the common case; they diverge when the engine runs everything
+        # as one block, or when the mutator adds or removes statements
+        # (e.g. prepending `SET ROLE` under `MUTATE_AFTER_SPLIT=False`).
+        if len(execution_results) == len(original_sqls):
+            paired_originals = original_sqls
+        elif len(execution_results) == 1:
+            paired_originals = [original_script.format()]
+        else:
+            # Statements a mutator adds usually lead (e.g. a prepended
+            # `SET ROLE`), so line the user's statements up from the end;
+            # added statements are labelled with their own SQL.
+            offset = len(execution_results) - len(original_sqls)
+            paired_originals = [
+                original_sqls[i - offset] if i >= offset else exec_sql
+                for i, (exec_sql, *_rest) in enumerate(execution_results)
+            ]
 
         # Build StatementResult for each executed statement
         # with both original and executed SQL
         for orig_sql, (exec_sql, result_set, exec_time, rowcount) in zip(
-            original_sqls, execution_results, strict=True
+            paired_originals, execution_results, strict=True
         ):
             if result_set is not None:
                 # SELECT statement
@@ -1273,15 +1327,23 @@ class SQLExecutor:
                 sql, opts, catalog, schema, status=QueryStatus.SUCCESS, commit=False
             )
             # Mutate for this user: the cached statement carries the mutator
-            # output of whichever run populated the cache.
-            statements = SQLScript(sql, self.database.db_engine_spec.engine).statements
-            query.executed_sql = (
-                self.database.mutate_sql_based_on_config(
-                    statements[-1].format(), is_split=True
+            # output of whichever run populated the cache. Build the blocks
+            # through the shared builder (which applies the mutator per
+            # `MUTATE_AFTER_SPLIT`) and mutate the last block the same way
+            # execution would, so the recorded `executed_sql` matches what
+            # this run would have sent to the database.
+            db_engine_spec = self.database.db_engine_spec
+            script = SQLScript(sql, db_engine_spec.engine)
+            if script.statements:
+                _, blocks = build_statement_blocks(
+                    script, db_engine_spec, self.database
                 )
-                if statements
-                else sql
-            )
+                query.executed_sql = self.database.mutate_sql_based_on_config(
+                    blocks[-1],
+                    is_split=not db_engine_spec.run_multiple_statements_as_one,
+                )
+            else:
+                query.executed_sql = sql
             query.rows = sum(stmt.row_count for stmt in cached_result.statements)
             query.progress = 100
             query.end_time = now_as_float()
@@ -1320,25 +1382,28 @@ class SQLExecutor:
             total_execution_time_ms=(time.time() - start_time) * 1000,
         )
 
-    def _render_sql_template(
-        self, sql: str, template_params: dict[str, Any] | None
-    ) -> str:
+    def _render_sql_template(self, sql: str, opts: QueryOptions) -> str:
         """
         Render Jinja2 template with params.
 
+        Partition macros resolve unqualified table names against the
+        request's catalog and schema, the same ones the access check
+        qualifies them with.
+
         :param sql: SQL string potentially containing Jinja2 templates
-        :param template_params: Parameters to pass to the template
+        :param opts: Query options (supplies template params, catalog, schema)
         :returns: Rendered SQL string
         :raises SupersetTemplateException: if the template fails to render
         """
-        if template_params is None:
+        if opts.template_params is None:
             return sql
 
         from superset.jinja_context import get_template_processor
 
         tp = get_template_processor(database=self.database)
+        tp.set_default_location(opts.catalog, opts.schema)
         try:
-            return tp.process_template(sql, **template_params)
+            return tp.process_template(sql, **opts.template_params)
         except TemplateError as ex:
             raise SupersetTemplateException(str(ex)) from ex
 
@@ -1391,11 +1456,9 @@ class SQLExecutor:
         :param script: Parsed SQL script
         :returns: Set of disallowed functions found, or None if none found
         """
-        disallowed_config = app.config.get("DISALLOWED_SQL_FUNCTIONS", {})
-        engine_name = self.database.db_engine_spec.engine
-
-        # Get disallowed functions for this engine
-        engine_disallowed = disallowed_config.get(engine_name, set())
+        # Resolve through the engine-spec hierarchy so a subclass spec also picks
+        # up the functions configured for the engines it inherits from
+        engine_disallowed = self.database.db_engine_spec.get_disallowed_sql_functions()
         if not engine_disallowed:
             return None
 
@@ -1415,13 +1478,13 @@ class SQLExecutor:
         match the schema the engine uses at runtime, and engine-specific
         per-query security gates run on this path too.
 
-        :param sql: Original (pre-render) SQL the query will execute
-        :param opts: Query options (supplies schema, template params)
+        :param sql: Rendered SQL the query will execute, read as-is
+        :param opts: Query options (supplies schema)
         :param catalog: Resolved catalog
         :returns: The runtime-resolved default schema, or None
         """
         return self.database.resolve_query_default_schema(
-            sql, opts.schema, catalog, opts.template_params
+            sql, opts.schema, catalog, rendered=True
         )
 
     def _check_disallowed_tables(
@@ -1693,6 +1756,10 @@ class SQLExecutor:
             opts.schema or "",
             str(opts.limit) if opts.limit is not None else "",
         ]
+
+        engine_spec = self.database.db_engine_spec
+        if engine_spec.has_fetch_memory_cap():
+            key_parts.append(f"fetch_memory_cap:{engine_spec.get_fetch_memory_cap()}")
 
         if self._connection_carries_user_identity():
             user_id = utils.get_user_id()

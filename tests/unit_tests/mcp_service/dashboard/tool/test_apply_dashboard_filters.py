@@ -61,6 +61,7 @@ from superset.mcp_service.dashboard.tool.apply_dashboard_filters import (
 )
 from superset.models.core import Database
 from superset.utils import json
+from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
 
 DAO_GET = "superset.daos.dashboard.DashboardDAO.get_by_id_or_slug"
 DATASET_GET = "superset.daos.dataset.DatasetDAO.find_by_id"
@@ -201,12 +202,22 @@ async def _call(mcp_server: object, request: dict[str, Any]) -> dict[str, Any]:
 
 
 @pytest.mark.asyncio
-async def test_apply_select_values_by_name(mcp_server: object) -> None:
-    """Apply select values by name."""
+@pytest.mark.parametrize("operator_type", ["exact", None])
+async def test_apply_select_values_by_name(
+    mcp_server: object, operator_type: str | None
+) -> None:
+    """Apply exact select values, including the persisted null-operator fallback."""
     captured: dict[str, Any] = {}
+    config = {
+        **SELECT_FILTER,
+        "controlValues": {
+            **SELECT_FILTER["controlValues"],
+            "operatorType": operator_type,
+        },
+    }
 
     with (
-        patch(DAO_GET, return_value=_mock_dashboard([SELECT_FILTER])),
+        patch(DAO_GET, return_value=_mock_dashboard([config])),
         patch(CREATE_PERMALINK, side_effect=_mock_permalink_command(captured)),
     ):
         data = await _call(
@@ -4379,9 +4390,10 @@ async def test_cached_values_are_not_shared_across_different_rls(
     ]
     for data in (results[1], results[3]):
         assert "Available values: 'APAC' (1 in total)." in data["error"]
-    # One query per distinct RLS scope ([], restricted, other); repeats hit.
-    assert dataset.values_for_column.call_count == 3
-    assert len(data_cache.entries) == 3
+    # One query per RLS scope, plus a refresh before repeating a cached denial.
+    assert dataset.values_for_column.call_count == 4
+    # Refresh markers are separate from the three RLS-partitioned value lists.
+    assert sum(key.startswith("col_values:") for key in data_cache.entries) == 3
 
 
 @pytest.mark.asyncio
@@ -4594,3 +4606,352 @@ async def test_filter_wrong_value_error_names_supplied_field(
         f"provide '{expected_field}', not '{field}'."
     )
     permalink.assert_not_called()
+
+
+_LEAK_MARKER = "password=hunter2 host=db.internal"
+
+
+async def _call_with_notifications(
+    mcp_server: object, request: dict[str, Any]
+) -> tuple[dict[str, Any] | None, list[str], Exception | None]:
+    """Invoke the tool, returning its JSON, ctx notifications and any ToolError."""
+    notifications: list[str] = []
+
+    async def log_handler(message: Any) -> None:
+        notifications.append(str(message.data))
+
+    async with Client(mcp_server, log_handler=log_handler) as client:
+        try:
+            result = await client.call_tool(
+                "apply_dashboard_filters", {"request": request}
+            )
+        except ToolError as exc:
+            return None, notifications, exc
+    return json.loads(result.content[0].text), notifications, None
+
+
+@pytest.mark.parametrize(
+    "raised",
+    [
+        json.JSONDecodeError(_LEAK_MARKER, "doc", 0),
+        ValueError(_LEAK_MARKER),
+    ],
+    ids=["decode", "value"],
+)
+@pytest.mark.asyncio
+async def test_base_permalink_decode_error_text_is_not_returned(
+    mcp_server: object, raised: ValueError
+) -> None:
+    """A ValueError the permalink helper did not raise keeps its text
+    server-side."""
+    with (
+        patch(DAO_GET, return_value=_mock_dashboard([SELECT_FILTER])),
+        patch(GET_PERMALINK) as get_command,
+        patch(CREATE_PERMALINK) as create,
+    ):
+        get_command.return_value.run.side_effect = raised
+        result, notifications, error = await _call_with_notifications(
+            mcp_server,
+            {
+                "dashboard_id": 1,
+                "base_permalink_key": "base-key",
+                "filters": [{"filter_name_or_id": "Region", "values": ["EMEA"]}],
+            },
+        )
+    assert error is None
+    assert result is not None
+    assert "Failed to use the base permalink" in result["error"]
+    assert _LEAK_MARKER not in json.dumps(result)
+    assert all(_LEAK_MARKER not in note for note in notifications)
+    create.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("guest", "expected"),
+    [(False, _LEAK_MARKER), (True, str(GENERIC_ERROR_MESSAGE))],
+)
+@pytest.mark.asyncio
+async def test_permalink_create_failure_error_text(
+    mcp_server: object, guest: bool, expected: str
+) -> None:
+    """A permalink storage failure reports Superset's message to a signed-in
+    user and the generic message to an embedded guest."""
+    from superset.dashboards.permalink.exceptions import (
+        DashboardPermalinkCreateFailedError,
+    )
+
+    with (
+        patch(DAO_GET, return_value=_mock_dashboard([TIME_FILTER])),
+        patch(CREATE_PERMALINK) as create,
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ),
+    ):
+        create.return_value.run.side_effect = DashboardPermalinkCreateFailedError(
+            _LEAK_MARKER
+        )
+        result, notifications, error = await _call_with_notifications(
+            mcp_server,
+            {
+                "dashboard_id": 1,
+                "filters": [
+                    {"filter_name_or_id": "Time Range", "time_range": "Last day"}
+                ],
+            },
+        )
+    assert error is None
+    assert result is not None
+    assert result["error"].startswith(
+        f"Failed to store the filtered dashboard state: {expected}"
+    )
+    assert result["permalink_key"] is None
+    assert any(
+        "Failed to store the filtered dashboard state" in note for note in notifications
+    )
+    if guest:
+        assert _LEAK_MARKER not in json.dumps(result)
+        assert all(_LEAK_MARKER not in note for note in notifications)
+
+
+@pytest.mark.asyncio
+async def test_unexpected_error_text_is_not_sent_to_client(
+    mcp_server: object,
+) -> None:
+    """An unexpected failure is re-raised without notifying its text."""
+    with patch(DAO_GET, side_effect=RuntimeError(_LEAK_MARKER)):
+        _, notifications, error = await _call_with_notifications(
+            mcp_server,
+            {
+                "dashboard_id": 1,
+                "filters": [{"filter_name_or_id": "Region", "values": ["EMEA"]}],
+            },
+        )
+    assert error is not None
+    assert any(
+        "Unexpected error applying dashboard filters" in note for note in notifications
+    )
+    assert all(_LEAK_MARKER not in note for note in notifications)
+
+
+@pytest.mark.parametrize("narrowed", [False, True])
+@pytest.mark.asyncio
+async def test_missing_selection_refreshes_complete_cached_values(
+    mcp_server: object, data_cache: _FakeDataCache, narrowed: bool
+) -> None:
+    """Both the initial list and a cached search retry newly available values."""
+    dataset = _mock_values_dataset(["APAC", "EMEA", "Oceania"])
+    with patch.dict(current_app.config, FILTER_SELECT_ROW_LIMIT=2 if narrowed else 100):
+        data_cache.set(_column_values_key(dataset), ["APAC", "EMEA"], timeout=300)
+        if narrowed:
+            data_cache.set(_column_values_key(dataset, q="Ocean"), [], timeout=60)
+        data = await _apply_region(mcp_server, ["Oceania"], dataset, {})
+
+    assert data["error"] is None
+    assert data["applied_filters"][0]["values"] == ["Oceania"]
+    dataset.values_for_column.assert_called_once()
+    assert dataset.values_for_column.call_args.kwargs["search"] == (
+        "Ocean" if narrowed else None
+    )
+
+
+@pytest.mark.parametrize(
+    ("expected", "cached", "limit", "reads"),
+    [
+        ([], ["APAC"], 10, 0),
+        (["apac"], ["APAC"], 10, 0),
+        (["EMEA"], ["APAC"], 1, 0),
+        (["EMEA"], ["APAC"], 10, 1),
+        (["LATAM"], ["APAC"], 10, 1),
+    ],
+)
+def test_column_values_refresh_is_conditional(
+    data_cache: _FakeDataCache,
+    expected: list[str],
+    cached: list[str],
+    limit: int,
+    reads: int,
+) -> None:
+    """Only a missing expected value in a complete cached list triggers a read."""
+    from superset.mcp_service.dashboard.tool.apply_dashboard_filters import (
+        _column_values,
+    )
+
+    dataset = _mock_values_dataset(["APAC", "EMEA"])
+    with patch.dict(current_app.config, FILTER_SELECT_ROW_LIMIT=limit):
+        data_cache.set(_column_values_key(dataset), cached, timeout=300)
+        result = _column_values(dataset, "region", expected=expected)
+    assert dataset.values_for_column.call_count == reads
+    assert result == (
+        (["APAC", "EMEA"], True) if reads else (cached, len(cached) < limit)
+    )
+
+
+def test_column_values_default_reuses_cache(data_cache: _FakeDataCache) -> None:
+    """Omitting expected selections preserves the ordinary cached read."""
+    from superset.mcp_service.dashboard.tool.apply_dashboard_filters import (
+        _column_values,
+    )
+
+    dataset = _mock_values_dataset(["APAC", "EMEA"])
+    data_cache.set(_column_values_key(dataset), ["APAC"], timeout=300)
+    assert _column_values(dataset, "region") == (["APAC"], True)
+    dataset.values_for_column.assert_not_called()
+
+
+def test_column_values_explicit_force_bypasses_cache(
+    data_cache: _FakeDataCache,
+) -> None:
+    """A forced read refreshes once even when the requested value stays absent."""
+    from superset.mcp_service.dashboard.tool.apply_dashboard_filters import (
+        _column_values,
+    )
+
+    dataset = _mock_values_dataset(["APAC"])
+    data_cache.set(_column_values_key(dataset), [], timeout=300)
+    assert _column_values(dataset, "region", expected=["EMEA"], force=True) == (
+        ["APAC"],
+        True,
+    )
+    dataset.values_for_column.assert_called_once()
+    assert data_cache.entries[_column_values_key(dataset)] == ["APAC"]
+
+
+def test_column_values_cache_miss_does_not_retry(data_cache: _FakeDataCache) -> None:
+    """A fresh complete result can establish absence without a second query."""
+    from superset.mcp_service.dashboard.tool.apply_dashboard_filters import (
+        _column_values,
+    )
+
+    dataset = _mock_values_dataset(["APAC"])
+    assert _column_values(dataset, "region", expected=["EMEA"]) == (["APAC"], True)
+    dataset.values_for_column.assert_called_once()
+
+
+@pytest.mark.parametrize("narrowed", [False, True])
+@pytest.mark.asyncio
+async def test_repeated_invalid_selection_refreshes_once_per_window(
+    mcp_server: object, data_cache: _FakeDataCache, narrowed: bool
+) -> None:
+    """Repeated typos reuse a complete denial, including narrowed searches."""
+    dataset = _mock_values_dataset(["APAC"])
+    with patch.dict(current_app.config, FILTER_SELECT_ROW_LIMIT=1 if narrowed else 100):
+        data_cache.set(_column_values_key(dataset), ["APAC"], timeout=300)
+        if narrowed:
+            data_cache.set(_column_values_key(dataset, q="LATAM"), [], timeout=60)
+        for _ in range(5):
+            data = await _apply_region(mcp_server, ["LATAM"], dataset, {})
+            assert "has no value 'LATAM'" in data["error"]
+    assert dataset.values_for_column.call_count == 1
+
+
+@pytest.mark.parametrize("narrowed", [False, True])
+@pytest.mark.parametrize("oauth", [False, True])
+@pytest.mark.asyncio
+async def test_failed_refresh_preserves_cached_denial(
+    mcp_server: object, data_cache: _FakeDataCache, narrowed: bool, oauth: bool
+) -> None:
+    """An optional refresh failure cannot discard a complete cached denial."""
+    from superset.exceptions import OAuth2RedirectError
+
+    dataset = _mock_values_dataset(["APAC"])
+    dataset.values_for_column.side_effect = (
+        OAuth2RedirectError("https://example.invalid", "tab", "https://example.invalid")
+        if oauth
+        else RuntimeError("offline")
+    )
+    with patch.dict(current_app.config, FILTER_SELECT_ROW_LIMIT=1 if narrowed else 100):
+        data_cache.set(_column_values_key(dataset), ["APAC"], timeout=300)
+        if narrowed:
+            data_cache.set(_column_values_key(dataset, q="LATAM"), [], timeout=60)
+        for _ in range(2):
+            data = await _apply_region(mcp_server, ["LATAM"], dataset, {})
+            assert "has no value 'LATAM'" in data["error"]
+    assert dataset.values_for_column.call_count == 1
+
+
+def test_column_values_refresh_window_expires(data_cache: _FakeDataCache) -> None:
+    """The refresh marker uses the search TTL and permits a later retry."""
+    from superset.datasource.api import SEARCH_CACHE_TIMEOUT
+    from superset.mcp_service.dashboard.tool.apply_dashboard_filters import (
+        _column_values,
+    )
+
+    dataset = _mock_values_dataset(["APAC"])
+    data_cache.set(_column_values_key(dataset), ["APAC"], timeout=300)
+    for _ in range(2):
+        assert _column_values(dataset, "region", expected=["LATAM"]) == (["APAC"], True)
+    assert dataset.values_for_column.call_count == 1
+    marker = "col_values_refreshed:" + _column_values_key(dataset)
+    assert data_cache.timeouts[marker] == SEARCH_CACHE_TIMEOUT
+    del data_cache.entries[marker]  # Simulate expiration without a wall-clock sleep.
+    assert _column_values(dataset, "region", expected=["LATAM"]) == (["APAC"], True)
+    assert dataset.values_for_column.call_count == 2
+
+
+def test_column_values_initial_oauth_error_is_not_swallowed(
+    data_cache: _FakeDataCache,
+) -> None:
+    """Only optional refresh errors fall back; a first-read OAuth error propagates."""
+    from superset.exceptions import OAuth2RedirectError
+    from superset.mcp_service.dashboard.tool.apply_dashboard_filters import (
+        _column_values,
+    )
+
+    dataset = _mock_values_dataset(["APAC"])
+    error = OAuth2RedirectError(
+        "https://example.invalid", "tab", "https://example.invalid"
+    )
+    dataset.values_for_column.side_effect = error
+    with pytest.raises(OAuth2RedirectError) as raised:
+        _column_values(dataset, "region", expected=["LATAM"])
+    assert raised.value is error
+    assert not data_cache.entries
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.asyncio
+async def test_shared_search_term_refreshes_for_later_selection(
+    mcp_server: object, data_cache: _FakeDataCache, reverse: bool
+) -> None:
+    """A cached match for one selection cannot establish another's absence."""
+    dataset = _mock_values_dataset(["Oceania", "Oceanic"])
+    selections = ["Oceania", "Oceanic"]
+    if reverse:
+        selections.reverse()
+    with patch.dict(current_app.config, FILTER_SELECT_ROW_LIMIT=3):
+        data_cache.set(
+            _column_values_key(dataset), ["APAC", "EMEA", "LATAM"], timeout=300
+        )
+        data_cache.set(
+            _column_values_key(dataset, q="Ocean"), [selections[0]], timeout=60
+        )
+        data = await _apply_region(mcp_server, selections, dataset, {})
+
+    assert data["error"] is None
+    assert data["applied_filters"][0]["values"] == selections
+    dataset.values_for_column.assert_called_once()
+    assert dataset.values_for_column.call_args.kwargs["search"] == "Ocean"
+
+
+@pytest.mark.parametrize("fail_refresh", [False, True])
+@pytest.mark.asyncio
+async def test_shared_search_term_preserves_bounded_denial(
+    mcp_server: object, data_cache: _FakeDataCache, fail_refresh: bool
+) -> None:
+    """Shared-term misses retain complete evidence and share one refresh budget."""
+    dataset = _mock_values_dataset(["Oceania"])
+    if fail_refresh:
+        dataset.values_for_column.side_effect = RuntimeError("offline")
+    with patch.dict(current_app.config, FILTER_SELECT_ROW_LIMIT=3):
+        data_cache.set(
+            _column_values_key(dataset), ["APAC", "EMEA", "LATAM"], timeout=300
+        )
+        data_cache.set(_column_values_key(dataset, q="Ocean"), ["Oceania"], timeout=60)
+        for _ in range(2):
+            data = await _apply_region(
+                mcp_server, ["Oceania", "Oceanic", "Oceanski"], dataset, {}
+            )
+            assert "has no values 'Oceanic', 'Oceanski'" in data["error"]
+            assert data["applied_filters"] == []
+    dataset.values_for_column.assert_called_once()

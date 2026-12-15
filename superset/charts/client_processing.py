@@ -26,7 +26,8 @@ In order to do that, we reproduce the post-processing in Python for these chart 
 
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from csv import QUOTE_NONE
 from decimal import Decimal
 from functools import partial
 from io import BytesIO, StringIO
@@ -516,6 +517,41 @@ def _apply_show_values_as(  # pylint: disable=too-many-arguments
     return numeric / denominator.replace(0, np.nan)
 
 
+def _holds_text_or_objects(dtype: Any) -> bool:
+    """
+    Whether a metric column can hold non-numeric literals.
+
+    pandas 3 stores a column of plain strings with the dedicated ``str`` dtype
+    instead of ``object``, so an object-only check misses an all-text metric
+    column and its values get concatenated instead of summed.
+    """
+    return pd.api.types.is_object_dtype(dtype) or isinstance(dtype, pd.StringDtype)
+
+
+def _numeric_guarded(
+    reducer: Callable[[pd.Series], Any],
+) -> Callable[[pd.Series], Any]:
+    """Wrap a numeric pivot reducer to tolerate a mixed-type metric column.
+
+    A metric cell can hold a non-numeric literal (e.g. a stray "NULL" string
+    from the source data) beside real numbers. A single-value group needs no
+    reduction and keeps that literal, the same as any other pass-through
+    value. A multi-value group that mixes types cannot be reduced
+    arithmetically -- pandas' object-dtype sum/min/max/etc. combines values
+    pairwise with +/</>, and raises as soon as a ``str`` meets a number
+    (``TypeError: can only concatenate str ... to str``). Coerce those groups
+    to numeric first, turning anything that doesn't parse into NaN, so the
+    aggregation behaves the way it would for an all-numeric column.
+    """
+
+    def reduce(series: pd.Series) -> Any:
+        if len(series) > 1 and _holds_text_or_objects(series.dtype):
+            series = pd.to_numeric(series, errors="coerce")
+        return reducer(series)
+
+    return reduce
+
+
 def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-statements, too-many-branches  # noqa: C901
     df: pd.DataFrame,
     rows: list[str],
@@ -576,11 +612,29 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
 
     # pivot data; we'll compute totals and subtotals later
     if rows or columns:
+        pivot_aggfunc: Any = pivot_v2_aggfunc_map[aggfunc]
+        if (
+            aggfunc not in _SERIES_ONLY_SUMMARY_REDUCERS
+            and aggfunc != CURRENCY_CONTEXT_AGGREGATION
+        ):
+            # Count/List Unique Values/First/Last and the currency-context
+            # pass all want the raw values, not a numeric reduction; guard
+            # only the aggfuncs that actually combine cells arithmetically,
+            # and only the metric columns that could hold a stray
+            # non-numeric literal in the first place.
+            pivot_aggfunc = {
+                metric: (
+                    _numeric_guarded(pivot_aggfunc)
+                    if _holds_text_or_objects(df[metric].dtype)
+                    else pivot_aggfunc
+                )
+                for metric in metrics
+            }
         df = df.pivot_table(
             index=rows,
             columns=columns,
             values=metrics,
-            aggfunc=pivot_v2_aggfunc_map[aggfunc],
+            aggfunc=pivot_aggfunc,
             margins=False,
         )
     else:
@@ -1009,17 +1063,13 @@ def is_small_number(value: Any) -> bool:
     return abs(float(value)) < 1
 
 
-def configured_small_number_format(
-    config: dict[str, Any], applies: bool
-) -> Optional[str]:
+def configured_small_number_format(config: dict[str, Any]) -> Optional[str]:
     """
     The small-number format a column config sets, or ``None``.
 
-    ``applies`` is false for a chart that ignores the format. A cleared Select
-    leaves a blank string behind, which the browser treats as unset.
+    A cleared Select leaves a blank string behind, which the browser treats
+    as unset.
     """
-    if not applies:
-        return None
     return (config.get("d3SmallNumberFormat") or "").strip() or None
 
 
@@ -1819,12 +1869,9 @@ def table(
         df[currency_column].map(currency_context_value) if currency_column else None
     )
     column_config = form_data.get("column_config") or {}
-    # ``ColumnConfigControl`` offers the small-number format for both plugins,
-    # but the AG Grid table's cells are painted through ``valueFormatter``,
-    # which formats with the column's own formatter and never builds the
-    # small-number one the way ``formatColumnValue`` does. A report leaves that
-    # format alone rather than apply one the chart itself ignores.
-    applies_small_number_format = form_data.get("viz_type") != AG_GRID_TABLE
+    # ``ColumnConfigControl`` offers the small-number format for both table
+    # plugins, and both paint it for cells below one, so a report applies it
+    # the same way rather than leaving the format alone.
 
     def label_of(name: str) -> str:
         """Return the column label as it appears in ``df`` (verbose-renamed)."""
@@ -1926,9 +1973,7 @@ def table(
                 detected_currency,
                 row_currency_context,
                 fallback_to_detected=False,
-                small_d3_format=configured_small_number_format(
-                    own_config, applies_small_number_format
-                ),
+                small_d3_format=configured_small_number_format(own_config),
                 small_currency=own_config.get("currencyFormat"),
             )
             continue
@@ -1975,9 +2020,7 @@ def table(
         # The small-number format has no dataset-level counterpart, and the
         # browser pairs it with the column config's own currency rather than
         # the resolved one, so both come straight from ``config``.
-        small_number_format = configured_small_number_format(
-            config, applies_small_number_format
-        )
+        small_number_format = configured_small_number_format(config)
 
         is_number = pd.api.types.is_numeric_dtype(df[column])
 
@@ -2039,8 +2082,54 @@ post_processors = {
 }
 
 
+def _write_excel_explore_export(
+    df: pd.DataFrame,
+    form_data: dict[str, Any],
+    viz_type: Optional[str],
+    include_index: bool,
+    number_format: Optional[str],
+    export_kwargs: Mapping[str, Any],
+    verbose_map: Optional[Mapping[str, Any]] = None,
+    datasource_data: Optional[Mapping[str, Any]] = None,
+) -> bytes:
+    """Write an Explore XLSX with formats, bars, and small-frame custom rules."""
+    from superset.utils.excel_conditional import write_explore_xlsx
+    from superset.utils.excel_display import attach_datasource_formats
+
+    merged = attach_datasource_formats(form_data, datasource_data)
+    if viz_type:
+        merged["viz_type"] = viz_type
+    return write_explore_xlsx(
+        df,
+        merged,
+        include_index=include_index,
+        number_format=number_format,
+        export_kwargs=export_kwargs,
+        verbose_map=verbose_map,
+    )
+
+
 def _is_default_index_column(series: pd.Series) -> bool:
     return series.tolist() == list(range(len(series)))
+
+
+def csv_read_options(csv_export_config: dict[str, Any]) -> dict[str, Any]:
+    """
+    The ``read_csv`` quoting options that parse a CSV written under ``CSV_EXPORT``.
+
+    ``QueryContextProcessor.get_data`` writes the CSV with every ``CSV_EXPORT``
+    key. A configured quote character has to be read with the same character, or
+    a quoted cell holding the separator splits. ``QUOTE_NONE`` quotes nothing,
+    and ``df_to_escaped_csv`` escapes the separator instead, so the reader quotes
+    nothing either and takes the configured ``escapechar``, or a backslash, as an
+    escape.
+    """
+    if csv_export_config.get("quoting") == QUOTE_NONE:
+        return {
+            "quoting": QUOTE_NONE,
+            "escapechar": csv_export_config.get("escapechar") or "\\",
+        }
+    return {"quotechar": csv_export_config.get("quotechar", '"')}
 
 
 def _read_excel_for_client_processing(
@@ -2150,13 +2239,8 @@ def apply_client_processing(  # noqa: C901
             # fetches its own JSON result rather than reading them off an
             # attachment.
             #
-            # Parsing anyway can only lose. ``read_csv`` below is handed ``sep``
-            # and ``decimal`` but not the ``quotechar``, ``quoting``,
-            # ``escapechar`` or ``lineterminator`` the writer took from
-            # ``CSV_EXPORT``, so under a custom quote a cell holding the
-            # separator splits: it raises ``ParserError`` and fails the report
-            # where the row is not the first, and where it is, the extra field
-            # is read as an index and the value lands in the wrong column. A
+            # Parsing anyway can only lose. A round trip through ``read_csv``
+            # and the writer below is not exact for every ``CSV_EXPORT``, and a
             # large workbook also spends seconds in ``read_excel`` for a frame
             # that is thrown away.
             continue
@@ -2201,6 +2285,7 @@ def apply_client_processing(  # noqa: C901
                 na_values=na_values,
                 sep=sep,
                 decimal=decimal,
+                **csv_read_options(csv_export_config),
             )
         elif query["result_format"] == ChartDataResultFormat.XLSX:
             df = _read_excel_for_client_processing(
@@ -2307,8 +2392,15 @@ def apply_client_processing(  # noqa: C901
             )
         elif query["result_format"] == ChartDataResultFormat.XLSX:
             excel.apply_column_types(processed_df, query["coltypes"])
-            query["data"] = excel.df_to_excel(
+            include_index = show_default_index
+            ds_data = datasource.data if datasource is not None else None
+            if not isinstance(ds_data, dict):
+                ds_data = None
+            query["data"] = _write_excel_explore_export(
                 processed_df,
+                form_data,
+                viz_type,
+                include_index,
                 # A percent mode leaves every cell a fraction. Excel can render
                 # those as percentages without turning them into text, so the
                 # workbook reads like the chart and still calculates.
@@ -2318,10 +2410,12 @@ def apply_client_processing(  # noqa: C901
                     and effective_show_values_as(form_data) is not None
                     else None
                 ),
-                **{
+                export_kwargs={
                     **current_app.config["EXCEL_EXPORT"],
-                    "index": show_default_index,
+                    "index": include_index,
                 },
+                verbose_map=ds_data.get("verbose_map") if ds_data else None,
+                datasource_data=ds_data,
             )
 
     return result

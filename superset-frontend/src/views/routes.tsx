@@ -102,6 +102,13 @@ const ExecutionLogList = lazyWithRetry(
     ),
 );
 
+const ExecutionLogHistory = lazyWithRetry(
+  () =>
+    import(
+      /* webpackChunkName: "ExecutionLogHistory" */ 'src/pages/ExecutionLogList/ExecutionLogHistory'
+    ),
+);
+
 const Chart = lazyWithRetry(
   () => import(/* webpackChunkName: "Chart" */ 'src/pages/Chart'),
 );
@@ -151,6 +158,14 @@ const RowLevelSecurityList = lazyWithRetry(
 
 const TaskList = lazyWithRetry(
   () => import(/* webpackChunkName: "TaskList" */ 'src/pages/TaskList'),
+);
+
+const CanvasList = lazyWithRetry(
+  () => import(/* webpackChunkName: "CanvasList" */ 'src/pages/CanvasList'),
+);
+
+const CanvasPage = lazyWithRetry(
+  () => import(/* webpackChunkName: "Canvas" */ 'src/pages/Canvas'),
 );
 
 const RolesList = lazyWithRetry(
@@ -269,6 +284,7 @@ export const routes: Routes = [
     Component: AlertReportList,
     props: { isReportEnabled: true },
   },
+  { path: RoutePaths.ALERT_LOG_HISTORY, Component: ExecutionLogHistory },
   { path: RoutePaths.ALERT_LOG, Component: ExecutionLogList },
   {
     path: RoutePaths.REPORT_LOG,
@@ -289,6 +305,13 @@ export const routes: Routes = [
 if (isFeatureEnabled(FeatureFlag.TaggingSystem)) {
   routes.push({ path: RoutePaths.ALL_ENTITIES, Component: AllEntities });
   routes.push({ path: RoutePaths.TAGS, Component: Tags });
+}
+
+if (isFeatureEnabled(FeatureFlag.Canvas)) {
+  routes.push(
+    { path: RoutePaths.CANVAS_LIST, Component: CanvasList },
+    { path: RoutePaths.CANVAS, Component: CanvasPage },
+  );
 }
 
 // Recently-Archived view — gated by the soft-delete feature (T007).

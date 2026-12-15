@@ -695,7 +695,7 @@ def _execute_sql_statements(
 
     # Serialization and backend writes can outlive this check. Publication
     # uses a guarded write even if the target mutation already committed.
-    total_execution_time_ms = (now_as_float() - execution_start_time) * 1000
+    total_execution_time_ms = now_as_float() - execution_start_time
     _finalize_successful_query(
         query, original_script, execution_results, payload, total_execution_time_ms
     )

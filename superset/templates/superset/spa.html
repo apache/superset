@@ -116,13 +116,28 @@
 
     {% block head_js %}
       {% include "head_custom_extra.html" %}
+      {# A service worker script must be same-origin with the page, so register
+         it from the app origin (`application_root_rstrip`), never from
+         `assets_prefix`, which may point at a CDN. No `scope` is passed, so
+         the scope remains the script's directory (`<root>/static/`).
+
+         Registration failure here is non-fatal: the `.catch` means it is
+         already handled, and the app works fine without an active service
+         worker (it is purely a progressive enhancement for offline/caching).
+         A common, environment-specific cause is an intermediary (reverse
+         proxy / load balancer / edge redirect rule) issuing a 3xx for this
+         exact path, which browsers reject for service worker scripts
+         (`SecurityError: ... script resource is behind a redirect`) -
+         that's an infra condition, not a page bug, so this logs at `warn`
+         rather than `error` to avoid paging on something already gracefully
+         handled. #}
       <script nonce="{{ macros.get_nonce() }}">
         if ('serviceWorker' in navigator) {
           window.addEventListener('load', function() {
             navigator.serviceWorker
-              .register('{{ assets_prefix }}/static/service-worker.js')
+              .register('{{ application_root_rstrip }}/static/service-worker.js')
               .catch(function(err) {
-                console.error('Service Worker registration failed:', err);
+                console.warn('Service Worker registration failed:', err);
               });
           });
         }

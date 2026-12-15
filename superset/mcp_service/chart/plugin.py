@@ -198,6 +198,16 @@ class ChartTypePlugin(Protocol):
         """
         ...
 
+    def nested_metric_paths(
+        self, form_data: Mapping[str, Any]
+    ) -> list[tuple[str, ...]]:
+        """Expose plugin-owned native metric controls outside shared query aliases."""
+        ...
+
+    def encode_metric_replacement(self, path: tuple[str, ...], metric: Any) -> Any:
+        """Encode a replacement for a plugin-owned native metric path."""
+        ...
+
     def normalize_column_refs(
         self,
         config: Any,
@@ -449,6 +459,10 @@ class ChartTypePlugin(Protocol):
         """Complete a partial update config from the saved form_data."""
         ...
 
+    def prepare_update_mapping(self, config: Any) -> Any:
+        """Separate merge-only instructions from a same-type config's fresh mapping."""
+        ...
+
     def merge_update_form_data(
         self,
         existing_form_data: dict[str, Any],
@@ -596,6 +610,16 @@ class BaseChartPlugin:
     ) -> ChartGenerationError | None:
         return None
 
+    def nested_metric_paths(
+        self, form_data: Mapping[str, Any]
+    ) -> list[tuple[str, ...]]:
+        """Shared top-level aliases cover plugins without nested metric controls."""
+        return []
+
+    def encode_metric_replacement(self, path: tuple[str, ...], metric: Any) -> Any:
+        """Ordinary native metric slots store the metric directly."""
+        return metric
+
     def normalize_column_refs(
         self,
         config: Any,
@@ -692,6 +716,10 @@ class BaseChartPlugin:
         *,
         dataset_rebind: bool,
     ) -> Any:
+        return config
+
+    def prepare_update_mapping(self, config: Any) -> Any:
+        """Keep ordinary configs unchanged before mapping a same-type update."""
         return config
 
     def merge_update_form_data(

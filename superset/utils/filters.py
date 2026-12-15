@@ -17,6 +17,8 @@
 from typing import Any, Callable, Optional, TYPE_CHECKING, Union
 
 from flask_appbuilder import Model
+from flask_appbuilder.models.filters import BaseFilter
+from flask_babel import lazy_gettext
 from sqlalchemy import and_, exists, false, or_, select, true
 from sqlalchemy.sql.elements import BooleanClauseList, ColumnElement
 
@@ -71,8 +73,8 @@ def table_backed_slice_join(
     single authoritative definition of the type constraint shared by the
     dashboard and chart list filters: a bare id join can bind a chart on
     another datasource type (e.g. a semantic view) to an unrelated table
-    sharing its numeric id — the id-collision class behind SC-111233 and
-    SC-119500 — so the join must always be qualified by ``datasource_type``.
+    sharing its numeric id, so the join must always be qualified by
+    ``datasource_type``.
     """
     # pylint: disable=import-outside-toplevel
     from superset.models.slice import Slice
@@ -115,7 +117,7 @@ def semantic_layer_grant_clause() -> "ColumnElement[bool]":
     """Grant clause admitting rows covered by a semantic-LAYER-level grant.
 
     A ``datasource_access`` grant on a semantic layer covers its views, as
-    ``SemanticView.raise_for_access`` enforces on the data path (sc-119501);
+    ``SemanticView.raise_for_access`` enforces on the data path;
     the list filters splice this clause into ``get_dataset_access_filters``.
     The datasource_access perms are fetched here and again inside that
     helper — an accepted cost: deduping would need the helper to accept
@@ -283,3 +285,35 @@ def is_excluded_by_extra_access(asset_kind: str, id_value: int) -> bool:
     return bool(
         db.session.execute(select(exists().where(excluded_id == id_value))).scalar()
     )
+
+
+class BaseAllTextFilter(BaseFilter):  # pylint: disable=too-few-public-methods
+    """
+    Global search for a list view: the term is matched with ILIKE against
+    every column from ``get_columns``, OR-ed.
+
+    Subclass it per resource, set ``arg_name`` and register it in the API's
+    ``search_filters``. Return columns of the listed model only: a to-many
+    join would repeat rows.
+    """
+
+    name = lazy_gettext("All Text")
+
+    def get_columns(self) -> list[ColumnElement[Any]]:
+        """The column expressions the search term is matched against."""
+        raise NotImplementedError
+
+    def apply(self, query: "Query", value: Any) -> "Query":
+        # pylint: disable=import-outside-toplevel
+        from superset.daos.base import _escape_like
+
+        # ``x ILIKE NULL`` matches no rows, so neither does ``None``.
+        if value is None:
+            return query.filter(false())
+        term = str(value).strip()
+        if not term:
+            return query
+        pattern = f"%{_escape_like(term)}%"
+        return query.filter(
+            or_(*(column.ilike(pattern, escape="\\") for column in self.get_columns()))
+        )

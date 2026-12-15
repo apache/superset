@@ -19,6 +19,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
+import { getClientErrorObject } from '@superset-ui/core';
 import { useListViewResource } from 'src/views/CRUD/hooks';
 import SubMenu, { SubMenuProps } from 'src/features/home/SubMenu';
 import { ActionsBar, ActionProps } from 'src/components/ListView/ActionsBar';
@@ -101,7 +102,7 @@ function UsersList({ user }: UsersListProps) {
   const loginCountStats = useMemo(() => {
     if (!users || users.length === 0) return { min: 0, max: 0 };
 
-    const loginCounts = users.map(user => user.login_count);
+    const loginCounts = users.map(user => user.login_count ?? 0);
     return {
       min: Math.min(...loginCounts),
       max: Math.max(...loginCounts),
@@ -110,7 +111,7 @@ function UsersList({ user }: UsersListProps) {
   const failLoginCountStats = useMemo(() => {
     if (!users || users.length === 0) return { min: 0, max: 0 };
 
-    const failLoginCounts = users.map(user => user.fail_login_count);
+    const failLoginCounts = users.map(user => user.fail_login_count ?? 0);
     return {
       min: Math.min(...failLoginCounts),
       max: Math.max(...failLoginCounts),
@@ -156,7 +157,8 @@ function UsersList({ user }: UsersListProps) {
       setUserCurrentlyDeleting(null);
       addSuccessToast(t('Deleted user: %s', username));
     } catch (error) {
-      addDangerToast(t('There was an issue deleting %s', username));
+      const { error: errMsg } = await getClientErrorObject(error);
+      addDangerToast(t('There was an issue deleting %s: %s', username, errMsg));
     }
   };
 
@@ -169,8 +171,11 @@ function UsersList({ user }: UsersListProps) {
           .then(() => {
             deletedUserNames.push(user.username);
           })
-          .catch(() => {
-            addDangerToast(t('Error deleting %s', user.username));
+          .catch(async error => {
+            const { error: errMsg } = await getClientErrorObject(error);
+            addDangerToast(
+              t('There was an issue deleting %s: %s', user.username, errMsg),
+            );
           }),
       ),
     )
@@ -398,32 +403,15 @@ function UsersList({ user }: UsersListProps) {
   const filters: ListViewFilters = useMemo(
     () => [
       {
-        Header: t('First name'),
-        key: 'first_name',
-        id: 'first_name',
-        input: 'search',
-        operator: ListViewFilterOperator.Contains,
-      },
-      {
-        Header: t('Last name'),
-        key: 'last_name',
-        id: 'last_name',
-        input: 'search',
-        operator: ListViewFilterOperator.Contains,
-      },
-      {
-        Header: t('Username'),
-        key: 'username',
+        Header: t('Search'),
+        key: 'search',
         id: 'username',
         input: 'search',
-        operator: ListViewFilterOperator.Contains,
-      },
-      {
-        Header: t('Email'),
-        key: 'email',
-        id: 'email',
-        input: 'search',
-        operator: ListViewFilterOperator.Contains,
+        operator: ListViewFilterOperator.UserAllText,
+        placeholder: t('Search users'),
+        toolTipDescription: t(
+          'Searches first name, last name, username and email',
+        ),
       },
       {
         Header: t('Is active?'),

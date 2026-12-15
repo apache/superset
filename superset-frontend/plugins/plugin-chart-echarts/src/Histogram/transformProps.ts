@@ -30,21 +30,23 @@ import {
   tooltipHtml,
   tooltipMarker,
 } from '@superset-ui/core';
+import { t } from '@apache-superset/core/translation';
 import { HistogramChartProps, HistogramTransformedProps } from './types';
 import { LegendOrientation, LegendType, Refs } from '../types';
 import { defaultGrid, defaultYAxis } from '../defaults';
 import { OpacityEnum } from '../constants';
 import {
+  calculateLowerLogTick,
   getColtypesMapping,
   getLegendProps,
   getLegendScrollDataIndex,
 } from '../utils/series';
 import { getDefaultTooltip } from '../utils/tooltip';
 import { getPercentFormatter } from '../utils/formatters';
+import { getSelectedCrossFilterKeys } from '../utils/crossFilter';
 import {
   HistogramBin,
   getHistogramCrossFilterKey,
-  getSelectedHistogramKeys,
   parseBinKey,
 } from './crossFilter';
 
@@ -85,11 +87,12 @@ export default function transformProps(
     xAxisTitle,
     yAxisTitle,
     yAxisFormat,
+    yAxisLogScale,
   } = formData;
   const queryData = queriesData[0] ?? { data: [] };
   const data = queryData.data ?? [];
   const coltypeMapping = getColtypesMapping(queryData);
-  const selectedKeys = getSelectedHistogramKeys(filterState?.selectedValues);
+  const selectedKeys = getSelectedCrossFilterKeys(filterState?.selectedValues);
   const colorFn = CategoricalColorNamespace.getScale(colorScheme);
 
   const formatter = (format: string) =>
@@ -105,7 +108,7 @@ export default function transformProps(
 
   const percentFormatter = getPercentFormatter(NumberFormats.PERCENT_2_POINT);
   const groupbySet = new Set(groupby.map(getColumnLabel));
-  const firstRow = data[0];
+  const [firstRow] = data;
   const binKeys = firstRow
     ? Object.keys(firstRow).filter(
         key => !groupbySet.has(key) && parseBinKey(key) !== undefined,
@@ -174,6 +177,28 @@ export default function transformProps(
     };
   });
 
+  // Log axes only render strictly positive values and start bars at 1 by
+  // default, so anchor both the axis minimum and the bar baseline strictly
+  // below the smallest positive bin value (normalized bins are fractions
+  // below 1, and a bin sitting on the baseline would have no height).
+  let yAxisLogMin: number | undefined;
+  if (yAxisLogScale) {
+    const minPositiveValue = rows.reduce(
+      (min, { datum }) =>
+        binKeys.reduce((rowMin, key) => {
+          const value = datum[key];
+          return typeof value === 'number' && value > 0
+            ? Math.min(rowMin, value)
+            : rowMin;
+        }, min),
+      Number.POSITIVE_INFINITY,
+    );
+    if (Number.isFinite(minPositiveValue)) {
+      const lowerTick = calculateLowerLogTick(minPositiveValue);
+      yAxisLogMin = lowerTick < minPositiveValue ? lowerTick : lowerTick / 10;
+    }
+  }
+
   const legendOptions = barSeries.map(series => series.name as string);
   if (isEmpty(legendState)) {
     legendOptions.forEach(legend => {
@@ -202,7 +227,7 @@ export default function transformProps(
           ),
         );
       }
-      const totalRow = ['Total', yAxisFormatter.format(total)];
+      const totalRow = [t('Total'), yAxisFormatter.format(total)];
       if (!normalize) {
         totalRow.push(percentFormatter.format(1));
       }
@@ -236,7 +261,11 @@ export default function transformProps(
       ...defaultYAxis,
       name: yAxisTitle,
       nameGap: normalize ? 55 : 40,
-      type: 'value',
+      type: yAxisLogScale ? 'log' : 'value',
+      ...(yAxisLogMin !== undefined && {
+        min: yAxisLogMin,
+        startValue: yAxisLogMin,
+      }),
       nameLocation: 'middle',
       axisLabel: {
         formatter: (value: number) => yAxisFormatter.format(value),
