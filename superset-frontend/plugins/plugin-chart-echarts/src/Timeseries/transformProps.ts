@@ -2388,6 +2388,10 @@ export default function transformProps(
     xAxisLabelRotation !== 0 &&
     !isHorizontal
   ) {
+    // Rotating the labels alone cannot separate them on a very narrow plot.
+    if (rightLegendWidth !== undefined && !showAllLabels) {
+      xAxis.axisLabel.hideOverlap = true;
+    }
     padding.right = Math.max(
       padding.right || 0,
       TIMESERIES_CONSTANTS.gridOffsetRight +
@@ -2395,6 +2399,15 @@ export default function transformProps(
           Math.abs(Math.sin((xAxisLabelRotation * Math.PI) / 180)) * 80,
         ),
     );
+  }
+
+  if (rightLegendWidth !== undefined) {
+    // ECharts stops moving the axis once the plot reaches its minimum
+    // width. Allow for the extra padding from rotated time labels, too.
+    const available = Math.max(0, width - padding.left - padding.right);
+    yAxis.axisLabel.width = Math.min(rightLegendWidth, available);
+    yAxis.axisLabel.overflow = 'truncate';
+    yAxis.tooltip = { show: true };
   }
 
   if (isHorizontal) {

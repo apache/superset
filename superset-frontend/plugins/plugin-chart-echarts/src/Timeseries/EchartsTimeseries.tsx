@@ -1005,11 +1005,21 @@ export default function EchartsTimeseries({
   const showSelectorControls = formData.showSelectorLegend !== false;
   const hasLegendControls = showSelectorControls || showHighlight;
   const legendOrientation = formData.legendOrientation ?? LegendOrientation.Top;
+  // On a constrained grid wide ticks can move the Y axis (and its
+  // title) to the right. Keep the selector row below the title.
+  const yAxis = Array.isArray(echartOptions.yAxis)
+    ? undefined
+    : (echartOptions.yAxis as YAxisComponentOption | undefined);
+  const rightHeaderHeight = formData.zoomable
+    ? TIMESERIES_CONSTANTS.legendRightTopOffset
+    : yAxis?.name && yAxis.nameLocation === 'end' && yAxis.axisLabel?.width
+      ? TIMESERIES_CONSTANTS.yAxisLabelTopOffset
+      : 0;
   const legendControlsTopOffset =
-    formData.zoomable &&
+    rightHeaderHeight &&
     hasLegendControls &&
     legendOrientation === LegendOrientation.Right
-      ? TIMESERIES_CONSTANTS.legendRightTopOffset + LEGEND_CONTROLS_VERTICAL_GAP
+      ? rightHeaderHeight + LEGEND_CONTROLS_VERTICAL_GAP
       : 0;
   const legendControlsRightOffset =
     formData.zoomable &&
@@ -1046,9 +1056,6 @@ export default function EchartsTimeseries({
       formData.zoomable,
     );
     // The right selector can be wider than the legend itself.
-    const yAxis = Array.isArray(options.yAxis)
-      ? undefined
-      : (options.yAxis as YAxisComponentOption | undefined);
     const titleRoom = Math.max(
       0,
       scrollLegendWidth - TIMESERIES_CONSTANTS.gridOffsetLeft,
@@ -1128,6 +1135,7 @@ export default function EchartsTimeseries({
     echartOptions,
     formData.zoomable,
     legendOrientation,
+    yAxis,
     legendControlsTopOffset,
     highlightActive,
     leftLegendHeight,
