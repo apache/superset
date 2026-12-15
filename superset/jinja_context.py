@@ -906,6 +906,8 @@ class ExtraCache:
 
 def _json_key(key: Any) -> str:
     """Return the string a dict key becomes after a JSON round-trip."""
+    if isinstance(key, str):
+        return key
     return next(iter(json.loads(json.dumps({key: None}))))
 
 
