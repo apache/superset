@@ -225,10 +225,20 @@ def render_and_authorize_sql(
     :raises SupersetSecurityException: If the user cannot access the SQL
     :raises jinja2.exceptions.TemplateError: If the template could not be rendered
     :raises SupersetParseError: If the SQL could not be parsed for the check
+    :raises SupersetTemplateException: If a template parameter is named ``sql``
     """
     # pylint: disable=import-outside-toplevel
     from superset import security_manager
+    from superset.exceptions import SupersetTemplateException
     from superset.jinja_context import get_template_processor
+
+    # ``process_template`` takes the template text as ``sql``, so a parameter
+    # of that name cannot be passed alongside it.
+    if "sql" in template_params:
+        raise SupersetTemplateException(
+            "Jinja2 template error: `sql` is a reserved name and cannot be used "
+            "as a template parameter"
+        )
 
     access_kwargs: dict[str, Any] = {
         "database": database,

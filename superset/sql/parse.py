@@ -4886,8 +4886,19 @@ def partition_macro_table(name: str) -> Table:
 
     :param name: The table name passed to the macro
     :returns: The table, as named
+    :raises SupersetParseError: If the name has more than three parts or an
+        empty part
     """
-    return Table(*[remove_quotes(part.strip()) for part in str(name).split(".")[::-1]])
+    parts = [part.strip() for part in str(name).split(".")]
+    if len(parts) > 3 or not all(parts):
+        raise SupersetParseError(
+            str(name),
+            message=(
+                f"Invalid table name {name!r} in a partition macro; expected "
+                "`[[catalog.]schema.]table`"
+            ),
+        )
+    return Table(*[remove_quotes(part) for part in parts[::-1]])
 
 
 # Jinja macros that execute statements against the analytical database when

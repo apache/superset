@@ -1440,9 +1440,10 @@ def test_to_datetime(
             "%Y-%m-%d",
             "unconverted data remains:  15:55:00",
         ),
+        (5, None, "to_datetime expects a string, got int"),
     ],
 )
-def test_to_datetime_raises(value: str, format: str | None, match: str) -> None:
+def test_to_datetime_raises(value: Any, format: str | None, match: str) -> None:
     """
     Test the ``to_datetime`` custom filter raises with an incorrect
     format.
@@ -1910,6 +1911,13 @@ def test_metric_macro_recursive_infinite(mocker: MockerFixture) -> None:
             ValueError,
             id="a-filter-given-a-value-it-cannot-read",
         ),
+        pytest.param(
+            "{{ 5|to_datetime }}", ValueError, id="a-filter-given-a-non-string"
+        ),
+        pytest.param('{{ "{a}".format() }}', KeyError, id="a-missing-format-key"),
+        pytest.param('{{ {"a": 1}.pop("b") }}', KeyError, id="a-missing-dict-key"),
+        pytest.param("{{ [].pop() }}", IndexError, id="an-empty-list"),
+        pytest.param("{{ 'a'.encode('nope') }}", LookupError, id="an-unknown-codec"),
     ],
 )
 def test_process_template_reports_an_expression_it_cannot_evaluate(

@@ -430,3 +430,43 @@ def test_render_and_authorize_sql_templating_off(app_context: None) -> None:
         )
 
     assert security_manager.raise_for_access.call_args.kwargs["rendered_sql"] == sql
+
+
+def test_render_and_authorize_sql_rejects_a_parameter_named_sql() -> None:
+    """
+    A template parameter named ``sql`` is refused as a template error instead
+    of colliding with the template text argument.
+    """
+    from superset.exceptions import SupersetTemplateException
+
+    database = mock.MagicMock()
+    with (
+        mock.patch("superset.security_manager") as security_manager,
+        mock.patch("superset.jinja_context.get_template_processor") as get_processor,
+        pytest.raises(SupersetTemplateException, match="reserved name"),
+    ):
+        render_and_authorize_sql(
+            database, "SELECT '{{ sql }}'", {"sql": "x"}, catalog=None, schema="main"
+        )
+
+    get_processor.return_value.process_template.assert_not_called()
+    security_manager.raise_for_access.assert_not_called()
+
+
+@pytest.mark.parametrize("name", ["a.b.c.d", ""])
+def test_render_and_authorize_sql_rejects_a_malformed_partition_table(
+    name: str, app_context: None
+) -> None:
+    """A malformed partition macro table name is a parse error."""
+    from superset.exceptions import SupersetParseError
+
+    database = _presto_database()
+    sql = "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('NAME') }}'"
+    sql = sql.replace("NAME", name)
+    with (
+        mock.patch("superset.security_manager"),
+        pytest.raises(SupersetParseError, match="Invalid table name"),
+    ):
+        render_and_authorize_sql(database, sql, {}, catalog=None, schema="main")
+
+    database.db_engine_spec.latest_partition.assert_not_called()

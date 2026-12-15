@@ -1028,9 +1028,13 @@ def to_datetime(
     :param value: the string to parse.
     :param format: the format to parse the string with.
     :returns: the parsed datetime object.
+    :raises ValueError: If the value is not a string or does not match the format
     """
     if not value:
         return None
+
+    if not isinstance(value, str):
+        raise ValueError(f"to_datetime expects a string, got {type(value).__name__}")
 
     # This value might come from a macro that could be including wrapping quotes
     value = value.strip("'\"")
@@ -1403,7 +1407,7 @@ class BaseTemplateProcessor:
             ):
                 raise UndefinedTemplateFunctionException(str(ex)) from ex
             raise
-        except (ArithmeticError, TypeError, ValueError) as ex:
+        except (ArithmeticError, LookupError, TypeError, ValueError) as ex:
             # Evaluating the template's own expressions can fail on the shape
             # of the values they are given, and such a failure is the
             # template's, not the server's. ``{{ ('abc'|int(default=none)) + 1
@@ -1414,10 +1418,12 @@ class BaseTemplateProcessor:
             # exception out of here is one no caller expects and every caller
             # passes on as a 500.
             #
-            # Only these three families are translated, because only they mean
-            # "an expression was given the wrong kind of value". A macro's own
-            # typed failure, jinja's own errors and the worker's time limit
-            # are none of them, so they keep their meaning and their status.
+            # Only these families are translated, because only they mean "an
+            # expression was given the wrong kind of value" (``LookupError``
+            # covers a missing key or index, as in ``{{ "{a}".format() }}``).
+            # A macro's own typed failure, jinja's own errors and the worker's
+            # time limit are none of them, so they keep their meaning and
+            # their status.
             error_msg = str(ex)
             exception_type = type(ex).__name__
 
