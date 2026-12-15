@@ -5863,6 +5863,29 @@ def test_resolve_denylist_schema_memoizes_across_expressions(
     query_aware.assert_called_once()
 
 
+def test_resolve_denylist_schema_invalid_jinja_raises_validation_error(
+    mocker: MockerFixture, database: Database
+) -> None:
+    """A Jinja syntax error hit while resolving the default schema surfaces as a
+    typed validation error rather than an unhandled ``TemplateSyntaxError``."""
+    from jinja2.exceptions import TemplateSyntaxError
+
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.exceptions import QueryObjectValidationError
+
+    mocker.patch.object(
+        database,
+        "get_default_schema_for_query",
+        side_effect=TemplateSyntaxError(
+            "expected token 'end of print statement', got 'such'", 1
+        ),
+    )
+    table = SqlaTable(database=database, schema=None, table_name="t")
+
+    with pytest.raises(QueryObjectValidationError, match="Error in jinja template"):
+        table._resolve_denylist_schema("SELECT {{ such bad }}")
+
+
 def test_resolve_denylist_schema_explicit_schema_skips_probe(
     mocker: MockerFixture, database: Database
 ) -> None:
