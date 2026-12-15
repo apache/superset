@@ -431,6 +431,9 @@ To explore metrics across all data sources (built-in datasets + external semanti
    - Use "view_id" when list_metrics returned source="external"
    - For external views, select current member IDs and pass semantic_selection_version
      from list_metrics when non-null. Never infer a version or upgrade saved title keys.
+   - For specific calendar dates (a named month, year or week), pass "start_date" and
+     "end_date" as the first and last days to include instead of "time_range": August
+     2025 is "2025-08-01" to "2025-08-31". An explicit time_range excludes its end.
 
 To progressively refine a query (compatible dimensions/metrics):
 - get_compatible_dimensions(request={{
@@ -947,13 +950,8 @@ warnings.filterwarnings(
 )
 
 
-# Import all MCP tools to register them with the mcp instance
-# NOTE: Always add new tool imports here when creating new MCP tools.
-# Tools use the @tool decorator from `superset-core` and register automatically
-# on import. Import prompts and resources to register them with the mcp instance
-# NOTE: Always add new prompt/resource imports here when creating new prompts/resources.
-# Prompts use @mcp.prompt decorators and resources use @mcp.resource decorators.
-# They register automatically on import, similar to tools.
+# Import new tools, prompts, and resources here so their decorators register them
+# with the MCP instance.
 import superset.mcp_service.chart.plugins  # noqa: F401, E402  — registers all chart type plugins
 from superset.mcp_service.annotation_layer.tool import (  # noqa: F401, E402
     get_annotation_layer_info,

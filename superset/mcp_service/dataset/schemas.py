@@ -54,7 +54,10 @@ from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
 )
-from superset.mcp_service.common.time_range_validation import validate_time_range
+from superset.mcp_service.common.time_range_validation import (
+    EXPLICIT_RANGE_EXAMPLE,
+    validate_time_range,
+)
 from superset.mcp_service.privacy import (
     filter_user_directory_fields,
     strip_user_directory_fields_from_schema,
@@ -1645,10 +1648,8 @@ class QueryDatasetRequest(QueryCacheControl):
             "Time range filter. Use Superset relative shorthands like "
             "'Last 7 days', 'Last month', 'Last year', 'Last quarter', "
             "'Current week', 'previous calendar year', or an ISO-8601 range "
-            "like '2024-01-01 : 2024-12-31'. Requires a temporal column "
-            "on the dataset. Bracket shorthands like '[year]' or "
-            "'[quarter]' are also accepted and normalized to the "
-            "equivalent 'Last <unit>' form."
+            f"like {EXPLICIT_RANGE_EXAMPLE}. Requires a temporal column "
+            "on the dataset. '[year]'-style shorthands mean 'Last <unit>'."
         ),
     )
     time_column: str | None = Field(

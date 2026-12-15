@@ -23,6 +23,7 @@ import {
   sections,
   ControlPanelsContainerProps,
   sharedControls,
+  sortBySelectedMetrics,
 } from '@superset-ui/chart-controls';
 
 import { DEFAULT_FORM_DATA } from './constants';
@@ -50,7 +51,12 @@ const config: ControlPanelConfig = {
         ['y'],
         ['adhoc_filters'],
         ['size'],
-        ['orderby'],
+        [
+          {
+            name: 'orderby',
+            override: sortBySelectedMetrics(['x', 'y', 'size']),
+          },
+        ],
         [
           {
             name: 'order_desc',
