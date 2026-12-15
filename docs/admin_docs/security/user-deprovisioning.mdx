@@ -11,6 +11,39 @@ The `users.deprovision` Celery task closes this gap. It deactivates (never delet
 
 The task is **not scheduled by default** and **runs in dry-run mode by default**.
 
+## Example and flow
+
+### Example
+
+1. Friday: an employee leaves. IT suspends their account in the identity provider.
+2. Superset does not know. Their user is still `active`, and their API key still returns data.
+3. The next `users.deprovision` run asks the provider. It answers "deprovisioned" for that email.
+4. In dry-run mode the run only logs the user id. Once dry-run is off, Superset sets `active = False`.
+5. From then on their session and API key are rejected.
+
+### Flow
+
+```mermaid
+flowchart TD
+    A[celery beat] --> B[users.deprovision]
+    B --> C["provider(emails) and/or inactivity rule"]
+    C --> D{"plan()"}
+    D -->|already inactive| S1[skip]
+    D -->|unknown to provider| S2[ignore]
+    D -->|excluded role| S3[report only]
+    D -->|match ratio too low or over cap| X[abort, change nothing, log error]
+    D -->|deprovisioned| E{dry run?}
+    E -->|yes| L[log user ids]
+    E -->|no| F[deactivate orphaned report schedules]
+    F --> G["active = False"]
+```
+
+| Departed user | Before | After |
+| --- | --- | --- |
+| Session | works | rejected |
+| API key | works | rejected |
+| Reports owned only by them | keep failing or running as them | deactivated |
+
 ## How it works
 
 1. Load all Superset users.
