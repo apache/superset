@@ -1592,6 +1592,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             "PG_TRY_ADVISORY_LOCK_SHARED",
             "PG_TRY_ADVISORY_XACT_LOCK",
             "PG_TRY_ADVISORY_XACT_LOCK_SHARED",
+            # pg_notify sends a notification that every session LISTENing on the
+            # channel observes, so the call changes shared state even though it
+            # reads like a SELECT.
+            "PG_NOTIFY",
         }
     )
 
