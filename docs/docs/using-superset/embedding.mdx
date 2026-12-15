@@ -205,7 +205,9 @@ superset revoke-guest-tokens
 ```
 
 The command increments the version stored in the metadata database, and tokens issued with a
-lower version are refused from then on. Tokens issued while the setting is off count as version
+lower version are refused from then on. A token request that is already in progress when the
+command runs can still come back with the old version; that token is refused right away, and the
+host application can request a new one. Tokens issued while the setting is off count as version
 0, so once the command has been run they are refused whenever the setting is on.
 
 Only tokens requested from `/api/v1/security/guest_token/` get the current version (the `rev`
