@@ -166,6 +166,20 @@ class TableChartPlugin(BaseChartPlugin):
                 if not col.get("aggregate") and not col.get("label"):
                     raw_column_names[original_name] = col["name"]
 
+        # Only raw tables use order_by_cols as physical column references.
+        sort_by = config_dict.get("sort_by")
+        if sort_by and (
+            config.query_mode == "raw"
+            or not any(col.is_metric for col in config.columns)
+        ):
+            get_physical = DatasetValidator.get_canonical_physical_column_name
+            for index, key in enumerate(sort_by):
+                if isinstance(key, str):
+                    sort_by[index] = get_physical(key, dataset_context) or key
+                elif not key.get("saved_metric"):
+                    name = key["column"]
+                    key["column"] = get_physical(name, dataset_context) or name
+
         DatasetValidator.normalize_filters(config_dict, dataset_context)
         normalized = TableChartConfig.model_validate(config_dict)
         if config.column_config is not None:

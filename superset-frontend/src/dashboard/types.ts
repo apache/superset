@@ -208,6 +208,7 @@ export type DashboardInfo = {
     positions?: JsonObject;
     filter_scopes?: JsonObject;
     async_mode?: AsyncModeOverride;
+    custom_time_presets?: string[];
   };
   crossFiltersEnabled: boolean;
   filterBarOrientation: FilterBarOrientation;
@@ -421,6 +422,7 @@ export enum MenuKeys {
   Share = 'share',
   ShareByEmail = 'share_by_email',
   CopyLink = 'copy_link',
+  CopyTabLink = 'copy_tab_link',
   Download = 'download',
   SaveModal = 'save_modal',
   RefreshDashboard = 'refresh_dashboard',

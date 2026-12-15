@@ -162,7 +162,12 @@ class ValidateDatabaseParametersCommand(BaseCommand):
                         ),
                         error_type=SupersetErrorType.CONNECTION_ACCESS_DENIED_ERROR,
                         level=ErrorLevel.ERROR,
-                        extra={"invalid": ["access_token"]},
+                        # Refused before any attempt: the client asks for
+                        # the token rather than reporting a failed connection.
+                        extra={
+                            "invalid": ["access_token"],
+                            "credential_required": "access_token",
+                        },
                     )
                 ]
             )
@@ -181,6 +186,9 @@ class ValidateDatabaseParametersCommand(BaseCommand):
                             ),
                             error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
                             level=ErrorLevel.ERROR,
+                            # Nothing was tried, so the client asks for the
+                            # password rather than reporting a failed attempt.
+                            extra={"credential_required": "password"},
                         )
                     ]
                 )
