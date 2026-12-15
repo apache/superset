@@ -1260,7 +1260,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
             return
         self._log_config_warning(
             "WEBSOCKET_ENABLE is on but WEBSOCKET_JWT_SECRET is the default "
-            "placeholder or shorter than 32 bytes.\n"
+            "placeholder or shorter than 32 characters.\n"
             "The default is publicly known; a weak secret lets an attacker forge "
             "channel tokens and subscribe to another user's private channel.\n"
             "Set a strong random value in superset_config.py:\n"
@@ -1519,7 +1519,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
                 # engine and leaves this one untouched — using it here
                 # silently discarded the isolation default for years,
                 # leaving MySQL deployments on InnoDB's REPEATABLE READ
-                # while this method logged the opposite (sc-120480).
+                # while this method logged the opposite.
                 db.engine.update_execution_options(
                     isolation_level=set_isolation_level_to
                 )

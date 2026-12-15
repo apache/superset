@@ -3623,7 +3623,7 @@ GLOBAL_ASYNC_QUERIES_DEFAULT = True
 # (derived from the authorized principal channel), and sends a fresh one on the
 # open socket before the current one expires. No credential rides the handshake
 # or the URL. Set a strong
-# random WEBSOCKET_JWT_SECRET (>= 32 bytes) in production.
+# random WEBSOCKET_JWT_SECRET (>= 32 characters) in production.
 # The websocket server can be configured with a previous validation secret
 # during rotations; the Flask app always mints new tickets with the current key.
 # The websocket server validates the signed ticket in-band and closes sockets
