@@ -382,11 +382,15 @@ def test_evidence_quality_and_unknown_are_not_negative_proof(
 
 
 @pytest.mark.parametrize(
-    ("current", "served"),
+    ("warm", "current", "served"),
     [
-        (CompatibilityEvidence("known", 5_000), "hit"),
-        (CompatibilityEvidence("known", 1_000), "hit"),
-        (CompatibilityEvidence("unknown", 5_000), "miss"),
+        ("known", CompatibilityEvidence("known", 5_000), "hit"),
+        ("known", CompatibilityEvidence("known", 1_000), "hit"),
+        ("partial", CompatibilityEvidence("partial", 5_000), "hit"),
+        ("known", CompatibilityEvidence("unknown", 5_000), "miss"),
+        # Same generation, different quality: the warm exclusions are not reused.
+        ("known", CompatibilityEvidence("partial", 5_000), "miss"),
+        ("partial", CompatibilityEvidence("known", 5_000), "miss"),
     ],
 )
 def test_cache_hit_is_bounded_by_current_evidence(
@@ -394,6 +398,7 @@ def test_cache_hit_is_bounded_by_current_evidence(
     full_api_access: None,
     mocker: MockerFixture,
     evidence_provider: tuple[MagicMock, MagicMock, SemanticView],
+    warm: str,
     current: CompatibilityEvidence,
     served: str,
 ) -> None:
@@ -404,7 +409,7 @@ def test_cache_hit_is_bounded_by_current_evidence(
     provider, cache, view = evidence_provider
     mocker.patch("superset.datasource.api.time.time", return_value=100.0)
     provider.get_compatibility_evidence.return_value = CompatibilityEvidence(
-        "known", 60_000
+        warm, 60_000
     )
     client.post("/api/v1/datasource/semantic_view/73/compatible", json={})
     assert 59 <= cache.set.call_args.kwargs["timeout"] <= 60
@@ -416,12 +421,13 @@ def test_cache_hit_is_bounded_by_current_evidence(
     assert response.status_code == 200
     assert response.json is not None
     evidence: dict[str, Any] = response.json["result"]["compatibility_evidence"]
+    assert evidence["quality"] == current.quality
     if served == "hit":
         assert provider.get_compatible_metrics.call_count == 1
         assert 0 < evidence["valid_for_ms"] <= current.valid_for_ms
     else:
         assert provider.get_compatible_metrics.call_count == 2
-        assert evidence["quality"] == "unknown"
+    if current.quality == "unknown":
         assert response.json["result"]["compatible_metrics"] == ["m"]
 
 

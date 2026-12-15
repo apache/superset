@@ -994,8 +994,10 @@ class DatasourceRestApi(BaseSupersetApi):
                     isinstance(cached_evidence, dict)
                     and cached_evidence.get("format_version") == 1
                     and cached_evidence.get("metadata_generation") == metadata_version
-                    and cached_evidence.get("quality") in ("known", "partial")
                     and evidence.quality in ("known", "partial")
+                    # Exclusions proven under one quality are not reused under
+                    # another, even within the same metadata generation.
+                    and cached_evidence.get("quality") == evidence.quality
                     and type(expires_at) in (int, float)
                     and type(cached_at) in (int, float)
                     and math.isfinite(expires_at)
