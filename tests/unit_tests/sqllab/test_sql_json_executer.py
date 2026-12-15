@@ -121,6 +121,55 @@ def test_execute_raises_500_when_any_error_is_error_level() -> None:
     assert excinfo.value.status == 500
 
 
+def test_execute_raises_422_for_invalid_sql_error() -> None:
+    """
+    A SupersetParseError (e.g. malformed Jinja in a SQL Lab query) surfaces
+    as INVALID_SQL_ERROR at ERROR level, but is a client mistake, not a
+    server fault -- it should be a 422, not a 500.
+    """
+    data = {
+        "status": QueryStatus.FAILED,
+        "errors": [
+            {
+                "message": "Error parsing near '{%' at line 1:2",
+                "error_type": "INVALID_SQL_ERROR",
+                "level": "error",
+                "extra": {},
+            },
+        ],
+    }
+    executor = _make_executor(data)
+
+    with pytest.raises(SupersetErrorsException) as excinfo:
+        executor.execute(_make_execution_context(), "SELECT 1", None)
+
+    assert excinfo.value.status == 422
+
+
+def test_execute_raises_422_for_syntax_error() -> None:
+    """
+    A SYNTAX_ERROR rich error is also a client mistake and should be a 422,
+    not a 500.
+    """
+    data = {
+        "status": QueryStatus.FAILED,
+        "errors": [
+            {
+                "message": "You have an error in your SQL syntax.",
+                "error_type": "SYNTAX_ERROR",
+                "level": "error",
+                "extra": {},
+            },
+        ],
+    }
+    executor = _make_executor(data)
+
+    with pytest.raises(SupersetErrorsException) as excinfo:
+        executor.execute(_make_execution_context(), "SELECT 1", None)
+
+    assert excinfo.value.status == 422
+
+
 def test_execute_raises_500_when_errors_are_mixed_warning_and_error() -> None:
     """
     A mix of WARNING and ERROR still surfaces as a 500: any ERROR wins.
