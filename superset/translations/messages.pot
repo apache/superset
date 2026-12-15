@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-15 12:28-0500\n"
+"POT-Creation-Date: 2026-12-15 17:43-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1828,6 +1828,9 @@ msgstr ""
 msgid "Alert name"
 msgstr ""
 
+msgid "Alert name is required"
+msgstr ""
+
 msgid "Alert on grace period"
 msgstr ""
 
@@ -2735,6 +2738,9 @@ msgstr ""
 
 #, python-format
 msgid "At least %(value)s"
+msgstr ""
+
+msgid "At least one editor is required"
 msgstr ""
 
 msgid "Athena work group to run queries against"
@@ -5387,6 +5393,9 @@ msgid "Data validation requires physical columns and a numeric partition key."
 msgstr ""
 
 msgid "DataFrame include at least one series"
+msgstr ""
+
+msgid "DataFrame must include at least one numeric series"
 msgstr ""
 
 msgid "DataFrame must include temporal column"
@@ -12803,6 +12812,9 @@ msgid "Report minimum interval"
 msgstr ""
 
 msgid "Report name"
+msgstr ""
+
+msgid "Report name is required"
 msgstr ""
 
 msgid "Report not yet run"
