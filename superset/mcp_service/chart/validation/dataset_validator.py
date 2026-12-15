@@ -325,6 +325,26 @@ class DatasetValidator:
         return resolve_exact_first_casefold(reference, candidates, metadata_entry_name)
 
     @staticmethod
+    def _resolve_column_entry(
+        reference: str, columns: list[dict[str, Any]]
+    ) -> tuple[dict[str, Any] | None, list[str]]:
+        """Try the literal column name before interpreting identifier delimiters."""
+        column, ambiguous = DatasetValidator._resolve_metadata_entry(reference, columns)
+        if column is not None or ambiguous:
+            return column, ambiguous
+
+        closing = {'"': '"', "[": "]"}.get(reference[:1])
+        if closing is None or not reference.endswith(closing):
+            return None, []
+        inner = reference[1:-1]
+        # An unescaped closing delimiter ends the identifier (e.g. [a].[b]).
+        if not inner or closing in inner.replace(closing * 2, ""):
+            return None, []
+        return DatasetValidator._resolve_metadata_entry(
+            inner.replace(closing * 2, closing), columns
+        )
+
+    @staticmethod
     def _ambiguous_reference_error(
         reference: str, matches: list[str], reference_kind: str | None = None
     ) -> ChartGenerationError:
@@ -482,11 +502,8 @@ class DatasetValidator:
             *(getattr(config, "filters_secondary", None) or []),
         ]
         for filter_ in filters:
-            candidates = list(dataset_context.available_columns)
-            match, ambiguous = resolve_exact_first_casefold(
-                filter_.column,
-                candidates,
-                metadata_entry_name,
+            match, ambiguous = DatasetValidator._resolve_column_entry(
+                filter_.column, dataset_context.available_columns
             )
             if ambiguous:
                 return DatasetValidator._ambiguous_reference_error(
@@ -549,7 +566,7 @@ class DatasetValidator:
         if not temporal_column:
             return None
 
-        matching_column, ambiguous_matches = DatasetValidator._resolve_metadata_entry(
+        matching_column, ambiguous_matches = DatasetValidator._resolve_column_entry(
             temporal_column, dataset_context.available_columns
         )
         if ambiguous_matches:
@@ -610,7 +627,7 @@ class DatasetValidator:
             if col_ref.name is None:
                 # Should be unreachable per validate_metric_shape; defensive.
                 continue
-            column, _column_ambiguity = DatasetValidator._resolve_metadata_entry(
+            column, _column_ambiguity = DatasetValidator._resolve_column_entry(
                 col_ref.name, dataset_context.available_columns
             )
             if column is not None:
@@ -817,14 +834,14 @@ class DatasetValidator:
         for ref in column_refs:
             if ref.sql_expression or not ref.name:
                 continue
-            candidates = (
-                dataset_context.available_metrics
-                if ref.saved_metric
-                else dataset_context.available_columns
-            )
-            _entry, folded_matches = DatasetValidator._resolve_metadata_entry(
-                ref.name, candidates
-            )
+            if ref.saved_metric:
+                _, folded_matches = DatasetValidator._resolve_metadata_entry(
+                    ref.name, dataset_context.available_metrics
+                )
+            else:
+                _, folded_matches = DatasetValidator._resolve_column_entry(
+                    ref.name, dataset_context.available_columns
+                )
             if len(folded_matches) <= 1:
                 continue
             return DatasetValidator._ambiguous_reference_error(
@@ -833,6 +850,20 @@ class DatasetValidator:
                 "saved metric" if ref.saved_metric else "physical column",
             )
         return None
+
+    @staticmethod
+    def get_canonical_physical_column_name(
+        column_name: str, dataset_context: DatasetContext
+    ) -> str | None:
+        """Return the physical column's dataset spelling, or None if it is missing."""
+        column, matches = DatasetValidator._resolve_column_entry(
+            column_name, dataset_context.available_columns
+        )
+        if matches:
+            raise AmbiguousDatasetReferenceError(
+                column_name, matches, "physical column"
+            )
+        return str(column["name"]) if column is not None else None
 
     @staticmethod
     def get_canonical_column_name(
@@ -859,15 +890,11 @@ class DatasetValidator:
         # physical role from a unique casefold column (for example physical
         # ``Sales`` plus saved metric ``sales``). Physical roles must finish
         # column resolution before the compatibility metric fallback begins.
-        column, folded_matches = DatasetValidator._resolve_metadata_entry(
-            column_name, dataset_context.available_columns
+        physical_name = DatasetValidator.get_canonical_physical_column_name(
+            column_name, dataset_context
         )
-        if column is not None:
-            return str(column["name"])
-        if folded_matches:
-            raise AmbiguousDatasetReferenceError(
-                column_name, folded_matches, "physical column"
-            )
+        if physical_name is not None:
+            return physical_name
 
         # This helper predates explicit saved-metric roles, so retain its
         # column-then-metric compatibility fallback only when no physical
@@ -1253,7 +1280,7 @@ class DatasetValidator:
                 # Should be unreachable per validate_metric_shape; defensive.
                 continue
 
-            col_info, ambiguous_matches = DatasetValidator._resolve_metadata_entry(
+            col_info, ambiguous_matches = DatasetValidator._resolve_column_entry(
                 col_ref.name, dataset_context.available_columns
             )
             if ambiguous_matches:
