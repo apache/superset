@@ -183,6 +183,7 @@ const Row = memo((props: RowProps) => {
   const [isFocused, setIsFocused] = useState(false);
   const [isInView, setIsInView] = useState(false);
   const [hoverMenuHovered, setHoverMenuHovered] = useState(false);
+  const [containDragPreview, setContainDragPreview] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const isComponentVisibleRef = useRef(isComponentVisible);
 
@@ -349,7 +350,11 @@ const Row = memo((props: RowProps) => {
             innerRef={dragSourceRef}
             position="left"
           >
-            <DragHandle position="left" />
+            <DragHandle
+              position="left"
+              onMouseEnter={() => setContainDragPreview(true)}
+              onMouseLeave={() => setContainDragPreview(false)}
+            />
             <DeleteComponentButton onDelete={handleDeleteComponent} />
             <IconButton
               onClick={() => handleChangeFocus(true)}
@@ -506,9 +511,15 @@ const Row = memo((props: RowProps) => {
       depth={depth}
       onDrop={handleComponentDrop}
       editMode={editMode}
-      // Present before dragstart. Omitted in view mode so this transform
-      // does not become a containing block for position:fixed descendants.
-      className={editMode ? 'dragdroppable--contain-preview' : undefined}
+      // On only while the pointer is on the drag handle, so the transform
+      // is already on this node before dragstart. Off the rest of the time
+      // so the settings menu is not trapped, and off in view mode so this
+      // is not a containing block for position:fixed descendants.
+      className={
+        editMode && containDragPreview
+          ? 'dragdroppable--contain-preview'
+          : undefined
+      }
     >
       {renderChild}
     </Draggable>

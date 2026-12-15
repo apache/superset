@@ -200,14 +200,22 @@ test('should render a Draggable', () => {
   expect(queryByTestId('mock-droppable')).not.toBeInTheDocument();
 });
 
-test('should bound the row drag preview only while editing', () => {
+test('should bound the row drag preview only while the drag handle is hovered', () => {
   const editing = setup({
     component: rowWithoutChildren,
     editMode: true,
   });
-  expect(
-    editing.container.querySelector('[data-test="mock-draggable"]'),
-  ).toHaveClass('dragdroppable--contain-preview');
+  const draggable = editing.container.querySelector(
+    '[data-test="mock-draggable"]',
+  );
+  expect(draggable).not.toHaveClass('dragdroppable--contain-preview');
+
+  const handle = editing.getByTestId('drag-handle');
+  fireEvent.mouseEnter(handle);
+  expect(draggable).toHaveClass('dragdroppable--contain-preview');
+
+  fireEvent.mouseLeave(handle);
+  expect(draggable).not.toHaveClass('dragdroppable--contain-preview');
 
   const viewing = setup({ component: rowWithoutChildren });
   expect(
