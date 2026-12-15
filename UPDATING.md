@@ -174,7 +174,11 @@ assists people when migrating to a new version.
     from the rule.
   - Adding a link requires `can_write` on Row Level Security (Admin only by
     default) and access to the dataset and to the rule's other datasets.
-    Re-importing a dataset that is already linked needs neither.
+    Re-importing a dataset that is already linked needs neither. A user
+    without `can_write` on Row Level Security gets the same refusal (HTTP 403)
+    for a named rule that does not exist as for one that has to be linked, so
+    the rule names on an instance cannot be probed through imports; the 400
+    above is for users who can manage rules.
   - When adding a link, the import also fails if the named rule is a Regular
     rule without subjects, or if the dataset is already linked to a rule with
     the same group key that the bundle does not name, since rules in one group

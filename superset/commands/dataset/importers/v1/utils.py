@@ -560,26 +560,37 @@ def import_dataset(
     :raises ImportRefusedError: if a named rule does not exist, is a Regular
         rule without subjects, or would be ORed with a rule in the same group
         that the dataset already has and the bundle does not name
-    :raises ForbiddenError: if a link has to be added and the user may not
-        change row level security rules
+    :raises ForbiddenError: if a link has to be added, or a named rule does not
+        exist, and the user may not change row level security rules
     :raises RLSDatasourceForbiddenError: if a link has to be added and the user
         cannot access the dataset or the tables the rule already applies to
     """
     names = set(config.get("rls_filters") or [])
-    rls_filters = _find_rls_filters(config["table_name"], names)
-    if rls_filters:
-        # Checked before ``_import_dataset`` as well as after it: a dataset that
-        # carries ``data`` can load its table into the target database outside
-        # the metadata transaction, where a later refusal cannot undo it. This
-        # covers only this dataset: data an earlier dataset of the same bundle
-        # loaded stays loaded when a later one is refused.
-        _rls_filters_to_link(
-            rls_filters,
-            names,
-            config["table_name"],
-            _find_existing_dataset(config, ignore_permissions),
-            ignore_permissions,
-        )
+    if not names:
+        return _import_dataset(config, overwrite, force_data, ignore_permissions)
+
+    rls_filters, missing, similar = _find_rls_filters(names)
+    existing = _find_existing_dataset(config, ignore_permissions)
+    if missing:
+        if not ignore_permissions and not _can_write_rls():
+            # The same response as for a rule that exists and has to be linked,
+            # so a user who may not see RLS rules cannot probe their names.
+            unlinked = {
+                rls_filter.name
+                for rls_filter in rls_filters
+                if existing is None or existing not in RLSDAO.get_tables(rls_filter)
+            }
+            raise _rls_write_required(config["table_name"], missing | unlinked)
+        raise _missing_rls_filters(config["table_name"], missing, similar)
+
+    # Checked before ``_import_dataset`` as well as after it: a dataset that
+    # carries ``data`` can load its table into the target database outside the
+    # metadata transaction, where a later refusal cannot undo it. This covers
+    # only this dataset: data an earlier dataset of the same bundle loaded stays
+    # loaded when a later one is refused.
+    _rls_filters_to_link(
+        rls_filters, names, config["table_name"], existing, ignore_permissions
+    )
     dataset = _import_dataset(config, overwrite, force_data, ignore_permissions)
     for rls_filter in _rls_filters_to_link(
         rls_filters, names, dataset.table_name, dataset, ignore_permissions
@@ -588,38 +599,67 @@ def import_dataset(
     return dataset
 
 
-def _find_rls_filters(table_name: str, names: set[str]) -> list[RowLevelSecurityFilter]:
-    """The RLS rules with the given names, which must all exist."""
-    if not names:
-        return []
+def _find_rls_filters(
+    names: set[str],
+) -> tuple[list[RowLevelSecurityFilter], set[str], set[str]]:
+    """
+    Look up the RLS rules with the given names.
+
+    :returns: the rules named exactly, the names no rule has, and the stored
+        names of rules a case-insensitive collation (MySQL) matched although
+        their case differs
+    """
     found = (
         db.session.query(RowLevelSecurityFilter)
         .filter(RowLevelSecurityFilter.name.in_(names))
         .all()
     )
-    # A case-insensitive collation (MySQL) also returns names differing in case.
     rls_filters = [rls_filter for rls_filter in found if rls_filter.name in names]
-    if missing := names - {rls_filter.name for rls_filter in rls_filters}:
-        message = (
-            f"Dataset {table_name!r} is linked to row level security rules that "
-            f"do not exist on this instance: {', '.join(sorted(missing))}. "
+    missing = names - {rls_filter.name for rls_filter in rls_filters}
+    similar = {rls_filter.name for rls_filter in found} - names
+    return rls_filters, missing, similar
+
+
+def _can_write_rls() -> bool:
+    return security_manager.can_access("can_write", "Row Level Security")
+
+
+def _rls_write_required(table_name: str, names: set[str]) -> ForbiddenError:
+    """
+    The refusal for a user without RLS write permission.
+
+    It names only what the bundle asked for, in the bundle's spelling, and
+    reads the same whether a rule is missing or has to be linked.
+    """
+    return ForbiddenError(
+        f"Linking dataset {table_name!r} to row level security rules "
+        f"{', '.join(sorted(names))} requires can_write on Row Level Security"
+    )
+
+
+def _missing_rls_filters(
+    table_name: str, missing: set[str], similar: set[str]
+) -> ImportRefusedError:
+    """The refusal for named rules that do not exist, for an RLS writer."""
+    message = (
+        f"Dataset {table_name!r} is linked to row level security rules that "
+        f"do not exist on this instance: {', '.join(sorted(missing))}. "
+    )
+    if similar:
+        message += (
+            "Rules whose names differ only in case exist: "
+            f"{', '.join(sorted(similar))}. Rename the rules or the names in the "
+            "bundle so they match. "
         )
-        if similar := sorted({rls_filter.name for rls_filter in found} - names):
-            message += (
-                "Rules whose names differ only in case exist: "
-                f"{', '.join(similar)}. Rename the rules or the names in the "
-                "bundle so they match. "
-            )
-        raise ImportRefusedError(
-            message + "Create rules with these names before importing, or remove "
-            "them from `rls_filters` in the dataset file. A rule needs a dataset "
-            "when it is created, and its clause applies to that dataset right "
-            "away. If none of the bundle's datasets exist here yet, create the "
-            "rule with a placeholder virtual dataset on any database (for "
-            "example `SELECT 1`), import the bundle, then remove the placeholder "
-            "from the rule."
-        )
-    return rls_filters
+    return ImportRefusedError(
+        message + "Create rules with these names before importing, or remove "
+        "them from `rls_filters` in the dataset file. A rule needs a dataset "
+        "when it is created, and its clause applies to that dataset right "
+        "away. If none of the bundle's datasets exist here yet, create the "
+        "rule with a placeholder virtual dataset on any database (for "
+        "example `SELECT 1`), import the bundle, then remove the placeholder "
+        "from the rule."
+    )
 
 
 def _find_existing_dataset(
@@ -649,16 +689,25 @@ def _rls_filters_to_link(
     ``RowLevelSecurityFilter.tables`` hides them, so a soft-deleted dataset the
     import restores would otherwise be linked a second time.
 
-    :raises ImportRefusedError: if a rule cannot protect the dataset as named
+    The permission check comes first, so a user who may not change RLS rules
+    learns nothing about a rule's subjects or group from the refusals below.
+
     :raises ForbiddenError: if the user may not change RLS rules
+    :raises ImportRefusedError: if a rule cannot protect the dataset as named
     :raises RLSDatasourceForbiddenError: if the user cannot access the dataset
         or the rule's tables
     """
-    to_link = []
+    pending = []
     for rls_filter in rls_filters:
         linked = RLSDAO.get_tables(rls_filter)
-        if dataset is not None and dataset in linked:
-            continue
+        if dataset is None or dataset not in linked:
+            pending.append((rls_filter, linked))
+    if pending and not ignore_permissions and not _can_write_rls():
+        raise _rls_write_required(
+            table_name, {rls_filter.name for rls_filter, _ in pending}
+        )
+
+    for rls_filter, linked in pending:
         if (
             getattr(rls_filter.filter_type, "value", rls_filter.filter_type)
             == RowLevelSecurityFilterType.REGULAR.value
@@ -685,17 +734,11 @@ def _rls_filters_to_link(
                     "the bundle as well, or link the rule by hand."
                 )
         if not ignore_permissions:
-            # The same checks as adding a table to the rule through the RLS
-            # API. An existing dataset matched without ``overwrite`` is
-            # returned without any access check of its own.
-            if not security_manager.can_access("can_write", "Row Level Security"):
-                raise ForbiddenError(
-                    f"Linking dataset {table_name!r} to row level security rule "
-                    f"{rls_filter.name!r} requires can_write on Row Level Security"
-                )
+            # The same check as adding a table to the rule through the RLS API.
+            # An existing dataset matched without ``overwrite`` is returned
+            # without any access check of its own.
             raise_for_datasource_access([*([dataset] if dataset else []), *linked])
-        to_link.append(rls_filter)
-    return to_link
+    return [rls_filter for rls_filter, _ in pending]
 
 
 def _import_dataset(  # noqa: C901

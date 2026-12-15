@@ -300,10 +300,85 @@ def test_only_missing_links_need_rls_write_permission(
         database, uuid=str(existing.uuid), rls_filters=["TENANT_RLS", "REGION_RLS"]
     )
 
-    with pytest.raises(ForbiddenError, match="'REGION_RLS'"):
+    with pytest.raises(ForbiddenError, match="rules REGION_RLS requires"):
         import_dataset(config)
 
     assert region.tables == []
+
+
+def refusal_without_rls_write(
+    database: Database, mocker: MockerFixture, existing: SqlaTable, names: list[str]
+) -> tuple[type[Exception], int, str]:
+    """What a user without RLS write gets for importing ``existing``."""
+    deny_rls_write(mocker)
+    config = dataset_config(database, uuid=str(existing.uuid), rls_filters=names)
+    with pytest.raises((ForbiddenError, ImportRefusedError)) as excinfo:
+        import_dataset(config)
+    return type(excinfo.value), excinfo.value.status, excinfo.value.message
+
+
+def test_without_rls_write_a_missing_rule_reads_like_one_to_link(
+    database: Database, mocker: MockerFixture
+) -> None:
+    existing = add_dataset(database, "orders")
+    add_rule("TENANT_RLS", existing)
+    names = ["TENANT_RLS", "REGION_RLS"]
+
+    missing = refusal_without_rls_write(database, mocker, existing, names)
+    region = add_rule("REGION_RLS")
+    to_link = refusal_without_rls_write(database, mocker, existing, names)
+
+    assert missing == to_link
+    assert missing[:2] == (ForbiddenError, 403)
+    assert "rules REGION_RLS requires can_write" in missing[2]
+    assert region.tables == []
+
+
+def test_without_rls_write_a_new_dataset_names_every_rule_either_way(
+    database: Database, mocker: MockerFixture
+) -> None:
+    deny_rls_write(mocker)
+    config = dataset_config(database, rls_filters=["TENANT_RLS", "REGION_RLS"])
+
+    with pytest.raises(ForbiddenError) as missing:
+        import_dataset(dict(config))
+    add_rule("TENANT_RLS")
+    with pytest.raises(ForbiddenError) as one_exists:
+        import_dataset(dict(config))
+
+    assert missing.value.message == one_exists.value.message
+    assert "rules REGION_RLS, TENANT_RLS requires" in missing.value.message
+
+
+def test_without_rls_write_the_stored_spelling_is_not_revealed(
+    database: Database, mocker: MockerFixture
+) -> None:
+    existing = add_dataset(database, "orders")
+    expected = refusal_without_rls_write(database, mocker, existing, ["TENANT_RLS"])
+    # What a case-insensitive collation (MySQL) returns for the lookup.
+    query = mocker.patch.object(db.session, "query")
+    query.return_value.filter.return_value.all.return_value = [
+        RowLevelSecurityFilter(name="tenant_rls")
+    ]
+
+    refusal = refusal_without_rls_write(database, mocker, existing, ["TENANT_RLS"])
+
+    assert refusal == expected
+    assert "tenant_rls" not in refusal[2]
+
+
+def test_without_rls_write_rule_properties_are_not_revealed(
+    database: Database, mocker: MockerFixture
+) -> None:
+    existing = add_dataset(database, "orders")
+    add_rule("REGION_A", existing, group_key="region")
+    expected = refusal_without_rls_write(database, mocker, existing, ["REGION_B"])
+    add_rule("REGION_B", subjects=[], group_key="region")
+
+    # A writer would get a 400 for both the missing subjects and the group.
+    assert refusal_without_rls_write(database, mocker, existing, ["REGION_B"]) == (
+        expected
+    )
 
 
 def test_linking_an_existing_dataset_requires_access_to_it(
