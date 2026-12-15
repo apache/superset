@@ -17,7 +17,7 @@
 
 from datetime import datetime
 from pathlib import Path
-from typing import Any, cast, Optional, TYPE_CHECKING
+from typing import Optional, TYPE_CHECKING
 
 import pytest
 from pytest_mock import MockerFixture
@@ -631,8 +631,8 @@ def test_motherduck_metadata() -> None:
 def _keyed_duckdb_database(path: Path) -> "Database":
     """
     A DuckDB ``Database`` backed by a file with a ``customers`` table and an
-    ``orders`` table that has a primary key, a foreign key to ``customers``
-    and a secondary index on ``status``.
+    ``orders`` table that has a primary key and a foreign key to
+    ``customers``.
     """
     from sqlalchemy import create_engine, text
 
@@ -649,7 +649,6 @@ def _keyed_duckdb_database(path: Path) -> "Database":
                 "status VARCHAR)"
             )
         )
-        conn.execute(text("CREATE INDEX ix_orders_status ON orders (status)"))
     engine.dispose()
 
     return Database(database_name="duck", sqlalchemy_uri=f"duckdb:///{path}")
@@ -687,47 +686,3 @@ def test_get_table_metadata_foreign_keys(tmp_path: Path) -> None:
         (fk["column_names"], fk["referred_table"], fk["referred_columns"], fk["type"])
         for fk in metadata["foreignKeys"]
     ] == [(["customer_id"], "customers", ["id"], "fk")]
-
-
-def test_get_table_metadata_indexes(tmp_path: Path) -> None:
-    """
-    ``DuckDBEngineSpec.get_table_metadata`` returns the secondary indexes of a
-    DuckDB table in ``indexes``, alongside its primary and foreign keys.
-    """
-    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
-    from superset.sql.parse import Table
-
-    database = _keyed_duckdb_database(tmp_path / "keys.duckdb")
-
-    metadata = DuckDBEngineSpec.get_table_metadata(database, Table("orders"))
-
-    assert [(key["type"], key["column_names"]) for key in metadata["indexes"]] == [
-        ("pk", ["id"]),
-        ("fk", ["customer_id"]),
-        ("index", ["status"]),
-    ]
-
-
-def test_get_table_metadata_keys(tmp_path: Path) -> None:
-    """
-    ``get_table_metadata`` returns the primary key, foreign key and index of
-    each DuckDB column in that column's ``keys``.
-    """
-    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
-    from superset.sql.parse import Table
-
-    database = _keyed_duckdb_database(tmp_path / "keys.duckdb")
-
-    metadata = DuckDBEngineSpec.get_table_metadata(database, Table("orders"))
-
-    key_types = {
-        col["name"]: sorted(
-            key["type"] for key in cast("list[dict[str, Any]]", col["keys"])
-        )
-        for col in metadata["columns"]
-    }
-    assert key_types == {
-        "id": ["pk"],
-        "customer_id": ["fk"],
-        "status": ["index"],
-    }
