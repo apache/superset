@@ -22,6 +22,7 @@ import copy
 import logging
 import re
 from collections.abc import Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache, partial, wraps
@@ -74,6 +75,10 @@ if TYPE_CHECKING:
     from superset.security.guest_token import GuestToken
 
 logger = logging.getLogger(__name__)
+
+_metric_expansion_path: ContextVar[tuple[tuple[int, str], ...]] = ContextVar(
+    "metric_expansion_path", default=()
+)
 
 
 class UndefinedTemplateFunctionException(SupersetTemplateException):
@@ -1976,11 +1981,22 @@ def metric_macro(
             )
         )
 
-    definition = metrics[metric_key]
-    template = env.from_string(definition)
-    definition = template.render(context)
+    reference = (dataset.id, metric_key)
+    path = _metric_expansion_path.get()
+    if reference in path:
+        cycle = (*path[path.index(reference) :], reference)
+        raise SupersetTemplateException(
+            _(
+                "Circular metric reference: %(cycle)s",
+                cycle=" → ".join(name for _, name in cycle),
+            )
+        )
 
-    return definition
+    token = _metric_expansion_path.set((*path, reference))
+    try:
+        return env.from_string(metrics[metric_key]).render(context)
+    finally:
+        _metric_expansion_path.reset(token)
 
 
 def get_dataset_id_macro(
