@@ -28,6 +28,14 @@ import fetchMock from 'fetch-mock';
 import { ToastType } from 'src/components/MessageToasts/types';
 import ExtensionsStartup from './ExtensionsStartup';
 import ExtensionsLoader from './ExtensionsLoader';
+import { chat } from 'src/core';
+import getBootstrapData from 'src/utils/getBootstrapData';
+
+jest.mock('src/utils/getBootstrapData', () => ({
+  ...jest.requireActual('src/utils/getBootstrapData'),
+  __esModule: true,
+  default: jest.fn(() => ({ common: { conf: {} } })),
+}));
 
 // Mock the isFeatureEnabled function
 jest.mock('@superset-ui/core', () => ({
@@ -424,4 +432,29 @@ test.each([403, 404])('skips the startup warning for HTTP %i', async status => {
 
   expect(initialize).toHaveBeenCalled();
   expect(getToasts(store)).toHaveLength(0);
+});
+
+test('registers the built-in chat assistant only when it is enabled', async () => {
+  const { unmount } = render(<ExtensionsStartup />, {
+    useRedux: true,
+    useRouter: true,
+    initialState: mockInitialState,
+  });
+  expect(chat.getChat()).toBeUndefined();
+  unmount();
+
+  (getBootstrapData as jest.Mock).mockReturnValue({
+    common: { conf: { BUILTIN_CHAT_ASSISTANT_ENABLED: true } },
+  });
+  const enabled = render(<ExtensionsStartup />, {
+    useRedux: true,
+    useRouter: true,
+    initialState: mockInitialState,
+  });
+  await waitFor(() =>
+    expect(chat.getChat()?.id).toBe('superset.chat-assistant'),
+  );
+  enabled.unmount();
+  expect(chat.getChat()).toBeUndefined();
+  (getBootstrapData as jest.Mock).mockReturnValue({ common: { conf: {} } });
 });

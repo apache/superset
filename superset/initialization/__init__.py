@@ -354,6 +354,13 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
             appbuilder.add_api(ExtensionsRestApi)
             appbuilder.add_api(ExtensionStorageRestApi)
 
+        from superset.chat_assistant.settings import is_enabled as chat_enabled
+
+        if chat_enabled(self.config):
+            from superset.chat_assistant.api import ChatAssistantRestApi
+
+            appbuilder.add_api(ChatAssistantRestApi)
+
         if feature_flag_manager.is_feature_enabled("GLOBAL_TASK_FRAMEWORK"):
             from superset.tasks.api import TaskRestApi
 
@@ -1758,6 +1765,9 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
             if self.superset_app.debug or self.config["DEBUG"]
             else self.config["TALISMAN_CONFIG"]
         )
+        from superset.chat_assistant.settings import extend_talisman_config
+
+        talisman_config = extend_talisman_config(talisman_config, self.config)
         csp_warning = self.config["CONTENT_SECURITY_POLICY_WARNING"]
 
         if talisman_enabled:

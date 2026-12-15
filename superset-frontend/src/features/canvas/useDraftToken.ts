@@ -17,7 +17,7 @@
  * under the License.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { useHistory } from 'react-router-dom';
+import { useHistory, useLocation } from 'react-router-dom';
 
 const read = (): string | undefined =>
   new URLSearchParams(window.location.hash.slice(1)).get('draft') ?? undefined;
@@ -28,7 +28,14 @@ const read = (): string | undefined =>
  */
 export function useDraftToken() {
   const history = useHistory();
+  const { hash } = useLocation();
   const [token, setToken] = useState(read);
+
+  // In-app navigation (`history.push`) changes the fragment without firing
+  // `hashchange`, e.g. leaving `#draft=<token>` for the published canvas.
+  useEffect(() => {
+    setToken(read());
+  }, [hash]);
 
   useEffect(() => {
     const onChange = () => setToken(read());

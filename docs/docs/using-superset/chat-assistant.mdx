@@ -1,0 +1,67 @@
+---
+title: Chat assistant (experimental)
+hide_title: true
+sidebar_position: 6
+version: 1
+---
+
+<!--
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+-->
+
+# Chat assistant (experimental)
+
+The chat assistant is a small chat panel built into Superset. You describe what you want ("make a canvas called *Game Sales* with a bar chart of SUM(global_sales) by genre from video_game_sales") and it finds datasets, builds canvas widgets and changes them for you, through Superset's [MCP service](/admin-docs/configuration/mcp-server).
+
+It is off by default. An admin turns it on and picks the model: see [Chat assistant configuration](/admin-docs/configuration/chat-assistant).
+
+## Privacy
+
+- By default the model runs **in your browser**, on your computer's GPU. Your prompts, and the data the assistant reads, never leave your browser for a model provider. There are no API keys.
+- Your admin can instead point it at a model server the organization runs (any OpenAI-compatible endpoint). Then your prompts and the tool results go to that server.
+- Every action runs **as you**, with your roles and row-level security. The assistant can't see or change anything you can't.
+- Changes land in an unsaved canvas **draft**. Nothing is published until you ask it to publish, or publish it yourself.
+
+## What you need
+
+For the in-browser model:
+
+- A browser with **WebGPU**: current desktop Chrome or Edge, or Safari 26 and later. Firefox has WebGPU on Windows only; on Linux, Chrome needs it turned on with a flag; mobile support is patchy.
+- Enough GPU memory: about 3.5 GB for the default model.
+- A one-time download of the model, about 2.3 GB for the default. The browser caches it, so later visits load in a few seconds. The browser may clear that cache when disk space is low.
+
+If your browser has no WebGPU and your admin has configured a model server, the assistant uses that server instead.
+
+## Using it
+
+Open the assistant from the chat button. The first message loads the model, which shows a progress bar.
+
+- **Name the dataset.** "A bar chart of SUM(global_sales) by genre from video_game_sales" works much better than "a chart about game platforms".
+- **Build in steps.** Ask for a chart, then "add a line chart of SUM(global_sales) by year", then "add a time range filter on year". Short follow-ups add to the canvas that's open.
+- **Change what's there.** "Change the bar chart to show platform instead of genre" updates the chart in place.
+- **Mix in your own edits.** Drag, resize or set filters by hand between messages; the assistant picks up the latest draft.
+- **Publish when it looks right.** "Publish it" publishes the canvas. The assistant only publishes when you ask.
+
+Every tool call shows up in the chat. Failed calls show the error in red, and when nothing was added the reply says so.
+
+## Limitations
+
+- Small in-browser models make mistakes: a wrong column, a missed request in a long prompt, or a reply that doesn't match what happened. Check the canvas, and lean on the tool-call list rather than the summary.
+- It can build canvases (Markdown, KPIs, bar, line and table charts, time range filters), change those widgets, and look up datasets, charts and dashboards. It doesn't write SQL or edit dashboards.
+- Text stored in Superset (chart descriptions, for example) goes to the model as data. A malicious description can still steer a small model, so review what the assistant did before publishing.
+- It isn't available in embedded dashboards or to guest users.

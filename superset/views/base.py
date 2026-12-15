@@ -57,6 +57,7 @@ from superset import (
     is_feature_enabled,
     security_manager,
 )
+from superset.chat_assistant.settings import is_enabled as chat_assistant_enabled
 from superset.commands.deletion_retention.window import resolve_retention_window
 from superset.config import _THEME_DARK_BASE, _THEME_DEFAULT_BASE
 from superset.connectors.sqla import models
@@ -644,6 +645,10 @@ def cached_common_bootstrap_data(  # pylint: disable=unused-argument
     )
 
     frontend_config.update(_soft_delete_conf())
+
+    frontend_config["BUILTIN_CHAT_ASSISTANT_ENABLED"] = chat_assistant_enabled(
+        app.config
+    )
 
     frontend_config["ALERT_REPORTS_NOTIFICATION_METHODS"] = _notification_methods()
 

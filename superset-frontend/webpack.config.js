@@ -673,7 +673,20 @@ if (isDevMode) {
         '.local',
       ]),
     ],
-    proxy: [() => proxyConfig],
+    proxy: [
+      // Built-in chat prototype: forward the same-origin /mcp route to the
+      // MCP service (`superset mcp run`), e.g. MCP_PROXY_TARGET=http://localhost:5008
+      ...(process.env.MCP_PROXY_TARGET
+        ? [
+            {
+              pathFilter: path => path === '/mcp' || path.startsWith('/mcp/'),
+              target: process.env.MCP_PROXY_TARGET,
+              changeOrigin: true,
+            },
+          ]
+        : []),
+      () => proxyConfig,
+    ],
     client: {
       overlay: {
         errors: true,
