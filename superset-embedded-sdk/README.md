@@ -72,6 +72,8 @@ embedDashboard({
   referrerPolicy: "same-origin",
   // optional callback to customize permalink URLs
   resolvePermalinkUrl: ({ key }) => `https://my-app.com/analytics/share/${key}`,
+  // optional timeout in ms for each fetchGuestToken call (default: 30000, 0 disables it)
+  guestTokenFetchTimeoutMs: 10000,
 });
 ```
 
