@@ -514,8 +514,8 @@ surrounding spaces):
   entry is then removed from the URL, since the dashboard's usual filter state carries it
   from there. Use only a value or list, on a column with a select filter. Other operators
   show in the filter bar as a plain selection, and the next **Apply** filters the charts by
-  that selection, so a `NOT` can turn into its opposite. Avoid columns with a range filter,
-  which can't load a value from the URL.
+  that selection, so a `NOT` can turn into its opposite. Avoid columns with a range filter:
+  `between` stops the range control from loading, and a two-value list is applied as `IN`, not as a range.
 - **When no native filter targets that column**, the condition still applies to every chart
   on the dashboard, and the filter bar lists it in a **URL Filters** section. Remove an entry
   there to drop it from the charts and from the URL.
