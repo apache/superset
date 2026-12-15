@@ -445,9 +445,12 @@ export default function CanvasGrid({
     chromeAbove = false,
     // A container may lay its children out on denser rows than the canvas.
     gridRowUnit = rowUnit,
+    // Or one under another, each across every column.
+    stacked = false,
   ) => (
     <CanvasGridSurface
       parentId={parentId}
+      stacked={stacked}
       chromeAbove={chromeAbove}
       chromeRows={chromeRows[parentId] ?? 0}
       childIds={childIds}
@@ -580,6 +583,7 @@ export default function CanvasGrid({
                 depth + 1,
                 options?.chromeAbove,
                 options?.rowUnit,
+                options?.stacked,
               )
             ) : (
               <Stack>

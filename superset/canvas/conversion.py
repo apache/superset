@@ -48,6 +48,7 @@ from typing import Any
 
 from superset.canvas.definition.placements import new_placement_id
 from superset.canvas.definition.schemas import ROOT_ID
+from superset.widgets.filter_bar_layout import vertical_bar_rows
 
 # Dashboard layout: 12 columns, heights in 8px units (``GRID_BASE_UNIT``).
 DASHBOARD_COLUMNS = 12
@@ -68,13 +69,6 @@ FILTER_ROW_SPAN = 2
 FILTER_BAR_COLUMNS = 4
 # The row a manual bar keeps for its Apply and Clear all buttons.
 FILTER_BAR_BUTTON_ROWS = 1
-# A vertical bar lays its filters out one per row on rows of this many pixels
-# (the frontend's VERTICAL_BAR_ROW_UNIT), with the canvas gap between them;
-# its own height on the root grid is sized from those pixels, plus its
-# buttons and padding, so it is as tall as its filters and no taller.
-VERTICAL_FILTER_PX = 56
-VERTICAL_BAR_BUTTONS_PX = 48
-VERTICAL_BAR_PADDING_PX = 16
 
 HEADER_LEVELS = {"LARGE_HEADER": "#", "MEDIUM_HEADER": "##", "SMALL_HEADER": "###"}
 
@@ -133,11 +127,6 @@ def rows_for_height(height: Any) -> int:
     units = height if isinstance(height, (int, float)) and height > 0 else None
     pixels = (units or DASHBOARD_DEFAULT_HEIGHT) * DASHBOARD_BASE_UNIT
     return max(1, round((pixels + CANVAS_GAP) / (CANVAS_ROW_UNIT + CANVAS_GAP)))
-
-
-def rows_for_pixels(pixels: int) -> int:
-    """Canvas rows covering ``pixels``, gaps included."""
-    return max(1, math.ceil((pixels + CANVAS_GAP) / (CANVAS_ROW_UNIT + CANVAS_GAP)))
 
 
 def span_for_width(width: Any, columns: int, of: int) -> int:
@@ -540,18 +529,18 @@ class _Converter:
             for op in ops:
                 self.taken.discard(op["id"])
             return None
+        props = {
+            "orientation": "vertical" if vertical else "horizontal",
+            "applyMode": "manual",
+        }
         if vertical:
-            pixels = (
-                len(ops) * VERTICAL_FILTER_PX
-                + (len(ops) - 1) * CANVAS_GAP
-                + VERTICAL_BAR_BUTTONS_PX
-                + VERTICAL_BAR_PADDING_PX
-            )
+            # As tall as the bar's own accounting makes it: one filter per
+            # row, the buttons and padding under them.
             layout = {
                 "col": 1,
                 "row": 1,
                 "colSpan": FILTER_BAR_COLUMNS,
-                "rowSpan": rows_for_pixels(pixels),
+                "rowSpan": vertical_bar_rows(len(ops), manual=True),
             }
         else:
             per_row = CANVAS_COLUMNS // FILTER_COL_SPAN
@@ -566,10 +555,7 @@ class _Converter:
         bar: dict[str, Any] = {
             "id": bar_id,
             "widgetType": "filter.bar",
-            "props": {
-                "orientation": "vertical" if vertical else "horizontal",
-                "applyMode": "manual",
-            },
+            "props": props,
             "layout": layout,
             "parent": ROOT_ID,
         }

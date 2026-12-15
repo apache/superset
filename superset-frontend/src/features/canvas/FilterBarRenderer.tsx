@@ -68,6 +68,27 @@ const Actions = styled.div`
   `}
 `;
 
+/** As the dashboard's panel ends: Apply across the bar, Clear all under it. */
+const VerticalActions = styled.div`
+  ${({ theme }) => css`
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: ${theme.sizeUnit}px;
+    padding: ${theme.sizeUnit * 2}px ${theme.sizeUnit * 2}px 0;
+
+    > button:first-of-type {
+      width: 100%;
+    }
+    > button:last-of-type {
+      color: ${theme.colorTextSecondary};
+      &:hover {
+        color: ${theme.colorPrimaryText};
+      }
+    }
+  `}
+`;
+
 /**
  * Renders the `filter.bar` widget: its filters on its own grid and, when it
  * applies them manually, Apply and Clear all below them. Filters publish as
@@ -84,7 +105,11 @@ export default function FilterBarRenderer({
   const grid = (
     <CanvasBareCardsContext.Provider value={vertical}>
       <Grid>
-        {renderGrid(vertical ? { rowUnit: VERTICAL_BAR_ROW_UNIT } : undefined)}
+        {renderGrid(
+          vertical
+            ? { rowUnit: VERTICAL_BAR_ROW_UNIT, stacked: true }
+            : undefined,
+        )}
       </Grid>
     </CanvasBareCardsContext.Provider>
   );
@@ -93,19 +118,34 @@ export default function FilterBarRenderer({
     <FilterBarContext.Provider value={api}>
       <Surface>
         {grid}
-        <Actions data-test="canvas-filter-bar-actions">
-          <Button buttonStyle="secondary" buttonSize="small" onClick={clearAll}>
-            {t('Clear all')}
-          </Button>
-          <Button
-            buttonStyle="primary"
-            buttonSize="small"
-            onClick={apply}
-            disabled={!dirty}
-          >
-            {t('Apply')}
-          </Button>
-        </Actions>
+        {vertical ? (
+          <VerticalActions data-test="canvas-filter-bar-actions">
+            <Button buttonStyle="primary" onClick={apply} disabled={!dirty}>
+              {t('Apply filters')}
+            </Button>
+            <Button buttonStyle="link" buttonSize="small" onClick={clearAll}>
+              {t('Clear all')}
+            </Button>
+          </VerticalActions>
+        ) : (
+          <Actions data-test="canvas-filter-bar-actions">
+            <Button
+              buttonStyle="secondary"
+              buttonSize="small"
+              onClick={clearAll}
+            >
+              {t('Clear all')}
+            </Button>
+            <Button
+              buttonStyle="primary"
+              buttonSize="small"
+              onClick={apply}
+              disabled={!dirty}
+            >
+              {t('Apply')}
+            </Button>
+          </Actions>
+        )}
       </Surface>
     </FilterBarContext.Provider>
   );

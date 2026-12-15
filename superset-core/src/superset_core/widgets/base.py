@@ -126,6 +126,19 @@ class Widget:
     ui: ClassVar[WidgetUi] = WidgetUi()
 
     @classmethod
+    def content_rows(cls, props: dict[str, Any] | None, rows: int) -> int:
+        """
+        The rows of its parent's grid this container needs for ``rows`` rows
+        of its own content, chrome included: the canvas grows a container to
+        this and shrinks it back to this when content leaves. By default the
+        content's rows plus ``ui.chrome_rows``, and nothing for no content; a
+        container that lays its children out on rows of another height
+        overrides it, from its ``props``.
+        """
+        del props
+        return rows + cls.ui.chrome_rows if rows else 0
+
+    @classmethod
     def validate_contract(cls) -> None:
         """Check the declaration beyond its schema; raises ``ValueError``."""
         errors = [*cls.behavior.errors()]

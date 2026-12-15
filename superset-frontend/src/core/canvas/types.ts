@@ -104,10 +104,13 @@ export interface CanvasRendererProps extends canvasApi.CanvasWidgetProps {
    * Pass `rowUnit` for a denser grid than the canvas's, in pixels per row: a
    * vertical filter bar stacks its filters more tightly than the 40px rows
    * charts are laid out on. Row spans are stored unchanged; only their height
-   * on the page differs.
+   * on the page differs. Pass `stacked` when the grid lays its children out
+   * one under another, each across every column: a widget dropped into it
+   * takes that shape, and one dragged out takes its natural size back.
    */
   renderGrid: (options?: {
     chromeAbove?: boolean;
     rowUnit?: number;
+    stacked?: boolean;
   }) => ReactNode;
 }
