@@ -220,3 +220,21 @@ def test_permalink_state_schema_still_rejects_non_string_entries() -> None:
     with pytest.raises(ValidationError) as exc_info:
         schema.load({"activeTabs": ["TAB-abc", 42]})
     assert "activeTabs" in exc_info.value.messages
+
+
+@pytest.mark.parametrize("json_metadata", ["null", "[]", "42", '"str"'])
+def test_dashboard_put_schema_rejects_non_object_json_metadata(
+    json_metadata: str,
+) -> None:
+    """Regression test for a TypeError crash (Sentry SUPERSET-PYTHON-1DZ1).
+
+    A ``json_metadata`` string that parses to something other than a JSON
+    object (e.g. the literal ``"null"``) used to reach
+    ``DashboardJSONMetadataSchema().validate()`` unchecked, which crashed with
+    ``TypeError: argument of type 'NoneType' is not iterable`` inside its
+    ``pre_load`` hook instead of returning a normal 422.
+    """
+    schema = DashboardPutSchema()
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load({"json_metadata": json_metadata})
+    assert "json_metadata" in exc_info.value.messages
