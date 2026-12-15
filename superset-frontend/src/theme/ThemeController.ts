@@ -459,14 +459,14 @@ export class ThemeController {
   public setTemporaryTheme(
     theme: AnyThemeConfig,
     themeId?: number | null,
-  ): void {
+  ): boolean {
     this.validateThemeUpdatePermission();
 
     if (this.isDarkThemeUnavailable(theme)) {
       console.warn(
         'Dark themes cannot be applied locally while dark mode is unavailable',
       );
-      return;
+      return false;
     }
 
     this.devThemeOverride = theme;
@@ -482,6 +482,8 @@ export class ThemeController {
 
     const mergedTheme = this.getThemeForMode(this.currentMode);
     if (mergedTheme) this.updateTheme(mergedTheme);
+
+    return true;
   }
 
   /**
@@ -1103,10 +1105,10 @@ export class ThemeController {
    * Persists the current theme mode to storage.
    */
   private persistMode(): void {
-    // While no dark theme exists the mode is forced rather than chosen, so a
-    // saved preference is kept as it stands instead of being overwritten with
-    // the forced value (see determineInitialMode).
-    if (this.darkTheme === null && this.loadSavedMode() !== null) return;
+    // While no dark theme exists the mode is forced rather than chosen, so
+    // nothing is written: a saved preference keeps standing, and a user who
+    // never chose one is left to the deployment default if dark mode returns.
+    if (this.darkTheme === null) return;
 
     try {
       this.storage.setItem(this.modeStorageKey, this.currentMode);

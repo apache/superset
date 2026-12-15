@@ -2714,3 +2714,45 @@ test('a light local theme still applies when dark mode is unavailable', () => {
     JSON.stringify(DEFAULT_THEME),
   );
 });
+
+test('a local theme with dark tokens and no algorithm is refused as well', () => {
+  // The declared algorithm is not the test: a theme can carry dark tokens
+  // without naming one, and it still renders dark.
+  mockGetBootstrapData.mockReturnValue(
+    createMockBootstrapData({ default: DEFAULT_THEME, dark: {} }),
+  );
+  mockLocalStorage.getItem.mockReturnValue(null);
+
+  const controller = createController();
+  const darkTokensOnly = { token: { colorBgContainer: '#0f0f0f' } };
+
+  expect(controller.setTemporaryTheme(darkTokensOnly, 9)).toBe(false);
+  expect(controller.hasDevOverride()).toBe(false);
+});
+
+test('applying a local theme reports whether it took effect', () => {
+  mockGetBootstrapData.mockReturnValue(
+    createMockBootstrapData({ default: DEFAULT_THEME, dark: DARK_THEME }),
+  );
+  mockLocalStorage.getItem.mockReturnValue(null);
+
+  const controller = createController();
+
+  expect(controller.setTemporaryTheme(DARK_THEME, 5)).toBe(true);
+});
+
+test('no mode is persisted while dark mode is unavailable', () => {
+  mockGetBootstrapData.mockReturnValue(
+    createMockBootstrapData({ default: DEFAULT_THEME, dark: {} }),
+  );
+  mockLocalStorage.getItem.mockReturnValue(null);
+
+  createController();
+
+  // A user who never chose a mode keeps no stored one, so the deployment
+  // default applies again once dark mode comes back.
+  expect(mockLocalStorage.setItem).not.toHaveBeenCalledWith(
+    'superset-theme-mode',
+    expect.anything(),
+  );
+});

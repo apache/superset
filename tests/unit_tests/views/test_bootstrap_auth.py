@@ -421,3 +421,12 @@ def test_theme_is_resolved_per_request_not_from_the_cached_payload(
     assert theme_data.call_count == 2
     assert first["theme"]["dark"] == {"algorithm": "dark"}
     assert second["theme"]["dark"] == {}
+
+
+def test_cached_payload_carries_no_theme(app_context: None) -> None:
+    """The structural half of the rule above: whatever the memoized payload
+    holds is reused for 60 seconds, so the theme must not be in it."""
+    with patch("superset.views.base.menu_data", return_value={}):
+        payload = cached_common_bootstrap_data.uncached(user_id=1, locale=None)
+
+    assert "theme" not in payload

@@ -16,7 +16,11 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ThemeAlgorithm } from '@apache-superset/core/theme';
+import {
+  isThemeConfigDark,
+  normalizeThemeConfig,
+  ThemeAlgorithm,
+} from '@apache-superset/core/theme';
 
 const getThemeAlgorithms = (jsonData?: string): string[] => {
   if (!jsonData) return [];
@@ -37,9 +41,20 @@ const getThemeAlgorithms = (jsonData?: string): string[] => {
  * about to fill. Such a theme is still served with the slot's algorithm, so the
  * colors it was authored with will not be the ones users see.
  */
-/** Whether a theme's own algorithm makes it render dark. */
-export const isDarkTheme = (jsonData: string | undefined): boolean =>
-  getThemeAlgorithms(jsonData).includes(ThemeAlgorithm.DARK);
+/**
+ * Whether a theme renders dark, by the same reading the theme controller uses:
+ * the resolved background, not the declared algorithm alone. A theme can carry
+ * dark tokens without naming the algorithm, and it still comes out dark.
+ */
+export const isDarkTheme = (jsonData: string | undefined): boolean => {
+  if (!jsonData) return false;
+
+  try {
+    return isThemeConfigDark(normalizeThemeConfig(JSON.parse(jsonData)));
+  } catch {
+    return false;
+  }
+};
 
 export const hasConflictingAlgorithm = (
   jsonData: string | undefined,

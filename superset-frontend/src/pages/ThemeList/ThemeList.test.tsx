@@ -100,7 +100,8 @@ jest.mock('src/views/CRUD/hooks', () => ({
 }));
 
 // Mock the useThemeContext hook
-const mockSetTemporaryTheme = jest.fn();
+const mockSetTemporaryTheme = jest.fn(() => true);
+const mockAddSuccessToast = jest.fn();
 const mockGetAppliedThemeId = jest.fn();
 const mockRefreshSystemThemes = jest.fn(() => Promise.resolve());
 const mockCanSetMode = jest.fn(() => true);
@@ -185,6 +186,8 @@ beforeEach(() => {
   // Mock useThemeContext
   mockGetAppliedThemeId.mockReturnValue(null);
   mockCanSetMode.mockReturnValue(true);
+  mockSetTemporaryTheme.mockReturnValue(true);
+  mockAddSuccessToast.mockClear();
   (useThemeContext as jest.Mock).mockReturnValue({
     getCurrentCrudThemeId: jest.fn().mockReturnValue('1'),
     appliedTheme: { theme_name: 'Light Theme', id: 1 },
@@ -1197,4 +1200,32 @@ test('marks a designated dark theme inactive when dark mode is off in config', a
   // designated, but the tag no longer claims to be in effect.
   expect(await screen.findByText('Dark (inactive)')).toBeInTheDocument();
   expect(screen.queryByText(/^Dark$/)).not.toBeInTheDocument();
+});
+
+test('a refused local theme is reported instead of toasted as applied', async () => {
+  // The bolt is disabled for themes the list can tell are dark, but the
+  // controller has the last word; a refusal must not read as a success.
+  mockSetTemporaryTheme.mockReturnValue(false);
+
+  render(
+    <ThemesList
+      user={mockUser}
+      addDangerToast={jest.fn()}
+      addSuccessToast={mockAddSuccessToast}
+    />,
+    {
+      useRedux: true,
+      useRouter: true,
+      useQueryParams: true,
+      useTheme: true,
+    },
+  );
+
+  await screen.findByText('Custom Theme');
+
+  const applyButtons = await screen.findAllByTestId('apply-action');
+  await userEvent.click(applyButtons[0]);
+
+  expect(mockSetTemporaryTheme).toHaveBeenCalled();
+  expect(mockAddSuccessToast).not.toHaveBeenCalled();
 });

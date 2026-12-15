@@ -232,7 +232,14 @@ function ThemesList({
           const themeConfig = JSON.parse(themeObj.json_data);
           const themeId = themeObj.id || null;
 
-          setTemporaryTheme(themeConfig, themeId);
+          if (!setTemporaryTheme(themeConfig, themeId)) {
+            addDangerToast(
+              t(
+                'Dark mode is turned off for this deployment, so a dark theme cannot be applied',
+              ),
+            );
+            return;
+          }
           setLocalAppliedThemeId(themeId);
 
           addSuccessToast(t('Local theme set to "%s"', themeObj.theme_name));
