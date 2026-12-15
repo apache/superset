@@ -2525,16 +2525,16 @@
     "Azure Data Explorer (KQL)": {
       "time_grains": {
         "SECOND": true,
-        "FIVE_SECONDS": false,
+        "FIVE_SECONDS": true,
         "THIRTY_SECONDS": true,
         "MINUTE": true,
         "FIVE_MINUTES": true,
-        "TEN_MINUTES": false,
-        "FIFTEEN_MINUTES": false,
+        "TEN_MINUTES": true,
+        "FIFTEEN_MINUTES": true,
         "THIRTY_MINUTES": true,
         "HALF_HOUR": false,
         "HOUR": true,
-        "SIX_HOURS": false,
+        "SIX_HOURS": true,
         "DAY": true,
         "WEEK": true,
         "WEEK_STARTING_SUNDAY": false,
@@ -2542,7 +2542,7 @@
         "WEEK_ENDING_SATURDAY": false,
         "WEEK_ENDING_SUNDAY": false,
         "MONTH": true,
-        "QUARTER": false,
+        "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
       },
@@ -2584,7 +2584,7 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 50,
+      "score": 55,
       "max_score": 201,
       "documentation": {
         "description": "Azure Data Explorer (Kusto) using native Kusto Query Language (KQL) for fast, exploratory telemetry and log analytics.",
@@ -2757,8 +2757,8 @@
     "ClickHouse": {
       "time_grains": {
         "SECOND": true,
-        "FIVE_SECONDS": false,
-        "THIRTY_SECONDS": false,
+        "FIVE_SECONDS": true,
+        "THIRTY_SECONDS": true,
         "MINUTE": true,
         "FIVE_MINUTES": true,
         "TEN_MINUTES": true,
@@ -2766,7 +2766,7 @@
         "THIRTY_MINUTES": true,
         "HALF_HOUR": false,
         "HOUR": true,
-        "SIX_HOURS": false,
+        "SIX_HOURS": true,
         "DAY": true,
         "WEEK": true,
         "WEEK_STARTING_SUNDAY": false,
@@ -2816,7 +2816,7 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 72,
+      "score": 75,
       "max_score": 201,
       "documentation": {
         "description": "ClickHouse is an open-source column-oriented database for real-time analytics using SQL. It's known for extremely fast query performance on large datasets.",
@@ -2918,8 +2918,8 @@
     "ClickHouse (sqlalchemy)": {
       "time_grains": {
         "SECOND": true,
-        "FIVE_SECONDS": false,
-        "THIRTY_SECONDS": false,
+        "FIVE_SECONDS": true,
+        "THIRTY_SECONDS": true,
         "MINUTE": true,
         "FIVE_MINUTES": true,
         "TEN_MINUTES": true,
@@ -2927,7 +2927,7 @@
         "THIRTY_MINUTES": true,
         "HALF_HOUR": false,
         "HOUR": true,
-        "SIX_HOURS": false,
+        "SIX_HOURS": true,
         "DAY": true,
         "WEEK": true,
         "WEEK_STARTING_SUNDAY": false,
@@ -2977,7 +2977,7 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 52,
+      "score": 55,
       "max_score": 201,
       "documentation": {
         "description": "ClickHouse is an open-source column-oriented database for real-time analytics using SQL (legacy clickhouse-sqlalchemy driver).",
@@ -3483,7 +3483,7 @@
         "FIVE_MINUTES": true,
         "TEN_MINUTES": true,
         "FIFTEEN_MINUTES": true,
-        "THIRTY_MINUTES": false,
+        "THIRTY_MINUTES": true,
         "HALF_HOUR": false,
         "HOUR": true,
         "SIX_HOURS": false,
@@ -3536,7 +3536,7 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 51,
+      "score": 52,
       "max_score": 201,
       "documentation": {
         "description": "Databend is a modern cloud-native data warehouse with instant elasticity and pay-as-you-go pricing. Built in Rust for high performance.",
@@ -4678,7 +4678,7 @@
         "WEEK_ENDING_SATURDAY": false,
         "WEEK_ENDING_SUNDAY": false,
         "MONTH": true,
-        "QUARTER": false,
+        "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
       },
@@ -4720,7 +4720,7 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 26,
+      "score": 27,
       "max_score": 201,
       "documentation": {
         "description": "Firebird is an open-source relational database.",
@@ -6125,7 +6125,7 @@
         "WEEK_ENDING_SATURDAY": false,
         "WEEK_ENDING_SUNDAY": false,
         "MONTH": true,
-        "QUARTER": false,
+        "QUARTER": true,
         "QUARTER_YEAR": false,
         "YEAR": true
       },
@@ -6167,7 +6167,7 @@
       "expand_data": false,
       "query_cost_estimation": false,
       "sql_validation": false,
-      "score": 26,
+      "score": 27,
       "max_score": 201,
       "documentation": {
         "description": "MonetDB is an open-source column-oriented relational database for high-performance analytics.",

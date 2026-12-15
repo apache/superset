@@ -70,6 +70,9 @@ def test_convert_dttm(
         (None, "{col}"),
         ("PT1S", "toStartOfSecond(toDateTime64({col}, 3))"),
         ("PT1M", "toStartOfMinute(toDateTime({col}))"),
+        ("PT5S", "toDateTime(intDiv(toUInt32(toDateTime({col})), 5)*5)"),
+        ("PT30S", "toDateTime(intDiv(toUInt32(toDateTime({col})), 30)*30)"),
+        ("PT6H", "toDateTime(intDiv(toUInt32(toDateTime({col})), 21600)*21600)"),
     ],
 )
 def test_time_grain_expressions(time_grain: Optional[str], expected: str) -> None:
