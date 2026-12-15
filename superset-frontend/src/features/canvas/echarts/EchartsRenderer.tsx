@@ -29,6 +29,7 @@ import { applyStructuredChrome, EchartsChromeValue } from './chrome';
 import { dataFilters, useWidgetRows } from '../useWidgetRows';
 import WithQuery from '../WithQuery';
 import { WidgetError, WidgetNoData, WidgetSkeleton } from '../WidgetStates';
+import { withNumberFormats } from './numberFormat';
 import { resolveOption } from './resolveBindings';
 import { applyStructuredSeries, StructuredProps } from './structuredSeries';
 import { themedOption, withLabelColors } from './themedOption';
@@ -99,10 +100,12 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
         delete untitled.title;
         const instance = echarts.init(container.current);
         instance.setOption(
-          themedOption(
-            withLabelColors(title ? untitled : chromed, colors.labelColors),
-            theme,
-            palette,
+          withNumberFormats(
+            themedOption(
+              withLabelColors(title ? untitled : chromed, colors.labelColors),
+              theme,
+              palette,
+            ),
           ),
         );
         chart = instance;

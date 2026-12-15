@@ -29,9 +29,10 @@ import {
 import { Menu, MenuItem } from '@superset-ui/core/components/Menu';
 import { chat, useChat } from 'src/core';
 import ChangeCount from './ChangeCount';
+import SaveNotesModal from './SaveNotesModal';
 import type { DraftActions } from './useDraftActions';
 import type { DraftHistory } from './useDraftHistory';
-import type { DraftChange } from './types';
+import type { DraftChange, DraftSaveNotes } from './types';
 
 const Bar = styled.div`
   ${({ theme }) => css`
@@ -101,6 +102,8 @@ export default function CanvasToolbar({
   const editing = Boolean(draftToken);
   const { chat: registeredChat, open: chatOpen } = useChat();
   const [confirming, setConfirming] = useState(false);
+  // What the widgets being saved asked the editor to read, while they read it.
+  const [review, setReview] = useState<DraftSaveNotes[]>();
   // Either action ends the draft, so neither should run twice.
   const busy = actions.busy || history.busy || starting;
   const settling = Boolean(history.settling);
@@ -112,6 +115,9 @@ export default function CanvasToolbar({
   // Only when the server has said so: an older server leaves it undefined.
   const nothingToSave = empty === true;
   const hasChanges = changes.length > 0 || empty === false;
+
+  // The toolbar outlives the draft, and the notes are that draft's alone.
+  useEffect(() => setReview(undefined), [draftToken]);
 
   useEffect(() => {
     if (!editing) return undefined;
@@ -210,6 +216,15 @@ export default function CanvasToolbar({
     setConfirming(false);
     actions.discard();
   };
+  const unsavable = saving || busy || settling || nothingToSave;
+  const save = async () => {
+    const notes = (await actions.saveNotes?.()) ?? [];
+    if (notes.length > 0) {
+      setReview(notes);
+    } else {
+      await actions.publish();
+    }
+  };
   return (
     <Bar data-test="canvas-toolbar">
       <Tooltip title={t('Undo')}>
@@ -245,8 +260,8 @@ export default function CanvasToolbar({
       <Button
         buttonStyle="primary"
         loading={actions.busy}
-        disabled={saving || busy || settling || nothingToSave}
-        onClick={actions.publish}
+        disabled={unsavable || Boolean(review)}
+        onClick={save}
         tooltip={
           (saving && t('Saving your changes…')) ||
           (nothingToSave && t('Nothing to save yet')) ||
@@ -270,6 +285,19 @@ export default function CanvasToolbar({
         cancelText={t('Keep editing')}
         confirmText={t('Discard')}
         confirmButtonStyle="danger"
+      />
+      <SaveNotesModal
+        notes={review}
+        // The button's guards again: undo still works behind the dialog, so
+        // a Save that skipped them would commit the revision the dialog
+        // opened on and be rejected.
+        disabled={unsavable}
+        loading={actions.busy}
+        onHide={() => setReview(undefined)}
+        onSave={async () => {
+          await actions.publish();
+          setReview(undefined);
+        }}
       />
     </Bar>
   );
