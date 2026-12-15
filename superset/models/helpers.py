@@ -216,6 +216,7 @@ from superset.utils.dates import (
     is_date_only_format,
     is_iso_python_date_format,
     normalize_time_bound,
+    round_date_bound,
 )
 from superset.utils.jinja_blocks import strip_delimited
 from superset.utils.rls import (
@@ -7223,6 +7224,23 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         )
 
         start_dttm, end_dttm = self.adjust_time_bounds(start_dttm, end_dttm, time_col)
+
+        sql_type = (
+            self.db_engine_spec.get_sqla_column_type(time_col.type)
+            if time_col.type
+            else None
+        )
+        if isinstance(sql_type, sa.Date) and not isinstance(sql_type, sa.DateTime):
+            # DATE columns hold whole days, so bounds round outward here,
+            # where the direction of each bound is known, rather than in
+            # convert_dttm, which renders both bounds the same way and
+            # would truncate the end bound's day away. adjust_time_bounds
+            # stays exact for callers that compare scopes or mirror
+            # partitions against the unrounded instants.
+            if start_dttm is not None:
+                start_dttm = round_date_bound(start_dttm, is_end=False)
+            if end_dttm is not None:
+                end_dttm = round_date_bound(end_dttm, is_end=True)
 
         literal = self.dttm_sql_literal
         if string_to_timestamp := self.string_time_filter_template(time_col):

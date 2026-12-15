@@ -248,6 +248,22 @@ def normalize_time_bound(
     return value - timedelta(hours=offset_hours)
 
 
+def round_date_bound(value: datetime, *, is_end: bool) -> datetime:
+    """Round a DATE-column bound outward to a whole day.
+
+    A DATE value carries no time of day, so a bound such as
+    ``2024-06-15T12:00:00`` cannot be compared as an instant against it.
+    Truncating both bounds to midnight drops the end bound's day from the
+    ``column < end`` comparison. Rounding the start bound down and the end
+    bound up instead keeps every day the range touches, and midnight bounds
+    are already whole days, so they pass through unchanged.
+    """
+    midnight = value.replace(hour=0, minute=0, second=0, microsecond=0)
+    if is_end and value != midnight:
+        return midnight + timedelta(days=1)
+    return midnight
+
+
 def _total_seconds(delta: timedelta) -> float:
     """``delta.total_seconds()`` at microsecond precision.
 

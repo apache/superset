@@ -66,7 +66,7 @@ from superset.utils.core import (
     get_username,
     merge_extra_filters,
 )
-from superset.utils.dates import normalize_time_bound
+from superset.utils.dates import normalize_time_bound, round_date_bound
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
@@ -827,11 +827,33 @@ class ExtraCache:
             adjusted = self.table.adjust_time_bounds(
                 start, end, time_col, target_type=target_type
             )
-            return (
+            column_type = target_type or (
+                time_col.type if time_col is not None else None
+            )
+            sql_type = (
+                self.table.db_engine_spec.get_sqla_column_type(column_type)
+                if column_type
+                else None
+            )
+            is_date = isinstance(sql_type, Date) and not isinstance(sql_type, DateTime)
+            # Naive bounds keep their wall clock, but DATE bounds still
+            # round outward to whole days so the rendered literal stays
+            # date-typed and keeps every day the range touches.
+            start_bound = (
                 adjusted[0]
                 if start is not None and start.utcoffset() is not None
-                else start,
-                adjusted[1] if end is not None and end.utcoffset() is not None else end,
+                else start
+            )
+            end_bound = (
+                adjusted[1] if end is not None and end.utcoffset() is not None else end
+            )
+            return (
+                round_date_bound(start_bound, is_end=False)
+                if is_date and start_bound is not None
+                else start_bound,
+                round_date_bound(end_bound, is_end=True)
+                if is_date and end_bound is not None
+                else end_bound,
             )
         sql_type = (
             self.database.db_engine_spec.get_sqla_column_type(target_type)
@@ -839,9 +861,19 @@ class ExtraCache:
             else None
         )
         is_date = isinstance(sql_type, Date) and not isinstance(sql_type, DateTime)
+        start_bound = (
+            normalize_time_bound(start, is_date=is_date) if start is not None else None
+        )
+        end_bound = (
+            normalize_time_bound(end, is_date=is_date) if end is not None else None
+        )
         return (
-            normalize_time_bound(start, is_date=is_date) if start is not None else None,
-            normalize_time_bound(end, is_date=is_date) if end is not None else None,
+            round_date_bound(start_bound, is_end=False)
+            if is_date and start_bound is not None
+            else start_bound,
+            round_date_bound(end_bound, is_end=True)
+            if is_date and end_bound is not None
+            else end_bound,
         )
 
     def get_time_filter(
