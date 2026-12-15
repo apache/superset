@@ -1121,7 +1121,7 @@ def test_get_label_map(app_context, virtual_dataset_comma_in_column_value):
 
 def test_get_label_map_malformed_sql_adhoc_metric(app_context, physical_dataset):
     """A SQL-type adhoc metric missing ``sqlExpression`` must not crash label_map
-    building; it should fall back to the metric's label instead (SUPERSET-PYTHON-1DYC).
+    building; it should fall back to the metric's label instead.
     """
     malformed_metric = {
         "label": "bad_metric",
