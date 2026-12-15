@@ -230,14 +230,12 @@ function updateDataMaskForFilterChanges(
     const isRequired = !!filter.controlValues?.enableEmptyFilter;
     const isFirstItem = !!filter.controlValues?.defaultToFirstItem;
     const existingValue = existingFilter?.filterState?.value;
-    const hasExistingValue =
-      existingValue !== undefined &&
-      existingValue !== null &&
-      // Treat all-null arrays (range filters use [null, null] as their
-      // canonical cleared value) and empty arrays as "no value", consistent
-      // with `loadedHasValue` in fillNativeFilters above. `[].every()` is
-      // true, so this also covers the empty-array case.
-      !(Array.isArray(existingValue) && existingValue.every(v => v === null));
+    // Same predicate as `loadedHasValue` in fillNativeFilters above, so editing
+    // a filter's config reads "has a value" exactly as hydration does.
+    const hasExistingValue = !isEmptyFilterValue(
+      existingValue,
+      filter.filterType,
+    );
 
     const shouldPreserveState =
       existingFilter &&

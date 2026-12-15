@@ -137,13 +137,15 @@ test('when a required range filter was cleared to [null, null], modifying it app
   };
 
   const oldFilters = {
-    'NATIVE_FILTER-1': createFilter('NATIVE_FILTER-1', 'col_a', {
-      enableEmptyFilter: true,
-    }),
+    'NATIVE_FILTER-1': {
+      ...createFilter('NATIVE_FILTER-1', 'col_a', { enableEmptyFilter: true }),
+      filterType: 'filter_range',
+    } as Filter,
   };
 
   const modifiedFilter: Filter = {
     ...createFilter('NATIVE_FILTER-1', 'col_a', { enableEmptyFilter: true }),
+    filterType: 'filter_range',
     defaultDataMask: { filterState: { value: [10, 20] } },
   };
 
@@ -153,6 +155,35 @@ test('when a required range filter was cleared to [null, null], modifying it app
 
   // The cleared [null, null] state must not be preserved; the new default wins.
   expect(result['NATIVE_FILTER-1']?.filterState?.value).toEqual([10, 20]);
+});
+
+test('when a required select holds the NULL option, modifying it keeps that selection', () => {
+  // <NULL> is an option a select offers, so editing the filter's config must
+  // not read it as "cleared" and swap in the default.
+  const initialState: DataMaskStateWithId = {
+    'NATIVE_FILTER-1': {
+      id: 'NATIVE_FILTER-1',
+      ...getInitialDataMask('NATIVE_FILTER-1'),
+      filterState: { value: [null] },
+    },
+  };
+
+  const oldFilters = {
+    'NATIVE_FILTER-1': createFilter('NATIVE_FILTER-1', 'col_a', {
+      enableEmptyFilter: true,
+    }),
+  };
+
+  const modifiedFilter: Filter = {
+    ...createFilter('NATIVE_FILTER-1', 'col_a', { enableEmptyFilter: true }),
+    defaultDataMask: { filterState: { value: ['foo'] } },
+  };
+
+  const action = createModifyAction(modifiedFilter, oldFilters);
+
+  const result = reducer(initialState, action);
+
+  expect(result['NATIVE_FILTER-1']?.filterState?.value).toEqual([null]);
 });
 
 // Runtime data from the server can contain null entries in
