@@ -26,6 +26,15 @@ import ChartRenderer, {
   type SavedChart,
 } from './ChartRenderer';
 
+// Control defaults come from the registered plugins' control panels; the
+// test only needs to know they were asked for.
+jest.mock('src/explore/store', () => ({
+  applyDefaultFormData: (formData: Record<string, unknown>) => ({
+    border_color: 'default',
+    ...formData,
+  }),
+}));
+
 jest.mock('src/core/charts/AssetChart', () => ({
   __esModule: true,
   default: ({ formData }: { formData: QueryFormData }) => (
@@ -81,11 +90,12 @@ test('filters on the chart dataset become query filters; others are left out', (
   ]);
 });
 
-test('the form data keeps the saved params and names the chart and dataset', () => {
+test('the form data keeps the saved params, fills control defaults and names the chart and dataset', () => {
   const formData = chartFormData(chart, [
     { col: 'region', op: 'IN', val: ['EU'] },
   ]);
   expect(formData).toEqual({
+    border_color: 'default',
     metrics: ['count'],
     adhoc_filters: [],
     viz_type: 'table',
@@ -121,6 +131,7 @@ test('the saved chart is read once and drawn with the canvas filters', async () 
 
   const drawn = await screen.findByTestId('asset-chart');
   expect(JSON.parse(drawn.textContent ?? '')).toEqual({
+    border_color: 'default',
     metrics: ['count'],
     viz_type: 'table',
     datasource: '3__table',
