@@ -604,3 +604,43 @@ def test_import_refuses_a_bound_the_admin_removed_new_or_overwritten(
     assert response.json["errors"][0]["extra"][FILE]["metadata"] == expected
     db.session.refresh(dashboard)
     assert dashboard.params_dict["auto_refresh_policy"] == six_hours
+
+
+NEW_UUID = "a1b2c3d4-0000-4000-8000-000000000001"
+
+
+@pytest.mark.parametrize("kind", ["dashboard", "assets"])
+@pytest.mark.parametrize("match", ["uuid", "slug"])
+def test_import_empty_policy_keeps_the_limits_of_the_dashboard_it_overwrites(
+    kind: str, match: str, schema: Session, client: Any, full_api_access: None
+) -> None:
+    """An overwrite matched by UUID or by slug keeps the stored limits an
+    imported empty policy leaves out, and checks the merged policy again."""
+    dashboard = import_dashboard(
+        {**config(KEPT_INVERTED), "slug": "kept"}, ignore_permissions=True
+    )
+    db.session.commit()
+    incoming = {**config({}), "slug": "kept"}
+    if match == "slug":
+        incoming["uuid"] = NEW_UUID
+
+    response = post_import(client, kind, incoming)
+    assert response.status_code == 422
+    assert response.json["errors"][0]["extra"][FILE]["metadata"] == {
+        f"auto_refresh_policy.{key}": [
+            "Shortest interval must be shorter than or equal to the longest interval."
+        ]
+        for key in ("minimum_refresh_interval", "maximum_refresh_interval")
+    }
+    db.session.refresh(dashboard)
+    assert dashboard.params_dict["auto_refresh_policy"] == KEPT_INVERTED
+
+    dashboard.json_metadata = json.dumps({"auto_refresh_policy": KEPT_VALID})
+    db.session.commit()
+    assert post_import(client, kind, incoming).status_code == 200
+    db.session.refresh(dashboard)
+    assert db.session.query(Dashboard).count() == 1
+    assert dashboard.params_dict["auto_refresh_policy"] == {
+        "minimum_refresh_interval": 60,
+        "maximum_refresh_interval": 3600,
+    }
