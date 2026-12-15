@@ -100,7 +100,11 @@ from superset.time_range_limits.policy import (
 )
 from superset.time_range_limits.telemetry import limit_scope
 from superset.utils import csv, excel, json
-from superset.utils.cache import generate_cache_key, set_and_log_cache
+from superset.utils.cache import (
+    default_data_cache_timeout,
+    generate_cache_key,
+    set_and_log_cache,
+)
 from superset.utils.cache_keys import embedded_guest_cache_key
 from superset.utils.core import (
     ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE,
@@ -1638,16 +1642,8 @@ class QueryContextProcessor:
         if (cache_timeout := self._query_context.get_cache_timeout()) is not None:
             return cache_timeout
 
-        # Step 4: DATA_CACHE_CONFIG fallback.
-        if (
-            data_cache_timeout := current_app.config["DATA_CACHE_CONFIG"].get(
-                "CACHE_DEFAULT_TIMEOUT"
-            )
-        ) is not None:
-            return data_cache_timeout
-
-        # Step 5: Global fallback.
-        return current_app.config["CACHE_DEFAULT_TIMEOUT"]
+        # Steps 4 and 5: DATA_CACHE_CONFIG, then the global fallback.
+        return default_data_cache_timeout(current_app.config)[0]
 
     def _apply_async_min_cache_ttl(self, timeout: int) -> int:
         """Floor an async execution's result-cache TTL (no-op otherwise).

@@ -303,7 +303,7 @@ key through the dashboard's authorized permalink load path.
 
 Live browser updates require `WEBSOCKET_ENABLE = True`, a configured
 `DISTRIBUTED_COORDINATION_CONFIG` backend, a running `superset-websocket`
-server, and a strong, non-default `WEBSOCKET_JWT_SECRET` of at least 32 bytes.
+server, and a strong, non-default `WEBSOCKET_JWT_SECRET` of at least 32 characters.
 `WEBSOCKET_URL` must also point at a `ws://`/`wss://` endpoint the browser can
 reach. Its default, `ws://127.0.0.1:8080/`, resolves to the browser's own
 loopback, so a remote deployment that leaves it unchanged has every
@@ -450,6 +450,14 @@ support ([#44169](https://github.com/apache/superset/pull/44169)). MCP delegates
 writes to the existing chart commands and does not bypass that prerequisite or
 chart edit permissions. Link generation alone does not establish that a chart
 was saved or that a provider query executed successfully.
+
+## Chart cache performance
+
+`get_chart_performance` (`read` on `Chart`, read-only, runs no chart query)
+returns the effective data cache timeout of a chart and where it is set
+(`chart`, `dataset` for the dataset's own timeout or its database's,
+`DATA_CACHE_CONFIG` or `CACHE_DEFAULT_TIMEOUT`) and the `DATA_CACHE_CONFIG`
+cache type. It reads the same fallback chain as the chart data query path.
 
 ## Canvas authoring and recovery
 

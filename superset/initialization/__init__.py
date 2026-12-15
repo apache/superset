@@ -1289,7 +1289,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
             return
         self._log_config_warning(
             "WEBSOCKET_ENABLE is on but WEBSOCKET_JWT_SECRET is the default "
-            "placeholder or shorter than 32 bytes.\n"
+            "placeholder or shorter than 32 characters.\n"
             "The default is publicly known; a weak secret lets an attacker forge "
             "channel tokens and subscribe to another user's private channel.\n"
             "Set a strong random value in superset_config.py:\n"
