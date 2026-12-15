@@ -646,6 +646,8 @@ test.each([2024, false, {}])('hydrates a non-string tab title: %p', title => {
     'TAB-2': { ...layout['TAB-2'], meta: { text: title } },
   });
   expect(action.data.dashboardLayout.present['TAB-2'].meta.urlName).toBe('tab');
+});
+
 // SIP-161: native filter names are resolved server-side and delivered as a
 // localized_native_filter_names map keyed by filter id. Hydrate passes the map
 // straight through onto read-only dashboardInfo; the display overlay happens at
