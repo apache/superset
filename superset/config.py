@@ -33,7 +33,7 @@ import os
 import re
 import sys
 from collections import OrderedDict
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from contextlib import contextmanager
 from datetime import timedelta
 from email.mime.multipart import MIMEMultipart
@@ -2196,6 +2196,30 @@ CELERY_BEAT_SCHEDULER_EXPIRES = timedelta(weeks=1)
 # https://docs.celeryq.dev/en/stable/getting-started/backends-and-brokers/index.html
 
 
+# User deprovisioning (celery task ``users.deprovision``, not scheduled by
+# default). Superset only checks the identity provider at login, so this task
+# deactivates (never deletes) users who left the organization. See the "User
+# Deprovisioning" admin documentation for the ``beat_schedule`` entry.
+# ``(emails) -> {email: True if deprovisioned}``; emails it omits are untouched.
+# ``superset.tasks.user_deprovisioning_google.GoogleWorkspaceProvider`` is one.
+USER_DEPROVISIONING_PROVIDER: Callable[[Collection[str]], Mapping[str, bool]] | None = (
+    None
+)
+# Log what would change without changing it. Run this way first.
+USER_DEPROVISIONING_DRY_RUN: bool = True
+# A run that would deactivate more users than this changes nothing and reports
+# an error, so a bad provider response cannot lock out everyone.
+USER_DEPROVISIONING_MAX_PER_RUN: int = 10
+# A run aborts when fewer than this share of active users appear in the
+# provider's answer.
+USER_DEPROVISIONING_MIN_MATCH_RATIO: float = 0.8
+# Users holding any of these roles are only reported, never deactivated.
+USER_DEPROVISIONING_EXCLUDED_ROLES: list[str] = ["Admin"]
+# Provider-free rule: deactivate users whose last login (or, if they never
+# logged in, account creation) is older than this many days. ``None`` disables.
+USER_DEPROVISIONING_INACTIVE_DAYS: int | None = None
+
+
 class CeleryConfig:  # pylint: disable=too-few-public-methods
     broker_url = "sqla+sqlite:///celerydb.sqlite"
     imports = (
@@ -2207,6 +2231,7 @@ class CeleryConfig:  # pylint: disable=too-few-public-methods
         "superset.tasks.slack",
         "superset.tasks.export_dashboard_excel",
         "superset.tasks.version_history_retention",
+        "superset.tasks.user_deprovisioning",
     )
     result_backend = "db+sqlite:///celery_results.sqlite"
     worker_prefetch_multiplier = 1
