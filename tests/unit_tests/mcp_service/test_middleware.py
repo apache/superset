@@ -273,12 +273,10 @@ class TestResponseSizeGuardMiddleware:
         """Should allow responses under the byte limit."""
         middleware = ResponseSizeGuardMiddleware(max_bytes=25000)
 
-        # Create mock context
         context = MagicMock()
         context.message.name = "list_charts"
         context.message.arguments = {}
 
-        # Create mock call_next that returns small response
         small_response = {"charts": [{"id": 1, "name": "test"}]}
         call_next = AsyncMock(return_value=small_response)
 
@@ -296,12 +294,10 @@ class TestResponseSizeGuardMiddleware:
         """Should block responses over the byte limit."""
         middleware = ResponseSizeGuardMiddleware(max_bytes=100)  # Very low limit
 
-        # Create mock context
         context = MagicMock()
         context.message.name = "list_charts"
         context.message.arguments = {"page_size": 100}
 
-        # Create large response
         large_response = {
             "charts": [{"id": i, "name": f"chart_{i}"} for i in range(1000)]
         }
@@ -314,7 +310,6 @@ class TestResponseSizeGuardMiddleware:
         ):
             await middleware.on_call_tool(context, call_next)
 
-        # Verify error contains helpful information
         error_message = str(exc_info.value)
         assert "Response too large" in error_message
         assert "limit" in error_message.lower()
@@ -368,7 +363,6 @@ class TestResponseSizeGuardMiddleware:
 
         # Should return response (not blocked at 85% of limit)
         assert result == response
-        # Should log warning
         mock_logger.warning.assert_called()
 
     @pytest.mark.asyncio
@@ -391,7 +385,6 @@ class TestResponseSizeGuardMiddleware:
             await middleware.on_call_tool(context, call_next)
 
         error_message = str(exc_info.value)
-        # Should have numbered suggestions
         assert "1." in error_message
         # Should suggest reducing page_size
         assert "page_size" in error_message.lower() or "limit" in error_message.lower()
@@ -443,7 +436,6 @@ class TestResponseSizeGuardMiddleware:
         ):
             await middleware.on_call_tool(context, call_next)
 
-        # Should log to event logger
         mock_event_logger.log.assert_called()
         call_args = mock_event_logger.log.call_args
         assert call_args.kwargs["action"] == "mcp_response_size_exceeded"
