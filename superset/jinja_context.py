@@ -912,19 +912,27 @@ def _restore_sql_safe_containers(original: Any, sanitized: Any) -> Any:
     The round-trip in ``safe_proxy``/``validate_context_types`` validates
     that a collection holds only JSON-native values, but it also rebuilds
     every nested container as a plain ``list``/``dict``. That discards the
-    safe whole-container rendering of an escaped value nested inside a
-    larger structure -- e.g. ``get_filters`` returns ``list[dict]`` with a
-    ``SQLSafeList`` at ``escaped_val``, and rendering that plain list in a
-    template re-introduces the raw quote delimiters the escaping exists
-    to prevent. Walk the original and round-tripped values in parallel
-    and restore the wrapper wherever the original had one; every leaf
-    still comes from the round-tripped (validated) value.
+    whole-container rendering of an escaped value nested inside a larger
+    structure -- e.g. ``get_filters`` returns ``list[dict]`` with a
+    ``SQLSafeList`` at ``escaped_val``, and a plain list renders as a
+    Python list repr instead of the joined escaped values. Walk the
+    original and round-tripped values in parallel and restore the wrapper
+    wherever the original had one; every leaf still comes from the
+    round-tripped (validated) value.
     """
     if isinstance(original, SQLSafeList) and isinstance(sanitized, list):
         return SQLSafeList(
             _restore_sql_safe_containers(item, sanitized_item)
             for item, sanitized_item in zip(original, sanitized, strict=True)
         )
+    if (
+        isinstance(original, dict)
+        and isinstance(sanitized, dict)
+        and len(original) != len(sanitized)
+    ):
+        # JSON collapsed colliding keys (e.g. ``1`` and ``"1"``), so entries
+        # can't be paired by position; keep the round-tripped dict as before.
+        return sanitized
     if isinstance(original, SQLSafeDict) and isinstance(sanitized, dict):
         return SQLSafeDict(
             {

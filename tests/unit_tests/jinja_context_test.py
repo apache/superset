@@ -1003,6 +1003,26 @@ def test_validate_context_types_preserves_nested_sql_safe() -> None:
     assert str(entry["escaped_val"]) == "O''Brien, Smith"
 
 
+def test_safe_proxy_dict_keys_collapsed_by_json() -> None:
+    """
+    JSON turns ``1`` and ``"1"`` into the same key, so the round-tripped
+    dict has fewer entries than the original. That used to return the
+    collapsed dict; it shouldn't start raising.
+    """
+    assert safe_proxy(lambda: {1: "first", "1": "last"}) == {"1": "last"}
+
+
+def test_validate_context_types_dict_keys_collapsed_by_json() -> None:
+    """
+    Same key collapse for a nested ``SQLSafeDict`` in the template context:
+    the collapsed dict comes back instead of an error.
+    """
+    context = validate_context_types(
+        {"attrs": [SQLSafeDict({1: "first", "1": "last"})]}
+    )
+    assert context["attrs"] == [{"1": "last"}]
+
+
 @pytest.mark.parametrize(
     "add_to_cache_keys,mock_cache_key_wrapper_call_count",
     [
