@@ -132,6 +132,11 @@ def update_shared_value(key: SharedKey, update: Callable[[Optional[Any]], Any]) 
     serialized on backends that support ``SELECT ... FOR UPDATE``, and each one
     sees the value written by the previous one.
 
+    On MySQL (InnoDB), three or more concurrent first updates of a key can fail
+    with a deadlock on the locked re-read, since each caller that lost the
+    insert already holds a shared lock on the index record. The failing caller
+    raises and writes nothing, so re-running it is safe.
+
     ``update`` receives the current value (``None`` when the entry does not
     exist, is expired or holds ``null``, after checking legacy entries the same
     way plain reads do) and returns the value to store. Any error raised while

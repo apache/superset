@@ -315,12 +315,16 @@ def test_bump_continues_from_entry_created_concurrently(
         create_entry(*args, **kwargs)
         db.session.flush()  # raises: the row already exists
 
-    mocker.patch.object(KeyValueDAO, "get_entry", side_effect=get_entry_missing_once)
+    get_entry_mock = mocker.patch.object(
+        KeyValueDAO, "get_entry", side_effect=get_entry_missing_once
+    )
     mocker.patch.object(
         KeyValueDAO, "create_entry", side_effect=create_entry_conflicting
     )
 
     assert bump_guest_token_revocation_version() == 4
+    # The re-read after the conflicting insert locks the row as well.
+    assert sum("lock" in call.kwargs for call in get_entry_mock.call_args_list) == 2
     mocker.stopall()
     assert _stored_version() == 4
 
