@@ -49,15 +49,23 @@ export const getOnlyExtraFormData = (
 /**
  * Whether a filter value carries no selection.
  *
- * `null` is a cleared value and `undefined` an uninitialized one, and a range
- * filter spells both as an all-null pair, so an array of nothing but nulls is
- * empty too. Every caller that asks "does this filter have a value" has to
- * agree on this, or one of them reads a staged `[null, null]` as a selection.
+ * `null` is a cleared value, `undefined` an uninitialized one, and an empty
+ * array is a selection of nothing. Every caller that asks "does this filter
+ * have a value" has to agree on this, or one of them reads a staged clear as a
+ * selection.
+ *
+ * Nulls inside the array are the one place the filter's type matters. A range
+ * spells cleared as `[null, null]`, so for it an all-null array is empty. A
+ * select's `[null]` is the opposite: `<NULL>` is one of the options, and
+ * picking it is a selection like any other. Pass the type wherever it is
+ * known, so a required select set to `<NULL>` is not read as needing a value.
  */
-export const isEmptyFilterValue = (value: unknown) =>
+export const isEmptyFilterValue = (value: unknown, filterType?: string) =>
   value === null ||
   value === undefined ||
-  (Array.isArray(value) && value.every(item => item === null));
+  (Array.isArray(value) &&
+    (value.length === 0 ||
+      (filterType === 'filter_range' && value.every(item => item === null))));
 
 export const checkIsMissingRequiredValue = (
   filter: FilterElement,
@@ -71,7 +79,7 @@ export const checkIsMissingRequiredValue = (
   if (!isRequired) return false;
 
   // TODO: this property should be unhardcoded
-  return isEmptyFilterValue(filterState?.value);
+  return isEmptyFilterValue(filterState?.value, filter.filterType);
 };
 
 export const checkIsValidateError = (dataMask: DataMaskStateWithId) => {
@@ -97,7 +105,7 @@ export const getMissingRequiredFilters = (
     const appliedState = dataMaskApplied?.[filter?.id]?.filterState;
 
     // If filter has value in selected state, it's not missing
-    if (!isEmptyFilterValue(selectedState?.value)) {
+    if (!isEmptyFilterValue(selectedState?.value, filter.filterType)) {
       return false;
     }
 
@@ -105,7 +113,7 @@ export const getMissingRequiredFilters = (
     // check if it was auto-applied and has value in applied state
     // This handles the case where auto-applied filters haven't synced to selected yet
     if (!selectedDataMask) {
-      if (!isEmptyFilterValue(appliedState?.value)) {
+      if (!isEmptyFilterValue(appliedState?.value, filter.filterType)) {
         return false; // Not missing, it's auto-applied
       }
     }
