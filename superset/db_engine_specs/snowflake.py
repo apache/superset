@@ -75,7 +75,7 @@ try:
     # worker process, the iterate-then-mutate sequence can observe another
     # thread's concurrent `logging.getLogger(...)` call and raise
     # `RuntimeError: dictionary changed size during iteration`
-    # (SUPERSET-PYTHON-1EAJ). Importing it once here, while the app is still
+    # in production. Importing it once here, while the app is still
     # single-threaded during startup, means the dialect (and
     # `snowflake.connector`) is already in `sys.modules` by the time any
     # request thread needs it, so the lazy import later on is a no-op.

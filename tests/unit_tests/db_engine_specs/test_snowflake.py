@@ -2122,7 +2122,7 @@ def test_importing_the_module_eagerly_loads_the_snowflake_driver() -> None:
     that the cold, first-import side effects in those packages (notably
     ``snowflake.connector``'s logging-filter setup, which races under
     concurrent gunicorn/gevent worker threads and can raise ``RuntimeError:
-    dictionary changed size during iteration`` -- SUPERSET-PYTHON-1EAJ) happen
+    dictionary changed size during iteration``) happen
     once at single-threaded app-startup time rather than on the first
     request that creates a Snowflake engine.
     """
