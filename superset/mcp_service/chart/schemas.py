@@ -67,7 +67,10 @@ from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
 )
-from superset.mcp_service.common.time_range_validation import validate_time_range
+from superset.mcp_service.common.time_range_validation import (
+    EXPLICIT_RANGE_EXAMPLE,
+    validate_time_range,
+)
 from superset.mcp_service.common.version_schemas import (
     ListVersionsRequestFields,
     RestoreVersionRequestFields,
@@ -1590,11 +1593,7 @@ class GaugeChartConfig(BaseChartConfig):
     @model_validator(mode="after")
     def reject_metric_style_groupby(self) -> "GaugeChartConfig":
         """Require one numeric metric role and unique dimension roles."""
-        if not self.metric.is_metric:
-            raise ValueError(
-                "metric must define an aggregate, saved_metric=True, or a "
-                "sql_expression"
-            )
+        _require_metric_role(self.metric, "metric")
         seen: set[str] = set()
         for i, col in enumerate(self.groupby or []):
             _reject_sql_expression_on_dimension(col, f"groupby[{i}]")
@@ -2450,7 +2449,7 @@ class SunburstChartConfig(BaseChartConfig):
         max_length=1000,
         description=(
             "Superset time range, for example 'Last year', "
-            "'2025-01-01 : 2025-12-31', or 'No filter'"
+            f"{EXPLICIT_RANGE_EXAMPLE}, or 'No filter'"
         ),
     )
     time_grain: TimeGrain | None = Field(
@@ -3033,6 +3032,12 @@ class FunnelChartConfig(BaseChartConfig):
                 "dimension must be a plain column, not a metric; drop "
                 "'aggregate'/'saved_metric' (metrics belong in the 'metric' field)"
             )
+        return self
+
+    @model_validator(mode="after")
+    def require_metric_role(self) -> "FunnelChartConfig":
+        """Reject a bare column metric instead of silently summing it."""
+        _require_metric_role(self.metric, "metric")
         return self
 
 
@@ -4021,6 +4026,16 @@ class TableChartConfig(BaseChartConfig):
         return self
 
 
+def _require_metric_role(col: ColumnRef, position: str) -> None:
+    """Raise unless a metric-position ColumnRef resolves to a metric
+    (aggregate, saved metric, or sql_expression) rather than a bare column."""
+    if not col.is_metric:
+        raise ValueError(
+            f"{position} must define an aggregate, saved_metric=True, or a "
+            "sql_expression"
+        )
+
+
 def _reject_sql_expression_on_dimension(col: ColumnRef | None, position: str) -> None:
     """Raise if a dimension-position ColumnRef carries ``sql_expression``;
     SQL adhoc metrics belong on metric positions only."""
@@ -4505,7 +4520,7 @@ class BulletChartConfig(BaseChartConfig):
         min_length=1,
         max_length=1000,
         description=(
-            "Superset time range, e.g. 'Last 30 days' or '2025-01-01 : 2025-12-31'"
+            f"Superset time range, e.g. 'Last 30 days' or {EXPLICIT_RANGE_EXAMPLE}"
         ),
     )
     row_limit: int = Field(
@@ -5312,7 +5327,7 @@ class GanttChartConfig(BaseChartConfig):
         max_length=1000,
         description=(
             "Optional bounded Superset time range applied to the chart, such as "
-            "'Last 30 days' or '2025-01-01 : 2025-12-31'"
+            f"'Last 30 days' or {EXPLICIT_RANGE_EXAMPLE}"
         ),
     )
     row_limit: int = Field(
@@ -7590,7 +7605,7 @@ class ChartFiltersInfo(BaseModel):
         None,
         description=(
             "Time range filter applied to the chart "
-            "(e.g. 'Last 7 days', 'No filter', '2024-01-01 : 2024-12-31')"
+            f"(e.g. 'Last 7 days', 'No filter', {EXPLICIT_RANGE_EXAMPLE})"
         ),
     )
     granularity_sqla: str | None = Field(

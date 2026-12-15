@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from decimal import Decimal, ROUND_HALF_UP
 from functools import lru_cache
 from typing import Any, Iterable
@@ -597,7 +598,14 @@ def resolve_symbol_position(code: str, locale: str) -> str:
     returns ``"prefix"`` on invalid locale/currency input.
     """
     try:
-        sample = format_currency(1, code, locale=locale)
+        # Right-to-left locales such as ``ar`` and ``he`` start the sample with
+        # a U+200F mark. It is a format character, not the symbol, so format
+        # characters are dropped before looking for the first digit.
+        sample = "".join(
+            char
+            for char in format_currency(1, code, locale=locale)
+            if unicodedata.category(char) != "Cf"
+        )
         first_digit = next(i for i, char in enumerate(sample) if char.isdigit())
         return "prefix" if first_digit > 0 else "suffix"
     except Exception:  # pylint: disable=broad-except  # noqa: BLE001
