@@ -74,10 +74,16 @@ test('useFilters overlays localized names by id without touching the canonical n
   const { result } = renderHook(() => useFilters());
 
   // Translated filter: display name overlaid, canonical name preserved.
-  expect(result.current['NATIVE_FILTER-1'].localizedName).toBe('Région');
+  expect(
+    (result.current['NATIVE_FILTER-1'] as { localizedName?: string | null })
+      .localizedName,
+  ).toBe('Région');
   expect(result.current['NATIVE_FILTER-1'].name).toBe('Region');
   // Untranslated filter: no localizedName, canonical name intact.
-  expect(result.current['NATIVE_FILTER-2'].localizedName).toBeUndefined();
+  expect(
+    (result.current['NATIVE_FILTER-2'] as { localizedName?: string | null })
+      .localizedName,
+  ).toBeUndefined();
   expect(result.current['NATIVE_FILTER-2'].name).toBe('Sales');
 });
 
@@ -90,7 +96,10 @@ test('useFilters leaves filters canonical when no localized map is present', () 
 
   const { result } = renderHook(() => useFilters());
 
-  expect(result.current['NATIVE_FILTER-1'].localizedName).toBeUndefined();
+  expect(
+    (result.current['NATIVE_FILTER-1'] as { localizedName?: string | null })
+      .localizedName,
+  ).toBeUndefined();
   expect(result.current['NATIVE_FILTER-1'].name).toBe('Region');
 });
 
