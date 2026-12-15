@@ -184,6 +184,7 @@ def _summarize_chart_data(
         queries=queries,
         headline=result.headline,
         filtered=bool(extra),
+        ignored_extra_form_data_keys=result.ignored_extra_form_data_keys,
     )
 
 

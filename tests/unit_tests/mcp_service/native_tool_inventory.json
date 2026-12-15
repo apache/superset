@@ -618,11 +618,11 @@
       "compact_description_chars": 227,
       "description_chars": 1167,
       "entry_bytes": {
-        "structured": 9667,
+        "structured": 9826,
         "text_only": 3237
       },
       "input_schema_bytes": 1785,
-      "output_schema_bytes": 6414
+      "output_schema_bytes": 6573
     },
     "get_dashboard_datasets": {
       "annotations": {
@@ -1683,11 +1683,11 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 705209,
+      "structured": 705368,
       "text_only": 292979
     },
     "compact_catalog_bytes": {
-      "structured": 630400,
+      "structured": 630559,
       "text_only": 218170
     },
     "largest_entry": {

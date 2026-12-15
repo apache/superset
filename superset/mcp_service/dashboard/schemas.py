@@ -4438,6 +4438,12 @@ class DashboardChartData(BaseModel):
     filtered: bool = Field(
         False, description="Whether active filters were applied to this chart"
     )
+    ignored_extra_form_data_keys: list[str] = Field(
+        default_factory=list,
+        description=(
+            "applied_filters keys that were accepted but not applied to the query"
+        ),
+    )
     error: str | None = Field(
         None, description="Set when this chart's data could not be retrieved"
     )

@@ -232,6 +232,26 @@ async def test_applies_filters_only_to_scoped_chart(mock_dao, mock_exec, mcp_ser
     assert {call.args[0].limit for call in mock_exec.call_args_list} == {100}
 
 
+@patch(
+    "superset.mcp_service.chart.tool.get_chart_data._get_chart_data",
+    new_callable=AsyncMock,
+)
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_unapplied_filter_keys_are_reported_per_chart(
+    mock_dao, mock_inner, mcp_server
+):
+    """Keys get_chart_data cannot apply must not read as an applied filter."""
+    mock_dao.return_value = _dashboard(6, "D", [_slice(56, "Gender")])
+    mock_inner.return_value = _chart_data(56, "Gender")
+    extra = {"time_compare": "1 year ago", "time_range": "Last week"}
+
+    async with Client(mcp_server) as client:
+        data = await _call(client, {"identifier": 6, "applied_filters": {"56": extra}})
+
+    assert data["charts"][0]["ignored_extra_form_data_keys"] == ["time_compare"]
+
+
 @patch(EXEC, new_callable=AsyncMock)
 @patch(DAO)
 @pytest.mark.asyncio
