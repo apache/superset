@@ -138,3 +138,4 @@ USER_DEPROVISIONING_PROVIDER = okta_provider
 - Only the Superset account is deactivated. Revoke access to the databases Superset connects to separately.
 - Matching is by email. Users without an email are never matched by a provider.
 - The task does not remove roles or delete users.
+- With the Google provider, two different people who share a local part across configured domains (for example `kim@example.com` and `kim@alias.example.org`) can be judged by the other's status. This errs toward keeping access, because a missing person is read as still employed.
