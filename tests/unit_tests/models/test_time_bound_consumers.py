@@ -108,6 +108,76 @@ def test_review_date_columns_preserve_calendar_dates(app: Flask, uri: str) -> No
     assert "2024-04-30" not in sql
 
 
+@pytest.mark.parametrize(
+    "start,end,expected",
+    [
+        # A bound with a time of day rounds outward to whole days, so every
+        # day the range touches is included.
+        (
+            datetime.fromisoformat("2024-06-14T12:00:00"),
+            datetime.fromisoformat("2024-06-15T12:00:00"),
+            (datetime(2024, 6, 14), datetime(2024, 6, 16)),
+        ),
+        # Midnight bounds are already whole days and stay put.
+        (
+            datetime(2024, 6, 14),
+            datetime(2024, 6, 15),
+            (datetime(2024, 6, 14), datetime(2024, 6, 15)),
+        ),
+        # Even a microsecond past midnight at the end bound includes that day.
+        (
+            datetime(2024, 6, 14, 0, 0, 0, 1),
+            datetime(2024, 6, 15, 0, 0, 0, 1),
+            (datetime(2024, 6, 14), datetime(2024, 6, 16)),
+        ),
+        # Offset-aware bounds keep their calendar dates, then round outward.
+        (
+            datetime.fromisoformat("2024-06-14T12:00:00+08:00"),
+            datetime.fromisoformat("2024-06-15T12:00:00+08:00"),
+            (datetime(2024, 6, 14), datetime(2024, 6, 16)),
+        ),
+    ],
+)
+def test_date_column_bounds_round_outward_to_whole_days(
+    app: Flask,
+    start: datetime,
+    end: datetime,
+    expected: tuple[datetime, datetime],
+) -> None:
+    """DATE bounds keep every touched day instead of truncating to midnight."""
+    table, col = _dataset(column_type="DATE", uri="postgresql://")
+    with app.app_context():
+        sql = str(table.get_time_filter(col, start, end))
+    assert f"TO_DATE('{expected[0]:%Y-%m-%d}', 'YYYY-MM-DD')" in sql
+    assert f"TO_DATE('{expected[1]:%Y-%m-%d}', 'YYYY-MM-DD')" in sql
+    assert "TO_TIMESTAMP" not in sql
+
+
+def test_timestamp_column_bounds_keep_time_of_day(app: Flask) -> None:
+    """Rounding applies to DATE columns only, never to timestamp columns."""
+    table, col = _dataset(column_type="TIMESTAMP", uri="postgresql://")
+    start = datetime.fromisoformat("2024-06-14T12:00:00")
+    end = datetime.fromisoformat("2024-06-15T12:00:00")
+    with app.app_context():
+        sql = str(table.get_time_filter(col, start, end))
+    assert "2024-06-14 12:00:00" in sql
+    assert "2024-06-15 12:00:00" in sql
+
+
+def test_jinja_date_filter_bounds_round_outward_and_stay_date_typed(
+    app: Flask,
+) -> None:
+    """The Jinja macro rounds DATE bounds outward and keeps TO_DATE literals."""
+    table, _ = _dataset(column_type="DATE", uri="postgresql://")
+    time_range = "2024-06-14T12:00:00 : 2024-06-15T12:00:00"
+    with app.test_request_context(json={"queries": [{"time_range": time_range}]}):
+        macro = ExtraCache(database=table.database, table=table).get_time_filter(
+            "ts", target_type="DATE"
+        )
+    assert macro.from_expr == "TO_DATE('2024-06-14', 'YYYY-MM-DD')"
+    assert macro.to_expr == "TO_DATE('2024-06-16', 'YYYY-MM-DD')"
+
+
 @pytest.mark.parametrize("extra", [None, '{"timezone": "Invalid/Zone"}'])
 def test_review_hour_offset_applies_only_to_naive_bounds(
     app: Flask, extra: str | None
