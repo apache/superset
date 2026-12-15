@@ -19,7 +19,11 @@
 MCP-specific form data command that extends the base CreateFormDataCommand
 """
 
+from typing import Any
+
 from superset.commands.explore.form_data.create import CreateFormDataCommand
+from superset.commands.explore.form_data.parameters import CommandParameters
+from superset.commands.explore.form_data.state import TemporaryExploreState
 from superset.utils.core import get_user_id
 
 
@@ -27,6 +31,22 @@ class MCPCreateFormDataCommand(CreateFormDataCommand):
     """
     MCP-specific CreateFormDataCommand that uses user_id instead of session._id
     """
+
+    def __init__(
+        self,
+        cmd_params: CommandParameters,
+        *,
+        duplicate_preview: dict[str, Any] | None = None,
+    ) -> None:
+        """Accept only server-authored duplicate handoff metadata."""
+        super().__init__(cmd_params)
+        self._duplicate_preview: dict[str, Any] | None = duplicate_preview
+
+    def _prepare_state(self, state: TemporaryExploreState) -> TemporaryExploreState:
+        """Keep provenance outside the native Explore form_data."""
+        if self._duplicate_preview is not None:
+            state["duplicate_preview"] = self._duplicate_preview
+        return state
 
     def _get_session_id(self) -> str:
         """Override to use user_id instead of Flask session for MCP context."""

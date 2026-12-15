@@ -16,7 +16,7 @@
 # under the License.
 from datetime import datetime, timezone
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from sqlalchemy import event, inspect, select
@@ -34,6 +34,7 @@ from superset.connectors.sqla.models import (
     SqlMetric,
     TableColumn,
 )
+from superset.daos import dashboard as dashboard_dao
 from superset.daos.dashboard import (
     _install_membership_baseline,
     _layout_chart_id,
@@ -553,7 +554,7 @@ def test_set_dash_metadata_repairs_dangling_chart_tiles(session: Session) -> Non
     deleted / never existed) is swapped for a markdown placeholder on save,
     while live AND soft-deleted members keep their CHART node and uuid.
 
-    sc-115325. Keys the dangling check on ``chartId ∉ uuid_map`` (resolved with
+    Keys the dangling check on ``chartId ∉ uuid_map`` (resolved with
     the visibility filter bypassed), so a soft-deleted member is preserved and
     only a genuinely-absent reference is repaired. Reverting the repair leaves
     the dangling node a CHART with ``meta.uuid = None``, failing the MARKDOWN
@@ -663,7 +664,7 @@ def test_reconcile_position_json_repairs_only_absent_charts(session: Session) ->
     a node whose chart no longer exists, leaves live and soft-deleted charts'
     CHART nodes untouched, and does not disturb non-chart layout nodes.
 
-    sc-115325 — the second write path, which has no ``uuid_map`` to reuse and
+    The second write path, which has no ``uuid_map`` to reuse and
     resolves membership itself with the soft-delete filter bypassed.
     """
     Dashboard.metadata.create_all(session.get_bind())
@@ -718,7 +719,7 @@ def test_reconcile_position_json_ignores_non_dict_layout() -> None:
     """A ``position_json`` that is valid JSON but not an object (``"[]"``,
     ``"null"``, a scalar) reaches ``reconcile_position_json`` as a non-dict —
     the PUT schema only validates parseability. It must be left untouched and
-    return 0, not raise (sc-115325 python-review regression guard: the old
+    return 0, not raise (regression guard: the old
     ``json.dumps(json.loads(...))`` round-trip accepted any JSON value)."""
     non_dict_layouts: list[Any] = [[], None, 5, "just a string"]
     payload: Any
@@ -732,8 +733,8 @@ def test_reconcile_position_json_handles_edge_and_malformed_nodes(
 ) -> None:
     """``chartId == 0`` is a real-but-absent reference (no Slice has id 0) and
     is repaired to a placeholder; malformed nodes — a non-dict ``meta`` or a
-    non-int ``chartId`` — are ignored, not crashed (sc-115325 python-review:
-    ``position_json`` is only validated as parseable JSON)."""
+    non-int ``chartId`` — are ignored, not crashed
+    (``position_json`` is only validated as parseable JSON)."""
     Dashboard.metadata.create_all(session.get_bind())
 
     dataset: SqlaTable = SqlaTable(
@@ -1193,6 +1194,66 @@ def test_prefetch_before_the_main_get_access_loop_reads_no_extra_sql(
         n = _count_statements(session, narrow_like_the_get)
 
     assert n == 0, f"the GET access loop issued {n} statements after the prefetch"
+
+
+@pytest.mark.parametrize("duplicate_slices", [False, True])
+def test_copy_dashboard_leaves_source_audit_fields_alone(
+    session: Session, duplicate_slices: bool
+) -> None:
+    """Save As must not write to the source dashboard (#45218).
+
+    Only the copy (and, with ``duplicate_slices``, the cloned charts) is new;
+    the source row must not be updated, so its ``changed_on`` and
+    ``changed_by_fk`` keep pointing at the last real edit.
+    """
+    Dashboard.metadata.create_all(session.get_bind())
+
+    source = _make_dashboard("copy-source", 2)
+    positions = {
+        f"CHART-{slc.id}": {
+            "type": "CHART",
+            "id": f"CHART-{slc.id}",
+            "children": [],
+            "meta": {"chartId": slc.id, "width": 4, "height": 50},
+        }
+        for slc in source.slices
+    }
+    source.position_json = json.dumps(positions)
+    session.commit()
+    changed_on, changed_by_fk = source.changed_on, source.changed_by_fk
+
+    updates: list[Any] = []
+
+    def before(conn, cursor, statement, params, ctx, many):  # noqa: PLR0913
+        if statement.startswith("UPDATE dashboards "):
+            updates.append(params)
+
+    bind = session.get_bind()
+    event.listen(bind, "before_cursor_execute", before)
+    try:
+        with (
+            patch.object(security_manager, "is_editor", return_value=True),
+            patch.object(security_manager, "can_access_chart", return_value=True),
+            patch.object(security_manager, "is_admin", return_value=False),
+            patch.object(dashboard_dao, "g", MagicMock(user=None)),
+        ):
+            new_dashboard = DashboardDAO.copy_dashboard(
+                source,
+                {
+                    "dashboard_title": "copy",
+                    "json_metadata": json.dumps({"positions": positions}),
+                    "duplicate_slices": duplicate_slices,
+                },
+            )
+            session.commit()
+    finally:
+        event.remove(bind, "before_cursor_execute", before)
+
+    assert all(params[-1] == new_dashboard.id for params in updates)
+    session.expire_all()
+    source = session.query(Dashboard).filter_by(slug="copy-source").one()
+    assert source.changed_on == changed_on
+    assert source.changed_by_fk == changed_by_fk
 
 
 def _make_dataset_dashboard(slug: str, n_datasets: int) -> Dashboard:

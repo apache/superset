@@ -19,15 +19,22 @@ from typing import Any, Optional
 
 from flask import g
 from sqlalchemy.exc import NoResultFound
+from sqlalchemy.orm import lazyload, selectinload
 
 from superset.commands.tag.exceptions import TagNotFoundError
-from superset.commands.tag.utils import to_object_model, to_object_type
+from superset.commands.tag.utils import (
+    is_missing_object,
+    to_object_model,
+    to_object_type,
+)
 from superset.daos.base import BaseDAO
 from superset.daos.chart import ChartDAO
 from superset.daos.dashboard import DashboardDAO
 from superset.daos.query import SavedQueryDAO
 from superset.exceptions import MissingUserContextException
 from superset.extensions import db
+from superset.models.dashboard import Dashboard
+from superset.models.slice import Slice
 from superset.tags.models import (
     get_tag,
     ObjectType,
@@ -39,6 +46,23 @@ from superset.tags.models import (
 from superset.utils.core import get_user_id
 
 logger = logging.getLogger(__name__)
+
+
+def _preload_tags_and_subjects(
+    model: type[Dashboard] | type[Slice], objects: list[Any]
+) -> None:
+    """Load tags, editors and viewers for *objects* in one query each.
+
+    Each of them is a lazy relationship, so reading them while building the
+    response would otherwise issue three statements per tagged asset.
+    """
+    if objects:
+        db.session.query(model).options(
+            lazyload("*"),
+            selectinload(model.tags),
+            selectinload(model.editors),
+            selectinload(model.viewers),
+        ).filter(model.id.in_([obj.id for obj in objects])).all()
 
 
 class TagDAO(BaseDAO[Tag]):
@@ -180,6 +204,8 @@ class TagDAO(BaseDAO[Tag]):
                 if tagged_object.object_type == ObjectType.dashboard
             ]
             if tagged_dashboards:
+                dashboards = DashboardDAO.find_by_ids(tagged_dashboards)
+                _preload_tags_and_subjects(Dashboard, dashboards)
                 results.extend(
                     {
                         "id": obj.id,
@@ -191,8 +217,9 @@ class TagDAO(BaseDAO[Tag]):
                         "creator": obj.creator(),
                         "tags": obj.tags,
                         "editors": obj.editors,
+                        "viewers": obj.viewers,
                     }
-                    for obj in DashboardDAO.find_by_ids(tagged_dashboards)
+                    for obj in dashboards
                 )
 
         # charts
@@ -203,6 +230,8 @@ class TagDAO(BaseDAO[Tag]):
                 if tagged_object.object_type == ObjectType.chart
             ]
             if tagged_charts:
+                charts = ChartDAO.find_by_ids(tagged_charts)
+                _preload_tags_and_subjects(Slice, charts)
                 results.extend(
                     {
                         "id": obj.id,
@@ -214,8 +243,9 @@ class TagDAO(BaseDAO[Tag]):
                         "creator": obj.creator(),
                         "tags": obj.tags,
                         "editors": obj.editors,
+                        "viewers": obj.viewers,
                     }
-                    for obj in ChartDAO.find_by_ids(tagged_charts)
+                    for obj in charts
                 )
 
         # saved queries
@@ -237,6 +267,7 @@ class TagDAO(BaseDAO[Tag]):
                         "creator": obj.creator(),
                         "tags": obj.tags,
                         "editors": [],
+                        "viewers": [],
                     }
                     for obj in SavedQueryDAO.find_by_ids(tagged_queries)
                 )
@@ -386,7 +417,18 @@ class TagDAO(BaseDAO[Tag]):
                     object_id,
                     skip_base_filter=True,
                 )
-                if model and not current_user_can_modify_object(model):
+                if model is None:
+                    # An archived object has nothing to authorize against, so
+                    # keep its association rather than remove it unchecked; it
+                    # keeps its tags on restore. A row on a missing id is
+                    # stale, so drop it: an object created later with that id
+                    # must not inherit the tag.
+                    if not is_missing_object(
+                        object_type,  # type: ignore
+                        object_id,
+                    ):
+                        continue
+                elif not current_user_can_modify_object(model):
                     continue
                 # delete objects that were removed
                 TagDAO.delete_tagged_object(

@@ -19,6 +19,7 @@
 import {
   CurrencyFormatter,
   DataRecord,
+  DataRecordValue,
   ensureIsArray,
   getMetricLabel,
   getNumberFormatter,
@@ -43,9 +44,22 @@ import { ASSIST_MARK, LEGEND, TOKEN, TOTAL_MARK } from './constants';
 import { getColtypesMapping } from '../utils/series';
 import { normalizeRgbaColor } from '../utils/colors';
 import { Refs } from '../types';
-import { NULL_STRING } from '../constants';
+import { NULL_STRING, OpacityEnum } from '../constants';
+import { getSelectedCrossFilterKeys } from '../utils/crossFilter';
+import { isWaterfallBarDimmed, WaterfallCategory } from './crossFilter';
 
 type EChartsOption = ComposeOption<BarSeriesOption>;
+
+/**
+ * A data row plus its provenance. Synthetic total rows are flagged here
+ * rather than identified by comparing a category or breakdown value with
+ * the total label, so data values that happen to equal that label (for
+ * example a category named "Total") render as regular bars.
+ */
+type WaterfallRow = {
+  data: DataRecord;
+  isTotal: boolean;
+};
 
 function formatTooltip({
   params,
@@ -53,12 +67,14 @@ function formatTooltip({
   defaultFormatter,
   xAxisFormatter,
   totalMark,
+  isTotalByIndex,
 }: {
   params: ICallbackDataParams[];
   breakdownName?: string;
   defaultFormatter: NumberFormatter | CurrencyFormatter;
   xAxisFormatter: (value: number | string, index: number) => string;
   totalMark: string;
+  isTotalByIndex: boolean[];
 }) {
   const series = params.find(
     param => param.seriesName !== ASSIST_MARK && param.data.value !== TOKEN,
@@ -69,10 +85,7 @@ function formatTooltip({
     return '';
   }
 
-  const isTotal = series?.seriesName === totalMark;
-  if (!series) {
-    return NULL_STRING;
-  }
+  const isTotal = Boolean(isTotalByIndex[series.dataIndex]);
 
   const title =
     !isTotal || breakdownName
@@ -113,25 +126,27 @@ function transformer({
     return acc;
   }, new Map<string, DataRecord[]>());
 
-  const transformedData: DataRecord[] = [];
+  const transformedData: WaterfallRow[] = [];
 
   if (breakdown) {
     groupedData.forEach((value, key) => {
-      const tempValue = value;
       // Calc total per period
-      const sum = tempValue.reduce(
+      const sum = value.reduce(
         (acc, cur) => acc + ((cur[metric] as number) ?? 0),
         0,
       );
+      transformedData.push(...value.map(data => ({ data, isTotal: false })));
       // Push total per period to the end of period values array
       if (showTotal) {
-        tempValue.push({
-          [xAxis]: key,
-          [breakdown]: totalMark,
-          [metric]: sum,
+        transformedData.push({
+          data: {
+            [xAxis]: key,
+            [breakdown]: totalMark,
+            [metric]: sum,
+          },
+          isTotal: true,
         });
       }
-      transformedData.push(...tempValue);
     });
   } else {
     let total = 0;
@@ -141,15 +156,21 @@ function transformer({
         0,
       );
       transformedData.push({
-        [xAxis]: key,
-        [metric]: sum,
+        data: {
+          [xAxis]: key,
+          [metric]: sum,
+        },
+        isTotal: false,
       });
       total += sum;
     });
     if (showTotal) {
       transformedData.push({
-        [xAxis]: totalMark,
-        [metric]: total,
+        data: {
+          [xAxis]: totalMark,
+          [metric]: total,
+        },
+        isTotal: true,
       });
     }
   }
@@ -161,6 +182,8 @@ export default function transformProps(
   chartProps: EchartsWaterfallChartProps,
 ): WaterfallChartTransformedProps {
   const {
+    emitCrossFilters,
+    filterState,
     width,
     height,
     formData,
@@ -171,8 +194,13 @@ export default function transformProps(
     inContextMenu,
   } = chartProps;
   const refs: Refs = {};
-  const { data = [] } = queriesData[0];
-  const coltypeMapping = getColtypesMapping(queriesData[0]);
+  const [queryData] = queriesData;
+  const data = queryData?.data ?? [];
+  const coltypeMapping = getColtypesMapping({
+    coltypes: queryData?.coltypes ?? [],
+    colnames: queryData?.colnames ?? [],
+  });
+  const selectedKeys = getSelectedCrossFilterKeys(filterState?.selectedValues);
   const { setDataMask = () => {}, onContextMenu, onLegendStateChanged } = hooks;
   const {
     currencyFormat,
@@ -259,22 +287,32 @@ export default function transformProps(
   const totalData: ISeriesData[] = [];
 
   let previousTotal = 0;
+  const categories: WaterfallCategory[] = [];
 
-  transformedData.forEach((datum, index, self) => {
-    const totalSum = self.slice(0, index + 1).reduce((prev, cur, i) => {
-      if (breakdownName) {
-        if (cur[breakdownName] !== totalMark || i === 0) {
-          return prev + ((cur[metricLabel] as number) ?? 0);
-        }
-      } else if (cur[xAxisName] !== totalMark) {
-        return prev + ((cur[metricLabel] as number) ?? 0);
-      }
-      return prev;
-    }, 0);
-
-    const isTotal =
-      (breakdownName && datum[breakdownName] === totalMark) ||
-      datum[xAxisName] === totalMark;
+  transformedData.forEach((row, index, self) => {
+    const { data: datum, isTotal } = row;
+    const isPeriodTotal = Boolean(breakdownName && isTotal);
+    const isGrandTotal = !breakdownName && isTotal;
+    categories.push({
+      isGrandTotal,
+      xOnly: !breakdownColumn || isPeriodTotal,
+      xColumn: xAxisColumn,
+      xValue: (isGrandTotal ? null : datum[xAxisName]) as DataRecordValue,
+      breakdownColumn,
+      breakdownValue:
+        isPeriodTotal || !breakdownName
+          ? undefined
+          : (datum[breakdownName] as DataRecordValue),
+    });
+    // The cumulative sum runs over data rows only; synthetic total rows
+    // display the running sum without contributing to it.
+    const totalSum = self
+      .slice(0, index + 1)
+      .reduce(
+        (prev, cur) =>
+          cur.isTotal ? prev : prev + ((cur.data[metricLabel] as number) ?? 0),
+        0,
+      );
 
     const originalValue = datum[metricLabel] as number;
     let value = originalValue;
@@ -343,13 +381,32 @@ export default function transformProps(
     previousTotal = totalSum;
   });
 
+  const applyCrossFilterStyle = (item: ISeriesData, index: number) => {
+    const category = categories[index];
+    if (
+      !category ||
+      item.value === TOKEN ||
+      !isWaterfallBarDimmed(category, selectedKeys) ||
+      item.itemStyle?.opacity === 0
+    ) {
+      return item;
+    }
+    return {
+      ...item,
+      itemStyle: {
+        ...item.itemStyle,
+        opacity: OpacityEnum.SemiTransparent,
+      },
+    };
+  };
+
   const xAxisColumns: string[] = [];
   const xAxisData = transformedData.map(row => {
     let column = xAxisName;
-    let value = row[xAxisName];
-    if (breakdownName && row[breakdownName] !== totalMark) {
+    let value = row.data[xAxisName];
+    if (breakdownName && !row.isTotal) {
       column = breakdownName;
-      value = row[breakdownName];
+      value = row.data[breakdownName];
     }
     if (!value) {
       value = NULL_STRING;
@@ -362,7 +419,9 @@ export default function transformProps(
   });
 
   const xAxisFormatter = (value: number | string, index: number) => {
-    if (value === totalMark) {
+    // Only the synthetic total label skips axis formatting; a data value
+    // equal to the label formats like any other category value.
+    if (transformedData[index]?.isTotal && value === totalMark) {
       return totalMark;
     }
     if (coltypeMapping[xAxisColumns[index]] === GenericDataType.Temporal) {
@@ -394,9 +453,13 @@ export default function transformProps(
   axisLabel.formatter = xAxisFormatter;
   axisLabel.hideOverlap = false;
 
-  const seriesProps: Pick<BarSeriesOption, 'type' | 'stack' | 'emphasis'> = {
+  const seriesProps: Pick<
+    BarSeriesOption,
+    'type' | 'stack' | 'emphasis' | 'cursor'
+  > = {
     type: 'bar',
     stack: 'stack',
+    cursor: emitCrossFilters ? 'pointer' : 'default',
     emphasis: {
       disabled: true,
     },
@@ -412,7 +475,10 @@ export default function transformProps(
     {
       ...seriesProps,
       name: ASSIST_MARK,
-      data: assistData,
+      // Spacers share this series with the sign-crossing segments. A pointer
+      // on the whole series invites clicks on the empty area under a bar.
+      cursor: 'default',
+      data: assistData.map(applyCrossFilterStyle),
     },
     {
       ...seriesProps,
@@ -424,7 +490,7 @@ export default function transformProps(
       itemStyle: {
         color: rgbToHex(increaseColor.r, increaseColor.g, increaseColor.b),
       },
-      data: increaseData,
+      data: increaseData.map(applyCrossFilterStyle),
     },
     {
       ...seriesProps,
@@ -436,7 +502,7 @@ export default function transformProps(
       itemStyle: {
         color: rgbToHex(decreaseColor.r, decreaseColor.g, decreaseColor.b),
       },
-      data: decreaseData,
+      data: decreaseData.map(applyCrossFilterStyle),
     },
     {
       ...seriesProps,
@@ -448,7 +514,7 @@ export default function transformProps(
       itemStyle: {
         color: rgbToHex(totalColor.r, totalColor.g, totalColor.b),
       },
-      data: totalData,
+      data: totalData.map(applyCrossFilterStyle),
     },
   ];
 
@@ -501,6 +567,7 @@ export default function transformProps(
           defaultFormatter,
           xAxisFormatter,
           totalMark,
+          isTotalByIndex: transformedData.map(row => row.isTotal),
         }),
     },
     series: barSeries,
@@ -515,5 +582,9 @@ export default function transformProps(
     setDataMask,
     onContextMenu,
     onLegendStateChanged,
+    emitCrossFilters,
+    filterState,
+    coltypeMapping,
+    categories,
   };
 }

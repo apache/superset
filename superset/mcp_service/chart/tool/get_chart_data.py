@@ -35,7 +35,6 @@ from superset_core.mcp.decorators import tool, ToolAnnotations
 
 from superset.charts.data.form_data import set_query_context_form_data
 from superset.commands.chart.exceptions import (
-    ChartDataQueryFailedError,
     ChartDataQueryValidationError,
 )
 from superset.commands.exceptions import CommandException
@@ -75,7 +74,6 @@ from superset.mcp_service.chart.query_result import (
     validate_query_result_envelope,
 )
 from superset.mcp_service.chart.response_preflight import (
-    bounded_exception_message,
     finalize_chart_data_response,
 )
 from superset.mcp_service.chart.schemas import (
@@ -95,6 +93,11 @@ from superset.mcp_service.utils.oauth2_utils import (
 from superset.mcp_service.utils.response_utils import (
     format_data_columns,
     format_data_quality,
+)
+from superset.mcp_service.utils.tool_errors import (
+    internal_error_response,
+    report_tool_error,
+    safe_error,
 )
 from superset.semantic_layers.access import (
     is_semantic_layers_enabled,
@@ -131,8 +134,12 @@ def _is_expected_json_load_error(exc: Exception) -> bool:
 
 
 def _access_denied_error(exc: SupersetSecurityException) -> ChartError:
-    """Report a query-time refusal in the category of the chart-data API's 403."""
-    return ChartError(error=bounded_exception_message(exc), error_type="AccessDenied")
+    """Report a query-time refusal in the category of the chart-data API's 403.
+
+    Access-denied error types are in ``SAFE_ERROR_TYPES``, so the refusal text
+    reaches embedded guests as well.
+    """
+    return ChartError(error=safe_error(exc).message, error_type="AccessDenied")
 
 
 # Errors the chart-data API answers with 400, whether raised before or while
@@ -148,11 +155,15 @@ def _validation_error(
     exc: ChartDataQueryValidationError
     | QueryObjectValidationError
     | SemanticLayerQueryRejectedError,
+    *,
+    semantic: bool,
 ) -> ChartError:
-    """Report an invalid query in the category of the chart-data API's 400."""
-    if isinstance(exc, SemanticLayerQueryRejectedError):
-        # Fixed host guidance; the provider's own text is never carried.
-        return ChartError(error=str(exc), error_type="ValidationError")
+    """Report an invalid query in the category of the chart-data API's 400.
+
+    Like the chart-data API, the message is the one Superset attached to the
+    exception, redacted for embedded guests. A semantic-layer rejection carries
+    fixed host guidance, never the provider's own text.
+    """
     # A run-time failure carries its validation error as the cause, so both
     # stages report the same text.
     cause: BaseException = (
@@ -160,9 +171,13 @@ def _validation_error(
         if isinstance(exc, ChartDataQueryValidationError) and exc.__cause__
         else exc
     )
-    return ChartError(
-        error=bounded_exception_message(cause), error_type="ValidationError"
-    )
+    message = safe_error(cause, query=True, semantic=semantic).message
+    return ChartError(error=message, error_type="ValidationError")
+
+
+def _is_semantic_view(datasource_type: object) -> bool:
+    """Whether a chart-data query runs on a semantic view."""
+    return datasource_type == DatasourceType.SEMANTIC_VIEW.value
 
 
 _GENERIC_TYPE_MAP: dict[int, str] = {
@@ -718,6 +733,8 @@ async def _get_chart_data(  # noqa: C901
         # Track whether we're using unsaved state
         using_unsaved_state = False
         cached_form_data_dict = None
+        # Cached form_data may point the query at another datasource.
+        query_datasource_type = chart_datasource_type
 
         try:
             await ctx.report_progress(2, 4, "Preparing data query")
@@ -1298,32 +1315,32 @@ async def _get_chart_data(  # noqa: C901
             logger.warning(
                 "Chart data validation failed for chart %s: %s", chart_id, ex
             )
-            return _validation_error(ex)
+            return _validation_error(
+                ex, semantic=_is_semantic_view(query_datasource_type)
+            )
         except SupersetSecurityException as ex:
             # The chart-data API answers 403; keep refusals out of DataError.
             logger.warning("Chart data access refused for chart %s", chart_id)
             return _access_denied_error(ex)
         except (CommandException, SupersetException, ValueError) as data_error:
-            error_text = bounded_exception_message(data_error)
-            await ctx.error(
-                "Data retrieval failed: chart_id=%s, error=%s, error_type=%s"
-                % (
-                    chart_id,
-                    error_text,
-                    type(data_error).__name__,
-                )
+            # Same rule as the chart-data API: engine text for a signed-in
+            # user, the generic message for an embedded guest.
+            semantic = _is_semantic_view(query_datasource_type)
+            await report_tool_error(
+                ctx,
+                "Error retrieving chart data",
+                data_error,
+                query=True,
+                semantic=semantic,
+                chart_id=chart_id,
             )
-            if isinstance(data_error, ChartDataQueryFailedError):
-                # Query execution failed in the underlying database; this also
-                # covers connectivity and authentication failures. The caller
-                # receives the failure as a DataError.
-                logger.warning(
-                    "Chart data query failed for chart %s: %s", chart_id, error_text
-                )
-            else:
-                logger.error("Data retrieval error for chart %s", chart_id)
-            return ChartError(
-                error=f"Error retrieving chart data: {error_text}",
+            return internal_error_response(
+                ChartError,
+                "Error retrieving chart data",
+                data_error,
+                log=False,
+                query=True,
+                semantic=semantic,
                 error_type="DataError",
             )
 
@@ -1357,18 +1374,15 @@ async def _get_chart_data(  # noqa: C901
         CommandException,
         SQLAlchemyError,
     ) as e:
-        error_text = bounded_exception_message(e)
-        await ctx.error(
-            "Chart data retrieval failed: identifier=%s, error=%s, error_type=%s"
-            % (
-                request.identifier,
-                error_text,
-                type(e).__name__,
-            )
+        await report_tool_error(
+            ctx, "Failed to get chart data", e, identifier=request.identifier
         )
-        logger.error("Domain error in get_chart_data")
-        return ChartError(
-            error=f"Failed to get chart data: {error_text}", error_type="InternalError"
+        return internal_error_response(
+            ChartError,
+            "Failed to get chart data",
+            e,
+            log=False,
+            error_type="InternalError",
         )
 
 
@@ -1568,15 +1582,17 @@ async def _query_from_form_data(  # noqa: C901
         raise
     except _VALIDATION_ERRORS as ex:
         logger.warning("Unsaved chart data validation failed: %s", ex)
-        return _validation_error(ex)
+        return _validation_error(ex, semantic=_is_semantic_view(datasource_type))
     except SupersetSecurityException as ex:
         logger.warning("Unsaved chart data access refused")
         return _access_denied_error(ex)
     except (CommandException, SupersetException, ValueError) as e:
-        error_text = bounded_exception_message(e)
-        logger.error("Domain error querying unsaved chart data")
-        return ChartError(
-            error=f"Error querying unsaved chart data: {error_text}",
+        return internal_error_response(
+            ChartError,
+            "Error querying unsaved chart data",
+            e,
+            query=True,
+            semantic=_is_semantic_view(datasource_type),
             error_type="DataError",
         )
 
@@ -1710,7 +1726,20 @@ def _create_excel_with_openpyxl(
 def _write_excel_headers(ws: Any, columns: List[str]) -> None:
     """Write headers to Excel worksheet."""
     for idx, col in enumerate(columns, 1):
-        ws.cell(row=1, column=idx, value=col)
+        _set_openpyxl_cell(ws, 1, idx, col)
+
+
+def _set_openpyxl_cell(ws: Any, row: int, column: int, value: Any) -> None:
+    """
+    Write one openpyxl cell, keeping a string as text.
+
+    openpyxl stores a string that starts with ``=`` as a formula, so its text
+    is lost: pandas reads the cell back as empty. Marking the cell as a string
+    keeps the text as the query returned it.
+    """
+    cell = ws.cell(row=row, column=column, value=value)
+    if isinstance(value, str):
+        cell.data_type = "s"
 
 
 def _export_scalar(value: Any) -> Any:
@@ -1809,10 +1838,11 @@ def _write_excel_data(
     """Write data to Excel worksheet."""
     for row_idx, row in enumerate(data, 2):
         for col_idx, col in enumerate(columns, 1):
-            ws.cell(
-                row=row_idx,
-                column=col_idx,
-                value=_excel_scalar(row.get(col, ""), col in temporal_columns),
+            _set_openpyxl_cell(
+                ws,
+                row_idx,
+                col_idx,
+                _excel_scalar(row.get(col, ""), col in temporal_columns),
             )
 
 
@@ -1899,7 +1929,7 @@ def _write_xlsxwriter_data(
     """Write data to xlsxwriter worksheet."""
     # Write headers
     for idx, col in enumerate(columns):
-        worksheet.write(0, idx, col)
+        _write_xlsxwriter_cell(worksheet, 0, idx, col)
 
     # Write data
     for row_idx, row in enumerate(data):
@@ -1909,7 +1939,22 @@ def _write_xlsxwriter_data(
             if cell_format is not None:
                 worksheet.write_datetime(row_idx + 1, col_idx, value, cell_format)
             else:
-                worksheet.write(row_idx + 1, col_idx, value)
+                _write_xlsxwriter_cell(worksheet, row_idx + 1, col_idx, value)
+
+
+def _write_xlsxwriter_cell(worksheet: Any, row: int, col: int, value: Any) -> None:
+    """
+    Write one xlsxwriter cell, keeping a non-empty string as text.
+
+    ``write`` turns a string that starts with ``=``, or one wrapped in ``{=``
+    and ``}``, into a formula, and a URL into a link. ``write_string`` stores
+    the text as it is, as the openpyxl writer does. An empty string still goes
+    through ``write``, which leaves the cell blank.
+    """
+    if isinstance(value, str) and value:
+        worksheet.write_string(row, col, value)
+    else:
+        worksheet.write(row, col, value)
 
 
 def _create_excel_chart_data(

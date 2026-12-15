@@ -103,7 +103,7 @@ class CreateDatabaseCommand(BaseCommand):
                 # creating admin, who has no OAuth2 token yet. The connection is
                 # valid; as on update, permissions sync when access is first set
                 # up. Failing here reported a 422 while starting the OAuth2 flow
-                # had already committed the row (sc-126623).
+                # had already committed the row.
                 pass
         except (
             SSHTunnelInvalidError,

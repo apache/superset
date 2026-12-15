@@ -29,7 +29,7 @@ import {
   MenuItem,
   Tooltip,
 } from '@superset-ui/core/components';
-import Chart from 'src/types/Chart';
+import { Chart } from 'src/types/Chart';
 import { SubjectPile } from 'src/features/subjects/SubjectPile';
 import { KebabMenuButton } from 'src/components';
 import {
@@ -168,7 +168,7 @@ export default function ChartCard({
           data-test="chart-list-export-option"
           onClick={() => handleBulkChartExport([chart])}
         >
-          <Icons.UploadOutlined
+          <Icons.DownloadOutlined
             iconSize="l"
             css={css`
               vertical-align: text-top;
