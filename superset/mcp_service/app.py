@@ -267,6 +267,7 @@ Semantic Layer:
 Chart Management:
 - list_charts: List charts with advanced filters (1-based pagination; deleted_state='only'/'include' surfaces trashed charts the caller may restore)
 - get_chart_info: Get detailed chart information by ID, or the chart state behind an Explore permalink (permalink_key)
+- get_chart_performance: Data cache timeout and its source, and the cache backend, for a chart
 - get_chart_preview: Get a visual preview of a chart as formatted content or URL
 - get_chart_data: Get underlying chart data in text-friendly format
 - get_chart_sql: Get the rendered SQL query for a chart (without executing it)
@@ -431,6 +432,9 @@ To explore metrics across all data sources (built-in datasets + external semanti
    - Use "view_id" when list_metrics returned source="external"
    - For external views, select current member IDs and pass semantic_selection_version
      from list_metrics when non-null. Never infer a version or upgrade saved title keys.
+   - For specific calendar dates (a named month, year or week), pass "start_date" and
+     "end_date" as the first and last days to include instead of "time_range": August
+     2025 is "2025-08-01" to "2025-08-31". An explicit time_range excludes its end.
 
 To progressively refine a query (compatible dimensions/metrics):
 - get_compatible_dimensions(request={{
@@ -947,13 +951,8 @@ warnings.filterwarnings(
 )
 
 
-# Import all MCP tools to register them with the mcp instance
-# NOTE: Always add new tool imports here when creating new MCP tools.
-# Tools use the @tool decorator from `superset-core` and register automatically
-# on import. Import prompts and resources to register them with the mcp instance
-# NOTE: Always add new prompt/resource imports here when creating new prompts/resources.
-# Prompts use @mcp.prompt decorators and resources use @mcp.resource decorators.
-# They register automatically on import, similar to tools.
+# Import new tools, prompts, and resources here so their decorators register them
+# with the MCP instance.
 import superset.mcp_service.chart.plugins  # noqa: F401, E402  — registers all chart type plugins
 from superset.mcp_service.annotation_layer.tool import (  # noqa: F401, E402
     get_annotation_layer_info,
@@ -987,6 +986,7 @@ from superset.mcp_service.chart.tool import (  # noqa: F401, E402
     generate_chart,
     get_chart_data,
     get_chart_info,
+    get_chart_performance,
     get_chart_preview,
     get_chart_sql,
     get_chart_type_schema,

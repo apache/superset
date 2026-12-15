@@ -420,7 +420,7 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
 
     @classmethod
     def epoch_to_dttm(cls) -> str:
-        return "(timestamp 'epoch' + {col} * interval '1 second')"
+        return "(timestamp 'epoch' + ({col}) * interval '1 second')"
 
     @classmethod
     def get_timestamp_expr(
@@ -565,7 +565,7 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
         # the Postgres spec rather than the shared base because other
         # base subclasses (HANA, Netezza, Vertica) speak different
         # SQL dialects; HANA cannot use this expression at all.
-        return "(timestamp 'epoch' + {col} * interval '1 millisecond')"
+        return "(timestamp 'epoch' + ({col}) * interval '1 millisecond')"
 
     @classmethod
     def epoch_us_to_dttm(cls) -> str:

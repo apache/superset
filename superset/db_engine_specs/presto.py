@@ -309,6 +309,7 @@ class PrestoBaseEngineSpec(BaseEngineSpec, metaclass=ABCMeta):
         TimeGrain.FIVE_MINUTES: "date_trunc('minute', CAST({col} AS TIMESTAMP)) - interval '1' minute * (minute(CAST({col} AS TIMESTAMP)) % 5)",  # noqa: E501
         TimeGrain.TEN_MINUTES: "date_trunc('minute', CAST({col} AS TIMESTAMP)) - interval '1' minute * (minute(CAST({col} AS TIMESTAMP)) % 10)",  # noqa: E501
         TimeGrain.FIFTEEN_MINUTES: "date_trunc('minute', CAST({col} AS TIMESTAMP)) - interval '1' minute * (minute(CAST({col} AS TIMESTAMP)) % 15)",  # noqa: E501
+        TimeGrain.THIRTY_MINUTES: "date_trunc('minute', CAST({col} AS TIMESTAMP)) - interval '1' minute * (minute(CAST({col} AS TIMESTAMP)) % 30)",  # noqa: E501
         TimeGrain.HALF_HOUR: "date_trunc('minute', CAST({col} AS TIMESTAMP)) - interval '1' minute * (minute(CAST({col} AS TIMESTAMP)) % 30)",  # noqa: E501
         TimeGrain.HOUR: "date_trunc('hour', CAST({col} AS TIMESTAMP))",
         TimeGrain.SIX_HOURS: "date_trunc('hour', CAST({col} AS TIMESTAMP)) - interval '1' hour * (hour(CAST({col} AS TIMESTAMP)) % 6)",  # noqa: E501
@@ -380,6 +381,22 @@ class PrestoBaseEngineSpec(BaseEngineSpec, metaclass=ABCMeta):
     @classmethod
     def epoch_to_dttm(cls) -> str:
         return "from_unixtime({col})"
+
+    @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # ``{col}/1000`` is integer division for integer columns, which drops
+        # the milliseconds and truncates toward zero, rounding pre-1970 values
+        # up into the next second. ``from_unixtime`` takes a DOUBLE, which
+        # holds every millisecond epoch in the TIMESTAMP range exactly enough.
+        return "from_unixtime(CAST(({col}) AS DOUBLE) / 1000)"
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        # Floor to whole milliseconds in DECIMAL first: a microsecond epoch
+        # cast straight to DOUBLE loses precision past 2**53 and rounds
+        # 9999-12-31 23:59:59.999999 up into year 10000. TIMESTAMP(3) keeps
+        # milliseconds only, so nothing finer is lost.
+        return "from_unixtime(floor(CAST(({col}) AS DECIMAL(38, 3)) / 1000) / 1000)"
 
     @classmethod
     def get_default_catalog(cls, database: Database) -> str | None:

@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-13 12:00-0500\n"
+"POT-Creation-Date: 2026-12-15 12:28-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1792,6 +1792,9 @@ msgstr ""
 msgid "Alert \"%(alertName)s\" triggered successfully"
 msgstr ""
 
+msgid "Alert History Chart"
+msgstr ""
+
 msgid "Alert Triggered, In Grace Period"
 msgstr ""
 
@@ -2718,9 +2721,6 @@ msgstr ""
 msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
 msgstr ""
 
-msgid "Ask the chat to add widgets to it."
-msgstr ""
-
 msgid "Assign a set of parameters as"
 msgstr ""
 
@@ -2869,6 +2869,9 @@ msgstr ""
 msgid "Back to current"
 msgstr ""
 
+msgid "Back to execution log"
+msgstr ""
+
 msgid "Back to sign in"
 msgstr ""
 
@@ -2952,6 +2955,9 @@ msgid "Be careful."
 msgstr ""
 
 msgid "Before"
+msgstr ""
+
+msgid "Before you save"
 msgstr ""
 
 msgid "Big Number"
@@ -3341,6 +3347,10 @@ msgstr ""
 msgid "Cannot parse time string [%(human_readable)s]"
 msgstr ""
 
+#, python-format
+msgid "Cannot sort by metric %(metric)s because it is not among the chart's metrics. Add it to the chart's metrics or change the sort."
+msgstr ""
+
 msgid "Canvas"
 msgstr ""
 
@@ -3531,6 +3541,12 @@ msgstr ""
 
 #, python-format
 msgid "Changed: %s"
+msgstr ""
+
+msgid "Changes discarded"
+msgstr ""
+
+msgid "Changes saved"
 msgstr ""
 
 msgid "Changes saved."
@@ -4295,6 +4311,9 @@ msgstr ""
 
 #, python-format
 msgid "Column name [%s] is duplicated"
+msgstr ""
+
+msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
 msgstr ""
 
 #, python-format
@@ -6166,6 +6185,13 @@ msgstr ""
 msgid "Discard"
 msgstr ""
 
+#, python-format
+msgid "Discard %s change(s)?"
+msgstr ""
+
+msgid "Discard changes?"
+msgstr ""
+
 msgid "Discard the value transform?"
 msgstr ""
 
@@ -6326,15 +6352,6 @@ msgid "Draft"
 msgstr ""
 
 msgid "Draft dashboard access"
-msgstr ""
-
-msgid "Draft discarded"
-msgstr ""
-
-msgid "Draft published"
-msgstr ""
-
-msgid "Draft. Only you can see these changes."
 msgstr ""
 
 #, python-format
@@ -6604,9 +6621,6 @@ msgstr ""
 msgid "Edit annotation layer properties"
 msgstr ""
 
-msgid "Edit canvas"
-msgstr ""
-
 msgid "Edit chart"
 msgstr ""
 
@@ -6676,7 +6690,13 @@ msgstr[1] ""
 msgid "Edited widget content"
 msgstr ""
 
+msgid "Editing"
+msgstr ""
+
 msgid "Editing 1 filter:"
+msgstr ""
+
+msgid "Editing could not be started."
 msgstr ""
 
 msgid "Editor"
@@ -7775,6 +7795,12 @@ msgid "File extension is not allowed."
 msgstr ""
 
 msgid "File handling is not supported in this browser. Please use a modern browser like Chrome or Edge."
+msgstr ""
+
+msgid "File name"
+msgstr ""
+
+msgid "File name (optional)"
 msgstr ""
 
 msgid "File settings"
@@ -9086,9 +9112,6 @@ msgid "Issue 1000 - The dataset is too large to query."
 msgstr ""
 
 msgid "Issue 1001 - The database is under an unusual load."
-msgstr ""
-
-msgid "It was published, discarded or expired, or it belongs to someone else."
 msgstr ""
 
 msgid "It won't be removed even if empty. It won't be shown in chart editing view if empty."
@@ -10780,6 +10803,9 @@ msgstr ""
 msgid "No partition column is set."
 msgstr ""
 
+msgid "No past runs with a numeric value yet. The chart appears once the alert has run a few times."
+msgstr ""
+
 msgid "No provider query is available for this run."
 msgstr ""
 
@@ -10787,6 +10813,9 @@ msgid "No records found"
 msgstr ""
 
 msgid "No results"
+msgstr ""
+
+msgid "No results for the current filters"
 msgstr ""
 
 msgid "No results found"
@@ -11099,6 +11128,9 @@ msgstr ""
 msgid "Number of rows to skip at start of file."
 msgstr ""
 
+msgid "Number of runs"
+msgstr ""
+
 msgid "Number of split segments on the axis"
 msgstr ""
 
@@ -11165,6 +11197,9 @@ msgid "On Grace"
 msgstr ""
 
 msgid "On dashboards"
+msgstr ""
+
+msgid "On semantic views you can sort only by metrics on the chart."
 msgstr ""
 
 msgid "One or many columns to group by. High cardinality groupings should include a series limit to limit the number of fetched and rendered series."
@@ -11293,6 +11328,9 @@ msgid "Opacity of deselected series."
 msgstr ""
 
 msgid "Opacity, expects values between 0 and 100"
+msgstr ""
+
+msgid "Open AI assistant"
 msgstr ""
 
 msgid "Open Datasource tab"
@@ -12972,7 +13010,7 @@ msgstr ""
 msgid "Restoring creates a new version. Your existing version history will not be lost."
 msgstr ""
 
-msgid "Restoring saves a new version, so no history is lost. Drafts started before the restore can no longer be published."
+msgid "Restoring saves a new version, so no history is lost. Unsaved changes made before the restore can no longer be saved."
 msgstr ""
 
 #, python-format
@@ -14512,6 +14550,9 @@ msgstr ""
 msgid "Show all columns"
 msgstr ""
 
+msgid "Show axis labels"
+msgstr ""
+
 msgid "Show axis line ticks"
 msgstr ""
 
@@ -14638,7 +14679,7 @@ msgstr ""
 msgid "Show the numbers along the value axis."
 msgstr ""
 
-msgid "Show the published canvas"
+msgid "Show the saved canvas"
 msgstr ""
 
 msgid "Show total"
@@ -14918,6 +14959,9 @@ msgid "Sort by data"
 msgstr ""
 
 msgid "Sort by metric"
+msgstr ""
+
+msgid "Sort by must be one of the chart's metrics on this semantic view. Choose one or clear it."
 msgstr ""
 
 msgid "Sort by original table order"
@@ -15570,6 +15614,9 @@ msgstr ""
 msgid "Teams recipients require disabled attachments (NONE format)"
 msgstr ""
 
+msgid "Tell the AI assistant what you want to see."
+msgstr ""
+
 msgid "Template"
 msgstr ""
 
@@ -15621,9 +15668,6 @@ msgid "That change could not be saved."
 msgstr ""
 
 msgid "That change could not be undone."
-msgstr ""
-
-msgid "That draft could not be started."
 msgstr ""
 
 #, python-format
@@ -15871,6 +15915,9 @@ msgid "The custom SQL expression %(expression)s could not be run against this da
 msgstr ""
 
 msgid "The dashboard has been saved"
+msgstr ""
+
+msgid "The dashboard layout (position_json) is not a JSON object"
 msgstr ""
 
 msgid "The dashboard this report targets was deleted. Restore the dashboard, or update the report to point at an active dashboard."
@@ -16139,6 +16186,9 @@ msgstr ""
 
 #, python-format
 msgid "The metadata_params in Extra field is not configured correctly. The key %(key)s is invalid."
+msgstr ""
+
+msgid "The metadata_params in Extra field must be a mapping from string keys to values."
 msgstr ""
 
 msgid "The metadata_params object gets unpacked into the sqlalchemy.MetaData call."
@@ -17048,7 +17098,16 @@ msgstr ""
 msgid "These are the datasets this filter will be applied to."
 msgstr ""
 
+msgid "These changes are no longer available"
+msgstr ""
+
+msgid "These changes are no longer available. They were saved, discarded or expired elsewhere."
+msgstr ""
+
 msgid "These databases already exist. Overwriting them may lose some of your work."
+msgstr ""
+
+msgid "They were saved, discarded or expired, or they belong to someone else."
 msgstr ""
 
 #, python-format
@@ -17129,10 +17188,10 @@ msgstr ""
 msgid "This canvas changed while you were editing, so your change was undone."
 msgstr ""
 
-msgid "This canvas does not exist, or you do not have access to it"
+msgid "This canvas changed while you were editing, so your changes couldn't be saved."
 msgstr ""
 
-msgid "This canvas is empty"
+msgid "This canvas does not exist, or you do not have access to it"
 msgstr ""
 
 #, python-format
@@ -17145,8 +17204,7 @@ msgstr ""
 msgid "This chart can't be shown here because its database connection isn't set up for embedded dashboards. Please contact the dashboard's owner."
 msgstr ""
 
-#, python-format
-msgid "This chart could not be drawn: %s"
+msgid "This chart couldn't be drawn."
 msgstr ""
 
 msgid "This chart has been moved to a different filter scope."
@@ -17312,12 +17370,6 @@ msgstr ""
 msgid "This dimension is not compatible with the current selections. Select a compatible dimension."
 msgstr ""
 
-msgid "This draft is no longer available"
-msgstr ""
-
-msgid "This draft was published, discarded or expired elsewhere."
-msgstr ""
-
 msgid "This email is already associated with an account. Please choose another one."
 msgstr ""
 
@@ -17480,6 +17532,9 @@ msgstr ""
 msgid "This placement has no data binding."
 msgstr ""
 
+msgid "This query asks for more rows than this semantic provider can return. Request fewer rows, add filters, or go back to an earlier page."
+msgstr ""
+
 msgid "This query preparation is no longer available or has changed. Run the query again."
 msgstr ""
 
@@ -17617,6 +17672,9 @@ msgstr[1] ""
 msgid "This widget is unavailable"
 msgstr ""
 
+msgid "This widget's data couldn't be loaded."
+msgstr ""
+
 #, python-format
 msgid "This will abort (stop) the task for all %s subscriber(s)."
 msgstr ""
@@ -17654,7 +17712,13 @@ msgstr ""
 msgid "Thursday"
 msgstr ""
 
+msgid "Tidy up layout"
+msgstr ""
+
 msgid "Time"
+msgstr ""
+
+msgid "Time (UTC)"
 msgstr ""
 
 msgid "Time Column"
@@ -19188,6 +19252,9 @@ msgstr ""
 msgid "Where to place the ellipsis when a tooltip label is too long. Choose Off to always show the full label, or Start when labels share a common prefix."
 msgstr ""
 
+msgid "Whether the X-axis categories are ordered ascending or descending by the selected sort field."
+msgstr ""
+
 msgid "Whether the progress bar overlaps when there are multiple groups of data"
 msgstr ""
 
@@ -19311,6 +19378,9 @@ msgstr ""
 msgid "Whether to show as Nightingale chart."
 msgstr ""
 
+msgid "Whether to show axis labels on the gauge"
+msgstr ""
+
 msgid "Whether to show extra controls or not. Extra controls include things like making multiBar charts stacked or side by side."
 msgstr ""
 
@@ -19366,6 +19436,9 @@ msgid "Widget parameters are invalid."
 msgstr ""
 
 msgid "Widgets this draft changes were changed since; start a new draft."
+msgstr ""
+
+msgid "Widgets you changed say this about what they ask of viewers."
 msgstr ""
 
 msgid "Width"
@@ -19645,6 +19718,9 @@ msgstr ""
 msgid "You can't apply cross-filter on this data point."
 msgstr ""
 
+msgid "You can't undo this."
+msgstr ""
+
 msgid "You cannot delete the last temporal filter as it's used for time range filters in dashboards."
 msgstr ""
 
@@ -19850,13 +19926,25 @@ msgstr ""
 msgid "You'll be removed from this task. It will continue running for %s other subscriber(s)."
 msgstr ""
 
+msgid "You're editing. Only you can see changes until you save. You can also ask the AI assistant or use MCP to make changes."
+msgstr ""
+
+msgid "You're editing. Only you can see changes until you save. You can also use MCP to make changes."
+msgstr ""
+
 msgid "You've changed datasets. Any controls with data (columns, metrics) that match this new dataset have been retained."
 msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr ""
 
+msgid "Your canvas is empty"
+msgstr ""
+
 msgid "Your changes were accepted but are not live yet."
+msgstr ""
+
+msgid "Your changes were saved, discarded or expired elsewhere."
 msgstr ""
 
 msgid "Your changes will be lost if you leave without saving."
@@ -20493,10 +20581,7 @@ msgstr ""
 msgid "extra.dashboard must be an object"
 msgstr ""
 
-msgid "extra.dashboard.position_json is not valid JSON"
-msgstr ""
-
-msgid "extra.nativeFilters could not be validated: dashboard metadata is not valid JSON"
+msgid "extra.nativeFilters could not be validated: dashboard metadata is not a valid JSON object"
 msgstr ""
 
 msgid "failed"

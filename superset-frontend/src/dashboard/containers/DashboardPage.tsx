@@ -189,6 +189,8 @@ const fetchSharedState = (source: SharedStateSource, signal: AbortSignal) =>
 
 type PageProps = {
   idOrSlug: string;
+  /** Called when the dashboard or its charts fail to load. */
+  onLoadError?: (error: unknown) => void;
 };
 
 // TODO: move to Dashboard.jsx when it's refactored to functional component
@@ -222,7 +224,10 @@ const selectActiveFilters = createSelector(
   }),
 );
 
-export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
+export const DashboardPage: FC<PageProps> = ({
+  idOrSlug,
+  onLoadError,
+}: PageProps) => {
   const theme = useTheme();
   const dispatch = useDispatch<AppDispatch>();
   const history = useHistory();
@@ -254,6 +259,14 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
   const [isLoadingSharedState, setIsLoadingSharedState] = useState(false);
   const [isRetryingSharedState, setIsRetryingSharedState] = useState(false);
   const sharedStateSource = useRef<SharedStateSource | null>(null);
+  // Tabs requested by the link itself, captured when the page loads. Once the
+  // dashboard is hydrated the address bar holds whatever tab the page selected,
+  // so a retry must not read `active_tabs` from it again.
+  const linkActiveTabs = useRef<string[]>([]);
+  // Bumped when a retry replaces the shared state. Components such as `Tabs`
+  // read the active tabs from the store only when they mount, so the builder
+  // is mounted again to show the tabs the retried state selects.
+  const [retryHydrations, setRetryHydrations] = useState(0);
   const retryController = useRef<AbortController | null>(null);
   // Whether this dashboard's filter selections may be saved for the viewer.
   // Only selections the viewer made are saved: saving starts suspended on
@@ -282,6 +295,12 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
   const isNotFoundError = (error as SupersetApiError | null)?.status === 404;
   const isForbiddenError = (error as SupersetApiError | null)?.status === 403;
   const isUnavailableError = isNotFoundError || isForbiddenError;
+
+  // Other errors are thrown below, to the error boundary, so this effect only
+  // ever runs for the 403/404 page; the boundary reports the rest.
+  useEffect(() => {
+    if (error) onLoadError?.(error);
+  }, [error, onLoadError]);
   const readyToRender = Boolean(dashboard && charts);
   const { dashboard_title, id = 0 } = dashboard || {};
 
@@ -389,6 +408,9 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
       const permalinkKey = getUrlParam(URL_PARAMS.permalinkKey);
       const nativeFilterKeyValue = getUrlParam(URL_PARAMS.nativeFiltersKey);
       const isOldRison = getUrlParam(URL_PARAMS.nativeFilters);
+      linkActiveTabs.current = parseActiveTabsParam(
+        getUrlParam(URL_PARAMS.activeTabs),
+      );
 
       // activeTabs is initialized with undefined so that it doesn't override
       // the currently stored value when hydrating
@@ -429,11 +451,8 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
       }
       // An explicit active_tabs param holds the latest tab state, so it takes
       // precedence over the one stored in a permalink
-      const activeTabsFromUrl = parseActiveTabsParam(
-        getUrlParam(URL_PARAMS.activeTabs),
-      );
-      if (activeTabsFromUrl.length > 0) {
-        activeTabs = activeTabsFromUrl;
+      if (linkActiveTabs.current.length > 0) {
+        activeTabs = linkActiveTabs.current;
         // A click path left over from a previous visit would otherwise outrank
         // the tabs requested by the URL. Deep links (hash, focused chart) still
         // win, as hydration derives their path itself.
@@ -608,7 +627,14 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
       setSharedStateNotice(result.status === 'expired' ? 'expired' : 'failed');
       return;
     }
-    hydrateWithStateRef.current(toSharedState(source, result.value));
+    const sharedState = toSharedState(source, result.value);
+    // Same precedence as the first load: tabs named by the link win over the
+    // ones stored with the shared state.
+    if (linkActiveTabs.current.length > 0) {
+      sharedState.activeTabs = linkActiveTabs.current;
+    }
+    hydrateWithStateRef.current(sharedState);
+    setRetryHydrations(count => count + 1);
     // The saved state is applied now, so the link's key may be updated again.
     resetFilterKeyHold();
     setSharedStateNotice(null);
@@ -746,7 +772,10 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
 
   if (error && !isUnavailableError) throw error; // caught in error boundary
 
-  const DashboardBuilderComponent = useMemo(() => <DashboardBuilder />, []);
+  const DashboardBuilderComponent = useMemo(
+    () => <DashboardBuilder key={retryHydrations} />,
+    [retryHydrations],
+  );
 
   if (isUnavailableError) {
     return (

@@ -1992,7 +1992,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
 
         :return: SQL Expression
         """
-        return cls.epoch_to_dttm().replace("{col}", "({col}/1000)")
+        return cls.epoch_to_dttm().replace("{col}", "(({col})/1000)")
 
     @classmethod
     def epoch_us_to_dttm(cls) -> str:
@@ -2009,7 +2009,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
 
         :return: SQL Expression
         """
-        return cls.epoch_ms_to_dttm().replace("{col}", "({col}/1000)")
+        return cls.epoch_ms_to_dttm().replace("{col}", "(({col})/1000)")
 
     @classmethod
     def year_to_dttm(cls) -> str:
