@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-12 11:14-0800\n"
+"POT-Creation-Date: 2026-12-15 07:44-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2715,10 +2715,19 @@ msgstr ""
 msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
 msgstr ""
 
+msgid "Ask for data or a canvas, e.g. \"Make a canvas about video game sales with a chart by genre.\""
+msgstr ""
+
+msgid "Ask the assistant"
+msgstr ""
+
 msgid "Assign a set of parameters as"
 msgstr ""
 
 msgid "Assist"
+msgstr ""
+
+msgid "Assistant"
 msgstr ""
 
 msgid "Associated alerts and reports"
@@ -2859,10 +2868,10 @@ msgstr ""
 msgid "Back to current"
 msgstr ""
 
-msgid "Back to sign in"
+msgid "Back to execution log"
 msgstr ""
 
-msgid "Back to execution log"
+msgid "Back to sign in"
 msgstr ""
 
 #. i18n: the kind of system behind a connection: a database engine
@@ -3105,9 +3114,6 @@ msgid "By value: use metric values as sorting key"
 msgstr ""
 
 msgid "CC recipients"
-msgstr ""
-
-msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
 msgstr ""
 
 msgid "CREATE TABLE AS"
@@ -4295,6 +4301,9 @@ msgstr ""
 
 #, python-format
 msgid "Column name [%s] is duplicated"
+msgstr ""
+
+msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
 msgstr ""
 
 #, python-format
@@ -9642,6 +9651,10 @@ msgstr ""
 msgid "Loading historical version · %s"
 msgstr ""
 
+#, python-format
+msgid "Loading model: %s"
+msgstr ""
+
 msgid "Loading semantic layer types…"
 msgstr ""
 
@@ -10015,6 +10028,9 @@ msgid "Menu"
 msgstr ""
 
 msgid "Menu actions trigger"
+msgstr ""
+
+msgid "Message"
 msgstr ""
 
 msgid "Message content"
@@ -13220,6 +13236,9 @@ msgstr ""
 msgid "Running block %(block_num)s out of %(block_count)s"
 msgstr ""
 
+msgid "Runs a small model in your browser"
+msgstr ""
+
 msgid "S3 location where Athena query results are stored, e.g. s3://my-bucket/athena-results/. Can be left empty when the work group defines a query result location or uses managed query results."
 msgstr ""
 
@@ -14191,6 +14210,9 @@ msgid "Semantic views cannot enforce guest row-level security rules."
 msgstr ""
 
 msgid "Semantic views in this layer"
+msgstr ""
+
+msgid "Send"
 msgstr ""
 
 msgid "Send Failed Reports"
@@ -15721,6 +15743,9 @@ msgstr ""
 msgid "The asset configuration is invalid. Review this file's fields and references. Re-export the assets from a compatible Superset version, then retry with the new file."
 msgstr ""
 
+msgid "The assistant wants to run:"
+msgstr ""
+
 msgid "The background color of the charts."
 msgstr ""
 
@@ -16999,6 +17024,9 @@ msgid "These databases already exist. Overwriting them may lose some of your wor
 msgstr ""
 
 msgid "They were saved, discarded or expired, or they belong to someone else."
+msgstr ""
+
+msgid "Thinking…"
 msgstr ""
 
 #, python-format
@@ -18909,9 +18937,6 @@ msgstr ""
 msgid "WFS"
 msgstr ""
 
-msgid "Whether the X-axis categories are ordered ascending or descending by the selected sort field."
-msgstr ""
-
 #. do-not-translate
 msgid "WMS"
 msgstr ""
@@ -19107,6 +19132,9 @@ msgid "When using this option, default value can't be set. Using this option may
 msgstr ""
 
 msgid "Where to place the ellipsis when a tooltip label is too long. Choose Off to always show the full label, or Start when labels share a common prefix."
+msgstr ""
+
+msgid "Whether the X-axis categories are ordered ascending or descending by the selected sort field."
 msgstr ""
 
 msgid "Whether the progress bar overlaps when there are multiple groups of data"

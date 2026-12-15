@@ -1037,7 +1037,7 @@ function stubCanvasContext() {
   const drawImage = jest.fn();
   const spy = jest
     .spyOn(HTMLCanvasElement.prototype, 'getContext')
-    .mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+    .mockReturnValue({ drawImage } as never);
   return { drawImage, restore: () => spy.mockRestore() };
 }
 
