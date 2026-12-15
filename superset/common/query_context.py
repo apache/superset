@@ -32,6 +32,7 @@ from superset.common.query_context_processor import (
 )
 from superset.common.query_object import QueryObject
 from superset.explorables.base import Explorable
+from superset.models.helpers import ExploreMixin
 from superset.models.slice import Slice
 from superset.utils.core import GenericDataType
 
@@ -174,7 +175,13 @@ class QueryContext:
         shared totals row, and the index of the totals query itself (or ``None``).
         The normalization is idempotent and runs at construction time as well.
         """
-        return normalize_contribution_totals(self.queries, self.cache_values)
+        return normalize_contribution_totals(
+            self.queries,
+            self.cache_values,
+            # A SQL query's groups do not depend on its metrics; other
+            # datasources' window reads select their pages' metrics too.
+            select_page_metrics=not isinstance(self.datasource, ExploreMixin),
+        )
 
     def get_df_payload(
         self,

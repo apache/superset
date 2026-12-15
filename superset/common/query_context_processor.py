@@ -147,7 +147,10 @@ def declares_window(query: QueryObject) -> bool:
 
 
 def _wire_window_totals(
-    queries: list[QueryObject], cache_values: dict[str, Any], window_idx: int
+    queries: list[QueryObject],
+    cache_values: dict[str, Any],
+    window_idx: int,
+    select_page_metrics: bool = False,
 ) -> list[int]:
     """Give every page that declares a window the window-totals query.
 
@@ -156,9 +159,16 @@ def _wire_window_totals(
     ``cache_values`` entry, so each page's cache key names the window its
     shares were computed over -- also when a caller overrode the limits or the
     server capped them.
+
+    With ``select_page_metrics``, the window also selects every metric of its
+    pages, on the ``QueryObject`` and in its ``cache_values`` entry: where the
+    groups a read returns depend on the metrics it selects (a semantic view
+    over several facts), only the page's metrics give the page's groups.
     """
-    limit = queries[window_idx].row_limit
+    window = queries[window_idx]
+    limit = window.row_limit
     raw_queries = cache_values.get("queries", [])
+    raw_window = raw_queries[window_idx] if window_idx < len(raw_queries) else None
     pages: list[int] = []
     for index, query in enumerate(queries):
         if index == window_idx or not declares_window(query):
@@ -172,12 +182,24 @@ def _wire_window_totals(
         ]:
             rule["options"]["window_row_limit"] = limit
         pages.append(index)
+        if select_page_metrics:
+            for metric, label in zip(
+                query.metrics or [], query.metric_names, strict=True
+            ):
+                if label not in window.metric_names:
+                    window.metrics = [*(window.metrics or []), metric]
+                    if isinstance(raw_window, dict):
+                        raw_window["metrics"] = [
+                            *(raw_window.get("metrics") or []),
+                            metric,
+                        ]
     return pages
 
 
 def normalize_contribution_totals(
     queries: list[QueryObject],
     cache_values: dict[str, Any],
+    select_page_metrics: bool = False,
 ) -> tuple[list[int], int | None]:
     """Identify contribution queries and normalize the totals query in place.
 
@@ -210,7 +232,10 @@ def normalize_contribution_totals(
         None,
     )
     if window_idx is not None:
-        return _wire_window_totals(queries, cache_values, window_idx), window_idx
+        pages = _wire_window_totals(
+            queries, cache_values, window_idx, select_page_metrics
+        )
+        return pages, window_idx
 
     queries_needing_totals: list[int] = []
     totals_idx: int | None = None
@@ -239,7 +264,9 @@ def normalize_contribution_totals(
     return queries_needing_totals, totals_idx
 
 
-def window_totals_frame(df: pd.DataFrame, labels: Sequence[str]) -> pd.DataFrame:
+def window_totals_frame(
+    df: pd.DataFrame, labels: Sequence[str], strict: bool = True
+) -> pd.DataFrame:
     """Sum each metric column of a window into a single row.
 
     Mirrors how ``contribution`` totals the rows it is given (nulls count as
@@ -248,9 +275,16 @@ def window_totals_frame(df: pd.DataFrame, labels: Sequence[str]) -> pd.DataFrame
     numeric strings. A missing or non-numeric metric is refused, since it
     would otherwise give a 0% share without any error. An empty window sums to
     zero.
+
+    With ``strict`` off, a missing or non-numeric metric is left out instead:
+    a window that also selects its pages' other metrics cannot tell them from
+    the percentage metrics, and the page's ``contribution`` step refuses a
+    percentage metric with no total.
     """
     if df.empty:
         return pd.DataFrame([dict.fromkeys(labels, 0)], columns=list(labels))
+    if not strict:
+        labels = [label for label in labels if label in df.columns]
     if missing := [label for label in labels if label not in df.columns]:
         raise QueryObjectValidationError(
             _(
@@ -264,6 +298,8 @@ def window_totals_frame(df: pd.DataFrame, labels: Sequence[str]) -> pd.DataFrame
         try:
             values = pd.to_numeric(df[label])
         except (TypeError, ValueError) as ex:
+            if not strict:
+                continue
             raise QueryObjectValidationError(
                 _(
                     "Cannot compute percentages over the row limit: %(column)s "
@@ -272,7 +308,7 @@ def window_totals_frame(df: pd.DataFrame, labels: Sequence[str]) -> pd.DataFrame
                 )
             ) from ex
         sums[label] = values.sum()
-    return pd.DataFrame([sums], columns=list(labels))
+    return pd.DataFrame([sums], columns=list(sums))
 
 
 def is_summable(series: pd.Series) -> bool:
@@ -1152,13 +1188,15 @@ class QueryContextProcessor:
                     "all records, or turn off server pagination."
                 )
             )
-        if isinstance(self._qc_datasource, ExploreMixin):
+        sql = isinstance(self._qc_datasource, ExploreMixin)
+        if sql:
             result = self._execute_query_object(query_object)
         else:
             result = self._read_and_sum_window(query_object)
         if result.status == QueryStatus.FAILED:
             return result
-        result.df = window_totals_frame(result.df, query_object.metric_names)
+        # Other datasources' windows also select their pages' metrics.
+        result.df = window_totals_frame(result.df, query_object.metric_names, sql)
         return result
 
     def _read_and_sum_window(self, query_object: QueryObject) -> QueryResult:

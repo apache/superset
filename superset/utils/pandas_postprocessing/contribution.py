@@ -205,6 +205,15 @@ def contribution(
             for i, col in enumerate(numeric_df_view.columns):
                 total = contribution_totals.get(col)
                 rename_col = rename_columns[i]
+                if total is None and window_row_limit is not None:
+                    # The window's totals left the column out as not numeric.
+                    raise InvalidPostProcessingError(
+                        _(
+                            "Cannot compute percentages over the row limit: "
+                            "%(column)s is not numeric.",
+                            column=col,
+                        )
+                    )
                 if total is None or total == 0:
                     contribution_df[rename_col] = 0
                 else:

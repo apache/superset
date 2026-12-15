@@ -306,3 +306,17 @@ def test_contribution_over_a_window_divides_by_its_totals():
     )
 
     assert result["%a"].tolist() == [0.125, 0.375]
+
+
+def test_contribution_over_a_window_refuses_a_column_without_a_total():
+    """The window left the column out of its totals: it is not divided by
+    nothing, it is refused."""
+    df = DataFrame({"a": [1, 3], "b": [2, 2]})
+
+    with pytest.raises(InvalidPostProcessingError, match="b is not numeric"):
+        contribution(
+            df,
+            columns=["a", "b"],
+            contribution_totals={"a": 8},
+            window_row_limit=10,
+        )
