@@ -55,7 +55,10 @@ import {
 
 import ThemeModal from 'src/features/themes/ThemeModal';
 import { ThemeObject } from 'src/features/themes/types';
-import { hasConflictingAlgorithm } from 'src/features/themes/utils';
+import {
+  hasConflictingAlgorithm,
+  isDarkTheme,
+} from 'src/features/themes/utils';
 import { QueryObjectColumns } from 'src/views/CRUD/types';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { useConfirmModal } from 'src/hooks/useConfirmModal';
@@ -568,9 +571,16 @@ function ThemesList({
             canApply
               ? {
                   label: 'apply-action',
-                  tooltip: t('Set local theme for testing'),
+                  tooltip:
+                    darkModeAvailable || !isDarkTheme(original.json_data)
+                      ? t('Set local theme for testing')
+                      : t(
+                          'Dark mode is turned off for this deployment, so a dark theme cannot be applied',
+                        ),
                   placement: 'bottom',
                   icon: 'ThunderboltOutlined',
+                  disabled:
+                    !darkModeAvailable && isDarkTheme(original.json_data),
                   onClick: handleApply,
                 }
               : null,

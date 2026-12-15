@@ -92,9 +92,16 @@ THEME_DARK = {
 Setting `THEME_DARK = None`, or to an empty dict, leaves no dark theme to switch
 to, so the theme mode selector (Light / Dark / Match system) disappears from the
 navigation bar, OS preference detection is disabled, and a user who had
-previously selected dark mode is returned to light mode on their next page load.
-This takes precedence over a system dark theme set through the UI, so dark mode
-stays off even on a deployment where one was designated earlier.
+previously selected dark mode is served light on their next page load. Their
+choice is kept rather than discarded, so defining `THEME_DARK` again restores
+it. This takes precedence over a system dark theme set through the UI, so dark
+mode stays off even on a deployment where one was designated earlier.
+
+Applying a theme locally, from the lightning bolt on the Themes page, bypasses
+the theme mode, so while dark mode is off a dark theme cannot be applied that
+way either, and one applied earlier is dropped on the next page load. The
+"Clear local theme" entry stays available for any other local theme, which is
+otherwise unreachable once the theme menu is gone.
 
 ### Custom Theme Tokens
 

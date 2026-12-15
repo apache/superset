@@ -130,7 +130,7 @@ const mockThemes = [
     is_system_default: false,
     is_system_dark: true,
     is_system: true,
-    json_data: '{"colors": {"primary": "#1890ff"}}',
+    json_data: '{"algorithm": "dark", "colors": {"primary": "#1890ff"}}',
     created_by: { id: 1, first_name: 'Admin', last_name: 'User' },
     changed_on_delta_humanized: '2 days ago',
     changed_by: {
@@ -1142,4 +1142,34 @@ test('disables setting a system dark theme when dark mode is off in config', asy
   await userEvent.click(setDarkButtons[0]);
   expect(screen.queryByText('Set System Dark Theme')).not.toBeInTheDocument();
   expect(setSystemDarkTheme).not.toHaveBeenCalled();
+});
+
+test('disables applying a dark theme locally when dark mode is off in config', async () => {
+  // Applying a theme locally bypasses the theme mode, so it is the one way a
+  // user could still put themselves in a dark UI once dark mode is turned off.
+  mockCanSetMode.mockReturnValue(false);
+
+  render(
+    <ThemesList
+      user={mockUser}
+      addDangerToast={jest.fn()}
+      addSuccessToast={jest.fn()}
+    />,
+    {
+      useRedux: true,
+      useRouter: true,
+      useQueryParams: true,
+      useTheme: true,
+    },
+  );
+
+  await screen.findByText('Custom Theme');
+
+  const applyButtons = await screen.findAllByTestId('apply-action');
+  // Row order is Light Theme, Dark Theme, Custom Theme.
+  expect(applyButtons[1]).toHaveAttribute('aria-disabled', 'true');
+  expect(applyButtons[0]).toHaveAttribute('aria-disabled', 'false');
+
+  await userEvent.click(applyButtons[1]);
+  expect(mockSetTemporaryTheme).not.toHaveBeenCalled();
 });

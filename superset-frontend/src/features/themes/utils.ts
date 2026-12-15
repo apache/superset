@@ -37,6 +37,10 @@ const getThemeAlgorithms = (jsonData?: string): string[] => {
  * about to fill. Such a theme is still served with the slot's algorithm, so the
  * colors it was authored with will not be the ones users see.
  */
+/** Whether a theme's own algorithm makes it render dark. */
+export const isDarkTheme = (jsonData: string | undefined): boolean =>
+  getThemeAlgorithms(jsonData).includes(ThemeAlgorithm.DARK);
+
 export const hasConflictingAlgorithm = (
   jsonData: string | undefined,
   isDarkSlot: boolean,

@@ -5180,6 +5180,9 @@ msgstr ""
 msgid "Dark mode is turned off by the THEME_DARK configuration setting, so a system dark theme would have no effect"
 msgstr ""
 
+msgid "Dark mode is turned off for this deployment, so a dark theme cannot be applied"
+msgstr ""
+
 msgid "Dashboard"
 msgstr ""
 
