@@ -26,6 +26,7 @@ import {
 } from 'src/logger/LogUtils';
 import { DRAFT_TOKEN_HEADER } from './useCanvasDefinition';
 import { useCanvasLogger } from './useCanvasLogger';
+import type { DraftSaveNotes } from './types';
 
 export interface DraftActions {
   /** Replay the draft onto the canvas, making it everyone's. */
@@ -34,6 +35,12 @@ export interface DraftActions {
   discard: () => Promise<void>;
   /** Whether either is running. */
   busy: boolean;
+  /**
+   * What the widgets the draft would save want the editor to read first.
+   * Empty when there are none or they can't be read: notes inform a save,
+   * they never stand in its way.
+   */
+  saveNotes?: () => Promise<DraftSaveNotes[]>;
 }
 
 /**
@@ -79,8 +86,24 @@ export function useDraftActions(
           status: error.status,
           has_err: true,
         });
+        // The server's wording is the API's, which agents read too.
         addDangerToast(
-          error.message || error.error || t('Something went wrong'),
+          (error.status === 409 &&
+            outcome === 'commit' &&
+            // A stale draft revision is the draft moving on, not the canvas:
+            // the server's wording says to reload, which keeps the changes.
+            (error as { error_type?: string }).error_type !==
+              'DraftRevisionConflict' &&
+            t(
+              "This canvas changed while you were editing, so your changes couldn't be saved.",
+            )) ||
+            (error.status === 404 &&
+              t(
+                'These changes are no longer available. They were saved, discarded or expired elsewhere.',
+              )) ||
+            error.message ||
+            error.error ||
+            t('Something went wrong'),
         );
       } finally {
         setBusy(false);
@@ -101,7 +124,7 @@ export function useDraftActions(
             headers,
             jsonPayload: { revision },
           }),
-        t('Draft published'),
+        t('Changes saved'),
         'commit',
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -113,12 +136,32 @@ export function useDraftActions(
       run(
         () =>
           SupersetClient.delete({ endpoint: '/api/v1/canvas/draft', headers }),
-        t('Draft discarded'),
+        t('Changes discarded'),
         'discard',
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [run, token],
   );
 
-  return { publish, discard, busy };
+  // Busy while it reads, as a publish is: a change made meanwhile would
+  // leave the publish that follows naming a revision the draft has passed.
+  const saveNotes = useCallback(async (): Promise<DraftSaveNotes[]> => {
+    setBusy(true);
+    onBusyChange?.(true);
+    try {
+      const { json } = await SupersetClient.get({
+        endpoint: '/api/v1/canvas/draft/notes',
+        headers,
+      });
+      return Array.isArray(json?.result) ? json.result : [];
+    } catch {
+      return [];
+    } finally {
+      setBusy(false);
+      onBusyChange?.(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onBusyChange, token]);
+
+  return { publish, discard, busy, saveNotes };
 }
