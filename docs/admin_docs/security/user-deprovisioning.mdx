@@ -1,0 +1,140 @@
+---
+title: User Deprovisioning
+sidebar_position: 5
+---
+
+# User Deprovisioning
+
+Superset checks your identity provider (IdP) only when a user logs in. When someone leaves your organization, their Superset account stays active: existing sessions and API keys keep working, and `AUTH_ROLES_SYNC_AT_LOGIN` never runs because they no longer log in.
+
+The `users.deprovision` Celery task closes this gap. It deactivates (never deletes) users who left, so access is revoked and the account can be re-enabled later. Superset rejects inactive users for sessions, JWTs and API keys alike.
+
+The task is **not scheduled by default** and **runs in dry-run mode by default**.
+
+## How it works
+
+1. Load all Superset users.
+2. Ask the configured provider which of the active users' emails are deprovisioned, and/or apply the inactivity rule.
+3. Apply the safety checks below. If any check fails, nothing changes and the run logs an error.
+4. In dry-run mode, log the user ids that would change. Otherwise set `active = False`. Alerts and reports that would be left with nobody to run them are deactivated too, as when a user is deleted.
+
+Logs contain user ids only, not emails or names.
+
+### Safety checks
+
+| Check | Behavior |
+| --- | --- |
+| Unknown users | Emails the provider does not mention are never touched. |
+| Match ratio | If fewer than `USER_DEPROVISIONING_MIN_MATCH_RATIO` of active users appear in the provider's answer, the run aborts. This catches truncated or wrong responses. |
+| Per-run cap | If more than `USER_DEPROVISIONING_MAX_PER_RUN` users match, the run aborts instead of deactivating a subset. |
+| Excluded roles | Users with a role in `USER_DEPROVISIONING_EXCLUDED_ROLES` (default `Admin`) are logged for manual review, never deactivated. |
+| Already inactive | Skipped. |
+
+## Configuration
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| `USER_DEPROVISIONING_PROVIDER` | `None` | Callable `(emails) -> {email: True if deprovisioned}`. |
+| `USER_DEPROVISIONING_INACTIVE_DAYS` | `None` | Deactivate users whose last login (or creation date, if they never logged in) is older than this many days. |
+| `USER_DEPROVISIONING_DRY_RUN` | `True` | Log only. |
+| `USER_DEPROVISIONING_MAX_PER_RUN` | `10` | Abort above this many users. |
+| `USER_DEPROVISIONING_MIN_MATCH_RATIO` | `0.8` | Abort below this share of matched active users. |
+| `USER_DEPROVISIONING_EXCLUDED_ROLES` | `["Admin"]` | Roles that are reported only. |
+
+Add the task to your Celery beat schedule. The task module is already in the default `CeleryConfig.imports`; add it if you override `imports`.
+
+```python
+from celery.schedules import crontab
+
+class CeleryConfig:
+    imports = (..., "superset.tasks.user_deprovisioning")
+    beat_schedule = {
+        # ... your existing entries ...
+        "users.deprovision": {
+            "task": "users.deprovision",
+            "schedule": crontab(minute=0, hour=3),
+        },
+    }
+```
+
+## Rollout
+
+1. Configure a provider or the inactivity rule and keep `USER_DEPROVISIONING_DRY_RUN = True`.
+2. Run it for one to two weeks and read the logs (`user_deprovisioning: dry run, would deactivate user ids [...]`). Check each id.
+3. If the first run aborts on the cap because of a legitimate backlog, raise `USER_DEPROVISIONING_MAX_PER_RUN` once, then lower it again.
+4. Set `USER_DEPROVISIONING_DRY_RUN = False`.
+
+To run once by hand:
+
+```bash
+celery --app=superset.tasks.celery_app:app call users.deprovision
+```
+
+The worker log shows the result. To undo a mistaken deactivation, re-enable the user in **Settings > List Users**.
+
+## Inactivity rule
+
+Needs no external system:
+
+```python
+USER_DEPROVISIONING_INACTIVE_DAYS = 90
+```
+
+Users who never logged in are judged by account age. Service accounts that only use API keys never log in interactively; give them an excluded role or choose a window that covers them.
+
+## Google Workspace provider
+
+`GoogleWorkspaceProvider` reads your user directory and reports suspended or archived accounts as deprovisioned. An address in one of your configured domains that no longer exists in the directory is also deprovisioned. Addresses in other domains stay unknown.
+
+1. In Google Cloud, create or pick a project and enable the **Admin SDK API**.
+2. Create a service account. Do not keep its key in source control. Store the JSON in your secret manager and expose it to Superset, for example as an environment variable. If your platform supports it, prefer workload identity or short-lived credentials over long-lived keys, and rotate keys you do keep.
+3. Give the service account read access to the directory, using one of:
+   - Assign it a custom admin role with **Users > Read** in the Google Admin console (Account > Admin roles). Leave `subject` unset.
+   - Domain-wide delegation: in the Admin console (Security > API controls > Domain-wide delegation) authorize the service account's client ID with only the scope `https://www.googleapis.com/auth/admin.directory.user.readonly`, and set `subject` to an admin user to impersonate.
+4. Configure Superset:
+
+```python
+import json
+import os
+
+from superset.tasks.user_deprovisioning_google import GoogleWorkspaceProvider
+
+USER_DEPROVISIONING_PROVIDER = GoogleWorkspaceProvider(
+    service_account_info=json.loads(os.environ["DEPROVISIONING_SA_JSON"]),
+    domains=["example.com"],
+    subject=None,  # or "admin@example.com" for domain-wide delegation
+)
+```
+
+List every domain your users sign in with (including domain aliases) in `domains`. Superset users on other domains, such as contractors with personal addresses, are left alone, and they count against the match ratio, so lower `USER_DEPROVISIONING_MIN_MATCH_RATIO` if they are a large share.
+
+## Custom provider
+
+Any callable works. It receives the lowercase emails of active users and returns a mapping of email to `True` (deprovisioned) or `False` (still active). Omit emails you cannot judge. Raise on errors: a failed run changes nothing.
+
+```python
+import requests
+
+def okta_provider(emails):
+    status = {}
+    for email in emails:
+        resp = requests.get(
+            "https://example.okta.com/api/v1/users",
+            params={"search": f'profile.email eq "{email}"'},
+            headers={"Authorization": f"SSWS {OKTA_TOKEN}"},
+            timeout=30,
+        )
+        resp.raise_for_status()
+        users = resp.json()
+        if users:
+            status[email] = users[0]["status"] in {"DEPROVISIONED", "SUSPENDED"}
+    return status
+
+USER_DEPROVISIONING_PROVIDER = okta_provider
+```
+
+## Limits
+
+- Only the Superset account is deactivated. Revoke access to the databases Superset connects to separately.
+- Matching is by email. Users without an email are never matched by a provider.
+- The task does not remove roles or delete users.
