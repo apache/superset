@@ -1535,7 +1535,9 @@ def test_non_strict_table_match_still_accepts_virtual_dataset(
     sm = SupersetSecurityManager(appbuilder)
     mocker.patch.object(sm, "can_access_database", return_value=False)
     mocker.patch.object(sm, "is_guest_user", return_value=False)
-    mocker.patch.object(sm, "can_access", return_value=True)
+    mocker.patch.object(
+        sm, "can_access", side_effect=lambda perm, _vm: perm == "datasource_access"
+    )
     SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
     SqlaTable.query_datasources_by_name.return_value = [
         _name_match_datasource(mocker, is_virtual=True),
@@ -1850,6 +1852,7 @@ def test_query_context_modified_tampered(
 def test_query_context_modified_malformed_stored_query_context(
     mocker: MockerFixture,
     stored_metrics: list[AdhocMetric],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """
     A stored ``query_context`` that is not valid JSON (which the query-context-only
@@ -1869,7 +1872,143 @@ def test_query_context_modified_malformed_stored_query_context(
         "metrics": stored_metrics,
     }
     query_context.queries = [QueryObject(metrics=stored_metrics)]  # type: ignore
-    assert query_context_modified(query_context)
+    with caplog.at_level(logging.WARNING, logger=security_manager_module.__name__):
+        assert query_context_modified(query_context)
+    assert "stored query_context is not valid JSON" in caplog.text
+
+
+def test_query_context_modified_stored_query_context_wrong_type(
+    mocker: MockerFixture,
+    stored_metrics: list[AdhocMetric],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """
+    A stored ``query_context`` that is not a string (``json.loads`` raises
+    ``TypeError``) is treated as modified, like malformed JSON.
+    """
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.query_context = 123
+    query_context.slice_.params_dict = {"metrics": stored_metrics}
+    query_context.form_data = {"slice_id": 42, "metrics": stored_metrics}
+    query_context.queries = [QueryObject(metrics=stored_metrics)]  # type: ignore
+    with caplog.at_level(logging.WARNING, logger=security_manager_module.__name__):
+        assert query_context_modified(query_context)
+    assert "stored query_context is not valid JSON" in caplog.text
+
+
+@pytest.mark.parametrize("stored", ["[1, 2, 3]", "123", "true", "null", '"text"'])
+def test_query_context_modified_stored_query_context_not_object(
+    mocker: MockerFixture,
+    stored_metrics: list[AdhocMetric],
+    caplog: pytest.LogCaptureFixture,
+    stored: str,
+) -> None:
+    """
+    A stored ``query_context`` that parses but is not a JSON object cannot be
+    compared against the payload, so it is treated as modified instead of
+    raising ``AttributeError`` in the comparators.
+    """
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.query_context = stored
+    query_context.slice_.params_dict = {"metrics": stored_metrics}
+    query_context.form_data = {"slice_id": 42, "metrics": stored_metrics}
+    query_context.queries = [QueryObject(metrics=stored_metrics)]  # type: ignore
+    with caplog.at_level(logging.WARNING, logger=security_manager_module.__name__):
+        assert query_context_modified(query_context)
+    assert "stored query_context is not a JSON object" in caplog.text
+
+
+@pytest.mark.parametrize("params", ["{not valid json", "[1, 2, 3]", "123"])
+def test_query_context_modified_stored_params_invalid(
+    mocker: MockerFixture,
+    stored_metrics: list[AdhocMetric],
+    caplog: pytest.LogCaptureFixture,
+    params: str,
+) -> None:
+    """
+    Stored chart ``params`` that are malformed JSON or not a JSON object are
+    treated as modified instead of raising out of the comparators.
+    """
+    query_context = mocker.MagicMock()
+    query_context.slice_ = Slice(
+        id=42,
+        viz_type="table",
+        params=params,
+        query_context=None,
+    )
+    query_context.form_data = {"slice_id": 42, "metrics": stored_metrics}
+    query_context.queries = [QueryObject(metrics=stored_metrics)]  # type: ignore
+    with caplog.at_level(logging.WARNING, logger=security_manager_module.__name__):
+        assert query_context_modified(query_context)
+    assert "stored params are not a valid JSON object" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "target, key, value",
+    [
+        ("query", "columns", 5),
+        ("query", "orderby", 5),
+        ("query", "metrics", 5),
+        ("query", "groupby", 5),
+        ("query", "extras", "where"),
+        ("query_context", "queries", 5),
+        ("params", "orderby", 5),
+        ("params", "adhoc_filters", 5),
+    ],
+)
+def test_query_context_modified_stored_values_wrong_shape(
+    mocker: MockerFixture,
+    stored_metrics: list[AdhocMetric],
+    caplog: pytest.LogCaptureFixture,
+    target: str,
+    key: str,
+    value: Any,
+) -> None:
+    """
+    A stored query_context or params value with the wrong shape (a number where
+    a list is expected, a string where an object is expected) is treated as
+    modified instead of raising ``TypeError``/``AttributeError`` out of the
+    comparators. The chart API accepts these shapes on save.
+    """
+    params: dict[str, Any] = {"metrics": stored_metrics, "groupby": ["a"]}
+    stored_query: dict[str, Any] = {
+        "metrics": stored_metrics,
+        "columns": ["a"],
+        "orderby": [[stored_metrics[0], False]],
+        "extras": {},
+    }
+    stored_query_context: dict[str, Any] = {"queries": [stored_query]}
+    {"query": stored_query, "query_context": stored_query_context, "params": params}[
+        target
+    ][key] = value
+
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.viz_type = "table"
+    query_context.slice_.query_context = json.dumps(stored_query_context)
+    query_context.slice_.params_dict = params
+    query_context.result_type = None
+    query_context.form_data = {
+        "slice_id": 42,
+        "metrics": stored_metrics,
+        "groupby": ["a"],
+        "adhoc_filters": [],
+        "annotation_layers": [],
+    }
+    query_context.queries = [
+        QueryObject(
+            metrics=stored_metrics,  # type: ignore[arg-type]
+            columns=["a"],
+            orderby=[(stored_metrics[0], False)],
+            extras={"where": ""},
+            annotation_layers=[],
+        )
+    ]
+    with caplog.at_level(logging.WARNING, logger=security_manager_module.__name__):
+        assert query_context_modified(query_context)
+    assert "stored chart has an unexpected shape" in caplog.text
 
 
 def test_query_context_modified_injected_annotation_layer(
