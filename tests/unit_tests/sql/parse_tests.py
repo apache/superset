@@ -11268,6 +11268,26 @@ def test_tsql_supported_read_commands(engine: str, sql: str) -> None:
     assert not SQLScript(sql, engine).has_mutation()
 
 
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql, mutating",
+    [
+        ("FETCH c INTO @x", False),
+        ("FETCH c INTO @x DELETE FROM t", True),
+        ("SET ANSI_NULLS ON SELECT 1", False),
+        ("SET ANSI_NULLS ON DELETE FROM t", True),
+        ("DECLARE @x INT\nSELECT 1", False),
+        ("DECLARE @x INT\nDELETE FROM t", True),
+    ],
+)
+def test_tsql_unterminated_command_batches(
+    engine: str, sql: str, mutating: bool
+) -> None:
+    """Classify the entire batch even when T-SQL omits statement separators."""
+    assert SQLStatement(sql, engine).is_mutating() is mutating
+    assert SQLScript(sql, engine).has_mutation() is mutating
+
+
 def test_postgres_as_keyword_alias_parses() -> None:
     """Postgres permits AS as an unquoted alias, including at the script end."""
     statement = SQLStatement("SELECT 1 AS as", "postgresql")
@@ -11306,8 +11326,12 @@ def test_clickhouse_mutating_command_names(mocker: MockerFixture, sql: str) -> N
         "BEGIN TRY vendor_option END TRY BEGIN CATCH SELECT 2 END CATCH",
         "BEGIN TRY SELECT 1 END TRY BEGIN CATCH vendor_option END CATCH",
         "SET STATISTICS IO ON vendor_option",
+        "SET ANSI_NULLS ON vendor_option",
         "SET ROWCOUNT 10 FETCH vendor_option",
         "FETCH NEXT FROM c vendor_option",
+        "FETCH c INTO @x vendor_option",
+        "DECLARE @x INT\nSELECT",
+        "DECLARE @x INT\nvendor_option",
         "DECLARE c CURSOR LOCAL FAST_FORWARD FOR SELECT",
         "DECLARE c CURSOR FOR SELECT a FROM t FOR UPDATE vendor_option",
     ],

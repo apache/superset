@@ -67,9 +67,11 @@ read-only classification allows cursor result-set management (`DECLARE CURSOR`, 
 `CLOSE`, and `DEALLOCATE`). These operations do not modify user tables or schema;
 an updatable cursor declaration does not itself execute an update. Supported reads
 also include `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH` with read-only
-bodies, `SET STATISTICS IO ON`, and `SET ROWCOUNT 10 SELECT ...`. Writes nested
-in a batch or control-flow block, and `SELECT ... INTO` a table or temporary table,
-are classified as mutations, including writes after statements without semicolon
+bodies, `SET STATISTICS IO ON`, and `SET ROWCOUNT 10 SELECT ...`. A cursor fetch
+can omit `FROM` when assigning variables (`FETCH c INTO @x`). A read-only
+`SELECT` can follow `SET ANSI_NULLS ON` or `DECLARE @x INT` without a semicolon.
+Superset classifies `SELECT ... INTO` a table or temporary table and writes
+nested in a batch or control-flow block as mutations, even without semicolon
 terminators. Unreserved column names with implicit aliases, such as
 `SELECT move conversation FROM t` and `SELECT rename object FROM t`, remain
 read-only inside supported batches, as do table aliases in joins such as

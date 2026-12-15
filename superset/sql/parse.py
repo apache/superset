@@ -2740,20 +2740,29 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 return True
             return is_read(body)
         if match := re.fullmatch(
-            r"SET\s+(?:NOCOUNT\s+(?:ON|OFF)|STATISTICS\s+IO\s+(?:ON|OFF)|"
+            r"SET\s+(?:(?:NOCOUNT|ANSI_NULLS|STATISTICS\s+IO)\s+(?:ON|OFF)|"
             r"ROWCOUNT\s+\d+)(?:\s+(.+))?",
             sql,
             re.I | re.S,
         ):
             return match[1] is None or is_read(match[1])
+        # Without FROM, require an INTO list so a lone unknown argument
+        # cannot turn an opaque FETCH command into a classified read.
+        direction = r"(?:NEXT|PRIOR|FIRST|LAST|(?:ABSOLUTE|RELATIVE)\s+[+-]?\d+)"
+        into = rf"\s+INTO\s+{variable}(?:\s*,\s*{variable})*"
         if match := re.fullmatch(
-            rf"FETCH\s+(?:(?:NEXT|PRIOR|FIRST|LAST|(?:ABSOLUTE|RELATIVE)\s+[+-]?\d+)\s+)?"
-            rf"FROM\s+{cursor}(?:\s+INTO\s+{variable}(?:\s*,\s*{variable})*)?"
+            rf"FETCH\s+(?:(?:{direction}\s+)?FROM\s+{cursor}(?:{into})?|{cursor}{into})"
             r"(?:\s+(SELECT\b.*))?",
             sql,
             re.I | re.S,
         ):
             return match[1] is None or is_read(match[1])
+        if match := re.fullmatch(
+            rf"DECLARE\s+{variable}\s+(?:TINYINT|SMALLINT|INT|BIGINT)\s+(SELECT\b.*)",
+            sql,
+            re.I | re.S,
+        ):
+            return is_read(match[1])
         if match := re.fullmatch(
             rf"DECLARE\s+{identifier}\s+CURSOR"
             r"(?:\s+(?:LOCAL|GLOBAL|FORWARD_ONLY|SCROLL|STATIC|KEYSET|DYNAMIC|"
