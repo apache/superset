@@ -1090,6 +1090,79 @@ def _datasource_matches(
     )
 
 
+def _matches_chart_datasource_or_secondary(
+    datasource: "BaseDatasource | Explorable | None",
+    chart: "Slice",
+) -> bool:
+    """
+    Match a request datasource against a chart's saved datasources.
+
+    Accepts the chart's primary datasource, and the trusted secondary datasource
+    the chart declared at save time (``secondary_datasource_ref``). The request
+    body is never consulted, so a request can only reach the secondary when the
+    saved chart already declares it.
+    """
+    if _datasource_matches(datasource, chart.datasource_id, chart.datasource_type):
+        return True
+    secondary = chart.secondary_datasource_ref
+    return secondary is not None and _datasource_matches(
+        datasource, secondary[0], secondary[1]
+    )
+
+
+def _trusted_secondary_reference(chart: "Slice") -> Optional[tuple[int, str]]:
+    """Return a well-formed saved secondary datasource reference."""
+    secondary = chart.secondary_datasource_ref
+    if (
+        isinstance(secondary, tuple)
+        and len(secondary) == 2
+        and isinstance(secondary[0], int)
+        and not isinstance(secondary[0], bool)
+        and isinstance(secondary[1], str)
+    ):
+        return secondary
+    return None
+
+
+def _stored_params_for_target(
+    stored_chart: "Slice",
+    datasource: "BaseDatasource | Explorable | None",
+) -> Optional[dict[str, Any]]:
+    """
+    Return the saved params that authorize the requested chart datasource.
+
+    Charts without a trusted secondary retain the original single-datasource
+    behavior. For a declared secondary, primary requests use the unsuffixed
+    controls while secondary requests promote ``*_b`` controls. Data-bearing
+    primary controls are removed before promotion so Query B cannot inherit
+    Query A's columns, metrics, filters, or ordering. Shared controls such as
+    annotation layers remain available to both requests.
+
+    ``None`` means the request datasource matches neither saved target and must
+    be rejected.
+    """
+    params = stored_chart.params_dict
+    secondary = _trusted_secondary_reference(stored_chart)
+    if secondary is None:
+        return params
+    if _datasource_matches(
+        datasource, stored_chart.datasource_id, stored_chart.datasource_type
+    ):
+        return params
+    if not _datasource_matches(datasource, secondary[0], secondary[1]):
+        return None
+
+    target_params = {
+        key: value
+        for key, value in params.items()
+        if not key.endswith("_b") and key not in _TARGET_SCOPED_PARAM_KEYS
+    }
+    target_params.update(
+        {key[:-2]: value for key, value in params.items() if key.endswith("_b")}
+    )
+    return target_params
+
+
 def _native_filter_allowed_targets(
     query_context: "QueryContext", form_data: dict[str, Any]
 ) -> Optional[tuple[set[str], set[str]]]:
@@ -1602,6 +1675,8 @@ def _add_visible_sort_targets(
 def _collect_sortable_identifiers(
     stored_chart: "Slice",
     stored_query_context: Optional[dict[str, Any]],
+    *,
+    stored_params: Optional[dict[str, Any]] = None,
 ) -> set[str]:
     """
     Identifiers a guest may use for a new sort target.
@@ -1612,7 +1687,7 @@ def _collect_sortable_identifiers(
     sorting should be limited to visible result columns.
     """
     allowed: set[str] = set()
-    params = stored_chart.params_dict
+    params = stored_chart.params_dict if stored_params is None else stored_params
     column_config = params.get("column_config")
 
     for key in ("columns", "groupby", "all_columns"):
@@ -1681,17 +1756,16 @@ def _collect_stored_orderby_entries(
     stored_query_context: Optional[dict[str, Any]],
     *,
     is_tree_mode: bool,
+    stored_params: Optional[dict[str, Any]] = None,
 ) -> set[str]:
     """
     Frozen saved orderby entries a guest may replay exactly.
     """
-    allowed: set[str] = {
-        freeze_value(entry) for entry in stored_chart.params_dict.get("orderby") or []
-    }
+    params = stored_chart.params_dict if stored_params is None else stored_params
+    allowed: set[str] = {freeze_value(entry) for entry in params.get("orderby") or []}
     if is_tree_mode:
         allowed.update(
-            freeze_value(entry)
-            for entry in stored_chart.params_dict.get("tree_orderby") or []
+            freeze_value(entry) for entry in params.get("tree_orderby") or []
         )
     if stored_query_context:
         for query in stored_query_context.get("queries") or []:
@@ -1720,12 +1794,14 @@ def _add_frozen_metric_control_values(allowed: set[str], value: Any) -> None:
 def _collect_stored_series_limit_metric_identifiers(
     stored_chart: "Slice",
     stored_query_context: Optional[dict[str, Any]],
+    *,
+    stored_params: Optional[dict[str, Any]] = None,
 ) -> set[str]:
     """
     Exact metric selectors a guest may use for series limiting.
     """
     allowed: set[str] = set()
-    params = stored_chart.params_dict
+    params = stored_chart.params_dict if stored_params is None else stored_params
 
     _add_frozen_metric_control_values(allowed, params.get("metrics"))
     _add_frozen_metric_control_values(allowed, params.get("metric"))
@@ -1758,6 +1834,8 @@ def _series_limit_metric_modified(
     form_data: dict[str, Any],
     stored_chart: "Slice",
     stored_query_context: Optional[dict[str, Any]],
+    *,
+    stored_params: Optional[dict[str, Any]] = None,
 ) -> bool:
     """
     Whether series-limit metric selectors introduce a metric not stored on chart.
@@ -1769,6 +1847,7 @@ def _series_limit_metric_modified(
     allowed: set[str] = _collect_stored_series_limit_metric_identifiers(
         stored_chart,
         stored_query_context,
+        stored_params=stored_params,
     )
     for key in ("series_limit_metric", "timeseries_limit_metric"):
         if _series_limit_metric_value_modified(form_data.get(key), allowed):
@@ -1801,6 +1880,7 @@ def _orderby_modified(
     stored_query_context: Optional[dict[str, Any]],
     *,
     is_tree_mode: bool,
+    stored_params: Optional[dict[str, Any]] = None,
 ) -> bool:
     """
     Whether any order-by clause sorts by a term the stored chart does not already
@@ -1810,9 +1890,14 @@ def _orderby_modified(
     metrics is legitimate and must not read as tampering; introducing a new
     expression is not, and is rejected.
     """
-    visible_targets = _collect_sortable_identifiers(stored_chart, stored_query_context)
+    visible_targets = _collect_sortable_identifiers(
+        stored_chart, stored_query_context, stored_params=stored_params
+    )
     stored_orderby_entries = _collect_stored_orderby_entries(
-        stored_chart, stored_query_context, is_tree_mode=is_tree_mode
+        stored_chart,
+        stored_query_context,
+        is_tree_mode=is_tree_mode,
+        stored_params=stored_params,
     )
     form_data = query_context.form_data or {}
     # Both ``form_data`` and each ``QueryObject`` can carry an order-by, and in
@@ -1916,6 +2001,8 @@ def _add_allowed_sql_from_query_context(
 def _collect_allowed_sql(
     stored_chart: "Slice",
     stored_query_context: Optional[dict[str, Any]],
+    *,
+    stored_params: Optional[dict[str, Any]] = None,
 ) -> tuple[set[str], set[str]]:
     """
     Collect the SQL expressions a guest user is allowed to send.
@@ -1930,7 +2017,7 @@ def _collect_allowed_sql(
       chart's dimensions (which cross-filters legitimately reference).
     """
     extras_allowed: set[str] = {_EMPTY_FILTER_SENTINEL}
-    params = stored_chart.params_dict
+    params = stored_chart.params_dict if stored_params is None else stored_params
 
     for flt in params.get("adhoc_filters") or []:
         if (
@@ -2057,6 +2144,8 @@ def _sql_filters_modified(
     form_data: dict[str, Any],
     stored_chart: "Slice",
     stored_query_context: Optional[dict[str, Any]],
+    *,
+    stored_params: Optional[dict[str, Any]] = None,
 ) -> bool:
     """
     Whether the request injects custom SQL not present on the stored chart.
@@ -2082,7 +2171,7 @@ def _sql_filters_modified(
         return False
 
     extras_allowed, col_allowed = _collect_allowed_sql(
-        stored_chart, stored_query_context
+        stored_chart, stored_query_context, stored_params=stored_params
     )
 
     # Vector 1: extras.where / extras.having
@@ -2103,9 +2192,10 @@ def _sql_filters_modified(
             return True
 
     # Vector 2: SQL adhoc filters in form_data
+    params = stored_chart.params_dict if stored_params is None else stored_params
     stored_sql_filters: set[str] = {
         freeze_value(flt)
-        for flt in stored_chart.params_dict.get("adhoc_filters") or []
+        for flt in params.get("adhoc_filters") or []
         if isinstance(flt, dict) and flt.get("expressionType") == "SQL"
     }
 
@@ -2148,6 +2238,25 @@ _STORED_COLUMN_PARAMS = (
     "series_columns",
     "x_axis",
     "granularity_sqla",
+)
+
+# Controls whose values identify data read by one Mixed Timeseries target.
+# Query B may only inherit these values from the corresponding ``*_b`` key;
+# unsuffixed values belong to Query A. Other controls are chart-wide and remain
+# shared, including the annotation layers configured outside either query
+# section.
+_TARGET_SCOPED_PARAM_KEYS = frozenset(
+    (
+        *_STORED_METRIC_PARAMS,
+        *_STORED_COLUMN_PARAMS,
+        "adhoc_filters",
+        "column_config",
+        "orderby",
+        "tree_columns",
+        "tree_metrics",
+        "tree_orderby",
+        "where",
+    )
 )
 
 
@@ -2198,6 +2307,7 @@ def _columns_metrics_modified(
     form_data: dict[str, Any],
     stored_chart: "Slice",
     stored_query_context: Optional[dict[str, Any]],
+    stored_params: Optional[dict[str, Any]] = None,
     *,
     is_tree_mode: bool,
 ) -> bool:
@@ -2235,9 +2345,8 @@ def _columns_metrics_modified(
         # and a guest replaying the chart's own values is not tampering. This
         # set already includes the temporal ``x_axis``; stored raw params never
         # carry the synthesized ``BASE_AXIS`` shape, so exact matching is right.
-        stored_values = _stored_param_values(
-            stored_chart.params_dict, stored_params_keys
-        )
+        params = stored_chart.params_dict if stored_params is None else stored_params
+        stored_values = _stored_param_values(params, stored_params_keys)
         if not requested_values.issubset(stored_values):
             return True
 
@@ -2281,6 +2390,8 @@ def _annotation_layers_modified(
     form_data: dict[str, Any],
     stored_chart: "Slice",
     stored_query_context: Optional[dict[str, Any]],
+    *,
+    stored_params: Optional[dict[str, Any]] = None,
 ) -> bool:
     """
     Whether the request references annotation layers the stored chart does
@@ -2314,9 +2425,10 @@ def _annotation_layers_modified(
     if None in requested:
         return True
 
+    params = stored_chart.params_dict if stored_params is None else stored_params
     stored: set[Optional[tuple[str, str]]] = {
         _annotation_layer_identity(layer)
-        for layer in stored_chart.params_dict.get("annotation_layers") or []
+        for layer in params.get("annotation_layers") or []
     }
     return not requested.issubset(stored)
 
@@ -2454,25 +2566,46 @@ def query_context_modified(query_context: "QueryContext") -> bool:
         )
         return True
 
-    try:
-        stored_query_context = (
-            json.loads(cast(str, stored_chart.query_context))
-            if stored_chart.query_context
-            else None
-        )
-    except (json.JSONDecodeError, TypeError):
-        # A stored query_context that fails to parse cannot be compared against
-        # the guest payload, so it is treated as modified/tampered (returning
-        # True triggers the SupersetSecurityException 403 in raise_for_access),
-        # consistent with the other rejection branches below. Malformed
-        # query_context can be persisted by the query-context-only update path
-        # (see ChartUpdateCommand._validate_query_context_datasource).
+    stored_params = _stored_params_for_target(stored_chart, query_context.datasource)
+    if stored_params is None:
         logger.warning(
-            "Guest chart payload rejected for slice %s: stored query_context "
-            "is not valid JSON",
+            "Guest chart payload rejected for slice %s: datasource does not "
+            "match a saved chart target",
             stored_chart.id,
         )
         return True
+
+    secondary = _trusted_secondary_reference(stored_chart)
+    is_secondary_target = secondary is not None and _datasource_matches(
+        query_context.datasource, secondary[0], secondary[1]
+    )
+
+    # ``Slice.query_context`` belongs to the primary QueryContext. It is an
+    # additional allow-source for Query A, but must never authorize a Query B
+    # metric, column, or SQL expression. Query B is compared only with its
+    # projected saved ``*_b`` params.
+    if is_secondary_target:
+        stored_query_context = None
+    else:
+        try:
+            stored_query_context = (
+                json.loads(cast(str, stored_chart.query_context))
+                if stored_chart.query_context
+                else None
+            )
+        except (json.JSONDecodeError, TypeError):
+            # A stored query_context that fails to parse cannot be compared against
+            # the guest payload, so it is treated as modified/tampered (returning
+            # True triggers the SupersetSecurityException 403 in raise_for_access),
+            # consistent with the other rejection branches below. Malformed
+            # query_context can be persisted by the query-context-only update path
+            # (see ChartUpdateCommand._validate_query_context_datasource).
+            logger.warning(
+                "Guest chart payload rejected for slice %s: stored query_context "
+                "is not valid JSON",
+                stored_chart.id,
+            )
+            return True
 
     # A rejected guest load is most often a chart whose saved query_context is
     # NULL or stale rather than genuine tampering, and the generic 403 gives no
@@ -2510,13 +2643,18 @@ def query_context_modified(query_context: "QueryContext") -> bool:
                 form_data,
                 stored_chart,
                 stored_query_context,
+                stored_params,
                 is_tree_mode=is_tree_mode,
             ),
             "columns/metrics/group-by not a subset of the stored chart",
         ),
         (
             lambda: _series_limit_metric_modified(
-                query_context, form_data, stored_chart, stored_query_context
+                query_context,
+                form_data,
+                stored_chart,
+                stored_query_context,
+                stored_params=stored_params,
             ),
             "series-limit metric not on the stored chart",
         ),
@@ -2526,18 +2664,27 @@ def query_context_modified(query_context: "QueryContext") -> bool:
                 stored_chart,
                 stored_query_context,
                 is_tree_mode=is_tree_mode,
+                stored_params=stored_params,
             ),
             "order-by references a term not on the stored chart",
         ),
         (
             lambda: _sql_filters_modified(
-                query_context, form_data, stored_chart, stored_query_context
+                query_context,
+                form_data,
+                stored_chart,
+                stored_query_context,
+                stored_params=stored_params,
             ),
             "SQL filter/extras not on the stored chart",
         ),
         (
             lambda: _annotation_layers_modified(
-                query_context, form_data, stored_chart, stored_query_context
+                query_context,
+                form_data,
+                stored_chart,
+                stored_query_context,
+                stored_params=stored_params,
             ),
             "annotation layer not on the stored chart",
         ),
@@ -6903,9 +7050,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                         .filter(Slice.id == viewer_slice_id)
                         .one_or_none()
                     )
-                    and _datasource_matches(
-                        datasource, viewer_slc.datasource_id, viewer_slc.datasource_type
-                    )
+                    and _matches_chart_datasource_or_secondary(datasource, viewer_slc)
                     and self.has_promiscuous_chart_access(viewer_slc)
                 )
 
@@ -6978,10 +7123,8 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                                                 .one_or_none()
                                             )
                                             and slc in dashboard_.slices
-                                            and _datasource_matches(
-                                                datasource,
-                                                slc.datasource_id,
-                                                slc.datasource_type,
+                                            and _matches_chart_datasource_or_secondary(
+                                                datasource, slc
                                             )
                                         )
                                         or

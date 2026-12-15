@@ -116,6 +116,16 @@ class ChartQueryContextDatasourceMismatchValidationError(ValidationError):
         )
 
 
+class SecondaryDatasourceInvalidValidationError(ValidationError):
+    """The declared secondary datasource of a multi-dataset chart is malformed."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            [_("Secondary datasource must be in the form '<id>__<type>'.")],
+            field_name="params",
+        )
+
+
 class ChartNotFoundError(CommandException):
     message = "Chart not found."
 
