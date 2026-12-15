@@ -65,7 +65,6 @@ import type {
   SpanConstraints,
 } from './types';
 import {
-  columnWidth,
   exactDelta,
   GridMetrics,
   type GridDelta,
@@ -322,7 +321,12 @@ const Grid = styled.div<GridMetrics & { heldHeight?: number; $fill?: boolean }>`
   ${({ $fill }) => $fill && 'flex: 1 1 auto; min-height: 0;'}
   grid-template-columns: repeat(${({ columns }) => columns}, minmax(0, 1fr));
   grid-auto-rows: ${({ rowUnit }) => rowUnit}px;
-  gap: ${({ gap }) => gap}px;
+  row-gap: ${({ gap }) => gap}px;
+  /* Shrinks in a grid too narrow for its gaps; see \`columnGap\`. */
+  column-gap: min(
+    ${({ gap }) => gap}px,
+    calc(100% / ${({ columns }) => columns * 2})
+  );
   /*
    * One row of this grid, gap included: what a container that draws chrome
    * above its grid has to fit that chrome into.
@@ -1414,8 +1418,7 @@ export default function CanvasGridSurface({
         grabX:
           event.clientX -
           ((box?.left ?? 0) +
-            (origin.col - 1) *
-              (columnWidth(width, { columns, gap, rowUnit }) + gap)),
+            (origin.col - 1) * gridPitch(width, { columns, gap, rowUnit }).col),
         grabY:
           event.clientY -
           ((box?.top ?? 0) + (origin.row - 1) * (rowUnit + gap)),

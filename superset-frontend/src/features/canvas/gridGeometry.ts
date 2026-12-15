@@ -68,9 +68,23 @@ const clamp = (value: number, min: number, max: number) =>
  * Mirrors `grid-template-columns: repeat(columns, minmax(0, 1fr))` with
  * `gap`: the columns share whatever the gaps leave.
  */
-export function columnWidth(width: number, metrics: GridMetrics): number {
+/**
+ * The gap between this grid's columns: the configured gap, unless the grid
+ * is too narrow for it, as a vertical filter bar five root columns wide with
+ * a 24-column grid of its own is. Then the gap shrinks so that columns and
+ * gaps still fit, and a child spanning every column is still exactly as wide
+ * as the grid. Mirrors `column-gap` on the grid's own element.
+ */
+export function columnGap(width: number, metrics: GridMetrics): number {
   const { columns, gap } = metrics;
+  if (columns <= 0 || width <= 0) return gap;
+  return Math.min(gap, width / (columns * 2));
+}
+
+export function columnWidth(width: number, metrics: GridMetrics): number {
+  const { columns } = metrics;
   if (columns <= 0) return 0;
+  const gap = columnGap(width, metrics);
   // A grid narrower than its own gaps would give a negative column, which
   // would then invert the direction of every gesture.
   return Math.max(0, (width - gap * (columns - 1)) / columns);
@@ -86,7 +100,7 @@ export function gridPitch(
 ): { col: number; row: number } {
   if (width <= 0) return { col: 0, row: 0 };
   return {
-    col: columnWidth(width, metrics) + metrics.gap,
+    col: columnWidth(width, metrics) + columnGap(width, metrics),
     row: metrics.rowUnit + metrics.gap,
   };
 }

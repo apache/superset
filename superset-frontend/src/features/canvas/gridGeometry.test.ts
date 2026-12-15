@@ -27,6 +27,7 @@ import {
   placementAt,
   resizedPlacement,
   samePlacement,
+  columnGap,
 } from './gridGeometry';
 import type { GridPlacement } from './types';
 
@@ -72,8 +73,10 @@ test('an unmeasured grid yields no movement, whatever the pointer did', () => {
 });
 
 test('a grid too narrow for its gaps still has non-negative columns', () => {
-  // 10px across 24 columns with 16px gaps: the gaps alone want 368px.
-  expect(columnWidth(10, metrics)).toBe(0);
+  // 10px across 24 columns with 16px gaps: the gaps alone want 368px, so
+  // they shrink to what fits and the columns stay non-negative.
+  expect(columnWidth(10, metrics)).toBeGreaterThanOrEqual(0);
+  expect(columnWidth(0, metrics)).toBe(0);
 });
 
 test('moving keeps the widget whole inside the grid', () => {
@@ -313,4 +316,18 @@ test('no neighbour on a shared edge, no guide', () => {
       { col: 5, row: 6, colSpan: 2, rowSpan: 2 },
     ]),
   ).toEqual([]);
+});
+
+test('a grid too narrow for its gaps shrinks them so every column still fits', () => {
+  // A vertical filter bar: 24 columns in under 300px, where 23 gaps of 16px
+  // alone would be 368px.
+  const metrics = { columns: 24, gap: 16, rowUnit: 40 };
+  const gap = columnGap(288, metrics);
+  expect(gap).toBe(6);
+  const column = columnWidth(288, metrics);
+  expect(column).toBeGreaterThan(0);
+  // A child spanning every column is exactly as wide as the grid.
+  expect(24 * column + 23 * gap).toBeCloseTo(288);
+  // A wide grid keeps its configured gap.
+  expect(columnGap(1440, metrics)).toBe(16);
 });
