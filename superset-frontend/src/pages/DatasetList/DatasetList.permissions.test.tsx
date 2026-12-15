@@ -360,7 +360,7 @@ test('action buttons respect user permissions', async () => {
 
   // Verify specific action buttons are present
   const deleteButton = within(row!).queryByTestId('delete');
-  const exportButton = within(row!).queryByTestId('upload');
+  const exportButton = within(row!).queryByTestId('download');
 
   expect(deleteButton).toBeInTheDocument();
   expect(exportButton).toBeInTheDocument();
@@ -422,7 +422,7 @@ test('write user sees edit, delete, and export actions', async () => {
   expect(deleteButton).toBeInTheDocument();
 
   // Should have export button
-  const exportButton = within(row!).getByTestId('upload');
+  const exportButton = within(row!).getByTestId('download');
   expect(exportButton).toBeInTheDocument();
 
   // Should have edit button (user is editor)
@@ -463,7 +463,7 @@ test('export-only user has no Actions column (no write/duplicate permissions)', 
   const duplicateButton = within(row!).queryByTestId('copy');
   expect(duplicateButton).not.toBeInTheDocument();
 
-  const exportButton = within(row!).queryByTestId('upload');
+  const exportButton = within(row!).queryByTestId('download');
   expect(exportButton).not.toBeInTheDocument();
 });
 
