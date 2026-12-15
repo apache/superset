@@ -2053,6 +2053,9 @@ msgstr ""
 msgid "An error occurred"
 msgstr ""
 
+msgid "An error occurred (status %s)"
+msgstr ""
+
 msgid "An error occurred saving dataset"
 msgstr ""
 
