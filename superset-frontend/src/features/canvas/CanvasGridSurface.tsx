@@ -1292,6 +1292,7 @@ export default function CanvasGridSurface({
     gesture?.armed && gesture.kind === 'move' ? gesture.nodeId : undefined;
   useFlip(
     grid,
+    drag.dragging || Boolean(gesture?.armed),
     carried,
     gesture ? { x: gesture.dx, y: gesture.dy } : undefined,
     ['transform', 'scale', 'box-shadow', 'opacity']

@@ -116,6 +116,12 @@ const layoutBox = (element: HTMLElement): Box => ({
  */
 export function useFlip(
   grid: RefObject<HTMLElement | null>,
+  /**
+   * Whether a gesture is running. Only then does a change of cell slide:
+   * the page resizing, a tab opening or a draft poll landing move boxes too,
+   * and easing after every one of those would read as the canvas drifting.
+   */
+  active: boolean,
   carried: string | undefined,
   carriedShift: { x: number; y: number } | undefined,
   /**
@@ -141,6 +147,9 @@ export function useFlip(
         const now = layoutBox(element);
         const was = boxes.current.get(id);
         boxes.current.set(id, now);
+        // Not laid out: a pane of a tab that is not open measures as nothing,
+        // and opening it would otherwise slide everything in from the corner.
+        if (now.width === 0 || now.height === 0) return;
         if (id === carried) {
           // In the hand: drawn by its own style, with nothing left over from
           // a slide, which would otherwise ease it after the pointer.
@@ -148,7 +157,8 @@ export function useFlip(
           element.style.transform = '';
           return;
         }
-        if (!was) return;
+        if (!was || was.width === 0 || was.height === 0) return;
+        if (!active && !(settled && settled.id === id)) return;
         // Still in the same cell: a slide already running is left to finish.
         // A drag renders on every pointer move, and restarting a slide from
         // wherever it has got to on each of them would never let it arrive.
