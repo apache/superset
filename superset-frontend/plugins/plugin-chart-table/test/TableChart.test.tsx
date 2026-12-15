@@ -4040,6 +4040,45 @@ describe('Drill-to-Detail Temporal Range Logic', () => {
     };
   };
 
+  test.each([
+    [
+      TimeGranularity.FIVE_SECONDS,
+      '2020-05-10T08:35:05.000Z',
+      '2020-05-10T08:35:10.000Z',
+    ],
+    [
+      TimeGranularity.THIRTY_SECONDS,
+      '2020-05-10T08:35:30.000Z',
+      '2020-05-10T08:36:00.000Z',
+    ],
+    [
+      TimeGranularity.HALF_HOUR,
+      '2020-05-10T08:30:00.000Z',
+      '2020-05-10T09:00:00.000Z',
+    ],
+    [
+      TimeGranularity.SIX_HOURS,
+      '2020-05-10T06:00:00.000Z',
+      '2020-05-10T12:00:00.000Z',
+    ],
+    [
+      TimeGranularity.QUARTER_YEAR,
+      '2020-10-01T00:00:00.000Z',
+      '2021-01-01T00:00:00.000Z',
+    ],
+  ] as const)(
+    'uses an exclusive TEMPORAL_RANGE for %s',
+    (grain, start, end) => {
+      const { drillToDetail } = renderChartAndOpenContextMenu(grain, start);
+      expect(drillToDetail).toEqual(
+        expect.objectContaining({
+          op: 'TEMPORAL_RANGE',
+          val: `${start} : ${end}`,
+        }),
+      );
+    },
+  );
+
   test('uses TEMPORAL_RANGE for monthly grain', () => {
     const { drillToDetail } = renderChartAndOpenContextMenu(
       TimeGranularity.MONTH,

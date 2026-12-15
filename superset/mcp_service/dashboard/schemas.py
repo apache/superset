@@ -2459,15 +2459,9 @@ def _extract_layout_from_position(
                 if isinstance(child_id, str):
                     stack.append((child_id, next_ancestry))
 
-    tab_order = [
-        node_id
-        for node_id in position
-        if isinstance(position.get(node_id), dict)
-        and position[node_id].get("type") == "TAB"
-        and node_id in tabs_by_id
-    ]
-    tabs = [tabs_by_id[node_id] for node_id in tab_order]
-    return tabs, charts
+    # Recorded depth first in ``children`` order, the order the dashboard shows
+    # its tabs in; position_json's key order is not.
+    return list(tabs_by_id.values()), charts
 
 
 def _build_omitted_fields(

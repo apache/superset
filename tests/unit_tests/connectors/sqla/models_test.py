@@ -2695,7 +2695,7 @@ def test_get_sqla_col_falls_back_when_stored_expression_unparseable(
         "superset.models.helpers.validate_adhoc_subquery",
         wraps=validate_adhoc_subquery,
     )
-    literal = mocker.patch("superset.connectors.sqla.models.literal_column")
+    literal = mocker.patch("superset.models.helpers.literal_column")
     _stored_col("DATE_ADD(ds, 1)", "mysql", mocker).get_sqla_col()
     assert literal.call_args.args[0] == "DATE_ADD(ds, 1)"
     # The gate ran rather than being skipped: the bare expression on the engine
@@ -2742,7 +2742,7 @@ def test_get_sqla_col_allows_semicolon_inside_string_literal(
     The multi-statement detector must not treat a semicolon inside a string
     literal as a second statement, or a legitimate calculated column breaks.
     """
-    literal = mocker.patch("superset.connectors.sqla.models.literal_column")
+    literal = mocker.patch("superset.models.helpers.literal_column")
     expression = "CASE WHEN x = 'a;b' THEN 1 END"
     _stored_col(expression, "mysql", mocker).get_sqla_col()
     assert literal.call_args.args[0] == expression

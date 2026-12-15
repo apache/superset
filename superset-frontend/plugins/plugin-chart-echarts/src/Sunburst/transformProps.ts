@@ -315,6 +315,7 @@ export default function transformProps(
           [
             TimeGranularity.MONTH,
             TimeGranularity.QUARTER,
+            TimeGranularity.QUARTER_YEAR,
             TimeGranularity.YEAR,
           ].some(grain => grain === timeGrain)
             ? getTimeFormatterForGranularity(timeGrain)

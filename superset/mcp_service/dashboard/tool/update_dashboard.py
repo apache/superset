@@ -233,6 +233,9 @@ def _apply_field_updates(dashboard: Any, request: UpdateDashboardRequest) -> lis
 
     metadata_overrides: dict[str, Any] = _collect_metadata_overrides(request)
     if metadata_overrides:
+        from superset.daos.dashboard import DashboardDAO
+
+        DashboardDAO.lock_metadata(dashboard)
         metadata = json.loads(_merge_json_metadata(dashboard, metadata_overrides))
         if (
             is_feature_enabled("AUTO_REFRESH_POLICY")

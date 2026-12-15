@@ -1593,11 +1593,7 @@ class GaugeChartConfig(BaseChartConfig):
     @model_validator(mode="after")
     def reject_metric_style_groupby(self) -> "GaugeChartConfig":
         """Require one numeric metric role and unique dimension roles."""
-        if not self.metric.is_metric:
-            raise ValueError(
-                "metric must define an aggregate, saved_metric=True, or a "
-                "sql_expression"
-            )
+        _require_metric_role(self.metric, "metric")
         seen: set[str] = set()
         for i, col in enumerate(self.groupby or []):
             _reject_sql_expression_on_dimension(col, f"groupby[{i}]")
@@ -3038,6 +3034,12 @@ class FunnelChartConfig(BaseChartConfig):
             )
         return self
 
+    @model_validator(mode="after")
+    def require_metric_role(self) -> "FunnelChartConfig":
+        """Reject a bare column metric instead of silently summing it."""
+        _require_metric_role(self.metric, "metric")
+        return self
+
 
 class HeatmapChartConfig(BaseChartConfig):
     """Config for heatmap charts (viz_type ``heatmap_v2``).
@@ -4022,6 +4024,16 @@ class TableChartConfig(BaseChartConfig):
             )
 
         return self
+
+
+def _require_metric_role(col: ColumnRef, position: str) -> None:
+    """Raise unless a metric-position ColumnRef resolves to a metric
+    (aggregate, saved metric, or sql_expression) rather than a bare column."""
+    if not col.is_metric:
+        raise ValueError(
+            f"{position} must define an aggregate, saved_metric=True, or a "
+            "sql_expression"
+        )
 
 
 def _reject_sql_expression_on_dimension(col: ColumnRef | None, position: str) -> None:
@@ -7495,6 +7507,35 @@ class GetChartSqlRequest(BaseModel):
                 "At least one of 'identifier' or 'form_data_key' must be provided."
             )
         return self
+
+
+class GetChartPerformanceRequest(BaseModel):
+    """Request schema for get_chart_performance."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    identifier: int | str = Field(
+        ...,
+        description="Chart identifier - numeric ID or UUID string.",
+        validation_alias=AliasChoices("identifier", "id", "chart_id"),
+    )
+
+
+class ChartPerformance(BaseModel):
+    """Data cache settings of a chart."""
+
+    chart_id: int = Field(..., description="Chart ID")
+    chart_name: str | None = Field(None, description="Chart name")
+    cache_timeout: int = Field(..., description="Effective data cache timeout (s)")
+    cache_timeout_source: str = Field(
+        ...,
+        description=(
+            "Where the timeout comes from: chart, dataset (its own timeout or "
+            "its database's), DATA_CACHE_CONFIG or CACHE_DEFAULT_TIMEOUT"
+        ),
+    )
+    cache_backend: str = Field(..., description="DATA_CACHE_CONFIG CACHE_TYPE")
+    notes: list[str] = Field(default_factory=list, description="Caveats")
 
 
 class ChartSql(BaseModel):

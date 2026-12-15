@@ -127,3 +127,27 @@ test('still offers the "See all ..." action for the favorite tab', () => {
     restoreFlag();
   }
 });
+
+test('withholds the SQL query action from a user without SQL Lab access', () => {
+  render(
+    <EmptyState
+      tab={TableTab.Mine}
+      tableName={WelcomeTable.SavedQueries}
+      canSqlLab={false}
+    />,
+  );
+
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+});
+
+test('still offers "See all ..." for saved queries without SQL Lab access', () => {
+  render(
+    <EmptyState
+      tab={TableTab.Favorite}
+      tableName={WelcomeTable.SavedQueries}
+      canSqlLab={false}
+    />,
+  );
+
+  expect(screen.getAllByRole('button')).toHaveLength(1);
+});
