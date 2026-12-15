@@ -21,11 +21,9 @@ keeps a working account (sessions, API keys) until someone removes it. This
 task closes that gap. It is not scheduled by default; see the "User
 Deprovisioning" admin documentation for the ``beat_schedule`` entry.
 
-Two independent rules decide who is deactivated:
-
-* ``USER_DEPROVISIONING_PROVIDER``: an adapter (:class:`UserDeprovisioningProvider`)
-  that reports which users the external system considers deprovisioned.
-* ``USER_DEPROVISIONING_INACTIVE_DAYS``: users who have not logged in for N days.
+``USER_DEPROVISIONING_PROVIDER`` decides who is deactivated: an adapter
+(:class:`UserDeprovisioningProvider`) that reports which users the external
+system considers deprovisioned.
 
 The decision is made by the pure function :func:`plan`; the task only loads
 users, calls ``plan`` and applies the result. Users are only ever deactivated
@@ -37,7 +35,6 @@ from __future__ import annotations
 import logging
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
 from typing import Any, Protocol, TypedDict
 
 from flask import current_app
@@ -78,53 +75,39 @@ class UserRecord(TypedDict):
     email: str
     active: bool
     roles: Collection[str]
-    last_login: datetime | None
-    created_on: datetime | None
 
 
 @dataclass
 class DeprovisioningPlan:
     deactivate: list[int] = field(default_factory=list)
-    # Matched a rule but hold an excluded role: reported, never changed.
+    # Deprovisioned but hold an excluded role: reported, never changed.
     excluded: list[int] = field(default_factory=list)
     abort: str | None = None
 
 
-def plan(  # noqa: C901
+def plan(
     users: Collection[UserRecord],
-    status: DeprovisioningStatus | None,
+    status: DeprovisioningStatus,
     *,
-    now: datetime,
     max_per_run: int,
     min_match_ratio: float,
     excluded_roles: Collection[str],
-    inactive_days: int | None,
 ) -> DeprovisioningPlan:
     """Decide which users to deactivate. Pure: no I/O, no Superset imports."""
     result = DeprovisioningPlan()
     active = [u for u in users if u["active"]]
 
-    targets: set[int] = set()
-    if status is not None:
-        known = {email.strip().lower(): gone for email, gone in status.items()}
-        matched = [u for u in active if u["email"].strip().lower() in known]
-        # A truncated or empty directory response would otherwise look like
-        # "nobody matches", which is harmless, or "everybody left", which is not.
-        if active and len(matched) < min_match_ratio * len(active):
-            result.abort = (
-                f"only {len(matched)} of {len(active)} active users matched the "
-                f"provider data (minimum ratio {min_match_ratio}); check the provider"
-            )
-            return result
-        targets.update(u["id"] for u in matched if known[u["email"].strip().lower()])
-
-    if inactive_days is not None:
-        cutoff = now - timedelta(days=inactive_days)
-        for user in active:
-            # A user who never logged in is judged by account age instead.
-            seen = user["last_login"] or user["created_on"]
-            if seen is not None and seen < cutoff:
-                targets.add(user["id"])
+    known = {email.strip().lower(): gone for email, gone in status.items()}
+    matched = [u for u in active if u["email"].strip().lower() in known]
+    # A truncated or empty directory response would otherwise look like
+    # "nobody matches", which is harmless, or "everybody left", which is not.
+    if active and len(matched) < min_match_ratio * len(active):
+        result.abort = (
+            f"only {len(matched)} of {len(active)} active users matched the "
+            f"provider data (minimum ratio {min_match_ratio}); check the provider"
+        )
+        return result
+    targets = {u["id"] for u in matched if known[u["email"].strip().lower()]}
 
     excluded = {role.lower() for role in excluded_roles}
     for user in active:
@@ -154,8 +137,6 @@ def _load_users() -> list[UserRecord]:
             "email": user.email or "",
             "active": bool(user.active),
             "roles": [role.name for role in user.roles],
-            "last_login": user.last_login,
-            "created_on": user.created_on,
         }
         for user in db.session.query(user_model).all()
     ]
@@ -188,27 +169,22 @@ def deprovision_users() -> dict[str, Any]:
         provider: UserDeprovisioningProvider | None = config.get(
             "USER_DEPROVISIONING_PROVIDER"
         )
-        inactive_days: int | None = config.get("USER_DEPROVISIONING_INACTIVE_DAYS")
-        if provider is None and inactive_days is None:
-            logger.info("user_deprovisioning: no provider or inactivity rule set")
+        if provider is None:
+            logger.info("user_deprovisioning: no provider set")
             return {"skipped": 1}
 
         users = _load_users()
-        status = None
-        if provider is not None:
-            emails = {u["email"].strip().lower() for u in users if u["active"]}
-            status = provider.statuses(emails)
+        emails = {u["email"].strip().lower() for u in users if u["active"]}
+        status = provider.statuses(emails)
         dry_run: bool = bool(config.get("USER_DEPROVISIONING_DRY_RUN", True))
         decision = plan(
             users,
             status,
-            now=datetime.now(),
             max_per_run=int(config.get("USER_DEPROVISIONING_MAX_PER_RUN", 10)),
             min_match_ratio=float(
                 config.get("USER_DEPROVISIONING_MIN_MATCH_RATIO", 0.8)
             ),
             excluded_roles=config.get("USER_DEPROVISIONING_EXCLUDED_ROLES", ["Admin"]),
-            inactive_days=inactive_days,
         )
         # Ids only: emails and names stay out of the logs.
         if decision.abort:

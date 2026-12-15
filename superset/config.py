@@ -2215,9 +2215,6 @@ USER_DEPROVISIONING_MAX_PER_RUN: int = 10
 USER_DEPROVISIONING_MIN_MATCH_RATIO: float = 0.8
 # Users holding any of these roles are only reported, never deactivated.
 USER_DEPROVISIONING_EXCLUDED_ROLES: list[str] = ["Admin"]
-# Provider-free rule: deactivate users whose last login (or, if they never
-# logged in, account creation) is older than this many days. ``None`` disables.
-USER_DEPROVISIONING_INACTIVE_DAYS: int | None = None
 
 
 class CeleryConfig:  # pylint: disable=too-few-public-methods

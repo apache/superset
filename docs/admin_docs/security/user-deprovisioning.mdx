@@ -26,7 +26,7 @@ The task is **not scheduled by default** and **runs in dry-run mode by default**
 ```mermaid
 flowchart TD
     A[celery beat] --> B[users.deprovision]
-    B --> C["adapter.statuses(emails) and/or inactivity rule"]
+    B --> C["adapter.statuses(emails)"]
     C --> D{"plan()"}
     D -->|already inactive| S1[skip]
     D -->|unknown to adapter| S2[ignore]
@@ -47,7 +47,7 @@ flowchart TD
 ## How it works
 
 1. Load all Superset users.
-2. Ask the configured adapter which of the active users' emails are deprovisioned, and/or apply the inactivity rule.
+2. Ask the configured adapter which of the active users' emails are deprovisioned.
 3. Apply the safety checks below. If any check fails, nothing changes and the run logs an error.
 4. In dry-run mode, log the user ids that would change. Otherwise set `active = False`. Alerts and reports that would be left with nobody to run them are deactivated too, as when a user is deleted.
 
@@ -68,7 +68,6 @@ Logs contain user ids only, not emails or names.
 | Setting | Default | Description |
 | --- | --- | --- |
 | `USER_DEPROVISIONING_PROVIDER` | `None` | An adapter instance with `statuses(emails) -> {email: True if deprovisioned}`. |
-| `USER_DEPROVISIONING_INACTIVE_DAYS` | `None` | Deactivate users whose last login (or creation date, if they never logged in) is older than this many days. |
 | `USER_DEPROVISIONING_DRY_RUN` | `True` | Log only. |
 | `USER_DEPROVISIONING_MAX_PER_RUN` | `10` | Abort above this many users. |
 | `USER_DEPROVISIONING_MIN_MATCH_RATIO` | `0.8` | Abort below this share of matched active users. |
@@ -92,7 +91,7 @@ class CeleryConfig:
 
 ## Rollout
 
-1. Configure an adapter or the inactivity rule and keep `USER_DEPROVISIONING_DRY_RUN = True`.
+1. Configure an adapter and keep `USER_DEPROVISIONING_DRY_RUN = True`.
 2. Run it for one to two weeks and read the logs (`user_deprovisioning: dry run, would deactivate user ids [...]`). Check each id.
 3. If the first run aborts on the cap because of a legitimate backlog, raise `USER_DEPROVISIONING_MAX_PER_RUN` once, then lower it again.
 4. Set `USER_DEPROVISIONING_DRY_RUN = False`.
@@ -104,16 +103,6 @@ celery --app=superset.tasks.celery_app:app call users.deprovision
 ```
 
 The worker log shows the result. To undo a mistaken deactivation, re-enable the user in **Settings > List Users**.
-
-## Inactivity rule
-
-Needs no external system:
-
-```python
-USER_DEPROVISIONING_INACTIVE_DAYS = 90
-```
-
-Users who never logged in are judged by account age. Service accounts that only use API keys never log in interactively; give them an excluded role or choose a window that covers them.
 
 ## Built-in Slack adapter
 

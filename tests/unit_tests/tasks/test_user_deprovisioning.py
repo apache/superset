@@ -18,7 +18,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -28,8 +27,6 @@ from flask import Flask
 from superset.tasks import user_deprovisioning as module
 from superset.tasks.user_deprovisioning import deprovision_users, plan
 
-NOW = datetime(2026, 1, 1)
-
 
 def user(uid: int, **kwargs: Any) -> dict[str, Any]:
     base: dict[str, Any] = {
@@ -37,19 +34,15 @@ def user(uid: int, **kwargs: Any) -> dict[str, Any]:
         "email": f"u{uid}@example.com",
         "active": True,
         "roles": ["Gamma"],
-        "last_login": NOW,
-        "created_on": NOW,
     }
     return base | kwargs
 
 
-def run_plan(users: list[dict[str, Any]], status: Any = None, **kwargs: Any) -> Any:
+def run_plan(users: list[dict[str, Any]], status: Any, **kwargs: Any) -> Any:
     options: dict[str, Any] = {
-        "now": NOW,
         "max_per_run": 10,
         "min_match_ratio": 0.8,
         "excluded_roles": ["Admin"],
-        "inactive_days": None,
     }
     return plan(users, status, **(options | kwargs))  # type: ignore[arg-type]
 
@@ -104,19 +97,8 @@ def test_cap_aborts_without_partial_changes() -> None:
     assert "limit" in result.abort
 
 
-def test_inactivity_rule_uses_last_login_then_created_on() -> None:
-    old = NOW - timedelta(days=100)
-    users = [
-        user(1, last_login=old),
-        user(2, last_login=NOW - timedelta(days=5)),
-        user(3, last_login=None, created_on=old),
-        user(4, last_login=None, created_on=NOW),
-    ]
-    assert run_plan(users, None, inactive_days=90).deactivate == [1, 3]
-
-
-def test_no_rules_no_targets() -> None:
-    assert run_plan([user(1)], None).deactivate == []
+def test_no_deprovisioned_users_no_targets() -> None:
+    assert run_plan([user(1)], {"u1@example.com": False}).deactivate == []
 
 
 class FakeProvider:
@@ -161,7 +143,7 @@ def test_task_applies_when_dry_run_disabled(app: Flask) -> None:
     assert out["deactivated"] == 1
 
 
-def test_task_without_rules_is_noop() -> None:
+def test_task_without_provider_is_noop() -> None:
     with Flask(__name__).app_context():
         assert deprovision_users() == {"skipped": 1}
 
