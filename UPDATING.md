@@ -25,18 +25,25 @@ assists people when migrating to a new version.
 ## Next
 
 - `DISALLOWED_SQL_FUNCTIONS` adds the PostgreSQL functions `pg_stat_file`,
-  `pg_ls_logdir`, `pg_ls_waldir`, `pg_ls_tmpdir` and
-  `pg_ls_archive_statusdir`; the MySQL UDFs `sys_exec` and `sys_eval`; the SQL
-  Server row-set providers `openrowset`, `opendatasource` and `openquery`; and
-  the ClickHouse table functions `azureBlobStorage`, `redis`, `sqlite`, `cosn`,
-  `iceberg` and `deltaLake`. New `hive`, `spark` and `databricks` entries name
+  `pg_ls_logdir`, `pg_ls_waldir`, `pg_ls_tmpdir`, `pg_ls_archive_statusdir`,
+  `pg_ls_logicalsnapdir`, `pg_ls_logicalmapdir`, `pg_ls_replslotdir` and
+  `pg_ls_summariesdir`; the MySQL UDFs `sys_exec`, `sys_eval`, `sys_get` and
+  `sys_set`; the SQL Server row-set providers `openrowset`, `opendatasource`
+  and `openquery`; and the ClickHouse table functions `azureBlobStorage`,
+  `azureBlobStorageCluster`, `redis`, `sqlite`, `cosn`, the `iceberg*` family
+  (`iceberg`, `icebergS3`, `icebergAzure`, `icebergHDFS`, `icebergLocal` and
+  their `*Cluster` forms) and the `deltaLake*` family (`deltaLake`,
+  `deltaLakeS3`, `deltaLakeAzure`, `deltaLakeLocal` and their `*Cluster`
+  forms). New `hive`, `spark` and `databricks` entries name
   the JVM reflection functions `reflect`, `java_method` and `try_reflect`. The
   `mysql` and `clickhouse` additions also apply to the `mariadb` and
   `clickhousedb` keys. Saved queries, charts and virtual datasets that call
   these are refused in SQL Lab and Charts after upgrading. To keep them,
   override `DISALLOWED_SQL_FUNCTIONS` in `superset_config.py` and drop the
-  entries you need; deployments that replace the dict wholesale should add the
-  new engine keys themselves if they want these defaults.
+  entries you need from every key the engine spec inherits (for example both
+  `spark` and `hive`, or both `mariadb` and `mysql`); deployments that replace
+  the dict wholesale should add the new engine keys themselves if they want
+  these defaults.
 
 - MCP `get_dashboard_layout` chart positions include `component_id` for moves.
   Optional chart-position and component-placement fields with no value are

@@ -861,8 +861,22 @@ def test_config_fingerprint_under_fips() -> None:
                 "redis",
                 "sqlite",
                 "cosn",
+                "azureBlobStorageCluster",
                 "iceberg",
+                "icebergS3",
+                "icebergAzure",
+                "icebergHDFS",
+                "icebergLocal",
+                "icebergS3Cluster",
+                "icebergAzureCluster",
+                "icebergHDFSCluster",
                 "deltaLake",
+                "deltaLakeS3",
+                "deltaLakeAzure",
+                "deltaLakeLocal",
+                "deltaLakeCluster",
+                "deltaLakeS3Cluster",
+                "deltaLakeAzureCluster",
             )
         ),
         # Server file and directory functions.
@@ -874,10 +888,14 @@ def test_config_fingerprint_under_fips() -> None:
                 "pg_ls_waldir",
                 "pg_ls_tmpdir",
                 "pg_ls_archive_statusdir",
+                "pg_ls_logicalsnapdir",
+                "pg_ls_logicalmapdir",
+                "pg_ls_replslotdir",
+                "pg_ls_summariesdir",
             )
         ),
         # Operating-system command UDFs.
-        *(("mysql", f) for f in ("sys_exec", "sys_eval")),
+        *(("mysql", f) for f in ("sys_exec", "sys_eval", "sys_get", "sys_set")),
         # Row-set providers.
         *(("mssql", f) for f in ("openrowset", "opendatasource", "openquery")),
         # JVM reflection functions.
@@ -915,6 +933,14 @@ def test_default_disallowed_functions(engine: str, function: str) -> None:
             {"azureBlobStorage"},
         ),
         ("clickhouse", "SELECT * FROM deltaLake('a')", {"deltaLake"}),
+        ("clickhouse", "SELECT * FROM icebergS3('a')", {"icebergS3"}),
+        (
+            "clickhouse",
+            "SELECT * FROM deltaLakeAzureCluster('c', 'a')",
+            {"deltaLakeAzureCluster"},
+        ),
+        ("postgresql", "SELECT * FROM pg_ls_replslotdir('s')", {"pg_ls_replslotdir"}),
+        ("mysql", "SELECT sys_get('HOME')", {"sys_get"}),
         ("hive", "SELECT reflect('a', 'b')", {"reflect"}),
         ("spark", "SELECT java_method('a', 'b')", {"java_method"}),
         ("databricks", "SELECT try_reflect('a', 'b')", {"try_reflect"}),

@@ -2670,6 +2670,10 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "pg_ls_waldir",
         "pg_ls_tmpdir",
         "pg_ls_archive_statusdir",
+        "pg_ls_logicalsnapdir",
+        "pg_ls_logicalmapdir",
+        "pg_ls_replslotdir",
+        "pg_ls_summariesdir",
         # PostgreSQL large-object functions: writers can plant arbitrary
         # bytes on the server filesystem (lo_export, lo_from_bytea, lowrite,
         # lo_put, lo_create, lo_creat, lo_import), readers can pull bytes back
@@ -2752,6 +2756,8 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         # Operating-system command UDFs (lib_mysqludf_sys)
         "sys_exec",
         "sys_eval",
+        "sys_get",
+        "sys_set",
     },
     # SQLite functions that could reveal sensitive information
     "sqlite": {
@@ -2826,8 +2832,22 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "redis",
         "sqlite",
         "cosn",
+        "azureBlobStorageCluster",
         "iceberg",
+        "icebergS3",
+        "icebergAzure",
+        "icebergHDFS",
+        "icebergLocal",
+        "icebergS3Cluster",
+        "icebergAzureCluster",
+        "icebergHDFSCluster",
         "deltaLake",
+        "deltaLakeS3",
+        "deltaLakeAzure",
+        "deltaLakeLocal",
+        "deltaLakeCluster",
+        "deltaLakeS3Cluster",
+        "deltaLakeAzureCluster",
     },
     # Oracle functions that run a query handed to them as text. Same blind spot
     # as PostgreSQL's XML and full-text families above: the statement they
@@ -2866,7 +2886,7 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
     },
     # Hive, Spark and Databricks JVM reflection functions, which call a Java
     # static method named in their arguments. Listed under each engine string
-    # since Databricks specs do not inherit from the Hive spec.
+    # since most Databricks specs do not inherit from the Hive spec.
     "hive": {"reflect", "java_method", "try_reflect"},
     "spark": {"reflect", "java_method", "try_reflect"},
     "databricks": {"reflect", "java_method", "try_reflect"},
