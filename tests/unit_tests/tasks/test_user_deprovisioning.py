@@ -159,13 +159,13 @@ def test_task_provider_failure_changes_nothing(app: Flask) -> None:
     applied.assert_not_called()
 
 
-def test_apply_deactivates_via_security_manager() -> None:
+def test_apply_deactivates_through_fab_without_its_log() -> None:
     target = MagicMock(active=True)
     gone = MagicMock(active=False)
     session = MagicMock()
     session.get.side_effect = [target, gone, None]
     with (
-        patch.object(module, "security_manager") as sm,
+        patch.object(module, "security_manager", new=MagicMock()) as sm,
         patch("superset.db") as db,
         patch(
             "superset.daos.user.UserDAO.deactivate_orphaned_report_schedules"
@@ -175,4 +175,21 @@ def test_apply_deactivates_via_security_manager() -> None:
         assert module._apply([1, 2, 3]) == 1
     orphans.assert_called_once_with(target)
     assert target.active is False
-    sm.update_user.assert_called_once_with(target)
+    sm.update_user.assert_called_once_with(target, commit=False)
+    session.commit.assert_called_once_with()
+
+
+def test_apply_raises_when_update_fails() -> None:
+    target = MagicMock(active=True)
+    session = MagicMock()
+    session.get.side_effect = [target]
+    with (
+        patch.object(module, "security_manager", new=MagicMock()) as sm,
+        patch("superset.db") as db,
+        patch("superset.daos.user.UserDAO.deactivate_orphaned_report_schedules"),
+    ):
+        sm.update_user.return_value = False
+        db.session = session
+        with pytest.raises(RuntimeError, match="id=1"):
+            module._apply([1])
+    session.commit.assert_not_called()

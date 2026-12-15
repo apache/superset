@@ -54,9 +54,10 @@ DeprovisioningStatus = Mapping[str, bool]
 class UserDeprovisioningProvider(Protocol):
     """Adapter between Superset and the system that knows who left.
 
-    Superset ships no implementation; deployments write one for their identity
-    provider, HR system or SCIM source and set it as
-    ``USER_DEPROVISIONING_PROVIDER``.
+    Superset ships one for Slack,
+    ``superset.tasks.user_deprovisioning_slack.SlackUserDeprovisioningProvider``;
+    deployments can write one for their identity provider, HR system or SCIM
+    source. Set it as ``USER_DEPROVISIONING_PROVIDER``.
     """
 
     def statuses(self, emails: Collection[str]) -> DeprovisioningStatus:
@@ -155,7 +156,11 @@ def _apply(user_ids: Collection[int]) -> int:
         # Reports the user solely ran would fail on every run once inactive.
         UserDAO.deactivate_orphaned_report_schedules(user)
         user.active = False
-        security_manager.update_user(user)
+        # commit=False: FAB still syncs the Subject row through its signal, but
+        # only logs "Updated user <full name>" when it commits itself.
+        if security_manager.update_user(user, commit=False) is False:
+            raise RuntimeError(f"update failed for user id={user_id}")
+        db.session.commit()
         done += 1
         logger.warning("user_deprovisioning: deactivated user id=%s", user_id)
     return done

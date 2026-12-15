@@ -317,11 +317,10 @@ class UserDAO(BaseDAO[User]):
         for schedule in orphaned:
             schedule.active = False
             logger.info(
-                "Deactivated report schedule %s (%s): nobody left to run it "
-                "once user %s is deleted",
+                "Deactivated report schedule %s: nobody left to run it "
+                "once user id=%s is deleted or deactivated",
                 schedule.id,
-                schedule.name,
-                user.username,
+                user.id,
             )
 
     @classmethod
