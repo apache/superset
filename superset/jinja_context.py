@@ -905,6 +905,11 @@ class ExtraCache:
             raise SupersetTemplateException(str(ex)) from ex
 
 
+def _json_key(key: Any) -> str:
+    """Return the string a dict key becomes after a JSON round-trip."""
+    return next(iter(json.loads(json.dumps({key: None}))))
+
+
 def _restore_sql_safe_containers(original: Any, sanitized: Any) -> Any:
     """
     Re-wrap ``SQLSafeList``/``SQLSafeDict`` nodes after a JSON round-trip.
@@ -925,35 +930,23 @@ def _restore_sql_safe_containers(original: Any, sanitized: Any) -> Any:
             _restore_sql_safe_containers(item, sanitized_item)
             for item, sanitized_item in zip(original, sanitized, strict=True)
         )
-    if (
-        isinstance(original, dict)
-        and isinstance(sanitized, dict)
-        and len(original) != len(sanitized)
-    ):
-        # JSON collapsed colliding keys (e.g. ``1`` and ``"1"``), so entries
-        # can't be paired by position; keep the round-tripped dict as before.
-        return sanitized
-    if isinstance(original, SQLSafeDict) and isinstance(sanitized, dict):
-        return SQLSafeDict(
-            {
-                key: _restore_sql_safe_containers(value, sanitized_value)
-                for (_, value), (key, sanitized_value) in zip(
-                    original.items(), sanitized.items(), strict=True
-                )
-            }
-        )
     if isinstance(original, (list, tuple, set)) and isinstance(sanitized, list):
         return [
             _restore_sql_safe_containers(item, sanitized_item)
             for item, sanitized_item in zip(original, sanitized, strict=True)
         ]
     if isinstance(original, dict) and isinstance(sanitized, dict):
-        return {
-            key: _restore_sql_safe_containers(value, sanitized_value)
-            for (_, value), (key, sanitized_value) in zip(
-                original.items(), sanitized.items(), strict=True
-            )
+        # JSON turns every key into a string and can fold two keys into one
+        # (``1`` and ``"1"``), keeping the last value. Pair entries by their
+        # JSON key the same way instead of by position.
+        originals = {_json_key(key): value for key, value in original.items()}
+        restored = {
+            key: _restore_sql_safe_containers(originals[key], sanitized_value)
+            for key, sanitized_value in sanitized.items()
         }
+        if isinstance(original, SQLSafeDict):
+            return SQLSafeDict(restored)
+        return restored
     return sanitized
 
 

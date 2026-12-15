@@ -1010,12 +1010,26 @@ def test_safe_proxy_dict_keys_collapsed_by_json() -> None:
 def test_validate_context_types_dict_keys_collapsed_by_json() -> None:
     """
     Same key collapse for a nested ``SQLSafeDict`` in the template context:
-    the collapsed dict comes back instead of an error.
+    the collapsed dict comes back, still a ``SQLSafeDict``, and the other
+    entries keep their own wrappers.
     """
     context = validate_context_types(
-        {"attrs": [SQLSafeDict({1: "first", "1": "last"})]}
+        {
+            "attrs": [
+                SQLSafeDict(
+                    {
+                        1: "first",
+                        "names": SQLSafeList(["O''Brien", "Smith"]),
+                        "1": "last",
+                    }
+                )
+            ]
+        }
     )
-    assert context["attrs"] == [{"1": "last"}]
+    [entry] = context["attrs"]
+    assert isinstance(entry, SQLSafeDict)
+    assert isinstance(entry["names"], SQLSafeList)
+    assert str(entry) == "1: last, names: O''Brien, Smith"
 
 
 @pytest.mark.parametrize(
