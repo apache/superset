@@ -401,7 +401,7 @@ def test_run_duplicate_existing_tokens_does_not_raise(
     mock_parameters: OAuth2ProviderResponseSchema,
 ) -> None:
     """
-    Regression test for SUPERSET-PYTHON-1EDE.
+    Regression test for duplicate OAuth2 token rows.
 
     If duplicate rows ever exist for a (user_id, database_id) pair (e.g. a race
     predating the unique index, or on a DB where the enforcing migration hasn't
