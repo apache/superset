@@ -16,6 +16,7 @@
 # under the License.
 
 import logging
+import time
 import uuid as uuid_lib
 from typing import Annotated, Any, Literal
 from unittest.mock import ANY, MagicMock
@@ -757,9 +758,9 @@ def test_edit_schema_uses_saved_credentials_only_for_unchanged_configuration(
         "superset.semantic_layers.api.SemanticLayerDAO.find_by_uuid", return_value=layer
     )
 
-    def read_tokens(key: str) -> dict[str, str]:
+    def read_tokens(key: str) -> dict[str, str | float]:
         assert semantic_secret_resource.get() == identifier
-        return {"binding": _binding(oauth)}
+        return {"binding": _binding(oauth), "expires_at": time.time() + 3600}
 
     secrets = mocker.patch(
         "superset.extensions.storage.secrets.SecretsState.get", side_effect=read_tokens

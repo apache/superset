@@ -47,6 +47,7 @@ def test_migrated_encrypted_columns_match_models(
     )
     create_table = mocker.patch.object(migration, "create_table")
     mocker.patch.object(migration, "create_index")
+    mocker.patch.object(migration, "add_columns")
     operation = mocker.patch.object(migration, "op")
     operation.get_bind.return_value.execute.return_value.scalars.return_value = []
 

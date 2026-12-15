@@ -391,11 +391,17 @@ def configuration_actions(
         connected = bool(tokens and tokens.get("binding") == _binding(config))
     except ValueError:
         connected = False
+    expired = bool(
+        tokens
+        and connected
+        and tokens.get("expires_at", 0) <= time.time() + 30
+        and not tokens.get("refresh_token")
+    )
     return [
         SemanticLayerAction(
             id="oauth2",
             label=_("Connect account"),
-            status="connected" if connected else "required",
+            status="expired" if expired else "connected" if connected else "required",
             required=True,
         )
     ]

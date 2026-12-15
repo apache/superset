@@ -2258,6 +2258,7 @@ test.each([
   { partial: true, interrupt: 'layer' },
   { partial: true, interrupt: 'configuration' },
   { partial: false, interrupt: 'selection' },
+  { partial: true, interrupt: 'selection_add' },
 ])(
   'resumes pending Add after OAuth (partial=$partial, interrupt=$interrupt)',
   async ({ partial, interrupt }) => {
@@ -2289,6 +2290,7 @@ test.each([
                 already_added: partial && !needsAuthentication,
               },
               { name: 'customers', already_added: false },
+              { name: 'products', already_added: false },
             ],
           },
         });
@@ -2358,6 +2360,13 @@ test.each([
       await userEvent.click(screen.getByRole('textbox', { name: 'Note' }));
       expect(
         screen.getByRole('button', { name: 'Add 1 view(s)' }),
+      ).toBeEnabled();
+    }
+    if (interrupt === 'selection_add') {
+      await selectOption('Semantic views', 'products');
+      await userEvent.click(screen.getByRole('textbox', { name: 'Note' }));
+      expect(
+        screen.getByRole('button', { name: 'Add 2 view(s)' }),
       ).toBeEnabled();
     }
     if (interrupt === 'configuration') {

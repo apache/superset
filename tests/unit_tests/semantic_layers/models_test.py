@@ -690,7 +690,6 @@ def test_semantic_view_get_extra_cache_keys(version: str | None) -> None:
         assert composed_key != query.cache_key(
             extra_cache_keys=[expected[0], "semantic-null-filters-v1", *expected[2:]]
         )
-        expected.append(("semantic_layer_user", None))
         assert view.get_extra_cache_keys({}) == expected
         assert composed_key != query.cache_key(extra_cache_keys=expected[1:])
         assert composed_key != query.cache_key(
@@ -3099,7 +3098,6 @@ def test_result_generation_reads_class_without_provider_construction(
         ]
         if version is not None:
             expected.append(("semantic-result-version", "fixture", version))
-        expected.append(("semantic_layer_user", None))
         assert view.get_extra_cache_keys({}) == expected
     provider.assert_not_called()
 
@@ -3483,6 +3481,7 @@ def test_personal_results_have_distinct_query_cache_keys(
 ) -> None:
     """Two users cannot reuse each other's provider data or shared query task."""
     from superset.common.query_object import QueryObject
+    from tests.unit_tests.semantic_layers.conftest import make_execution_context
 
     provider = MagicMock()
     provider.result_cache_version = None
@@ -3491,10 +3490,19 @@ def test_personal_results_have_distinct_query_cache_keys(
     )
     view = SemanticView(id=1, semantic_layer=SemanticLayer(type="personal"))
     query = QueryObject(columns=["country"])
-    with patch("superset.semantic_layers.models.get_user_id", return_value=42):
-        first = query.cache_key(extra_cache_keys=view.get_extra_cache_keys({}))
-        repeated = query.cache_key(extra_cache_keys=view.get_extra_cache_keys({}))
-    with patch("superset.semantic_layers.models.get_user_id", return_value=43):
-        second = query.cache_key(extra_cache_keys=view.get_extra_cache_keys({}))
+    mocker.patch(
+        "superset.semantic_layers.execution.personal_authorization_epoch",
+        return_value="grant-epoch",
+    )
+    context = mocker.patch(
+        "superset.semantic_layers.execution.current_host_execution_context",
+        return_value=make_execution_context(principal_id="42", identity_digest="alice"),
+    )
+    first = query.cache_key(extra_cache_keys=view.get_extra_cache_keys({}))
+    repeated = query.cache_key(extra_cache_keys=view.get_extra_cache_keys({}))
+    context.return_value = make_execution_context(
+        principal_id="43", identity_digest="bob"
+    )
+    second = query.cache_key(extra_cache_keys=view.get_extra_cache_keys({}))
     assert first == repeated
     assert first != second

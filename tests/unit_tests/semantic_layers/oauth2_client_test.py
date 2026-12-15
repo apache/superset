@@ -1559,3 +1559,36 @@ def test_schema_enrichment_auth_failure_enables_reconnect(
     assert (
         schema.call_args.kwargs["readiness"] == SemanticCredentialReadiness.UNRESOLVED
     )
+
+
+@pytest.mark.parametrize(
+    "expires_in,refresh_token,expected",
+    [
+        (3600, None, "connected"),
+        (-1, None, "expired"),
+        (20, None, "expired"),
+        (-1, "refresh", "connected"),
+        (20, "refresh", "connected"),
+    ],
+)
+def test_connection_status_checks_token_expiry_without_refreshing(
+    flow: SimpleNamespace,
+    mocker: Any,
+    expires_in: int,
+    refresh_token: str | None,
+    expected: str,
+) -> None:
+    """Status offers reconnect for unusable grants without exchanging credentials."""
+    from superset.semantic_layers.oauth2_client import _binding, configuration_actions
+
+    mocker.patch("superset.semantic_layers.oauth2_client.time.time", return_value=1000)
+    tokens = {
+        "access_token": "personal",
+        "refresh_token": refresh_token,
+        "expires_at": 1000 + expires_in,
+        "binding": _binding(Provider.get_oauth2_config(Configuration())),
+    }
+    SecretsState.set(TOKEN_KEY, tokens)
+    assert configuration_actions(Provider, flow.config)[0].status == expected
+    assert SecretsState.get(TOKEN_KEY) == tokens
+    flow.transport.request.assert_not_called()

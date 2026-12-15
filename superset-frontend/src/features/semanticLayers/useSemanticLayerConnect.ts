@@ -117,10 +117,12 @@ export default function useSemanticLayerConnect({
   const baseGenerationRef = useRef<string | null>(null);
   const onCreatedRef = useRef(onCreated);
   const onUpdatedRef = useRef(onUpdated);
+  const addDangerToastRef = useRef(addDangerToast);
   useLayoutEffect(() => {
     onCreatedRef.current = onCreated;
     onUpdatedRef.current = onUpdated;
-  }, [onCreated, onUpdated]);
+    addDangerToastRef.current = addDangerToast;
+  }, [onCreated, onUpdated, addDangerToast]);
   const [loading, setLoading] = useState(false);
   const [configSchema, setConfigSchema] = useState<JsonSchema | null>(null);
   const [configurationActions, setConfigurationActions] = useState<
@@ -197,11 +199,11 @@ export default function useSemanticLayerConnect({
     } catch {
       if (request !== typeRequestRef.current) return;
       setTypeStatus('error');
-      addDangerToast(
+      addDangerToastRef.current(
         t('An error occurred while fetching semantic layer types'),
       );
     }
-  }, [addDangerToast]);
+  }, []);
 
   const applySchema = useCallback((rawSchema: JsonSchema) => {
     const schema = sanitizeSchema(rawSchema);
@@ -313,12 +315,12 @@ export default function useSemanticLayerConnect({
         applySchema(json.result);
         setConfigurationActions(json.actions ?? []);
         if (json.warning) {
-          addDangerToast(configurationErrorMessage());
+          addDangerToastRef.current(configurationErrorMessage());
         }
         if (isInitialFetch) setStep('config');
       } catch {
         if (request !== schemaRequestRef.current) return;
-        addDangerToast(
+        addDangerToastRef.current(
           isInitialFetch
             ? t('An error occurred while fetching the configuration schema')
             : configurationErrorMessage(),
@@ -330,7 +332,7 @@ export default function useSemanticLayerConnect({
         }
       }
     },
-    [addDangerToast, applySchema, ensureDraft, semanticLayerUuid],
+    [applySchema, ensureDraft, semanticLayerUuid],
   );
 
   const fetchExistingLayer = useCallback(
@@ -364,20 +366,21 @@ export default function useSemanticLayerConnect({
         });
         if (request !== schemaRequestRef.current) return;
         applySchema(schemaJson.result);
-        if (schemaJson.warning) addDangerToast(configurationErrorMessage());
+        if (schemaJson.warning)
+          addDangerToastRef.current(configurationErrorMessage());
 
         setConfigurationActions(schemaJson.actions ?? []);
         setStep('config');
       } catch {
         if (request !== schemaRequestRef.current) return;
-        addDangerToast(
+        addDangerToastRef.current(
           t('An error occurred while fetching the semantic layer'),
         );
       } finally {
         if (request === schemaRequestRef.current) setLoading(false);
       }
     },
-    [addDangerToast, applySchema],
+    [applySchema],
   );
 
   useEffect(() => {
@@ -455,7 +458,7 @@ export default function useSemanticLayerConnect({
     } catch (error) {
       const clientError = await getClientErrorObject(error);
       if (request === clearRequestRef.current) {
-        addDangerToast(
+        addDangerToastRef.current(
           clientError.error || t('Unable to clear metadata cache'),
         );
       }
@@ -571,7 +574,7 @@ export default function useSemanticLayerConnect({
       if (request !== saveRequestRef.current) return;
       const clientError = await getClientErrorObject(error);
       if (request !== saveRequestRef.current) return;
-      addDangerToast(
+      addDangerToastRef.current(
         clientError.error ||
           (isEditMode
             ? t('An error occurred while updating the semantic layer')
@@ -586,7 +589,9 @@ export default function useSemanticLayerConnect({
     if (!selectedType) return;
     const popup = openBlankTab();
     if (!popup) {
-      addDangerToast(t('Allow popups to connect this semantic layer'));
+      addDangerToastRef.current(
+        t('Allow popups to connect this semantic layer'),
+      );
       return;
     }
 
@@ -611,7 +616,7 @@ export default function useSemanticLayerConnect({
     } catch (error) {
       popup.close();
       const clientError = await getClientErrorObject(error);
-      addDangerToast(
+      addDangerToastRef.current(
         clientError.error ||
           (error instanceof Error
             ? error.message

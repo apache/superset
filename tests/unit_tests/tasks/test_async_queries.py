@@ -1237,6 +1237,7 @@ def test_semantic_query_worker_installs_requesting_principal(
     app: Flask, mocker: MockerFixture, user_id: int
 ) -> None:
     """Celery execution scopes provider secrets and result cache keys to its user."""
+    from superset.extensions import feature_flag_manager
     from superset.extensions.context import get_context as get_extension_context
     from superset.extensions.storage.secrets import SecretScope, SecretsState
     from superset.semantic_layers.models import SemanticView
@@ -1252,7 +1253,15 @@ def test_semantic_query_worker_installs_requesting_principal(
     provider_id = "extensions.acme.semantic.worker"
     layer_uuid = str(uuid4())
     generation = str(uuid4())
-    user = mocker.MagicMock(id=user_id)
+    user = mocker.MagicMock(id=user_id, is_anonymous=False, is_guest_user=False)
+    feature_enabled = feature_flag_manager.is_feature_enabled
+    mocker.patch.object(
+        feature_flag_manager,
+        "is_feature_enabled",
+        side_effect=lambda flag: (
+            True if flag == "CACHE_QUERY_BY_USER" else feature_enabled(flag)
+        ),
+    )
     mocker.patch(
         "superset.tasks.async_queries.security_manager.get_user_by_id",
         return_value=user,
@@ -1302,7 +1311,7 @@ def test_semantic_query_worker_installs_requesting_principal(
     def execute_query(query: object) -> mock.MagicMock:
         assert not has_request_context()
         assert query_context.datasource.implementation.uid() == "orders"
-        assert ("semantic_layer_user", user_id) in (
+        assert ("semantic-user", str(user_id)) in (
             query_context.datasource.get_extra_cache_keys({})
         )
         return mocker.MagicMock(payload={})

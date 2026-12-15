@@ -57,6 +57,7 @@ def test_private_storage_migration_round_trip() -> None:
                 "semantic_layers", sa.MetaData(), autoload_with=connection
             )
             upgraded.c.credential_generation.type = UUIDType(binary=True)
+            upgraded.c.uuid.type = UUIDType(binary=True)
             generations = (
                 connection.execute(sa.select(upgraded.c.credential_generation))
                 .scalars()
@@ -75,6 +76,22 @@ def test_private_storage_migration_round_trip() -> None:
                 )
                 is None
             )
+            # A partially applied upgrade can leave both initialized and NULL rows.
+            migration.upgrade()
+            assert set(
+                connection.execute(
+                    sa.select(upgraded.c.credential_generation).where(
+                        upgraded.c.uuid != legacy_uuid
+                    )
+                ).scalars()
+            ) == set(generations)
+            legacy_generation = connection.scalar(
+                sa.select(upgraded.c.credential_generation).where(
+                    upgraded.c.uuid == legacy_uuid
+                )
+            )
+            assert legacy_generation is not None
+            assert legacy_generation not in generations
             for table, index in [
                 ("extension_secrets", "ix_extension_secrets_resource"),
                 ("semantic_layer_drafts", "ix_semantic_layer_drafts_expires_on"),
@@ -88,6 +105,7 @@ def test_private_storage_migration_round_trip() -> None:
                 col["name"]
                 for col in sa.inspect(connection).get_columns("extension_storage")
             }
+            migration.downgrade()
             migration.downgrade()
             assert connection.scalar(sa.select(storage.c.value)) == b"unchanged"
             assert "extension_secrets" not in sa.inspect(connection).get_table_names()

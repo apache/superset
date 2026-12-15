@@ -24,7 +24,6 @@ header contract.
 
 from datetime import datetime
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock
 
@@ -38,6 +37,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from superset_core.semantic_layers.types import (
     Dimension,
+    Metric,
     SemanticRequest,
     SemanticResult,
 )
@@ -965,10 +965,10 @@ def test_compatibility_cache_is_user_scoped(
     identity = mocker.patch("superset.datasource.api.get_user_id", return_value=1)
     provider = semantic_view_datasource.implementation
     provider.get_compatible_metrics.return_value = [
-        SimpleNamespace(**{"name": "alice_metric"})
+        Metric(id="alice_metric", name="alice_metric", type=pa.int64(), definition="")
     ]
     provider.get_compatible_dimensions.return_value = [
-        SimpleNamespace(**{"name": "alice_dimension"})
+        Dimension(id="alice_dimension", name="alice_dimension", type=pa.utf8())
     ]
     path = "/api/v1/datasource/semantic_view/1/compatible"
     assert client.post(path, json={}).json["result"]["compatible_metrics"] == [
@@ -976,10 +976,10 @@ def test_compatibility_cache_is_user_scoped(
     ]
     identity.return_value = 2
     provider.get_compatible_metrics.return_value = [
-        SimpleNamespace(**{"name": "bob_metric"})
+        Metric(id="bob_metric", name="bob_metric", type=pa.int64(), definition="")
     ]
     provider.get_compatible_dimensions.return_value = [
-        SimpleNamespace(**{"name": "bob_dimension"})
+        Dimension(id="bob_dimension", name="bob_dimension", type=pa.utf8())
     ]
     assert client.post(path, json={}).json["result"]["compatible_metrics"] == [
         "bob_metric"

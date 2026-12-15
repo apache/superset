@@ -100,7 +100,7 @@ from superset.semantic_layers.registry import (
     semantic_layer_context,
 )
 from superset.utils import json
-from superset.utils.core import GenericDataType, get_user_id, TIME_COMPARISON
+from superset.utils.core import GenericDataType, TIME_COMPARISON
 from superset.utils.sqlalchemy_events import (
     DeleteListenerDeclaration,
     DeleteListenerEffect,
@@ -991,7 +991,6 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
             keys.append("semantic-series-rank-first-metric-v1")
         if (partition := user_cache_partition()) is not None:
             keys.append(partition)
-        keys.append(("semantic_layer_user", get_user_id()))
         return keys
 
     @property

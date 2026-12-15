@@ -149,7 +149,7 @@ def test_provider_failure_logs_identify_target_without_credentials(
         assert "Traceback (exception text and source omitted):" in record.message
         api_operation: str = {
             "structure": "structure",
-            "preview": "configuration_schema",
+            "preview": "_enrich_configuration_schema",
             "runtime": "runtime_schema",
         }[endpoint]
         assert f"in {api_operation}" in record.message

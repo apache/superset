@@ -234,7 +234,6 @@ def test_generation_binding_precedes_provider_construction(
             layer.metadata_generation,
             "semantic-null-filters-v2",
             "semantic-grain-selection-v2",
-            ("semantic_layer_user", None),
         ]
 
 
@@ -253,7 +252,6 @@ def test_host_generation_is_named_apart_from_provider_token(
             layer.metadata_generation,
             "semantic-null-filters-v2",
             "semantic-grain-selection-v2",
-            ("semantic_layer_user", None),
         ]
 
 
@@ -757,7 +755,6 @@ def test_cache_keys_compose_metadata_and_producer_versions(
             "semantic-null-filters-v2",
             "semantic-grain-selection-v2",
             ("semantic-result-version", "test", "v1"),
-            ("semantic_layer_user", None),
         ]
         assert first_annotation["source_versions"] == {"7": first_generation}
         assert first_annotation["semantic_result_versions"] == {"7": ("test", "v1")}

@@ -30,7 +30,13 @@ from sqlalchemy_utils import UUIDType
 from sqlalchemy_utils.types.json import JSONType
 
 from superset.extensions import encrypted_field_factory
-from superset.migrations.shared.utils import create_index, create_table, drop_table
+from superset.migrations.shared.utils import (
+    add_columns,
+    create_index,
+    create_table,
+    drop_columns,
+    drop_table,
+)
 
 revision = "4c8f2a1d9b73"
 down_revision = ("8e42487476ee", "c74a534819bf")
@@ -116,20 +122,23 @@ def upgrade() -> None:
         "ix_semantic_oauth2_attempts_expires_on",
         ["expires_on"],
     )
-    with op.batch_alter_table("semantic_layers") as batch:
-        batch.add_column(
-            sa.Column("credential_generation", UUIDType(binary=True), nullable=True)
-        )
+    add_columns(
+        "semantic_layers",
+        sa.Column("credential_generation", UUIDType(binary=True), nullable=True),
+    )
     table = sa.table(
         "semantic_layers",
         sa.column("uuid", UUIDType(binary=True)),
         sa.column("credential_generation", UUIDType(binary=True)),
     )
     connection = op.get_bind()
-    for identifier in connection.execute(sa.select(table.c.uuid)).scalars():
+    for identifier in connection.execute(
+        sa.select(table.c.uuid).where(table.c.credential_generation.is_(None))
+    ).scalars():
         connection.execute(
             table.update()
             .where(table.c.uuid == identifier)
+            .where(table.c.credential_generation.is_(None))
             .values(credential_generation=uuid4())
         )
     # Older application writers omit this column during rolling deployments.
@@ -141,5 +150,4 @@ def downgrade() -> None:
     drop_table("semantic_oauth2_attempts")
     drop_table("semantic_layer_drafts")
     drop_table("extension_secrets")
-    with op.batch_alter_table("semantic_layers") as batch:
-        batch.drop_column("credential_generation")
+    drop_columns("semantic_layers", "credential_generation")
