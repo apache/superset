@@ -386,7 +386,6 @@ def _calculate_column_widths(
                 val_str = _canonical_preview_text(val)
             max_width = max(max_width, len(val_str))
 
-        # Set reasonable bounds
         column_widths[col] = min(max(max_width, 8), 25)
     return column_widths
 
@@ -434,7 +433,6 @@ def render_table_preview(data: List[Dict[str, Any]]) -> TablePreview:
             table_data="No data available", row_count=0, supports_sorting=False
         )
 
-    # Get columns
     columns = list(data[0].keys()) if data else []
 
     # Determine optimal column widths and how many columns to show
@@ -731,7 +729,6 @@ def _generate_safe_ascii_table(data: List[Dict[str, Any]]) -> str:
 
     lines = ["Data Table", "=" * 50]
 
-    # Get columns
     columns = list(data[0].keys()) if data else []
 
     # Format header
@@ -1762,7 +1759,6 @@ def _generate_vega_lite_preview_from_data(  # noqa: C901
         "mark": mark,
     }
 
-    # Get x_axis and metrics from form_data
     axis = form_data.get("x_axis")
     x_axis = get_column_name(axis) if axis else "__timestamp"
     metrics = form_data.get("metrics", [])
@@ -1825,7 +1821,6 @@ def _generate_vega_lite_preview_from_data(  # noqa: C901
             }
             del encoding["x"]
 
-    # Add encoding to spec
     if encoding:
         spec["encoding"] = encoding
 
@@ -1833,7 +1828,6 @@ def _generate_vega_lite_preview_from_data(  # noqa: C901
     spec["width"] = "container"
     spec["height"] = 400
 
-    # Add interactivity
     if mark in ["line", "point", "bar", "area"]:
         spec["selection"] = {
             "highlight": {

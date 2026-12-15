@@ -369,7 +369,6 @@ class ASCIIPreviewStrategy(PreviewFormatStrategy):
             logger.info("Chart datasource_id: %s", self.chart.datasource_id)
             logger.info("Chart datasource_type: %s", self.chart.datasource_type)
 
-            # Check if datasource_id is None
             if self.chart.datasource_id is None:
                 return ChartError(
                     error="Chart has no datasource_id - cannot generate preview",
@@ -465,7 +464,6 @@ class TablePreviewStrategy(PreviewFormatStrategy):
                 utils_json.loads(self.chart.params) if self.chart.params else {}
             )
 
-            # Check if datasource_id is None
             if self.chart.datasource_id is None:
                 return ChartError(
                     error="Chart has no datasource_id - cannot generate table preview",
@@ -751,7 +749,6 @@ class VegaLitePreviewStrategy(PreviewFormatStrategy):
             "table": ["table"],
         }
 
-        # Find matching chart type
         for chart_type, viz_types in chart_type_mapping.items():
             if viz_type in viz_types:
                 method_name = f"_{chart_type}_chart_spec"
@@ -796,7 +793,6 @@ class VegaLitePreviewStrategy(PreviewFormatStrategy):
 
         except (TypeError, ValueError, KeyError, AttributeError) as e:
             logger.warning("Error in field type analysis: %s", e)
-            # Return nominal types for all fields as fallback
             return dict.fromkeys(fields, "nominal")
 
         return field_types
@@ -1384,7 +1380,6 @@ async def _get_chart_preview_internal(  # noqa: C901
     try:
         await ctx.report_progress(1, 3, "Looking up chart")
 
-        # Find the chart
         with event_logger.log_context(action="mcp.get_chart_preview.chart_lookup"):
             chart: Any = None
 
@@ -1494,7 +1489,6 @@ async def _get_chart_preview_internal(  # noqa: C901
 
                             form_data = utils_json.loads(form_data_json)
 
-                            # Create a transient chart object from form data
                             class TransientChart:
                                 def __init__(self, form_data: Dict[str, Any]):
                                     self.id = 0
@@ -1682,7 +1676,6 @@ async def _get_chart_preview_internal(  # noqa: C901
 
         await ctx.report_progress(3, 3, "Building response")
 
-        # Create performance and accessibility metadata
         with event_logger.log_context(action="mcp.get_chart_preview.metadata"):
             execution_time = int((time.time() - start_time) * 1000)
             performance = PerformanceMetadata(

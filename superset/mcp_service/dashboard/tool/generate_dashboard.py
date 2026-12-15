@@ -122,7 +122,6 @@ def _create_dashboard_layout(chart_objects: List[Any]) -> Dict[str, Any]:
                 "type": "COLUMN",
             }
 
-        # Create row containing the columns
         layout[row_id] = {
             "children": column_keys,
             "id": row_id,
@@ -131,7 +130,6 @@ def _create_dashboard_layout(chart_objects: List[Any]) -> Dict[str, Any]:
             "type": "ROW",
         }
 
-    # Add GRID container
     layout["GRID_ID"] = {
         "children": row_ids,
         "id": "GRID_ID",
@@ -139,14 +137,12 @@ def _create_dashboard_layout(chart_objects: List[Any]) -> Dict[str, Any]:
         "type": "GRID",
     }
 
-    # Add root layout container
     layout["ROOT_ID"] = {
         "children": ["GRID_ID"],
         "id": "ROOT_ID",
         "type": "ROOT",
     }
 
-    # Add dashboard version
     layout["DASHBOARD_VERSION_KEY"] = "v2"
 
     return layout
@@ -292,7 +288,6 @@ def generate_dashboard(  # noqa: C901
                         ),
                     )
 
-        # Create dashboard layout with chart objects.
         # If the caller provided an explicit position_json, use its
         # children/meta as given; otherwise auto-generate a packed-grid
         # layout from the chart ids (which already carries correct parents).
