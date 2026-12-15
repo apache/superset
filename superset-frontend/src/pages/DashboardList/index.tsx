@@ -39,6 +39,7 @@ import {
 import Subject from 'src/types/Subject';
 import { SUBJECT_OPTION_FILTER_PROPS } from 'src/features/subjects/SubjectSelectLabel';
 import { SubjectPile } from 'src/features/subjects/SubjectPile';
+import { ViewersCell } from 'src/features/subjects/ViewersCell';
 import { useListViewResource, useFavoriteStatus } from 'src/views/CRUD/hooks';
 import { useIsMobile } from 'src/hooks/useIsMobile';
 import {
@@ -525,7 +526,7 @@ function DashboardList(props: DashboardListProps) {
                 row: {
                   original: { viewers = [] },
                 },
-              }: any) => <SubjectPile subjects={viewers} />,
+              }: any) => <ViewersCell viewers={viewers} />,
               Header: t('Viewers'),
               accessor: 'viewers',
               disableSortBy: true,

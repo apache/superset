@@ -27,6 +27,7 @@ import {
 import { EmptyState } from '@superset-ui/core/components';
 import { TagsList, type TagType } from 'src/components';
 import { SubjectPile } from 'src/features/subjects/SubjectPile';
+import { ViewersCell } from 'src/features/subjects/ViewersCell';
 import { TaggedObject, TaggedObjects } from 'src/types/TaggedObject';
 import type Subject from 'src/types/Subject';
 import { Typography } from '@superset-ui/core/components/Typography';
@@ -146,7 +147,7 @@ export default function AllEntitiesTable({
                     },
                   }: {
                     row: { original: { viewers?: Subject[] } };
-                  }) => <SubjectPile subjects={viewers} />,
+                  }) => <ViewersCell viewers={viewers} />,
                   Header: t('Viewers'),
                   accessor: 'viewers',
                   disableSortBy: true,

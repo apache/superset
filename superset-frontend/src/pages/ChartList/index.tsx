@@ -42,6 +42,7 @@ import {
 } from 'src/views/CRUD/utils';
 import { SUBJECT_OPTION_FILTER_PROPS } from 'src/features/subjects/SubjectSelectLabel';
 import { SubjectPile } from 'src/features/subjects/SubjectPile';
+import { ViewersCell } from 'src/features/subjects/ViewersCell';
 import {
   useChartEditModal,
   useFavoriteStatus,
@@ -714,7 +715,7 @@ function ChartList(props: ChartListProps) {
                 row: {
                   original: { viewers = [] },
                 },
-              }: any) => <SubjectPile subjects={viewers} />,
+              }: any) => <ViewersCell viewers={viewers} />,
               Header: t('Viewers'),
               accessor: 'viewers',
               disableSortBy: true,
