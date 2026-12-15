@@ -23,6 +23,8 @@ Orchestrates schema, dataset, and runtime validations.
 import logging
 from typing import Any, Dict, List, Tuple
 
+from pydantic import ValidationError
+
 from superset.mcp_service.chart.schemas import (
     ChartConfig,
     GenerateChartRequest,
@@ -107,7 +109,6 @@ class ValidationPipeline:
             if not is_valid:
                 return ValidationResult(is_valid=False, error=error)
 
-            # Ensure request is not None
             if request is None:
                 return ValidationResult(is_valid=False, error=error)
             if request.dataset_id is None:
@@ -132,7 +133,10 @@ class ValidationPipeline:
             # Canonicalize against the same authorized schema used by
             # validation. Ambiguous case-insensitive matches must fail rather
             # than silently selecting one dataset field.
-            from .dataset_validator import GanttSemanticNormalizationError
+            from .dataset_validator import (
+                DatasetValidator,
+                GanttSemanticNormalizationError,
+            )
 
             try:
                 normalized_request = ValidationPipeline._normalize_column_names(
@@ -165,6 +169,12 @@ class ValidationPipeline:
                         ],
                         error_code="GANTT_SEMANTIC_VALIDATION_ERROR",
                     ),
+                )
+            except ValidationError as ex:
+                return ValidationResult(
+                    is_valid=False,
+                    request=request,
+                    error=DatasetValidator.normalization_error(ex),
                 )
             except ValueError as ex:
                 return ValidationResult(
@@ -334,7 +344,11 @@ class ValidationPipeline:
                 update={"chart_name": request.chart_name}
             )
 
-        except (GanttSemanticNormalizationError, AmbiguousDatasetReferenceError):
+        except (
+            GanttSemanticNormalizationError,
+            AmbiguousDatasetReferenceError,
+            ValidationError,
+        ):
             # These name a real, actionable schema conflict rather than a
             # transient normalization failure; callers map them to structured
             # errors instead of silently querying an unresolved reference.
@@ -361,7 +375,6 @@ class ValidationPipeline:
         if not filters:
             return True, None
 
-        # Check for contradictory filters
         if ValidationPipeline._has_contradictory_filters(filters):
             from superset.mcp_service.utils.error_builder import (
                 ChartErrorBuilder,
@@ -380,7 +393,6 @@ class ValidationPipeline:
                 error_code="CONTRADICTORY_FILTERS",
             )
 
-        # Check for filters likely to return empty
         if empty_warnings := ValidationPipeline._check_empty_result_filters(filters):
             from superset.mcp_service.utils.error_builder import (
                 ChartErrorBuilder,
@@ -411,7 +423,6 @@ class ValidationPipeline:
                 column_filters[col] = []
             column_filters[col].append(f)
 
-        # Check for contradictions within same column
         for _col, col_filters in column_filters.items():
             # Check for > X AND < Y where X >= Y
             gt_values = [f.value for f in col_filters if f.op == ">"]
@@ -441,7 +452,6 @@ class ValidationPipeline:
             col_lower = f.column.lower()
             val_str = str(f.value).lower() if f.value is not None else ""
 
-            # Check for common empty result patterns
             if f.op == "=" and any(
                 pattern in val_str
                 for pattern in ["deleted", "archived", "inactive", "disabled"]

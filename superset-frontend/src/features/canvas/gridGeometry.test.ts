@@ -18,6 +18,7 @@
  */
 
 import {
+  alignmentGuides,
   columnWidth,
   gridDelta,
   movedPlacement,
@@ -272,4 +273,44 @@ test('a widget keeps its share of the width when it changes grid', () => {
   ).toBe(12);
   // Rows are the same height everywhere, so they are left alone.
   expect(placementAt(0, 0, 0, 0, box, root, full, 12).rowSpan).toBe(4);
+});
+
+test('an edge resizes along its own axis only', () => {
+  const from = { col: 3, row: 2, colSpan: 4, rowSpan: 3 };
+
+  expect(resizedPlacement(from, { cols: 2, rows: 5 }, 24, {}, 'e')).toEqual({
+    ...from,
+    colSpan: 6,
+  });
+  expect(resizedPlacement(from, { cols: 2, rows: -1 }, 24, {}, 'n')).toEqual({
+    ...from,
+    row: 1,
+    rowSpan: 4,
+  });
+  expect(resizedPlacement(from, { cols: -1, rows: 9 }, 24, {}, 'w')).toEqual({
+    ...from,
+    col: 2,
+    colSpan: 5,
+  });
+});
+
+test('guides mark the edges a neighbour shares, spanning both', () => {
+  const rect = { col: 1, row: 5, colSpan: 6, rowSpan: 2 };
+  const guides = alignmentGuides(rect, [
+    { col: 1, row: 1, colSpan: 4, rowSpan: 2 },
+    { col: 9, row: 5, colSpan: 4, rowSpan: 3 },
+  ]);
+
+  expect(guides).toEqual([
+    { axis: 'x', edge: 'start', line: 1, from: 1, to: 7 },
+    { axis: 'y', edge: 'start', line: 5, from: 1, to: 13 },
+  ]);
+});
+
+test('no neighbour on a shared edge, no guide', () => {
+  expect(
+    alignmentGuides({ col: 2, row: 2, colSpan: 2, rowSpan: 2 }, [
+      { col: 5, row: 6, colSpan: 2, rowSpan: 2 },
+    ]),
+  ).toEqual([]);
 });

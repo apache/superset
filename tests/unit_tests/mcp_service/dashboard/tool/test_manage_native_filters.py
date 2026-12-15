@@ -1899,7 +1899,7 @@ async def test_dashboard_forbidden(mcp_server):
 
 
 # ---------------------------------------------------------------------------
-# time_range validation (SC-114824)
+# time_range validation
 # ---------------------------------------------------------------------------
 
 
@@ -1908,7 +1908,7 @@ class TestFilterTimeSpecTimeRangeValidation:
     would otherwise silently resolve to an unbounded, full-table range
     (e.g. baking a dead default into a saved dashboard filter config).
 
-    See SC-114824: shared validator in
+    See the shared validator in
     superset.mcp_service.common.time_range_validation.
     """
 
@@ -2015,7 +2015,7 @@ async def test_add_filter_time_rejects_unparseable_default(mcp_server):
 @pytest.mark.asyncio
 async def test_add_filter_select_with_default_value(mcp_server):
     """default_value on create builds defaultDataMask via the same
-    builder apply_dashboard_filters uses for applied values (SC-121506)."""
+    builder apply_dashboard_filters uses for applied values."""
     captured: dict = {"current_config": []}
     dashboard = _mock_dashboard(filters=[])
 
@@ -2155,7 +2155,7 @@ async def test_add_filter_select_default_to_first_item_and_default_value_rejecte
 @pytest.mark.asyncio
 async def test_update_sets_default_value(mcp_server):
     """default_value on update builds defaultDataMask via the same builder
-    used on create and by apply_dashboard_filters (SC-121506)."""
+    used on create and by apply_dashboard_filters."""
     captured: dict = {"current_config": [EXISTING_SELECT_FILTER]}
     dashboard = _mock_dashboard(filters=[EXISTING_SELECT_FILTER])
 
@@ -2486,7 +2486,7 @@ async def test_update_default_value_with_existing_default_to_first_item_rejected
 ):
     """An update that sets default_value must also explicitly clear a
     pre-existing default_to_first_item; the two cannot both be effectively
-    enabled after the merge (SC-121506)."""
+    enabled after the merge."""
     existing = copy.deepcopy(EXISTING_SELECT_FILTER)
     existing["controlValues"]["defaultToFirstItem"] = True
     dashboard = _mock_dashboard(filters=[existing])
