@@ -3873,7 +3873,6 @@
                 "$ref": "#/components/schemas/ChartRangesLevels"
               }
             ],
-            "default": null,
             "description": "The policies the caller holds: global, dashboard and each dataset's. With them, each chart gets a judgement: the global policy, its dataset's, and the dashboard's when `dashboard_id` is set.",
             "nullable": true
           }

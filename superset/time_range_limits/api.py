@@ -445,7 +445,7 @@ class ChartRangesRestApi(BaseSupersetApi):
         # Read after every range is built, as the query check reads it after its
         # ranges, so the call's own run time never breaks a look-forward bound.
         now = datetime.now()
-        if (levels := data["levels"]) is not None:
+        if (levels := data.get("levels")) is not None:
             for entry, answer in zip(entries, answers, strict=True):
                 if answer["status"] == "ok":
                     answer.update(

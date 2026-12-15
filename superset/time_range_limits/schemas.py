@@ -548,7 +548,6 @@ class ChartRangesRequestSchema(Schema):
     levels = fields.Nested(
         ChartRangesLevelsSchema,
         allow_none=True,
-        load_default=None,
         metadata={
             "description": "The policies the caller holds: global, dashboard and "
             "each dataset's. With them, each chart gets a judgement: the global "
