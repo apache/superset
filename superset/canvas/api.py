@@ -421,6 +421,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         "certification_details",
         "changed_on",
         *_subject_columns,
+        *_viewer_columns,
         *_audit_columns,
     ]
     list_select_columns = list_columns + ["changed_by_fk", "created_on"]

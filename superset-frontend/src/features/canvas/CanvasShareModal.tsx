@@ -68,6 +68,10 @@ export default function CanvasShareModal({
   addSuccessToast,
 }: CanvasShareModalProps) {
   const enableViewers = isFeatureEnabled(FeatureFlag.EnableViewers);
+  // Whether the caller could tell us the canvas' viewers at all. An absent
+  // list is not an empty one: a caller that never had them must not save a
+  // cleared set over whatever the canvas actually holds.
+  const viewersKnown = viewers !== undefined;
   // Seeded once, from what the canvas carries: callers mount this per canvas
   // rather than leaving it mounted, so reopening starts from the stored
   // subjects rather than from edits that were abandoned last time.
@@ -85,9 +89,10 @@ export default function CanvasShareModal({
       endpoint: `/api/v1/canvas/${canvasId}`,
       jsonPayload: {
         editors: mapSubjectPickerValuesToIds(editorValues),
-        // Left out entirely while viewers are hidden, so saving from here
-        // cannot clear a set this form never showed.
-        ...(enableViewers
+        // Left out entirely unless this form both showed viewers and knew
+        // what they were: the update preserves any field the payload omits,
+        // so omitting is how saving avoids clearing a set it never held.
+        ...(enableViewers && viewersKnown
           ? { viewers: mapSubjectPickerValuesToIds(viewerValues) }
           : {}),
       },
@@ -140,7 +145,7 @@ export default function CanvasShareModal({
           placeholder={t('Search editors')}
         />
       </ModalFormField>
-      {enableViewers && (
+      {enableViewers && viewersKnown && (
         <ModalFormField
           label={t('Viewers')}
           testId="canvas-viewers-field"

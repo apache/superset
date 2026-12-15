@@ -70,9 +70,24 @@ test('shows the viewers picker when EnableViewers is on', async () => {
     (flag: FeatureFlag) => flag === FeatureFlag.EnableViewers,
   );
 
-  render(<CanvasShareModal {...defaultProps} />, { useRedux: true });
+  // A caller that knows the canvas has no viewers passes an empty list; that
+  // is a different thing from not knowing them at all.
+  render(<CanvasShareModal {...defaultProps} viewers={[]} />, {
+    useRedux: true,
+  });
 
   expect(await screen.findByTestId('canvas-viewers-field')).toBeInTheDocument();
+});
+
+test('hides the viewers picker when the caller could not supply viewers', async () => {
+  mockedIsFeatureEnabled.mockImplementation(
+    (flag: FeatureFlag) => flag === FeatureFlag.EnableViewers,
+  );
+
+  render(<CanvasShareModal {...defaultProps} />, { useRedux: true });
+
+  await screen.findByTestId('canvas-editors-field');
+  expect(screen.queryByTestId('canvas-viewers-field')).not.toBeInTheDocument();
 });
 
 test('saves the canvas subjects it was opened with', async () => {
@@ -125,5 +140,33 @@ test('leaves viewers untouched while the viewers flag is off', async () => {
     method: 'PUT',
   });
   // A form that never showed viewers must not clear them.
+  expect(JSON.parse(call.options.body as string)).toEqual({ editors: [7] });
+});
+
+test('does not clear viewers it was never given', async () => {
+  // The canvas list payload carries editors but not viewers, so a modal
+  // opened from there has no viewers to show. Saving must not read that
+  // absence as "the user cleared them".
+  mockedIsFeatureEnabled.mockImplementation(
+    (flag: FeatureFlag) => flag === FeatureFlag.EnableViewers,
+  );
+  render(
+    <CanvasShareModal
+      {...defaultProps}
+      editors={[{ id: 7, label: 'Alice', type: SubjectType.User }]}
+    />,
+    { useRedux: true },
+  );
+
+  fireEvent.click(await screen.findByTestId('modal-confirm-button'));
+
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls('glob:*/api/v1/canvas/3', { method: 'PUT' }),
+    ).toHaveLength(1),
+  );
+  const [call] = fetchMock.callHistory.calls('glob:*/api/v1/canvas/3', {
+    method: 'PUT',
+  });
   expect(JSON.parse(call.options.body as string)).toEqual({ editors: [7] });
 });
