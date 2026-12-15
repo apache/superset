@@ -1175,7 +1175,10 @@ const PropertiesModal = ({
                 <CollapseLabelInModal
                   title={t('Refresh settings')}
                   subtitle={t('Configure automatic dashboard refresh')}
-                  validateCheckStatus={!validationStatus.refresh?.hasErrors}
+                  validateCheckStatus={
+                    !validationStatus.refresh?.hasErrors &&
+                    Object.keys(refreshPolicy.warnings).length === 0
+                  }
                   testId="refresh-section"
                 />
               ),

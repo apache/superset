@@ -373,7 +373,13 @@ export function useRefreshPolicy({
     const lines = Object.entries(errors)
       .filter(([field]) => !sectionFields.includes(field))
       .map(([field, message]) => `${field}: ${message}`);
-    if (isPolicyOn(policy) && jsonFrequency !== undefined) {
+    // A value the Refresh section also holds is reported there instead, as a
+    // warning while it is the unchanged stored value.
+    if (
+      isPolicyOn(policy) &&
+      jsonFrequency !== undefined &&
+      !isEqual(jsonFrequency, refreshFrequency)
+    ) {
       const jsonError = getRefreshPolicyErrors(
         { [FREQUENCY_FIELD]: jsonFrequency, [POLICY_KEY]: policy },
         readPolicy,
@@ -391,6 +397,7 @@ export function useRefreshPolicy({
     jsonFrequency,
     policy,
     readPolicy,
+    refreshFrequency,
     sectionFields,
   ]);
 

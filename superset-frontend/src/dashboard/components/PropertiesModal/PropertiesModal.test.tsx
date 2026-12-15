@@ -2784,3 +2784,67 @@ test('list Save sends a looser policy when nobody changed it after the dialog op
     get.mockRestore();
   }
 });
+
+const sectionMark = (testId: string) => {
+  const section = screen.getByTestId(testId);
+  if (within(section).queryByRole('img', { name: 'exclamation-circle' })) {
+    return 'exclamation';
+  }
+  return within(section).queryByRole('img', { name: 'check-circle' })
+    ? 'check'
+    : 'none';
+};
+
+const STORED_ODD_FREQUENCIES = [
+  { name: 'text', frequency: '300' },
+  { name: 'fractional', frequency: 300.5 },
+];
+
+const renderStoredFrequency = async (frequency: unknown) => {
+  await renderRefreshModal({
+    refresh_frequency: frequency,
+    auto_refresh_policy: {
+      auto_refresh_allowed: true,
+      minimum_refresh_interval: 60,
+      maximum_refresh_interval: 3600,
+    },
+  });
+  const [title] = screen.getAllByRole('textbox');
+  await userEvent.clear(title);
+  await userEvent.type(title, 'Renamed dashboard');
+  await openRefresh();
+};
+
+test.each(STORED_ODD_FREQUENCIES)(
+  'a stored $name refresh frequency shows a warning and a rename saves it unchanged',
+  async ({ frequency }) => {
+    const put = mockPut().mockResolvedValue(new Response('{}'));
+    await renderStoredFrequency(frequency);
+
+    expect(
+      await screen.findByText(
+        'Refresh frequency must be 0 or a whole number of seconds.',
+      ),
+    ).toBeInTheDocument();
+    const body = await save(put);
+    expect(JSON.parse(String(put.mock.calls[0][0].body)).dashboard_title).toBe(
+      'Renamed dashboard',
+    );
+    expect(body.refresh_frequency).toBe(frequency);
+  },
+);
+
+test.each(STORED_ODD_FREQUENCIES)(
+  'a stored $name refresh frequency marks Refresh settings, not Advanced settings',
+  async ({ frequency }) => {
+    await renderStoredFrequency(frequency);
+
+    await screen.findByText(
+      'Refresh frequency must be 0 or a whole number of seconds.',
+    );
+    await waitFor(() =>
+      expect(sectionMark('refresh-section')).toBe('exclamation'),
+    );
+    expect(sectionMark('advanced-section')).toBe('check');
+  },
+);
