@@ -772,6 +772,35 @@ def test_stabilize_chart_ids_remaps_native_filter_scope() -> None:
     assert native_filter["chartsInScope"] == [new_id]
 
 
+def test_stabilize_chart_ids_remaps_display_control_scope() -> None:
+    """Display control scope.excluded / chartsInScope must track the stabilized id."""
+    from superset.commands.dashboard.export import stable_chart_id
+
+    chart_uuid = "812bc377-ac09-475a-8d34-a63f7f087bd7"
+    new_id = stable_chart_id(chart_uuid)
+
+    result = _export_with_chart(
+        chart_uuid,
+        392,
+        {
+            "native_filter_configuration": [],
+            "chart_customization_config": [
+                {
+                    "id": "CHART_CUSTOMIZATION-1",
+                    "type": "CHART_CUSTOMIZATION",
+                    "scope": {"rootPath": ["ROOT_ID"], "excluded": [392]},
+                    "chartsInScope": [392],
+                    "targets": [],
+                }
+            ],
+        },
+    )
+
+    display_control = result["metadata"]["chart_customization_config"][0]
+    assert display_control["scope"]["excluded"] == [new_id]
+    assert display_control["chartsInScope"] == [new_id]
+
+
 def test_stabilize_chart_ids_remaps_cross_filter_configuration() -> None:
     """global_chart_configuration and chart_configuration must be remapped."""
     from superset.commands.dashboard.export import stable_chart_id
