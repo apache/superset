@@ -234,9 +234,12 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
                     # of what's set here.
                     exceptions.append(ValidationError(ex.messages, field_name="css"))
 
+        incoming = self._properties.get("json_metadata")
+        if incoming and is_feature_enabled("AUTO_REFRESH_POLICY"):
+            DashboardDAO.lock_metadata(self._model)
         stored = stored_metadata(self._model.json_metadata)
         metadata = stored.copy()
-        if incoming := self._properties.get("json_metadata"):
+        if incoming:
             submitted = json.loads(incoming)
             if isinstance(submitted, dict) and merge_stored_policy(
                 submitted, stored.get(POLICY_KEY)

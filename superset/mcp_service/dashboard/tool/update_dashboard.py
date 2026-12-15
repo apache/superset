@@ -347,6 +347,41 @@ def _validate_update_request(  # noqa: C901
     return None
 
 
+def _validate_update_request_on_locked_row(
+    dashboard: Any, request: UpdateDashboardRequest
+) -> DashboardError | None:
+    """Run ``_validate_update_request`` on the row the update will write.
+
+    With ``AUTO_REFRESH_POLICY`` on, metadata overrides lock the dashboard row
+    first, so the refresh-policy check and the later merge read the same stored
+    policy. An error return rolls back to release that lock.
+    """
+    from superset import is_feature_enabled
+
+    locked = False
+    if is_feature_enabled("AUTO_REFRESH_POLICY"):
+        try:
+            locked = bool(_collect_metadata_overrides(request))
+        except ValueError:
+            pass
+    if locked:
+        from superset.daos.dashboard import DashboardDAO
+
+        try:
+            DashboardDAO.lock_metadata(dashboard)
+        except SQLAlchemyError:
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            logger.error("Dashboard lock failed", exc_info=True)
+            return DashboardError(
+                error="Failed to update dashboard due to a database error.",
+                error_type="DatabaseError",
+            )
+    error = _validate_update_request(dashboard, request)
+    if error is not None and locked:
+        db.session.rollback()  # pylint: disable=consider-using-transaction
+    return error
+
+
 @tool(
     tags=["mutate"],
     class_permission_name="Dashboard",
@@ -405,7 +440,7 @@ async def update_dashboard(
     if refusal is not None:
         return UpdateDashboardResponse(managed_externally=True, error=refusal)
 
-    validation_error: DashboardError | None = _validate_update_request(
+    validation_error: DashboardError | None = _validate_update_request_on_locked_row(
         dashboard, request
     )
     if validation_error is not None:
