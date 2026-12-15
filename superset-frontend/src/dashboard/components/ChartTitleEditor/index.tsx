@@ -94,6 +94,9 @@ export default function ChartTitleEditor({
         ? t('Update or remove invalid tokens: %s', invalidAliases.join(', '))
         : undefined;
 
+  const visibleError = (submitted || config) && error ? error : undefined;
+  const errorId = `${id}-template-error`;
+
   const insertToken = (value: string) => {
     let alias = CHART_TITLE_ALIAS;
     if (value !== CHART_TITLE_ALIAS) {
@@ -203,13 +206,19 @@ export default function ChartTitleEditor({
             <Form.Item
               label={t('Title template')}
               htmlFor={`${id}-template`}
-              validateStatus={
-                (submitted || config) && error ? 'error' : undefined
+              validateStatus={visibleError ? 'error' : undefined}
+              help={
+                visibleError ? (
+                  <span id={errorId} role="alert">
+                    {visibleError}
+                  </span>
+                ) : undefined
               }
-              help={(submitted || config) && error ? error : undefined}
             >
               <Input.TextArea
                 id={`${id}-template`}
+                aria-invalid={visibleError ? true : undefined}
+                aria-describedby={visibleError ? errorId : undefined}
                 value={template}
                 rows={3}
                 onChange={event => setTemplate(event.target.value)}

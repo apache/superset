@@ -157,6 +157,23 @@ test('inserts scoped tokens with a preview and applies only used mappings', asyn
   });
 });
 
+test('announces and links the template error after an empty apply', async () => {
+  const { onApply } = renderEditor();
+  await userEvent.click(
+    screen.getByRole('checkbox', { name: 'Use a dynamic title' }),
+  );
+  const textarea = screen.getByLabelText('Title template');
+  expect(textarea).not.toHaveAttribute('aria-invalid');
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  expect(onApply).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Enter a title template.',
+  );
+  expect(textarea).toHaveAttribute('aria-invalid', 'true');
+  expect(textarea).toHaveAccessibleDescription('Enter a title template.');
+});
+
 test('cancel discards the entire draft', async () => {
   const { onApply, onHide } = renderEditor();
   fireEvent.change(screen.getByLabelText('Base title'), {
