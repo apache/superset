@@ -2756,3 +2756,29 @@ test('no mode is persisted while dark mode is unavailable', () => {
     expect.anything(),
   );
 });
+
+test('a live refresh that removes the dark theme releases a dark local theme', async () => {
+  // Unsetting the system dark theme repaints the app without a reload, so the
+  // override has to be dropped there too, not only on the next page load.
+  mockGetBootstrapData.mockReturnValue(
+    createMockBootstrapData({ default: DEFAULT_THEME, dark: DARK_THEME }),
+  );
+  mockLocalStorage.getItem.mockReturnValue(null);
+
+  const controller = createController();
+  expect(controller.setTemporaryTheme(DARK_THEME, 4)).toBe(true);
+  expect(controller.hasDevOverride()).toBe(true);
+
+  jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    json: {
+      result: { default: DEFAULT_THEME, dark: {}, defaultMode: 'default' },
+    },
+  } as any);
+
+  await controller.refreshSystemThemes();
+
+  expect(controller.hasDevOverride()).toBe(false);
+  expect(mockLocalStorage.removeItem).toHaveBeenCalledWith(
+    'superset-dev-theme-override',
+  );
+});

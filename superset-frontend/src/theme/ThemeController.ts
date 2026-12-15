@@ -662,8 +662,10 @@ export class ThemeController {
       this.bootstrapDefaultMode = bootstrapDefaultMode;
 
       // Dark-theme availability may have changed (set or unset); re-sync the
-      // prefers-color-scheme listener so SYSTEM-mode OS switching stays correct.
+      // prefers-color-scheme listener so SYSTEM-mode OS switching stays correct,
+      // and let go of a local override that has just become unservable.
       this.reconcileMediaQueryListener();
+      this.releaseUnavailableDarkOverride();
 
       // Recompute the mode exactly as the constructor would on a reload.
       this.currentMode = this.determineInitialMode();
@@ -875,6 +877,20 @@ export class ThemeController {
     return Boolean(
       obj && typeof obj === 'object' && Object.keys(obj).length > 0,
     );
+  }
+
+  /**
+   * Drops an active local override that dark mode can no longer serve. Called
+   * wherever dark-theme availability is established or changes, since an
+   * override is applied ahead of the mode and would otherwise outlive it.
+   */
+  private releaseUnavailableDarkOverride(): void {
+    if (!this.isDarkThemeUnavailable(this.devThemeOverride ?? undefined))
+      return;
+
+    this.devThemeOverride = null;
+    this.storage.removeItem(STORAGE_KEYS.DEV_THEME_OVERRIDE);
+    this.storage.removeItem(STORAGE_KEYS.APPLIED_THEME_ID);
   }
 
   /**
@@ -1164,17 +1180,12 @@ export class ThemeController {
     try {
       const stored = this.storage.getItem(STORAGE_KEYS.DEV_THEME_OVERRIDE);
       if (stored) {
-        const override = JSON.parse(stored);
         // A dark override stored while dark mode was still available would
         // otherwise survive it being turned off, since an override bypasses
         // the mode entirely. Dropping it here also releases anyone already
         // holding one, who has no way back once the theme menu is gone.
-        if (this.isDarkThemeUnavailable(override)) {
-          this.storage.removeItem(STORAGE_KEYS.DEV_THEME_OVERRIDE);
-          this.storage.removeItem(STORAGE_KEYS.APPLIED_THEME_ID);
-          return;
-        }
-        this.devThemeOverride = override;
+        this.devThemeOverride = JSON.parse(stored);
+        this.releaseUnavailableDarkOverride();
       }
     } catch (error) {
       console.warn('Failed to load dev theme override:', error);
