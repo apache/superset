@@ -28,15 +28,8 @@ import { CanvasDraftContext, CanvasVersionContext } from './useWidgetRows';
 import { useCanvasLogger } from './useCanvasLogger';
 
 /**
- * The filter, no wider than the box it was placed in.
- *
- * The floor is what keeps a multi-select readable, but it is a floor for a
- * widget that has the room: placed narrower than that, the filter used to
- * carry its full width out over whatever sat beside it -- 108px past a 92px
- * box, with values selected or without. Held to the box it is cramped
- * instead, which is the author's own doing and stays inside the canvas. The
- * collapsed control keeps a minimum of its own, so a box under roughly 115px
- * still spills a little.
+ * A floor only where the box has the room, so a narrow placement does not
+ * spill over its neighbour.
  */
 const Wrapper = styled.div`
   ${({ theme }) => css`
@@ -153,18 +146,8 @@ function FilterSelect({
       <Select
         ariaLabel={column || t('Filter')}
         mode="multiple"
-        /*
-         * One line whatever is selected, as the dashboard's horizontal filter
-         * bar does about the same fixed height. A widget fills the box its
-         * author gave it and that box scrolls what does not fit, the widget's
-         * own title included. Tags left to wrap stand 88px tall against the
-         * 32px of an empty filter, which puts a titled filter at 124px inside
-         * the 96px a two-row placement gives it -- so selecting values
-         * scrolled the filter's name out of sight and left its options
-         * awkward to reach. Collapsed, the control's height no longer depends
-         * on how much is selected, and the values are read and removed in the
-         * dropdown.
-         */
+        // Collapsed like the horizontal filter bar, so the control's height
+        // is independent of the selection and the title stays in view.
         oneLine
         allowClear
         placeholder={t('All')}
