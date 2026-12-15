@@ -1033,6 +1033,31 @@ def test_validate_context_types_dict_keys_collapsed_by_json() -> None:
 
 
 @pytest.mark.parametrize(
+    "value",
+    [
+        SQLSafeList(["O''Brien", lambda: "Smith"]),
+        SQLSafeDict({"name": "O''Brien", "other": lambda: "Smith"}),
+    ],
+)
+def test_safe_proxy_sql_safe_containers_reject_non_json_values(value: Any) -> None:
+    """
+    A top-level ``SQLSafeList``/``SQLSafeDict`` gets the same JSON value
+    check as a plain list or dict.
+    """
+    with pytest.raises(SupersetTemplateException):
+        safe_proxy(lambda: value)
+    with pytest.raises(SupersetTemplateException):
+        validate_context_types({"value": value})
+
+
+def test_safe_proxy_top_level_sql_safe_list() -> None:
+    """A top-level ``SQLSafeList`` keeps its type and rendering."""
+    result = safe_proxy(lambda: SQLSafeList(["O''Brien", "Smith"]))
+    assert isinstance(result, SQLSafeList)
+    assert str(result) == "O''Brien, Smith"
+
+
+@pytest.mark.parametrize(
     "add_to_cache_keys,mock_cache_key_wrapper_call_count",
     [
         (True, 4),

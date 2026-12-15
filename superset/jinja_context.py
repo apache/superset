@@ -96,15 +96,14 @@ ALLOWED_TYPES = (
     "set",
     "TimeFilter",
     # SQLSafeList/SQLSafeDict are list/dict subclasses returned by the value
-    # macros when a dialect is configured. They are intentionally kept out
-    # of COLLECTION_TYPES below so a top-level one bypasses the json
-    # round-trip, which would otherwise rebuild it as a plain container and
-    # discard its whole-container rendering. Nested ones are restored after
-    # the round-trip by _restore_sql_safe_containers.
+    # macros when a dialect is configured. Like the other collections they
+    # go through the json round-trip, which rebuilds every container as a
+    # plain list/dict; _restore_sql_safe_containers then puts the wrappers
+    # back (top-level and nested) so their whole-container rendering is kept.
     "SQLSafeList",
     "SQLSafeDict",
 )
-COLLECTION_TYPES = ("list", "dict", "tuple", "set")
+COLLECTION_TYPES = ("list", "dict", "tuple", "set", "SQLSafeList", "SQLSafeDict")
 
 # Type alias for JSON-native types
 JsonValue = Union[
