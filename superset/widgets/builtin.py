@@ -530,14 +530,17 @@ class FilterTimeRange(Widget):
 @widget(
     widget_type="filter.bar",
     name="Filter Bar",
-    description="A plain arranging container for filter.* children.",
+    description=(
+        "An arranging container for filter.* children, with markdown for "
+        "section titles; can apply its filters together."
+    ),
 )
 class FilterBar(Widget):
     controls_class = FilterBarControls
     behavior = WidgetBehavior(
         container=True,
         grid_columns=24,
-        accepted_children=frozenset({"filter.select", "filter.time_range"}),
+        accepted_children=frozenset({"filter.select", "filter.time_range", "markdown"}),
         # Filters in the bar drive the canvas, not just the bar.
         bounds_filter_scope=False,
         structural=True,

@@ -247,7 +247,10 @@ def test_native_filters_become_a_filter_bar_with_scopes() -> None:
 
     bar = placed["filters"]
     assert bar["widgetType"] == "filter.bar"
-    assert bar["layout"] == {"col": 1, "row": 1, "colSpan": 24, "rowSpan": 2}
+    # The dashboard's bar was its left panel, applied on Apply: a vertical bar
+    # on the first columns, as tall as the content, with a row for the buttons.
+    assert bar["props"] == {"orientation": "vertical", "applyMode": "manual"}
+    assert bar["layout"] == {"col": 1, "row": 1, "colSpan": 5, "rowSpan": 8}
     # A dashboard-wide time range keeps no column: it reaches each chart's own.
     assert placed["filter-when"]["widgetType"] == "filter.time_range"
     assert placed["filter-when"]["props"] == {"defaultTimeRange": "Last year"}
@@ -257,11 +260,14 @@ def test_native_filters_become_a_filter_bar_with_scopes() -> None:
         "widgetType": "filter.select",
         "name": "Region",
         "props": {"datasetId": 7, "column": "region", "defaultSelection": ["EU"]},
-        "layout": {"colSpan": 6, "rowSpan": 2},
+        "layout": {"colSpan": 24, "rowSpan": 2},
         "parent": "filters",
     }
-    # The grid starts under the bar.
-    assert placed["tabs"]["layout"]["row"] == 3
+    # A divider is a section title in the bar.
+    assert placed["section-section"]["props"] == {"content": "**Section**"}
+    assert placed["section-section"]["parent"] == "filters"
+    # The content lays out beside the bar.
+    assert placed["tabs"]["layout"] == {"col": 6, "row": 1, "colSpan": 19, "rowSpan": 8}
     scopes = [op for op in result.ops if op["op"] == "set_scope"]
     # A whole-dashboard scope is the canvas's auto scope; a tab's is explicit,
     # and so is an exclusion.
@@ -279,9 +285,38 @@ def test_native_filters_become_a_filter_bar_with_scopes() -> None:
             "scope": {"mode": "custom", "targets": ["orders"]},
         },
     ]
-    assert [(i.code, i.source) for i in result.report] == [
-        ("unsupported_filter", "DIVIDER-1"),
-    ]
+    assert result.report == []
+
+
+def test_a_horizontal_dashboard_bar_stays_a_band_above_the_content() -> None:
+    position = dashboard(
+        component("ROW", "ROW-1", ["CHART-1"]),
+        **{"CHART-1": component("CHART", "CHART-1", chartId=1)},
+    )
+    metadata = {
+        "filter_bar_orientation": "HORIZONTAL",
+        "native_filter_configuration": [
+            {
+                "id": "f",
+                "name": "Region",
+                "filterType": "filter_select",
+                "targets": [{"datasetId": 7, "column": {"name": "region"}}],
+            }
+        ],
+    }
+    placed = adds(convert_dashboard(position, metadata, CHARTS).ops)
+
+    bar = placed["filters"]
+    assert bar["props"] == {"orientation": "horizontal", "applyMode": "manual"}
+    # One row of filters plus the row for Apply and Clear all.
+    assert bar["layout"] == {"col": 1, "row": 1, "colSpan": 24, "rowSpan": 3}
+    assert placed["filter-region"]["layout"] == {"colSpan": 6, "rowSpan": 2}
+    assert placed["revenue-trend"]["layout"] == {
+        "col": 1,
+        "row": 4,
+        "colSpan": 8,
+        "rowSpan": 7,
+    }
 
 
 def test_filters_without_a_usable_target_leave_no_bar() -> None:
@@ -298,7 +333,12 @@ def test_filters_without_a_usable_target_leave_no_bar() -> None:
     placed = adds(result.ops)
 
     assert "filters" not in placed
-    assert placed["revenue-trend"]["layout"]["row"] == 1
+    assert placed["revenue-trend"]["layout"] == {
+        "col": 1,
+        "row": 1,
+        "colSpan": 8,
+        "rowSpan": 7,
+    }
     assert [issue.code for issue in result.report] == ["unsupported_filter"]
 
 

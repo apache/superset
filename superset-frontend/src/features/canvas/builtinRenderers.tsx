@@ -31,6 +31,7 @@ import { useWidgetRows } from './useWidgetRows';
 import WithQuery from './WithQuery';
 import FilterSelectRenderer from './FilterSelectRenderer';
 import FilterTimeRangeRenderer from './FilterTimeRangeRenderer';
+import FilterBarRenderer from './FilterBarRenderer';
 import { WidgetError, WidgetSkeleton } from './WidgetStates';
 
 type Props = CanvasRendererProps;
@@ -214,7 +215,7 @@ export const BUILTIN_RENDERERS: Record<string, ComponentType<Props>> = {
   tabs: TabsRenderer,
   tab: GridRenderer,
   group: GroupRenderer,
-  'filter.bar': GridRenderer,
+  'filter.bar': FilterBarRenderer,
   'filter.select': FilterSelectRenderer,
   'filter.time_range': FilterTimeRangeRenderer,
   markdown: MarkdownRenderer,

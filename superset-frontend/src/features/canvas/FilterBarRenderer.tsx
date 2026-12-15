@@ -1,0 +1,78 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import type { CanvasRendererProps } from 'src/core/canvas/types';
+import { t } from '@apache-superset/core/translation';
+import { css, styled } from '@apache-superset/core/theme';
+import { Button } from '@superset-ui/core/components';
+import { FilterBarContext, useFilterBar } from './filterBar';
+
+const Bar = styled.div`
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+`;
+
+const Grid = styled.div`
+  flex: 1;
+  min-height: 0;
+`;
+
+const Actions = styled.div`
+  ${({ theme }) => css`
+    display: flex;
+    justify-content: flex-end;
+    gap: ${theme.sizeUnit * 2}px;
+    padding: ${theme.sizeUnit}px ${theme.sizeUnit * 2}px;
+  `}
+`;
+
+/**
+ * Renders the `filter.bar` widget: its filters on its own grid and, when it
+ * applies them manually, Apply and Clear all below them. Filters publish as
+ * they change otherwise.
+ */
+export default function FilterBarRenderer({
+  props,
+  renderGrid,
+}: CanvasRendererProps) {
+  const manual = props?.applyMode === 'manual';
+  const { api, dirty, apply, clearAll } = useFilterBar(manual);
+  const grid = <Grid>{renderGrid()}</Grid>;
+  if (!api) return <Bar>{grid}</Bar>;
+  return (
+    <FilterBarContext.Provider value={api}>
+      <Bar>
+        {grid}
+        <Actions data-test="canvas-filter-bar-actions">
+          <Button buttonStyle="secondary" buttonSize="small" onClick={clearAll}>
+            {t('Clear all')}
+          </Button>
+          <Button
+            buttonStyle="primary"
+            buttonSize="small"
+            onClick={apply}
+            disabled={!dirty}
+          >
+            {t('Apply')}
+          </Button>
+        </Actions>
+      </Bar>
+    </FilterBarContext.Provider>
+  );
+}

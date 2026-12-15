@@ -142,16 +142,26 @@ def test_converted_operations_build_a_valid_canvas(
     assert nodes["column"]["children"] == ["markdown", "orders"]
     assert nodes["tabs"]["children"] == ["tab-a"]
     assert nodes["tab-a"]["children"] == ["churn"]
-    # The grid kept the dashboard's rows: bar, heading, then the first row.
-    assert nodes["filters"]["layout"]["row"] == 1
-    assert nodes["heading-sales"]["layout"]["row"] == 3
-    assert nodes["revenue"]["layout"] == {
+    # The bar is the left panel; the content keeps the dashboard's rows beside
+    # it: heading, then the first row.
+    assert nodes["filters"]["layout"] == {
         "col": 1,
-        "row": 4,
-        "colSpan": 12,
+        "row": 1,
+        "colSpan": 5,
+        "rowSpan": 17,
+    }
+    assert nodes["filters"]["props"] == {
+        "orientation": "vertical",
+        "applyMode": "manual",
+    }
+    assert nodes["heading-sales"]["layout"]["row"] == 1
+    assert nodes["revenue"]["layout"] == {
+        "col": 6,
+        "row": 2,
+        "colSpan": 10,
         "rowSpan": 7,
     }
-    assert nodes["column"]["layout"]["col"] == 13
+    assert nodes["column"]["layout"]["col"] == 16
     # The band is as tall as the column: text, chart and the group's title row.
     assert nodes["column"]["layout"]["rowSpan"] == 8
     assert nodes["tabs"]["layout"]["row"] == nodes["revenue"]["layout"]["row"] + 8
