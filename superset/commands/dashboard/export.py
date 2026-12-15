@@ -149,9 +149,10 @@ def _stabilize_chart_ids(payload: dict[str, Any]) -> None:
 
     Rewrites ``meta.chartId`` in every ``CHART`` position node to a value derived
     from ``meta.uuid`` and remaps the legacy, integer-keyed metadata references
-    (filter scopes, default filters, expanded slices, native filter scopes, and
-    cross-filter/chart configuration) accordingly so the bundle stays internally
-    consistent and the import-side id remap resolves against the same IDs.
+    (filter scopes, default filters, expanded slices, native filter and display
+    control scopes, and cross-filter/chart configuration) accordingly so the bundle
+    stays internally consistent and the import-side id remap resolves against the
+    same IDs.
     Mappings are applied defensively — a reference whose source id is unknown is
     dropped rather than raising, and a node with a malformed ``meta.uuid`` is
     skipped — so a partially corrupt position never aborts the export. See
@@ -274,9 +275,9 @@ def _stabilize_chart_ids(payload: dict[str, Any]) -> None:
     def remap_scope(container: Any) -> None:
         """Remap the chart ids a filter container holds in its scope.
 
-        Shared by native filters and (global) cross-filter configuration, which
-        both keep them in ``scope.excluded``, ``scope.selectedLayers`` and
-        ``chartsInScope``.
+        Shared by native filters, display controls and (global) cross-filter
+        configuration, which all keep them in ``scope.excluded``,
+        ``scope.selectedLayers`` and ``chartsInScope``.
         """
         if not isinstance(container, dict):
             return
@@ -287,13 +288,10 @@ def _stabilize_chart_ids(payload: dict[str, Any]) -> None:
         if isinstance(container.get("chartsInScope"), list):
             container["chartsInScope"] = remap_ids(container["chartsInScope"])
 
-    if isinstance(metadata.get("native_filter_configuration"), list):
-        for native_filter in metadata["native_filter_configuration"]:
-            remap_scope(native_filter)
-
-    if isinstance(metadata.get("chart_customization_config"), list):
-        for customization in metadata["chart_customization_config"]:
-            remap_selected_layers(customization, id_map)
+    for key in ("native_filter_configuration", "chart_customization_config"):
+        if isinstance(metadata.get(key), list):
+            for container in metadata[key]:
+                remap_scope(container)
 
     if isinstance(metadata.get("global_chart_configuration"), dict):
         remap_scope(metadata["global_chart_configuration"])

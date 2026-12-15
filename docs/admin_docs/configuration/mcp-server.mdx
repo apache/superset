@@ -303,7 +303,7 @@ key through the dashboard's authorized permalink load path.
 
 Live browser updates require `WEBSOCKET_ENABLE = True`, a configured
 `DISTRIBUTED_COORDINATION_CONFIG` backend, a running `superset-websocket`
-server, and a strong, non-default `WEBSOCKET_JWT_SECRET` of at least 32 bytes.
+server, and a strong, non-default `WEBSOCKET_JWT_SECRET` of at least 32 characters.
 `WEBSOCKET_URL` must also point at a `ws://`/`wss://` endpoint the browser can
 reach. Its default, `ws://127.0.0.1:8080/`, resolves to the browser's own
 loopback, so a remote deployment that leaves it unchanged has every
@@ -312,7 +312,8 @@ The browser user also needs
 `can_read` on `Realtime`. With the default configuration the realtime half
 is inert, but the tool still creates and returns a permalink URL.
 The MCP process and websocket transport must use the same
-`REALTIME_CHANNEL_PREFIX`. This publisher does not require the Global Task
+`REALTIME_CHANNEL_PREFIX` (see
+[Channel prefix](/admin-docs/configuration/async-chart-queries#channel-prefix)). This publisher does not require the Global Task
 Framework feature flag.
 
 The response's `live_update_pushed` field reports publication success, not
@@ -710,6 +711,20 @@ MCP_JWT_SECRET = os.environ.get("MCP_JWT_SECRET")
 
 :::
 
+#### Startup checks
+
+With `MCP_AUTH_ENABLED = True` and no `MCP_AUTH_FACTORY` set, the MCP server refuses to start and raises `MCPAuthConfigError` for these configurations (a custom `MCP_AUTH_FACTORY` replaces the default factory that runs these checks):
+
+| Configuration | Fix |
+| ------------- | --- |
+| `MCP_DEV_USERNAME` is set | Unset `MCP_DEV_USERNAME`. It is a development-only setting, and with auth enabled it would run requests that carry no resolvable identity as that user. |
+| No verification key: none of `MCP_JWKS_URI`, `MCP_JWT_PUBLIC_KEY` or `MCP_JWT_SECRET` is set | Set one of them. |
+| `MCP_JWT_ALGORITHM` doesn't match the key: an HMAC algorithm (`HS256`, `HS384`, `HS512`) without `MCP_JWT_SECRET` or alongside `MCP_JWT_PUBLIC_KEY` / `MCP_JWKS_URI`, or an asymmetric algorithm (such as the default `RS256`) with only `MCP_JWT_SECRET` | Use `MCP_JWT_SECRET` with an HMAC algorithm, or `MCP_JWT_PUBLIC_KEY` / `MCP_JWKS_URI` with an asymmetric one. |
+| `MCP_JWT_AUDIENCE` is not set | Set it to the audience your identity provider issues for the MCP service. |
+| `MCP_JWT_ISSUER` lists more than one distinct issuer and `MCP_USER_RESOLVER` is not set | Set `MCP_USER_RESOLVER` to a resolver that derives the identity from the token's `iss` claim, or trust a single issuer. |
+
+The checks apply even when API-key or embedded guest authentication is also enabled.
+
 #### JWT claims
 
 The MCP server validates these standard claims:
@@ -718,7 +733,7 @@ The MCP server validates these standard claims:
 | ----- | ------------------ | ---------------------------------------------------------- |
 | `exp` | --                 | Expiration time (always validated)                         |
 | `iss` | `MCP_JWT_ISSUER`   | Token issuer (optional but recommended)                    |
-| `aud` | `MCP_JWT_AUDIENCE` | Token audience (optional but recommended)                  |
+| `aud` | `MCP_JWT_AUDIENCE` | Token audience (required when `MCP_AUTH_ENABLED = True`)   |
 | `sub` | --                 | Subject -- primary claim used to resolve the Superset user |
 
 #### User resolution
@@ -735,14 +750,73 @@ The resolved value must match a `username` in the Superset `ab_user` table.
 
 #### Scoped access
 
-Require specific scopes in the JWT to limit what MCP operations a token can perform:
+Require specific scopes in the JWT for a token to be accepted at all:
 
 ```python
 # superset_config.py
-MCP_REQUIRED_SCOPES = ["mcp:read", "mcp:write"]
+MCP_REQUIRED_SCOPES = ["superset:read"]
 ```
 
-Only tokens that include **all** required scopes are accepted.
+Only tokens that include **all** required scopes are accepted. Every scope on an accepted token
+also counts toward the per-tool checks below, so a required scope that is not a `superset:`
+scope (for example one your identity provider insists on) belongs in `MCP_IGNORED_SCOPES` too.
+
+With `superset:read` required, as above, every accepted token carries the general read scope, so
+resource scopes no longer narrow what it can read, and a token that carries only resource scopes
+(such as the `superset:dashboard:read` token in the next section) is refused.
+
+When JWT authentication is on (`MCP_AUTH_ENABLED = True`), API keys are checked against
+`MCP_REQUIRED_SCOPES` too: a key whose stored scopes don't include all of the required scopes,
+including a key with no scopes, is refused with HTTP 403.
+
+#### Token scopes and tool access
+
+When an accepted token carries scopes, each tool call needs **both** the user's role
+permission and a matching scope. The scope can be the general one for the tool's action, or
+one for the tool's resource. With `MCP_RBAC_ENABLED = False`, role permissions aren't checked
+and the scope alone decides:
+
+| Tool action | General scope | Resource scope |
+| ----------- | ------------- | -------------- |
+| Read (`read`, `get`) | `superset:read` | `superset:<resource>:read` |
+| Write (`write`, `update`, `delete`) | `superset:write` | `superset:<resource>:write` |
+| SQL Lab (`execute_sql_query`: `execute_sql`, `get_chart_sql`) | `superset:write` | `superset:sqllab:write` |
+
+`<resource>` is one of `annotation`, `chart`, `dashboard`, `database`, `dataset`, `explore`,
+`query`, `report`, `role`, `rls`, `savedquery`, `sqllab`, `tag`, `task`, `theme` or `user`.
+Canvas and widget tools, and tools with no permission class (such as `health_check`,
+`get_instance_info`, `find_users` and `get_schema`), accept only the general scope.
+For example, a token with `superset:dashboard:read` can call read tools on dashboards but not on
+charts, and a token with only `superset:read` can't run SQL. `superset:write` does not include
+read access; give a token that should do both `superset:read` and `superset:write`.
+
+- A scoped token is refused for a tool whose permission maps to no scope.
+- Tools a token can't call are also left out of the tool list it sees.
+- A token that carries **no** scopes is checked against role permissions only. So is a token
+  whose scopes are all listed in `MCP_IGNORED_SCOPES`, which is meant for scopes an identity
+  provider adds on its own:
+
+  ```python
+  # superset_config.py
+  MCP_IGNORED_SCOPES = {"openid", "profile", "email", "offline_access"}
+  ```
+
+- API keys follow the same per-tool rules with the scopes stored on each key. When JWT
+  authentication is on, a key must also carry every scope in `MCP_REQUIRED_SCOPES` (see
+  [Scoped access](#scoped-access)).
+
+#### Unsigned tokens
+
+Tokens whose header has `"alg": "none"` (unsigned) are always refused, whatever
+`MCP_JWT_ALGORITHM` is set to.
+
+#### Trusting more than one issuer
+
+When `MCP_JWT_ISSUER` lists more than one issuer, `MCP_USER_RESOLVER` must be set: without it
+JWT requests are refused with `MCPAuthConfigError`, and with the default auth factory (no
+`MCP_AUTH_FACTORY`) the MCP server also refuses to start, because the default resolver maps
+tokens from different issuers that carry the same username or email to the same Superset user. The resolver you supply should build its result from the token's `iss` claim
+as well as the user claim.
 
 ### Custom Auth Provider
 
@@ -1207,11 +1281,12 @@ This fallback does not slim `update_chart`'s default payload.
 
 ### Caching
 
-Optional response caching for read-heavy workloads. Requires Redis when used with multiple replicas.
+Optional response caching, off by default. Cache keys don't include the requesting principal and cache hits skip authorization checks, so it is only safe when every request comes from the same principal (for example a single-user development deployment). Turning it on needs both `"enabled": True` and `"dangerously_share_cache_across_principals": True`. With more than one replica, also configure Redis.
 
 ```python
 MCP_CACHE_CONFIG = {
     "enabled": False,
+    "dangerously_share_cache_across_principals": False,  # must be True for caching to start
     "CACHE_KEY_PREFIX": None,
     "list_tools_ttl": 300,       # 5 min
     "list_resources_ttl": 300,
@@ -1241,6 +1316,7 @@ MCP_CACHE_CONFIG = {
 | `call_tool_ttl`      | `3600`    | Cache TTL for `tools/call`                                  |
 | `max_item_size`      | `1048576` | Maximum cached item size in bytes (1 MB)                    |
 | `excluded_tools`     | See above | Tools that are never cached (mutating or non-deterministic) |
+| `dangerously_share_cache_across_principals` | `False` | Must be `True` for caching to start. Cache keys don't include the requesting principal and cache hits are served ahead of authorization checks, so only set it when every request comes from the same principal. With `enabled` set and this key `False`, caching stays off and a warning is logged. |
 
 ### Redis Store (Multi-Pod)
 
@@ -1321,10 +1397,9 @@ response should be checked against those totals before switching modes.
   error. Revoked permissions take effect on the next request.
 - Tools in `ALLOWED_UNPROTECTED` (`generate_bug_report`) intentionally run
   without authentication for every caller in both modes.
-- When no authentication source is configured at all (development only),
-  native `tools/list` shows every tool, while `search_tools` returns only tools
-  without a permission requirement. Protected calls are rejected in both modes
-  until a user can be resolved.
+- When no authentication source is configured (development only), native
+  `tools/list` and compatibility-mode `search_tools` return only public tools.
+  Protected calls in either mode require an authenticated user.
 - `call_tool` returns the same result as a direct call, including `isError`,
   validation details, and `structuredContent` when structured output is
   enabled.
@@ -1997,7 +2072,7 @@ including an explicit clear.
 - **Enable JWT authentication** for any internet-facing deployment
 - **RBAC enforcement** -- The MCP server respects Superset's role-based access control. Users can only access data their roles permit
 - **Secrets management** -- Store `MCP_JWT_SECRET`, database credentials, and API keys in environment variables or a secrets manager, never in config files committed to version control
-- **Scoped tokens** -- Use `MCP_REQUIRED_SCOPES` to limit what operations a token can perform
+- **Scoped tokens** -- Issue tokens with `superset:` scopes to limit what each one can do (see [Token scopes and tool access](#token-scopes-and-tool-access)); `MCP_REQUIRED_SCOPES` only sets the scopes every token must carry to be accepted
 - **Network isolation** -- In Kubernetes, restrict MCP pod network policies to only allow traffic from your AI client endpoints
 - Review the **[Security documentation](/developer-docs/extensions/security)** for additional extension security guidance
 

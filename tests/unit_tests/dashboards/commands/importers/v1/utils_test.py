@@ -717,6 +717,47 @@ def test_update_id_refs_fixes_display_control_dataset_references():
     assert customizations[1]["targets"] == []
 
 
+def test_update_id_refs_remaps_display_control_scope() -> None:
+    """
+    A display control's ``scope.excluded`` and ``chartsInScope`` hold chart IDs
+    and must be remapped to the destination environment's IDs, the same way a
+    native filter's are.
+
+    The destination reuses source ID 103 for an unrelated chart, so an ID left
+    as it was would exclude the wrong chart instead of none.
+    """
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config: dict[str, Any] = {
+        "position": {
+            f"CHART{i}": {
+                "id": f"CHART{i}",
+                "meta": {"chartId": 100 + i, "uuid": f"uuid{i}"},
+                "type": "CHART",
+            }
+            for i in (1, 2, 3)
+        },
+        "metadata": {
+            "chart_customization_config": [
+                {
+                    "id": "CHART_CUSTOMIZATION-1",
+                    "type": "CHART_CUSTOMIZATION",
+                    # 999 is not in the bundle and cannot be resolved
+                    "scope": {"rootPath": ["ROOT_ID"], "excluded": [103, 999]},
+                    "chartsInScope": [101, 102, 999],
+                    "targets": [],
+                },
+            ],
+        },
+    }
+
+    fixed = update_id_refs(config, {"uuid1": 103, "uuid2": 104, "uuid3": 105}, {})
+
+    display_control = fixed["metadata"]["chart_customization_config"][0]
+    assert display_control["scope"] == {"rootPath": ["ROOT_ID"], "excluded": [105]}
+    assert display_control["chartsInScope"] == [103, 104]
+
+
 def test_update_id_refs_removes_stale_dataset_id_when_uuid_unresolvable():
     """
     When a target has both datasetId and datasetUuid but the UUID is absent

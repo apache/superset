@@ -328,7 +328,7 @@ def test_thumbnail_url_works_outside_request_context(app_context: None) -> None:
 def test_set_related_perm_unknown_datasource_type_fails_closed_and_warns(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """sc-119782: an unknown ``datasource_type`` must not KeyError inside the
+    """An unknown ``datasource_type`` must not KeyError inside the
     before_insert/before_update listener and abort the flush. It fails closed —
     a chart that started with a valid perm (e.g. once a ``table``) and is
     updated to an unknown type has its denormalized perm columns cleared, so it
@@ -418,7 +418,7 @@ def _slice_with_stale_perms(datasource_id: int | None) -> Slice:
 def test_set_related_perm_missing_dataset_fails_closed(
     session: Session, app_context: None
 ) -> None:
-    """sc-119912: a known-type chart whose dataset row no longer exists has its
+    """A known-type chart whose dataset row no longer exists has its
     perm columns cleared, rather than keeping access through the stale perm."""
     SqlaTable.metadata.create_all(session.get_bind())  # pylint: disable=no-member
     target: Slice = _slice_with_stale_perms(datasource_id=9)
@@ -431,7 +431,7 @@ def test_set_related_perm_missing_dataset_fails_closed(
 
 
 def test_set_related_perm_without_datasource_id_fails_closed() -> None:
-    """sc-119912: a known-type chart with no ``datasource_id`` cannot resolve a
+    """A known-type chart with no ``datasource_id`` cannot resolve a
     datasource, so its stale perm columns are cleared."""
     target: Slice = _slice_with_stale_perms(datasource_id=None)
 
