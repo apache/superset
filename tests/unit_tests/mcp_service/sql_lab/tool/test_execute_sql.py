@@ -1383,9 +1383,9 @@ class TestExecuteSqlDatabaseErrors:
     async def test_execute_sql_sqlalchemy_error_returns_typed_response(
         self, mock_db, mock_security_manager, mcp_server
     ):
-        """A SQLAlchemyError escaping Database.execute() must not propagate as an
-        unhandled exception (and a Sentry event); it's the caller's SQL, not a
-        Superset bug, so it should come back as a normal error response."""
+        """A SQLAlchemyError escaping Database.execute() should come back as a
+        normal error response rather than propagating as an unhandled
+        exception."""
         from sqlalchemy.exc import ProgrammingError
 
         mock_database = _mock_database()
@@ -1398,7 +1398,7 @@ class TestExecuteSqlDatabaseErrors:
 
         request = {
             "database_id": 1,
-            "sql": "SELECT is_active FROM devices_external",
+            "sql": "SELECT is_active FROM some_table",
             "limit": 100,
         }
 

@@ -291,9 +291,9 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
         )
     except (SQLAlchemyError, SupersetDBAPIError) as db_error:
         # A query-shaped failure (bad SQL, missing column, constraint
-        # violation, etc.) is the caller's SQL, not a Superset bug -- report
-        # it as a typed response instead of an unhandled exception/Sentry
-        # event, matching get_chart_data's handling of the same error shapes.
+        # violation, etc.) is the caller's SQL, not a Superset bug, so report
+        # it as a typed response instead of an unhandled exception, matching
+        # get_chart_data's handling of the same error shapes.
         await report_tool_error(
             ctx,
             "SQL execution failed",
