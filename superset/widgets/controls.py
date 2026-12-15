@@ -399,6 +399,24 @@ class AgGridTableControls(BaseModel):
     )
 
 
+class ChartControls(BaseModel):
+    """Controls for the ``chart`` widget (a saved Explore chart)."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    chart_id: int = Field(
+        alias="chartId",
+        ge=1,
+        title="Chart",
+        description=(
+            "Numeric id of the saved chart to show. The chart's own query and "
+            "visualization settings are used; filters on the canvas that "
+            "target its dataset narrow it as dashboard filters would."
+        ),
+        json_schema_extra={"x-dynamic": True},
+    )
+
+
 class MarkdownControls(BaseModel):
     """Controls for the ``markdown`` widget (rich text)."""
 
