@@ -109,8 +109,7 @@ def import_theme(config: dict[str, Any], overwrite: bool = False) -> "Theme | No
     # returns and stores the original config, so a string json_data --
     # unlike the dict shape, which the validator mutates in place --
     # reached Theme.import_from_dict unsanitized.
-    json_data = config.get("json_data")
-    if json_data is not None:
+    if (json_data := config.get("json_data")) is not None:
         try:
             theme_config = (
                 json.loads(json_data) if isinstance(json_data, str) else json_data
