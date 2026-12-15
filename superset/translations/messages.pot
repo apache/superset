@@ -1828,6 +1828,9 @@ msgstr ""
 msgid "Alert name"
 msgstr ""
 
+msgid "Alert name is required"
+msgstr ""
+
 msgid "Alert on grace period"
 msgstr ""
 
@@ -2734,6 +2737,9 @@ msgid "Associated alerts and reports"
 msgstr ""
 
 msgid "Asynchronous query execution"
+msgstr ""
+
+msgid "At least one editor is required"
 msgstr ""
 
 msgid "Athena work group to run queries against"
@@ -5377,6 +5383,9 @@ msgid "Data validation requires physical columns and a numeric partition key."
 msgstr ""
 
 msgid "DataFrame include at least one series"
+msgstr ""
+
+msgid "DataFrame must include at least one numeric series"
 msgstr ""
 
 msgid "DataFrame must include temporal column"
@@ -12752,6 +12761,9 @@ msgid "Report minimum interval"
 msgstr ""
 
 msgid "Report name"
+msgstr ""
+
+msgid "Report name is required"
 msgstr ""
 
 msgid "Report not yet run"
