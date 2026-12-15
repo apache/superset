@@ -141,6 +141,13 @@ def _window_rules(post_processing: Any) -> list[dict[str, Any]]:
     ]
 
 
+def sums_window_natively(datasource: Any) -> bool:
+    """Whether the datasource sums a window in SQL, over its percentage metrics
+    only. A SQL query's groups do not depend on the metrics it selects; other
+    datasources' window reads also select their pages' metrics."""
+    return isinstance(datasource, ExploreMixin)
+
+
 def declares_window(query: QueryObject) -> bool:
     """Whether the query is one page of a paged "Row limit" percentage chart."""
     return bool(_window_rules(getattr(query, "post_processing", None)))
@@ -183,16 +190,21 @@ def _wire_window_totals(
             rule["options"]["window_row_limit"] = limit
         pages.append(index)
         if select_page_metrics:
-            for metric, label in zip(
-                query.metrics or [], query.metric_names, strict=True
-            ):
-                if label not in window.metric_names:
-                    window.metrics = [*(window.metrics or []), metric]
-                    if isinstance(raw_window, dict):
-                        raw_window["metrics"] = [
-                            *(raw_window.get("metrics") or []),
-                            metric,
-                        ]
+            # The page's metrics in the page's order, then any percentage
+            # metric the page does not show.
+            page_labels = set(query.metric_names)
+            window.metrics = [
+                *(query.metrics or []),
+                *(
+                    metric
+                    for metric, label in zip(
+                        window.metrics or [], window.metric_names, strict=True
+                    )
+                    if label not in page_labels
+                ),
+            ]
+            if isinstance(raw_window, dict):
+                raw_window["metrics"] = list(window.metrics)
     return pages
 
 
@@ -276,15 +288,13 @@ def window_totals_frame(
     would otherwise give a 0% share without any error. An empty window sums to
     zero.
 
-    With ``strict`` off, a missing or non-numeric metric is left out instead:
-    a window that also selects its pages' other metrics cannot tell them from
-    the percentage metrics, and the page's ``contribution`` step refuses a
+    With ``strict`` off, a non-numeric metric is left out instead: a window
+    that also selects its pages' other metrics cannot tell them from the
+    percentage metrics, and the page's ``contribution`` step refuses a
     percentage metric with no total.
     """
     if df.empty:
         return pd.DataFrame([dict.fromkeys(labels, 0)], columns=list(labels))
-    if not strict:
-        labels = [label for label in labels if label in df.columns]
     if missing := [label for label in labels if label not in df.columns]:
         raise QueryObjectValidationError(
             _(
@@ -1160,14 +1170,17 @@ class QueryContextProcessor:
     def _window_totals_result(self, query_object: QueryObject) -> QueryResult:
         """Sum each metric over the first ``row_limit`` rows of the query.
 
-        The query's metrics are the percentage metrics; its grouping, filters
-        and ordering are the page's.
+        Its grouping, filters and ordering are the page's.
 
         - SQL datasources sum in the database, over the same ordered and
-          limited subquery the pages are cut from, and return one row.
+          limited subquery the pages are cut from, and return one row. The
+          query's metrics are the percentage metrics.
         - Semantic views have no "sum of the first N rows" request, so the
           grouped window is read -- the read an unpaged chart with the same row
-          limit makes -- and summed here. The read is bounded by
+          limit makes -- and summed here. The query also selects its pages'
+          metrics (see ``normalize_contribution_totals``), since the groups
+          such a read returns can depend on the metrics it selects; its
+          numeric metrics are summed. The read is bounded by
           ``SQL_MAX_ROW``, the limit unpaged charts have; a provider signals an
           incomplete result by raising, which propagates.
 
@@ -1188,15 +1201,16 @@ class QueryContextProcessor:
                     "all records, or turn off server pagination."
                 )
             )
-        sql = isinstance(self._qc_datasource, ExploreMixin)
+        sql = sums_window_natively(self._qc_datasource)
         if sql:
             result = self._execute_query_object(query_object)
         else:
             result = self._read_and_sum_window(query_object)
         if result.status == QueryStatus.FAILED:
             return result
-        # Other datasources' windows also select their pages' metrics.
-        result.df = window_totals_frame(result.df, query_object.metric_names, sql)
+        result.df = window_totals_frame(
+            result.df, query_object.metric_names, strict=sql
+        )
         return result
 
     def _read_and_sum_window(self, query_object: QueryObject) -> QueryResult:

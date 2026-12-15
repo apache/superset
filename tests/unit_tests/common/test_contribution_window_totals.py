@@ -455,11 +455,52 @@ def test_semantic_window_reads_the_page_groups(app_context: None) -> None:
     result = context._processor.get_query_result(window)
 
     sent: QueryObject = datasource.get_query_result.call_args.args[0]
-    assert sent.metric_names == ["revenue", "units"]
+    # The page's request: its metrics, in its order.
+    assert sent.metric_names == ["units", "revenue"]
     assert result.df["revenue"].tolist() == [30]
     # The cache key covers what is read: the window's cache entry selects the
     # page's metrics too.
-    assert context.cache_values["queries"][1]["metrics"] == ["revenue", "units"]
+    assert context.cache_values["queries"][1]["metrics"] == ["units", "revenue"]
+
+
+def test_semantic_page_shares_are_over_its_own_groups(app_context: None) -> None:
+    """End to end: the page's revenue shares divide by the window it shows."""
+    from superset.utils.pandas_postprocessing import contribution
+
+    datasource = MagicMock()
+    datasource.get_query_result.side_effect = _two_fact_provider
+    context = _paged_context(datasource, ["units", "revenue"])
+    page = context.queries[0]
+
+    window = context._processor.get_query_result(context.queries[1]).df
+    totals = {column: window[column].sum() for column in window.columns}
+    # The first page: A and B.
+    shares = contribution(
+        pd.DataFrame({"units": [1, 2], "revenue": [None, 10]}),
+        **page.post_processing[0]["options"],
+        contribution_totals=totals,
+    )
+
+    assert shares["%revenue"].tolist() == [0, pytest.approx(1 / 3)]
+
+
+def test_semantic_window_refuses_a_missing_percentage_column(
+    app_context: None,
+) -> None:
+    """Every metric of the window was asked for, so a provider that leaves
+    one out is refused, as for a SQL window."""
+
+    def provider(query: QueryObject) -> QueryResult:
+        result = _two_fact_provider(query)
+        result.df = result.df.drop(columns=["revenue"])
+        return result
+
+    datasource = MagicMock()
+    datasource.get_query_result.side_effect = provider
+    context = _paged_context(datasource, ["units", "revenue"])
+
+    with pytest.raises(QueryObjectValidationError, match="no revenue column"):
+        context._processor.get_query_result(context.queries[1])
 
 
 def test_semantic_window_skips_page_metrics_it_cannot_sum(
