@@ -1019,7 +1019,7 @@ def test_get_dataset_is_not_stored_by_browsers(
     "error",
     [
         SupersetGenericDBErrorException(
-            message="002028 (42601): ambiguous column name 'NORMALISED_SKU'"
+            message="002028 (42601): ambiguous column name 'SOME_COLUMN'"
         ),
         SupersetParseError(
             sql="SELECT a. FROM t",
@@ -1036,7 +1036,7 @@ def test_refresh_dataset_with_unrunnable_sql_returns_422(
     caplog: pytest.LogCaptureFixture,
     error: Exception,
 ) -> None:
-    """Customer-caused SQL errors during a refresh are a 422 with a WARNING,
+    """Caller-caused SQL errors during a refresh are a 422 with a WARNING,
     not an unhandled 500 logged at ERROR."""
     mocker.patch("superset.datasets.api.RefreshDatasetCommand.run", side_effect=error)
 
@@ -1046,3 +1046,50 @@ def test_refresh_dataset_with_unrunnable_sql_returns_422(
     assert response.status_code == 422
     assert "Fatal error" not in response.json["message"]
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+def _wrapped(cause: Exception) -> SupersetGenericDBErrorException:
+    try:
+        try:
+            raise cause
+        except Exception as inner:
+            raise SupersetGenericDBErrorException(message="wrapped") from inner
+    except SupersetGenericDBErrorException as wrapped:
+        return wrapped
+
+
+def test_refresh_dataset_wrapped_programming_error_returns_422(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """A driver ProgrammingError wrapped by get_columns_description is user SQL."""
+    from sqlalchemy.exc import ProgrammingError
+
+    mocker.patch(
+        "superset.datasets.api.RefreshDatasetCommand.run",
+        side_effect=_wrapped(ProgrammingError("SELECT 1", None, Exception("orig"))),
+    )
+
+    response = client.put("/api/v1/dataset/1/refresh")
+
+    assert response.status_code == 422
+
+
+def test_refresh_dataset_wrapped_connection_failure_is_not_422(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """A wrapped connection failure is an outage, not a caller-fixable error."""
+    mocker.patch(
+        "superset.datasets.api.RefreshDatasetCommand.run",
+        side_effect=_wrapped(
+            OperationalError("SELECT 1", None, Exception("connection refused"))
+        ),
+    )
+
+    response = client.put("/api/v1/dataset/1/refresh")
+
+    assert response.status_code != 422
+    assert response.status_code >= 400

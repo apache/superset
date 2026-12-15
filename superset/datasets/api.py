@@ -106,6 +106,7 @@ from superset.datasets.schemas import (
     openapi_spec_methods_override,
     PartitionMappingPreviewSchema,
 )
+from superset.db_engine_specs.exceptions import SupersetDBAPIProgrammingError
 from superset.exceptions import (
     OAuth2RedirectError,
     SupersetGenericDBErrorException,
@@ -176,6 +177,31 @@ _DATASET_PURGE_BINDING = SoftDeleteBinding(
 
 #: How long one preview budget lasts, in seconds.
 PREVIEW_RATE_LIMIT_WINDOW = 60
+
+
+def _is_user_sql_error(ex: Exception) -> bool:
+    """
+    Whether a refresh failure was caused by the dataset's own SQL being rejected.
+
+    ``get_columns_description`` wraps every failure, connection errors included,
+    in ``SupersetGenericDBErrorException``. Wrapped infrastructure failures
+    carry their driver error as the cause, while rejected user SQL carries a
+    parse error or a DBAPI programming/data error. A generic error raised
+    directly (e.g. an empty virtual dataset query) has no cause at all.
+    """
+    if ex.__cause__ is None and ex.__context__ is None:
+        return True
+    cause: BaseException | None = ex
+    while cause is not None:
+        if isinstance(cause, SupersetParseError):
+            return True
+        if any(
+            cls.__name__ in {"ProgrammingError", "DataError"}
+            for cls in type(cause).__mro__
+        ):
+            return True
+        cause = cause.__cause__ or cause.__context__
+    return False
 
 
 def _consume_preview_rate_limit(dataset_id: int) -> bool:
@@ -1273,7 +1299,14 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 exc_info=True,
             )
             return self.response_422(message=str(ex))
-        except (SupersetGenericDBErrorException, SupersetParseError) as ex:
+        except (
+            SupersetGenericDBErrorException,
+            SupersetDBAPIProgrammingError,
+            SupersetParseError,
+        ) as ex:
+            if not _is_user_sql_error(ex):
+                # Connection and other infrastructure failures stay loud.
+                raise
             # The dataset's own SQL is unrunnable (ambiguous column, malformed
             # SELECT, ...) -- a caller-correctable condition, not a server
             # fault. Left to escape, ``@safe`` would log it at ERROR and
