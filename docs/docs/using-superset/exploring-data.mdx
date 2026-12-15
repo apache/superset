@@ -58,6 +58,22 @@ if recording the target-committed marker fails after the target commit, changes
 can also persist without that marker. A stopped state is therefore not a general
 promise that database changes were rolled back.
 
+### Time-grain formatting
+
+When **Adaptive formatting** is used (or no timestamp format is set), 5-second
+and 30-second buckets display a full start datetime and a time-only end in tables
+and tooltips; ECharts x-axis ticks keep their compact labels.
+If a bucket crosses midnight, both ends include the date. For example, a 5-second
+bucket starting at `2026-12-07 08:35:05` displays
+`2026-12-07 08:35:05 — 08:35:09`. **Drill to detail** includes that
+bucket's start and excludes the next bucket's start (`08:35:10` in this example).
+
+Half-hour and 6-hour buckets display minute precision; a 6-hour bucket starting
+at `06:00` ends at `11:59` in the label. Quarter-year (`P0.25Y`) and
+three-month (`P3M`) grains share quarter labels such as `2026 Q4`, including in
+Sunburst and ECharts adaptive labels. Available grains depend on the database
+engine. Explicit Table date formats and raw-record formatting are unchanged.
+
 ### Semantic Table time grains
 
 For Table and Interactive Table charts backed by a semantic view, Time Grain applies when grouping by
@@ -164,6 +180,13 @@ view. Cached chart images are also refused. Fresh dashboard images and PDFs can
 include the refusal message tile; dashboard images cached before this policy are
 allowed and may show the old tile until expiry or regeneration. These restrictions do not apply to ordinary
 datasets.
+
+Partition charts on semantic views support only the **Not Time Series** option.
+The other Time Series options need a timestamp column that semantic views do not
+return, so they return an explanatory message instead of chart data. As on any
+datasource, Partition computes each inner ring by adding up the outer ring, so
+inner-ring values are only meaningful for additive metrics such as sums and
+counts.
 
 For a semantic view, Pivot Table hides **Series limit** because it has no series
 columns to limit. Existing Pivot Table charts with a saved Series limit still
@@ -528,15 +551,60 @@ The **Custom** time range picker accepts natural language expressions alongside 
 - **Relative**: `Last 7 days`, `Last month`, `Last quarter`, `Last year`
 - **Anchored**: `previous calendar week`, `previous calendar month`
 - **"First of" expressions**: `first day of this week`, `first day of this month`, `first day of this quarter`, `first day of this year`, `first week of this year`
+- **"To date" expressions**: `week to date`, `month to date`, `quarter to date`, `year to date` (whole ranges only: pick them in the **Current** frame of the time range picker or send them as the `time_range` value; they cannot be used as a start or end bound)
 - **"Last of" expressions**: `last day of this week`, `last day of this month`, `last day of this quarter`, `last day of this year`, `last of the month`
 - **Offsets**: `30 days ago`, `1 year ago`, `next week`
 
 These expressions are evaluated at query time, so saved charts always display data relative to the current date.
 
+For timestamp columns, an explicit UTC offset identifies the instant used by the
+filter. Without an explicit offset, the filter uses the configured dataset
+timezone or Hour Offset. `DATE` columns and date-only strings keep the calendar
+date from the range.
+
+An inherited time comparison uses the preceding window of the same duration.
+For example, a 12-hour range compares with the 12 hours immediately before its
+start, even without an explicit UTC offset.
+
 Time ranges include the start timestamp and exclude the end timestamp. If both
 endpoints resolve to the same timestamp, the picker warns that the range is empty;
 you can still apply it. To include a full day, use midnight on that day as the
 start and midnight on the following day as the end.
+
+### Dataset timezone
+
+If a dataset stores its timestamps in UTC but people think about the data in a
+local timezone, give the dataset a timezone. Edit the dataset, open the
+**Settings** tab, and add a `"timezone"` key with an
+[IANA timezone name](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones)
+to the **Extra** JSON field:
+
+```json
+{"timezone": "America/New_York"}
+```
+
+With a dataset timezone set:
+
+- Time range boundaries without an explicit UTC offset, such as `Last week` or
+  `2024-03-01 : 2024-04-01`, are read as local times in that zone and converted
+  to UTC before they are compared with the stored values.
+- Timestamps in the results are shown in that zone. Values stored without a
+  timezone are treated as UTC.
+- Charts with a time grain still group in UTC, and only the bucket labels move
+  into the zone. With a Day grain and `America/New_York`, each bucket is a UTC
+  day, labeled 19:00 or 20:00 on the previous local day.
+- Daylight saving time is handled, so a range that crosses a DST change stays
+  aligned with local midnight.
+- It takes precedence over the **Hours offset** setting on the dataset's
+  **Advanced** settings, which is a fixed shift that ignores daylight saving time.
+- `DATE` columns are not converted, since a date has no time of day: a filter on
+  a `DATE` column keeps the selected days and values are shown as stored.
+
+An unknown timezone name is ignored, and filters and displayed timestamps fall
+back to the dataset's **Hours offset**, if one is set. Time grains still group
+in UTC in this case, even on databases where an Hours offset with no dataset
+timezone is applied in SQL before grouping. Double-check the name against the
+IANA list if buckets look off by a few hours.
 
 ### Drill By Categories in Mixed Charts
 
@@ -576,6 +644,29 @@ cross-filters on the underlying x-axis column, even when that column has a displ
 label. Drill by and Drill to detail also retain the column identity. Display labels
 in axes and tooltips stay unchanged. This applies to both SQL datasets and semantic
 views; Mixed Time-series retains the column identity in Drill to detail as well.
+
+### Highlight Chart Series
+
+The **Highlight** feature allows users to emphasize specific series by reducing the opacity of
+other series without hiding them. This feature is available for Line, Scatter Plot, and Bubble
+charts.
+
+To configure legend highlighting, run the chart to populate the available series and navigate to
+**Customize -> Chart Options**. Under the **Legend** section, enable **Show legend** and **Show
+control buttons in legend**.
+
+Under the **Highlight** section, configure the following controls:
+
+- **Show Highlight button in legend:** Displays the Highlight button in the chart legend.
+- **Deselected series:** Specifies which series are faded when highlighting is enabled.
+- **Deselected series opacity:** Controls the opacity of deselected series. Lower values make the
+  series less visible.
+
+Click **Highlight** in the legend to activate highlighting, and click it again to restore the
+original opacity of all series.
+
+Existing legend controls remain available. Users can click individual series names to toggle their
+visibility, use **All** to display all series, or use **Inverse** to invert the current selection.
 
 ### Semantic-view dashboard cross-filtering
 

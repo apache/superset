@@ -26,7 +26,7 @@ import {
   waitFor,
   within,
 } from 'spec/helpers/testing-library';
-import { Comparator } from '@superset-ui/chart-controls';
+import { Comparator, ConditionJoin } from '@superset-ui/chart-controls';
 import { GenericDataType } from '@apache-superset/core/common';
 import ConditionalFormattingControl, {
   CloseButton,
@@ -449,4 +449,30 @@ test('close button shows a visible focus ring when focused with the keyboard', (
     `2px solid ${supersetTheme.colorPrimary}`,
     { target: ':focus-visible' },
   );
+});
+
+const aOrB: ConditionalFormattingConfig = {
+  ...greaterThanA,
+  additionalCondition: {
+    column: 'col_b',
+    operator: Comparator.LessThan,
+    targetValue: 2,
+  },
+  conditionJoin: ConditionJoin.Or,
+};
+
+test('shows both conditions in the label of a two-condition formatter', () => {
+  renderCrud({ value: [aOrB] });
+  expect(screen.getByText('col_a > 1 OR col_b < 2')).toBeInTheDocument();
+});
+
+test('drops only the second condition when its column leaves the column options', async () => {
+  const { onChange } = renderCrud({
+    value: [aOrB],
+    columnOptions: [numericColumns[0]],
+    removeIrrelevantConditions: true,
+  });
+
+  await waitFor(() => expect(lastChange(onChange)).toEqual([greaterThanA]));
+  expect(screen.getByText('col_a > 1')).toBeInTheDocument();
 });

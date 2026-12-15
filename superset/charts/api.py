@@ -170,7 +170,10 @@ from superset.views.base_api import (
     statsd_metrics,
     validate_feature_flags,
 )
-from superset.views.error_handling import command_exception_response
+from superset.views.error_handling import (
+    command_exception_response,
+    handle_metadata_db_error,
+)
 from superset.views.filters import (
     BaseFilterRelatedUsers,
     FilterRelatedUsers,
@@ -364,7 +367,7 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "datasource_id",
         "datasource_name",
         # Exposed so the Recently-Deleted view can sort archived charts by
-        # deletion time (sc-111760).
+        # deletion time.
         "deleted_at",
         "last_saved_at",
         "last_saved_by.id",
@@ -382,7 +385,7 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "datasource_name",
         "datasource_type",
         # Exposed so the Recently-Deleted view can filter archived charts by a
-        # deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff) — sc-111760.
+        # deletion-time cutoff (e.g. ``deleted_at`` ``gt`` cutoff).
         "deleted_at",
         "description",
         "id",
@@ -483,6 +486,7 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.get",
         log_to_statsd=False,
     )
+    @handle_metadata_db_error
     def get(self, id_or_uuid: str) -> Response:
         """Gets a chart
         ---

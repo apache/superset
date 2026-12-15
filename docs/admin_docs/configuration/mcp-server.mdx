@@ -303,7 +303,7 @@ key through the dashboard's authorized permalink load path.
 
 Live browser updates require `WEBSOCKET_ENABLE = True`, a configured
 `DISTRIBUTED_COORDINATION_CONFIG` backend, a running `superset-websocket`
-server, and a strong, non-default `WEBSOCKET_JWT_SECRET` of at least 32 bytes.
+server, and a strong, non-default `WEBSOCKET_JWT_SECRET` of at least 32 characters.
 `WEBSOCKET_URL` must also point at a `ws://`/`wss://` endpoint the browser can
 reach. Its default, `ws://127.0.0.1:8080/`, resolves to the browser's own
 loopback, so a remote deployment that leaves it unchanged has every
@@ -312,7 +312,8 @@ The browser user also needs
 `can_read` on `Realtime`. With the default configuration the realtime half
 is inert, but the tool still creates and returns a permalink URL.
 The MCP process and websocket transport must use the same
-`REALTIME_CHANNEL_PREFIX`. This publisher does not require the Global Task
+`REALTIME_CHANNEL_PREFIX` (see
+[Channel prefix](/admin-docs/configuration/async-chart-queries#channel-prefix)). This publisher does not require the Global Task
 Framework feature flag.
 
 The response's `live_update_pushed` field reports publication success, not
@@ -533,6 +534,14 @@ removing it, is not empty: committing it publishes a new canvas revision, as
 publishing the same operations without a draft would, and returns
 `CanvasRevisionConflict` if the canvas changed since the fork.
 
+For a trend by period, set `"timeGrain"` in `dataBinding` (`PT1H`, `P1D`, `P1W`,
+`P1M`, `P3M` or `P1Y`) and put the temporal column first in `dimensions`: a
+monthly trend is `"dimensions": ["order_date"], "timeGrain": "P1M"`. The query
+groups that column by the period and, without an `orderBy`, sorts by it. A grain
+on a column that isn't temporal, or one the dataset's database lacks, is an error.
+A grained dimension comes back as period labels (`2024-03`, `2024 Q1`), so chart
+it on a category axis, not a time axis.
+
 For ranked results, specify both ordering and a limit in `dataBinding`, for
 example `"orderBy": [{"field": "total_amount", "descending": true}], "rowLimit": 5`.
 Use a saved metric name or the equivalent ad hoc metric label as the sort field.
@@ -702,6 +711,20 @@ MCP_JWT_SECRET = os.environ.get("MCP_JWT_SECRET")
 
 :::
 
+#### Startup checks
+
+With `MCP_AUTH_ENABLED = True` and no `MCP_AUTH_FACTORY` set, the MCP server refuses to start and raises `MCPAuthConfigError` for these configurations (a custom `MCP_AUTH_FACTORY` replaces the default factory that runs these checks):
+
+| Configuration | Fix |
+| ------------- | --- |
+| `MCP_DEV_USERNAME` is set | Unset `MCP_DEV_USERNAME`. It is a development-only setting, and with auth enabled it would run requests that carry no resolvable identity as that user. |
+| No verification key: none of `MCP_JWKS_URI`, `MCP_JWT_PUBLIC_KEY` or `MCP_JWT_SECRET` is set | Set one of them. |
+| `MCP_JWT_ALGORITHM` doesn't match the key: an HMAC algorithm (`HS256`, `HS384`, `HS512`) without `MCP_JWT_SECRET` or alongside `MCP_JWT_PUBLIC_KEY` / `MCP_JWKS_URI`, or an asymmetric algorithm (such as the default `RS256`) with only `MCP_JWT_SECRET` | Use `MCP_JWT_SECRET` with an HMAC algorithm, or `MCP_JWT_PUBLIC_KEY` / `MCP_JWKS_URI` with an asymmetric one. |
+| `MCP_JWT_AUDIENCE` is not set | Set it to the audience your identity provider issues for the MCP service. |
+| `MCP_JWT_ISSUER` lists more than one distinct issuer and `MCP_USER_RESOLVER` is not set | Set `MCP_USER_RESOLVER` to a resolver that derives the identity from the token's `iss` claim, or trust a single issuer. |
+
+The checks apply even when API-key or embedded guest authentication is also enabled.
+
 #### JWT claims
 
 The MCP server validates these standard claims:
@@ -710,7 +733,7 @@ The MCP server validates these standard claims:
 | ----- | ------------------ | ---------------------------------------------------------- |
 | `exp` | --                 | Expiration time (always validated)                         |
 | `iss` | `MCP_JWT_ISSUER`   | Token issuer (optional but recommended)                    |
-| `aud` | `MCP_JWT_AUDIENCE` | Token audience (optional but recommended)                  |
+| `aud` | `MCP_JWT_AUDIENCE` | Token audience (required when `MCP_AUTH_ENABLED = True`)   |
 | `sub` | --                 | Subject -- primary claim used to resolve the Superset user |
 
 #### User resolution
@@ -727,14 +750,73 @@ The resolved value must match a `username` in the Superset `ab_user` table.
 
 #### Scoped access
 
-Require specific scopes in the JWT to limit what MCP operations a token can perform:
+Require specific scopes in the JWT for a token to be accepted at all:
 
 ```python
 # superset_config.py
-MCP_REQUIRED_SCOPES = ["mcp:read", "mcp:write"]
+MCP_REQUIRED_SCOPES = ["superset:read"]
 ```
 
-Only tokens that include **all** required scopes are accepted.
+Only tokens that include **all** required scopes are accepted. Every scope on an accepted token
+also counts toward the per-tool checks below, so a required scope that is not a `superset:`
+scope (for example one your identity provider insists on) belongs in `MCP_IGNORED_SCOPES` too.
+
+With `superset:read` required, as above, every accepted token carries the general read scope, so
+resource scopes no longer narrow what it can read, and a token that carries only resource scopes
+(such as the `superset:dashboard:read` token in the next section) is refused.
+
+When JWT authentication is on (`MCP_AUTH_ENABLED = True`), API keys are checked against
+`MCP_REQUIRED_SCOPES` too: a key whose stored scopes don't include all of the required scopes,
+including a key with no scopes, is refused with HTTP 403.
+
+#### Token scopes and tool access
+
+When an accepted token carries scopes, each tool call needs **both** the user's role
+permission and a matching scope. The scope can be the general one for the tool's action, or
+one for the tool's resource. With `MCP_RBAC_ENABLED = False`, role permissions aren't checked
+and the scope alone decides:
+
+| Tool action | General scope | Resource scope |
+| ----------- | ------------- | -------------- |
+| Read (`read`, `get`) | `superset:read` | `superset:<resource>:read` |
+| Write (`write`, `update`, `delete`) | `superset:write` | `superset:<resource>:write` |
+| SQL Lab (`execute_sql_query`: `execute_sql`, `get_chart_sql`) | `superset:write` | `superset:sqllab:write` |
+
+`<resource>` is one of `annotation`, `chart`, `dashboard`, `database`, `dataset`, `explore`,
+`query`, `report`, `role`, `rls`, `savedquery`, `sqllab`, `tag`, `task`, `theme` or `user`.
+Canvas and widget tools, and tools with no permission class (such as `health_check`,
+`get_instance_info`, `find_users` and `get_schema`), accept only the general scope.
+For example, a token with `superset:dashboard:read` can call read tools on dashboards but not on
+charts, and a token with only `superset:read` can't run SQL. `superset:write` does not include
+read access; give a token that should do both `superset:read` and `superset:write`.
+
+- A scoped token is refused for a tool whose permission maps to no scope.
+- Tools a token can't call are also left out of the tool list it sees.
+- A token that carries **no** scopes is checked against role permissions only. So is a token
+  whose scopes are all listed in `MCP_IGNORED_SCOPES`, which is meant for scopes an identity
+  provider adds on its own:
+
+  ```python
+  # superset_config.py
+  MCP_IGNORED_SCOPES = {"openid", "profile", "email", "offline_access"}
+  ```
+
+- API keys follow the same per-tool rules with the scopes stored on each key. When JWT
+  authentication is on, a key must also carry every scope in `MCP_REQUIRED_SCOPES` (see
+  [Scoped access](#scoped-access)).
+
+#### Unsigned tokens
+
+Tokens whose header has `"alg": "none"` (unsigned) are always refused, whatever
+`MCP_JWT_ALGORITHM` is set to.
+
+#### Trusting more than one issuer
+
+When `MCP_JWT_ISSUER` lists more than one issuer, `MCP_USER_RESOLVER` must be set: without it
+JWT requests are refused with `MCPAuthConfigError`, and with the default auth factory (no
+`MCP_AUTH_FACTORY`) the MCP server also refuses to start, because the default resolver maps
+tokens from different issuers that carry the same username or email to the same Superset user. The resolver you supply should build its result from the token's `iss` claim
+as well as the user claim.
 
 ### Custom Auth Provider
 
@@ -958,9 +1040,9 @@ MCP_SERVICE_HOST = "0.0.0.0"
 MCP_SERVICE_PORT = 5008
 MCP_DEV_USERNAME = "admin"  # or enable JWT auth
 
-# If behind a reverse proxy, set the public-facing URL so
+# If behind a reverse proxy, set the public-facing base URL so
 # MCP-generated links (chart previews, SQL Lab URLs) resolve correctly:
-MCP_SERVICE_URL = "https://superset.example.com"
+WEBDRIVER_BASEURL_USER_FRIENDLY = "https://superset.example.com"
 ```
 
 **Start both processes:**
@@ -1063,6 +1145,64 @@ When `CACHE_REDIS_URL` is set, the MCP server uses a Redis-backed EventStore for
 
 `MCP_STATELESS_HTTP` (default `True`) controls whether requests get a fresh, ephemeral transport per HTTP round trip or a transport that stays alive for the session's lifetime. The default suits multi-pod deployments because it doesn't require session affinity -- any pod can handle any request. Its tradeoff: a client disconnecting mid-tool-call can crash not just its own session but other concurrent sessions on the same worker. Setting it to `False` avoids that, but it requires session-affinity (sticky session) routing on `Mcp-Session-Id` at the mesh/ingress layer, since a session's follow-up requests must land on the same pod that created it. See [`MCP_STATELESS_HTTP`](#core) below.
 
+### Helm Chart
+
+The [Superset Helm chart](https://github.com/apache/superset/tree/master/helm/superset)
+can deploy the MCP server as its own Deployment and Service next to the web
+server. It is off by default. Turn it on with `supersetMcp.enabled`, and choose how
+to expose it:
+
+```yaml
+# values.yaml
+# The chart's shared Ingress, off by default; supersetMcp.ingress needs it
+ingress:
+  enabled: true
+supersetMcp:
+  enabled: true
+  replicaCount: 2
+  # Route /mcp on the chart's shared Ingress to the MCP service
+  ingress:
+    enabled: true
+    path: /mcp
+  # Or, when using the Gateway API (httproute.enabled at the top level):
+  # httproute:
+  #   enabled: true
+  #   path: /mcp
+
+configOverrides:
+  mcp: |
+    WEBDRIVER_BASEURL_USER_FRIENDLY = "https://superset.example.com"
+    MCP_STORE_CONFIG = {
+        "enabled": True,
+        # CACHE_REDIS_URL is set earlier in the generated config from the
+        # chart's cache.* values, including credentials and TLS
+        "CACHE_REDIS_URL": CACHE_REDIS_URL,
+    }
+```
+
+- The pods run `superset mcp run` on port `5008` (`supersetMcp.service.port`)
+  behind a `ClusterIP` Service named after the chart's full name with an `-mcp`
+  suffix (for example `my-release-superset-mcp`).
+- `supersetMcp.ingress.enabled` adds a `/mcp` path (`supersetMcp.ingress.path`) to
+  the chart's Ingress, and only takes effect when the top-level `ingress.enabled`
+  is on. `supersetMcp.httproute.enabled` does the same for the chart's HTTPRoute
+  (top-level `httproute.enabled`). With neither, the MCP server is only reachable
+  inside the cluster.
+- Startup, liveness and readiness probes call the server's `/health` endpoint,
+  which answers without authentication.
+- The MCP pods mount the same generated `superset_config.py` as the web pods, so
+  MCP settings go in `configOverrides` (as above) alongside the rest of your
+  configuration, including the [authentication](#authentication) settings.
+- With more than one replica, the Redis session store described under
+  [Multi-Pod (Kubernetes)](#multi-pod-kubernetes) applies. Reusing the
+  generated `CACHE_REDIS_URL`, as above, only works with the chart's Redis
+  settings on (`cache.enabled`, the default); otherwise give the full URL.
+- The server needs the `fastmcp` package. If your image doesn't include it,
+  install `apache-superset[fastmcp]` in a custom image.
+
+The chart README lists every `supersetMcp.*` value, including resources, pod
+disruption budget, init containers and scheduling options.
+
 ---
 
 ## Configuration Reference
@@ -1075,7 +1215,7 @@ All MCP settings go in `superset_config.py`. Defaults are defined in `superset/m
 | -------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `MCP_SERVICE_HOST`   | `"localhost"` | Host the MCP server binds to                                                                                                                                                                                                                                                 |
 | `MCP_SERVICE_PORT`   | `5008`        | Port the MCP server binds to                                                                                                                                                                                                                                                 |
-| `MCP_SERVICE_URL`    | `None`        | Public base URL for MCP-generated links (set this when behind a reverse proxy)                                                                                                                                                                                               |
+| `WEBDRIVER_BASEURL_USER_FRIENDLY` | `"http://0.0.0.0:8080/"` | Base URL used for links the MCP tools return (chart previews, SQL Lab URLs); set it to the public URL when behind a reverse proxy |
 | `MCP_DEBUG`          | `False`       | Enable debug logging                                                                                                                                                                                                                                                         |
 | `MCP_DEV_USERNAME`   | --            | Superset username for development mode (no auth)                                                                                                                                                                                                                             |
 | `MCP_STATELESS_HTTP` | `True`        | Streamable-HTTP session mode. `True` gives each request a fresh, ephemeral transport, torn down as soon as that request completes; a client disconnecting mid-tool-call can crash not just its own session but other concurrent sessions on the same worker. `False` keeps the transport alive for the session's lifetime, avoiding that crash, but requires session-affinity routing on `Mcp-Session-Id` for multi-pod deployments (see [Multi-Pod (Kubernetes)](#multi-pod-kubernetes)). |
@@ -1083,7 +1223,7 @@ All MCP settings go in `superset_config.py`. Defaults are defined in `superset/m
 | `MCP_CANVAS_AGENT_PUBLISH` | `True` | Whether agents may publish canvas drafts. `False` removes `commit_canvas_draft`, so drafts are published from the canvas page. |
 | `MCP_DISABLED_TOOLS` | `set()`       | Set of tool names to remove from the MCP server at startup. Disabled tools are never advertised to AI clients during tool discovery. Useful when a custom extension tool should replace a built-in Superset tool. See [Disabling built-in tools](#disabling-built-in-tools). |
 | `MCP_STRUCTURED_OUTPUT_ENABLED` | `False` | Advertise native tool `outputSchema` metadata and return matching `structuredContent`. The text-only default supports clients and transport bridges that cannot encode structured results. Enable only after validating every MCP client and bridge used by the deployment. |
-| `MCP_DISABLED_CHART_PLUGINS` | `frozenset()` | Set of chart type plugin names (e.g. `"handlebars"`) to hide from `generate_chart`. Does not affect `get_chart_type_schema`. See [Disabling chart type plugins](#disabling-chart-type-plugins). |
+| `MCP_DISABLED_CHART_PLUGINS` | `frozenset()` | Set of chart type plugin names (e.g. `"handlebars"`) to hide from `generate_chart` and `get_chart_type_schema`, which returns a `DISABLED_CHART_TYPE` error for them. See [Disabling chart type plugins](#disabling-chart-type-plugins). |
 | `MCP_CHART_PLUGIN_ENABLED_FUNC` | `None`        | Callable `(chart_type: str) -> bool` evaluated per registry lookup for dynamic enable/disable decisions. Takes precedence over `MCP_DISABLED_CHART_PLUGINS` when set. See [Disabling chart type plugins](#disabling-chart-type-plugins). |
 
 ### Authentication
@@ -1141,11 +1281,12 @@ This fallback does not slim `update_chart`'s default payload.
 
 ### Caching
 
-Optional response caching for read-heavy workloads. Requires Redis when used with multiple replicas.
+Optional response caching, off by default. Cache keys don't include the requesting principal and cache hits skip authorization checks, so it is only safe when every request comes from the same principal (for example a single-user development deployment). Turning it on needs both `"enabled": True` and `"dangerously_share_cache_across_principals": True`. With more than one replica, also configure Redis.
 
 ```python
 MCP_CACHE_CONFIG = {
     "enabled": False,
+    "dangerously_share_cache_across_principals": False,  # must be True for caching to start
     "CACHE_KEY_PREFIX": None,
     "list_tools_ttl": 300,       # 5 min
     "list_resources_ttl": 300,
@@ -1175,6 +1316,7 @@ MCP_CACHE_CONFIG = {
 | `call_tool_ttl`      | `3600`    | Cache TTL for `tools/call`                                  |
 | `max_item_size`      | `1048576` | Maximum cached item size in bytes (1 MB)                    |
 | `excluded_tools`     | See above | Tools that are never cached (mutating or non-deterministic) |
+| `dangerously_share_cache_across_principals` | `False` | Must be `True` for caching to start. Cache keys don't include the requesting principal and cache hits are served ahead of authorization checks, so only set it when every request comes from the same principal. With `enabled` set and this key `False`, caching stays off and a warning is logged. |
 
 ### Redis Store (Multi-Pod)
 
@@ -1255,10 +1397,9 @@ response should be checked against those totals before switching modes.
   error. Revoked permissions take effect on the next request.
 - Tools in `ALLOWED_UNPROTECTED` (`generate_bug_report`) intentionally run
   without authentication for every caller in both modes.
-- When no authentication source is configured at all (development only),
-  native `tools/list` shows every tool, while `search_tools` returns only tools
-  without a permission requirement. Protected calls are rejected in both modes
-  until a user can be resolved.
+- When no authentication source is configured (development only), native
+  `tools/list` and compatibility-mode `search_tools` return only public tools.
+  Protected calls in either mode require an authenticated user.
 - `call_tool` returns the same result as a direct call, including `isError`,
   validation details, and `structuredContent` when structured output is
   enabled.
@@ -1536,6 +1677,11 @@ results and notifications. Invalid chart form data is logged as a warning
 without a traceback.
 
 This ensures that a misconfigured database connection or an unexpected exception never leaks credentials or internal topology to the LLM or its users. All regex patterns used for redaction are bounded to prevent ReDoS attacks.
+
+`get_chart_sql` returns a chart's generated SQL only to callers whose roles
+hold `can_view_query` on `Dashboard`, the permission the chart-data API and the
+"View query" action use; other callers receive a `Forbidden` error.
+`query_dataset` returns rows without the generated SQL.
 
 ---
 
@@ -1848,7 +1994,35 @@ silently dropping or moving a predicate.
 
 ## Disabling chart type plugins
 
-The `generate_chart` tool dispatches per chart type (`xy`, `table`, `pie`, `gauge`, `treemap_v2`, `pivot_table`, `interactive_pivot`, `mixed_timeseries`, `handlebars`, `big_number`, `histogram`, `box_plot`, `waterfall`, `bullet`) to a registered chart type plugin. Gauge requests use the public MCP discriminator `chart_type: "gauge"`; Superset stores the corresponding native Explore visualization as `viz_type: "gauge_chart"`. Two settings let operators enable or disable individual chart type plugins at runtime, without a code deploy.
+The `generate_chart` tool dispatches each request, by its `chart_type`, to a registered chart type plugin. The built-in plugins are:
+
+| `chart_type` | Chart |
+|---|---|
+| `xy` | Line / Bar / Area / Scatter Chart |
+| `bullet` | Bullet Chart |
+| `table` | Table |
+| `pie` | Pie / Donut Chart |
+| `sunburst` | Sunburst Chart |
+| `gauge` | Gauge Chart |
+| `funnel` | Funnel Chart |
+| `radar` | Radar Chart |
+| `treemap_v2` | Treemap |
+| `bubble_v2` | Bubble Chart |
+| `pivot_table` | Pivot Table |
+| `interactive_pivot` | Interactive Pivot Table (only when the `AG_GRID_PIVOT_TABLE_ENABLED` feature flag is on) |
+| `mixed_timeseries` | Mixed Timeseries |
+| `handlebars` | Handlebars (Custom Template) |
+| `big_number` | Big Number |
+| `histogram` | Histogram |
+| `box_plot` | Box Plot |
+| `heatmap_v2` | Heatmap |
+| `waterfall` | Waterfall Chart |
+| `gantt` | Gantt Chart |
+| `country_map` | Country Map |
+| `world_map` | World Map |
+| `deck_scatter` | Geographic Points |
+
+Call `get_chart_type_schema` with a `chart_type` for its full config schema and examples. The `chart_type` is the MCP discriminator, which isn't always the stored visualization name: Gauge requests use `chart_type: "gauge"`, and Superset stores the native Explore visualization as `viz_type: "gauge_chart"`. Two settings let operators enable or disable individual chart type plugins at runtime, without a code deploy.
 
 Saved Bubble and Histogram Vega-Lite previews with zero rows return an empty
 specification instead of `NoDataError`, matching their unsaved previews.
@@ -1868,7 +2042,7 @@ Set `MCP_DISABLED_CHART_PLUGINS` in your `superset_config.py` to a set of chart 
 MCP_DISABLED_CHART_PLUGINS = {"handlebars"}
 ```
 
-Disabled chart types stay registered but are filtered out at lookup time: they're never listed in `generate_chart`'s supported chart types, and `generate_chart` calls for them are rejected. `get_chart_type_schema` consults its own static schema/example map rather than the registry filter, so a disabled chart type's schema remains queryable through that tool even though `generate_chart` will reject it.
+Disabled chart types stay registered but are filtered out at lookup time: they're never listed in `generate_chart`'s supported chart types, `generate_chart` calls for them are rejected, and `get_chart_type_schema` returns a `DISABLED_CHART_TYPE` error listing the enabled chart types instead of a schema.
 
 ### Dynamic predicate
 
@@ -1898,7 +2072,7 @@ including an explicit clear.
 - **Enable JWT authentication** for any internet-facing deployment
 - **RBAC enforcement** -- The MCP server respects Superset's role-based access control. Users can only access data their roles permit
 - **Secrets management** -- Store `MCP_JWT_SECRET`, database credentials, and API keys in environment variables or a secrets manager, never in config files committed to version control
-- **Scoped tokens** -- Use `MCP_REQUIRED_SCOPES` to limit what operations a token can perform
+- **Scoped tokens** -- Issue tokens with `superset:` scopes to limit what each one can do (see [Token scopes and tool access](#token-scopes-and-tool-access)); `MCP_REQUIRED_SCOPES` only sets the scopes every token must carry to be accepted
 - **Network isolation** -- In Kubernetes, restrict MCP pod network policies to only allow traffic from your AI client endpoints
 - Review the **[Security documentation](/developer-docs/extensions/security)** for additional extension security guidance
 
@@ -2017,11 +2191,33 @@ the temporal restriction or binding.
 
 ### Exploring large dashboard layouts
 
-`get_dashboard_layout` returns the full parsed layout by default. For large
+`get_dashboard_layout` returns tabs and chart positions by default. For large
 dashboards, pass `tabs_only=true` to retrieve just the tab tree in `tab_tree`:
 `id`, `name` (the title), `parent_tab_id`, zero-based `depth`, and
 `chart_count` (distinct charts in the tab and its descendants). In this mode
-`tabs` and `charts` are empty by request, not because the dashboard is empty.
+`tabs`, `charts`, and `components` are empty by request, not because the dashboard is empty.
+Pass `include_components=true` to populate `components` with CHART, MARKDOWN,
+HEADER and DIVIDER layout IDs, 200-character text previews, sizes and row/column coordinates.
+`text_truncated=true` marks longer markdown or header content. Chart positions
+always include `component_id` for moves, even without `include_components`.
+Absent optional chart/placement fields and a false `text_truncated` are omitted.
+Components are opt-in so large markdown sources and duplicated chart placements
+do not inflate the default response beyond its byte limit. Component placements
+are paginated after applying the selected scope: `components_limit` (1–100,
+default 100) caps each page, and `components_offset` (default 0) selects its
+starting position. `components_total` reports the count in scope; pass the returned
+`components_next_offset` for the next page until it is null. Chart positions are
+not paginated by these controls. Explicit component responses remain subject to
+the byte limit: reduce `components_limit` or set `include_components=false` if a
+page is too large. Components follow the same scopes as charts and are always
+empty for `tabs_only=true`.
+Use those IDs with `move_dashboard_component`, or use the shared `placement`
+option when adding tiles with `manage_dashboard_markdown`. Moves require
+Dashboard write permission and dashboard editorship, refuse externally managed
+dashboards, and validate the tree before saving. When moving without
+`target_tab`, the component stays in its existing tab or untabbed grid unless a
+row ID or `beside` anchor selects another section. New additions without a target
+still default to the first tab, or the grid for an untabbed dashboard.
 Then pass `tab="<ID or exact title>"` to retrieve that tab and its descendants
 with chart positions. Matching is case-sensitive; IDs take precedence and
 ambiguous titles require an ID. Both options can be combined to summarize a
@@ -2830,3 +3026,147 @@ Blank saved-query labels and explicit blank dashboard renames return
 titles. Omit an update field to retain the existing value.
 Chart creation and updates reject names reduced entirely to disallowed content;
 partial sanitization returns a warning alongside the normalized name.
+
+### Copying saved charts without rebuilding their settings
+
+Use `get_chart_info` to inspect a source chart, then `duplicate_chart`. Unlike
+reconstructing a chart with `generate_chart`, copying starts from its saved native
+settings, including controls not represented in the simplified chart config.
+It does not include unsaved Explore edits or transient dashboard overlays.
+
+```json
+{
+  "request": {
+    "identifier": "SOURCE-CHART-UUID",
+    "chart_name": "Copy of revenue"
+  }
+}
+```
+
+By default this creates an **unsaved, standalone Explore preview**, not a database
+chart. Its URL contains a form-data cache key, never the source chart ID. Saving
+that preview in Explore creates a new chart, rather than editing the source.
+To save exactly what was previewed, use the returned key:
+
+```json
+{
+  "request": {
+    "identifier": "SOURCE-CHART-UUID",
+    "form_data_key": "RETURNED-PREVIEW-KEY",
+    "chart_name": "Revenue copy",
+    "save_chart": true,
+    "generate_preview": false
+  }
+}
+```
+
+Do not repeat `config` or `replace_metrics` with a key. The persisted native settings
+are byte-identical to the cached preview; an optional `chart_name` changes only the
+chart model's name. Omit it to use the preview's name. The cached Explore URL still
+reflects its original form data/name. A key with `save_chart: false` returns the
+same preview without writing a chart; a proposed name on replay is not retained
+for a later save. Missing, expired or invalid keys require a fresh preview, not
+silent reconstruction. Direct source-based saves without a key remain available.
+
+The copy has a fresh ID/UUID and ordinary creation ownership/sharing defaults. It inherits no
+source dashboard attachments, tags, certification or external-management state.
+
+Optional `config` overrides use the same merge and validation rules as
+`update_chart`. There is no datasource rebinding or dashboard placement input;
+unknown top-level fields are rejected. For **pure metric swaps**, both
+`duplicate_chart` and `update_chart` accept a narrow patch instead of `config`:
+
+```json
+{
+  "request": {
+    "identifier": "SOURCE-CHART-UUID",
+    "replace_metrics": [
+      { "query": "A", "old": "old_revenue", "new": { "name": "new_revenue", "saved_metric": true } },
+      { "query": "B", "old": "old_margin", "new": { "name": "new_margin", "saved_metric": true } }
+    ]
+  }
+}
+```
+
+Selectors match exact effective metric names/labels. Omitting `query` searches
+both Mixed queries and requires a unique match; non-Mixed charts use Query A.
+Missing or ambiguous selectors, repeated targets and new destination-label
+collisions are errors. Replacements are simultaneous, keep native slot order and
+scalar/list shape, and leave untouched metric objects intact. If B inherits A's
+metrics, the patch makes independent copies so changing one query cannot change
+the other. Known retained sort/ranking/formatting references produce warnings,
+not automatic rewrites. `label_colors` remains unchanged.
+
+`replace_metrics` cannot be combined with `config`, `add_columns`, or an actual
+update datasource rebind. **Swaps plus style/date/structural edits still require a
+full config**, including Mixed's existing `x` and complete desired `y` and
+`y_secondary` lists. Use nested `y_axis.title` and `y_axis_secondary.title` for the
+left and right axis titles, respectively—not Query A/B titles. Series axis
+assignments are independent. Omitted titles retain their saved values; explicit
+titles, empty strings and null clears replace stale native aliases.
+
+Use exact metric names from the source dataset. Preserve untouched adhoc metrics'
+expressions, aggregates, labels and label provenance. Omit unchanged optional
+controls to retain comparisons (including YoY and percentage comparison), custom
+time ranges, filters and formatting. A supplied grouping or predicate replaces
+its whole role family, including legacy aliases; an explicit empty list clears
+that role. For Mixed charts, native `adhoc_filters_b` replaces all Query B filters,
+including temporal predicates; `[]` or `null` clears them without changing Query A.
+Simplified `filters`/`filters_secondary` edits preserve saved temporal predicates
+unless a time control is explicitly changed. Changing chart type uses the existing
+bounded cross-visualization merge, not the same-type fidelity guarantee. New metric
+labels can naturally produce new series colors; no color remapping is invented.
+
+For a same-type saved Mixed chart update or copy, `config.time_range` edits only
+Query A's existing temporal-filter comparator; it is not a chart-wide date range.
+Query B's independent range remains unchanged unless explicitly edited with
+`time_range_b`. The primary edit is refused when the saved query-level range or
+time-column override would defeat it, when B would inherit the change, or when
+no existing A filter can be selected unambiguously. Use Explore for those cases.
+`null` or `"No filter"` clears A's comparator and may fail ordinary Time Comparison
+validation, which requires an enclosed range. Fresh-chart creation does not have
+a saved A filter to edit. Mixed charts created with `generate_chart` commonly
+retain a query-level time-column binding rather than a standalone A predicate;
+those charts are also refused after saving. This is a supported-saved-state edit,
+not a general date-range setter. Changing only `time_grain` preserves the saved
+time binding and both queries' windows.
+
+These same-type corrections also apply to `update_chart`: omitted XY/table native
+visualization variants remain saved, explicit Mixed left/right axis titles replace
+saved aliases, and XY filters-only edits retain temporal predicates. Changing an
+XY temporal column uses its existing window, when present, rather than adding a
+second predicate from the old binding; an explicit null clears the time binding.
+
+Both preview and save require Chart write capability, normal source visibility
+and datasource access; source editorship is not additionally required. Only table
+datasets and semantic views are supported, as for creation. Semantic overrides
+use the existing validation/reselection rules. The resulting chart type must be
+enabled, even for an exact copy of a disabled source type. Under an active
+dashboard scope, data previews (non-URL preview formats) are refused; Explore URL
+previews and saves are allowed. Follow the returned guidance rather than
+rebuilding a lossy copy or bypassing scope.
+
+Limitations:
+
+- Saving by key freezes preview settings, not data rows or the calendar
+  evaluation of relative ranges. A source change returns a warning and saves the
+  earlier snapshot; description/cache timeout are frozen but their independent
+  changes do not trigger this warning. Direct saves without a key read the source.
+- Keys are not single-use or idempotency tokens: repeated explicit saves can
+  create multiple copies. Cache reads use ordinary datasource/chart access,
+  without an extra cache-owner restriction; save-time creation checks still apply.
+- `generate_preview` controls output, not persistence. `save_chart` alone decides
+  whether to insert a new chart. Both flags may be false only when replaying a key.
+- URL is the full Mixed preview. Existing `ascii`, `table` and `vega_lite`
+  representations may show Query A only; rendering failures are reported in
+  `preview_errors` without undoing a successful save.
+- Direct save preserves `description` and `cache_timeout`, including zero/null.
+  Manual preview → Explore Save does not carry these model-only fields.
+- Saved query contexts are regenerated from final settings and bound to the new
+  chart, never copied from the source. Proven semantic selection versions travel
+  with every query. If a context cannot be derived reliably, the copy preserves
+  its settings but returns a warning and no `api_endpoints.data`. Re-save it in
+  Explore before using saved-data/report/CSV paths that require stored context.
+
+Copies require an enabled MCP chart plugin, just like chart creation. Native chart
+types without an MCP plugin cannot be copied, even when `config` is omitted.

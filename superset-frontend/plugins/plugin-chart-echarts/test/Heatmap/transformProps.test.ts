@@ -760,7 +760,7 @@ describe('Heatmap transformProps', () => {
     const chartProps = createChartProps({ showValues: true });
     const result = transformProps(chartProps as HeatmapChartProps);
 
-    const { label } = (result.echartOptions.series as any)[0];
+    const [{ label }] = result.echartOptions.series as any;
     // Roomy 800x600 tile: labels are shown and capped at the max font size.
     expect(label.show).toBe(true);
     expect(label.fontSize).toBeGreaterThan(0);

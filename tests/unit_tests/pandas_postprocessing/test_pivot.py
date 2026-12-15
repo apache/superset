@@ -259,7 +259,7 @@ def test_pivot_preserves_all_nan_metric_flat():
     Pivot with drop_missing_columns=True must not drop metric columns whose entries
     are all NaN. This prevents downstream post-processing (e.g. rename) from failing
     with "Referenced columns not available in DataFrame" when a Jinja metric
-    expression evaluates to NULL for every row (SC-100398).
+    expression evaluates to NULL for every row.
     """
     mock_df = DataFrame(
         {

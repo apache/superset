@@ -207,7 +207,21 @@ test('schema-less table selection submits a null schema', async () => {
   });
   fetchMock.post('glob:*/api/v1/dataset/', { id: 11 });
   render(<AddDataset />, { useRedux: true, useRouter: true });
-  await userEvent.click(await screen.findByText('Tables', { exact: true }));
+  // react-arborist remounts node content whenever the tree's renderer changes,
+  // which happens when the existing-datasets list resolves after the first
+  // paint. Re-query and click until the node is expanded, so the click never
+  // lands on a node detached by that late re-render.
+  await waitFor(async () => {
+    const tablesNode = screen
+      .getByText('Tables', { exact: true })
+      .closest('[role="treeitem"]');
+    if (tablesNode?.getAttribute('aria-expanded') !== 'true') {
+      await userEvent.click(screen.getByText('Tables', { exact: true }));
+    }
+    expect(
+      screen.getByText('Tables', { exact: true }).closest('[role="treeitem"]'),
+    ).toHaveAttribute('aria-expanded', 'true');
+  });
   await userEvent.click(await screen.findByText('orders', { exact: true }));
   await waitFor(() =>
     expect(screen.getAllByText('order_id').length).toBeGreaterThan(0),
