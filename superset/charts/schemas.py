@@ -2254,6 +2254,7 @@ class ChartGetResponseSchema(Schema):
             if (datasource_uuid := getattr(obj._display_datasource(), "uuid", None))
             else None
         ),
+        allow_none=True,
         metadata={"type": "string", "format": "uuid"},
     )
 
