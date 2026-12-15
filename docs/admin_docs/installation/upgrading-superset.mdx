@@ -48,6 +48,69 @@ While upgrading superset should not delete your charts and dashboards, we recomm
 practices and to backup your metadata database before upgrading. Before upgrading production, we
 recommend upgrading in a staging environment and upgrading production finally during off-peak usage.
 
+## Migrating Charts to Newer Chart Types
+
+The `superset migrate-viz` command rewrites saved charts from a legacy chart type to its
+replacement, and can revert them. Every type below except `table` is migrated automatically by
+`superset db upgrade` (and imported charts are migrated on import), so in practice the command is
+for the opt-in `table` migration, for charts that failed to migrate earlier, and for
+reverting.
+
+```bash
+# Migrate every chart of one type
+superset migrate-viz upgrade --viz_type table
+
+# Migrate specific charts by ID (repeat --id for more than one)
+superset migrate-viz upgrade --id 123 --id 456
+
+# Revert
+superset migrate-viz downgrade --viz_type table
+superset migrate-viz downgrade --id 123
+```
+
+Each subcommand needs either `--viz_type` (short form `-t`) or at least one `--id`. When both are
+given, `--viz_type` is used and the IDs are ignored. `superset migrate_viz` is accepted as well.
+
+| `--viz_type` | Migrates to |
+|---|---|
+| `area` | `echarts_area` |
+| `bar` | `echarts_timeseries_bar` |
+| `bubble` | `bubble_v2` |
+| `compare` | `echarts_timeseries_line` |
+| `dist_bar` | `echarts_timeseries_bar` |
+| `dual_line` | `mixed_timeseries` |
+| `heatmap` | `heatmap_v2` |
+| `histogram` | `histogram_v2` |
+| `line` | `echarts_timeseries_line` (or `echarts_timeseries_smooth` / `echarts_timeseries_step`, depending on the chart's line interpolation) |
+| `pivot_table` | `pivot_table_v2` |
+| `sankey` | `sankey_v2` |
+| `sunburst` | `sunburst_v2` |
+| `table` | `ag-grid-table` |
+| `treemap` | `treemap_v2` |
+
+How it behaves:
+
+- **Upgrade** selects charts whose current type is the source type, so charts that were already
+  migrated are left alone and the command is safe to rerun. Each migrated chart keeps a copy of
+  its original parameters (`form_data_bak`) and query context.
+- **Downgrade** restores that copy, and only for charts that still carry a backup made by the
+  same migration. Charts created directly in the newer type are not touched. `--viz_type line`
+  only reverts charts that are now `echarts_timeseries_line`; revert `line` charts that became
+  `echarts_timeseries_smooth` or `echarts_timeseries_step` with `--id`.
+- A chart that fails to migrate is logged and skipped; the rest of the run continues.
+- Back up the metadata database first, and try `--id` on a few charts before migrating a whole
+  type.
+
+### Table to Table V2 (AG Grid)
+
+Moving `table` charts to Table V2 (`ag-grid-table`) is opt-in: no database migration does it, so
+run `superset migrate-viz upgrade --viz_type table` when you're ready. Table V2 charts only render
+with the `AG_GRID_TABLE_ENABLED` [feature flag](/admin-docs/configuration/feature-flags) turned on,
+so enable it before migrating. With the flag on, importing a `table` chart also converts it, and
+the import keeps no backup, so `migrate-viz downgrade` can't revert it. Two differences to expect:
+Matrixify settings on a `table` chart are dropped, since Table V2 doesn't support them, and metric
+columns are placed after dimension columns.
+
 ## Breaking Changes
 
 For a detailed list of breaking changes and migration notes for each version, see

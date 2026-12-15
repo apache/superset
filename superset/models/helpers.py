@@ -211,6 +211,7 @@ from superset.utils.dates import (
     is_date_only_format,
     normalize_time_bound,
 )
+from superset.utils.jinja_blocks import strip_delimited
 from superset.utils.rls import (
     apply_rls,
     get_disallowed_tables,
@@ -4831,6 +4832,46 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             )
 
     @staticmethod
+    def _week_join_key(value: Any, time_grain: str) -> str:
+        """
+        Return the week join key for ``value`` under a Week grain.
+
+        The key is formatted from the value's grain bucket date, not the
+        value itself. ``%U``/``%W`` number the days before the year's
+        first Sunday/Monday as week 00 of the new year, but those days
+        belong to the previous year's last bucket (for week-starting
+        grains) or the new year's first bucket (for week-ending grains,
+        via the trailing Dec 29-31 days). Keying a shifted date directly
+        therefore produces a week-00 key that no bucket row ever carries,
+        and the year-boundary comparison value silently joins to nothing.
+        Bucket-aligned values are their own bucket date, so this only
+        changes keys in those boundary windows. The bucket step is done
+        on the wall-clock value so tz-aware timestamps key by calendar
+        day across DST transitions.
+        """
+        if time_grain == TimeGrain.WEEK_STARTING_SUNDAY:
+            fmt, delta = "%Y-W%U", -((value.weekday() - 6) % 7)
+        elif time_grain == TimeGrain.WEEK_ENDING_SATURDAY:
+            fmt, delta = "%Y-W%U", (5 - value.weekday()) % 7
+        elif time_grain == TimeGrain.WEEK_ENDING_SUNDAY:
+            fmt, delta = "%Y-W%W", (6 - value.weekday()) % 7
+        else:  # WEEK and WEEK_STARTING_MONDAY
+            fmt, delta = "%Y-W%W", -value.weekday()
+
+        # Bucket arithmetic must be wall-clock: on tz-aware values a
+        # timedelta counts 24-hour periods rather than calendar days, so
+        # a week containing a DST change lands an hour short and keys
+        # into the previous week.
+        naive = value.replace(tzinfo=None) if getattr(value, "tzinfo", None) else value
+        try:
+            bucket = naive + timedelta(days=delta)
+        except (OverflowError, ValueError):
+            # Bucket date is outside the representable range (e.g. the
+            # first days of year 1); keep the direct key for those values.
+            bucket = value
+        return bucket.strftime(fmt)
+
+    @staticmethod
     def generate_join_column(
         row: pd.Series,
         column_index: int,
@@ -4847,18 +4888,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 else:
                     value = value + DateOffset(**normalize_time_delta(time_offset))
 
-            if time_grain in (
-                TimeGrain.WEEK_STARTING_SUNDAY,
-                TimeGrain.WEEK_ENDING_SATURDAY,
-            ):
-                return value.strftime("%Y-W%U")
-
-            if time_grain in (
-                TimeGrain.WEEK,
-                TimeGrain.WEEK_STARTING_MONDAY,
-                TimeGrain.WEEK_ENDING_SUNDAY,
-            ):
-                return value.strftime("%Y-W%W")
+            if time_grain in WEEK_GRAINS:
+                return ExploreMixin._week_join_key(value, time_grain)
 
             if time_grain == TimeGrain.MONTH:
                 return value.strftime("%Y-%m")
@@ -5546,9 +5577,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         (fail-closed) outcome only reached when rendering is unavailable.
         """
         placeholder = ExploreMixin._declared_table_sentinel()
-        sql = re.sub(r"\{\{.*?\}\}", placeholder, sql, flags=re.DOTALL)
-        sql = re.sub(r"\{%.*?%\}", " ", sql, flags=re.DOTALL)
-        sql = re.sub(r"\{#.*?#\}", " ", sql, flags=re.DOTALL)
+        sql = strip_delimited(sql, "{{", "}}", placeholder)
+        sql = strip_delimited(sql, "{%", "%}", " ")
+        sql = strip_delimited(sql, "{#", "#}", " ")
         return sql
 
     def _render_declared_sql(self, raw_sql: str) -> Optional[str]:
