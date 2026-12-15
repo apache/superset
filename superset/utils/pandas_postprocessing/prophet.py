@@ -165,14 +165,20 @@ def prophet(  # pylint: disable=too-many-arguments  # noqa: C901
     # A series is forecastable when every present value is numeric; NULL
     # gaps are fine, since Prophet fits around missing ``y`` values.
     # Requiring all values to be non-null silently dropped any series with
-    # a single missing point. Non-numeric (dimension) columns are skipped:
-    # their present values coerce to NaN.
+    # a single missing point. At least two observed values are still
+    # required: Prophet rejects a frame with fewer than two non-NaN rows,
+    # and that rejection would abort the forecast for every other series.
+    # Non-numeric (dimension) columns are skipped: their present values
+    # coerce to NaN.
     series: list[tuple[str, pd.Series]] = []
     for column in df.columns:
         if column == index:
             continue
         numeric = pd.to_numeric(df[column], errors="coerce")
-        if numeric.notna().any() and not (numeric.isna() & df[column].notna()).any():
+        if (
+            numeric.notna().sum() >= 2
+            and not (numeric.isna() & df[column].notna()).any()
+        ):
             series.append((column, numeric))
     if not series:
         raise InvalidPostProcessingError(

@@ -493,3 +493,37 @@ def test_prophet_no_numeric_series_raises():
     )
     with pytest.raises(InvalidPostProcessingError, match="at least one numeric"):
         prophet(df=df, time_grain="P1M", periods=2, confidence_interval=0.9)
+
+
+def test_prophet_skips_series_with_single_value():
+    """A series with one observed value is skipped, not forecast.
+
+    Prophet needs at least two non-NaN rows and raises otherwise, which
+    would abort the forecast for every other series in the frame.
+    """
+    if find_spec("prophet") is None:
+        pytest.skip("prophet not installed")
+
+    df = pd.DataFrame(
+        {
+            DTTM_ALIAS: [datetime(2022, month, 1) for month in range(1, 13)],
+            "sales": [float(month) for month in range(12)],
+            "sparse": [None] * 11 + [5.0],
+        }
+    )
+    result = prophet(df=df, time_grain="P1M", periods=2, confidence_interval=0.9)
+
+    assert "sales__yhat" in result.columns
+    assert "sparse__yhat" not in result.columns
+
+
+def test_prophet_only_single_value_series_raises():
+    """When the only series has one observed value, raise the usual error."""
+    df = pd.DataFrame(
+        {
+            DTTM_ALIAS: [datetime(2022, month, 1) for month in range(1, 13)],
+            "sparse": [None] * 11 + [5.0],
+        }
+    )
+    with pytest.raises(InvalidPostProcessingError, match="at least one numeric"):
+        prophet(df=df, time_grain="P1M", periods=2, confidence_interval=0.9)
