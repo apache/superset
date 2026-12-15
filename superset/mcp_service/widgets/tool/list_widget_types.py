@@ -24,9 +24,9 @@ from typing import Any, Dict, List
 
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
+from superset.canvas.definition.registry import get_widget_types
 from superset.canvas.definition.schemas import DEFINITION_VERSION
 from superset.mcp_service.widgets.schemas import ListWidgetTypesResponse
-from superset.mcp_service.widgets.utils import registry
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +69,7 @@ def _list_widget_types_impl() -> List[Dict[str, Any]]:
             "requiredProps": _required_props(cls),
             "canvas": _canvas_facts(cls) or None,
         }
-        for cls in registry.values()
+        for cls in get_widget_types().values()
     ]
 
 

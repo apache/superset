@@ -44,6 +44,7 @@ from superset.widgets.controls import (
     parse_binding_filters,
     parse_time_range,
 )
+from superset.widgets.sandbox import BINDING_NAME
 
 # The query object spells equality differently from the binding.
 QUERY_OPERATOR = {"=": "=="}
@@ -83,6 +84,8 @@ class PlacementDataRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     runtime_filters: list[RuntimeFilter] = Field(default_factory=list, max_length=100)
+    binding: str | None = Field(default=None, pattern=BINDING_NAME)
+    widget_id: str | None = Field(default=None, max_length=36)
 
 
 @dataclass(frozen=True)

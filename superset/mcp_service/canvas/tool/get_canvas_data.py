@@ -45,6 +45,7 @@ from superset.mcp_service.canvas.tool.canvas_ops_common import (
     UNREAD_REASON,
 )
 from superset.utils import json
+from superset.widgets.sandbox import sandbox_enabled, SANDBOX_TYPE
 
 MAX_ROWS = 500
 MAX_WIDGETS = 50
@@ -107,7 +108,8 @@ def _load(
 def _widget_data(
     placement_id: str,
     widget_type: str | None,
-    props: dict[str, Any],
+    binding: dict[str, Any],
+    binding_name: str | None,
     title: str | None,
     max_rows: int,
     runtime_filters: list[RuntimeFilter] | None,
@@ -117,8 +119,10 @@ def _widget_data(
         "title": title,
         "widget_type": widget_type,
     }
+    if binding_name is not None:
+        entry["binding"] = binding_name
     try:
-        rows = run_binding(props["dataBinding"], runtime_filters).rows
+        rows = run_binding(binding, runtime_filters).rows
     except Exception as ex:  # pylint: disable=broad-except
         entry.update(query_error(ex))
         return entry
@@ -139,6 +143,15 @@ def _unread(
     return [
         {"placement_id": node_id, "widget_type": widget_type, "reason": UNREAD_REASON}
     ]
+
+
+def _bindings(widget_type: str | None, props: dict[str, Any]) -> dict[str | None, Any]:
+    if widget_type == SANDBOX_TYPE:
+        return dict(props.get("bindings", {})) if sandbox_enabled() else {}
+    binding = props.get("dataBinding")
+    if isinstance(binding, dict) and binding.get("datasetId"):
+        return {None: binding}
+    return {}
 
 
 def _get_canvas_data_impl(
@@ -173,23 +186,23 @@ def _get_canvas_data_impl(
             if (widget := widgets.get(widget_id)) is None:
                 continue
             widget_type, props = widget.widget_type, widget.props
-        binding = props.get("dataBinding")
-        if not isinstance(binding, dict) or not binding.get("datasetId"):
+        bindings = _bindings(widget_type, props)
+        if not bindings:
             unread.extend(_unread(node_id, node, widget_type))
-            continue
-        if len(entries) >= max_widgets:
-            skipped.append(node_id)
-            continue
-        entries.append(
-            _widget_data(
+        for name, binding in bindings.items():
+            if len(entries) >= max_widgets:
+                skipped.append(node_id)
+                break
+            entry = _widget_data(
                 node_id,
                 widget_type,
-                props,
+                binding,
+                name,
                 titles.get(node_id),
                 max_rows,
                 runtime_filters,
             )
-        )
+            entries.append(entry)
     result["widgets"] = entries
     _list(result, "skipped", skipped)
     _list(result, "unread", unread)
@@ -257,7 +270,8 @@ def get_canvas_data(
     title, row count, columns and up to ``max_rows`` rows (at most 500);
     rows are trimmed further, marked ``truncated``, to keep the response small.
     Placements without a query (containers, text, filters) are left out;
-    extension widgets with no ``dataBinding`` are listed in ``unread``.
+    Named HTML bindings each count as one query.
+    Extension widgets with no ``dataBinding`` are listed in ``unread``.
     ``placement_ids`` limits it to those placements; ``max_widgets`` (at most
     50) caps how many queries run, and the rest are listed in ``skipped``, as
     are widgets dropped to keep the response small. Each list shows at most

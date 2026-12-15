@@ -34,6 +34,7 @@ const Bar = styled.div`
 `;
 
 export interface CanvasToolbarProps {
+  children?: React.ReactNode;
   /** Whether this user may edit at all; the switch is theirs alone. */
   canEdit: boolean;
   /** Set while a draft is open. */
@@ -66,6 +67,7 @@ export default function CanvasToolbar({
   history,
   actions,
   starting = false,
+  children,
 }: CanvasToolbarProps) {
   const editing = Boolean(draftToken);
   // `open` as well as the chat itself: the button exists to open the
@@ -112,6 +114,7 @@ export default function CanvasToolbar({
 
   return (
     <Bar data-test="canvas-toolbar">
+      {children}
       {canEdit && !editing && (
         <Tooltip title={t('Edit canvas')} placement="bottom">
           <Button

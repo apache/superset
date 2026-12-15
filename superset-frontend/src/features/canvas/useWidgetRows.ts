@@ -24,6 +24,7 @@ import { LOG_ACTIONS_CANVAS_ERROR } from 'src/logger/LogUtils';
 import {
   DataBinding,
   fetchPlacementData,
+  grainedColumn,
   PlacementData,
   runtimeFilters,
 } from './echarts/chartData';
@@ -41,14 +42,6 @@ export interface WidgetRows extends PlacementData {
   error?: string;
   /** The binding's dataset as `<id>__table`, for opening it elsewhere. */
   datasource?: string;
-}
-
-/** The column the server groups by the grain: the first non-empty dimension. */
-function grainedColumn(binding: DataBinding | undefined) {
-  const column = binding?.dimensions?.find(Boolean);
-  return binding?.timeGrain && column
-    ? { column, grain: binding.timeGrain }
-    : undefined;
 }
 
 /** Restrict the shared normalizer to server responses and fixed transport errors. */

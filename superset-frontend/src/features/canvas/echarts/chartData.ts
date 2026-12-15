@@ -68,6 +68,14 @@ export interface DataBinding {
   orderBy?: { field: string; descending?: boolean }[];
 }
 
+/** The column the server groups by the grain: the first non-empty dimension. */
+export function grainedColumn(binding: DataBinding | undefined) {
+  const column = binding?.dimensions?.find(Boolean);
+  return binding?.timeGrain && column
+    ? { column, grain: binding.timeGrain }
+    : undefined;
+}
+
 /** The value a `filter.select` widget publishes to the widgets in its scope. */
 export interface SelectFilterValue {
   datasetId: number;
@@ -211,9 +219,11 @@ export async function fetchPlacementData({
   versionUuid,
   filters,
   grained,
+  namedBinding,
 }: {
   canvasId: number;
   placementId: string;
+  namedBinding?: { widgetId: string; name: string };
   draftToken?: string;
   /** Read the placement as this version saved it. */
   versionUuid?: string;
@@ -230,7 +240,13 @@ export async function fetchPlacementData({
       placementId,
     )}/data`,
     headers,
-    jsonPayload: { runtime_filters: filters },
+    jsonPayload: {
+      runtime_filters: filters,
+      ...(namedBinding && {
+        binding: namedBinding.name,
+        widget_id: namedBinding.widgetId,
+      }),
+    },
   });
   const dataset = json?.result?.datasets?.[0];
   const coltypes = dataset?.coltypes ?? {};

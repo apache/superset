@@ -69,6 +69,7 @@ from superset.canvas.definition.validation import (
     normalize_definition,
     pointer,
 )
+from superset.widgets.sandbox import require_sandbox_author, SANDBOX_TYPE
 
 
 class FieldGroup(str, Enum):
@@ -131,7 +132,9 @@ def current_props(
     return widget.normalize_control_values(upgraded)
 
 
-def bound_datasets(props: dict[str, Any]) -> dict[int, tuple[str, ...]]:
+def bound_datasets(
+    props: dict[str, Any], widget_type: str | None = None
+) -> dict[int, tuple[str, ...]]:
     """
     The datasets ``props`` query, by id, with where each is named.
 
@@ -140,7 +143,16 @@ def bound_datasets(props: dict[str, Any]) -> dict[int, tuple[str, ...]]:
     one through here would skip the access check for it.
     """
     bound: dict[int, tuple[str, ...]] = {}
-    for path, source in (((), props), (("dataBinding",), props.get("dataBinding"))):
+    sources: list[tuple[tuple[str, ...], Any]] = [
+        ((), props),
+        (("dataBinding",), props.get("dataBinding")),
+    ]
+    bindings = props.get("bindings")
+    if widget_type == SANDBOX_TYPE and isinstance(bindings, dict):
+        sources.extend(
+            (("bindings", name), binding) for name, binding in bindings.items()
+        )
+    for path, source in sources:
         value = source.get("datasetId") if isinstance(source, dict) else None
         if value is None:
             continue
@@ -172,7 +184,9 @@ def unreadable_datasets(dataset_ids: Iterable[int]) -> set[int]:
 
 
 def newly_unreadable(
-    props: dict[str, Any], previous: dict[str, Any] | None
+    props: dict[str, Any],
+    previous: dict[str, Any] | None,
+    widget_type: str | None = None,
 ) -> dict[int, tuple[str, ...]]:
     """
     Datasets ``props`` binds that the user can't read, unless only the title
@@ -183,7 +197,7 @@ def newly_unreadable(
     decides where the rows end up. Someone retitling a widget another editor
     bound doesn't need access to its dataset.
     """
-    bound = bound_datasets(props)
+    bound = bound_datasets(props, widget_type)
     if not bound or (
         previous is not None and _without_title(props) == _without_title(previous)
     ):
@@ -250,7 +264,9 @@ def entity_props(
         )
     upgraded = checked_props(widget, props, version)
     try:
-        denied = newly_unreadable(upgraded, previous)
+        if widget_type == SANDBOX_TYPE:
+            require_sandbox_author()
+        denied = newly_unreadable(upgraded, previous, widget_type)
     except ValueError as ex:
         raise WidgetContentError("props", {"/props": [str(ex)]}) from ex
     if denied:
@@ -522,7 +538,7 @@ class _Applier:
         if widget is None:
             raise ValueError(f"{op.id!r} does not hold a registered widget")
         props = current_props(widget, op.props, op.schema_version)
-        self.check_bindings(props, node.get("props"))
+        self.check_bindings(props, node.get("props"), widget.widget_type)
         node["props"] = props
         node["schemaVersion"] = widget.schema_version
         return AppliedOperation(logged, [Touch(op.id, FieldGroup.PROPS)])
@@ -540,7 +556,7 @@ class _Applier:
                 f"you may not change widget {widget_id!r}, which {op.id!r} holds"
             )
         props = current_props(widget, op.props, op.schema_version)
-        self.check_bindings(props, stored.props)
+        self.check_bindings(props, stored.props, stored.widget_type)
         self.pending[widget_id] = dataclasses.replace(
             stored, props=props, schema_version=widget.schema_version
         )
@@ -631,7 +647,7 @@ class _Applier:
             if widget is None:
                 raise ValueError(f"unknown widget {op.widget_type!r}")
             props = current_props(widget, op.props or {}, op.schema_version)
-            self.check_bindings(props, None)
+            self.check_bindings(props, None, op.widget_type)
             title = props.get("title")
             name = title if isinstance(title, str) and title.strip() else widget.name
             node: dict[str, Any]
@@ -662,6 +678,8 @@ class _Applier:
         else:
             assert op.widget_id is not None  # noqa: S101
             widget_type = self.resolver.widget_types({op.widget_id}).get(op.widget_id)
+            if widget_type == SANDBOX_TYPE:
+                require_sandbox_author()
             widget = self.widget_types.get(widget_type or "")
             name = widget.name if widget is not None else "widget"
             node = {"widgetId": op.widget_id}
@@ -679,8 +697,14 @@ class _Applier:
         return AppliedOperation({**logged, "id": node_id}, touched)
 
     @staticmethod
-    def check_bindings(props: dict[str, Any], previous: dict[str, Any] | None) -> None:
-        if denied := newly_unreadable(props, previous):
+    def check_bindings(
+        props: dict[str, Any],
+        previous: dict[str, Any] | None,
+        widget_type: str,
+    ) -> None:
+        if widget_type == SANDBOX_TYPE:
+            require_sandbox_author()
+        if denied := newly_unreadable(props, previous, widget_type):
             raise ValueError(
                 f"unknown dataset {min(denied)}, or no access to it",
             )

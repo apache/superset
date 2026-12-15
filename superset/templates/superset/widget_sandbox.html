@@ -1,0 +1,87 @@
+{#
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+-#}
+<!doctype html>
+<meta charset="utf-8">
+<script>
+(() => {
+  if (window === parent || window.origin !== 'null') return;
+
+  // Only the creating document owns this port. A subsequent navigation of
+  // the frame must never receive an outstanding query's response.
+  const { port1: port, port2 } = new MessageChannel();
+  const pending = new Map();
+  const subscribers = new Set();
+  let sequence = 0;
+  let context;
+  let filters;
+
+  function request(method, value) {
+    return new Promise((resolve, reject) => {
+      const id = ++sequence;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject({ code: 'timeout' });
+      }, 60000);
+      pending.set(id, { resolve, reject, timer });
+      port.postMessage({ id, method, value });
+    });
+  }
+
+  port.onmessage = ({ data }) => {
+    if (data.type === 'init' && !context) {
+      context = { ...data.context, capabilities: {{ capabilities | tojson }} };
+      filters = data.filters;
+      document.open();
+      window.supersetWidget = {
+        data: name => request('data', name),
+        context: () => context,
+        filters: {
+          subscribe(callback) {
+            subscribers.add(callback);
+            callback(filters);
+            return () => subscribers.delete(callback);
+          },
+          publish: value => request('filter', value),
+        },
+        ui: {
+          resize: height => request('resize', height),
+          openInternal: path => request('openInternal', path),
+        },
+      };
+      // The document is already sandboxed by both its HTTP policy and iframe.
+      document.write(data.source);
+      document.close();
+    } else if (data.type === 'filters') {
+      filters = data.filters;
+      subscribers.forEach(callback => callback(filters));
+    } else if (data.type === 'result') {
+      const call = pending.get(data.id);
+      if (!call) return;
+      pending.delete(data.id);
+      clearTimeout(call.timer);
+      if (data.error) call.reject(data.error);
+      else call.resolve(data.value);
+    }
+  };
+  // The parent serves this shell. Use its URL origin despite the opaque sandbox.
+  const shell = new URL(location.href);
+  const session = shell.searchParams.get('session');
+  parent.postMessage('superset.widget-bridge/1/' + session, shell.origin, [port2]);
+})();
+</script>

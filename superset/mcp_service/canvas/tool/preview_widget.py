@@ -53,6 +53,7 @@ from superset.mcp_service.canvas.tool.canvas_ops_common import (
 from superset.models.canvas import Canvas
 from superset.utils import json
 from superset.widgets.controls import FUNCTION_ALTERNATIVES, javascript_functions
+from superset.widgets.sandbox import sandbox_enabled, SANDBOX_TYPE, sandbox_warnings
 
 logger = logging.getLogger(__name__)
 
@@ -277,6 +278,12 @@ def _preview_widget_impl(
             }, None
         widget_type, props = widget.widget_type, widget.props
     result.update(placement_id=placement_id, widget_type=widget_type)
+    if widget_type == SANDBOX_TYPE and sandbox_enabled():
+        result["warnings"] = sandbox_warnings(props) + [
+            "Preview HTML in the Canvas draft. Use get_canvas_data for named bindings."
+        ]
+        result["rendered"] = False
+        return result, None
     if widget_type == "echarts" and (
         found := javascript_functions(props.get("echartsOptions"))
     ):

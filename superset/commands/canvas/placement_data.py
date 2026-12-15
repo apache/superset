@@ -32,6 +32,7 @@ from superset.commands.canvas.exceptions import (
     CanvasPlacementUnboundError,
 )
 from superset.daos.canvas import CanvasDAO
+from superset.widgets.sandbox import sandbox_enabled, SANDBOX_TYPE
 
 
 class GetPlacementDataCommand(BaseCommand):
@@ -49,12 +50,16 @@ class GetPlacementDataCommand(BaseCommand):
         runtime_filters: list[RuntimeFilter],
         draft_token: str | None = None,
         version_uuid: UUID | None = None,
+        binding_name: str | None = None,
+        widget_id: str | None = None,
     ) -> None:
         self._id_or_uuid = id_or_uuid
         self._placement_id = placement_id
         self._runtime_filters = runtime_filters
         self._draft_token = draft_token
         self._version_uuid = version_uuid
+        self._binding_name = binding_name
+        self._widget_id = widget_id
         self._binding: dict[str, Any] = {}
 
     def run(self) -> PlacementData:
@@ -83,10 +88,21 @@ class GetPlacementDataCommand(BaseCommand):
         if node is None:
             raise CanvasPlacementNotFoundError()
         props = node.get("props") or {}
+        widget = None
         if widget_id := node.get("widgetId"):
             widget = resolver.widgets({widget_id}).get(widget_id)
             props = widget.props if widget is not None else {}
-        binding = props.get("dataBinding")
+        if self._binding_name is not None:
+            if (
+                widget is None
+                or widget_id != self._widget_id
+                or widget.widget_type != SANDBOX_TYPE
+                or not sandbox_enabled()
+            ):
+                raise CanvasPlacementUnboundError()
+            binding = props.get("bindings", {}).get(self._binding_name)
+        else:
+            binding = props.get("dataBinding")
         if not isinstance(binding, dict) or not isinstance(
             binding.get("datasetId"), int
         ):

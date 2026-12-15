@@ -25,10 +25,11 @@ from flask_appbuilder.hooks import before_request
 from flask_babel import gettext as _
 
 from superset import is_feature_enabled
+from superset.canvas.definition.registry import get_widget_types
 from superset.extensions import event_logger
 from superset.utils import json
 from superset.views.base_api import BaseSupersetApi, statsd_metrics
-from superset.widgets.registry import registry
+from superset.widgets.sandbox import SANDBOX_TYPE, sandbox_warnings
 from superset.widgets.schema_tools import get_subtrees, SchemaPathError
 
 logger = logging.getLogger(__name__)
@@ -93,7 +94,7 @@ class WidgetControlsRestApi(BaseSupersetApi):
         """
         result = [
             {"id": cls.widget_type, "name": cls.name, "description": cls.description}
-            for cls in registry.values()
+            for cls in get_widget_types().values()
         ]
         return self.response(200, result=result)
 
@@ -182,7 +183,7 @@ class WidgetControlsRestApi(BaseSupersetApi):
             404:
               $ref: '#/components/responses/404'
         """
-        widget = registry.get(widget_type)
+        widget = get_widget_types().get(widget_type)
         if widget is None:
             return self.response_404()
         # GET carries no body (and no CSRF); tolerate a missing/non-JSON body so
@@ -303,7 +304,7 @@ class WidgetControlsRestApi(BaseSupersetApi):
             404:
               $ref: '#/components/responses/404'
         """
-        widget = registry.get(widget_type)
+        widget = get_widget_types().get(widget_type)
         if widget is None:
             return self.response_404()
         body = request.get_json(silent=True) or {}
@@ -319,4 +320,7 @@ class WidgetControlsRestApi(BaseSupersetApi):
             if control_values is not None
             else None
         )
-        return self.response(200, result={"errors": [], "values": values})
+        result: dict[str, Any] = {"errors": [], "values": values}
+        if widget_type == SANDBOX_TYPE and values:
+            result["warnings"] = sandbox_warnings(values)
+        return self.response(200, result=result)

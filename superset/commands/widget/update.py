@@ -36,6 +36,7 @@ from superset.daos.widget import WidgetDAO
 from superset.exceptions import SupersetSecurityException
 from superset.utils.decorators import on_error, transaction
 from superset.widgets.models import Widget
+from superset.widgets.sandbox import require_sandbox_author, SANDBOX_TYPE
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,12 @@ class UpdateWidgetCommand(UpdateMixin, BaseCommand):
     def _validate_props(self, model: Widget, exceptions: list[ValidationError]) -> None:
         if "props" not in self._properties and "schema_version" not in self._properties:
             return
+        if model.widget_type == SANDBOX_TYPE:
+            try:
+                require_sandbox_author()
+            except ValueError as ex:
+                raise WidgetForbiddenError() from ex
+
         try:
             props, version = entity_props(
                 model.widget_type,

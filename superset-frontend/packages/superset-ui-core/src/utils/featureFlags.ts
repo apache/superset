@@ -32,6 +32,7 @@ export enum FeatureFlag {
   AlertReportsRetry = 'ALERT_REPORTS_RETRY',
   AllowFullCsvExport = 'ALLOW_FULL_CSV_EXPORT',
   Canvas = 'CANVAS',
+  SandboxedWidgets = 'SANDBOXED_WIDGETS',
   ChartPluginsExperimental = 'CHART_PLUGINS_EXPERIMENTAL',
   ConfirmDashboardDiff = 'CONFIRM_DASHBOARD_DIFF',
   CssTemplates = 'CSS_TEMPLATES',

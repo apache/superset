@@ -196,6 +196,7 @@ class PreviewWidgetResponse(_Compact):
 
 class CanvasWidgetData(_Compact):
     placement_id: str
+    binding: str | None = None
     title: str | None = Field(
         default=None, description="The title shown above the placement."
     )
@@ -226,7 +227,7 @@ class GetCanvasDataResponse(_Compact):
     url: str | None = None
     widgets: list[CanvasWidgetData] = Field(
         default_factory=list,
-        description="One entry per placement with a query, in layout order.",
+        description="One entry per query in layout order, including named bindings.",
     )
     skipped: list[str] | None = Field(
         default=None,

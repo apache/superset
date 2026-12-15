@@ -32,6 +32,7 @@ from superset.canvas.definition.ops import (
     AppliedOperation,
     apply_operations,
     checked_props,
+    entity_props,
     FieldGroup,
     named_touches,
     OperationError,
@@ -67,6 +68,7 @@ from superset.utils import json
 from superset.utils.core import get_user_id
 from superset.utils.decorators import on_error, transaction
 from superset.widgets.models import Widget
+from superset.widgets.sandbox import SANDBOX_TYPE
 
 logger = logging.getLogger(__name__)
 
@@ -324,7 +326,9 @@ class ApplyCanvasOperationsCommand(BaseCommand):
             )
 
 
-def checked_widgets(pending: dict[str, StoredWidget]) -> dict[str, StoredWidget]:
+def checked_widgets(
+    pending: dict[str, StoredWidget], rows: dict[str, Widget]
+) -> dict[str, StoredWidget]:
     """
     ``pending`` with each widget's props at its type's current schema version,
     as its type's own ``validate_control_values`` accepts them, or
@@ -342,7 +346,25 @@ def checked_widgets(pending: dict[str, StoredWidget]) -> dict[str, StoredWidget]
                     "widget_type",
                     {"/widgetType": [f"unknown widget {stored.widget_type!r}"]},
                 )
-            props = checked_props(widget, stored.props, stored.schema_version)
+            row = rows.get(widget_id)
+            # A rename leaves both the document and its bindings untouched.
+            # Draft edits are saved without replaying set_props, so recheck
+            # the author's grants here for every content write.
+            if stored.widget_type == SANDBOX_TYPE and (
+                row is None
+                or row.props != stored.props
+                or row.schema_version != stored.schema_version
+                or stored.schema_version != widget.schema_version
+            ):
+                props, _ = entity_props(
+                    stored.widget_type,
+                    stored.props,
+                    stored.schema_version,
+                    widget_types,
+                    previous=row.props if row is not None else None,
+                )
+            else:
+                props = checked_props(widget, stored.props, stored.schema_version)
         except WidgetContentError as ex:
             issues += [
                 Issue(pointer("widgets", widget_id) + path, message)
@@ -400,7 +422,7 @@ def save_widgets(
         )
     updated: list[str] = []
     changes: list[AppliedOperation] = []
-    for widget_id, widget in checked_widgets(pending).items():
+    for widget_id, widget in checked_widgets(pending, rows).items():
         if widget.revision is None:
             db.session.add(
                 Widget(

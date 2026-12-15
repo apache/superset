@@ -18803,6 +18803,10 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "binding": {
+                    "description": "Name of a stored sandboxed HTML binding",
+                    "type": "string"
+                  },
                   "runtime_filters": {
                     "items": {
                       "oneOf": [
@@ -18839,6 +18843,10 @@
                       "type": "object"
                     },
                     "type": "array"
+                  },
+                  "widget_id": {
+                    "description": "Expected widget UUID for a named binding",
+                    "type": "string"
                   }
                 },
                 "type": "object"
@@ -18915,6 +18923,40 @@
           }
         ],
         "summary": "Get a placement's data",
+        "tags": [
+          "Canvases"
+        ]
+      }
+    },
+    "/api/v1/canvas/{id_or_uuid}/sandbox": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id_or_uuid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sandboxed HTML bridge document"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Get the Canvas HTML sandbox",
         "tags": [
           "Canvases"
         ]

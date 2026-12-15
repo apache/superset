@@ -158,6 +158,7 @@ export interface CanvasDefinitionResult {
   widgets?: Record<string, StoredWidget>;
   /** Whether the current user may apply operations to this canvas. */
   canEdit: boolean;
+  canWriteSandbox?: boolean;
   /**
    * Whether the draft has a step to go back to, or one to put back. Only a
    * draft has history, so these are absent on the published canvas.

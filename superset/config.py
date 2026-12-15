@@ -791,6 +791,10 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # instances (SIPs: apache/superset#44989 and apache/superset#44875)
     # @lifecycle: development
     "CANVAS": False,
+    # Allows explicitly authorized authors to add sandboxed HTML to Canvas.
+    # Requires CANVAS. Only grant authoring to trusted users.
+    # @lifecycle: development
+    "SANDBOXED_WIDGETS": False,
     # Enables experimental chart plugins
     # @lifecycle: development
     "CHART_PLUGINS_EXPERIMENTAL": False,
@@ -1438,6 +1442,8 @@ THEME_DEFAULT_MODE: Literal["default", "dark", "system"] = "system"
 # ``<url>/render/echarts`` and expects ``{"png": <base64>, "option": {...},
 # "warnings": [...]}`` back.
 CANVAS_WIDGET_RENDERER_URL: str | None = None
+
+SANDBOXED_WIDGET_MAX_SOURCE_BYTES = 512 * 1024
 
 # Canvas drafts expire after this long without a write. They are kept in the
 # Explore form-data cache (EXPLORE_FORM_DATA_CACHE_CONFIG), so a cache that
