@@ -303,7 +303,7 @@ key through the dashboard's authorized permalink load path.
 
 Live browser updates require `WEBSOCKET_ENABLE = True`, a configured
 `DISTRIBUTED_COORDINATION_CONFIG` backend, a running `superset-websocket`
-server, and a strong, non-default `WEBSOCKET_JWT_SECRET` of at least 32 bytes.
+server, and a strong, non-default `WEBSOCKET_JWT_SECRET` of at least 32 characters.
 `WEBSOCKET_URL` must also point at a `ws://`/`wss://` endpoint the browser can
 reach. Its default, `ws://127.0.0.1:8080/`, resolves to the browser's own
 loopback, so a remote deployment that leaves it unchanged has every
@@ -312,7 +312,8 @@ The browser user also needs
 `can_read` on `Realtime`. With the default configuration the realtime half
 is inert, but the tool still creates and returns a permalink URL.
 The MCP process and websocket transport must use the same
-`REALTIME_CHANNEL_PREFIX`. This publisher does not require the Global Task
+`REALTIME_CHANNEL_PREFIX` (see
+[Channel prefix](/admin-docs/configuration/async-chart-queries#channel-prefix)). This publisher does not require the Global Task
 Framework feature flag.
 
 The response's `live_update_pushed` field reports publication success, not
@@ -449,6 +450,14 @@ support ([#44169](https://github.com/apache/superset/pull/44169)). MCP delegates
 writes to the existing chart commands and does not bypass that prerequisite or
 chart edit permissions. Link generation alone does not establish that a chart
 was saved or that a provider query executed successfully.
+
+## Chart cache performance
+
+`get_chart_performance` (`read` on `Chart`, read-only, runs no chart query)
+returns the effective data cache timeout of a chart and where it is set
+(`chart`, `dataset` for the dataset's own timeout or its database's,
+`DATA_CACHE_CONFIG` or `CACHE_DEFAULT_TIMEOUT`) and the `DATA_CACHE_CONFIG`
+cache type. It reads the same fallback chain as the chart data query path.
 
 ## Canvas authoring and recovery
 
@@ -749,14 +758,73 @@ The resolved value must match a `username` in the Superset `ab_user` table.
 
 #### Scoped access
 
-Require specific scopes in the JWT to limit what MCP operations a token can perform:
+Require specific scopes in the JWT for a token to be accepted at all:
 
 ```python
 # superset_config.py
-MCP_REQUIRED_SCOPES = ["mcp:read", "mcp:write"]
+MCP_REQUIRED_SCOPES = ["superset:read"]
 ```
 
-Only tokens that include **all** required scopes are accepted.
+Only tokens that include **all** required scopes are accepted. Every scope on an accepted token
+also counts toward the per-tool checks below, so a required scope that is not a `superset:`
+scope (for example one your identity provider insists on) belongs in `MCP_IGNORED_SCOPES` too.
+
+With `superset:read` required, as above, every accepted token carries the general read scope, so
+resource scopes no longer narrow what it can read, and a token that carries only resource scopes
+(such as the `superset:dashboard:read` token in the next section) is refused.
+
+When JWT authentication is on (`MCP_AUTH_ENABLED = True`), API keys are checked against
+`MCP_REQUIRED_SCOPES` too: a key whose stored scopes don't include all of the required scopes,
+including a key with no scopes, is refused with HTTP 403.
+
+#### Token scopes and tool access
+
+When an accepted token carries scopes, each tool call needs **both** the user's role
+permission and a matching scope. The scope can be the general one for the tool's action, or
+one for the tool's resource. With `MCP_RBAC_ENABLED = False`, role permissions aren't checked
+and the scope alone decides:
+
+| Tool action | General scope | Resource scope |
+| ----------- | ------------- | -------------- |
+| Read (`read`, `get`) | `superset:read` | `superset:<resource>:read` |
+| Write (`write`, `update`, `delete`) | `superset:write` | `superset:<resource>:write` |
+| SQL Lab (`execute_sql_query`: `execute_sql`, `get_chart_sql`) | `superset:write` | `superset:sqllab:write` |
+
+`<resource>` is one of `annotation`, `chart`, `dashboard`, `database`, `dataset`, `explore`,
+`query`, `report`, `role`, `rls`, `savedquery`, `sqllab`, `tag`, `task`, `theme` or `user`.
+Canvas and widget tools, and tools with no permission class (such as `health_check`,
+`get_instance_info`, `find_users` and `get_schema`), accept only the general scope.
+For example, a token with `superset:dashboard:read` can call read tools on dashboards but not on
+charts, and a token with only `superset:read` can't run SQL. `superset:write` does not include
+read access; give a token that should do both `superset:read` and `superset:write`.
+
+- A scoped token is refused for a tool whose permission maps to no scope.
+- Tools a token can't call are also left out of the tool list it sees.
+- A token that carries **no** scopes is checked against role permissions only. So is a token
+  whose scopes are all listed in `MCP_IGNORED_SCOPES`, which is meant for scopes an identity
+  provider adds on its own:
+
+  ```python
+  # superset_config.py
+  MCP_IGNORED_SCOPES = {"openid", "profile", "email", "offline_access"}
+  ```
+
+- API keys follow the same per-tool rules with the scopes stored on each key. When JWT
+  authentication is on, a key must also carry every scope in `MCP_REQUIRED_SCOPES` (see
+  [Scoped access](#scoped-access)).
+
+#### Unsigned tokens
+
+Tokens whose header has `"alg": "none"` (unsigned) are always refused, whatever
+`MCP_JWT_ALGORITHM` is set to.
+
+#### Trusting more than one issuer
+
+When `MCP_JWT_ISSUER` lists more than one issuer, `MCP_USER_RESOLVER` must be set: without it
+JWT requests are refused with `MCPAuthConfigError`, and with the default auth factory (no
+`MCP_AUTH_FACTORY`) the MCP server also refuses to start, because the default resolver maps
+tokens from different issuers that carry the same username or email to the same Superset user. The resolver you supply should build its result from the token's `iss` claim
+as well as the user claim.
 
 ### Custom Auth Provider
 
@@ -2016,7 +2084,7 @@ including an explicit clear.
 - **Enable JWT authentication** for any internet-facing deployment
 - **RBAC enforcement** -- The MCP server respects Superset's role-based access control. Users can only access data their roles permit
 - **Secrets management** -- Store `MCP_JWT_SECRET`, database credentials, and API keys in environment variables or a secrets manager, never in config files committed to version control
-- **Scoped tokens** -- Use `MCP_REQUIRED_SCOPES` to limit what operations a token can perform
+- **Scoped tokens** -- Issue tokens with `superset:` scopes to limit what each one can do (see [Token scopes and tool access](#token-scopes-and-tool-access)); `MCP_REQUIRED_SCOPES` only sets the scopes every token must carry to be accepted
 - **Network isolation** -- In Kubernetes, restrict MCP pod network policies to only allow traffic from your AI client endpoints
 - Review the **[Security documentation](/developer-docs/extensions/security)** for additional extension security guidance
 
@@ -3049,9 +3117,31 @@ left and right axis titles, respectively—not Query A/B titles. Series axis
 assignments are independent. Omitted titles retain their saved values; explicit
 titles, empty strings and null clears replace stale native aliases.
 
-Use exact metric names from the source dataset. Preserve untouched adhoc metrics'
-expressions, aggregates, labels and label provenance. Omit unchanged optional
-controls to retain comparisons (including YoY and percentage comparison), custom
+For `new` with `saved_metric: true` (also supported in chart configs), use a
+technical metric name or an unambiguous display name (`verbose_name`) from the
+source dataset or semantic view. Names are stripped of surrounding whitespace
+before resolution. Exact technical spelling wins, even over another metric's
+display name. Otherwise, matching ignores case across both technical and display
+names; multiple matches return an error listing canonical candidates. The stored
+metric remains the canonical technical name, not an adhoc expression. `old` still
+requires the exact effective name/label from the chart. Saved-metric display names
+also work in Mixed Query B limit metrics, Table and XY saved-metric sorts, and
+Bullet metric ordering. On datasets, a bare XY sort can use an unambiguous display
+name. On semantic views, set `saved_metric: true` on the sort reference.
+Selecting the same metric by both its technical and display name produces a
+duplicate output; validation rejects it before saving. The shared normalization-error
+response uses `VALIDATION_ERROR` for schema revalidation failures and
+`CHART_NORMALIZATION_ERROR` for other normalization failures.
+
+`list_metrics` searches technical names, display names and descriptions, returning
+both the canonical `name` and `verbose_name`. Progressive `get_dataset_info`
+metric search includes display names and returns `metric_name` alongside
+`verbose_name`. Both metric searches trim surrounding whitespace; a blank search
+is treated as absent. Discovery can list multiple matches; it does not select one.
+
+Preserve the expressions, aggregates, labels and label provenance of untouched
+adhoc metrics. Omit unchanged optional controls to retain comparisons (including
+YoY and percentage comparison), custom
 time ranges, filters and formatting. A supplied grouping or predicate replaces
 its whole role family, including legacy aliases; an explicit empty list clears
 that role. For Mixed charts, native `adhoc_filters_b` replaces all Query B filters,

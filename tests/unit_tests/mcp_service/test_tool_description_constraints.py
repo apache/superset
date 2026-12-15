@@ -741,7 +741,7 @@ async def test_archive_guidance_in_tool_discovery(kind: str) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "name",
-    ["delete_chart", "restore_chart", "update_chart", "get_chart_info", "list_charts"],
+    ["delete_chart", "restore_chart", "get_chart_info", "list_charts"],
 )
 async def test_chart_discovery_explains_dashboard_tile_titles(name: str) -> None:
     """Point clients from a dashboard-only title to the underlying chart ID."""

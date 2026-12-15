@@ -944,9 +944,10 @@ class ColumnRef(UnknownFieldCheckMixin, OmittedMeansUnchanged):
     ) = Field(None, description="SQL aggregate function")
     saved_metric: bool = Field(
         False,
-        description="If true, 'name' refers to a saved metric from the dataset "
-        "(use get_dataset_info to see available metrics). "
-        "When set, 'aggregate' is ignored.",
+        description="If true, 'name' is a saved metric's exact technical name or "
+        "unique trimmed, case-insensitive technical/display name. "
+        "When set, 'aggregate' is ignored. "
+        "Discover with get_dataset_info or list_metrics.",
     )
     sql_expression: str | None = Field(
         None,
@@ -1021,7 +1022,10 @@ class ColumnRef(UnknownFieldCheckMixin, OmittedMeansUnchanged):
         if not isinstance(v, str):
             return v
         return sanitize_user_input(
-            v, "Column name", max_length=255, check_sql_keywords=True
+            v,
+            "Column name",
+            max_length=255,
+            check_sql_keywords=True,
         )
 
     @field_validator("label", mode="before")
@@ -6879,7 +6883,7 @@ class UpdateChartRequest(
 
     identifier: int | str = Field(
         ...,
-        description="Chart ID or UUID. " + _DASHBOARD_TILE_HINT,
+        description="Chart ID or UUID",
         validation_alias=AliasChoices("identifier", "id", "chart_id"),
     )
     config: Annotated[
@@ -7520,6 +7524,35 @@ class GetChartSqlRequest(BaseModel):
                 "At least one of 'identifier' or 'form_data_key' must be provided."
             )
         return self
+
+
+class GetChartPerformanceRequest(BaseModel):
+    """Request schema for get_chart_performance."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    identifier: int | str = Field(
+        ...,
+        description="Chart identifier - numeric ID or UUID string.",
+        validation_alias=AliasChoices("identifier", "id", "chart_id"),
+    )
+
+
+class ChartPerformance(BaseModel):
+    """Data cache settings of a chart."""
+
+    chart_id: int = Field(..., description="Chart ID")
+    chart_name: str | None = Field(None, description="Chart name")
+    cache_timeout: int = Field(..., description="Effective data cache timeout (s)")
+    cache_timeout_source: str = Field(
+        ...,
+        description=(
+            "Where the timeout comes from: chart, dataset (its own timeout or "
+            "its database's), DATA_CACHE_CONFIG or CACHE_DEFAULT_TIMEOUT"
+        ),
+    )
+    cache_backend: str = Field(..., description="DATA_CACHE_CONFIG CACHE_TYPE")
+    notes: list[str] = Field(default_factory=list, description="Caveats")
 
 
 class ChartSql(BaseModel):

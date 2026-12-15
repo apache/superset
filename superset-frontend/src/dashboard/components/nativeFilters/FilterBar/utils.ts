@@ -299,7 +299,7 @@ export const getFilterBarTestId = testWithId(FILTER_BAR_TEST_ID);
  * Reduce a chart-customization target to just its datasource binding, dropping
  * the selected column(s) on a "clear all". The datasourceType MUST survive the
  * clear: dropping it would silently rebind a semantic view to the regular
- * dataset that shares its numeric id on the next resolution (sc-111089). Absent
+ * dataset that shares its numeric id on the next resolution. Absent
  * type is omitted rather than emitted as undefined, matching a regular dataset.
  */
 export const clearedCustomizationTarget = (
