@@ -2826,16 +2826,13 @@ def test_jinja2_template_syntax_error_handling(mocker: MockerFixture) -> None:
     assert len(exception.errors) == 1
     error = exception.errors[0]
 
-    # Verify error message contains helpful guidance
     assert "Jinja2 template error" in error.message
     assert "TemplateSyntaxError" in error.message
     assert "expected token" in error.message
 
-    # Verify error type and status
     assert error.error_type == SupersetErrorType.GENERIC_COMMAND_ERROR
     assert exception.status == 422
 
-    # Verify extra data includes template snippet
     assert "template" in error.extra
     assert error.extra["template"][:50] == template[:50]
 

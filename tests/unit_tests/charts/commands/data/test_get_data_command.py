@@ -73,7 +73,6 @@ def test_query_result_type_allows_validation_error_payload() -> None:
     # Should NOT raise - this is the key assertion for the regression test
     result = command.run()
 
-    # Verify error is passed through in the response
     assert result["queries"][0]["error"] == "Missing temporal column"
     assert result["queries"][0]["language"] == "sql"
     assert "query" not in result["queries"][0]  # No SQL for validation errors
@@ -230,15 +229,12 @@ def test_query_result_type_with_multiple_queries_and_mixed_results() -> None:
     # Should return all queries without raising
     result = command.run()
 
-    # Verify first query succeeded
     assert result["queries"][0]["query"] == "SELECT * FROM table1"
     assert "error" not in result["queries"][0]
 
-    # Verify second query has error
     assert result["queries"][1]["error"] == "Missing required field"
     assert "query" not in result["queries"][1]
 
-    # Verify third query succeeded
     assert result["queries"][2]["query"] == "SELECT * FROM table2"
     assert "error" not in result["queries"][2]
 
