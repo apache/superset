@@ -451,6 +451,14 @@ writes to the existing chart commands and does not bypass that prerequisite or
 chart edit permissions. Link generation alone does not establish that a chart
 was saved or that a provider query executed successfully.
 
+## Chart cache performance
+
+`get_chart_performance` (`read` on `Chart`, read-only, runs no chart query)
+returns the effective data cache timeout of a chart and where it is set
+(`chart`, `dataset` for the dataset's own timeout or its database's,
+`DATA_CACHE_CONFIG` or `CACHE_DEFAULT_TIMEOUT`) and the `DATA_CACHE_CONFIG`
+cache type. It reads the same fallback chain as the chart data query path.
+
 ## Canvas authoring and recovery
 
 Canvas tools require the `CANVAS` feature flag and the caller's Canvas permissions.
