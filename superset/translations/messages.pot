@@ -1940,6 +1940,9 @@ msgstr ""
 msgid "All time"
 msgstr ""
 
+msgid "All users"
+msgstr ""
+
 msgid "Allow CREATE TABLE AS"
 msgstr ""
 
@@ -10852,6 +10855,9 @@ msgid "No value transform is set on %(mapped)s, so nothing is mirrored yet and q
 msgstr ""
 
 msgid "No value transform is set, so no filter will be mirrored onto the partition column."
+msgstr ""
+
+msgid "No viewers are defined, so this is accessible to all users with appropriate datasource permissions."
 msgstr ""
 
 msgid "No views provided"
