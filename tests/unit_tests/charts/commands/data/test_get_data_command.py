@@ -481,17 +481,10 @@ def test_mssql_resource_governor_error_is_a_failed_query_not_a_500(
 ) -> None:
     """
     SQL Server error 10928 ("The request limit for the database is %d and
-    has been reached") means the customer's own Azure SQL/Synapse resource
-    governor rejected a connection -- a capacity condition on their side, not
-    a Superset bug.
-
-    pymssql's C extension raises this directly from SQLAlchemy's pool-level
-    rollback-on-checkin (``Pool._reset`` -> ``Dialect.do_rollback``), which
-    calls the DBAPI connection's ``rollback()`` without going through
-    ``Connection.execute()`` -- so, unlike the ``OperationalError`` case
-    above, it is never wrapped into a ``sqlalchemy.exc.SQLAlchemyError`` and
-    would otherwise escape the existing ``except SQLAlchemyError`` handling
-    as an unhandled 500 (Sentry SUPERSET-PYTHON-1CM2/1CM1).
+    has been reached") means the database's own resource governor rejected
+    a connection, a capacity limit on the database side, not a Superset bug.
+    pymssql raises it unwrapped, so it would otherwise escape the existing
+    ``except SQLAlchemyError`` handling as an unhandled 500.
     """
 
     class FakeMssqlDriverError(Exception):
@@ -549,3 +542,12 @@ def test_unrecognized_non_sqlalchemy_error_still_propagates(entry: str) -> None:
 
     with pytest.raises(SomeOtherDriverError):
         getattr(ChartDataCommand(mock_query_context), entry)()
+
+
+@pytest.mark.parametrize("entry", ["run", "execute"])
+def test_resource_limit_text_from_another_driver_propagates(entry: str) -> None:
+    error = RuntimeError("The request limit for the database is 400 (10928)")
+    ctx = Mock(spec=QueryContext)
+    ctx.get_payload.side_effect = ctx.get_payload_result.side_effect = error
+    with pytest.raises(RuntimeError):
+        getattr(ChartDataCommand(ctx), entry)()

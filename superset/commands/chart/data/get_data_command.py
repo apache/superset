@@ -67,29 +67,25 @@ class ChartDataCommand(BaseCommand):
     @staticmethod
     def _is_mssql_resource_governor_error(ex: Exception) -> bool:
         """
-        Recognize SQL Server error 10928: the customer's own Azure SQL/Synapse
-        resource governor rejected a connection because *their* database hit
-        its configured request limit.
+        Recognize SQL Server error 10928: the database's own resource governor
+        rejected a connection because it hit its configured request limit.
 
-        This is raised by pymssql's C extension (``_mssql``/``pymssql``) while
-        SQLAlchemy's connection pool performs a rollback-on-checkin
-        (``Pool._reset`` -> ``Dialect.do_rollback``), which calls the DBAPI
-        connection's ``rollback()`` directly rather than through
-        ``Connection.execute()``. That path is never wrapped into a
-        ``sqlalchemy.exc.SQLAlchemyError``/``DBAPIError``, so it would
-        otherwise propagate past the ``SQLAlchemyError`` handling above as an
-        unhandled 500. It's a customer-side capacity condition (their own
-        resource-governor cap), not a Superset bug, so it's deliberately not
-        matched via a hard ``import pymssql`` -- that driver is an optional
-        extra -- and instead by class module + the well-known SQL Server
-        error text, mirroring ``PrestoEngineSpec``'s driver-exception checks
-        by ``type(ex).__name__``.
+        pymssql's ``rollback()`` re-raises its own ``_mssql`` exception, which
+        is not a DBAPI ``Error``, so SQLAlchemy passes it through unwrapped from
+        ``Connection._rollback_impl`` and ``first_connect`` (a rollback-on-checkin
+        in ``Pool._reset`` is only logged by the pool). It would otherwise
+        propagate past the ``SQLAlchemyError`` handling above as an unhandled
+        500. It's matched by class module and error number rather than a hard
+        ``import pymssql``, since that driver is an optional extra.
         """
         module_root = type(ex).__module__.split(".", 1)[0]
         if module_root not in ("pymssql", "_mssql"):
             return False
-        message = str(ex)
-        return "10928" in message or "request limit for the database" in message
+        code = getattr(ex, "number", None)
+        if not code and ex.args:
+            first = ex.args[0]
+            code = first[0] if isinstance(first, tuple) and first else first
+        return code == 10928 or "request limit for the database" in str(ex)
 
     def run(self, **kwargs: Any) -> dict[str, Any]:
         # caching is handled in query_context.get_df_payload
@@ -109,8 +105,7 @@ class ChartDataCommand(BaseCommand):
                 raise
             logger.warning(
                 "MSSQL resource governor rejected a connection (error 10928); "
-                "this is a customer-side database capacity limit, not a "
-                "Superset error: %s",
+                "the database hit its own request limit, not a Superset error: %s",
                 ex,
             )
             raise self._query_failed(ex) from ex
@@ -145,8 +140,7 @@ class ChartDataCommand(BaseCommand):
                 raise
             logger.warning(
                 "MSSQL resource governor rejected a connection (error 10928); "
-                "this is a customer-side database capacity limit, not a "
-                "Superset error: %s",
+                "the database hit its own request limit, not a Superset error: %s",
                 ex,
             )
             raise self._query_failed(ex) from ex
