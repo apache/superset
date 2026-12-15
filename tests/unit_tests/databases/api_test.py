@@ -4782,6 +4782,81 @@ def test_schemas_dialect_initialize_error_is_marked(
 
 
 @pytest.mark.parametrize(
+    "render_error, status_code",
+    [
+        pytest.param(
+            "dataset_not_found",
+            404,
+            id="dataset-macro-not-found-keeps-404",
+        ),
+        pytest.param(
+            "operational_error",
+            500,
+            id="database-error-during-check-is-a-server-error",
+        ),
+        pytest.param(
+            "template_syntax_error",
+            400,
+            id="template-error-is-a-query-error",
+        ),
+    ],
+)
+def test_validate_sql_render_error_status(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    render_error: str,
+    status_code: int,
+) -> None:
+    """
+    Errors while rendering or checking the SQL before validation keep their own
+    status. Only template errors are reported as a problem with the query.
+    """
+    from jinja2 import TemplateSyntaxError
+
+    from superset.commands.dataset.exceptions import DatasetNotFoundError
+
+    errors: dict[str, Exception] = {
+        "dataset_not_found": DatasetNotFoundError(),
+        "operational_error": OperationalError(
+            "SELECT 1", {}, Exception("could not connect to host:443")
+        ),
+        "template_syntax_error": TemplateSyntaxError("unexpected '}'", lineno=1),
+    }
+    database = mocker.MagicMock()
+    database.db_engine_spec.engine = "presto"
+    DatabaseDAO = mocker.patch(  # noqa: N806
+        "superset.commands.database.validate_sql.DatabaseDAO"
+    )
+    DatabaseDAO.find_by_id.return_value = database
+    validator = mocker.MagicMock()
+    validator.name = "PrestoDBSQLValidator"
+    mocker.patch(
+        "superset.commands.database.validate_sql.get_validator_by_name",
+        return_value=validator,
+    )
+    mocker.patch.dict(
+        current_app.config,
+        {"SQL_VALIDATORS_BY_ENGINE": {"presto": "PrestoDBSQLValidator"}},
+    )
+    mocker.patch(
+        "superset.commands.database.validate_sql.render_and_authorize_sql",
+        side_effect=errors[render_error],
+    )
+
+    response = client.post(
+        "/api/v1/database/1/validate_sql/",
+        json={"sql": "SELECT * FROM t", "schema": "public"},
+    )
+
+    assert response.status_code == status_code
+    body = response.get_data(as_text=True)
+    if status_code != 400:
+        assert "Please recheck your query" not in body
+    validator.validate.assert_not_called()
+
+
+@pytest.mark.parametrize(
     "url",
     [
         "/api/v1/database/1/table/t/main/",
