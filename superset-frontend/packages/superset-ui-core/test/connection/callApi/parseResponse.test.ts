@@ -203,6 +203,53 @@ describe('parseResponse()', () => {
     expect(responseBigNumber.json.small).toEqual(1);
   });
 
+  test('keeps every digit of integers beyond 64 bits when `parseMethod=json-bigint`', async () => {
+    // Regression test for #44079. bignumber.js prints integers of 22 or more
+    // digits in exponential notation, which BigInt() rejects, so the exact
+    // digits must survive without going through that notation.
+    const mockHugeIntUrl = '/mock/get/hugeInt';
+    const mockHugeIntPayload = `{
+      "object_id": 32198334098493770513452193445,
+      "negative": -32198334098493770513452193445,
+      "smallest_exponential": 1000000000000000000001,
+      "rows": [{ "object_id": 340282366920938463463374607431768211455 }]
+    }`;
+    fetchMock.get(mockHugeIntUrl, mockHugeIntPayload);
+
+    const { json } = await parseResponse(
+      callApi({ url: mockHugeIntUrl, method: 'GET' }),
+      'json-bigint',
+    );
+
+    expect(json.object_id).toBe(BigInt('32198334098493770513452193445'));
+    expect(json.negative).toBe(BigInt('-32198334098493770513452193445'));
+    expect(json.smallest_exponential).toBe(BigInt('1000000000000000000001'));
+    expect(json.rows[0].object_id).toBe(
+      BigInt('340282366920938463463374607431768211455'),
+    );
+  });
+
+  test('keeps safe integers as numbers and unsafe ones as bigint when `parseMethod=json-bigint`', async () => {
+    const mockBoundaryUrl = '/mock/get/boundary';
+    const mockBoundaryPayload = `{
+      "max_safe": 9007199254740991,
+      "first_unsafe": 9007199254740992,
+      "min_safe": -9007199254740991,
+      "first_unsafe_negative": -9007199254740992
+    }`;
+    fetchMock.get(mockBoundaryUrl, mockBoundaryPayload);
+
+    const { json } = await parseResponse(
+      callApi({ url: mockBoundaryUrl, method: 'GET' }),
+      'json-bigint',
+    );
+
+    expect(json.max_safe).toBe(Number.MAX_SAFE_INTEGER);
+    expect(json.min_safe).toBe(Number.MIN_SAFE_INTEGER);
+    expect(json.first_unsafe).toBe(BigInt('9007199254740992'));
+    expect(json.first_unsafe_negative).toBe(BigInt('-9007199254740992'));
+  });
+
   test('rejects if request.ok=false', async () => {
     expect.assertions(3);
     const mockNotOkayUrl = '/mock/notokay/url';

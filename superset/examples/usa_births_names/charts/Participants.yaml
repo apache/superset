@@ -30,6 +30,7 @@ params:
   row_limit: 50000
   time_range: '100 years ago : now'
   viz_type: big_number
+  x_axis: ds
 query_context: null
 slice_name: Participants
 uuid: a20d8fff-79b1-4419-83bf-3080f93d6908

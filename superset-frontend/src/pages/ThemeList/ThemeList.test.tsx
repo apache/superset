@@ -21,11 +21,15 @@ import {
   screen,
   userEvent,
   waitFor,
+  within,
 } from 'spec/helpers/testing-library';
 import fetchMock from 'fetch-mock';
 import * as hooks from 'src/views/CRUD/hooks';
 import { useThemeContext } from 'src/theme/ThemeProvider';
-import { setSystemDefaultTheme } from 'src/features/themes/api';
+import {
+  setSystemDarkTheme,
+  setSystemDefaultTheme,
+} from 'src/features/themes/api';
 import { isUserEditorOrAdmin } from 'src/dashboard/util/permissionUtils';
 import { expectTruncatingTitle } from 'spec/helpers/listViewTitleCell';
 import ThemesList from './index';
@@ -99,6 +103,7 @@ jest.mock('src/views/CRUD/hooks', () => ({
 const mockSetTemporaryTheme = jest.fn();
 const mockGetAppliedThemeId = jest.fn();
 const mockRefreshSystemThemes = jest.fn(() => Promise.resolve());
+const mockCanSetMode = jest.fn(() => true);
 jest.mock('src/theme/ThemeProvider', () => ({
   ...jest.requireActual('src/theme/ThemeProvider'),
   useThemeContext: jest.fn(),
@@ -179,6 +184,7 @@ beforeEach(() => {
 
   // Mock useThemeContext
   mockGetAppliedThemeId.mockReturnValue(null);
+  mockCanSetMode.mockReturnValue(true);
   (useThemeContext as jest.Mock).mockReturnValue({
     getCurrentCrudThemeId: jest.fn().mockReturnValue('1'),
     appliedTheme: { theme_name: 'Light Theme', id: 1 },
@@ -186,6 +192,7 @@ beforeEach(() => {
     hasDevOverride: jest.fn().mockReturnValue(false),
     getAppliedThemeId: mockGetAppliedThemeId,
     refreshSystemThemes: mockRefreshSystemThemes,
+    canSetMode: mockCanSetMode,
   });
 
   fetchMock.clearHistory().removeRoutes();
@@ -595,6 +602,9 @@ test('shows export action for all themes when user has permission', async () => 
 
   const exportButtons = await screen.findAllByTestId('export-action');
   expect(exportButtons.length).toBe(3);
+  exportButtons.forEach(button =>
+    expect(within(button).getByTestId('download')).toBeInTheDocument(),
+  );
 });
 
 test('shows edit action for all themes when user has permission', async () => {
@@ -824,6 +834,7 @@ test('component loads successfully with applied theme ID set', async () => {
     hasDevOverride: jest.fn().mockReturnValue(true),
     getAppliedThemeId: mockGetAppliedThemeId,
     refreshSystemThemes: mockRefreshSystemThemes,
+    canSetMode: mockCanSetMode,
   });
 
   render(
@@ -857,6 +868,7 @@ test('component loads successfully and preserves applied theme state', async () 
     hasDevOverride: jest.fn().mockReturnValue(true),
     getAppliedThemeId: mockGetAppliedThemeId,
     refreshSystemThemes: mockRefreshSystemThemes,
+    canSetMode: mockCanSetMode,
   });
 
   render(
@@ -1095,4 +1107,39 @@ test('theme names truncate with an ellipsis beside their tags', async () => {
   for (const name of ['Light Theme', 'Dark Theme', 'Custom Theme']) {
     expectTruncatingTitle(await screen.findByText(name));
   }
+});
+
+test('disables setting a system dark theme when dark mode is off in config', async () => {
+  // THEME_DARK unset leaves no dark slot, so the controller reports that the
+  // mode cannot be set and designating a system dark theme would do nothing.
+  mockCanSetMode.mockReturnValue(false);
+
+  render(
+    <ThemesList
+      user={mockUser}
+      addDangerToast={jest.fn()}
+      addSuccessToast={jest.fn()}
+    />,
+    {
+      useRedux: true,
+      useRouter: true,
+      useQueryParams: true,
+      useTheme: true,
+    },
+  );
+
+  await screen.findByText('Custom Theme');
+
+  const setDarkButtons = await screen.findAllByTestId('set-dark-action');
+  expect(setDarkButtons[0]).toHaveAttribute('aria-disabled', 'true');
+  expect(setDarkButtons[0]).toHaveAttribute(
+    'aria-label',
+    expect.stringContaining('THEME_DARK'),
+  );
+
+  // handleSetSystemDark only opens the confirm modal, so the modal staying
+  // shut is what proves the click was refused.
+  await userEvent.click(setDarkButtons[0]);
+  expect(screen.queryByText('Set System Dark Theme')).not.toBeInTheDocument();
+  expect(setSystemDarkTheme).not.toHaveBeenCalled();
 });

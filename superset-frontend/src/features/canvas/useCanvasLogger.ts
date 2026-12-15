@@ -32,6 +32,7 @@
 
 import { useCallback, useMemo } from 'react';
 import { useDispatch } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import { logEvent } from 'src/logger/actions';
 
 /** Scalars only, so content cannot be dropped into a log row wholesale. */
@@ -61,7 +62,7 @@ export function useCanvasLogger(
   canvasId: number | undefined,
   context: CanvasLogContext = {},
 ): CanvasLogger {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const { isDraft, versionUuid } = context;
 
   const shared = useMemo(

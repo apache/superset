@@ -204,7 +204,7 @@ function CssTemplatesList({
                   label: 'export-action',
                   tooltip: t('Export'),
                   placement: 'bottom',
-                  icon: 'UploadOutlined',
+                  icon: 'DownloadOutlined',
                   onClick: handleExport,
                 }
               : null,
@@ -252,7 +252,11 @@ function CssTemplatesList({
           title={t('Import CSS templates')}
           placement="bottomRight"
         >
-          <Icons.DownloadOutlined iconSize="l" data-test="import-button" />
+          <Icons.Import
+            iconSize="l"
+            data-test="import-button"
+            aria-label={t('Import CSS templates')}
+          />
         </Tooltip>
       ),
       buttonStyle: 'link',

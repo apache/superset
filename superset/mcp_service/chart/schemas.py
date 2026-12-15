@@ -67,7 +67,14 @@ from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
 )
-from superset.mcp_service.common.time_range_validation import validate_time_range
+from superset.mcp_service.common.time_range_validation import (
+    EXPLICIT_RANGE_EXAMPLE,
+    validate_time_range,
+)
+from superset.mcp_service.common.version_schemas import (
+    ListVersionsRequestFields,
+    RestoreVersionRequestFields,
+)
 from superset.mcp_service.privacy import (
     filter_user_directory_fields,
     strip_user_directory_fields_from_schema,
@@ -1586,11 +1593,7 @@ class GaugeChartConfig(BaseChartConfig):
     @model_validator(mode="after")
     def reject_metric_style_groupby(self) -> "GaugeChartConfig":
         """Require one numeric metric role and unique dimension roles."""
-        if not self.metric.is_metric:
-            raise ValueError(
-                "metric must define an aggregate, saved_metric=True, or a "
-                "sql_expression"
-            )
+        _require_metric_role(self.metric, "metric")
         seen: set[str] = set()
         for i, col in enumerate(self.groupby or []):
             _reject_sql_expression_on_dimension(col, f"groupby[{i}]")
@@ -2446,7 +2449,7 @@ class SunburstChartConfig(BaseChartConfig):
         max_length=1000,
         description=(
             "Superset time range, for example 'Last year', "
-            "'2025-01-01 : 2025-12-31', or 'No filter'"
+            f"{EXPLICIT_RANGE_EXAMPLE}, or 'No filter'"
         ),
     )
     time_grain: TimeGrain | None = Field(
@@ -2978,6 +2981,66 @@ class BubbleChartConfig(BaseChartConfig):
         return self
 
 
+class FunnelChartConfig(BaseChartConfig):
+    """Config for funnel charts (viz_type ``funnel``).
+
+    Matches the frontend Funnel buildQuery contract: a single ``groupby``
+    dimension whose values become the funnel stages and one ``metric`` sizing
+    each stage. When ``sort_by_metric`` is set the query orders stages by the
+    metric descending (largest stage first).
+    """
+
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
+    chart_type: Literal["funnel"] = "funnel"
+    dimension: ColumnRef = Field(
+        ...,
+        description="Category column whose values become the funnel stages",
+        validation_alias=AliasChoices("dimension", "groupby"),
+    )
+    metric: ColumnRef = Field(
+        ...,
+        description="Value metric sizing each stage (use aggregate e.g. SUM, "
+        "COUNT for ad-hoc, or set saved_metric=True for a saved dataset metric)",
+    )
+    sort_by_metric: bool = Field(
+        True,
+        description="Order stages by the metric descending (frontend default)",
+    )
+    row_limit: int = Field(10, description="Max funnel stages", ge=1, le=10000)
+    filters: List[FilterConfig] | None = Field(
+        None,
+        description="Structured filters (column/op/value). "
+        "Do NOT use adhoc_filters or raw SQL expressions.",
+    )
+    color_scheme: str | None = Field(
+        None,
+        description=(
+            "Superset color scheme ID (e.g. 'supersetColors', 'lyftColors', "
+            "'googleCategory10c', 'd3Category10'). Defaults to 'supersetColors'."
+        ),
+        max_length=100,
+    )
+
+    @model_validator(mode="after")
+    def reject_sql_expression_on_dimensions(self) -> "FunnelChartConfig":
+        """aggregate, saved_metric and sql_expression are metric-only markers;
+        reject them on the dimension."""
+        _reject_sql_expression_on_dimension(self.dimension, "dimension")
+        if self.dimension and self.dimension.is_metric:
+            raise ValueError(
+                "dimension must be a plain column, not a metric; drop "
+                "'aggregate'/'saved_metric' (metrics belong in the 'metric' field)"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def require_metric_role(self) -> "FunnelChartConfig":
+        """Reject a bare column metric instead of silently summing it."""
+        _require_metric_role(self.metric, "metric")
+        return self
+
+
 class HeatmapChartConfig(BaseChartConfig):
     """Config for heatmap charts (viz_type ``heatmap_v2``).
 
@@ -3475,6 +3538,19 @@ class MixedTimeseriesChartConfig(BaseChartConfig):
             "including [] or null, overrides Query A during native round trips."
         ),
     )
+    time_range: str | None = Field(
+        None,
+        max_length=1000,
+        description="Update only Query A's existing temporal filter. Requires an "
+        "unambiguous saved binding and independent B filters; not a chart-wide range.",
+    )
+
+    @field_validator("time_range")
+    @classmethod
+    def validate_primary_time_range(cls, value: str | None) -> str | None:
+        """Use the shared time-range parser for primary Mixed updates."""
+        return validate_time_range(value)
+
     time_range_b: str | None = None
     granularity_sqla_b: str | None = None
     time_grain_sqla_b: TimeGrain | None = None
@@ -3948,6 +4024,16 @@ class TableChartConfig(BaseChartConfig):
             )
 
         return self
+
+
+def _require_metric_role(col: ColumnRef, position: str) -> None:
+    """Raise unless a metric-position ColumnRef resolves to a metric
+    (aggregate, saved metric, or sql_expression) rather than a bare column."""
+    if not col.is_metric:
+        raise ValueError(
+            f"{position} must define an aggregate, saved_metric=True, or a "
+            "sql_expression"
+        )
 
 
 def _reject_sql_expression_on_dimension(col: ColumnRef | None, position: str) -> None:
@@ -4434,7 +4520,7 @@ class BulletChartConfig(BaseChartConfig):
         min_length=1,
         max_length=1000,
         description=(
-            "Superset time range, e.g. 'Last 30 days' or '2025-01-01 : 2025-12-31'"
+            f"Superset time range, e.g. 'Last 30 days' or {EXPLICIT_RANGE_EXAMPLE}"
         ),
     )
     row_limit: int = Field(
@@ -5241,7 +5327,7 @@ class GanttChartConfig(BaseChartConfig):
         max_length=1000,
         description=(
             "Optional bounded Superset time range applied to the chart, such as "
-            "'Last 30 days' or '2025-01-01 : 2025-12-31'"
+            f"'Last 30 days' or {EXPLICIT_RANGE_EXAMPLE}"
         ),
     )
     row_limit: int = Field(
@@ -6119,6 +6205,7 @@ ChartConfig = Annotated[
     | GaugeChartConfig
     | TreemapChartConfig
     | BubbleChartConfig
+    | FunnelChartConfig
     | HeatmapChartConfig
     | RadarChartConfig
     | PivotTableChartConfig
@@ -6137,7 +6224,8 @@ ChartConfig = Annotated[
         discriminator=CHART_TYPE_DISCRIMINATOR,
         description=(
             "Chart configuration - specify chart_type as 'xy', 'bullet', 'table', "
-            "'pie', 'sunburst', 'gauge', 'treemap_v2', 'bubble_v2', 'heatmap_v2', "
+            "'pie', 'sunburst', 'gauge', 'treemap_v2', 'bubble_v2', 'funnel', "
+            "'heatmap_v2', "
             "'radar', "
             "'pivot_table', "
             "'interactive_pivot', 'mixed_timeseries', 'handlebars', "
@@ -6645,6 +6733,111 @@ class GenerateChartRequest(
         return self
 
 
+class MetricReplacement(OmittedMeansUnchanged):
+    """Replace exactly one active native metric without remapping other controls."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    query: Literal["A", "B"] | None = Field(
+        None, description="Mixed query to search; omit to search both (must be unique)"
+    )
+    old: str = Field(
+        ..., min_length=1, description="Exact effective metric name or label"
+    )
+    new: ColumnRef = Field(
+        ..., description="Replacement saved, aggregate or SQL metric"
+    )
+
+
+class MetricReplacementMixin(BaseModel):
+    """Shared narrow metric replacement input for chart copy and update."""
+
+    replace_metrics: list[MetricReplacement] | None = Field(
+        None,
+        min_length=1,
+        description="Pure metric swaps preserving native controls. Mutually exclusive "
+        "with config; swaps plus style/date/structural edits require full config.",
+    )
+
+    @model_validator(mode="after")
+    def validate_metric_patch(self) -> "MetricReplacementMixin":
+        """Keep replacement, additive and full-configuration edits unambiguous."""
+        if self.replace_metrics is not None and (
+            getattr(self, "config", None) is not None
+            or getattr(self, "add_columns", None) is not None
+        ):
+            raise ValueError("Use replace_metrics without config or add_columns")
+        return self
+
+
+class DuplicateChartRequest(
+    MetricReplacementMixin,
+    UnknownFieldCheckMixin,
+    ChartRequestNormalizerMixin,
+    OmittedMeansUnchanged,
+    ChartNameMixin,
+):
+    """Copy a saved chart, optionally applying update-style configuration."""
+
+    model_config = ConfigDict(populate_by_name=True, loc_by_alias=False)
+
+    identifier: int | str = Field(
+        ...,
+        description="Source chart UUID (preferred) or legacy numeric ID; not a title",
+        validation_alias=AliasChoices("identifier", "id", "chart_id"),
+    )
+    config: Annotated[
+        ChartConfig | TreemapChartUpdateConfig | None,
+        chart_config_reference_schema(nullable=True),
+    ] = Field(
+        None,
+        description=(
+            f"{CHART_CONFIG_DESCRIPTION} Omit for an exact saved-state copy. "
+            "Overrides merge like update_chart on the same datasource. Mixed "
+            "requires x and complete y/y_secondary arrays, including untouched "
+            "metrics. Use saved_metric=true for dataset metrics. Omit unchanged "
+            "optional controls. Semantic overrides follow update reselection rules."
+        ),
+    )
+    form_data_key: str | None = Field(
+        None,
+        min_length=1,
+        description="Duplicate preview key to save or replay exactly. No config or "
+        "replace_metrics with a key; chart_name changes model metadata only.",
+    )
+    save_chart: bool = Field(
+        False,
+        description="Persist a new standalone chart only when explicitly requested",
+    )
+    generate_preview: bool = Field(
+        True, description="Generate preview output; does not control persistence"
+    )
+    preview_formats: List[Literal["url", "ascii", "vega_lite", "table"]] = Field(
+        default_factory=lambda: ["url"],
+        description=(
+            "Preview representations. URL shows the full chart; Mixed non-URL "
+            "renderers may show only Query A."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def validate_save_or_preview(self) -> "DuplicateChartRequest":
+        """Require output or persistence, as for generate_chart."""
+        if not self.save_chart and not self.generate_preview and not self.form_data_key:
+            raise ValueError(
+                "At least one of 'save_chart' or 'generate_preview' must be True. "
+                "A request with both set to False would be a no-op."
+            )
+        if self.form_data_key is not None and (
+            self.config is not None or self.replace_metrics is not None
+        ):
+            raise ValueError(
+                "Use form_data_key without config or replace_metrics; "
+                "make a fresh duplicate preview for changes"
+            )
+        return self
+
+
 class GenerateExploreLinkRequest(
     ChartRequestNormalizerMixin, ChartTargetMixin, FormDataCacheControl
 ):
@@ -6663,6 +6856,7 @@ class GenerateExploreLinkRequest(
 
 
 class UpdateChartRequest(
+    MetricReplacementMixin,
     ChartRequestNormalizerMixin,
     OmittedMeansUnchanged,
     QueryCacheControl,
@@ -7411,7 +7605,7 @@ class ChartFiltersInfo(BaseModel):
         None,
         description=(
             "Time range filter applied to the chart "
-            "(e.g. 'Last 7 days', 'No filter', '2024-01-01 : 2024-12-31')"
+            f"(e.g. 'Last 7 days', 'No filter', {EXPLICIT_RANGE_EXAMPLE})"
         ),
     )
     granularity_sqla: str | None = Field(
@@ -7502,6 +7696,14 @@ class RestoreChartResponse(BaseModel):
             "retry; ask the user)."
         ),
     )
+
+
+class ListChartVersionsRequest(ListVersionsRequestFields):
+    """Request schema for list_chart_versions."""
+
+
+class RestoreChartVersionRequest(RestoreVersionRequestFields):
+    """Request schema for restore_chart_version."""
 
 
 # Rebuild ChartInfo so Pydantic can resolve the ChartFiltersInfo forward reference.
