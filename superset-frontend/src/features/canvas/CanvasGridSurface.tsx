@@ -87,7 +87,7 @@ import {
   samePlacement,
 } from './gridGeometry';
 import { insertIndex, previewGrid, resolveGrid, withRoom } from './resolveGrid';
-import { autoScrollStep, useFlip } from './motion';
+import { useFlip } from './motion';
 import {
   type Aim,
   changesAnything,
@@ -163,11 +163,6 @@ interface Gesture {
 /** Pixels of travel before a press on a widget body becomes a drag. */
 const DRAG_THRESHOLD = 4;
 
-/** How near the edge of the scrolling view a drag has to come to scroll it. */
-const AUTO_SCROLL_MARGIN = 48;
-/** The most a drag scrolls the view by per frame, at the very edge. */
-const AUTO_SCROLL_MAX = 24;
-
 /** How large a carried widget draws, to read as lifted off the page. */
 const LIFT_SCALE = 1.02;
 
@@ -182,25 +177,6 @@ const RESIZE_CURSORS: Record<ResizeHandle, string> = {
   s: 'ns-resize',
   e: 'ew-resize',
   w: 'ew-resize',
-};
-
-/**
- * The nearest ancestor that scrolls `element` vertically, or the window.
- *
- * The canvas does not necessarily scroll the window: with the chat panel
- * open the shell is locked and the content scrolls inside it.
- */
-const scrollerOf = (element: HTMLElement): HTMLElement | Window => {
-  for (let el = element.parentElement; el; el = el.parentElement) {
-    const { overflowY } = getComputedStyle(el);
-    if (
-      (overflowY === 'auto' || overflowY === 'scroll') &&
-      el.scrollHeight > el.clientHeight
-    ) {
-      return el;
-    }
-  }
-  return window;
 };
 
 /** What each arrow key asks for, in whole cells. */
@@ -1702,41 +1678,11 @@ export default function CanvasGridSurface({
     // here still sees a scroll on any element on its way down.
     window.addEventListener('scroll', onScroll, true);
 
-    /*
-     * Holding a widget near the top or bottom of the view scrolls it, faster
-     * the nearer the edge, so a widget can be carried further than the
-     * screen shows without letting go. The scroll itself is folded into the
-     * gesture by `onScroll`, as any scroll is.
-     */
-    const scroller = grid.current ? scrollerOf(grid.current) : window;
-    let frame = 0;
-    const tick = () => {
-      frame = requestAnimationFrame(tick);
-      const { current } = live;
-      if (!current || !current.armed) return;
-      const box =
-        scroller instanceof Window
-          ? { top: 0, bottom: window.innerHeight }
-          : scroller.getBoundingClientRect();
-      const step = autoScrollStep(
-        current.lastY,
-        box.top,
-        box.bottom,
-        AUTO_SCROLL_MARGIN,
-        AUTO_SCROLL_MAX,
-      );
-      if (step !== 0) scroller.scrollBy(0, step);
-    };
-    if (typeof requestAnimationFrame === 'function') {
-      frame = requestAnimationFrame(tick);
-    }
-
     return () => {
       window.removeEventListener('pointermove', onPointerMove, true);
       window.removeEventListener('pointerup', onUp, true);
       window.removeEventListener('pointercancel', onCancel, true);
       window.removeEventListener('scroll', onScroll, true);
-      if (frame) cancelAnimationFrame(frame);
     };
   }, [gestureLive, commit, targetOf, aimAt, update, drag, landingFor, onMove]);
 

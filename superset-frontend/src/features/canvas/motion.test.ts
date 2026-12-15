@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import { autoScrollStep, flipDelta, translationOf } from './motion';
+import { flipDelta, translationOf } from './motion';
 
 test('translationOf reads the offset out of a computed matrix', () => {
   expect(translationOf('matrix(1, 0, 0, 1, 12, -7.5)')).toEqual({
@@ -47,22 +47,4 @@ test('flipDelta is nothing when the box is drawn where it already is', () => {
   const box = { left: 10, top: 10, width: 1, height: 1 };
   expect(flipDelta(box, box, { x: 0, y: 0 })).toBeUndefined();
   expect(flipDelta(box, { ...box, left: 40 }, { x: 30, y: 0 })).toBeUndefined();
-});
-
-test('autoScrollStep is still away from the edges', () => {
-  expect(autoScrollStep(400, 0, 800, 48, 24)).toBe(0);
-  expect(autoScrollStep(48, 0, 800, 48, 24)).toBe(0);
-  expect(autoScrollStep(752, 0, 800, 48, 24)).toBe(0);
-});
-
-test('autoScrollStep scrolls towards the nearer edge, faster the nearer', () => {
-  expect(autoScrollStep(24, 0, 800, 48, 24)).toBe(-12);
-  expect(autoScrollStep(0, 0, 800, 48, 24)).toBe(-24);
-  expect(autoScrollStep(-20, 0, 800, 48, 24)).toBe(-24);
-  expect(autoScrollStep(776, 0, 800, 48, 24)).toBe(12);
-  expect(autoScrollStep(900, 0, 800, 48, 24)).toBe(24);
-});
-
-test('autoScrollStep never scrolls with no margin', () => {
-  expect(autoScrollStep(0, 0, 800, 0, 24)).toBe(0);
 });
