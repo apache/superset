@@ -72,6 +72,7 @@ from superset.views.base_api import (
     requires_form_data,
     statsd_metrics,
 )
+from superset.views.error_handling import handle_api_exception
 from superset.views.filters import BaseFilterRelatedUsers, FilterRelatedUsers
 
 logger = logging.getLogger(__name__)
@@ -355,6 +356,7 @@ class SavedQueryRestApi(BaseSupersetModelRestApi):
         include_request_data=False,
     )
     @requires_form_data
+    @handle_api_exception
     def import_(self) -> Response:
         """Import saved queries with associated databases.
         ---
