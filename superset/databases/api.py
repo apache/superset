@@ -59,6 +59,11 @@ from superset.commands.database.exceptions import (
     DatabaseDeleteFailedError,
     DatabaseInvalidError,
     DatabaseNotFoundError,
+    DatabaseSecurityUnsafeError,
+    DatabaseTestConnectionDriverError,
+    DatabaseTestConnectionFailedError,
+    DatabaseTestConnectionUnexpectedError,
+    DatabaseTestConnectionUnsafeRebindError,
     DatabaseUpdateFailedError,
     InvalidParametersError,
     OAuth2TokenNotFoundError,
@@ -1546,8 +1551,16 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             SSHTunnelingNotEnabledError,
             SSHTunnelDatabasePortError,
             SSHTunnelHostKeyVerificationError,
+            DatabaseSecurityUnsafeError,
+            DatabaseTestConnectionDriverError,
+            DatabaseTestConnectionUnsafeRebindError,
         ) as ex:
             return self.response_400(message=str(ex))
+        except (
+            DatabaseTestConnectionFailedError,
+            DatabaseTestConnectionUnexpectedError,
+        ) as ex:
+            return self.response_422(message=str(ex))
 
     @expose("/<int:pk>/related_objects/", methods=("GET",))
     @protect()
