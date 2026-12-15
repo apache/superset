@@ -528,13 +528,15 @@ still waiting inside `execute()`. A Stop requested before Trino assigns its
 query ID is checked when the ID becomes available. This support does not extend
 to `trino+pyhive://` connections or add async task cancellation.
 
-If the administrative kill fails, including when permission is denied, Superset
-also attempts native `cursor.cancel()` cleanup after `execute()` returns and
-before fetching the remaining results. This cleanup uses Trino's statement
-protocol rather than the SQL kill procedure, but it cannot immediately interrupt
-a long query still waiting inside `execute()`. Cancellation remains best effort:
-cache, connection or cleanup failures can leave the warehouse query running.
-Closing the browser tab is not a substitute for pressing **Stop**.
+When Stop is observed at the post-execute checkpoint, Superset attempts native
+`cursor.cancel()` cleanup before fetching the remaining results, including when
+the administrative kill failed or permission was denied. This cleanup uses
+Trino's statement protocol rather than the SQL kill procedure. It cannot
+immediately interrupt a long query still waiting inside `execute()`, and a Stop
+that arrives after this checkpoint can miss the cleanup. Cancellation remains
+best effort: a late Stop or cache, connection or cleanup failures can leave
+warehouse work running. Closing the browser tab is not a substitute for pressing
+**Stop**.
 
 In Explore, a mouse, touch, pen, or Enter/Space key press that starts on **Stop** will not
 update the chart if the query finishes while the button is held, including when
