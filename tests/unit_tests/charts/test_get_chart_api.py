@@ -18,19 +18,25 @@
 
 from typing import Any
 
+import pytest
 from pytest_mock import MockerFixture
 from sqlalchemy.exc import OperationalError
 
 from superset.utils import json
 
 
+@pytest.mark.parametrize("app", [{"FAB_API_SHOW_STACKTRACE": True}], indirect=True)
 def test_get_chart_returns_typed_500_on_statement_timeout(
     mocker: MockerFixture, client: Any, full_api_access: None
 ) -> None:
     """A `QueryCanceled` statement-timeout surfaces as `OperationalError`.
 
     Without `OperationalError` handling in `handle_metadata_db_error` this escaped
-    as an unhandled 500 instead of a generic JSON 500."""
+    as an unhandled 500 instead of a generic JSON 500. With
+    FAB_API_SHOW_STACKTRACE on, `@safe`'s fallback would return the traceback
+    (driver SQL included), so the generic body proves
+    `handle_metadata_db_error` answered instead.
+    """
     mocker.patch(
         "superset.charts.api.ChartDAO.get_by_id_or_uuid",
         side_effect=OperationalError(
