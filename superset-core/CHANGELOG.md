@@ -72,6 +72,9 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   bundle. The matching host returns them as `short_name` and `logo_url` from
   `GET /api/v1/semantic_layer/types`. See
   [display name and logo](../docs/developer_docs/extensions/extension-points/semantic-layers.md#display-name-and-logo).
+- `Widget.save_notes(props, *, widget_id)`: plain-text notes a widget type gives the editor,
+  read-only, before they save a canvas that changed a widget of that type, such
+  as what it asks of viewers. No notes by default.
 - `superset_core.widgets.base.PARTIAL_VALUES`, set in the validation context while
   `Widget.get_control_schema` parses a form being edited, so a controls model can
   hold a cross-field rule for `validate_control_values` alone.

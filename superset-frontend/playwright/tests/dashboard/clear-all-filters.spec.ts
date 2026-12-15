@@ -37,7 +37,7 @@ const DATASET_NAME = 'birth_names';
 const FILTER_COLUMN = 'gender';
 
 testWithAssets(
-  'Clear all filters waits for Apply (sc-105059)',
+  'Clear all filters waits for Apply',
   async ({ page, testAssets }) => {
     testWithAssets.setTimeout(TIMEOUT.SLOW_TEST);
 

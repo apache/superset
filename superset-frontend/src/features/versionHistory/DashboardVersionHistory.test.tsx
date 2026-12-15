@@ -299,7 +299,7 @@ test('renders nothing in place while the panel is closed', () => {
   // The DashboardBuilder overlay relies on this contract: the closed
   // column must stay DOM-empty (the restore modal portals out of it), or
   // its :empty guard stops matching and the column, with its shadow, stays
-  // visible over the content's right edge (sc-119737). The
+  // visible over the content's right edge. The
   // panel mock renders a marker and the restore-modal mock portals a
   // marker into document.body, so this test fails if the closed state
   // ever renders the panel — or any wrapper element — in place.
