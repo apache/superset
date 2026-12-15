@@ -76,11 +76,16 @@ export type SliceAdderProps = {
 
 const createFilter =
   (term: string, keys: string[]) => (item: Record<string, unknown>) =>
-    keys.some(key =>
-      String(item[key] ?? '')
-        .toLowerCase()
-        .includes(term.toLowerCase()),
-    );
+    term
+      .toLowerCase()
+      .split(' ')
+      .every(word =>
+        keys.some(key =>
+          String(item[key] ?? '')
+            .toLowerCase()
+            .includes(word),
+        ),
+      );
 
 const KEYS_TO_FILTERS = ['slice_name', 'viz_type', 'datasource_name'];
 const KEYS_TO_SORT = {
