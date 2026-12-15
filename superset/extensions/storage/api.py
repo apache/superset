@@ -95,19 +95,32 @@ def _wire_value_for_request(value: Any, is_binary: bool) -> Any:
     return value
 
 
-def _parse_frontend_access(body: dict[str, Any]) -> tuple[str | None, str | None]:
+#: Levels a REST write may ask for; `"none"` is set only by the backend.
+REST_FRONTEND_ACCESS_LEVELS = tuple(
+    level for level in FRONTEND_ACCESS_LEVELS if level != "none"
+)
+
+
+def _parse_frontend_access(
+    body: dict[str, Any], shared: bool
+) -> tuple[str | None, str | None]:
     """Read the optional `frontendAccess` field of a PUT body.
 
     A REST write can only keep or narrow an entry's access (see
     `superset.extensions.storage.access.access_for_write`), so this only
-    checks the value is a known level.
+    checks the value is a level REST may set. `"none"` is refused: an entry
+    stored with it could no longer be read or removed over REST, so only the
+    extension's backend sets it. User-scoped entries carry no frontend
+    access, so the field is ignored there.
 
     :returns: (frontend_access, error_message)
     """
+    if not shared:
+        return None, None
     value = body.get("frontendAccess")
-    if value is None or value in FRONTEND_ACCESS_LEVELS:
+    if value is None or value in REST_FRONTEND_ACCESS_LEVELS:
         return value, None
-    return None, "'frontendAccess' must be one of: none, read, readwrite"
+    return None, "'frontendAccess' must be one of: read, readwrite"
 
 
 def _is_shared_request() -> bool:
@@ -164,6 +177,9 @@ def storage_route(write: bool) -> Callable[..., Any]:
             kwargs["storage"] = StorageRequest(extension_id, _is_shared_request())
             return func(self, publisher, name, *args, **kwargs)
 
+        # Only a marker: `write` changes nothing at request time. The guard
+        # test in tests/unit_tests/extensions/test_api_registration.py reads
+        # it to check that every route is wrapped and is marked as it should.
         setattr(wrapper, STORAGE_ROUTE_ACCESS_ATTR, "write" if write else "read")
         return wrapper
 
@@ -356,11 +372,11 @@ class ExtensionStorageRestApi(BaseSupersetApi):
                       description: Whether 'value' is binary data
                     frontendAccess:
                       type: string
-                      enum: [none, read, readwrite]
+                      enum: [read, readwrite]
                       description: For shared entries, how much of the entry
                         the REST API serves afterwards. Can keep or narrow
                         the current level, never widen it; defaults to the
-                        current level
+                        current level. Ignored for user-scoped entries
                     ttl:
                       type: integer
                       description: Time-to-live in seconds (must be a positive
@@ -372,7 +388,8 @@ class ExtensionStorageRestApi(BaseSupersetApi):
               description: Invalid request body, or codec not allowed over the API
             403:
               description: Shared scope requested, and the entry's
-                `frontend_access` does not allow writes over the REST API
+                `frontend_access` allows reads but not writes over the REST
+                API
             404:
               description: Extension not found
         """
@@ -402,7 +419,7 @@ class ExtensionStorageRestApi(BaseSupersetApi):
         if error:
             return self.response_400(error)
 
-        frontend_access, error = _parse_frontend_access(body)
+        frontend_access, error = _parse_frontend_access(body, shared)
         if error:
             return self.response_400(error)
 
@@ -474,7 +491,8 @@ class ExtensionStorageRestApi(BaseSupersetApi):
               description: Value deleted successfully
             403:
               description: Shared scope requested, and the entry's
-                `frontend_access` does not allow writes over the REST API
+                `frontend_access` allows reads but not writes over the REST
+                API
             404:
               description: Extension not found
         """
@@ -778,11 +796,11 @@ class ExtensionStorageRestApi(BaseSupersetApi):
                       description: Whether 'value' is binary data
                     frontendAccess:
                       type: string
-                      enum: [none, read, readwrite]
+                      enum: [read, readwrite]
                       description: For shared entries, how much of the entry
                         the REST API serves afterwards. Can keep or narrow
                         the current level, never widen it; defaults to the
-                        current level
+                        current level. Ignored for user-scoped entries
                     encrypt:
                       type: boolean
                       description: If true, the value is encrypted at rest
@@ -794,7 +812,8 @@ class ExtensionStorageRestApi(BaseSupersetApi):
                 API, or value exceeds MAX_VALUE_SIZE
             403:
               description: Shared scope requested, and the entry's
-                `frontend_access` does not allow writes over the REST API
+                `frontend_access` allows reads but not writes over the REST
+                API
             404:
               description: Extension not found
             413:
@@ -830,7 +849,7 @@ class ExtensionStorageRestApi(BaseSupersetApi):
             return self.response_400(
                 f"Value could not be encoded with codec '{codec}'."
             )
-        frontend_access, error = _parse_frontend_access(body)
+        frontend_access, error = _parse_frontend_access(body, shared)
         if error:
             return self.response_400(error)
         try:
@@ -901,7 +920,8 @@ class ExtensionStorageRestApi(BaseSupersetApi):
               description: Value deleted successfully
             403:
               description: Shared scope requested, and the entry's
-                `frontend_access` does not allow writes over the REST API
+                `frontend_access` allows reads but not writes over the REST
+                API
             404:
               description: Extension not found
         """

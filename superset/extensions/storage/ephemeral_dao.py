@@ -37,6 +37,7 @@ from superset.extensions.storage.access import (
     allows,
     check_delete,
     DEFAULT_FRONTEND_ACCESS,
+    ExtensionStorageEntryHidden,
 )
 from superset.extensions.storage.codecs import DEFAULT_CODEC, get_codec
 from superset.extensions.storage.utils import build_storage_key, get_current_user_id
@@ -192,6 +193,9 @@ class ExtensionEphemeralDAO:
         return get_codec(codec).decode(value)
 
     @staticmethod
+    # Under lock contention this retries up to seven times, waiting at most
+    # 0.1s, 0.2s, ... 6.4s (full jitter), so a request can wait up to about
+    # 12.7s before the lock error reaches the caller as a 500.
     @backoff.on_exception(
         backoff.expo,
         AcquireDistributedLockFailedException,
@@ -223,7 +227,9 @@ class ExtensionEphemeralDAO:
         :raises ExtensionEphemeralValueTooLarge: if the encoded value exceeds
             MAX_VALUE_SIZE.
         :raises ExtensionStorageAccessDenied: if a REST write targets an
-            entry the frontend may not change.
+            entry the frontend may read but not change. One it may not read
+            is left as it is, and the call returns as it would for a
+            missing key.
         """
         ttl = _validate_ttl(ttl)
         encoded = get_codec(codec).encode(value)
@@ -235,12 +241,15 @@ class ExtensionEphemeralDAO:
             if from_rest:
                 existing = cache.get(cache_key)
                 current = _envelope_access(existing) if existing is not None else None
+            try:
+                access = access_for_write(frontend_access, current, from_rest)
+            except ExtensionStorageEntryHidden:
+                # Answered as for a missing key, leaving the entry as it is.
+                return
             envelope = {
                 "codec": codec,
                 "value": base64.b64encode(encoded).decode("ascii"),
-                "frontend_access": access_for_write(
-                    frontend_access, current, from_rest
-                ),
+                "frontend_access": access,
             }
             cache.set(cache_key, envelope, timeout=ttl)
 

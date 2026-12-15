@@ -375,16 +375,18 @@ ctx.storage.ephemeral.shared.set(
 )
 ```
 
-**Entries marked `"read"` or `"readwrite"` can be read, or also changed, by any user who holds the generic extension storage permissions** (`ExtensionStorageRestApi`, which `superset init` grants to Gamma and Alpha), not only by users of your extension. Data that should be gated by your extension's own permissions should stay backend-only and be served through your extension's own API, which checks those permissions.
+**Entries marked `"read"` or `"readwrite"` can be read, or also changed, by any user who holds the generic extension storage permissions** (`ExtensionStorageRestApi`, which `superset init` grants to Gamma and Alpha), not only by users of your extension. That permission is the only check on these routes: there is no per-extension permission or manifest setting for them yet. Data that should be gated by your extension's own permissions should stay backend-only and be served through your extension's own API, which checks those permissions.
+
+`encrypt=True` only covers the value at rest. A Tier 3 entry written with `encrypt=True` and `frontend_access="read"` (or `"readwrite"`) is decrypted before a REST `get` returns it, so those users get the plain value.
 
 Only the backend sets or widens an entry's access; every backend `set` replaces it. Over REST:
 
 - `get` and `list` see only entries the frontend may read. `list` leaves the others out of both the page and the count, and `get` and `remove` on such an entry answer as for a missing key.
-- `set` on a new key stores it as `"readwrite"`, or with the narrower `frontendAccess` level given in the request body. `set` on an existing key keeps its level or narrows it, never widens it, and is refused (403) unless the entry allows writes. A key the frontend created first goes back to the backend as soon as the backend writes it.
+- `set` on a new key stores it as `"readwrite"`, or as `"read"` if the request body's `frontendAccess` asks for that. `"none"` can't be set over REST (400); only the backend sets it. `set` on an existing key keeps its level or narrows it to `"read"`, never widens it, and is refused (403) on an entry the frontend may read but not change. On an entry the frontend may not read, `set` answers as it would for a missing key and leaves the entry as it is. A key the frontend created first goes back to the backend as soon as the backend writes it.
 - Access belongs to the current entry, not to the key name. Any shared key that does not exist right now, including one the backend wrote earlier that has since expired, been evicted or been removed, can be created over REST. So a value the backend reads from shared storage may have come from the frontend; validate it before acting on it, and keep data whose origin matters in the extension's own tables or behind its own API.
 - `remove` is refused (403) on an entry the frontend may read but not change.
 
-Rows stored before this setting existed count as `"none"`. User-scoped storage is not affected by any of this: the REST routes always serve the calling user's own entries.
+Rows stored before this setting existed count as `"none"`. User-scoped storage is not affected by any of this: the REST routes always serve the calling user's own entries, and ignore `frontendAccess` in a user-scoped `set`.
 
 ## Working with Binary Data
 

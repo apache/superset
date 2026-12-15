@@ -39,10 +39,12 @@ from superset_core.extensions.storage.persistent import PersistentSetOptions
 from superset_core.extensions.types import Manifest
 
 from superset.extensions.context import use_context
-from superset.extensions.storage import ephemeral_dao
+from superset.extensions.storage import access as storage_access, ephemeral_dao
 from superset.extensions.storage.access import (
     access_for_write,
     ExtensionStorageAccessDenied,
+    ExtensionStorageEntryHidden,
+    known,
     narrower,
 )
 from superset.extensions.storage.api import ExtensionStorageRestApi
@@ -183,24 +185,39 @@ def test_none_entry_reads_and_deletes_like_a_missing_key(
 
 
 @patch("superset.extensions.storage.utils.get_extensions")
-def test_none_entry_cannot_be_overwritten(
+def test_none_entry_put_answers_like_a_missing_key(
     mock_get_ext: MagicMock, storage_app: Flask, session: Session
 ) -> None:
-    """PUT on an entry REST may not write is refused, and the entry keeps its
-    value and access level."""
+    """PUT on an entry REST may not read answers exactly as a PUT to a key
+    that does not exist, so the key's existence does not show; the entry
+    keeps its value and access level."""
     mock_get_ext.return_value = _extension()
     _backend_set(storage_app, "secret", {"v": 1}, "none")
+    body = {"value": {"v": 2}, "frontendAccess": "readwrite"}
 
-    status, _ = _rest(
-        storage_app,
-        "set_persistent",
-        "secret",
-        json={"value": {"v": 2}, "frontendAccess": "readwrite"},
-    )
+    hidden = _rest(storage_app, "set_persistent", "secret", json=body)
+    missing = _rest(storage_app, "set_persistent", "never-written", json=body)
 
-    assert status == 403
+    assert hidden == missing
+    assert hidden[0] == 200
     assert _backend_get(storage_app, "secret") == {"v": 1}
     assert _stored_access(session, "secret") == "none"
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_read_entry_still_refuses_a_put(
+    mock_get_ext: MagicMock, storage_app: Flask, session: Session
+) -> None:
+    """An entry REST may read but not change refuses a PUT with 403; its
+    existence already shows through GET."""
+    mock_get_ext.return_value = _extension()
+    _backend_set(storage_app, "shown", {"v": 1}, "read")
+
+    status, _ = _rest(storage_app, "set_persistent", "shown", json={"value": 2})
+
+    assert status == 403
+    assert _backend_get(storage_app, "shown") == {"v": 1}
+    assert _stored_access(session, "shown") == "read"
 
 
 @patch("superset.extensions.storage.utils.get_extensions")
@@ -242,7 +259,7 @@ def test_rest_create_cannot_hold_a_key_against_the_backend(
     assert _stored_access(session, "slot") == "none"
     assert _rest(storage_app, "get_persistent", "slot") == (200, {"result": None})
     status, _ = _rest(storage_app, "set_persistent", "slot", json={"value": "again"})
-    assert status == 403
+    assert status == 200
     _rest(storage_app, "delete_persistent", "slot")
     assert _backend_get(storage_app, "slot") == "backend"
 
@@ -284,7 +301,7 @@ def test_rest_create_is_readwrite_unless_narrowed(
     mock_get_ext: MagicMock, storage_app: Flask, session: Session
 ) -> None:
     """A new entry created over REST is `readwrite` unless the body asks for
-    less."""
+    `read`."""
     mock_get_ext.return_value = _extension()
 
     _rest(storage_app, "set_persistent", "a", json={"value": 1})
@@ -292,11 +309,42 @@ def test_rest_create_is_readwrite_unless_narrowed(
         storage_app,
         "set_persistent",
         "b",
-        json={"value": 1, "frontendAccess": "none"},
+        json={"value": 1, "frontendAccess": "read"},
     )
 
     assert _stored_access(session, "a") == "readwrite"
-    assert _stored_access(session, "b") == "none"
+    assert _stored_access(session, "b") == "read"
+
+
+@pytest.mark.parametrize(
+    ("handler", "body"),
+    [
+        ("set_persistent", {"value": 1, "frontendAccess": "none"}),
+        ("set_ephemeral", {"value": 1, "ttl": 60, "frontendAccess": "none"}),
+    ],
+)
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_rest_write_cannot_set_none(
+    mock_get_ext: MagicMock,
+    handler: str,
+    body: dict[str, Any],
+    storage_app: Flask,
+    session: Session,
+) -> None:
+    """REST may not store an entry as `none`, which it could then neither see
+    nor remove; only the backend sets it. Refused with 400 before anything is
+    written, on a new key and on an existing one."""
+    mock_get_ext.return_value = _extension()
+    _backend_set(storage_app, "open", 1, "readwrite")
+    _backend_set_ephemeral(storage_app, "open", 1, "readwrite")
+    get_handler = handler.replace("set_", "get_")
+
+    assert _rest(storage_app, handler, "new", json=body)[0] == 400
+    assert _rest(storage_app, handler, "open", json=body)[0] == 400
+
+    assert _stored_access(session, "new") is None
+    assert _rest(storage_app, get_handler, "new")[1]["result"] is None
+    assert _rest(storage_app, get_handler, "open")[1]["result"] == 1
 
 
 @patch("superset.extensions.storage.utils.get_extensions")
@@ -318,6 +366,33 @@ def test_user_scoped_storage_ignores_frontend_access(
     assert _rest(storage_app, "list_persistent", query="")[1]["count"] == 1
     assert _rest(storage_app, "delete_persistent", "mine", query="")[0] == 200
     assert _rest(storage_app, "list_persistent", query="")[1]["count"] == 0
+
+
+@pytest.mark.parametrize("requested", ["readwrite", "none", "bogus"])
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_user_scoped_write_ignores_frontend_access_in_the_body(
+    mock_get_ext: MagicMock, requested: str, storage_app: Flask, session: Session
+) -> None:
+    """A user-scoped PUT ignores `frontendAccess`: the value is neither
+    checked nor stored, so user-scoped rows keep the default."""
+    mock_get_ext.return_value = _extension()
+    body = {"value": "x", "frontendAccess": requested}
+
+    status, _ = _rest(storage_app, "set_persistent", "mine", query="", json=body)
+    assert status == 200
+    status, _ = _rest(
+        storage_app, "set_ephemeral", "mine", query="", json={**body, "ttl": 60}
+    )
+    assert status == 200
+
+    stored = (
+        session.query(ExtensionStorage.frontend_access)
+        .filter_by(extension_id=EXTENSION_ID, key="mine", user_fk=7)
+        .scalar()
+    )
+    assert stored == "none"
+    cache = ephemeral_dao.cache_manager.extension_ephemeral_state_cache
+    assert [envelope["frontend_access"] for envelope in cache.data.values()] == ["none"]
 
 
 # ── Tier 2 ────────────────────────────────────────────────────────────────────
@@ -343,8 +418,8 @@ def _backend_get_ephemeral(app: Flask, key: str) -> Any:
 def test_ephemeral_none_entry_is_hidden_and_kept(
     mock_get_ext: MagicMock, storage_app: Flask
 ) -> None:
-    """Tier 2 follows the same rules: a `none` entry reads and deletes like a
-    missing key, refuses a PUT, and keeps its value."""
+    """Tier 2 follows the same rules: GET, DELETE and PUT on a `none` entry
+    answer as for a missing key, and the entry keeps its value."""
     mock_get_ext.return_value = _extension()
     _backend_set_ephemeral(storage_app, "secret", {"v": 1}, "none")
 
@@ -354,10 +429,10 @@ def test_ephemeral_none_entry_is_hidden_and_kept(
     assert _rest(storage_app, "delete_ephemeral", "secret") == _rest(
         storage_app, "delete_ephemeral", "never-written"
     )
-    status, _ = _rest(
-        storage_app, "set_ephemeral", "secret", json={"value": 2, "ttl": 60}
-    )
-    assert status == 403
+    body = {"value": 2, "ttl": 60}
+    hidden = _rest(storage_app, "set_ephemeral", "secret", json=body)
+    assert hidden == _rest(storage_app, "set_ephemeral", "never-written", json=body)
+    assert hidden[0] == 200
     assert _backend_get_ephemeral(storage_app, "secret") == {"v": 1}
 
 
@@ -380,7 +455,7 @@ def test_ephemeral_rest_create_cannot_hold_a_key_against_the_backend(
     status, _ = _rest(
         storage_app, "set_ephemeral", "slot", json={"value": "again", "ttl": 60}
     )
-    assert status == 403
+    assert status == 200
     assert _backend_get_ephemeral(storage_app, "slot") == "backend"
 
 
@@ -472,20 +547,30 @@ def test_persistent_rest_write_rechecks_access_in_the_update(
     mock_get_ext: MagicMock, storage_app: Flask, session: Session
 ) -> None:
     """The REST write repeats the access check in the UPDATE statement, so a
-    row the backend takes back after the write's select keeps its value."""
+    row the backend takes back after the write's select keeps its value, and
+    the request is answered by the row's current access: as for a missing
+    key when it is now `none`, 403 when it is now `read`."""
     mock_get_ext.return_value = _extension()
     _backend_set(storage_app, "doc", 1, "none")
+    _backend_set(storage_app, "shown", 1, "read")
+    real = storage_access.access_for_write
 
-    # Stands in for a select that still saw the row as `readwrite`.
-    with patch(
-        "superset.extensions.storage.persistent_dao.access_for_write",
-        return_value="readwrite",
-    ):
-        status, _ = _rest(storage_app, "set_persistent", "doc", json={"value": 2})
+    for key, expected_status in (("doc", 200), ("shown", 403)):
+        # The first check stands in for a select that still saw the row as
+        # `readwrite`; the recheck after the UPDATE runs for real.
+        checks: list[Any] = ["readwrite", real]
+        with patch(
+            "superset.extensions.storage.persistent_dao.access_for_write",
+            side_effect=lambda *args, checks=checks: (
+                checks.pop(0) if isinstance(checks[0], str) else checks[0](*args)
+            ),
+        ):
+            status, _ = _rest(storage_app, "set_persistent", key, json={"value": 2})
+        assert status == expected_status
+        assert _backend_get(storage_app, key) == 1
 
-    assert status == 403
-    assert _backend_get(storage_app, "doc") == 1
     assert _stored_access(session, "doc") == "none"
+    assert _stored_access(session, "shown") == "read"
 
 
 @patch("superset.extensions.storage.utils.get_extensions")
@@ -556,10 +641,29 @@ def test_access_for_write(
     assert access_for_write(requested, current, from_rest) == expected
 
 
-@pytest.mark.parametrize("current", ["none", "read", "bogus"])
-def test_access_for_write_refuses_rest_writes_the_entry_does_not_allow(
-    current: str, app: Flask
-) -> None:
+def test_access_for_write_refuses_rest_writes_to_a_read_entry(app: Flask) -> None:
     Babel(app)
     with app.app_context(), pytest.raises(ExtensionStorageAccessDenied):
+        access_for_write("readwrite", "read", True)
+
+
+@pytest.mark.parametrize("current", ["none", "bogus"])
+def test_access_for_write_reports_hidden_entries(current: str) -> None:
+    """A REST write to an entry the frontend may not read raises
+    `ExtensionStorageEntryHidden`, which the DAOs answer as a missing key."""
+    with pytest.raises(ExtensionStorageEntryHidden):
         access_for_write("readwrite", current, True)
+
+
+@pytest.mark.parametrize(
+    ("level", "expected"),
+    [
+        ("none", "none"),
+        ("read", "read"),
+        ("readwrite", "readwrite"),
+        ("bogus", "none"),
+        (None, "none"),
+    ],
+)
+def test_known(level: str | None, expected: str) -> None:
+    assert known(level) == expected

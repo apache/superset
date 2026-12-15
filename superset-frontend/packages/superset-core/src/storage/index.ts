@@ -82,12 +82,12 @@ export interface EphemeralSetOptions {
   isBinary?: boolean;
   /**
    * For shared entries: how much of the entry the storage REST API serves
-   * afterwards (`'none'`, `'read'` or `'readwrite'`). It can keep or narrow
-   * the entry's current level, never widen it, and defaults to the current
-   * level, or to `'readwrite'` for a new entry. Ignored for user-scoped
-   * entries.
+   * afterwards (`'read'` or `'readwrite'`). It can keep or narrow the
+   * entry's current level, never widen it, and defaults to the current
+   * level, or to `'readwrite'` for a new entry. `'none'` is set only by the
+   * extension's backend. Not sent for user-scoped entries.
    */
-  frontendAccess?: FrontendAccess;
+  frontendAccess?: Exclude<FrontendAccess, 'none'>;
 }
 
 /**
@@ -101,12 +101,12 @@ export interface PersistentSetOptions {
   isBinary?: boolean;
   /**
    * For shared entries: how much of the entry the storage REST API serves
-   * afterwards (`'none'`, `'read'` or `'readwrite'`). It can keep or narrow
-   * the entry's current level, never widen it, and defaults to the current
-   * level, or to `'readwrite'` for a new entry. Ignored for user-scoped
-   * entries.
+   * afterwards (`'read'` or `'readwrite'`). It can keep or narrow the
+   * entry's current level, never widen it, and defaults to the current
+   * level, or to `'readwrite'` for a new entry. `'none'` is set only by the
+   * extension's backend. Not sent for user-scoped entries.
    */
-  frontendAccess?: FrontendAccess;
+  frontendAccess?: Exclude<FrontendAccess, 'none'>;
 }
 
 /**

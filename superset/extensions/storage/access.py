@@ -29,6 +29,8 @@ user-scoped request, and is not limited here.
 
 from __future__ import annotations
 
+from typing import cast
+
 from flask_babel import gettext as _
 from superset_core.extensions.storage.access import (
     FRONTEND_ACCESS_LEVELS,
@@ -53,13 +55,20 @@ class ExtensionStorageAccessDenied(SupersetGenericErrorException):
         )
 
 
+class ExtensionStorageEntryHidden(Exception):  # noqa: N818
+    """Raised by `access_for_write` when a REST write targets an entry the
+    frontend may not read. The DAOs catch it and answer as they would for a
+    missing key, without changing the entry, so a PUT does not show whether
+    a hidden key exists."""
+
+
 def known(level: str | None) -> FrontendAccess:
     """`level` if it is a known access level, else `"none"`, so a bad row
     fails closed."""
-    for candidate in FRONTEND_ACCESS_LEVELS:
-        if level == candidate:
-            return candidate
-    return DEFAULT_FRONTEND_ACCESS
+    return cast(
+        FrontendAccess,
+        level if level in FRONTEND_ACCESS_LEVELS else DEFAULT_FRONTEND_ACCESS,
+    )
 
 
 def narrower(first: str, second: str) -> FrontendAccess:
@@ -97,8 +106,10 @@ def access_for_write(
     :param current: the existing entry's value, or None for a new entry.
     :param from_rest: True for a REST write on the shared scope, False for a
         write from the extension's backend.
+    :raises ExtensionStorageEntryHidden: if a REST write targets an entry
+        the frontend may not read; the caller answers as for a missing key.
     :raises ExtensionStorageAccessDenied: if a REST write targets an entry
-        whose access does not permit writes.
+        the frontend may read but not change.
     """
     if not from_rest:
         # The backend sets the value outright, which also reclaims a key a
@@ -107,6 +118,8 @@ def access_for_write(
     # A new key created over REST is the frontend's until the backend writes
     # it.
     limit = "readwrite" if current is None else known(current)
+    if not allows(limit, write=False):
+        raise ExtensionStorageEntryHidden()
     if not allows(limit, write=True):
         raise ExtensionStorageAccessDenied()
     # REST writes may keep or narrow the entry's access, never widen it.

@@ -42,6 +42,7 @@ from superset.extensions.storage.access import (
     access_for_write,
     check_delete,
     ExtensionStorageAccessDenied,
+    ExtensionStorageEntryHidden,
     levels_allowing,
 )
 from superset.extensions.storage.codecs import DEFAULT_CODEC, get_codec
@@ -603,7 +604,9 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
         :raises ExtensionStorageQuotaExceeded: if writing `value` would push
             the extension over its total storage quota.
         :raises ExtensionStorageAccessDenied: if a REST write targets an
-            entry the frontend may not change.
+            entry the frontend may read but not change. One it may not read
+            is left as it is, and the call returns as it would for a
+            missing key.
         """
         _validate_key_length(key)
         _validate_value_size(value)
@@ -636,12 +639,18 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
                 )
                 .first()
             )
-            access = access_for_write(
-                frontend_access,
-                entry.frontend_access if entry is not None else None,
-                from_rest,
-            )
             new_size = len(stored_value)
+            try:
+                access = access_for_write(
+                    frontend_access,
+                    entry.frontend_access if entry is not None else None,
+                    from_rest,
+                )
+            except ExtensionStorageEntryHidden:
+                # Answered as for a missing key: the same quota check a new
+                # key gets, and the entry is left as it is.
+                _check_quota(extension_id, new_size, 0)
+                return entry
             existing_size = entry.value_size if entry is not None else 0
             _check_quota(extension_id, new_size, existing_size)
             if entry is not None:
@@ -680,7 +689,21 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
                 )
                 if not updated:
                     if from_rest:
-                        raise ExtensionStorageAccessDenied()
+                        # The backend changed or removed the row since the
+                        # select above. Answer by its current access, as a
+                        # request arriving now would get.
+                        current = (
+                            db.session.query(ExtensionStorage.frontend_access)
+                            .filter(ExtensionStorage.id == entry.id)
+                            .scalar()
+                        )
+                        if current is not None:
+                            try:
+                                access_for_write(frontend_access, current, from_rest)
+                            except ExtensionStorageEntryHidden:
+                                _check_quota(extension_id, new_size, 0)
+                                return entry
+                            raise ExtensionStorageAccessDenied()
                     # Deleted since the select above; store it as new, which
                     # no longer gets credit for the deleted row's size.
                     _check_quota(extension_id, new_size, 0)
