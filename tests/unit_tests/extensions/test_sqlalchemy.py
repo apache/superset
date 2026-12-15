@@ -819,10 +819,18 @@ def table_dates(session: Session, database1: "Database") -> Iterator[None]:
 
 @with_feature_flags(ENABLE_SUPERSET_META_DB=True)
 @pytest.mark.parametrize(
-    "start,end",
+    "start,end,expected",
     [
-        (datetime(2026, 9, 20), datetime(2026, 9, 22)),
-        (datetime(2026, 9, 20, 12), datetime(2026, 9, 22, 12)),
+        (
+            datetime(2026, 9, 20),
+            datetime(2026, 9, 22),
+            [(date(2026, 9, 20),), (date(2026, 9, 21),)],
+        ),
+        (
+            datetime(2026, 9, 20, 12),
+            datetime(2026, 9, 22, 12),
+            [(date(2026, 9, 20),), (date(2026, 9, 21),), (date(2026, 9, 22),)],
+        ),
     ],
 )
 def test_time_filter_on_date_column(
@@ -831,13 +839,15 @@ def test_time_filter_on_date_column(
     table_dates: None,
     start: datetime,
     end: datetime,
+    expected: list[tuple[date]],
 ) -> None:
     """
     Test that a time filter on a DATE column is applied.
 
     Shillelagh reads a date filter with ``date.fromisoformat``, so a bound with a
     time part would be dropped and every row would come back. The filter comes
-    from ``get_time_filter``, as in a chart query.
+    from ``get_time_filter``, as in a chart query. DATE bounds round outward
+    to whole days, so a bound with a time of day keeps the day it touches.
     """
     from superset.connectors.sqla.models import SqlaTable, TableColumn
     from superset.models.core import Database
@@ -878,4 +888,4 @@ def test_time_filter_on_date_column(
                 f"WHERE {where} ORDER BY day"
             )
         )
-        assert list(results) == [(date(2026, 9, 20),), (date(2026, 9, 21),)]
+        assert list(results) == expected
