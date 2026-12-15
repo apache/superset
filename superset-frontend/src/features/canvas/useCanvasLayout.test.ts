@@ -864,14 +864,13 @@ test('a gesture queued behind a failing write is dropped with it', async () => {
     useCanvasLayout(7, resultAt(3), jest.fn()),
   );
 
-  const TOP: GridPlacement = { col: 1, row: 1, colSpan: 24, rowSpan: 8 };
   act(() => {
     result.current.place('kpi', MOVED);
     // Queued: the first request is still open.
-    result.current.place('trend', TOP);
+    result.current.place('trend', QUEUED);
   });
 
-  expect(result.current.placements.trend).toEqual(TOP);
+  expect(result.current.placements.trend).toEqual(QUEUED);
 
   await act(async () => {
     fail();
@@ -1359,22 +1358,16 @@ test('a drop the settle pushes off its cell shows where it settled', () => {
     useCanvasLayout(7, resultAt(3), jest.fn()),
   );
 
-  // Down onto 'trend', which orders it after 'trend' and so puts it below
-  // rather than pushing 'trend' down; the grid then closes up, so 'trend'
-  // takes the top and 'kpi' sits right under it.
+  // Onto the lower half of 'trend', which orders it after 'trend' and so
+  // pushes it below rather than pushing 'trend' aside.
   act(() =>
     result.current.place('kpi', { col: 1, row: 10, colSpan: 6, rowSpan: 4 }),
   );
 
-  expect(result.current.placements.trend).toEqual({
-    col: 1,
-    row: 1,
-    colSpan: 24,
-    rowSpan: 8,
-  });
+  expect(result.current.placements.trend).toEqual(TREND);
   expect(result.current.placements.kpi).toEqual({
     col: 1,
-    row: 9,
+    row: 13,
     colSpan: 6,
     rowSpan: 4,
   });
@@ -1403,12 +1396,12 @@ test('a grid added after the first render is still settled locally', () => {
   );
 
   rerender({ source: withGroup });
-  // Dropped down onto 'b', which closes up into the rows 'a' left.
+  // Dropped onto 'b', which is pushed down out of its way.
   act(() => result.current.place('a', B));
 
   expect(result.current.placements.b).toEqual({
     col: 1,
-    row: 1,
+    row: 5,
     colSpan: 24,
     rowSpan: 2,
   });

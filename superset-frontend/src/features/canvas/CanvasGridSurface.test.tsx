@@ -1028,13 +1028,11 @@ test('a release inside the sticky band lands on the cell that was shown', () => 
   );
 });
 
-test('a drop reaching into a widget from above goes below it too', () => {
-  // One row short of the widget's top, the cell asked for is still above
-  // it, and would push it down -- after which the grid closes up and the
-  // dropped widget is back at the top, four rows from the hand. The cell one
-  // row further on puts it below the widget instead, a row from the hand, so
-  // that reading wins: a drop is read as what leaves the widget nearest the
-  // hand, not as the cell the pointer happens to round to.
+test('a drop reaching into a widget from above pushes it down', () => {
+  // Short of the widget's top, the drop is still above it: the widget is
+  // pushed down under the dropped one rather than changing places with it.
+  // The grid then closes up, so the dropped widget ends back at the top with
+  // the pushed one right under it.
   const onPlace = renderSurface();
   const [handle] = handles('Move widget');
 
@@ -1043,13 +1041,14 @@ test('a drop reaching into a widget from above goes below it too', () => {
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
   pointer(handle, 'pointermove', { clientX: 0, clientY: ROW_PITCH * 7 });
 
-  expect(rowOf(onPlace.container, 'trend')).toContain('1/');
+  expect(rowOf(onPlace.container, 'trend')).toContain('5/');
+  expect(rowOf(onPlace.container, 'kpi')).toContain('1/');
 
   pointer(handle, 'pointerup', { clientX: 0, clientY: ROW_PITCH * 7 });
 
   expect(onPlace).toHaveBeenCalledWith(
     'kpi',
-    { col: 1, row: 9, colSpan: 6, rowSpan: 4 },
+    { col: 1, row: 8, colSpan: 6, rowSpan: 4 },
     expect.anything(),
   );
 });
@@ -1154,10 +1153,10 @@ test('the widget body itself can be dragged in a plan', () => {
 });
 
 /** Widgets lift while being dragged, which is how "is it dragging" is read. */
-const lifted = (container: HTMLElement, nodeId: string) =>
-  container
-    .querySelector(`[data-node-id="${nodeId}"]`)
-    ?.getAttribute('data-dragging');
+const liftedOpacity = (container: HTMLElement, nodeId: string) =>
+  getComputedStyle(
+    container.querySelector(`[data-node-id="${nodeId}"]`) as HTMLElement,
+  ).opacity;
 
 test("an unmoved press reaches the widget's own controls", () => {
   // The real point of the threshold: a press that is not a drag must not be
@@ -1208,9 +1207,9 @@ test('a press on a widget body that barely moves stays a click', () => {
   pointer(body, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
   pointer(body, 'pointermove', { clientX: 2, clientY: 1 });
 
-  // Not dragging: no lift (the mark is only set while dragging), and
+  // Not dragging: no lift (the property is only set while dragging), and
   // nothing previewed.
-  expect(lifted(onPlace.container, 'kpi')).toBeNull();
+  expect(liftedOpacity(onPlace.container, 'kpi')).not.toBe('0.85');
   expect(screen.queryByTestId('canvas-drop-preview')).not.toBeInTheDocument();
 
   pointer(body, 'pointerup', { clientX: 2, clientY: 1 });
@@ -1225,7 +1224,7 @@ test('a body press past the threshold does start dragging', () => {
   pointer(body, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
   pointer(body, 'pointermove', { clientX: 10, clientY: 0 });
 
-  expect(lifted(onPlace.container, 'kpi')).toBe('true');
+  expect(liftedOpacity(onPlace.container, 'kpi')).toBe('0.85');
 });
 
 test('a body drag arms once the pointer has really travelled', () => {
@@ -1703,30 +1702,26 @@ test('the preview follows a scroll made without moving the pointer', () => {
   const [handle] = handles('Move widget');
 
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
-  // Armed by a pointer move, then scrolled with the pointer held still. Six
-  // rows down is still above 'trend' at row 9, so the grid closes 'kpi' back
-  // up to the top.
-  pointer(handle, 'pointermove', { clientX: 0, clientY: ROW_PITCH * 6 });
+  // Armed by a pointer move, then scrolled with the pointer held still.
+  pointer(handle, 'pointermove', { clientX: 0, clientY: ROW_PITCH });
   const previewRow = () =>
     getComputedStyle(screen.getByTestId('canvas-drop-preview')).gridRow;
-  expect(previewRow()).toBe('1/span 4');
+  expect(previewRow()).toBe('2/span 4');
 
   scrollTo(ROW_PITCH * 2);
   fireEvent.scroll(onPlace.container.firstChild as HTMLElement);
 
-  // Two further rows of content have passed under the pointer, which is now
-  // on 'trend': 'kpi' goes below it, and 'trend' closes up to the top.
-  expect(previewRow()).toBe('9/span 4');
-  expect(rowOf(onPlace.container, 'trend')).toContain('1/');
+  // Two further rows of content have passed under the pointer.
+  expect(previewRow()).toBe('4/span 4');
 
-  pointer(handle, 'pointerup', { clientX: 0, clientY: ROW_PITCH * 6 });
+  pointer(handle, 'pointerup', { clientX: 0, clientY: ROW_PITCH });
 
   // And the drop matches what was previewed.
   expect(onPlace).toHaveBeenCalledWith(
     'kpi',
     {
       col: 1,
-      row: 9,
+      row: 4,
       colSpan: 6,
       rowSpan: 4,
     },
