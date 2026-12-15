@@ -1134,7 +1134,7 @@ test('disables setting a system dark theme when dark mode is off in config', asy
   expect(setDarkButtons[0]).toHaveAttribute('aria-disabled', 'true');
   expect(setDarkButtons[0]).toHaveAttribute(
     'aria-label',
-    expect.stringContaining('THEME_DARK'),
+    expect.stringContaining('Dark mode is turned off for this deployment'),
   );
 
   // handleSetSystemDark only opens the confirm modal, so the modal staying
@@ -1172,4 +1172,29 @@ test('disables applying a dark theme locally when dark mode is off in config', a
 
   await userEvent.click(applyButtons[1]);
   expect(mockSetTemporaryTheme).not.toHaveBeenCalled();
+});
+
+test('marks a designated dark theme inactive when dark mode is off in config', async () => {
+  mockCanSetMode.mockReturnValue(false);
+
+  render(
+    <ThemesList
+      user={mockUser}
+      addDangerToast={jest.fn()}
+      addSuccessToast={jest.fn()}
+    />,
+    {
+      useRedux: true,
+      useRouter: true,
+      useQueryParams: true,
+      useTheme: true,
+    },
+  );
+
+  await screen.findByText('Custom Theme');
+
+  // The row keeps its tag, so an admin can still see which theme is
+  // designated, but the tag no longer claims to be in effect.
+  expect(await screen.findByText('Dark (inactive)')).toBeInTheDocument();
+  expect(screen.queryByText(/^Dark$/)).not.toBeInTheDocument();
 });

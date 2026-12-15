@@ -476,9 +476,17 @@ function ThemesList({
                     </Tooltip>
                   )}
                   {original.is_system_dark && (
-                    <Tooltip title={t('This is the default dark theme')}>
+                    <Tooltip
+                      title={
+                        darkModeAvailable
+                          ? t('This is the default dark theme')
+                          : t(
+                              'This is the default dark theme, which has no effect while dark mode is turned off for this deployment',
+                            )
+                      }
+                    >
                       <IconTag color="default" icon={<Icons.MoonOutlined />}>
-                        {t('Dark')}
+                        {darkModeAvailable ? t('Dark') : t('Dark (inactive)')}
                       </IconTag>
                     </Tooltip>
                   )}
@@ -617,7 +625,7 @@ function ThemesList({
                   tooltip: darkModeAvailable
                     ? t('Set as default dark theme')
                     : t(
-                        'Dark mode is turned off by the THEME_DARK configuration setting, so a system dark theme would have no effect',
+                        'Dark mode is turned off for this deployment, so a system dark theme would have no effect',
                       ),
                   placement: 'bottom',
                   icon: 'MoonOutlined',
