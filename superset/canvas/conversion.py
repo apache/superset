@@ -63,8 +63,9 @@ TABS_CHROME_ROWS = 1
 # Filters on the bar: the ``filter.select`` default size.
 FILTER_COL_SPAN = 6
 FILTER_ROW_SPAN = 2
-# A vertical bar, as the dashboard's left panel: its width on the root grid.
-FILTER_BAR_COLUMNS = 5
+# A vertical bar, as the dashboard's left panel: its width on the root grid,
+# about the panel's 250px on a typical screen.
+FILTER_BAR_COLUMNS = 4
 # The row a manual bar keeps for its Apply and Clear all buttons.
 FILTER_BAR_BUTTON_ROWS = 1
 

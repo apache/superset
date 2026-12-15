@@ -147,7 +147,7 @@ def test_converted_operations_build_a_valid_canvas(
     assert nodes["filters"]["layout"] == {
         "col": 1,
         "row": 1,
-        "colSpan": 5,
+        "colSpan": 4,
         "rowSpan": 17,
     }
     assert nodes["filters"]["props"] == {
@@ -156,12 +156,12 @@ def test_converted_operations_build_a_valid_canvas(
     }
     assert nodes["heading-sales"]["layout"]["row"] == 1
     assert nodes["revenue"]["layout"] == {
-        "col": 6,
+        "col": 5,
         "row": 2,
         "colSpan": 10,
         "rowSpan": 7,
     }
-    assert nodes["column"]["layout"]["col"] == 16
+    assert nodes["column"]["layout"]["col"] == 15
     # The band is as tall as the column: text, chart and the group's title row.
     assert nodes["column"]["layout"]["rowSpan"] == 8
     assert nodes["tabs"]["layout"]["row"] == nodes["revenue"]["layout"]["row"] + 8

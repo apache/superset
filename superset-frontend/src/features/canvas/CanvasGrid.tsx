@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactNode, useMemo } from 'react';
+import { ReactNode, useMemo, useContext } from 'react';
 import type {
   CanvasChild,
   CanvasColors,
@@ -37,7 +37,7 @@ import { CanvasDragProvider } from './useCanvasDrag';
 import { useCanvasLogger } from './useCanvasLogger';
 import { LOG_ACTIONS_CANVAS_ERROR } from 'src/logger/LogUtils';
 import { fitPlacements } from './resolveGrid';
-import { CARD_PADDING_UNITS } from './widgetChrome';
+import { CanvasBareCardsContext, CARD_PADDING_UNITS } from './widgetChrome';
 import WidgetTitleRow from './WidgetTitleRow';
 
 /** Current values set by nodes, per scope kind, by node id. */
@@ -184,6 +184,33 @@ const CardBody = styled.div`
   min-height: 0;
   overflow: auto;
 `;
+
+/** A leaf widget's surface: its own card, or none inside a container's panel. */
+function LeafCard({
+  mark,
+  children,
+}: {
+  mark?: DraftChange['kind'];
+  children: ReactNode;
+}) {
+  const bare = useContext(CanvasBareCardsContext);
+  if (bare) {
+    return (
+      <CardBody data-test="canvas-widget-body" data-change={mark}>
+        {children}
+      </CardBody>
+    );
+  }
+  return (
+    <Card
+      $mark={mark === 'new' || mark === 'edited' ? mark : undefined}
+      data-test="canvas-widget-card"
+      data-change={mark}
+    >
+      {children}
+    </Card>
+  );
+}
 
 const Placeholder = styled.div`
   ${({ theme }) => css`
@@ -564,11 +591,7 @@ export default function CanvasGrid({
     // handles; see `CanvasGridSurface`.
     const mark = marks[nodeId];
     return (
-      <Card
-        $mark={mark === 'new' || mark === 'edited' ? mark : undefined}
-        data-test="canvas-widget-card"
-        data-change={mark}
-      >
+      <LeafCard mark={mark}>
         {title && !SELF_TITLED.has(widgetType) && (
           <WidgetTitleRow
             title={title}
@@ -585,7 +608,7 @@ export default function CanvasGrid({
             widget
           )}
         </CardBody>
-      </Card>
+      </LeafCard>
     );
   }
 

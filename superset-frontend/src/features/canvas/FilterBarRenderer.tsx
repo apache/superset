@@ -21,11 +21,28 @@ import { t } from '@apache-superset/core/translation';
 import { css, styled } from '@apache-superset/core/theme';
 import { Button } from '@superset-ui/core/components';
 import { FilterBarContext, useFilterBar } from './filterBar';
+import { CanvasBareCardsContext } from './widgetChrome';
 
 const Bar = styled.div`
   display: flex;
   flex-direction: column;
   height: 100%;
+`;
+
+/**
+ * A vertical bar is one panel, as the dashboard's is: the filters sit on it
+ * rather than each on a card.
+ */
+const Panel = styled(Bar)`
+  ${({ theme }) => css`
+    background-color: ${theme.dashboardTileBg ?? theme.colorBgContainer};
+    border: ${
+      theme.dashboardTileBorder ??
+      `${theme.lineWidth}px ${theme.lineType} ${theme.colorBorder}`
+    };
+    border-radius: ${theme.dashboardTileBorderRadius ?? theme.borderRadius}px;
+    padding: ${theme.sizeUnit * 2}px;
+  `}
 `;
 
 // Not stretched: the buttons sit right under the filters, as on a dashboard,
@@ -53,12 +70,18 @@ export default function FilterBarRenderer({
   renderGrid,
 }: CanvasRendererProps) {
   const manual = props?.applyMode === 'manual';
+  const vertical = props?.orientation === 'vertical';
   const { api, dirty, apply, clearAll } = useFilterBar(manual);
-  const grid = <Grid>{renderGrid()}</Grid>;
-  if (!api) return <Bar>{grid}</Bar>;
+  const Surface = vertical ? Panel : Bar;
+  const grid = (
+    <CanvasBareCardsContext.Provider value={vertical}>
+      <Grid>{renderGrid()}</Grid>
+    </CanvasBareCardsContext.Provider>
+  );
+  if (!api) return <Surface>{grid}</Surface>;
   return (
     <FilterBarContext.Provider value={api}>
-      <Bar>
+      <Surface>
         {grid}
         <Actions data-test="canvas-filter-bar-actions">
           <Button buttonStyle="secondary" buttonSize="small" onClick={clearAll}>
@@ -73,7 +96,7 @@ export default function FilterBarRenderer({
             {t('Apply')}
           </Button>
         </Actions>
-      </Bar>
+      </Surface>
     </FilterBarContext.Provider>
   );
 }

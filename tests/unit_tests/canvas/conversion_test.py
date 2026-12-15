@@ -250,7 +250,7 @@ def test_native_filters_become_a_filter_bar_with_scopes() -> None:
     # The dashboard's bar was its left panel, applied on Apply: a vertical bar
     # on the first columns, as tall as the content, with a row for the buttons.
     assert bar["props"] == {"orientation": "vertical", "applyMode": "manual"}
-    assert bar["layout"] == {"col": 1, "row": 1, "colSpan": 5, "rowSpan": 8}
+    assert bar["layout"] == {"col": 1, "row": 1, "colSpan": 4, "rowSpan": 8}
     # A dashboard-wide time range keeps no column: it reaches each chart's own.
     assert placed["filter-when"]["widgetType"] == "filter.time_range"
     assert placed["filter-when"]["props"] == {"defaultTimeRange": "Last year"}
@@ -267,7 +267,7 @@ def test_native_filters_become_a_filter_bar_with_scopes() -> None:
     assert placed["section-section"]["props"] == {"content": "**Section**"}
     assert placed["section-section"]["parent"] == "filters"
     # The content lays out beside the bar.
-    assert placed["tabs"]["layout"] == {"col": 6, "row": 1, "colSpan": 19, "rowSpan": 8}
+    assert placed["tabs"]["layout"] == {"col": 5, "row": 1, "colSpan": 20, "rowSpan": 8}
     scopes = [op for op in result.ops if op["op"] == "set_scope"]
     # A whole-dashboard scope is the canvas's auto scope; a tab's is explicit,
     # and so is an exclusion.
