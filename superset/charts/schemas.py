@@ -1541,8 +1541,7 @@ class ChartDataQueryObjectSchema(Schema):
     time_shift = fields.String(
         metadata={
             "description": "A human-readable date/time shift, applied per row "
-            "as calendar arithmetic (e.g. `1 month ago`). A value that can't "
-            "be parsed is rejected with a validation error; an empty value "
+            "as calendar arithmetic (e.g. `1 month ago`). An empty value "
             "applies no shift. Please refer to "
             "[parsedatetime](https://github.com/bear/parsedatetime) "
             "documentation for details on valid values."
