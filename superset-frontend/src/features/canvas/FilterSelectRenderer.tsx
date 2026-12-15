@@ -19,7 +19,6 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import { t } from '@apache-superset/core/translation';
-import { css, styled } from '@apache-superset/core/theme';
 import { getClientErrorObject, SupersetClient } from '@superset-ui/core';
 import { Select } from '@superset-ui/core/components';
 import {
@@ -30,15 +29,7 @@ import {
 import { LOG_ACTIONS_CANVAS_ERROR } from 'src/logger/LogUtils';
 import { CanvasDraftContext, CanvasVersionContext } from './useWidgetRows';
 import { useCanvasLogger } from './useCanvasLogger';
-
-const Wrapper = styled.div`
-  ${({ theme }) => css`
-    display: flex;
-    flex-direction: column;
-    gap: ${theme.sizeUnit}px;
-    min-width: ${theme.sizeUnit * 50}px;
-  `}
-`;
+import FilterField, { filterLabel } from './FilterField';
 
 const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.map(String) : [];
@@ -66,6 +57,7 @@ function FilterSelect({
   setFilterValue,
   canvasId,
   nodeId,
+  title,
 }: CanvasRendererProps & { source: DataSource; column: string }) {
   const draftToken = useContext(CanvasDraftContext);
   const versionUuid = useContext(CanvasVersionContext);
@@ -169,10 +161,11 @@ function FilterSelect({
     [fetched, optionsKey],
   );
 
+  const label = filterLabel(title, column);
   return (
-    <Wrapper>
+    <FilterField label={label}>
       <Select
-        ariaLabel={column || t('Filter')}
+        ariaLabel={label}
         mode="multiple"
         allowClear
         placeholder={
@@ -187,7 +180,7 @@ function FilterSelect({
           setSelected(values);
         }}
       />
-    </Wrapper>
+    </FilterField>
   );
 }
 

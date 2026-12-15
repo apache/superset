@@ -62,7 +62,8 @@ class ValidateSQLCommand(BaseCommand):
         :return: A List of SQLValidationAnnotation
         :raises: DatabaseNotFoundError, NoValidatorConfigFoundError
           NoValidatorFoundError, ValidatorSQLUnexpectedError, ValidatorSQLError
-          ValidatorSQL400Error
+          ValidatorSQL400Error. Non-template errors from rendering or the access
+          check propagate unchanged.
         """
         self.validate()
         if not self._validator or not self._model:
@@ -77,10 +78,7 @@ class ValidateSQLCommand(BaseCommand):
             # text, then validate that same text (mirrors the SQL Lab execute
             # path). The ENABLE_TEMPLATE_PROCESSING feature flag is checked
             # within get_template_processor(), which returns
-            # NoOpTemplateProcessor when disabled. Template processing errors
-            # (e.g., undefined filters, syntax errors) are surfaced to the
-            # client as ValidatorSQLError or ValidatorSQL400Error with
-            # appropriate error messages.
+            # NoOpTemplateProcessor when disabled.
             sql = render_and_authorize_sql(
                 self._model, sql, template_params, catalog, schema
             )
@@ -89,7 +87,16 @@ class ValidateSQLCommand(BaseCommand):
             # parse, OAuth2, errors raised by macros) keep their own status
             # and payload.
             raise
-        except Exception as ex:
+        except (
+            TemplateError,
+            SupersetSyntaxErrorException,
+            SupersetTemplateException,
+        ) as ex:
+            # Template errors (e.g. syntax errors, undefined functions) are
+            # problems with the query, so report them as validator errors.
+            # Other errors (e.g. a database error during the access check, or
+            # an exception a macro raises) propagate like on the other callers
+            # of render_and_authorize_sql.
             raise self._to_validator_error(ex) from ex
 
         try:
