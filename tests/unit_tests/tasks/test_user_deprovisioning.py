@@ -247,3 +247,25 @@ def test_apply_deactivates_via_security_manager() -> None:
     orphans.assert_called_once_with(target)
     assert target.active is False
     sm.update_user.assert_called_once_with(target)
+
+
+def test_google_provider_domain_alias_resolves_to_primary_status() -> None:
+    session = MagicMock()
+    session.get.return_value = _google_response(
+        {
+            "users": [
+                {"primaryEmail": "a@example.com", "suspended": True},
+                {"primaryEmail": "b@example.com"},
+            ]
+        }
+    )
+    provider = GoogleWorkspaceProvider({}, ["example.com", "alias.example.org"])
+    with patch.object(provider, "_session", return_value=session):
+        status = provider(
+            ["a@alias.example.org", "b@alias.example.org", "c@alias.example.org"]
+        )
+    assert status == {
+        "a@alias.example.org": True,
+        "b@alias.example.org": False,
+        "c@alias.example.org": True,
+    }

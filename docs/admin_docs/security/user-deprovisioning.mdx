@@ -106,7 +106,7 @@ USER_DEPROVISIONING_PROVIDER = GoogleWorkspaceProvider(
 )
 ```
 
-List every domain your users sign in with (including domain aliases) in `domains`. Superset users on other domains, such as contractors with personal addresses, are left alone, and they count against the match ratio, so lower `USER_DEPROVISIONING_MIN_MATCH_RATIO` if they are a large share.
+List every domain your users sign in with (including secondary and alias domains) in `domains`. An address such as `a@alias.example.org` is matched to `a@example.com` when the directory lists that address. Superset users on other domains, such as contractors with personal addresses, are left alone, and they count against the match ratio, so lower `USER_DEPROVISIONING_MIN_MATCH_RATIO` if they are a large share.
 
 ## Custom provider
 

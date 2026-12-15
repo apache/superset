@@ -103,8 +103,18 @@ class GoogleWorkspaceProvider:
         status: dict[str, bool] = {}
         for email in emails:
             email = email.strip().lower()
-            if email in directory:
-                status[email] = directory[email]
-            elif email.rpartition("@")[2] in self._domains:
-                status[email] = True
+            local, _, domain = email.rpartition("@")
+            if domain not in self._domains:
+                if email in directory:
+                    status[email] = directory[email]
+                continue
+            # The API documents `aliases` and `nonEditableAliases` but not where
+            # secondary-domain addresses appear, so try the same local part on
+            # every configured domain before calling the user gone.
+            found = [
+                directory[f"{local}@{d}"]
+                for d in (domain, *sorted(self._domains))
+                if f"{local}@{d}" in directory
+            ]
+            status[email] = found[0] if found else True
         return status
