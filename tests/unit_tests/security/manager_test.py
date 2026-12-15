@@ -33,6 +33,7 @@ from flask_appbuilder.const import (
     AUTH_REMOTE_USER,
     AUTH_SAML,
 )
+from flask_appbuilder.security.manager import BaseSecurityManager
 from flask_appbuilder.security.sqla.models import (
     assoc_group_role,
     assoc_permissionview_role,
@@ -77,6 +78,36 @@ def test_security_manager(app_context: None) -> None:
     """
     sm = SupersetSecurityManager(appbuilder)
     assert sm
+
+
+def test_is_item_public_retries_once_on_deque_race(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    FAB's permission decorators call ``is_item_public`` directly; a transient
+    SQLAlchemy "deque mutated during iteration" race should be retried once
+    instead of surfacing as a 500.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(
+        BaseSecurityManager,
+        "is_item_public",
+        side_effect=[RuntimeError("deque mutated during iteration"), True],
+    )
+    assert sm.is_item_public("can_read", "Dashboard") is True
+
+
+def test_is_item_public_reraises_other_runtime_errors(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(
+        BaseSecurityManager,
+        "is_item_public",
+        side_effect=RuntimeError("some other error"),
+    )
+    with pytest.raises(RuntimeError, match="some other error"):
+        sm.is_item_public("can_read", "Dashboard")
 
 
 def test_is_guest_user_no_jwt_returns_false_without_raising(
