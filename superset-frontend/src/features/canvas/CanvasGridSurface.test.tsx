@@ -47,8 +47,8 @@ const ROW_PITCH = 56;
 const placements: Record<string, GridPlacement> = {
   kpi: { col: 1, row: 1, colSpan: 6, rowSpan: 4 },
   // Well below `kpi`, so the ordinary drags in these tests land on empty
-  // space. Dropping squarely onto a widget is a swap, which the tests for
-  // that arrange deliberately.
+  // space. Dropping onto a widget pushes it, which the tests for that
+  // arrange deliberately.
   trend: { col: 1, row: 9, colSpan: 24, rowSpan: 8 },
 };
 
@@ -64,7 +64,6 @@ const surface = (
     <div>{`widget ${nodeId}`}</div>
   ),
   depth = 0,
-  onSwap: jest.Mock = jest.fn(),
   onRemove: jest.Mock = jest.fn(),
 ) => (
   // With a provider, as a canvas always has one: the grids register with it,
@@ -73,7 +72,6 @@ const surface = (
     <CanvasGridSurface
       parentId="root"
       onMove={jest.fn()}
-      onSwap={onSwap}
       onRemove={onRemove}
       childIds={childIds}
       columns={24}
@@ -98,12 +96,10 @@ const renderSurface = ({
   childIds = Object.keys(placements),
   renderNode,
   depth = 0,
-  onSwap = jest.fn(),
   onRemove = jest.fn(),
 }: {
   editable?: boolean;
   onPlace?: jest.Mock;
-  onSwap?: jest.Mock;
   onRemove?: jest.Mock;
   constraints?: Record<string, SpanConstraints>;
   live?: Record<string, GridPlacement>;
@@ -120,13 +116,11 @@ const renderSurface = ({
       childIds,
       renderNode,
       depth,
-      onSwap,
       onRemove,
     ),
   );
   return Object.assign(onPlace, {
     container,
-    onSwap,
     /** Simulate this grid's membership changing, e.g. a node reparented. */
     replaceChildren: (next: string[]) =>
       rerender(
@@ -757,7 +751,6 @@ test('an abandoned gesture lets the shared drag state go too', () => {
       <CanvasGridSurface
         parentId="root"
         onMove={jest.fn()}
-        onSwap={jest.fn()}
         onRemove={jest.fn()}
         childIds={Object.keys(live)}
         columns={24}
@@ -941,17 +934,18 @@ const rowOf = (container: HTMLElement, nodeId: string) =>
     container.querySelector(`[data-node-id="${nodeId}"]`) as HTMLElement,
   ).gridRow;
 
-test('a drop onto one widget exchanges places with it, before the drop', () => {
+test('a drop down onto one widget goes below it, which closes up above', () => {
   // Live reflow: the same rules the write will apply run on every move, so
-  // nothing jumps once it lands. Landing squarely on one widget is a swap --
-  // it takes the slot the dragged one came from.
+  // nothing jumps once it lands. Dragged down until its top reaches the
+  // widget below, it goes under that widget, which moves up into the rows it
+  // left -- the two change places, and the grid stays packed.
   const onPlace = renderSurface();
   const [handle] = handles('Move widget');
 
   expect(rowOf(onPlace.container, 'trend')).toContain('9');
 
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
-  // 'kpi' is 4 rows tall at row 1; eight rows down puts it on 'trend'.
+  // 'kpi' is 4 rows tall at row 1; eight rows down puts its top on 'trend'.
   pointer(handle, 'pointermove', { clientX: 0, clientY: ROW_PITCH * 8 });
 
   // 'trend' takes row 1, which 'kpi' has just left.
@@ -959,16 +953,12 @@ test('a drop onto one widget exchanges places with it, before the drop', () => {
 
   pointer(handle, 'pointerup', { clientX: 0, clientY: ROW_PITCH * 8 });
 
-  // And both are written together, as the exchange they are: a `place` would
-  // move one and leave the other to be pushed somewhere by the server.
-  expect(onPlace).not.toHaveBeenCalled();
-  expect(onPlace.onSwap).toHaveBeenCalledTimes(1);
-  expect(onPlace.onSwap).toHaveBeenCalledWith(
+  // One write, of the cell asked for: the server closes the grid up the same
+  // way the preview did.
+  expect(onPlace).toHaveBeenCalledTimes(1);
+  expect(onPlace).toHaveBeenCalledWith(
     'kpi',
     { col: 1, row: 9, colSpan: 6, rowSpan: 4 },
-    'trend',
-    // 'trend' keeps its own size in the slot 'kpi' left.
-    { col: 1, row: 1, colSpan: 24, rowSpan: 8 },
     'drag',
   );
 });
@@ -1038,32 +1028,27 @@ test('a release inside the sticky band lands on the cell that was shown', () => 
   );
 });
 
-test('a drop that only partly covers a widget still trades with it', () => {
-  // Asking the pointer to find the other widget's own corner before a trade
-  // is on the table is asking for an accuracy the gesture does not have. It
-  // also wrecks a packed row: read as a plain drop, the tile lands where it
-  // was put and shoves the one it overlapped aside, which shoves the next,
-  // until the last runs out of room and wraps onto a row of its own.
-  const onSwap = jest.fn();
-  const onPlace = renderSurface({ onSwap });
+test('a drop reaching into a widget from above pushes it down', () => {
+  // Short of the widget's top, the drop is still above it: the widget is
+  // pushed down under the dropped one rather than changing places with it.
+  // The grid then closes up, so the dropped widget ends back at the top with
+  // the pushed one right under it.
+  const onPlace = renderSurface();
   const [handle] = handles('Move widget');
 
-  // 'kpi' is 4 rows tall at row 1; seven rows down reaches into 'trend' at
-  // row 9 without landing squarely on it.
+  // 'kpi' is 4 rows tall at row 1; seven rows down reaches one row into
+  // 'trend' at row 9.
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
   pointer(handle, 'pointermove', { clientX: 0, clientY: ROW_PITCH * 7 });
 
-  // 'trend' takes the slot 'kpi' came from, rather than being pushed down.
-  expect(rowOf(onPlace.container, 'trend')).toContain('1/');
+  expect(rowOf(onPlace.container, 'trend')).toContain('5/');
+  expect(rowOf(onPlace.container, 'kpi')).toContain('1/');
 
   pointer(handle, 'pointerup', { clientX: 0, clientY: ROW_PITCH * 7 });
 
-  expect(onPlace).not.toHaveBeenCalled();
-  expect(onSwap).toHaveBeenCalledWith(
+  expect(onPlace).toHaveBeenCalledWith(
     'kpi',
-    { col: 1, row: 9, colSpan: 6, rowSpan: 4 },
-    'trend',
-    { col: 1, row: 1, colSpan: 24, rowSpan: 8 },
+    { col: 1, row: 8, colSpan: 6, rowSpan: 4 },
     expect.anything(),
   );
 });
@@ -1083,7 +1068,6 @@ test('a drop straddling two widgets pushes them down instead', () => {
       <CanvasGridSurface
         parentId="root"
         onMove={jest.fn()}
-        onSwap={jest.fn()}
         onRemove={jest.fn()}
         childIds={['a', 'b', 'c']}
         columns={24}
@@ -1875,7 +1859,6 @@ test('the preview resolves auto-placed siblings from their stored layouts', () =
     <CanvasGridSurface
       parentId="root"
       onMove={jest.fn()}
-      onSwap={jest.fn()}
       onRemove={jest.fn()}
       childIds={['first', 'second']}
       columns={24}
@@ -1997,26 +1980,22 @@ test('a press that turns out to be a click shows nobody any edges', () => {
   hidden('trend');
 });
 
-test('a resize that grows over a neighbour is not an offer to trade places', () => {
-  // Exchanging places is what a *move* onto a widget means. Growing a widget
-  // until it covers its neighbour is a resize, and the neighbour should be
-  // pushed out of the way, not teleported to the slot this one still holds.
-  const onSwap = jest.fn();
-  const onPlace = renderSurface({ onSwap });
+test('a resize that grows over a neighbour pushes it down', () => {
+  // A move down onto a widget goes under it; a resize is not a move, and the
+  // neighbour should be pushed out of the way of the growing widget, never
+  // moved into the rows it still holds.
+  const onPlace = renderSurface();
 
   // 'kpi' is 4 rows tall at row 1; eight more rows reaches 'trend' at row 9.
   const [corner] = corners(onPlace.container, 'se');
   pointer(corner, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
   pointer(corner, 'pointermove', { clientX: 0, clientY: ROW_PITCH * 8 });
 
-  // On screen as well as in the write: a swap preview would put 'trend' in
-  // row 1, which 'kpi' still occupies, and the release would then write
-  // something else.
+  // On screen as well as in the write.
   expect(rowOf(onPlace.container, 'trend')).not.toContain('1/');
 
   pointer(corner, 'pointerup', { clientX: 0, clientY: ROW_PITCH * 8 });
 
-  expect(onSwap).not.toHaveBeenCalled();
   expect(onPlace).toHaveBeenCalledWith(
     'kpi',
     {

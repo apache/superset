@@ -32,18 +32,18 @@
  * Children resolve in reading order:
  *
  * - An explicitly placed child (`col`/`row` set) that overlaps something
- *   resolved before it moves aside: along its own row while there is room to
- *   its right, and only down once the row is full, back at the column it
- *   asked for.
+ *   resolved before it is pushed straight down, keeping its column, until it
+ *   is clear. Never sideways: down is one axis and the least it can move.
  * - An auto-placed child (`col`/`row` omitted) takes the first free slot that
  *   fits its span, scanning from a cursor that only moves forward.
  *
  * Reading order decides who yields, so a drop also moves the dragged widget
  * within it: see `previewGrid`.
  *
- * A widget stays where it is dropped, gaps above it included: only `tidy`
- * compacts. A widget dropped onto a row grows to that row's height
- * (`dropIntoRow`), so a preview does that too.
+ * Every write that changes a grid's layout then compacts it (`compact`), so
+ * nothing floats: a preview compacts too (`replayPlacements`). A widget
+ * dropped onto a row grows to that row's height (`dropIntoRow`), so a preview
+ * does that too.
  */
 
 import type { GridLayout, GridPlacement, SpanConstraints } from './types';
@@ -103,26 +103,10 @@ export function resolveGrid(
     if (layout.col !== undefined && layout.col !== null) {
       const home = layout.col;
       rect = { col: home, row: layout.row as number, colSpan, rowSpan };
-      for (
-        let found = blocker(rect, placed);
-        found;
-        found = blocker(rect, placed)
-      ) {
-        const right = found.col + found.colSpan;
-        if (right + colSpan - 1 <= columns) {
-          // Room beside it on this row: a widget dropped on the left half of
-          // a row slides its neighbour into the free right half, rather than
-          // sending it to a row of its own and leaving that half empty.
-          rect = { ...rect, col: right };
-        } else {
-          // The row is full to the right, so down it goes -- back at the
-          // column it asked for.
-          rect = {
-            ...rect,
-            col: home,
-            row: nextRow(rect.row, rowSpan, placed),
-          };
-        }
+      while (blocker(rect, placed)) {
+        // Straight down, keeping its column, to the first row where the band
+        // it needs can have room.
+        rect = { ...rect, row: nextRow(rect.row, rowSpan, placed) };
       }
     } else {
       let row = cursorRow;
@@ -245,24 +229,32 @@ export function dropIntoRow(
  * Where a node dropped at `target` belongs in `rects`' reading order.
  *
  * `rects` is the siblings it lands among, resolved and in reading order,
- * without the dropped node. Mirrors the server's `insert_index`: an overlap
- * pushes the *later* child down, so the dropped node goes before the first
- * sibling it overlaps, or that starts after it by row and then column, and
- * last if there is no such sibling.
+ * without the dropped node; `cameFrom` is where it was, when it was on this
+ * grid and placed. Mirrors the server's `insert_index`: an overlap pushes the
+ * *later* child down, so the dropped node goes before the first sibling it
+ * overlaps, or that starts after it by row and then column, and last if there
+ * is no such sibling.
  *
- * Landing on a sibling is above it or below it depending on where: past the
- * sibling's middle is below it. Without that, aiming at the bottom of a tall
- * neighbour -- a ten-row group, say -- still counts as landing on it, so the
- * widget is inserted ahead and the whole group is pushed down underneath
- * something dropped at its feet.
+ * Landing on a sibling is above it or below it depending on which way the
+ * widget is moving. Dragged down, it goes below a sibling once its top has
+ * reached the sibling's top, and the sibling closes up into the space it
+ * left; one it merely reaches into from above is still pushed down. Dragged up, it
+ * goes above any sibling it reaches into. That is what makes a drag past a
+ * neighbour change places with it rather than pushing it ahead of the hand
+ * for ever. A widget from another grid, or moved along its own row, goes
+ * above or below by where it lands: past the sibling's middle is below.
  */
 export function insertIndex(
   rects: GridPlacement[],
   target: GridPlacement,
+  cameFrom?: GridPlacement,
 ): number {
   const found = rects.findIndex(rect => {
     if (overlaps(rect, target)) {
-      return target.row < rect.row + rect.rowSpan / 2;
+      if (!cameFrom || cameFrom.row === target.row) {
+        return target.row < rect.row + rect.rowSpan / 2;
+      }
+      return target.row > cameFrom.row ? target.row < rect.row : true;
     }
     return (
       rect.row > target.row ||
@@ -286,21 +278,33 @@ const targetRect = (layout: GridLayout, columns: number): GridPlacement => ({
   rowSpan: layout.rowSpan || 1,
 });
 
+/** Where a node was placed before, if it was placed at all. */
+const cameFrom = (
+  previous: GridLayout | undefined,
+  columns: number,
+): GridPlacement | undefined =>
+  previous && previous.col !== undefined && previous.col !== null
+    ? targetRect(previous, columns)
+    : undefined;
+
 /**
  * Where a node placed at `layout` belongs among its siblings.
  *
  * Mirrors the server's `place_index`. The siblings are resolved first because
  * that is what the comparison is against: the dropped node goes among where
- * they actually sit, not where they asked to.
+ * they actually sit, not where they asked to. `previous` is the layout it
+ * had, which says which way it is moving.
  */
 const placeIndex = (
   siblingLayouts: GridLayout[],
   layout: GridLayout,
   columns: number,
+  previous?: GridLayout,
 ): number =>
   insertIndex(
     resolveGrid(siblingLayouts, columns),
     targetRect(layout, columns),
+    cameFrom(previous, columns),
   );
 
 /**
@@ -314,7 +318,7 @@ const placeIndex = (
  * guess at it.
  *
  * Each is dropped into its row first (`dropIntoRow`, within `constraints`),
- * as the write does.
+ * as the write does, and the grid is compacted at the end, as a write is.
  */
 export function replayPlacements(
   childIds: string[],
@@ -333,9 +337,12 @@ export function replayPlacements(
 
   ops.forEach(({ nodeId, layout: requested }) => {
     const others = order.filter(id => id !== nodeId);
+    const previous = order.includes(nodeId)
+      ? (settled[nodeId] ?? {})
+      : undefined;
     const layout = dropIntoRow(
       others.map(id => settled[id] ?? {}),
-      order.includes(nodeId) ? (settled[nodeId] ?? {}) : undefined,
+      previous,
       requested,
       columns,
       constraints[nodeId],
@@ -348,6 +355,7 @@ export function replayPlacements(
         others.map(id => settled[id] ?? {}),
         layout,
         columns,
+        previous,
       ),
       0,
       nodeId,
@@ -355,9 +363,11 @@ export function replayPlacements(
     order = others;
   });
 
-  const resolved = resolveGrid(
-    order.map(id => settled[id] ?? {}),
-    columns,
+  const resolved = compact(
+    resolveGrid(
+      order.map(id => settled[id] ?? {}),
+      columns,
+    ),
   );
   return {
     order,

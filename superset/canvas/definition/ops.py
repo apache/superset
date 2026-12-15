@@ -334,9 +334,11 @@ class _Applier:
         self.pending = copy.deepcopy(pending)
         self.resolver = PendingWidgetResolver(resolver, self.pending)
         self.new_widget_id = new_widget_id
-        # Grids to tidy: rows evened out, then compacted upward. Nothing else
-        # compacts, so a widget stays where it was put, gaps above included.
+        # Grids to tidy: rows evened out, then compacted upward.
         self.tidy: set[str] = set()
+        # Grids whose layout a write changed, compacted upward so nothing
+        # floats: see ``grid``.
+        self.compact: set[str] = set()
         # Containers a write took content out of, shrunk back to what is left.
         self.shrink: set[str] = set()
 
@@ -423,11 +425,13 @@ class _Applier:
         node = self.node(op.id)
         parent_id = self.parent_of(op.id)
         layout = self.grid_layout(op.id, parent_id, op.layout)
+        previous = node.get("layout")
         # Logged as asked: replaying it drops it into the same row again, and
         # the change list reads it as a move. Growing to the row's height is
         # layout help, not a resize anyone asked for.
-        node["layout"] = self.into_row(op.id, parent_id, node.get("layout"), layout)
-        self.bring_forward(op.id, node["layout"])
+        node["layout"] = self.into_row(op.id, parent_id, previous, layout)
+        self.bring_forward(op.id, node["layout"], previous)
+        self.compact.add(parent_id)
         return AppliedOperation(
             {**logged, "layout": layout}, [Touch(op.id, FieldGroup.LAYOUT)]
         )
@@ -511,7 +515,9 @@ class _Applier:
             self.nodes[node_id]["layout"] = layout
         # Only the node that was dragged wins its new spot; the one it
         # displaced is going where that node just was, which is free.
-        self.bring_forward(op.id, exchanged[op.id])
+        # Decided by where it lands, as ``swap_places`` decides it.
+        self.bring_forward(op.id, exchanged[op.id], exchanged[op.id])
+        self.compact.add(parent_id)
         return AppliedOperation(
             logged,
             [Touch(op.id, FieldGroup.LAYOUT), Touch(op.partner, FieldGroup.LAYOUT)],
@@ -522,6 +528,7 @@ class _Applier:
         parent_id = self.parent_of(op.id)
         self._siblings(parent_id).remove(op.id)
         self.shrink.add(parent_id)
+        self.compact.add(parent_id)
         removed = self.subtree(op.id)
         for node_id in removed:
             del self.nodes[node_id]
@@ -591,12 +598,18 @@ class _Applier:
             replay=False,
         )
 
-    def bring_forward(self, node_id: str, layout: dict[str, Any]) -> None:
+    def bring_forward(
+        self,
+        node_id: str,
+        layout: dict[str, Any],
+        previous: dict[str, Any] | None = None,
+    ) -> None:
         """
         Reorder ``node_id`` so a widget dropped onto others wins the spot.
 
         Auto-placed nodes keep their order: they have no ``col`` to drop at.
-        See ``insert_index`` for the rule, which the client mirrors.
+        ``previous`` is the layout it had on this grid, which says which way
+        it moved. See ``insert_index`` for the rule, which the client mirrors.
 
         The order this settles on depends on nothing but the siblings' layouts
         and the grid's columns, which is what lets a client replay a drop
@@ -615,6 +628,7 @@ class _Applier:
             [self.nodes[child].get("layout") or {} for child in others],
             layout,
             columns,
+            previous,
         )
         others.insert(index, node_id)
         siblings[:] = others
@@ -824,6 +838,8 @@ class _Applier:
         self.insert(new_children, op.id, op.index)
         if op.parent != old_parent:
             self.shrink.add(old_parent)
+            self.compact.add(old_parent)
+        self.compact.add(op.parent)
         if op.layout is not None:
             layout = self.grid_layout(op.id, op.parent, op.layout)
             node["layout"] = self.into_row(
@@ -887,6 +903,7 @@ def apply_operations(
             strict_nodes={touch.node_id for touch in touches},
             props_nodes={t.node_id for t in touches if t.group == FieldGroup.PROPS},
             tidy=applier.tidy,
+            compact=applier.compact,
             shrink=applier.shrink,
         )
     except DefinitionValidationError as ex:

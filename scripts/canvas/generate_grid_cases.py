@@ -102,8 +102,8 @@ CASES: list[dict[str, Any]] = [
     },
     {
         "name": (
-            "an explicit child that overlaps an earlier one slides into "
-            "the room beside it"
+            "an explicit child that overlaps an earlier one is pushed down, "
+            "keeping its column"
         ),
         "columns": 24,
         "layouts": [
@@ -112,7 +112,7 @@ CASES: list[dict[str, Any]] = [
         ],
     },
     {
-        "name": "a child with no room beside it goes down, keeping its column",
+        "name": "a child under a full-width one goes down, keeping its column",
         "columns": 24,
         "layouts": [
             {"col": 1, "row": 1, "colSpan": 24, "rowSpan": 4},
@@ -173,6 +173,30 @@ PREVIEW_CASES: list[dict[str, Any]] = [
         },
         "moving": "c",
         "target": {"col": 1, "row": 1, "colSpan": 24, "rowSpan": 4},
+    },
+    {
+        "name": "a drop down onto the next sibling changes places with it",
+        "columns": 24,
+        "childIds": ["a", "b", "c"],
+        "layouts": {
+            "a": {"col": 1, "row": 1, "colSpan": 24, "rowSpan": 4},
+            "b": {"col": 1, "row": 5, "colSpan": 24, "rowSpan": 4},
+            "c": {"col": 1, "row": 9, "colSpan": 24, "rowSpan": 4},
+        },
+        "moving": "a",
+        "target": {"col": 1, "row": 6, "colSpan": 24, "rowSpan": 4},
+    },
+    {
+        "name": "a drop up onto the previous sibling changes places with it",
+        "columns": 24,
+        "childIds": ["a", "b", "c"],
+        "layouts": {
+            "a": {"col": 1, "row": 1, "colSpan": 24, "rowSpan": 4},
+            "b": {"col": 1, "row": 5, "colSpan": 24, "rowSpan": 4},
+            "c": {"col": 1, "row": 9, "colSpan": 24, "rowSpan": 4},
+        },
+        "moving": "c",
+        "target": {"col": 1, "row": 8, "colSpan": 24, "rowSpan": 4},
     },
     {
         "name": "a drop between two siblings lands between them",

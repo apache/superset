@@ -282,7 +282,6 @@ export default function CanvasGrid({
     changes,
     place,
     move,
-    swap,
     remove,
     removed,
   } = layout;
@@ -435,7 +434,6 @@ export default function CanvasGrid({
       constraints={layoutConstraints}
       editable={editable}
       onPlace={place}
-      onSwap={swap}
       onMove={move}
       onRemove={remove}
       renderNode={render}

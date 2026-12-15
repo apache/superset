@@ -20,13 +20,14 @@ Grid placement shared by the root and grid containers.
 Children are resolved in reading order (their order in ``children``):
 
 - An explicitly placed child (``col``/``row`` set) that overlaps a child
-  resolved before it moves aside: along its own row while there is room to its
-  right, and only down once the row is full, back at the column it asked for.
-  Where it settles is written back to its layout.
+  resolved before it is pushed straight down, keeping its column, until it is
+  clear. Where it settles is written back to its layout.
 
-  Sideways first because a row usually has room in it. Pushing straight down
-  sent a neighbour to a row of its own while the space beside it stayed empty,
-  so dropping one widget beside another took a drop and then a drag back.
+  Never sideways. A neighbour that slid along its row moved a long way for a
+  small gesture, and in a direction the hand did not ask for; pushed down,
+  every neighbour moves along one axis by the least it can, which is what
+  makes a drag predictable (react-grid-layout's rule, which dashboard editors
+  share).
 - An auto-placed child (``col``/``row`` omitted) takes the first free slot that
   fits its span, scanning row by row from a cursor that only moves forward.
   Its layout keeps ``col``/``row`` omitted.
@@ -34,11 +35,11 @@ Children are resolved in reading order (their order in ``children``):
 Reading order is also what decides who yields, so dropping a widget moves it
 within that order: see ``insert_index``.
 
-A widget stays where it is put, gaps above it included: a write pushes
-overlaps down but never pulls anything up. Closing gaps is ``tidy``'s job,
-which evens out every row's heights (``equalized``) and then compacts the grid
-(``compact_grid``). A widget dropped onto a row grows to that row's height
-(``drop_into_row``).
+Every write that changes a grid's layout then compacts it (``compact``), so
+nothing floats: what was pushed down closes up under the widget that pushed
+it, and what sat under a widget that left moves up into its place. ``tidy``
+also evens out every row's heights (``equalized``) first. A widget dropped
+onto a row grows to that row's height (``drop_into_row``).
 
 Clients don't re-implement these rules, with one exception: a drag has to show
 where the neighbours will end up *before* the write, so the client mirrors them
@@ -159,20 +160,11 @@ def resolve_grid(
         if layout.get("col") is not None:
             home = layout["col"]
             rect = Rect(home, layout["row"], col_span, row_span)
-            while blocker := _blocker(rect, placed):
-                # Every column short of the blocker's right edge still
-                # overlaps it, so the slide skips straight past it.
-                if blocker.right + col_span - 1 <= columns:
-                    # Room beside it on this row: a widget dropped on the left
-                    # half of a row should slide its neighbour into the free
-                    # right half, not send it to a row of its own and leave
-                    # that half empty.
-                    rect = Rect(blocker.right, rect.row, col_span, row_span)
-                else:
-                    # The row is full to the right, so down it goes -- back at
-                    # the column it asked for.
-                    row = _next_row(rect.row, row_span, placed)
-                    rect = Rect(home, row, col_span, row_span)
+            while _blocker(rect, placed):
+                # Straight down, keeping its column, to the first row where
+                # the band it needs can have room.
+                row = _next_row(rect.row, row_span, placed)
+                rect = Rect(home, row, col_span, row_span)
             stored.append({**layout, "col": rect.col, "row": rect.row})
         else:
             row, col = cursor_row, cursor_col
@@ -318,20 +310,31 @@ def _target_rect(layout: dict[str, Any], columns: int) -> Rect:
     return Rect(layout["col"], layout["row"], col_span, layout.get("rowSpan") or 1)
 
 
+def _came_from(previous: dict[str, Any] | None, columns: int) -> Rect | None:
+    """Where a node was placed before, if it was placed at all."""
+    if previous is None or previous.get("col") is None:
+        return None
+    return _target_rect(previous, columns)
+
+
 def place_index(
     sibling_layouts: list[dict[str, Any]],
     layout: dict[str, Any],
     columns: int,
+    previous: dict[str, Any] | None = None,
 ) -> int:
     """
     Where a node placed at ``layout`` belongs among its siblings.
 
     ``sibling_layouts`` is every *other* child, in reading order. Resolving
     them first is what ``insert_index`` compares against: the dropped node is
-    placed among where they actually sit, not where they asked to.
+    placed among where they actually sit, not where they asked to. ``previous``
+    is the layout it had, which says which way it is moving.
     """
     rects, _ = resolve_grid(sibling_layouts, columns)
-    return insert_index(rects, _target_rect(layout, columns))
+    return insert_index(
+        rects, _target_rect(layout, columns), _came_from(previous, columns)
+    )
 
 
 def replay_places(
@@ -345,7 +348,8 @@ def replay_places(
     Where a grid settles after ``ops`` are applied to it in order.
 
     Each is a ``place``: dropped into its row (``drop_into_row``, within
-    ``limits``) and moved in reading order.
+    ``limits``) and moved in reading order. The grid is compacted at the end,
+    as a write is.
 
     Each operation gives a node a layout and moves it in reading order, and the
     next one runs against the grid that leaves behind -- which is why applying
@@ -362,9 +366,10 @@ def replay_places(
 
     for node_id, requested in ops:
         others = [child for child in order if child != node_id]
+        previous = (settled.get(node_id) or {}) if node_id in order else None
         layout = drop_into_row(
             [settled.get(child) or {} for child in others],
-            (settled.get(node_id) or {}) if node_id in order else None,
+            previous,
             requested,
             columns,
             (limits or {}).get(node_id, SpanLimits()),
@@ -374,13 +379,16 @@ def replay_places(
         if layout.get("col") is None:
             continue
         index = place_index(
-            [settled.get(child) or {} for child in others], layout, columns
+            [settled.get(child) or {} for child in others],
+            layout,
+            columns,
+            previous,
         )
         others.insert(index, node_id)
         order = others
 
     rects, _ = resolve_grid([settled.get(child) or {} for child in order], columns)
-    return order, rects
+    return order, compact(rects)
 
 
 def swap_places(
@@ -426,12 +434,13 @@ def swap_places(
     return exchanged, order, settled
 
 
-def insert_index(rects: list[Rect], target: Rect) -> int:
+def insert_index(rects: list[Rect], target: Rect, came_from: Rect | None = None) -> int:
     """
     Where a node dropped at ``target`` belongs in reading order.
 
     ``rects`` is the siblings it is being dropped among, already resolved and
-    without the dropped node, in reading order.
+    without the dropped node, in reading order. ``came_from`` is where it was,
+    when it was on this grid and placed.
 
     An overlap pushes the *later* child down, so a widget dropped onto earlier
     siblings would be pushed back under them and nothing could be dropped
@@ -439,15 +448,25 @@ def insert_index(rects: list[Rect], target: Rect) -> int:
     starts after it by row and then column, and last if there is no such
     sibling.
 
-    Landing on a sibling is above it or below it depending on where: past the
-    sibling's middle is below it. Without that, aiming at the bottom of a tall
-    neighbour -- a ten-row group, say -- still counts as landing on it, so the
-    widget is inserted ahead and the whole group is pushed down underneath
-    something dropped at its feet.
+    Landing on a sibling is above it or below it depending on which way the
+    widget is moving. Dragged down, it goes below a sibling once its top has
+    reached the sibling's top, and the sibling closes up into the space it
+    left; one it merely reaches into from above is still pushed down. Dragged up, it
+    goes above any sibling it reaches into. That is what makes a drag past a
+    neighbour change places with it rather than pushing it ahead of the hand
+    for ever (react-grid-layout's rule). A widget that came from nowhere on
+    this grid, or that moved along its own row, goes above or below by where
+    it lands: past the sibling's middle is below.
     """
     for i, rect in enumerate(rects):
         if rect.overlaps(target):
-            if target.row < rect.row + rect.row_span / 2:
+            if came_from is None or came_from.row == target.row:
+                above = target.row < rect.row + rect.row_span / 2
+            elif target.row > came_from.row:
+                above = target.row < rect.row
+            else:
+                above = True
+            if above:
                 return i
             continue
         if (rect.row, rect.col) >= (target.row, target.col):
