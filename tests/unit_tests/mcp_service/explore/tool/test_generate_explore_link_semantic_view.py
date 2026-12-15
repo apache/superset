@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""generate_explore_link targeting a semantic view via view_id (sc-120959)."""
+"""generate_explore_link targeting a semantic view via view_id."""
 
 from collections.abc import Iterator
 from typing import Any
