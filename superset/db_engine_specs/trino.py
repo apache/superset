@@ -703,7 +703,8 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
         )
 
         sink = get_chart_query_stop_sink()
-        if sink is None:
+        # Only the native trino client accepts stats_callback (PyHive doesn't).
+        if sink is None or database.driver != "rest":
             return connection.cursor()
 
         published_id: str | None = None

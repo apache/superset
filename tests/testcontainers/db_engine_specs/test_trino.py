@@ -23,8 +23,8 @@ Trino, despite sharing lineage with Presto, is not.
 
 from collections.abc import Iterator
 from datetime import datetime
-
 from threading import Event, Thread
+from time import monotonic, sleep
 from typing import Any
 from unittest.mock import patch
 
@@ -44,6 +44,7 @@ from sqlalchemy.engine import Engine
 from superset.db_engine_specs.trino import TrinoEngineSpec
 from superset.models.core import Database
 from superset.sql.parse import Table
+from superset.utils import json
 from superset.utils.core import GenericDataType
 
 pytestmark = pytest.mark.testcontainers
@@ -147,6 +148,7 @@ def test_epoch_templates_keep_subsecond_and_pre_epoch_values(
     )
     with engine.connect() as conn:
         assert conn.execute(text(sql)).scalar() == expected
+
 
 def test_stop_cancels_a_trino_chart_while_execute_is_blocked(engine: Engine) -> None:
     """Observe the real Trino query reach ADMINISTRATIVELY_KILLED after Stop."""
@@ -269,3 +271,156 @@ def test_stop_cancels_a_trino_chart_while_execute_is_blocked(engine: Engine) -> 
         ).one()
     assert state == "FAILED"
     assert error_code == "ADMINISTRATIVELY_KILLED"
+
+
+@pytest.fixture(scope="module")
+def restricted_engines(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[tuple[Engine, Engine]]:
+    """Allow SELECT while denying the chart user's SQL kill procedure."""
+    folder = tmp_path_factory.mktemp("trino-stop-permissions")
+    control = folder / "access-control.properties"
+    rules = folder / "rules.json"
+    control.write_text(
+        "access-control.name=file\nsecurity.config-file=/etc/trino/stop-rules.json\n"
+    )
+    rules.write_text(
+        json.dumps(
+            {
+                "catalogs": [{"catalog": ".*", "allow": "all"}],
+                "queries": [{"allow": ["execute", "view", "kill"]}],
+                "procedures": [
+                    {"user": "chart_no_kill", "privileges": []},
+                    {"privileges": ["EXECUTE"]},
+                ],
+            }
+        )
+    )
+    with (
+        TrinoContainer()
+        .with_volume_mapping(
+            str(control), "/etc/trino/access-control.properties", mode="ro"
+        )
+        .with_volume_mapping(str(rules), "/etc/trino/stop-rules.json", mode="ro")
+    ) as container:
+        url = (
+            f"trino://{container.user}@{container.get_container_host_ip()}"
+            f":{container.get_exposed_port(container.port)}/tpch/tiny"
+        )
+        options = {
+            "request_timeout": 5,
+            "max_attempts": 1,
+            "session_properties": {"query_max_execution_time": "20s"},
+        }
+        monitor = create_engine(url, connect_args=options)
+        restricted = create_engine(
+            monitor.url.set(username="chart_no_kill"), connect_args=options
+        )
+        try:
+            yield monitor, restricted
+        finally:
+            restricted.dispose()
+            monitor.dispose()
+
+
+def test_post_execute_stop_native_cancels_without_kill_permission(
+    restricted_engines: tuple[Engine, Engine],
+) -> None:
+    """The exact running query reaches USER_CANCELED after a denied SQL kill."""
+    from superset.tasks.query_cancel import (
+        _registry_key,
+        cancel_chart_query_for_user,
+        cancellable_chart_query,
+        chart_query_run,
+        ChartQueryStoppedError,
+    )
+    from tests.integration_tests.test_app import app
+
+    monitor, restricted = restricted_engines
+    database = Database(
+        id=35347,
+        database_name="trino-native-stop",
+        sqlalchemy_uri=restricted.url.render_as_string(hide_password=False),
+        extra=json.dumps(
+            {
+                "engine_params": {
+                    "connect_args": {
+                        "request_timeout": 5,
+                        "max_attempts": 1,
+                        "session_properties": {"query_max_execution_time": "20s"},
+                    }
+                }
+            }
+        ),
+    )
+    cache = SimpleCache()
+    query_ids: list[str] = []
+    execute = TrinoEngineSpec.execute
+
+    def stop_after_execute(cursor: Any, sql: str, db: Database) -> None:
+        execute(cursor, sql, db)
+        query_ids.append(cursor.query_id)
+        with monitor.connect() as connection:
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT state FROM system.runtime.queries WHERE query_id = :id"
+                    ),
+                    {"id": cursor.query_id},
+                ).scalar()
+                == "RUNNING"
+            )
+        # Verify the permission denial independently of the best-effort Stop API.
+        with restricted.connect() as connection:
+            with pytest.raises(
+                Exception, match="Cannot execute procedure system.runtime.kill_query"
+            ):
+                connection.exec_driver_sql(
+                    f"CALL system.runtime.kill_query(query_id => '{cursor.query_id}')"
+                ).all()
+        assert cancel_chart_query_for_user("native-stop") is False
+
+    with (
+        app.test_request_context(),
+        patch("superset.utils.core.get_user_id", return_value=42),
+        patch("superset.extensions.cache_manager._chart_query_cancel_cache", cache),
+        patch("superset.daos.database.DatabaseDAO.find_by_id", return_value=database),
+        patch.object(TrinoEngineSpec, "execute", side_effect=stop_after_execute),
+        chart_query_run("native-stop"),
+        cancellable_chart_query("native-stop", database),
+    ):
+        try:
+            with pytest.raises(ChartQueryStoppedError, match="Query was stopped"):
+                database.get_df("SELECT orderkey FROM tpch.sf100.lineitem")
+            assert cache.get(_registry_key(42, "native-stop")) is None
+            assert len(query_ids) == 1
+            deadline = monotonic() + 10
+            terminal = None
+            with monitor.connect() as connection:
+                while monotonic() < deadline:
+                    terminal = connection.execute(
+                        text(
+                            "SELECT state, error_code FROM system.runtime.queries "
+                            "WHERE query_id = :id"
+                        ),
+                        {"id": query_ids[0]},
+                    ).one_or_none()
+                    if terminal is not None and terminal[0] in {"FAILED", "FINISHED"}:
+                        break
+                    sleep(0.1)
+            assert terminal == ("FAILED", "USER_CANCELED"), terminal
+        finally:
+            # Independent cleanup if the native fallback regresses.
+            for query_id in query_ids:
+                with monitor.connect() as connection:
+                    state = connection.execute(
+                        text(
+                            "SELECT state FROM system.runtime.queries "
+                            "WHERE query_id = :id"
+                        ),
+                        {"id": query_id},
+                    ).scalar()
+                    if state == "RUNNING":
+                        connection.exec_driver_sql(
+                            f"CALL system.runtime.kill_query(query_id => '{query_id}')"
+                        ).all()

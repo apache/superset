@@ -54,6 +54,7 @@ class CallbackCursor:
         self.before_id: Callable[[], None] = lambda: None
         self.after_callback: Callable[[], None] = lambda: None
         self.executed: list[str] = []
+        self.cancel_calls = 0
 
     def execute(self, sql: str) -> None:
         self.executed.append(sql)
@@ -66,6 +67,9 @@ class CallbackCursor:
 
     def fetchall(self) -> list[tuple[str]]:
         return [("row",)]
+
+    def cancel(self) -> None:
+        self.cancel_calls += 1
 
 
 @pytest.fixture
@@ -106,6 +110,24 @@ def setup_stop(mocker: MockerFixture, session: Session) -> Any:
         cursors=cursors,
         connection=connection,
     )
+
+
+def test_driver_without_stats_callback_keeps_running_charts(setup_stop: Any) -> None:
+    """A Trino connection whose driver lacks stats_callback still runs charts."""
+    env = setup_stop
+    cursors: list[CallbackCursor] = []
+
+    def cursor() -> CallbackCursor:
+        result = CallbackCursor(None)
+        cursors.append(result)
+        return result
+
+    env.connection.cursor = cursor
+    env.database.sqlalchemy_uri = "trino+pyhive://user@localhost:8080/tpch/tiny"
+    with cancellable_chart_query("run", env.database):
+        result = env.database.get_df("SELECT 'row' AS v")
+    assert result["v"].tolist() == ["row"]
+    assert len(cursors) == 1
 
 
 def test_trino_callback_publishes_once_per_statement(setup_stop: Any) -> None:
@@ -364,6 +386,69 @@ def test_stop_checkpoint_does_not_republish_an_endpoint_retired_handle(
             notify_cursor(cursor, env.database, CursorPhase.SUBMITTED)
         assert env.cache.get(_registry_key(42, "run")) is None
     assert cancel.call_count == 1
+
+
+@pytest.mark.parametrize("cancel_fails", [False, True])
+def test_failed_sql_kill_cleans_up_native_cursor_after_execute(
+    setup_stop: Any, mocker: MockerFixture, cancel_fails: bool
+) -> None:
+    """Native cleanup is best effort and never replaces Stop or retirement."""
+    env = setup_stop
+    kill = mocker.patch(
+        "superset.tasks.query_cancel.cancel_chart_query", return_value=False
+    )
+    mocker.patch(
+        "superset.daos.database.DatabaseDAO.find_by_id", return_value=env.database
+    )
+    original = env.connection.cursor
+    cancels: list[Any] = []
+    fetches: list[Any] = []
+
+    def cursor(**kwargs: Any) -> CallbackCursor:
+        result = original(**kwargs)
+        cancel = mocker.spy(result, "cancel")
+        if cancel_fails:
+            cancel.side_effect = ConnectionError("native cancellation unavailable")
+        cancels.append(cancel)
+        fetches.append(mocker.spy(result, "fetchall"))
+
+        def stop() -> None:
+            # Repeated stats have already finished; the driver is returning.
+            assert result.cancel_calls == 0
+            assert cancel_chart_query_for_user("run") is False
+
+        result.after_callback = stop
+        return result
+
+    env.connection.cursor = cursor
+    with chart_query_run("run"), cancellable_chart_query("run", env.database):
+        with pytest.raises(ChartQueryStoppedError, match="Query was stopped"):
+            env.database.get_df("SELECT 'row'; SELECT 'never'")
+        assert env.cache.get(_registry_key(42, "run")) is None
+    cancels[0].assert_called_once_with()
+    fetches[0].assert_not_called()
+    kill.assert_called_once()
+    assert len(env.cursors[0].executed) == 1
+
+
+def test_post_execute_stop_does_not_native_cancel_pyhive(
+    setup_stop: Any, mocker: MockerFixture
+) -> None:
+    """The shared engine capability never enables native cleanup for PyHive."""
+    env = setup_stop
+    mocker.patch("superset.tasks.query_cancel.cancel_chart_query", return_value=False)
+    mocker.patch(
+        "superset.daos.database.DatabaseDAO.find_by_id", return_value=env.database
+    )
+    env.database.sqlalchemy_uri = "trino+pyhive://user@localhost:8080/tpch/tiny"
+    with cancellable_chart_query("run", env.database):
+        cursor = TrinoEngineSpec.get_chart_cursor(env.connection, env.database)
+        cursor.execute("SELECT 1")
+        notify_cursor(cursor, env.database, CursorPhase.SUBMITTED)
+        cancel_chart_query_for_user("run")
+        with pytest.raises(ChartQueryStoppedError):
+            notify_cursor(cursor, env.database, CursorPhase.SUBMITTED)
+        assert cursor.cancel_calls == 0
 
 
 def test_retained_callback_cannot_publish_into_a_later_run(setup_stop: Any) -> None:

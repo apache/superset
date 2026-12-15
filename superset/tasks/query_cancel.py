@@ -353,9 +353,18 @@ class _StopSink:
             return
         if self._during_execution and cancel_id == self._published_id:
             # The driver's callback already published this statement. Keep the
-            # post-execute Stop checkpoint without resurrecting a retired handle
-            # or trying to cancel the same statement again.
+            # post-execute Stop checkpoint without resurrecting a retired handle.
             if chart_query_cancel_requested(self._client_id):
+                if (
+                    self._database.backend == "trino"
+                    and self._database.driver == "rest"
+                ):
+                    try:
+                        cursor.cancel()
+                    except Exception:  # noqa: BLE001 pylint: disable=broad-except
+                        logger.warning(
+                            "Could not cancel stopped Trino chart cursor", exc_info=True
+                        )
                 raise ChartQueryStoppedError(_("Query was stopped"))
             return
         self.captured = True
