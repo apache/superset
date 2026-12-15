@@ -29,7 +29,7 @@ from superset import is_feature_enabled
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException
 from superset.models.sql_lab import Query
-from superset.sql.parse import CTASMethod
+from superset.sql.parse import CTASMethod, Table
 from superset.utils import core as utils, json
 from superset.utils.core import apply_max_row_limit, get_user_id
 from superset.utils.dates import now_as_float
@@ -62,11 +62,15 @@ class SqlJsonExecutionContext:  # pylint: disable=too-many-instance-attributes
     create_table_as_select: CreateTableAsSelect | None
     database: Database | None
     query: Query
+    # Tables partition macros may read while the query renders; ``None`` leaves
+    # them unrestricted (see ``superset.sqllab.utils.get_allowed_partition_tables``)
+    allowed_partition_tables: set[Table] | None
     _sql_result: SqlResults | None
 
     def __init__(self, query_params: dict[str, Any]):
         self.create_table_as_select = None
         self.database = None
+        self.allowed_partition_tables = None
         self._init_from_query_params(query_params)
         self.user_id = get_user_id()
         self.client_id_or_short_id = cast(str, self.client_id or utils.shortid()[:10])

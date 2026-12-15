@@ -454,7 +454,7 @@ def _select_change_rows_for_kinds(
             # PostgreSQL that wraps subsequent INSERTs/SAVEPOINTs in
             # ``DECLARE ... CURSOR FOR`` and they fail with a syntax
             # error (observed: Continuum's transaction insert and the
-            # DBEventLogger write after an activity read; sc-120955).
+            # DBEventLogger write after an activity read).
             result = (
                 db.session.connection()
                 .execute(stmt.execution_options(stream_results=True))

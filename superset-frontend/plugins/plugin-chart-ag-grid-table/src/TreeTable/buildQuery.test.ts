@@ -424,6 +424,7 @@ test.each([undefined, NO_TIME_RANGE])(
         setHoveredFilter: jest.fn(),
         unsetHoveredFilter: jest.fn(),
       }),
+      { useRedux: true },
     );
     const [[mask]] = setDataMask.mock.calls;
     expect(mask.extraFormData).toEqual({});
