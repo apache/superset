@@ -1713,7 +1713,6 @@ class TestGenerateExploreLink:
         mock_get_base_url.return_value = "http://localhost:9001"
         form_data = {"viz_type": "table"}
 
-        # Mock dataset not found scenario
         with patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=None):
             result = generate_explore_link("999", form_data)
 
@@ -1811,7 +1810,6 @@ class TestCriticalBugFixes:
 
     def test_time_series_aggregation_fix(self) -> None:
         """Test that time series charts preserve temporal dimension."""
-        # Create a time series chart configuration
         config = XYChartConfig(
             chart_type="xy",
             kind="line",
@@ -1821,7 +1819,6 @@ class TestCriticalBugFixes:
 
         form_data = map_xy_config(config)
 
-        # Verify the fix: x_axis should be set correctly
         assert form_data["x_axis"] == "order_date"
 
         # Verify the fix: groupby should not duplicate x_axis
@@ -1830,7 +1827,6 @@ class TestCriticalBugFixes:
             "groupby", []
         )
 
-        # Verify chart type mapping
         assert form_data["viz_type"] == "echarts_timeseries_line"
 
     def test_time_series_with_explicit_group_by(self) -> None:
@@ -1845,7 +1841,6 @@ class TestCriticalBugFixes:
 
         form_data = map_xy_config(config)
 
-        # Verify x_axis is set
         assert form_data["x_axis"] == "order_date"
 
         # Verify groupby only contains the explicit group_by, not x_axis
@@ -1869,7 +1864,6 @@ class TestCriticalBugFixes:
 
         form_data = map_xy_config(config)
 
-        # Verify the fix: x_axis is set
         assert form_data["x_axis"] == "price_each"
 
         # Verify the fix: groupby is empty because group_by == x_axis
@@ -1890,7 +1884,6 @@ class TestCriticalBugFixes:
 
         form_data = map_xy_config(config)
 
-        # Verify metrics are created correctly
         metrics = form_data["metrics"]
         assert len(metrics) == 2
 
