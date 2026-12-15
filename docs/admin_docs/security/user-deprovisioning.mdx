@@ -115,9 +115,33 @@ USER_DEPROVISIONING_INACTIVE_DAYS = 90
 
 Users who never logged in are judged by account age. Service accounts that only use API keys never log in interactively; give them an excluded role or choose a window that covers them.
 
+## Built-in Slack adapter
+
+`SlackUserDeprovisioningProvider` treats a deactivated Slack account as a departed user. It reuses the Slack connection of Alerts & Reports (`SLACK_API_TOKEN`, proxy, timeout and rate-limit retries), so it adds no dependency and no token setting.
+
+1. Give the Slack app the bot scopes `users:read` and `users:read.email`.
+2. Configure Superset:
+
+```python
+from superset.tasks.user_deprovisioning_slack import SlackUserDeprovisioningProvider
+
+USER_DEPROVISIONING_PROVIDER = SlackUserDeprovisioningProvider()
+```
+
+How it decides:
+
+- It fetches the whole user list and matches emails locally. Superset emails are never sent to Slack.
+- Bots are ignored.
+- If an email has several Slack accounts, the person is active when any of them is not deactivated.
+- Guests (single- and multi-channel) are left unknown, because contractors and external partners often have a Slack state that says nothing about their Superset access.
+- Emails not found in Slack are unknown and untouched.
+- An empty user list or a Slack API error aborts the run without changes.
+
+Slack is not an identity provider. This adapter works when your Slack workspace mirrors employment, for example when accounts are provisioned and deactivated by your SSO. If people can leave the company and keep a Slack account, use another adapter.
+
 ## Writing an adapter
 
-Superset does not ship integrations. It defines a small interface, and you implement it for the system that knows who left. An adapter is an object with one method:
+Superset ships one adapter, for Slack (below). For anything else it defines a small interface, and you implement it for the system that knows who left. An adapter is an object with one method:
 
 ```python
 class UserDeprovisioningProvider(Protocol):
@@ -135,7 +159,7 @@ Set an instance in `superset_config.py`:
 USER_DEPROVISIONING_PROVIDER = MyProvider()
 ```
 
-The sketches below are examples only. They are not included in Superset, and they are not tested against the real services. Keep credentials in a secret store, not in source control.
+The Google, Okta and HR sketches further down are examples only. They are not included in Superset, and they are not tested against the real services. Keep credentials in a secret store, not in source control.
 
 ### Google Workspace (Directory API)
 
