@@ -790,20 +790,17 @@ def test_reenable_still_rejected_when_a_used_anchor_tab_was_deleted(
     "superset.extensions.feature_flag_manager._feature_flags",
     {"ALERT_REPORT_TABS": True},
 )
-@pytest.mark.parametrize("position_json", ["[]", "null", '"a string"', "3"])
-def test_reenable_survives_a_non_object_dashboard_layout(
+def test_reenable_with_an_empty_dashboard_layout(
     mocker: MockerFixture,
-    position_json: str,
 ) -> None:
-    """A layout that is valid JSON but not an object must not 500 the toggle.
+    """A null layout reads as an empty one, so a filter-only report still toggles on.
 
-    ``position_json`` is nullable and only conventionally an object, so
-    ``json.loads`` can hand back a list, ``None`` or a scalar. Reading tab ids
-    off that raises, and the plain list toggle now reaches this code, so a
-    filter-only report could no longer be switched on at all.
+    This is the reported case: the toggle re-checks the stored extra, and a
+    dashboard whose ``position_json`` is ``null`` must not stand in the way of
+    re-enabling a report that only pins filters.
     """
     model = _stale_extra_model(mocker, active=False)
-    model.dashboard.position_json = position_json
+    model.dashboard.position_json = "null"
     model.extra["dashboard"]["nativeFilters"][0]["nativeFilterId"] = (
         "NATIVE_FILTER-live"
     )
@@ -814,23 +811,62 @@ def test_reenable_survives_a_non_object_dashboard_layout(
     cmd.validate()
 
 
-@patch.dict(
-    "superset.extensions.feature_flag_manager._feature_flags",
-    {"ALERT_REPORT_TABS": True},
-)
-@pytest.mark.parametrize("json_metadata", ["[]", "null", '"a string"'])
-def test_reenable_survives_non_object_dashboard_metadata(
+@pytest.mark.parametrize("position_json", ["[]", '"a string"', "3"])
+def test_reenable_reports_a_non_object_layout_instead_of_raising(
+    mocker: MockerFixture,
+    position_json: str,
+) -> None:
+    """A layout of the wrong shape is refused, not crashed on.
+
+    Reading tab ids off a list or a scalar used to raise straight out of this
+    path, which the toggle turned into a 500. It is reported as a validation
+    error instead.
+    """
+    model = _stale_extra_model(mocker, active=False)
+    model.dashboard.position_json = position_json
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
+
+    with pytest.raises(ReportScheduleInvalidError) as exc_info:
+        cmd.validate()
+    assert "position_json" in _get_validation_messages(exc_info)["extra"]
+
+
+@pytest.mark.parametrize("json_metadata", ["[]", '"a string"'])
+def test_reenable_reports_non_object_metadata_instead_of_raising(
     mocker: MockerFixture,
     json_metadata: str,
 ) -> None:
-    """Dashboard metadata that is not an object must not 500 the toggle either."""
+    """Dashboard metadata of the wrong shape is refused, not crashed on."""
     model = _stale_extra_model(mocker, active=False)
     model.dashboard.json_metadata = json_metadata
     _setup_mocks(mocker, model)
 
     cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
 
-    cmd.validate()
+    with pytest.raises(ReportScheduleInvalidError) as exc_info:
+        cmd.validate()
+    assert "dashboard metadata" in _get_validation_messages(exc_info)["extra"]
+
+
+def test_reenable_with_null_metadata_reports_the_missing_filter(
+    mocker: MockerFixture,
+) -> None:
+    """Null metadata reads as an empty filter configuration, not a shape error.
+
+    The stored filter genuinely does not exist on such a dashboard, so the
+    re-enable is refused by name rather than over the metadata itself.
+    """
+    model = _stale_extra_model(mocker, active=False)
+    model.dashboard.json_metadata = "null"
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
+
+    with pytest.raises(ReportScheduleInvalidError) as exc_info:
+        cmd.validate()
+    assert "NATIVE_FILTER-deleted" in _get_validation_messages(exc_info)["extra"]
 
 
 @patch.dict(
