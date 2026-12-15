@@ -347,3 +347,21 @@ def test_export_csv_non_ascii_query_name(
     assert response.headers["Content-Disposition"] == (
         "attachment; filename=\"Resume.csv\"; filename*=UTF-8''R%C3%A9sum%C3%A9.csv"
     )
+
+
+@pytest.mark.parametrize("engine", ["doris", "pydoris"])
+def test_format_sql_doris_sample_variance(
+    client: Any, full_api_access: None, engine: str
+) -> None:
+    """View query formatting must preserve the guarded sample aggregate."""
+    sql = (
+        "SELECT CASE WHEN COUNT(`sales amount`) < 2 THEN NULL "
+        "ELSE VAR_SAMP(`sales amount`) END AS `sample variance` FROM sales"
+    )
+
+    response = client.post(
+        "/api/v1/sqllab/format_sql/", json={"sql": sql, "engine": engine}
+    )
+
+    assert response.status_code == 200
+    assert " ".join(response.json["result"].split()) == sql
