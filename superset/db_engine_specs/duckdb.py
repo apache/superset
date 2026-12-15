@@ -318,6 +318,14 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
         return "(TIMESTAMP 'epoch' + to_seconds({col}))"
 
     @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        return "(TIMESTAMP 'epoch' + to_seconds(({col}) / 1000))"
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        return "(TIMESTAMP 'epoch' + to_seconds(({col}) / 1000000))"
+
+    @classmethod
     def convert_dttm(
         cls, target_type: str, dttm: datetime, db_extra: dict[str, Any] | None = None
     ) -> str | None:

@@ -29,14 +29,18 @@ from tests.unit_tests.fixtures.common import dttm  # noqa: F401
 
 
 @pytest.mark.parametrize(
-    "column_sql,expected",
+    "date_format,column_sql,expected",
     [
-        ("0 + 1", datetime(1970, 1, 1, 0, 0, 1)),
-        ("0 - 1", datetime(1969, 12, 31, 23, 59, 59)),
+        ("epoch_s", "0 + 1", datetime(1970, 1, 1, 0, 0, 1)),
+        ("epoch_s", "0 - 1", datetime(1969, 12, 31, 23, 59, 59)),
+        ("epoch_ms", "1000 + 1", datetime(1970, 1, 1, 0, 0, 1, 1000)),
+        ("epoch_ms", "1000 - 1001", datetime(1969, 12, 31, 23, 59, 59, 999000)),
+        ("epoch_us", "1000000 + 1", datetime(1970, 1, 1, 0, 0, 1, 1)),
+        ("epoch_us", "1000000 - 1000001", datetime(1969, 12, 31, 23, 59, 59, 999999)),
     ],
 )
 def test_epoch_timestamp_arithmetic_expression(
-    column_sql: str, expected: datetime
+    date_format: str, column_sql: str, expected: datetime
 ) -> None:
     """Convert the entire arithmetic expression before adding it to the epoch."""
     import duckdb
@@ -46,7 +50,7 @@ def test_epoch_timestamp_arithmetic_expression(
     from superset.db_engine_specs.duckdb import DuckDBEngineSpec
 
     expression = DuckDBEngineSpec.get_timestamp_expr(
-        literal_column(column_sql), "epoch_s", None
+        literal_column(column_sql), date_format, None
     )
     sql = str(select(expression).compile(dialect=Dialect()))
     with duckdb.connect() as connection:
