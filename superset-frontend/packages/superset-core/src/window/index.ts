@@ -18,108 +18,108 @@
  */
 
 /**
- * @fileoverview Toast notification API for Superset extensions.
+ * @fileoverview Window API for Superset extensions, modelled on VS Code's `window` namespace.
  *
  * Extensions use these functions to show transient messages in Superset's
  * toast area.
  *
  * @example
  * ```typescript
- * import { toasts } from '@apache-superset/core';
+ * import { window } from '@apache-superset/core';
  *
- * toasts.addSuccessToast('Exported to Google Sheets', {
+ * window.showSuccessMessage('Exported to Google Sheets', {
  *   link: { href: 'https://docs.google.com/spreadsheets/d/abc', label: 'Open' },
  * });
  * ```
  */
 
 /**
- * Optional settings for a toast.
+ * Optional settings for a message.
  */
-export interface ToastOptions {
-  /** A link shown on the toast; it opens in a new tab after Superset's navigation guard; absolute URLs must use `http(s)`, `ftp:`, `mailto:` or `tel:`, and rejected URLs are logged instead of opened. */
+export interface MessageOptions {
+  /** A link shown on the message; it opens in a new tab after Superset's navigation guard; absolute URLs must use `http(s)`, `ftp:`, `mailto:` or `tel:`, and rejected URLs are logged instead of opened. */
   link?: { href: string; label: string };
-  /** Time in milliseconds before the toast closes; `0` keeps it until closed. Defaults to 8000. Ignored when `link` is set; link toasts stay until closed. */
+  /** Time in milliseconds before the message closes; `0` keeps it until closed. Defaults to 8000. Ignored when `link` is set; link messages stay until closed. */
   duration?: number;
 }
 
 /**
- * Shows an informational toast.
+ * Shows an informational message.
  *
  * @param text The message, rendered as plain text.
  * @param options Optional link and duration.
- * @returns The ID of the toast, for use with {@link removeToast}.
+ * @returns The ID of the message, for use with {@link hideMessage}.
  *
  * @example
  * ```typescript
- * toasts.addInfoToast('Export started');
+ * window.showInformationMessage('Export started');
  * ```
  */
-export declare function addInfoToast(
+export declare function showInformationMessage(
   text: string,
-  options?: ToastOptions,
+  options?: MessageOptions,
 ): string;
 
 /**
- * Shows a success toast.
+ * Shows a success message.
  *
  * @param text The message, rendered as plain text.
  * @param options Optional link and duration.
- * @returns The ID of the toast, for use with {@link removeToast}.
+ * @returns The ID of the message, for use with {@link hideMessage}.
  *
  * @example
  * ```typescript
- * toasts.addSuccessToast('Export complete');
+ * window.showSuccessMessage('Export complete');
  * ```
  */
-export declare function addSuccessToast(
+export declare function showSuccessMessage(
   text: string,
-  options?: ToastOptions,
+  options?: MessageOptions,
 ): string;
 
 /**
- * Shows a warning toast.
+ * Shows a warning message.
  *
  * @param text The message, rendered as plain text.
  * @param options Optional link and duration.
- * @returns The ID of the toast, for use with {@link removeToast}.
+ * @returns The ID of the message, for use with {@link hideMessage}.
  *
  * @example
  * ```typescript
- * toasts.addWarningToast('Export truncated to 10,000 rows');
+ * window.showWarningMessage('Export truncated to 10,000 rows');
  * ```
  */
-export declare function addWarningToast(
+export declare function showWarningMessage(
   text: string,
-  options?: ToastOptions,
+  options?: MessageOptions,
 ): string;
 
 /**
- * Shows an error toast.
+ * Shows an error message.
  *
  * @param text The message, rendered as plain text.
  * @param options Optional link and duration.
- * @returns The ID of the toast, for use with {@link removeToast}.
+ * @returns The ID of the message, for use with {@link hideMessage}.
  *
  * @example
  * ```typescript
- * toasts.addDangerToast('Export failed');
+ * window.showErrorMessage('Export failed');
  * ```
  */
-export declare function addDangerToast(
+export declare function showErrorMessage(
   text: string,
-  options?: ToastOptions,
+  options?: MessageOptions,
 ): string;
 
 /**
- * Closes a toast.
+ * Closes a message.
  *
- * @param id The ID returned when the toast was added.
+ * @param id The ID returned when the message was shown.
  *
  * @example
  * ```typescript
- * const id = toasts.addInfoToast('Exporting...', { duration: 0 });
- * toasts.removeToast(id);
+ * const id = window.showInformationMessage('Exporting...', { duration: 0 });
+ * window.hideMessage(id);
  * ```
  */
-export declare function removeToast(id: string): void;
+export declare function hideMessage(id: string): void;

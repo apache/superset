@@ -41,8 +41,8 @@ import {
   useNavigationTracker,
   sqlLab,
   theme,
-  toasts,
   views,
+  window as windowNamespace,
 } from 'src/core';
 import { useSelector, useDispatch } from 'react-redux';
 import { RootState } from 'src/views/store';
@@ -82,8 +82,8 @@ const ExtensionsStartup: React.FC<{ children?: React.ReactNode }> = ({
       navigation,
       sqlLab,
       theme,
-      toasts,
       views,
+      window: windowNamespace,
     };
 
     // Load extensions without blocking the initial render (see #40915);

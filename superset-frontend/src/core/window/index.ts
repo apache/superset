@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import type { toasts as toastsApi } from '@apache-superset/core';
+import type { window as windowApi } from '@apache-superset/core';
 import { logging } from '@apache-superset/core/utils';
 import { openInNewTab } from 'src/utils/navigationUtils';
 import { store } from 'src/views/store';
@@ -32,7 +32,7 @@ const DEFAULT_DURATION = 8000;
 const show = (
   toastType: ToastType,
   text: string,
-  options?: toastsApi.ToastOptions,
+  options?: windowApi.MessageOptions,
 ): string => {
   const link = options?.link;
   const action = link
@@ -58,12 +58,13 @@ const show = (
   return toast.payload.id;
 };
 
-export const toasts: typeof toastsApi = {
-  addInfoToast: (text, options) => show(ToastType.Info, text, options),
-  addSuccessToast: (text, options) => show(ToastType.Success, text, options),
-  addWarningToast: (text, options) => show(ToastType.Warning, text, options),
-  addDangerToast: (text, options) => show(ToastType.Danger, text, options),
-  removeToast: id => {
+export const window: typeof windowApi = {
+  showInformationMessage: (text, options) =>
+    show(ToastType.Info, text, options),
+  showSuccessMessage: (text, options) => show(ToastType.Success, text, options),
+  showWarningMessage: (text, options) => show(ToastType.Warning, text, options),
+  showErrorMessage: (text, options) => show(ToastType.Danger, text, options),
+  hideMessage: id => {
     store.dispatch(removeToastAction(id));
   },
 };

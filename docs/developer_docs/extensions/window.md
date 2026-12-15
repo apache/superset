@@ -1,5 +1,5 @@
 ---
-title: Toasts
+title: Window
 sidebar_position: 12
 ---
 
@@ -22,34 +22,36 @@ specific language governing permissions and limitations
 under the License.
 -->
 
-# Toasts
+# Window
 
-Extensions can show toasts in Superset's notification area with the `toasts` API.
+Extensions can show messages in Superset's toast area with the `window` API, modelled on VS Code's [`window`](https://code.visualstudio.com/api/references/vscode-api#window) namespace.
 
 ```typescript
-import { toasts } from '@apache-superset/core';
+import { window } from '@apache-superset/core';
 
-toasts.addSuccessToast('Exported to Google Sheets', {
+window.showSuccessMessage('Exported to Google Sheets', {
   link: { href: 'https://docs.google.com/spreadsheets/d/abc', label: 'Open' },
 });
 ```
+
+Importing `window` shadows the browser's global `window` in that module. Alias it (`import { window as supersetWindow } from '@apache-superset/core'`) if the module also uses the global.
 
 ## Functions
 
 | Function | Description |
 | --- | --- |
-| `addInfoToast(text, options?)` | Shows an informational toast |
-| `addSuccessToast(text, options?)` | Shows a success toast |
-| `addWarningToast(text, options?)` | Shows a warning toast |
-| `addDangerToast(text, options?)` | Shows an error toast |
-| `removeToast(id)` | Closes a toast |
+| `showInformationMessage(text, options?)` | Shows an informational message |
+| `showSuccessMessage(text, options?)` | Shows a success message |
+| `showWarningMessage(text, options?)` | Shows a warning message |
+| `showErrorMessage(text, options?)` | Shows an error message |
+| `hideMessage(id)` | Closes a message |
 
-Each `add*Toast` function returns the ID of the toast, which you can pass to `removeToast`.
+Each `show*Message` function returns the ID of the message, which you can pass to `hideMessage`.
 
 ## Options
 
 ```typescript
-interface ToastOptions {
+interface MessageOptions {
   link?: { href: string; label: string };
   duration?: number;
 }
@@ -57,25 +59,27 @@ interface ToastOptions {
 
 - `text` is always rendered as plain text, never as HTML.
 - `link` adds a button with the given `label`. Clicking it opens `href` in a new tab with `noopener` and `noreferrer`. The URL goes through Superset's navigation guard: absolute URLs must use `http(s)`, `ftp:`, `mailto:` or `tel:`, other values are treated as paths within Superset, and URLs the guard rejects (for example ones with embedded credentials) are logged instead of opened.
-- `duration` is the time in milliseconds before the toast closes. The default is 8000. `0` keeps the toast until the user closes it.
-- A toast with a `link` never closes on its own, so that keyboard and assistive-technology users are not raced. `duration` is ignored when `link` is set.
+- `duration` is the time in milliseconds before the message closes. The default is 8000. `0` keeps the message until the user closes it.
+- A message with a `link` never closes on its own, so that keyboard and assistive-technology users are not raced. `duration` is ignored when `link` is set.
 
 ## Example
 
-Show a toast while an export runs, then replace it with the result:
+Show a message while an export runs, then replace it with the result:
 
 ```typescript
-import { toasts } from '@apache-superset/core';
+import { window } from '@apache-superset/core';
 
-const id = toasts.addInfoToast('Sending to Google Sheets…', { duration: 0 });
+const id = window.showInformationMessage('Sending to Google Sheets…', {
+  duration: 0,
+});
 try {
   const url = await sendToSheets();
-  toasts.removeToast(id);
-  toasts.addSuccessToast('Sent to Google Sheets', {
+  window.hideMessage(id);
+  window.showSuccessMessage('Sent to Google Sheets', {
     link: { href: url, label: 'Open' },
   });
 } catch {
-  toasts.removeToast(id);
-  toasts.addDangerToast('Sending to Google Sheets failed');
+  window.hideMessage(id);
+  window.showErrorMessage('Sending to Google Sheets failed');
 }
 ```

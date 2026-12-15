@@ -19,19 +19,19 @@
 import { logging } from '@apache-superset/core/utils';
 import { store } from 'src/views/store';
 import { ToastMeta, ToastType } from 'src/components/MessageToasts/types';
-import { toasts } from './index';
+import { window as windowApi } from './index';
 
 const state = (): ToastMeta[] => store.getState().messageToasts;
 
 test.each([
-  ['addInfoToast', ToastType.Info],
-  ['addSuccessToast', ToastType.Success],
-  ['addWarningToast', ToastType.Warning],
-  ['addDangerToast', ToastType.Danger],
+  ['showInformationMessage', ToastType.Info],
+  ['showSuccessMessage', ToastType.Success],
+  ['showWarningMessage', ToastType.Warning],
+  ['showErrorMessage', ToastType.Danger],
 ] as const)(
-  '%s adds a toast of the matching type and returns its id',
+  '%s shows a toast of the matching type and returns its id',
   (fn, toastType) => {
-    const id = toasts[fn]('Sent');
+    const id = windowApi[fn]('Sent');
     expect(state()).toContainEqual(
       expect.objectContaining({ id, text: 'Sent', toastType }),
     );
@@ -40,7 +40,7 @@ test.each([
 
 test('link becomes an action that opens the url in a new tab', () => {
   const open = jest.spyOn(window, 'open').mockImplementation(() => null);
-  const id = toasts.addSuccessToast('Sent', {
+  const id = windowApi.showSuccessMessage('Sent', {
     link: { href: 'https://docs.google.com/x', label: 'Open' },
   });
   const toast = state().find(t => t.id === id)!;
@@ -57,7 +57,7 @@ test('link becomes an action that opens the url in a new tab', () => {
 test('a link that fails the navigation guard is refused and logged', () => {
   const open = jest.spyOn(window, 'open').mockImplementation(() => null);
   const error = jest.spyOn(logging, 'error').mockImplementation(() => {});
-  const id = toasts.addSuccessToast('Sent', {
+  const id = windowApi.showSuccessMessage('Sent', {
     link: { href: 'https://user:secret@example.com/x', label: 'Open' },
   });
   const toast = state().find(t => t.id === id)!;
@@ -73,7 +73,7 @@ test('a link that fails the navigation guard is refused and logged', () => {
 
 test('a javascript: link is never opened as a script url', () => {
   const open = jest.spyOn(window, 'open').mockImplementation(() => null);
-  const id = toasts.addSuccessToast('Sent', {
+  const id = windowApi.showSuccessMessage('Sent', {
     link: { href: ['javascript', 'alert(1)'].join(':'), label: 'Open' },
   });
   const toast = state().find(t => t.id === id)!;
@@ -85,24 +85,26 @@ test('a javascript: link is never opened as a script url', () => {
 });
 
 test('duration defaults to 8000 and accepts 0', () => {
-  const a = toasts.addInfoToast('a');
-  const b = toasts.addInfoToast('b', { duration: 0 });
+  const a = windowApi.showInformationMessage('a');
+  const b = windowApi.showInformationMessage('b', { duration: 0 });
   expect(state().find(t => t.id === a)!.duration).toBe(8000);
   expect(state().find(t => t.id === b)!.duration).toBe(0);
 });
 
-test('removeToast removes the toast', () => {
-  const id = toasts.addDangerToast('x');
-  toasts.removeToast(id);
+test('hideMessage removes the toast', () => {
+  const id = windowApi.showErrorMessage('x');
+  windowApi.hideMessage(id);
   expect(state().find(t => t.id === id)).toBeUndefined();
 });
 
 test('text is not rendered as html, even if extra options are passed', () => {
-  const id = toasts.addInfoToast('<b>x</b>', { allowHtml: true } as never);
+  const id = windowApi.showInformationMessage('<b>x</b>', {
+    allowHtml: true,
+  } as never);
   expect(state().find(t => t.id === id)!.allowHtml).toBe(false);
 });
 
 test('non-string text renders as its string form', () => {
-  const id = toasts.addDangerToast(new Error('boom') as unknown as string);
+  const id = windowApi.showErrorMessage(new Error('boom') as unknown as string);
   expect(state().find(t => t.id === id)!.text).toBe('Error: boom');
 });

@@ -41,8 +41,8 @@ import type {
   navigation,
   sqlLab,
   theme,
-  toasts,
   views,
+  window as windowNamespace,
 } from 'src/core';
 
 /** The host namespaces exposed to extensions on `window.superset`. */
@@ -61,8 +61,8 @@ export interface Namespaces {
   navigation: typeof navigation;
   sqlLab: typeof sqlLab;
   theme: typeof theme;
-  toasts: typeof toasts;
   views: typeof views;
+  window: typeof windowNamespace;
 }
 
 declare global {

@@ -58,7 +58,7 @@ module.exports = {
         'extensions/mcp',
         'extensions/security',
         'extensions/tasks',
-        'extensions/toasts',
+        'extensions/window',
         'extensions/registry',
       ],
     },
