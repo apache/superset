@@ -24,11 +24,11 @@ import { FilterBarContext, useFilterBar } from './filterBar';
 import { CanvasBareCardsContext } from './widgetChrome';
 
 /**
- * Rows of a vertical bar's grid, in pixels: a filter spans two rows and
- * needs about 70px for its label, control and the gap between them, where
- * the canvas's 40px rows would leave it 96px.
+ * Rows of a vertical bar's grid, in pixels: one filter per row, its label
+ * and control filling it, with the canvas gap between filters. The
+ * dashboard converter sizes the bar from this number.
  */
-export const VERTICAL_BAR_ROW_UNIT = 28;
+export const VERTICAL_BAR_ROW_UNIT = 56;
 
 const Bar = styled.div`
   display: flex;

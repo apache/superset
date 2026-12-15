@@ -161,7 +161,7 @@ def test_converted_operations_build_a_valid_canvas(
         "col": 1,
         "row": 1,
         "colSpan": 4,
-        "rowSpan": 16,
+        "rowSpan": 3,
     }
     assert nodes["filters"]["props"] == {
         "orientation": "vertical",

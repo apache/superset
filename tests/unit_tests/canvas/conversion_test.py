@@ -252,9 +252,10 @@ def test_native_filters_become_a_filter_bar_with_scopes() -> None:
     bar = placed["filters"]
     assert bar["widgetType"] == "filter.bar"
     # The dashboard's bar was its left panel, applied on Apply: a vertical bar
-    # on the first columns, as tall as the content, with a row for the buttons.
+    # on the first columns, as tall as its four items plus the buttons.
     assert bar["props"] == {"orientation": "vertical", "applyMode": "manual"}
-    assert bar["layout"] == {"col": 1, "row": 1, "colSpan": 4, "rowSpan": 8}
+    # Four 56px items with gaps, the buttons and the padding: 336px, seven rows.
+    assert bar["layout"] == {"col": 1, "row": 1, "colSpan": 4, "rowSpan": 7}
     # A dashboard-wide time range keeps no column: it reaches each chart's own.
     assert placed["filter-when"]["widgetType"] == "filter.time_range"
     assert placed["filter-when"]["props"] == {"defaultTimeRange": "Last year"}
@@ -264,7 +265,7 @@ def test_native_filters_become_a_filter_bar_with_scopes() -> None:
         "widgetType": "filter.select",
         "name": "Region",
         "props": {"datasetId": 7, "column": "region", "defaultSelection": ["EU"]},
-        "layout": {"colSpan": 24, "rowSpan": 2},
+        "layout": {"colSpan": 24, "rowSpan": 1},
         "parent": "filters",
     }
     # A divider is a section title in the bar.

@@ -68,6 +68,13 @@ FILTER_ROW_SPAN = 2
 FILTER_BAR_COLUMNS = 4
 # The row a manual bar keeps for its Apply and Clear all buttons.
 FILTER_BAR_BUTTON_ROWS = 1
+# A vertical bar lays its filters out one per row on rows of this many pixels
+# (the frontend's VERTICAL_BAR_ROW_UNIT), with the canvas gap between them;
+# its own height on the root grid is sized from those pixels, plus its
+# buttons and padding, so it is as tall as its filters and no taller.
+VERTICAL_FILTER_PX = 56
+VERTICAL_BAR_BUTTONS_PX = 48
+VERTICAL_BAR_PADDING_PX = 16
 
 HEADER_LEVELS = {"LARGE_HEADER": "#", "MEDIUM_HEADER": "##", "SMALL_HEADER": "###"}
 
@@ -126,6 +133,11 @@ def rows_for_height(height: Any) -> int:
     units = height if isinstance(height, (int, float)) and height > 0 else None
     pixels = (units or DASHBOARD_DEFAULT_HEIGHT) * DASHBOARD_BASE_UNIT
     return max(1, round((pixels + CANVAS_GAP) / (CANVAS_ROW_UNIT + CANVAS_GAP)))
+
+
+def rows_for_pixels(pixels: int) -> int:
+    """Canvas rows covering ``pixels``, gaps included."""
+    return max(1, math.ceil((pixels + CANVAS_GAP) / (CANVAS_ROW_UNIT + CANVAS_GAP)))
 
 
 def span_for_width(width: Any, columns: int, of: int) -> int:
@@ -202,8 +214,7 @@ class _Converter:
             path=["ROOT_ID", "GRID_ID"],
             col_offset=FILTER_BAR_COLUMNS if vertical else 0,
         )
-        if bar is not None and vertical:
-            bar["layout"]["rowSpan"] = max(bar["layout"]["rowSpan"], content_rows)
+        del content_rows
         self.filter_scopes()
         self.cross_filter_scopes()
         self.settings()
@@ -508,8 +519,9 @@ class _Converter:
         Place the filter bar and its filters, as the dashboard's bar was: a
         vertical panel on the left unless the dashboard laid its bar out
         horizontally, applying its filters together on Apply, with its
-        dividers as section titles. Returns the bar's add operation, whose
-        layout the caller may still size, or ``None`` with nothing to place.
+        dividers as section titles. A vertical bar is as tall as its filters
+        and buttons. Returns the bar's add operation, or ``None`` with nothing
+        to place.
         """
         filters = self.native_filters()
         if not filters:
@@ -529,12 +541,17 @@ class _Converter:
                 self.taken.discard(op["id"])
             return None
         if vertical:
-            rows = sum(op["layout"]["rowSpan"] for op in ops)
+            pixels = (
+                len(ops) * VERTICAL_FILTER_PX
+                + (len(ops) - 1) * CANVAS_GAP
+                + VERTICAL_BAR_BUTTONS_PX
+                + VERTICAL_BAR_PADDING_PX
+            )
             layout = {
                 "col": 1,
                 "row": 1,
                 "colSpan": FILTER_BAR_COLUMNS,
-                "rowSpan": rows + FILTER_BAR_BUTTON_ROWS,
+                "rowSpan": rows_for_pixels(pixels),
             }
         else:
             per_row = CANVAS_COLUMNS // FILTER_COL_SPAN
@@ -586,10 +603,11 @@ class _Converter:
     ) -> dict[str, Any] | None:
         filter_id = str(config.get("id") or "")
         name = str(config.get("name") or "Filter")
-        layout = {
-            "colSpan": CANVAS_COLUMNS if vertical else FILTER_COL_SPAN,
-            "rowSpan": FILTER_ROW_SPAN,
-        }
+        layout = (
+            {"colSpan": CANVAS_COLUMNS, "rowSpan": 1}
+            if vertical
+            else {"colSpan": FILTER_COL_SPAN, "rowSpan": FILTER_ROW_SPAN}
+        )
         filter_type = config.get("filterType")
         targets = [t for t in config.get("targets") or [] if isinstance(t, dict)]
         target = targets[0] if targets else {}
