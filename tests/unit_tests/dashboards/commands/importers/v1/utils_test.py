@@ -93,7 +93,7 @@ def test_update_id_refs_position_node_missing_type(  # pylint: disable=invalid-n
     Older exports and hand-edited bundles can carry layout nodes (e.g. markdown
     or grid containers) that lack a ``type`` key entirely, or a ``meta`` that
     isn't a dict. ``child["type"]``/``child["meta"]`` indexing raised a
-    ``KeyError`` in that case (Sentry SUPERSET-PYTHON-1E8X); such nodes should
+    ``KeyError`` in that case; such nodes should
     just be ignored like any other non-chart node.
     """
     from superset.commands.dashboard.importers.v1.utils import update_id_refs
