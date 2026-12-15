@@ -244,6 +244,10 @@ logger = logging.getLogger(__name__)
 
 VIRTUAL_TABLE_ALIAS = "virtual_table"
 SERIES_LIMIT_SUBQ_ALIAS = "series_limit"
+# Constant marker carried by the series-limit ranking subquery when grouping
+# the remaining series as "Others": a matched top series whose value is NULL
+# is indistinguishable from an unmatched row by the series column alone.
+SERIES_LIMIT_MATCH_COLUMN = "superset_series_limit_match__"
 
 # Offset join column suffix used for joining offset results
 OFFSET_JOIN_COLUMN_SUFFIX = "__offset_join_column_"
@@ -6083,7 +6087,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     columns_by_name,
                 )
 
-                group.append(groupby_exprs[dimension] == value)
+                if value is None or (isinstance(value, float) and math.isnan(value)):
+                    # A NULL group in the prequery result: ``= NULL`` (or
+                    # ``= NaN``) never matches, so compare with IS NULL.
+                    group.append(groupby_exprs[dimension].is_(None))
+                else:
+                    group.append(groupby_exprs[dimension] == value)
             groups.append(and_(*group))
 
         return or_(*groups)
@@ -8978,6 +8987,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     inner_select_exprs.append(inner)
 
                 inner_select_exprs += [inner_main_metric_expr]
+                if group_others_when_limit_reached:
+                    inner_select_exprs.append(
+                        self.make_sqla_column_compatible(
+                            sa.literal(1), SERIES_LIMIT_MATCH_COLUMN
+                        )
+                    )
                 subq = sa.select(*inner_select_exprs).select_from(tbl)
                 inner_time_filter = []
 
@@ -9026,7 +9041,18 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     col_name = db_engine_spec.make_label_compatible(
                         gby_name + "__", self.database
                     )
-                    on_clause.append(gby_obj == sa.column(col_name))
+                    # Null-safe equality: a NULL group can rank in the top
+                    # series, and plain ``=`` never matches NULL, which
+                    # dropped that series (or folded it into "Others").
+                    on_clause.append(
+                        or_(
+                            gby_obj == sa.column(col_name),
+                            and_(
+                                gby_obj.is_(None),
+                                sa.column(col_name).is_(None),
+                            ),
+                        )
+                    )
 
                 # Use LEFT JOIN when grouping others, INNER JOIN otherwise
                 if group_others_when_limit_reached:
@@ -9040,10 +9066,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
                     # Apply Others grouping using the refactored method
                     def _create_join_condition(col_name: str, expr: Any) -> Any:
-                        # The subquery keys its columns by the expected label, which
-                        # differs from the SQL alias when the engine shortened it
-                        subq_col = subq_alias.c[col_name + "__"]
-                        return subq_col.is_not(None)
+                        # A row matched a top series iff the ranking
+                        # subquery's marker column survived the LEFT JOIN.
+                        # Checking the series column itself cannot tell a
+                        # matched NULL group from an unmatched row.
+                        return subq_alias.c[SERIES_LIMIT_MATCH_COLUMN].is_not(None)
 
                     qry, select_exprs, groupby_all_columns, orderby_exprs = (
                         _reconstruct_others_query(_create_join_condition)

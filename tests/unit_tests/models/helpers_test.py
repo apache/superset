@@ -4022,7 +4022,126 @@ def test_series_limit_others_with_shortened_series_label(
     sql = _compile(database, sqla_query)
 
     assert "AS short_31" in sql
-    assert "series_limit.short_31 IS NOT NULL" in sql
+
+
+def _series_limit_null_table(database: Database) -> SqlaTable:
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    return SqlaTable(
+        database=database,
+        schema=None,
+        table_name="series_limit_null_t",
+        columns=[TableColumn(column_name="category", type="TEXT")],
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+    )
+
+
+def _run_series_limit_query(
+    database: Database, *, group_others: bool, series_limit: int
+) -> set[tuple[Any, int]]:
+    """Execute the generated series-limit SQL against real rows in SQLite.
+
+    The NULL group is the largest (5 rows), then "A" (3), then "B" (1).
+    """
+    import sqlite3
+
+    table = _series_limit_null_table(database)
+    sqla_query = table.get_sqla_query(
+        groupby=["category"],
+        metrics=["count"],
+        series_columns=["category"],
+        series_limit=series_limit,
+        group_others_when_limit_reached=group_others,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    connection = sqlite3.connect(":memory:")
+    connection.execute("CREATE TABLE series_limit_null_t (category TEXT)")
+    connection.executemany(
+        "INSERT INTO series_limit_null_t VALUES (?)",
+        [(None,)] * 5 + [("A",)] * 3 + [("B",)],
+    )
+    return set(connection.execute(sql).fetchall())
+
+
+def test_series_limit_keeps_null_group_in_top_series(database: Database) -> None:
+    """
+    The NULL group ranks first, so a series limit of 2 must return it
+    alongside "A". Joining the ranking subquery with plain ``=`` can never
+    match NULL, so the largest series silently disappeared from the chart.
+    """
+    assert _run_series_limit_query(database, group_others=False, series_limit=2) == {
+        (None, 5),
+        ("A", 3),
+    }
+
+
+def test_series_limit_others_keeps_null_group_out_of_others(
+    database: Database,
+) -> None:
+    """
+    With "Group remaining as Others", the top-ranked NULL group keeps its
+    own series and only "B" folds into "Others". Checking whether the
+    joined ranking column IS NOT NULL mislabels the matched NULL group as
+    "Others" and merges it with the genuinely remaining series.
+    """
+    assert _run_series_limit_query(database, group_others=True, series_limit=2) == {
+        (None, 5),
+        ("A", 3),
+        ("Others", 1),
+    }
+
+
+def test_series_limit_others_folds_null_group_when_not_in_top(
+    database: Database,
+) -> None:
+    """
+    When the limit is 1, only the NULL group is a top series, so "A" and
+    "B" fold into "Others" while the NULL group stays separate.
+    """
+    assert _run_series_limit_query(database, group_others=True, series_limit=1) == {
+        (None, 5),
+        ("Others", 4),
+    }
+
+
+def test_top_groups_predicate_matches_null_group(database: Database) -> None:
+    """
+    The prequery path (engines without joins/subqueries) builds the top
+    groups predicate from the prequery result. A NULL group in that result
+    must become ``IS NULL``; comparing against a null/NaN value with ``=``
+    never matches, dropping the group the same way.
+    """
+    import pandas as pd
+
+    from superset.connectors.sqla.models import TableColumn
+
+    table = _series_limit_null_table(database)
+    category_col = next(
+        column for column in table.columns if column.column_name == "category"
+    )
+    assert isinstance(category_col, TableColumn)
+    gby_obj = table.convert_tbl_column_to_sqla_col(tbl_column=category_col)
+
+    for null_value in (None, float("nan")):
+        df = pd.DataFrame({"category": [null_value, "A"]}, dtype=object)
+        predicate = table._get_top_groups(
+            df,
+            ["category"],
+            {"category": gby_obj},
+            {"category": category_col},
+        )
+        with database.get_sqla_engine() as engine:
+            sql = str(
+                predicate.compile(
+                    dialect=engine.dialect,
+                    compile_kwargs={"literal_binds": True},
+                )
+            )
+        assert "category IS NULL" in sql, sql
+        assert "category = 'A'" in sql, sql
 
 
 def test_calculated_column_top_groups_predicate_is_parenthesized(

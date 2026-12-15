@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import builtins
 import logging
+import math
 from collections import defaultdict
 from collections.abc import Hashable
 from dataclasses import dataclass, field
@@ -2966,7 +2967,12 @@ class SqlaTable(
                     columns_by_name,
                 )
 
-                group.append(groupby_exprs[dimension] == value)
+                if value is None or (isinstance(value, float) and math.isnan(value)):
+                    # A NULL group in the prequery result: ``= NULL`` (or
+                    # ``= NaN``) never matches, so compare with IS NULL.
+                    group.append(groupby_exprs[dimension].is_(None))
+                else:
+                    group.append(groupby_exprs[dimension] == value)
             groups.append(and_(*group))
 
         return or_(*groups)
