@@ -585,11 +585,9 @@ test('is loading only while the first initializeExtensions call runs', async () 
 
 test('is loading once startup says a call is coming, before it runs', async () => {
   const loader = ExtensionsLoader.getInstance();
-  jest
-    .spyOn(SupersetClient, 'get')
-    .mockResolvedValue({ json: { result: [] } } as Awaited<
-      ReturnType<typeof SupersetClient.get>
-    >);
+  jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    json: { result: [] },
+  } as unknown as Awaited<ReturnType<typeof SupersetClient.get>>);
 
   loader.expectInitialization();
   expect(loader.isLoading()).toBe(true);
