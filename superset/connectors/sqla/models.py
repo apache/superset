@@ -64,7 +64,7 @@ from sqlalchemy.orm import (
 from sqlalchemy.orm.mapper import Mapper
 from sqlalchemy.schema import UniqueConstraint
 from sqlalchemy.sql import column, ColumnElement, literal_column, quoted_name, table
-from sqlalchemy.sql.elements import ColumnClause, Grouping, TextClause
+from sqlalchemy.sql.elements import ColumnClause, TextClause
 from sqlalchemy.sql.expression import Label
 from sqlalchemy.sql.selectable import Alias, TableClause
 from sqlalchemy.types import JSON
@@ -129,6 +129,7 @@ from superset.models.helpers import (
     CertificationMixin,
     ExploreMixin,
     get_effective_hours_offset,
+    grouped_literal_column,
     ImportExportMixin,
     QueryResult,
     SoftDeleteMixin,
@@ -1665,15 +1666,10 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
                         self.table.schema if self.table else None,
                     )
             expression = self._validate_stored_expression(expression)
-            if "--" in expression or "#" in expression:
-                # A trailing single-line comment (``--``/``#``) would otherwise
-                # let Grouping's closing paren be swallowed by the comment
-                # (``(... -- x)`` -> unclosed paren); emit it on a new line.
-                expression = f"{expression}\n"
             # Parenthesize calculated-column expressions so a bare boolean
             # operator (e.g. OR) inside the expression cannot leak into the
             # surrounding operator precedence (e.g. COUNT(DISTINCT ...)).
-            col = Grouping(literal_column(expression, type_=type_))
+            col = grouped_literal_column(expression, type_=type_)
         else:
             col = column(
                 db_engine_spec.prepare_identifier(
@@ -1760,7 +1756,16 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
                         self.table.schema if self.table else None,
                     )
             expression = self._validate_stored_expression(expression)
-            col = literal_column(expression, type_=type_)
+            # Parenthesized for the same reason as in ``get_sqla_col``: the
+            # time-range and time-grain filters, the time-grain and epoch
+            # templates and the dataset offset shift all embed the expression.
+            # A single operand (bare column, one function call) is left as is.
+            col = grouped_literal_column(
+                expression,
+                type_=type_,
+                unwrap_atomic=True,
+                engine=self.db_engine_spec.engine,
+            )
         else:
             col = column(
                 db_engine_spec.prepare_identifier(
@@ -2768,6 +2773,22 @@ class SqlaTable(
                 extra=ex.error.extra,
             ) from ex
 
+    def _type_probed_adhoc_expression(
+        self, expression: str | None, native_type: str | None
+    ) -> ColumnElement:
+        """
+        Build the column for an adhoc expression whose type came from the probe.
+
+        A probed TIME expression reports a STRING generic type, but engines such
+        as PostgreSQL reject LIKE/ILIKE on it without a string cast. The TIME
+        type is carried on the expression, which is what the filter loop checks
+        for that cast. Other types keep an untyped column.
+        """
+        spec = self.db_engine_spec.get_column_spec(native_type) if native_type else None
+        if spec and isinstance(spec.sqla_type, sa.types.Time):
+            return literal_column(expression, type_=spec.sqla_type)
+        return literal_column(expression)
+
     def adhoc_column_to_sqla(  # pylint: disable=too-many-locals
         self,
         col: AdhocColumn,
@@ -2876,6 +2897,9 @@ class SqlaTable(
                 generic_type = col_desc[0].get("type_generic")
                 probed_type = col_desc[0].get("type")
                 native_type = str(probed_type) if probed_type is not None else None
+                sqla_column = self._type_probed_adhoc_expression(
+                    expression, native_type
+                )
 
         if is_dttm and has_timegrain:
             if (

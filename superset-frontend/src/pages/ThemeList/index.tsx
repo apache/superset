@@ -579,7 +579,7 @@ function ThemesList({
                   label: 'export-action',
                   tooltip: t('Export'),
                   placement: 'bottom',
-                  icon: 'UploadOutlined',
+                  icon: 'DownloadOutlined',
                   onClick: handleExport,
                 }
               : null,

@@ -915,7 +915,9 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
             try:
                 projects = list(client.list_projects())
             except (Forbidden, TooManyRequests) as ex:
-                if isinstance(ex, Forbidden) and "quota" not in str(ex).lower():
+                if isinstance(ex, Forbidden) and not {
+                    error.get("reason") for error in ex.errors
+                } & {"quotaExceeded", "rateLimitExceeded"}:
                     raise
                 raise SupersetDBAPIOperationalError(
                     __(
