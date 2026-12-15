@@ -46,10 +46,7 @@ from superset.models.sql_lab import Query
 from superset.sql.parse import SQLScript
 from superset.sql_lab import get_sql_results
 from superset.sqllab.command_status import SqlJsonExecutionStatus
-from superset.sqllab.exceptions import (
-    QueryIsForbiddenToAccessException,
-    SqlLabException,
-)
+from superset.sqllab.exceptions import SqlLabException
 from superset.sqllab.execution_context_convertor import ExecutionContextConvertor
 from superset.sqllab.query_render import SqlQueryRenderImpl
 from superset.sqllab.schemas import (
@@ -794,12 +791,7 @@ class SqlLabRestApi(BaseSupersetApi):
             # return the execution result without special encoding
             return json_success(command_result["payload"], response_status)
         except SqlLabException as ex:
-            payload = {"errors": [ex.to_dict()]}
-
-            response_status = (
-                403 if isinstance(ex, QueryIsForbiddenToAccessException) else ex.status
-            )
-            return self.response(response_status, **payload)
+            return self.response(ex.status, errors=[ex.to_dict()])
 
     @staticmethod
     def _create_sql_json_command(

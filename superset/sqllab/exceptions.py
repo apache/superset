@@ -90,6 +90,8 @@ QUERY_IS_FORBIDDEN_TO_ACCESS_REASON_MESSAGE = "can not access the query"
 
 
 class QueryIsForbiddenToAccessException(SqlLabException):
+    status = 403
+
     def __init__(
         self,
         sql_json_execution_context: SqlJsonExecutionContext,

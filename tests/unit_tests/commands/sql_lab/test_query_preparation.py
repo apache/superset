@@ -36,9 +36,11 @@ from superset.commands.sql_lab.query import QueryPruneCommand
 from superset.common.db_query_status import QueryStatus
 from superset.daos.query import QueryDAO
 from superset.db_engine_specs.query_warning import QueryCostEstimate
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     SupersetErrorException,
     SupersetGenericErrorException,
+    SupersetSecurityException,
     SupersetSyntaxErrorException,
 )
 from superset.models.core import Database
@@ -315,8 +317,6 @@ def test_statementless_render_discards_preparation(
     preparation: Any, session: Session
 ) -> None:
     """Execution's empty-query validation also applies before warning assessment."""
-    from superset.errors import SupersetErrorType
-
     make, _, estimate = preparation
     command = make(sql="{% if false %}SELECT 1{% endif %}")
     with pytest.raises(SupersetErrorException) as excinfo:
@@ -353,6 +353,35 @@ def test_changed_or_discarded_preparation_cannot_execute(
     with pytest.raises(SupersetGenericErrorException):
         command._resume_prepared_query()
     command._sql_json_executor.execute.assert_not_called()
+
+
+def test_prepared_client_id_requires_confirmation(
+    preparation: Any, session: Session
+) -> None:
+    """A retry must neither replace the preparation nor run it without its token."""
+    make, _, estimate = preparation
+    prepared = make().prepare_warning()
+    retry = make()
+    with pytest.raises(SupersetGenericErrorException):
+        retry.prepare_warning()
+    with pytest.raises(SupersetGenericErrorException):
+        retry.run()
+    query = session.query(Query).one()
+    assert query.status == QueryStatus.PREPARED
+    assert query.extra[PREPARATION_KEY]["id"] == prepared["prepared_query_id"]
+    estimate.assert_called_once()
+    retry._sql_json_executor.execute.assert_not_called()
+
+
+def test_retry_pending_query_does_not_dispatch_again(preparation: Any) -> None:
+    """Ordinary SQL Lab retries still return the existing query."""
+    make, _, _ = preparation
+    first = make(runAsync=True)
+    first.run()
+    first._sql_json_executor.execute.assert_called_once()
+    retry = make(runAsync=True)
+    assert retry.run()["status"] == SqlJsonExecutionStatus.QUERY_ALREADY_CREATED
+    retry._sql_json_executor.execute.assert_not_called()
 
 
 def test_cancel_during_preparation_cannot_publish_or_execute(
@@ -602,6 +631,68 @@ def test_confirmation_uses_updated_tab_bookkeeping(
     command._sql_json_executor.execute.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"client_id": None},
+        {"select_as_cta": True, "tmp_table_name": "result"},
+        {"prepared_query_id": "7b4cb74f-fc99-450f-8711-f1cf156f8303"},
+    ],
+    ids=["missing-client-id", "ctas", "already-prepared"],
+)
+def test_warning_api_rejects_invalid_preparation(
+    preparation: Any,
+    client: Any,
+    full_api_access: None,
+    session: Session,
+    overrides: dict[str, Any],
+) -> None:
+    """Only a fresh, identifiable, non-CTAS execution can be prepared."""
+    _, database, estimate = preparation
+    query = {"database_id": database.id, "sql": "SELECT 1"}
+    response = client.post(
+        "/api/v1/sqllab/warning/",
+        json={**query, "execution": {**query, "client_id": "http001", **overrides}},
+    )
+    assert response.status_code == 400, response.json
+    assert session.query(Query).count() == 0
+    estimate.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "status"),
+    [("warning", QueryStatus.DISCARDED), ("execute", QueryStatus.FAILED)],
+)
+def test_sql_lab_api_reports_access_denial(
+    preparation: Any,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    session: Session,
+    endpoint: str,
+    status: QueryStatus,
+) -> None:
+    """Preparation must report the same denial as SQL Lab execution."""
+    _, database, estimate = preparation
+    denial = SupersetError(
+        message="Access denied",
+        error_type=SupersetErrorType.TABLE_SECURITY_ACCESS_ERROR,
+        level=ErrorLevel.ERROR,
+    )
+    mocker.patch(
+        "superset.sqllab.api.CanAccessQueryValidatorImpl.validate",
+        side_effect=SupersetSecurityException(denial),
+    )
+    query = {"database_id": database.id, "sql": "SELECT 1"}
+    execution = {**query, "client_id": "http001"}
+    payload = {**query, "execution": execution} if endpoint == "warning" else execution
+    response = client.post(f"/api/v1/sqllab/{endpoint}/", json=payload)
+    assert response.status_code == 403, response.json
+    assert response.json["errors"][0]["error_type"] == denial.error_type
+    assert session.query(Query).one().status == status
+    estimate.assert_not_called()
+
+
 @pytest.mark.parametrize("confirm", [True, False])
 def test_warning_api_retains_and_consumes_preparation(
     preparation: Any,
@@ -655,8 +746,9 @@ def test_warning_api_retains_and_consumes_preparation(
     estimate.assert_called_once()
 
 
-def test_worker_rejects_a_new_sql_mutator_after_assessment(
-    preparation: Any, session: Session, app: Flask, mocker: MockerFixture
+@pytest.mark.parametrize("change", ["mutator", "connection"])
+def test_worker_rejects_changes_after_assessment(
+    preparation: Any, session: Session, app: Flask, mocker: MockerFixture, change: str
 ) -> None:
     from superset.sql.parse import SQLScript
     from superset.sqllab.query_preparation import validate_prepared_sql
@@ -665,9 +757,13 @@ def test_worker_rejects_a_new_sql_mutator_after_assessment(
     make().prepare_warning()
     query = session.query(Query).one()
     sql = query.extra[PREPARATION_KEY]["assessed_sql"]
-    mocker.patch.dict(
-        app.config, {"SQL_QUERY_MUTATOR": lambda sql, **kwargs: "SELECT 99"}
-    )
+    if change == "connection":
+        query.database.extra = "{}"
+        session.commit()
+    else:
+        mocker.patch.dict(
+            app.config, {"SQL_QUERY_MUTATOR": lambda sql, **kwargs: "SELECT 99"}
+        )
     with pytest.raises(SupersetGenericErrorException):
         validate_prepared_sql(query, SQLScript(sql, engine="postgresql"))
 

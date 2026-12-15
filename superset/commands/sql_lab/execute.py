@@ -142,9 +142,12 @@ class ExecuteSqlCommand(BaseCommand):
                 "status": status,
                 "payload": self._execution_context_convertor.serialize_payload(),
             }
-        except (SupersetErrorException, SupersetErrorsException):
-            # to make sure we raising the original
-            # SupersetErrorsException || SupersetErrorsException
+        except (
+            QueryIsForbiddenToAccessException,
+            SupersetErrorException,
+            SupersetErrorsException,
+        ):
+            # Preserve the HTTP status and error details on the original exception.
             raise
         except Exception as ex:
             raise SqlLabException(self._execution_context, exception=ex) from ex
