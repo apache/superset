@@ -153,7 +153,7 @@ test('globMatches reads globs like actions/labeler, dot files included', () => {
 });
 
 // A github-script stand-in for removedHolds: a PR whose hold label was
-// removed at REMOVED_AT, while its head was OLD_HEAD.
+// removed at REMOVED_AT, while its head was OLD_HEAD; it is now at NEW_HEAD.
 const REMOVED_AT = '2026-12-14T20:08:27Z';
 const OLD_HEAD = 'aaa';
 const NEW_HEAD = 'bbb';
@@ -162,15 +162,23 @@ const RULES = new Map([
   ['hold:audit-gha', ['.github/**']],
   ['doc', ['docs/**']],
 ]);
+const CONFIG_CHANGE = {
+  filename: 'superset/config.py',
+  status: 'modified',
+  patch: '@@ -10,3 +10,3 @@ x\n context\n-OLD = 1\n+OLD = 2\n context',
+};
+const WEBSOCKET_CHANGE = { filename: 'superset-websocket/README.md', status: 'modified', patch: '@@ -1 +1 @@\n-a\n+b' };
 
-function fakeGitHub({ labels = [], removals = [], files = [], fail = null } = {}) {
-  const calls = { compare: 0 };
+// `before` and `after` are the PR's own diffs at OLD_HEAD and NEW_HEAD.
+function fakeGitHub({ labels = [], removals = [], before = [CONFIG_CHANGE], after = [CONFIG_CHANGE], fail = null } = {}) {
+  const calls = { compare: [] };
   const github = {
     graphql: async () => {
       if (fail === 'graphql') throw new Error('graphql down');
       return {
         repository: {
           pullRequest: {
+            baseRefName: 'master',
             headRefName: 'feature',
             headRepository: { nameWithOwner: 'someone/superset' },
             labels: { nodes: labels.map(name => ({ name })) },
@@ -202,10 +210,11 @@ function fakeGitHub({ labels = [], removals = [], files = [], fail = null } = {}
       },
       repos: {
         compareCommitsWithBasehead: async ({ basehead }) => {
-          calls.compare += 1;
+          calls.compare.push(basehead);
           if (fail === 'compare') throw new Error('compare down');
-          assert.equal(basehead, `${OLD_HEAD}...${NEW_HEAD}`);
-          return { data: { files: files.map(filename => ({ filename })) } };
+          const files = { [`master...${OLD_HEAD}`]: before, [`master...${NEW_HEAD}`]: after }[basehead];
+          assert.ok(files, basehead);
+          return { data: { files } };
         },
       },
     },
@@ -221,27 +230,66 @@ const removedHoldsFor = github =>
   );
 
 test('removedHolds: a removed hold stays off when later commits miss its paths', async () => {
+  const { github, calls } = fakeGitHub({
+    removals: [['hold:audit-config']],
+    after: [CONFIG_CHANGE, WEBSOCKET_CHANGE],
+  });
+  assert.deepEqual(await removedHoldsFor(github), ['hold:audit-config']);
+  assert.deepEqual(calls.compare, [`master...${OLD_HEAD}`, `master...${NEW_HEAD}`]);
+});
+
+test('removedHolds: a removed hold comes back when a later commit changes the PR\'s edit to its paths', async () => {
   const { github } = fakeGitHub({
     removals: [['hold:audit-config']],
-    files: ['superset-websocket/README.md', 'superset-websocket/src/index.ts'],
+    after: [{ ...CONFIG_CHANGE, patch: `${CONFIG_CHANGE.patch}\n+NEW = 3` }],
+  });
+  assert.deepEqual(await removedHoldsFor(github), []);
+});
+
+test('removedHolds: a file entering or leaving the PR\'s diff under its paths brings it back', async () => {
+  const entering = fakeGitHub({ removals: [['hold:audit-config']], before: [WEBSOCKET_CHANGE] }).github;
+  assert.deepEqual(await removedHoldsFor(entering), []);
+  const leaving = fakeGitHub({ removals: [['hold:audit-config']], after: [WEBSOCKET_CHANGE] }).github;
+  assert.deepEqual(await removedHoldsFor(leaving), []);
+});
+
+test('removedHolds: a renamed file counts under its old path too', async () => {
+  const { github } = fakeGitHub({
+    removals: [['hold:audit-config']],
+    before: [],
+    after: [{ filename: 'superset/settings.py', previous_filename: 'superset/config.py', status: 'renamed', patch: '' }],
+  });
+  assert.deepEqual(await removedHoldsFor(github), []);
+});
+
+test('removedHolds: only a master merge touched protected files: not re-added', async () => {
+  // The PR's own diff is taken against its merge base, so master's changes to
+  // config.py brought in by the merge are not in it; new master lines around
+  // the PR's edit shift its hunk and context, which do not count either.
+  const { github } = fakeGitHub({
+    removals: [['hold:audit-config']],
+    after: [{ ...CONFIG_CHANGE, patch: '@@ -42,3 +42,3 @@ y\n other context\n-OLD = 1\n+OLD = 2\n more context' }],
   });
   assert.deepEqual(await removedHoldsFor(github), ['hold:audit-config']);
 });
 
-test('removedHolds: a removed hold comes back when a later commit touches its paths', async () => {
+test('removedHolds: a force-push or rebase with the same PR change: not re-added', async () => {
   const { github } = fakeGitHub({
     removals: [['hold:audit-config']],
-    files: ['superset-websocket/README.md', 'superset/config.py'],
+    after: [WEBSOCKET_CHANGE, { ...CONFIG_CHANGE, patch: CONFIG_CHANGE.patch.replace('-10,3 +10,3', '-12,3 +12,3') }],
   });
-  assert.deepEqual(await removedHoldsFor(github), []);
+  assert.deepEqual(await removedHoldsFor(github), ['hold:audit-config']);
 });
 
-test('removedHolds: a renamed file counts under its old path too', async () => {
-  const { github } = fakeGitHub({ removals: [['hold:audit-config']] });
-  github.rest.repos.compareCommitsWithBasehead = async () => ({
-    data: { files: [{ filename: 'superset/settings.py', previous_filename: 'superset/config.py' }] },
-  });
-  assert.deepEqual(await removedHoldsFor(github), []);
+test('removedHolds: a file without a patch is compared by its blob', async () => {
+  const blob = sha => ({ filename: 'superset/config.py', status: 'modified', sha });
+  const same = fakeGitHub({ removals: [['hold:audit-config']], before: [blob('x')], after: [blob('x')] }).github;
+  assert.deepEqual(await removedHoldsFor(same), ['hold:audit-config']);
+  const changed = fakeGitHub({ removals: [['hold:audit-config']], before: [blob('x')], after: [blob('y')] }).github;
+  assert.deepEqual(await removedHoldsFor(changed), []);
+  const unknown = { filename: 'superset/config.py', status: 'modified' };
+  const neither = fakeGitHub({ removals: [['hold:audit-config']], before: [unknown], after: [unknown] }).github;
+  assert.deepEqual(await removedHoldsFor(neither), []);
 });
 
 test('removedHolds: holds never removed, removed by a bot, or still on the PR apply as before', async () => {
@@ -250,7 +298,7 @@ test('removedHolds: holds never removed, removed by a bot, or still on the PR ap
     removals: [['hold:audit-config', 'Bot'], ['hold:audit-gha'], ['doc']],
   });
   assert.deepEqual(await removedHoldsFor(github), []);
-  assert.equal(calls.compare, 0);
+  assert.deepEqual(calls.compare, []);
   assert.deepEqual(await removedHoldsFor(fakeGitHub().github), []);
 });
 
@@ -267,7 +315,7 @@ test('removedHolds: no push since the removal leaves the hold off without a comp
     data: { workflow_runs: [{ head_sha: NEW_HEAD, head_repository: { full_name: 'someone/superset' } }] },
   });
   assert.deepEqual(await removedHoldsFor(github), ['hold:audit-config']);
-  assert.equal(calls.compare, 0);
+  assert.deepEqual(calls.compare, []);
 });
 
 for (const fail of ['graphql', 'runs', 'compare']) {
@@ -281,9 +329,7 @@ test('removedHolds: re-adds the hold when no trigger run or too many files are f
   const noRun = fakeGitHub({ removals: [['hold:audit-config']] }).github;
   noRun.rest.actions.listWorkflowRuns = async () => ({ data: { workflow_runs: [] } });
   assert.deepEqual(await removedHoldsFor(noRun), []);
-  const tooMany = fakeGitHub({
-    removals: [['hold:audit-config']],
-    files: Array.from({ length: 300 }, (_, index) => `docs/${index}.md`),
-  }).github;
+  const many = Array.from({ length: 300 }, (_, index) => ({ filename: `docs/${index}.md`, status: 'added', patch: '+x' }));
+  const tooMany = fakeGitHub({ removals: [['hold:audit-config']], after: [CONFIG_CHANGE, ...many] }).github;
   assert.deepEqual(await removedHoldsFor(tooMany), []);
 });

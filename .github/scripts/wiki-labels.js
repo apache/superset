@@ -288,6 +288,7 @@ const REMOVALS_QUERY = `
   query($owner: String!, $repo: String!, $number: Int!) {
     repository(owner: $owner, name: $repo) {
       pullRequest(number: $number) {
+        baseRefName
         headRefName
         headRepository { nameWithOwner }
         labels(first: 100) { nodes { name } }
@@ -300,14 +301,17 @@ const REMOVALS_QUERY = `
 
 /**
  * The hold labels in `rules` that a person removed from PR `number` and that
- * no file changed since then brings back, so a full pass leaves them off.
- * A label stays eligible (the labeler re-adds it as before) when it is on the
- * PR, was never removed, was last removed by a bot (the labeler itself), or
- * when any lookup fails: a hold is the safe default.
+ * nothing since brings back, so a full pass leaves them off. A label comes
+ * back only if the PR's own change to a file under its paths differs between
+ * the head at the removal and `sha`: merging or rebasing onto the base branch
+ * does not count. A label stays eligible (the labeler re-adds it as before)
+ * when it is on the PR, was never removed, was last removed by a bot (the
+ * labeler itself), or when any lookup fails: a hold is the safe default.
  *
  * The PR head at the removal is the head commit of the latest Wiki Labeler
  * Trigger run created by then, since GitHub sets that and the time, unlike a
- * commit's dates. A missing run only moves it earlier, which compares more.
+ * commit's dates. A missing run only moves it earlier, which can only make
+ * the change look different.
  */
 async function removedHolds({ github, context, core }, { number, sha, rules }) {
   const keepOff = [];
@@ -326,20 +330,28 @@ async function removedHolds({ github, context, core }, { number, sha, rules }) {
       removedAt.set(label, event.actor?.__typename === 'User' ? event.createdAt : null);
     }
 
-    const changedSince = new Map();
+    // Lookups shared between labels: the head at each removal time, and the
+    // PR's own diff at each head.
+    const heads = new Map();
+    const diffs = new Map();
+    const cached = (cache, key, load) => {
+      if (!cache.has(key)) cache.set(key, load());
+      return cache.get(key);
+    };
     for (const [label, when] of removedAt) {
       if (!when) continue;
       try {
-        if (!changedSince.has(when)) {
-          changedSince.set(when, await filesChangedSince({ github, context }, { pr, sha, when }));
+        const before = await cached(heads, when, () => headAt({ github, context }, { pr, when }));
+        let same = before === sha;
+        if (!same) {
+          const diffAt = head => cached(diffs, head, () => ownDiff({ github, context }, { base: pr.baseRefName, head }));
+          same = !ownChangeDiffers(await diffAt(before), await diffAt(sha), rules.get(label));
         }
-        const files = changedSince.get(when);
-        if (!files.some(file => rules.get(label).some(glob => globMatches(glob, file)))) {
-          core.info(`Leaving ${label} off #${number}: removed at ${when}, and no file under its paths changed since.`);
+        if (same) {
+          core.info(`Leaving ${label} off #${number}: removed at ${when}, and the PR's change under its paths is the same since.`);
           keepOff.push(label);
         }
       } catch (error) {
-        changedSince.set(when, null);
         core.warning(`Could not tell what changed on #${number} since ${label} was removed (${error.message}); applying it as usual.`);
       }
     }
@@ -350,8 +362,8 @@ async function removedHolds({ github, context, core }, { number, sha, rules }) {
   return keepOff;
 }
 
-/** Files changed between the PR head at `when` and `sha`. Throws when unsure. */
-async function filesChangedSince({ github, context }, { pr, sha, when }) {
+/** The PR's head commit at `when`. Throws when unsure. */
+async function headAt({ github, context }, { pr, when }) {
   const { data } = await github.rest.actions.listWorkflowRuns({
     ...context.repo,
     workflow_id: 'wiki-labeler-trigger.yml',
@@ -362,15 +374,57 @@ async function filesChangedSince({ github, context }, { pr, sha, when }) {
   });
   const run = data.workflow_runs.find(each => each.head_repository?.full_name === pr.headRepository?.nameWithOwner);
   if (!run) throw new Error(`no trigger run found up to ${when}`);
-  if (run.head_sha === sha) return [];
-  const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({
+  return run.head_sha;
+}
+
+/**
+ * The PR's own change at `head`, against its merge base with `base`:
+ * file name -> { paths, change }. Throws when unsure.
+ */
+async function ownDiff({ github, context }, { base, head }) {
+  const { data } = await github.rest.repos.compareCommitsWithBasehead({
     ...context.repo,
-    basehead: `${run.head_sha}...${sha}`,
+    basehead: `${base}...${head}`,
     per_page: 1,
   });
-  const files = comparison.files ?? [];
+  const files = data.files ?? [];
   if (files.length >= COMPARE_FILE_LIMIT) throw new Error(`${files.length} files changed, more than the compare API lists`);
-  return files.flatMap(file => [file.filename, file.previous_filename].filter(Boolean));
+  return new Map(files.map(file => [file.filename, {
+    paths: [file.filename, file.previous_filename].filter(Boolean),
+    change: changeOf(file),
+  }]));
+}
+
+/**
+ * What a file's change is, apart from where it sits: the added and removed
+ * lines without line numbers or context, so new commits on the base branch
+ * around it don't make it look different. Without a patch (binary or very
+ * large files), the resulting blob; null if neither is known.
+ */
+function changeOf({ status, previous_filename: previous = null, patch, sha }) {
+  let body;
+  if (patch !== undefined) {
+    body = patch.split('\n').filter(line => line.startsWith('+') || line.startsWith('-')).join('\n');
+  } else if (sha) {
+    body = `blob ${sha}`;
+  } else {
+    return null;
+  }
+  return JSON.stringify([status, previous, body]);
+}
+
+/**
+ * Whether the PR's own change to any file under `globs` differs between two
+ * of `ownDiff`'s results, including a file entering or leaving the diff.
+ */
+function ownChangeDiffers(before, after, globs) {
+  for (const name of new Set([...before.keys(), ...after.keys()])) {
+    const paths = [before.get(name), after.get(name)].flatMap(entry => entry?.paths ?? []);
+    if (!paths.some(file => globs.some(glob => globMatches(glob, file)))) continue;
+    const [old, now] = [before.get(name)?.change, after.get(name)?.change];
+    if (old == null || now == null || old !== now) return true;
+  }
+  return false;
 }
 
 /** Path rules in the shape actions/labeler reads as its configuration. */
