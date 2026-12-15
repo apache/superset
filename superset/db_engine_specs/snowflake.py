@@ -60,6 +60,11 @@ SYNTAX_ERROR_REGEX = re.compile(
     "unexpected '(?P<syntax_error>.+?)'."
 )
 
+TRIAL_EXPIRED_REGEX = re.compile(
+    r"Your free trial has ended and all of your virtual warehouses "
+    r"have been suspended"
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -187,6 +192,15 @@ class SnowflakeEngineSpec(PostgresBaseEngineSpec):
                 'near "%(syntax_error)s". Then, try running your query again.'
             ),
             SupersetErrorType.SYNTAX_ERROR,
+            {},
+        ),
+        TRIAL_EXPIRED_REGEX: (
+            __(
+                "Your Snowflake trial has expired and your warehouses are "
+                "suspended. The Snowflake account owner needs to add billing "
+                "information in the Snowflake web UI to re-enable access."
+            ),
+            SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
             {},
         ),
     }
