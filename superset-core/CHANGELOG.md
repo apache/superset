@@ -51,6 +51,15 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   that a provider refuses a caller-widened grain or native operand, compares
   grained ranges raw and grained equality by bucket, and declares grain
   defaults inside its grains.
+- Conformance kit checks for row counts (`rowcount` equal to the result
+  window), every grain the `grain` case's member declares in its query
+  context, and a declared `selection_identity_version`, plus opt-in checks, each enabled by
+  its own fixture, that a value list or an unlimited table past the
+  provider's own ceiling is whole, raises `SemanticResultCompletenessError`,
+  or (for tables) refuses with `RESULT_LIMIT_EXCEEDED` before returning rows,
+  and that a query missing a member's time requirement is refused before it
+  runs. The kit's docstring and guide now state that a conformance pass is not
+  an accuracy pass.
 - `SemanticQueryErrorCode.UNALIGNED_TIME_RANGE` for a range filter whose bound
   falls inside a period the metrics can only answer whole (for example
   mid-month on a month-only metric). The host shows fixed guidance to choose
@@ -85,6 +94,9 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 
 ### Compatibility
 
+- The conformance kit's row-count, declared-grain and selection identity
+  checks run on the fixtures providers already supply, so a provider that
+  passed the kit before can fail them. See `UPDATING.md`.
 - Extension persistent storage `server_only` needs a host that supports it.
   With an older `apache-superset-core`, passing `server_only` raises
   `TypeError`. With a newer `apache-superset-core` on an older host, `set()`
