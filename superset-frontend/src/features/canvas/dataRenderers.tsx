@@ -42,6 +42,20 @@ const Tile = styled.div`
   `}
 `;
 
+/**
+ * The box a widget's spinner waits in: the whole of the widget, so the
+ * spinner sits where the value it is fetching will be. `inline-centered`
+ * centres across and not down, which leaves the spinner at the top of a box
+ * whose loaded content is centred in it -- so the widget jumps the moment
+ * the rows land.
+ */
+const Spinner = styled.div`
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+`;
+
 const BigNumber = styled.div`
   ${({ theme }) => css`
     color: ${theme.colorTextHeading};
@@ -75,7 +89,12 @@ export function MetricTileRenderer(widget: Props) {
     dataFilters(widget),
     refreshKey,
   );
-  if (loading) return <Loading position="inline-centered" />;
+  if (loading)
+    return (
+      <Spinner>
+        <Loading position="normal" />
+      </Spinner>
+    );
   if (error) return <Typography.Text type="danger">{error}</Typography.Text>;
   const row = rows[0] ?? {};
   // The binding's own metric first: a dimension can be numeric too.
