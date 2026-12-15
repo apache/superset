@@ -40,6 +40,7 @@ class SqlLabException(SupersetException):
         reason_message: str | None = None,
         exception: Exception | None = None,
         suggestion_help_msg: str | None = None,
+        status: int | None = None,
     ) -> None:
         self.sql_json_execution_context = sql_json_execution_context
         self.failed_reason_msg = self._get_reason(reason_message, exception)
@@ -59,6 +60,8 @@ class SqlLabException(SupersetException):
                 error_type = SupersetErrorType.GENERIC_BACKEND_ERROR
 
         super().__init__(self._generate_message(), exception, error_type)
+        if status is not None:
+            self.status = status
 
     def _generate_message(self) -> str:
         msg = _(
