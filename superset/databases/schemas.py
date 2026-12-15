@@ -1354,6 +1354,10 @@ class ImportV1DatabaseExtraSchema(Schema):
     # Set by the b8f3a2c91d64 migration on converted Databricks connections, so
     # exports of those connections carry it.
     migrated_from_databricks_connector_uri = fields.Boolean(required=False)
+    # Set by the a3f5c9e21b84 migration on converted Databricks ODBC connections.
+    migrated_from_databricks_odbc = fields.Dict(
+        keys=fields.Str(), values=fields.Raw(), required=False
+    )
 
 
 # The field naming who a Secure Extra block's secrets belong to.

@@ -139,7 +139,7 @@ def _safe_load_extra(database: Database) -> dict[str, Any] | None:
     """
     try:
         return _load_extra(database.extra)
-    except ValueError:
+    except (ValueError, RecursionError):
         logger.warning(
             "Skipping database id=%s: extra is not a valid JSON object",
             database.id,

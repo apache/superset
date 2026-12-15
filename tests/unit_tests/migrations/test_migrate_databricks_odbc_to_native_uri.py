@@ -160,6 +160,49 @@ def test_upgrade_rewrites_only_odbc_connections(engine) -> None:
         )
 
 
+def test_converted_connection_extra_can_be_imported(engine) -> None:
+    """Exports of converted connections carry the marker; import must accept it."""
+    from superset.databases.schemas import ImportV1DatabaseExtraSchema
+
+    with Session(engine) as seed:
+        seed.add(
+            Database(
+                id=1,
+                sqlalchemy_uri=f"databricks+pyodbc://token:{MASK}@host:443/main",
+                extra=EXTRA,
+            )
+        )
+        seed.commit()
+    with engine.begin() as conn:
+        _run(migration.upgrade, conn)
+
+    with Session(engine) as check:
+        exported_extra = json.loads(check.get(Database, 1).extra)
+
+    assert MARKER in exported_extra
+    loaded = ImportV1DatabaseExtraSchema().load(exported_extra)
+    assert loaded[MARKER] == exported_extra[MARKER]
+    assert loaded["engine_params"] == exported_extra["engine_params"]
+
+
+def test_upgrade_skips_rows_with_deeply_nested_extra(engine) -> None:
+    """A ``RecursionError`` while parsing ``extra`` skips the row, not the upgrade."""
+    with Session(engine) as seed:
+        seed.add(
+            Database(
+                id=1,
+                sqlalchemy_uri=f"databricks+pyodbc://token:{MASK}@host:443/main",
+                extra="[" * 100000 + "]" * 100000,
+            )
+        )
+        seed.commit()
+    with engine.begin() as conn:
+        _run(migration.upgrade, conn)
+
+    with Session(engine) as check:
+        assert check.get(Database, 1).sqlalchemy_uri.startswith("databricks+pyodbc://")
+
+
 def test_upgrade_is_idempotent(engine) -> None:
     with Session(engine) as seed:
         seed.add(
