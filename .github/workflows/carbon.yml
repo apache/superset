@@ -1,0 +1,42 @@
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+---
+name: Carbon estimate (jobs)
+
+on:  # yamllint disable-line rule:truthy
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  estimate:
+    if: github.repository == 'apache/superset'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write  # to push the badge to the badges branch
+    steps:
+      - name: Aspen - GitHub Actions Carbon Estimator
+        id: aspen
+        uses: DigitalPebble/aspen@97802426c1d7d84f673d25ad63fc8af912b44c2a  # v1.5.0
+        with:
+          publish_badge: true
+          days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: carbon-estimate
+          path: ${{ steps.aspen.outputs.report-path }}
