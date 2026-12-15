@@ -1402,6 +1402,15 @@ def test_inherited_comparison_preserves_naive_duration(duration: timedelta) -> N
         ("2 months ago", datetime(1, 1, 15)),
         ("-99999 years", datetime(2024, 1, 1)),
         ("999999999 days ago", datetime(2024, 1, 15)),
+        # Leading zeros must not smuggle an out-of-range shift past the
+        # check, however many digits the phrase carries.
+        ("00000003000 years ago", datetime(2026, 12, 13)),
+        ("10000000000 years ago", datetime(2026, 12, 13)),
+        # parsedatetime recognizes "now" here and returns a non-zero flag
+        # with the source time unchanged, so the shift itself has to be
+        # range-checked rather than relying on the flag.
+        ("10000 years from now", datetime(2026, 12, 13)),
+        ("10000 years later", datetime(2026, 12, 13)),
     ],
 )
 def test_get_past_or_future_overflow_raises(phrase: str, source: datetime) -> None:
@@ -1426,6 +1435,11 @@ def test_get_past_or_future_in_range_boundaries_still_work() -> None:
     assert get_past_or_future("0 days ago", datetime(2024, 1, 15)) == datetime(
         2024, 1, 15
     )
+    # An 11-digit count is not out of range by itself: this many seconds
+    # lands well inside the supported range and must keep working.
+    assert get_past_or_future(
+        "10000000000 seconds later", datetime(2026, 12, 15)
+    ) == datetime(2343, 11, 4, 17, 46, 40)
 
 
 def test_get_since_until_overflow_range_raises() -> None:
@@ -1450,5 +1464,7 @@ def test_datetime_eval_overflow_raises_value_error() -> None:
     """
     with pytest.raises(ValueError, match="out of range"):
         datetime_eval("DATEADD(DATETIME('2024-01-01'), -99999, year)")
+    with pytest.raises(ValueError, match="out of range"):
+        datetime_eval("DATEADD(DATETIME('2024-01-01'), -10000000000, year)")
     with pytest.raises(ValueError, match="out of range"):
         datetime_eval("LASTDAY(DATETIME('9999-12-31'), week)")

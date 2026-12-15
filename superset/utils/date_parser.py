@@ -82,26 +82,66 @@ ORDINAL_MAP: dict[str, int] = {
 
 # parsedatetime does not understand "N quarters" (it leaves the source time
 # unchanged), so such phrases are rewritten to the equivalent number of months
-# before parsing. The lookbehind and the bounded repetition keep matching
-# linear on user-provided strings (every suffix of an unbounded digit run
-# would be re-scanned) and keep the int() conversion small; longer digit
-# runs fall through to parsedatetime like any other unparseable phrase.
+# before parsing. The lookbehind keeps matching linear on user-provided
+# strings (every suffix of a digit run would otherwise be re-scanned), and
+# _rewrite_quarters keeps the int() conversion small.
 _QUARTERS_PATTERN: re.Pattern[str] = re.compile(
-    r"(?<![0-9])([0-9]{1,10})\s+quarters?\b", re.IGNORECASE
+    r"(?<![0-9])([0-9]+)\s+quarters?\b", re.IGNORECASE
 )
 
 # A plain numeric shift such as "3000 years ago" or "-1 days". When
 # parsedatetime cannot apply one of these it echoes the source time back
-# with a zero parse flag; for a phrase this well-formed that only happens
-# when the result falls outside datetime's supported range (before year 1
-# or after year 9999), so the shift must fail instead of silently becoming
-# a no-op.
+# (with a zero parse flag, unless a word like "now" was recognized); for a
+# phrase this well-formed that only happens when the result falls outside
+# datetime's supported range (before year 1 or after year 9999), so the
+# shift must fail instead of silently becoming a no-op. The digit count is
+# deliberately unbounded: leading zeros must not smuggle an out-of-range
+# shift past the check, and a long count of a small unit (seconds) can
+# still land inside the range.
 _NUMERIC_SHIFT_PATTERN: re.Pattern[str] = re.compile(
-    r"^\s*[+-]?[0-9]{1,10}\s+"
+    r"^\s*([+-]?)([0-9]+)\s+"
     r"(second|minute|hour|day|week|month|quarter|year)s?"
-    r"(\s+(ago|later|from\s+now))?\s*$",
+    r"(?:\s+(ago|later|from\s+now))?\s*$",
     re.IGNORECASE,
 )
+
+_MONTHS_PER_UNIT: dict[str, int] = {"month": 1, "quarter": 3, "year": 12}
+
+
+def _numeric_shift_out_of_range(match: re.Match[str], source_time: datetime) -> bool:
+    """Whether a numeric shift lands outside datetime's supported range.
+
+    The shift is range-checked directly instead of trusting
+    parsedatetime's parse flag: "10000 years from now" echoes the source
+    time back with a non-zero flag because "now" was recognized.
+    """
+    sign, digits, unit, direction = match.groups()
+    unit = unit.lower()
+    digits = digits.lstrip("0")
+    if not digits:
+        return False
+    if len(digits) > 12:
+        # Even in seconds, a count this large spans more than the whole
+        # supported range; checking the length first also keeps int()
+        # away from arbitrarily long user-provided digit runs.
+        return True
+    value = int(digits)
+    if direction and direction.lower() == "ago":
+        value = -value
+    elif not direction and sign == "-":
+        value = -value
+    if unit in _MONTHS_PER_UNIT:
+        total_months = (
+            source_time.year * 12
+            + (source_time.month - 1)
+            + value * _MONTHS_PER_UNIT[unit]
+        )
+        return not 12 <= total_months <= 9999 * 12 + 11
+    try:
+        source_time + timedelta(**{f"{unit}s": value})
+    except OverflowError:
+        return True
+    return False
 
 
 def parse_human_datetime(human_readable: str) -> datetime:
@@ -156,11 +196,17 @@ def dttm_from_timetuple(date_: struct_time) -> datetime:
     )
 
 
+def _rewrite_quarters(match: re.Match[str]) -> str:
+    digits = match[1].lstrip("0")
+    if len(digits) > 10:
+        # Leave the phrase untouched; the numeric-shift range check in
+        # get_past_or_future rejects it without converting a huge int.
+        return match[0]
+    return f"{int(digits or '0') * 3} months"
+
+
 def _rewrite_quarters_as_months(human_readable: str | None) -> str:
-    return _QUARTERS_PATTERN.sub(
-        lambda match: f"{int(match[1]) * 3} months",
-        human_readable or "",
-    )
+    return _QUARTERS_PATTERN.sub(_rewrite_quarters, human_readable or "")
 
 
 def get_past_or_future(
@@ -172,25 +218,25 @@ def get_past_or_future(
         source_time.timetuple() if source_time else datetime.now().timetuple()
     )
     human_readable = _rewrite_quarters_as_months(human_readable)
+    out_of_range = ValueError(
+        _(
+            "Date arithmetic out of range: %(phrase)s",
+            phrase=human_readable,
+        )
+    )
+    if (match := _NUMERIC_SHIFT_PATTERN.match(human_readable)) and (
+        _numeric_shift_out_of_range(match, source_dttm)
+    ):
+        # The echoed source time would silently present unshifted data.
+        raise out_of_range
     try:
         parsed, parsed_flag = cal.parse(human_readable, source_dttm)
     except OverflowError as ex:
-        raise ValueError(
-            _(
-                "Date arithmetic out of range: %(phrase)s",
-                phrase=human_readable,
-            )
-        ) from ex
-    if parsed_flag == 0 and _NUMERIC_SHIFT_PATTERN.match(human_readable):
-        # A well-formed numeric shift that parsedatetime could not apply:
-        # the result lies outside datetime's supported range, and the
-        # echoed source time would silently present unshifted data.
-        raise ValueError(
-            _(
-                "Date arithmetic out of range: %(phrase)s",
-                phrase=human_readable,
-            )
-        )
+        raise out_of_range from ex
+    if parsed_flag == 0 and match:
+        # A well-formed numeric shift that parsedatetime could not apply
+        # for any other reason must not silently become a no-op either.
+        raise out_of_range
     return dttm_from_timetuple(parsed).replace(
         tzinfo=source_time.tzinfo if source_time else None
     )
@@ -818,10 +864,13 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
             _since = parse_human_datetime(since_part)
             _until = parse_human_datetime(until_part)
         else:
-            time_delta_since = parse_past_timedelta(time_shift, _since)
-            time_delta_until = parse_past_timedelta(time_shift, _until)
-            _since = _since if _since is None else (_since - time_delta_since)
-            _until = _until if _until is None else (_until - time_delta_until)
+            # Skip absent bounds: shifting a missing bound would evaluate
+            # the phrase against the current time, which can raise (or
+            # silently succeed) for a bound that is not even in the range.
+            if _since is not None:
+                _since -= parse_past_timedelta(time_shift, _since)
+            if _until is not None:
+                _until -= parse_past_timedelta(time_shift, _until)
 
     if instant_time_comparison_range:
         # This is only set using the new time comparison controls
