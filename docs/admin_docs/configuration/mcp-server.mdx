@@ -312,7 +312,8 @@ The browser user also needs
 `can_read` on `Realtime`. With the default configuration the realtime half
 is inert, but the tool still creates and returns a permalink URL.
 The MCP process and websocket transport must use the same
-`REALTIME_CHANNEL_PREFIX`. This publisher does not require the Global Task
+`REALTIME_CHANNEL_PREFIX` (see
+[Channel prefix](/admin-docs/configuration/async-chart-queries#channel-prefix)). This publisher does not require the Global Task
 Framework feature flag.
 
 The response's `live_update_pushed` field reports publication success, not
