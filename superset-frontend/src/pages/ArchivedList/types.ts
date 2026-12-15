@@ -20,8 +20,8 @@ import { ListViewFilterOperator } from 'src/components/ListView/types';
 
 /**
  * Per-type configuration for the Archive (Recently-Archived) view. Only the
- * three archiving-capable entity types are supported in this iteration
- * (sc-111760); the view shows one type at a time, sourced from that type's
+ * three archiving-capable entity types are supported in this iteration;
+ * the view shows one type at a time, sourced from that type's
  * existing list endpoint with the soft-delete `<type>_deleted_state:only`
  * filter. (The backend soft-delete contract — the `*_deleted_state` operators
  * and the `deleted_at` column — keeps its original naming; only the

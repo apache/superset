@@ -184,6 +184,7 @@ SQLGLOT_DIALECTS = {
     "awsathena": Dialects.ATHENA,
     "bigquery": Dialects.BIGQUERY,
     "datastore": Dialects.BIGQUERY,
+    "cfwae": "cfwae",
     "clickhouse": Dialects.CLICKHOUSE,
     "clickhousedb": Dialects.CLICKHOUSE,
     "cockroachdb": Dialects.POSTGRES,
@@ -436,6 +437,127 @@ def is_constant_expression(expression: str, engine: str = "base") -> bool:
     if isinstance(node, exp.Boolean):
         return dialect != Dialects.SQLITE
     return node.is_number or isinstance(node, (exp.Literal, exp.Null))
+
+
+def _parse_single_projection(expression: str, engine: str) -> exp.Expression | None:
+    """
+    Parse ``SELECT <expression>`` and return its only projection, or ``None``
+    when it doesn't parse, exceeds ``SQL_MAX_PARSE_LENGTH``, or carries more
+    than one projection or any other clause (``ds FROM t``).
+
+    The engine's dialect is tried first, then the permissive base dialect:
+    sqlglot doesn't model every engine function (e.g. MySQL's
+    ``DATE_ADD(ds, 1)``), and callers only need the shape of the expression.
+    """
+    sql = f"SELECT {expression}"
+    try:
+        _check_script_length(sql, engine)
+    except SupersetParseError:
+        return None
+    for dialect in dict.fromkeys((SQLGLOT_DIALECTS.get(engine), None)):
+        try:
+            parsed = sqlglot.parse_one(sql, dialect=dialect)
+        except Exception:  # pylint: disable=broad-except  # noqa: S112
+            continue
+        if (
+            isinstance(parsed, exp.Select)
+            and len(parsed.expressions) == 1
+            and not any(
+                value for key, value in parsed.args.items() if key != "expressions"
+            )
+        ):
+            return parsed.expressions[0]
+        return None
+    return None
+
+
+def _is_qualified_name(tokens: list[Token]) -> bool:
+    """``name`` or ``a.b.name``: names separated by single dots."""
+    if len(tokens) % 2 == 0:
+        return False
+    return all(
+        token.token_type == TokenType.DOT
+        if i % 2
+        else token.token_type == TokenType.IDENTIFIER
+        or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", token.text) is not None
+        for i, token in enumerate(tokens)
+    )
+
+
+def _closing_paren_index(tokens: list[Token], start: int) -> int | None:
+    """Index of the ``)`` matching the ``(`` at ``tokens[start]``."""
+    depth = 0
+    for i, token in enumerate(tokens[start:], start):
+        if token.token_type == TokenType.L_PAREN:
+            depth += 1
+        elif token.token_type == TokenType.R_PAREN:
+            depth -= 1
+            if depth == 0:
+                return i
+    return None
+
+
+def _is_call_or_parenthesized(expression: str, engine: str) -> bool:
+    """
+    Lexically, is ``expression`` one call (``name(...)``, optionally qualified
+    as ``a.b.name(...)``) or one pair of outer parentheses, with the closing
+    parenthesis of that call or pair as its last token?
+
+    This complements the AST check in ``is_atomic_expression``: sqlglot maps some
+    operators onto function nodes (ClickHouse's ``c ? a : f(b)`` parses as
+    ``exp.If``), which only the source tokens tell apart from a real call.
+    """
+    tokens = None
+    for dialect in dict.fromkeys((SQLGLOT_DIALECTS.get(engine), None)):
+        try:
+            tokens = Dialect.get_or_raise(dialect).tokenize(expression)
+            break
+        except Exception:  # pylint: disable=broad-except  # noqa: S112
+            continue
+    start = next(
+        (
+            i
+            for i, token in enumerate(tokens or [])
+            if token.token_type == TokenType.L_PAREN
+        ),
+        None,
+    )
+    if not tokens or start is None:
+        return False
+    if start and not _is_qualified_name(tokens[:start]):
+        return False
+    return _closing_paren_index(tokens, start) == len(tokens) - 1
+
+
+def is_atomic_expression(expression: str, engine: str = "base") -> bool:
+    """
+    Return True if the SQL expression is a single operand that needs no
+    parentheses to be embedded in a larger expression: a bare column, a single
+    function call (``DATE_ADD(ds, 1)``, or schema-qualified such as
+    ``analytics.to_date(ds)``), or an expression already wrapped in one pair of
+    outer parentheses.
+
+    Anything with a top-level operator (``a + b``, ``x OR y``, ``a || b``), a
+    ``CASE`` expression, an alias, a comment, or any other clause is not
+    atomic. Fails closed (returns False) when the expression doesn't parse, so
+    one that can't be proven atomic is parenthesized by the caller.
+    """
+    if any(marker in expression for marker in ("--", "#", "/*", "//")):
+        # A comment could swallow whatever SQL follows the expression.
+        return False
+    node = _parse_single_projection(expression, engine)
+    if isinstance(node, exp.Column):
+        return True
+    # A function call or outer parentheses span the whole expression; this also
+    # rules out ``CASE ... END``, postfix forms such as ``x::date`` and
+    # operators sqlglot models as functions.
+    if node is None or not _is_call_or_parenthesized(expression, engine):
+        return False
+    # The tokens are ``name(...)`` here, and whether sqlglot models the call as
+    # a function or an operator (MySQL's ``MOD(a, 2)`` is ``exp.Mod``) doesn't
+    # matter; only a prefix keyword operator such as ``NOT (x)`` looks the same
+    # and still binds loosely.
+    return isinstance(node, exp.Paren) or not isinstance(node, exp.Unary)
 
 
 class LimitMethod(enum.Enum):
@@ -1441,6 +1563,90 @@ def _flatten_and(condition: exp.Expression) -> list[exp.Expression]:
     return leaves
 
 
+# Tokens that end a projection once all of its own tokens have been passed: the
+# separator before the next one, a parenthesis closing around the select list,
+# or the clause after it.
+_PROJECTION_BOUNDARIES = {
+    TokenType.COMMA,
+    TokenType.R_PAREN,
+    TokenType.FROM,
+    TokenType.WHERE,
+    TokenType.GROUP_BY,
+    TokenType.HAVING,
+    TokenType.ORDER_BY,
+    TokenType.LIMIT,
+    TokenType.OFFSET,
+    TokenType.FETCH,
+    TokenType.UNION,
+    TokenType.INTERSECT,
+    TokenType.EXCEPT,
+    TokenType.WINDOW,
+    TokenType.QUALIFY,
+    TokenType.INTO,
+    TokenType.SEMICOLON,
+}
+
+
+def _leading_depth(tokens: list[Token], index: int, is_subquery: bool) -> int:
+    """
+    Count the parentheses a projection opens before its first positioned token.
+
+    Those directly before it belong to the projection, and so does the
+    ``(SELECT [DISTINCT]`` opening a scalar subquery, whose keywords carry no
+    position of their own.
+    """
+    depth = 0
+    for token in reversed(tokens[:index]):
+        if token.token_type == TokenType.L_PAREN:
+            depth += 1
+        elif not (
+            is_subquery
+            and token.token_type
+            in (TokenType.SELECT, TokenType.DISTINCT, TokenType.ALL)
+        ):
+            break
+    return depth
+
+
+def _projection_end(tokens: list[Token], projection: exp.Expression) -> int | None:
+    """
+    Return the offset just past a projection in the text it was parsed from, or
+    None when its tokens can't be located.
+
+    The projection starts at its first positioned token (see ``_leading_depth``).
+    It ends before the comma that separates it from the next projection, before
+    the clause that follows the select list, or before a closing parenthesis it
+    didn't open, whichever comes first once all of its own positioned tokens
+    have been passed.
+    """
+    positioned = [node.meta for node in projection.walk() if "start" in node.meta]
+    if not positioned:
+        return None
+    first = min(meta["start"] for meta in positioned)
+    last = max(meta["end"] for meta in positioned)
+    index = next((i for i, token in enumerate(tokens) if token.start == first), None)
+    if index is None:
+        return None
+
+    is_subquery = isinstance(projection, exp.Subquery) or isinstance(
+        projection.unnest(), (exp.Subquery, exp.Select, exp.Exists)
+    )
+    depth = _leading_depth(tokens, index, is_subquery)
+    end: int | None = None
+    for token in tokens[index:]:
+        token_type = token.token_type
+        if depth == 0 and token.start > last and token_type in _PROJECTION_BOUNDARIES:
+            break
+        if token_type == TokenType.L_PAREN:
+            depth += 1
+        elif token_type == TokenType.R_PAREN:
+            if depth == 0:
+                return None
+            depth -= 1
+        end = token.end + 1
+    return end if depth == 0 else None
+
+
 class SQLStatement(BaseSQLStatement[exp.Expression]):
     """
     A SQL statement.
@@ -1507,6 +1713,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             "PG_TRY_ADVISORY_LOCK_SHARED",
             "PG_TRY_ADVISORY_XACT_LOCK",
             "PG_TRY_ADVISORY_XACT_LOCK_SHARED",
+            # pg_notify sends a notification that every session LISTENing on the
+            # channel observes, so the call changes shared state even though it
+            # reads like a SELECT.
+            "PG_NOTIFY",
         }
     )
 
@@ -3366,6 +3576,111 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         Check if the statement is a top-level set operation (UNION/INTERSECT/EXCEPT).
         """
         return isinstance(self._parsed, exp.SetOperation)
+
+    @staticmethod
+    def _outermost_select(parsed: exp.Expression | None) -> exp.Select | None:
+        """
+        The SELECT whose projections name a statement's result columns: the
+        statement itself, or the left-most branch of a set operation.
+        """
+        while isinstance(parsed, (exp.SetOperation, exp.Subquery)):
+            parsed = parsed.this
+        return parsed if isinstance(parsed, exp.Select) else None
+
+    def alias_unnamed_projections(self, sql: str, prefix: str) -> str:
+        """
+        Give every unnamed projection of the outermost SELECT the positional name
+        the engine reports for it, as an explicit alias.
+
+        Engines like Presto and Trino label an unaliased expression such as
+        ``count(*)`` as ``_col0`` in the result set, but that label is for display
+        only: an outer query cannot reference it. Aliasing the expression as
+        ``<prefix><zero-based position>`` keeps the reported name and makes it
+        referenceable once the statement is wrapped in a subquery.
+
+        The aliases are inserted into the original text rather than regenerating
+        the statement, since a round trip through SQLGlot can change what an
+        expression means (Presto's ``log(10, x)`` comes back as ``LOG(x, 10)``).
+
+        Only the outermost SELECT is changed; for a set operation that is its
+        left-most branch, since the engine names the result columns from it. The
+        SQL is returned unchanged when its projections include a star (the
+        positions of the other expressions are then unknown), when it isn't a
+        plain SELECT or set operation of SELECTs, when it already uses a name
+        like ``<prefix><N>`` (which an added alias could shadow), or when the
+        aliases can't be placed in the text with certainty. A projection whose
+        place in the text can't be found (``NULL``, ``TRUE``, ``CURRENT_DATE``
+        carry no token positions) is left unaliased; the others still get theirs.
+
+        :param sql: The text this statement was parsed from
+        :param prefix: The prefix of the engine's positional column names
+        :return: The SQL with the aliases added, or ``sql`` unchanged
+        """
+        select = self._outermost_select(self._parsed)
+        if select is None or select.is_star:
+            return sql
+
+        positional_name = re.compile(re.escape(prefix) + r"\d+", re.IGNORECASE)
+        if any(
+            positional_name.fullmatch(identifier.name)
+            for identifier in self._parsed.find_all(exp.Identifier)
+        ):
+            return sql
+
+        unnamed = [
+            (position, projection)
+            for position, projection in enumerate(select.expressions)
+            # a column (possibly in parentheses) or a field access keeps its name
+            if not isinstance(projection, exp.Alias)
+            and not isinstance(projection.unnest(), (exp.Column, exp.Dot))
+        ]
+        if not unnamed:
+            return sql
+
+        try:
+            tokens = Dialect.get_or_raise(SQLGLOT_DIALECTS.get(self.engine)).tokenize(
+                sql
+            )
+        except (SqlglotError, ValueError):
+            return sql
+
+        aliases = {position: f"{prefix}{position}" for position, _ in unnamed}
+        insertions: list[tuple[int, str]] = []
+        for position, projection in unnamed:
+            end = _projection_end(tokens, projection)
+            if end is None:
+                # nothing to anchor an alias on (e.g. NULL, TRUE, CURRENT_DATE)
+                del aliases[position]
+                continue
+            insertions.append((end, aliases[position]))
+
+        aliased = sql
+        for end, alias in sorted(insertions, reverse=True):
+            aliased = f"{aliased[:end]} AS {alias}{aliased[end:]}"
+        return aliased if self._has_aliases(aliased, aliases) else sql
+
+    def _has_aliases(self, aliased: str, aliases: dict[int, str]) -> bool:
+        """
+        Whether ``aliased`` parses to this statement with the aliases applied, so
+        a misplaced alias can never change the query. The statements are compared
+        rendered, since an aliased subquery parses as a subquery with an alias
+        rather than as an alias of a subquery.
+        """
+        expected = self._parsed.copy()
+        expected_select = self._outermost_select(expected)
+        if expected_select is None:
+            return False
+        for position, alias in aliases.items():
+            projection = expected_select.expressions[position]
+            projection.replace(exp.alias_(projection.copy(), alias))
+        try:
+            reparsed = self._parse(aliased, self.engine)
+        except SupersetParseError:
+            return False
+        dialect = SQLGLOT_DIALECTS.get(self.engine)
+        return len(reparsed) == 1 and reparsed[0].sql(
+            dialect=dialect, comments=False
+        ) == expected.sql(dialect=dialect, comments=False)
 
     def get_unmodelled_functions(self) -> set[str]:
         """
