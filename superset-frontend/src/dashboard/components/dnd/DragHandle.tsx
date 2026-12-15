@@ -23,6 +23,8 @@ import { Icons } from '@superset-ui/core/components/Icons';
 interface DragHandleProps {
   position: 'left' | 'top';
   innerRef?: LegacyRef<HTMLDivElement> | undefined;
+  onMouseEnter?: () => void;
+  onMouseLeave?: () => void;
 }
 
 const DragHandleContainer = styled.div<{ position: 'left' | 'top' }>`
@@ -44,9 +46,17 @@ const DragHandleContainer = styled.div<{ position: 'left' | 'top' }>`
 export default function DragHandle({
   position = 'left',
   innerRef = null,
+  onMouseEnter,
+  onMouseLeave,
 }: DragHandleProps) {
   return (
-    <DragHandleContainer ref={innerRef} position={position}>
+    <DragHandleContainer
+      ref={innerRef}
+      position={position}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      data-test="drag-handle"
+    >
       <Icons.Drag iconSize="xl" />
     </DragHandleContainer>
   );
