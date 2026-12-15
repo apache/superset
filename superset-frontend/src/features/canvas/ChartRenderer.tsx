@@ -172,7 +172,7 @@ export default function ChartRenderer(widget: CanvasRendererProps) {
   );
 
   if (!chartId) {
-    return <WidgetError message={t('This widget names no chart.')} />;
+    return <WidgetError title={t('This widget names no chart.')} />;
   }
   if (state.chartId === chartId && state.error) {
     return (
