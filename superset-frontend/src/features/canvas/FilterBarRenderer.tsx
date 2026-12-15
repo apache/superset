@@ -25,10 +25,10 @@ import { CanvasBareCardsContext } from './widgetChrome';
 
 /**
  * Rows of a vertical bar's grid, in pixels: a filter spans two rows and
- * needs about 60px for its label and control, where the canvas's 40px rows
- * would leave it 96px.
+ * needs about 70px for its label, control and the gap between them, where
+ * the canvas's 40px rows would leave it 96px.
  */
-export const VERTICAL_BAR_ROW_UNIT = 22;
+export const VERTICAL_BAR_ROW_UNIT = 28;
 
 const Bar = styled.div`
   display: flex;
@@ -61,6 +61,7 @@ const Grid = styled.div`
 const Actions = styled.div`
   ${({ theme }) => css`
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: ${theme.sizeUnit * 2}px;
     padding: ${theme.sizeUnit}px ${theme.sizeUnit * 2}px;

@@ -129,7 +129,8 @@ def test_converted_operations_build_a_valid_canvas(
         "filters",
         "heading-sales",
         "revenue",
-        "column",
+        "markdown",
+        "orders",
         "tabs",
     ]
     # Content widgets are entities, saved with the canvas; containers and text
@@ -139,7 +140,19 @@ def test_converted_operations_build_a_valid_canvas(
     assert pending[nodes["revenue"]["widgetId"]].name == "Revenue"
     assert pending[nodes["revenue"]["widgetId"]].props == {"chartId": 1}
     assert nodes["heading-sales"]["widgetType"] == "markdown"
-    assert nodes["column"]["children"] == ["markdown", "orders"]
+    # The dashboard column's children stack on the root grid, no group around them.
+    assert nodes["markdown"]["layout"] == {
+        "col": 15,
+        "row": 2,
+        "colSpan": 10,
+        "rowSpan": 2,
+    }
+    assert nodes["orders"]["layout"] == {
+        "col": 15,
+        "row": 4,
+        "colSpan": 10,
+        "rowSpan": 5,
+    }
     assert nodes["tabs"]["children"] == ["tab-a"]
     assert nodes["tab-a"]["children"] == ["churn"]
     # The bar is the left panel; the content keeps the dashboard's rows beside
@@ -148,7 +161,7 @@ def test_converted_operations_build_a_valid_canvas(
         "col": 1,
         "row": 1,
         "colSpan": 4,
-        "rowSpan": 17,
+        "rowSpan": 16,
     }
     assert nodes["filters"]["props"] == {
         "orientation": "vertical",
@@ -161,10 +174,8 @@ def test_converted_operations_build_a_valid_canvas(
         "colSpan": 10,
         "rowSpan": 7,
     }
-    assert nodes["column"]["layout"]["col"] == 15
-    # The band is as tall as the column: text, chart and the group's title row.
-    assert nodes["column"]["layout"]["rowSpan"] == 8
-    assert nodes["tabs"]["layout"]["row"] == nodes["revenue"]["layout"]["row"] + 8
+    # The band is as tall as the chart beside the stack.
+    assert nodes["tabs"]["layout"]["row"] == nodes["revenue"]["layout"]["row"] + 7
     scope = definition["interactions"]["filters"]["filter-region"]
     assert (scope["mode"], scope["targets"]) == ("custom", ["churn"])
     assert definition["settings"]["colors"]["scheme"] == "supersetColors"

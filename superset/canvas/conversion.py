@@ -24,7 +24,8 @@ content, so most of a dashboard maps one to one:
 
 - a ``ROW`` becomes a band of the parent grid, each child ``width`` (of 12)
   scaled to the grid's columns and each ``height`` (in 8px units) to rows;
-- a ``COLUMN`` becomes a ``group`` with its children on the group's grid;
+- a ``COLUMN`` is a stack: its children go in the column's columns, one band
+  under another, on the same grid;
 - ``TABS`` and ``TAB`` become ``tabs`` and ``tab``;
 - a ``CHART`` becomes a ``chart`` widget holding the saved chart, ``MARKDOWN``,
   ``HEADER`` and ``DIVIDER`` become ``markdown``;
@@ -57,8 +58,7 @@ DASHBOARD_DEFAULT_HEIGHT = 50
 CANVAS_COLUMNS = 24
 CANVAS_ROW_UNIT = 40
 CANVAS_GAP = 16
-# Containers whose title row the canvas adds above their children.
-GROUP_CHROME_ROWS = 1
+# The tab bar the canvas adds above a tabs container's children.
 TABS_CHROME_ROWS = 1
 # Filters on the bar: the ``filter.select`` default size.
 FILTER_COL_SPAN = 6
@@ -432,31 +432,25 @@ class _Converter:
         layout: dict[str, Any],
         path: list[str],
     ) -> int:
+        """
+        A dashboard column is a vertical stack inside a row. The grid's explicit
+        positions express that directly: its children go on the parent grid,
+        in the column's columns, one band under another. A ``group`` would add
+        a title row the column never had.
+        """
         meta = column.get("meta") or {}
-        group_id = self.new_id("column")
-        # Added before its children so they can name it as their parent; its
-        # height is set once they are known.
-        op: dict[str, Any] = {
-            "id": group_id,
-            "widgetType": "group",
-            "props": {},
-            "layout": dict(layout),
-            "parent": parent,
-        }
-        self.add(op)
         width = meta.get("width")
         width_units = width if isinstance(width, int) and width > 0 else 1
         rows = self.place_band_children(
             self.children(column),
-            parent=group_id,
-            columns=DASHBOARD_COLUMNS,
+            parent=parent,
+            columns=layout["colSpan"],
             width_units=width_units,
-            start_row=1,
+            start_row=layout["row"],
             path=path,
+            col_offset=layout["col"] - 1,
         )
-        total = max(rows, 1) + GROUP_CHROME_ROWS
-        op["layout"]["rowSpan"] = total
-        return total
+        return rows
 
     def place_tabs(
         self,

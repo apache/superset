@@ -131,7 +131,7 @@ def test_headers_and_dividers_become_markdown() -> None:
     assert placed["revenue-trend"]["layout"]["row"] == 3
 
 
-def test_a_column_becomes_a_group_holding_its_children() -> None:
+def test_a_column_stacks_its_children_in_its_columns() -> None:
     position = dashboard(
         component("ROW", "ROW-1", ["COLUMN-1", "CHART-2"]),
         **{
@@ -146,26 +146,30 @@ def test_a_column_becomes_a_group_holding_its_children() -> None:
     )
     placed = adds(convert_dashboard(position, {}, CHARTS).ops)
 
-    group = placed["column"]
-    assert group["widgetType"] == "group"
-    assert group["parent"] == "root"
-    # Two stacked children of three rows each, plus the group's title row.
-    assert group["layout"] == {"col": 1, "row": 1, "colSpan": 12, "rowSpan": 7}
-    assert placed["revenue-trend"]["parent"] == "column"
+    # No container: the column's children sit on the root grid, one under the
+    # other, in the column's twelve canvas columns.
+    assert "column" not in placed
+    assert placed["revenue-trend"]["parent"] == "root"
     assert placed["revenue-trend"]["layout"] == {
         "col": 1,
         "row": 1,
         "colSpan": 12,
         "rowSpan": 3,
     }
-    # Half the column's width on the group's 12-column grid.
+    # Half the column's width, under the first child.
     assert placed["markdown"]["layout"] == {
         "col": 1,
         "row": 4,
         "colSpan": 6,
         "rowSpan": 3,
     }
-    assert placed["orders"]["layout"]["col"] == 13
+    # The band beside the column is as tall as the stack.
+    assert placed["orders"]["layout"] == {
+        "col": 13,
+        "row": 1,
+        "colSpan": 12,
+        "rowSpan": 3,
+    }
 
 
 def test_tabs_become_a_tabs_container_sized_to_the_tallest_tab() -> None:
