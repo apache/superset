@@ -24,6 +24,7 @@ import copy
 import uuid
 from datetime import datetime
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 import yaml
@@ -230,13 +231,26 @@ def test_missing_rule_message_explains_the_fresh_instance_order(
     )
 
 
+def fake_collation(mocker: MockerFixture, stored_name: str) -> None:
+    """Make the rule lookup return what a case-insensitive collation (MySQL) does."""
+    query = db.session.query
+
+    def fake_query(*entities: Any, **kwargs: Any) -> Any:
+        if entities != (RowLevelSecurityFilter,):
+            return query(*entities, **kwargs)
+        rule_query = MagicMock()
+        rule_query.filter.return_value.all.return_value = [
+            RowLevelSecurityFilter(name=stored_name)
+        ]
+        return rule_query
+
+    mocker.patch.object(db.session, "query", side_effect=fake_query)
+
+
 def test_names_differing_only_in_case_are_reported(
     database: Database, mocker: MockerFixture
 ) -> None:
-    # What a case-insensitive collation (MySQL) returns for the lookup.
-    similar = RowLevelSecurityFilter(name="tenant_rls")
-    query = mocker.patch.object(db.session, "query")
-    query.return_value.filter.return_value.all.return_value = [similar]
+    fake_collation(mocker, "tenant_rls")
 
     with pytest.raises(ImportRefusedError) as excinfo:
         import_dataset(dataset_config(database, rls_filters=["TENANT_RLS"]))
@@ -307,11 +321,22 @@ def test_only_missing_links_need_rls_write_permission(
 
 
 def refusal_without_rls_write(
-    database: Database, mocker: MockerFixture, existing: SqlaTable, names: list[str]
+    database: Database,
+    mocker: MockerFixture,
+    existing: SqlaTable,
+    names: list[str],
+    match: str = "uuid",
 ) -> tuple[type[Exception], int, str]:
-    """What a user without RLS write gets for importing ``existing``."""
+    """
+    What a user without RLS write gets for importing ``existing``.
+
+    ``match`` is ``"uuid"`` to match it by UUID, or ``"identity"`` to match it
+    by database, schema and table name, as a Dataset writer can.
+    """
     deny_rls_write(mocker)
-    config = dataset_config(database, uuid=str(existing.uuid), rls_filters=names)
+    config = dataset_config(database, rls_filters=names)
+    if match == "uuid":
+        config["uuid"] = str(existing.uuid)
     with pytest.raises((ForbiddenError, ImportRefusedError)) as excinfo:
         import_dataset(config)
     return type(excinfo.value), excinfo.value.status, excinfo.value.message
@@ -331,6 +356,7 @@ def test_without_rls_write_a_missing_rule_reads_like_one_to_link(
     assert missing == to_link
     assert missing[:2] == (ForbiddenError, 403)
     assert "rules REGION_RLS requires can_write" in missing[2]
+    assert "Ask a user who can manage row level security rules" in missing[2]
     assert region.tables == []
 
 
@@ -355,11 +381,7 @@ def test_without_rls_write_the_stored_spelling_is_not_revealed(
 ) -> None:
     existing = add_dataset(database, "orders")
     expected = refusal_without_rls_write(database, mocker, existing, ["TENANT_RLS"])
-    # What a case-insensitive collation (MySQL) returns for the lookup.
-    query = mocker.patch.object(db.session, "query")
-    query.return_value.filter.return_value.all.return_value = [
-        RowLevelSecurityFilter(name="tenant_rls")
-    ]
+    fake_collation(mocker, "tenant_rls")
 
     refusal = refusal_without_rls_write(database, mocker, existing, ["TENANT_RLS"])
 
@@ -367,18 +389,61 @@ def test_without_rls_write_the_stored_spelling_is_not_revealed(
     assert "tenant_rls" not in refusal[2]
 
 
+@pytest.mark.parametrize(
+    "subjects",
+    [pytest.param([], id="subjectless"), pytest.param(None, id="grouped")],
+)
 def test_without_rls_write_rule_properties_are_not_revealed(
-    database: Database, mocker: MockerFixture
+    database: Database, mocker: MockerFixture, subjects: list[Subject] | None
 ) -> None:
     existing = add_dataset(database, "orders")
     add_rule("REGION_A", existing, group_key="region")
     expected = refusal_without_rls_write(database, mocker, existing, ["REGION_B"])
-    add_rule("REGION_B", subjects=[], group_key="region")
+    add_rule("REGION_B", subjects=subjects, group_key="region")
 
-    # A writer would get a 400 for both the missing subjects and the group.
+    # A writer would get a 400: for the missing subjects, or, for a rule that
+    # has subjects, for the group the dataset already has.
     assert refusal_without_rls_write(database, mocker, existing, ["REGION_B"]) == (
         expected
     )
+
+
+@pytest.mark.parametrize("match", ["uuid", "identity"])
+def test_without_rls_write_links_of_an_inaccessible_match_are_not_revealed(
+    database: Database, mocker: MockerFixture, match: str
+) -> None:
+    existing = add_dataset(database, "orders")
+    tenant = add_rule("TENANT_RLS", existing)
+    deny_datasource(mocker, "orders")
+    names = ["TENANT_RLS", "REGION_RLS"]
+
+    missing = refusal_without_rls_write(database, mocker, existing, names, match)
+    add_rule("REGION_RLS")
+    to_link = refusal_without_rls_write(database, mocker, existing, names, match)
+    linked_only = refusal_without_rls_write(
+        database, mocker, existing, ["TENANT_RLS"], match
+    )
+    other = refusal_without_rls_write(database, mocker, existing, ["REGION_RLS"], match)
+
+    # Without access, the rule already linked to the match reads like any other.
+    assert missing == to_link
+    assert missing[:2] == (ForbiddenError, 403)
+    assert "rules REGION_RLS, TENANT_RLS requires" in missing[2]
+    assert linked_only[:2] == other[:2] == (ForbiddenError, 403)
+    assert linked_only[2] == other[2].replace("REGION_RLS", "TENANT_RLS")
+    assert linked_names(tenant) == ["orders"]
+
+
+def test_already_linked_to_an_accessible_match_by_identity_needs_no_rls_write(
+    database: Database, mocker: MockerFixture
+) -> None:
+    existing = add_dataset(database, "orders")
+    add_rule("TENANT_RLS", existing)
+    deny_rls_write(mocker)
+
+    # Matched by database, schema and table name, which a Dataset writer can.
+    config = dataset_config(database, rls_filters=["TENANT_RLS"])
+    assert import_dataset(config) is existing
 
 
 def test_linking_an_existing_dataset_requires_access_to_it(

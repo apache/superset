@@ -174,11 +174,18 @@ assists people when migrating to a new version.
     from the rule.
   - Adding a link requires `can_write` on Row Level Security (Admin only by
     default) and access to the dataset and to the rule's other datasets.
-    Re-importing a dataset that is already linked needs neither. A user
-    without `can_write` on Row Level Security gets the same refusal (HTTP 403)
-    for a named rule that does not exist as for one that has to be linked, so
-    the rule names on an instance cannot be probed through imports; the 400
-    above is for users who can manage rules.
+    Re-importing a dataset that is already linked needs neither, as long as
+    the user can access it. A user without `can_write` on Row Level Security
+    gets the same refusal (HTTP 403) for a named rule that does not exist as
+    for one that has to be linked; the 400 above is for users who can manage
+    rules. For such a user, the links of a matched dataset they cannot access
+    count as missing, so these imports get that 403: a chart, dashboard,
+    database or assets re-import whose already-linked dataset they cannot
+    access; an `overwrite=True` import of such a dataset, which otherwise fails
+    with a 403 about editing it; and restoring a soft-deleted dataset they
+    cannot access. Rule names cannot be probed through imports, except that a
+    user who can access a dataset can, by design, confirm the names of the
+    rules it is linked to by re-importing it.
   - When adding a link, the import also fails if the named rule is a Regular
     rule without subjects, or if the dataset is already linked to a rule with
     the same group key that the bundle does not name, since rules in one group

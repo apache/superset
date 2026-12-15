@@ -555,7 +555,9 @@ def import_dataset(
     that applies. Every importer that goes through here links the dataset,
     including the chart, database and dashboard importers that return an
     existing dataset unchanged. See ``_import_dataset`` for how an existing
-    dataset is matched.
+    dataset is matched. For a user who may not change RLS rules, links of a
+    matched dataset that user cannot access count as missing, so the import is
+    refused unless no rules are named.
 
     :raises ImportRefusedError: if a named rule does not exist, is a Regular
         rule without subjects, or would be ORed with a rule in the same group
@@ -571,14 +573,22 @@ def import_dataset(
 
     rls_filters, missing, similar = _find_rls_filters(names)
     existing = _find_existing_dataset(config, ignore_permissions)
+    can_write_rls = ignore_permissions or _can_write_rls()
+    if (
+        existing is not None
+        and not can_write_rls
+        and not security_manager.can_access_datasource(existing)
+    ):
+        # A match is found by UUID, or by a guessable table name, without access
+        # to it. Its links must not decide whether a user who may not see RLS
+        # rules gets a refusal, or that user could probe which rules exist.
+        existing = None
     if missing:
-        if not ignore_permissions and not _can_write_rls():
+        if not can_write_rls:
             # The same response as for a rule that exists and has to be linked,
             # so a user who may not see RLS rules cannot probe their names.
             unlinked = {
-                rls_filter.name
-                for rls_filter in rls_filters
-                if existing is None or existing not in RLSDAO.get_tables(rls_filter)
+                rls_filter.name for rls_filter, _ in _unlinked(rls_filters, existing)
             }
             raise _rls_write_required(config["table_name"], missing | unlinked)
         raise _missing_rls_filters(config["table_name"], missing, similar)
@@ -633,7 +643,8 @@ def _rls_write_required(table_name: str, names: set[str]) -> ForbiddenError:
     """
     return ForbiddenError(
         f"Linking dataset {table_name!r} to row level security rules "
-        f"{', '.join(sorted(names))} requires can_write on Row Level Security"
+        f"{', '.join(sorted(names))} requires can_write on Row Level Security. "
+        "Ask a user who can manage row level security rules to run this import."
     )
 
 
@@ -674,6 +685,25 @@ def _find_existing_dataset(
     return None
 
 
+def _unlinked(
+    rls_filters: list[RowLevelSecurityFilter], dataset: SqlaTable | None
+) -> list[tuple[RowLevelSecurityFilter, list[SqlaTable]]]:
+    """
+    The rules the dataset is not linked to yet, each with its datasets.
+
+    ``dataset`` is ``None`` for a dataset the import will create. Membership is
+    read with ``RLSDAO.get_tables``, which includes archived datasets:
+    ``RowLevelSecurityFilter.tables`` hides them, so a soft-deleted dataset the
+    import restores would otherwise be linked a second time.
+    """
+    pending = []
+    for rls_filter in rls_filters:
+        linked = RLSDAO.get_tables(rls_filter)
+        if dataset is None or dataset not in linked:
+            pending.append((rls_filter, linked))
+    return pending
+
+
 def _rls_filters_to_link(
     rls_filters: list[RowLevelSecurityFilter],
     names: set[str],
@@ -684,10 +714,8 @@ def _rls_filters_to_link(
     """
     The rules the dataset still has to be added to, once that is allowed.
 
-    ``dataset`` is ``None`` for a dataset the import will create. Membership is
-    read with ``RLSDAO.get_tables``, which includes archived datasets:
-    ``RowLevelSecurityFilter.tables`` hides them, so a soft-deleted dataset the
-    import restores would otherwise be linked a second time.
+    ``dataset`` is ``None`` for a dataset the import will create, or one the
+    user may not see links of (see ``import_dataset``).
 
     The permission check comes first, so a user who may not change RLS rules
     learns nothing about a rule's subjects or group from the refusals below.
@@ -697,11 +725,7 @@ def _rls_filters_to_link(
     :raises RLSDatasourceForbiddenError: if the user cannot access the dataset
         or the rule's tables
     """
-    pending = []
-    for rls_filter in rls_filters:
-        linked = RLSDAO.get_tables(rls_filter)
-        if dataset is None or dataset not in linked:
-            pending.append((rls_filter, linked))
+    pending = _unlinked(rls_filters, dataset)
     if pending and not ignore_permissions and not _can_write_rls():
         raise _rls_write_required(
             table_name, {rls_filter.name for rls_filter, _ in pending}
