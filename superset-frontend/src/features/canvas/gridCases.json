@@ -90,7 +90,7 @@
       ]
     },
     {
-      "name": "an explicit child that overlaps an earlier one is pushed down, keeping its column",
+      "name": "an explicit child that overlaps an earlier one slides into the room beside it",
       "columns": 24,
       "layouts": [
         {
@@ -114,8 +114,8 @@
           "rowSpan": 4
         },
         {
-          "col": 1,
-          "row": 5,
+          "col": 13,
+          "row": 1,
           "colSpan": 12,
           "rowSpan": 4
         }
@@ -128,15 +128,15 @@
           "rowSpan": 4
         },
         {
-          "col": 1,
-          "row": 5,
+          "col": 13,
+          "row": 1,
           "colSpan": 12,
           "rowSpan": 4
         }
       ]
     },
     {
-      "name": "a child under a full-width one goes down, keeping its column",
+      "name": "a child with no room beside it goes down, keeping its column",
       "columns": 24,
       "layouts": [
         {
@@ -396,14 +396,14 @@
           "rowSpan": 1
         },
         {
-          "col": 1,
-          "row": 2,
+          "col": 7,
+          "row": 1,
           "colSpan": 6,
           "rowSpan": 3
         },
         {
-          "col": 7,
-          "row": 1,
+          "col": 1,
+          "row": 2,
           "colSpan": 6,
           "rowSpan": 1
         }
@@ -413,8 +413,8 @@
           "colSpan": 6
         },
         {
-          "col": 1,
-          "row": 2,
+          "col": 7,
+          "row": 1,
           "colSpan": 6,
           "rowSpan": 3
         },
@@ -721,112 +721,6 @@
       }
     },
     {
-      "name": "a drop down onto the next sibling changes places with it",
-      "columns": 24,
-      "childIds": ["a", "b", "c"],
-      "layouts": {
-        "a": {
-          "col": 1,
-          "row": 1,
-          "colSpan": 24,
-          "rowSpan": 4
-        },
-        "b": {
-          "col": 1,
-          "row": 5,
-          "colSpan": 24,
-          "rowSpan": 4
-        },
-        "c": {
-          "col": 1,
-          "row": 9,
-          "colSpan": 24,
-          "rowSpan": 4
-        }
-      },
-      "moving": "a",
-      "target": {
-        "col": 1,
-        "row": 6,
-        "colSpan": 24,
-        "rowSpan": 4
-      },
-      "order": ["b", "a", "c"],
-      "expected": {
-        "b": {
-          "col": 1,
-          "row": 1,
-          "colSpan": 24,
-          "rowSpan": 4
-        },
-        "a": {
-          "col": 1,
-          "row": 5,
-          "colSpan": 24,
-          "rowSpan": 4
-        },
-        "c": {
-          "col": 1,
-          "row": 9,
-          "colSpan": 24,
-          "rowSpan": 4
-        }
-      }
-    },
-    {
-      "name": "a drop up onto the previous sibling changes places with it",
-      "columns": 24,
-      "childIds": ["a", "b", "c"],
-      "layouts": {
-        "a": {
-          "col": 1,
-          "row": 1,
-          "colSpan": 24,
-          "rowSpan": 4
-        },
-        "b": {
-          "col": 1,
-          "row": 5,
-          "colSpan": 24,
-          "rowSpan": 4
-        },
-        "c": {
-          "col": 1,
-          "row": 9,
-          "colSpan": 24,
-          "rowSpan": 4
-        }
-      },
-      "moving": "c",
-      "target": {
-        "col": 1,
-        "row": 8,
-        "colSpan": 24,
-        "rowSpan": 4
-      },
-      "order": ["a", "c", "b"],
-      "expected": {
-        "a": {
-          "col": 1,
-          "row": 1,
-          "colSpan": 24,
-          "rowSpan": 4
-        },
-        "c": {
-          "col": 1,
-          "row": 5,
-          "colSpan": 24,
-          "rowSpan": 4
-        },
-        "b": {
-          "col": 1,
-          "row": 9,
-          "colSpan": 24,
-          "rowSpan": 4
-        }
-      }
-    },
-    {
       "name": "a drop between two siblings lands between them",
       "columns": 24,
       "childIds": ["a", "b", "c"],
@@ -914,19 +808,19 @@
       "expected": {
         "b": {
           "col": 1,
-          "row": 1,
+          "row": 5,
           "colSpan": 24,
           "rowSpan": 4
         },
         "c": {
           "col": 1,
-          "row": 5,
+          "row": 9,
           "colSpan": 24,
           "rowSpan": 4
         },
         "a": {
           "col": 1,
-          "row": 9,
+          "row": 13,
           "colSpan": 24,
           "rowSpan": 4
         }
@@ -966,8 +860,8 @@
           "rowSpan": 4
         },
         "left": {
-          "col": 1,
-          "row": 5,
+          "col": 13,
+          "row": 1,
           "colSpan": 12,
           "rowSpan": 4
         }
@@ -1098,7 +992,7 @@
         },
         "fixed": {
           "col": 1,
-          "row": 3,
+          "row": 5,
           "colSpan": 12,
           "rowSpan": 2
         }
@@ -1129,19 +1023,19 @@
         "colSpan": 8,
         "rowSpan": 2
       },
-      "order": ["tall", "short"],
+      "order": ["short", "tall"],
       "expected": {
-        "tall": {
+        "short": {
           "col": 1,
+          "row": 3,
+          "colSpan": 8,
+          "rowSpan": 2
+        },
+        "tall": {
+          "col": 9,
           "row": 1,
           "colSpan": 8,
           "rowSpan": 6
-        },
-        "short": {
-          "col": 1,
-          "row": 7,
-          "colSpan": 8,
-          "rowSpan": 2
         }
       }
     },
@@ -1179,8 +1073,8 @@
           "rowSpan": 6
         },
         "short": {
-          "col": 1,
-          "row": 7,
+          "col": 9,
+          "row": 5,
           "colSpan": 8,
           "rowSpan": 2
         }
@@ -1256,13 +1150,13 @@
       "expected": {
         "b": {
           "col": 1,
-          "row": 1,
+          "row": 5,
           "colSpan": 24,
           "rowSpan": 4
         },
         "a": {
           "col": 1,
-          "row": 5,
+          "row": 20,
           "colSpan": 24,
           "rowSpan": 4
         }
@@ -1344,7 +1238,7 @@
         },
         "b": {
           "col": 1,
-          "row": 3,
+          "row": 9,
           "colSpan": 12,
           "rowSpan": 2
         }
@@ -1385,19 +1279,19 @@
       "expected": {
         "b": {
           "col": 1,
-          "row": 1,
+          "row": 5,
           "colSpan": 24,
           "rowSpan": 4
         },
         "c": {
           "col": 1,
-          "row": 5,
+          "row": 9,
           "colSpan": 24,
           "rowSpan": 4
         },
         "a": {
           "col": 1,
-          "row": 9,
+          "row": 13,
           "colSpan": 24,
           "rowSpan": 4
         }
@@ -1665,14 +1559,14 @@
           "rowSpan": 2
         },
         "a": {
-          "col": 1,
-          "row": 3,
+          "col": 7,
+          "row": 1,
           "colSpan": 4,
           "rowSpan": 6
         },
         "b": {
           "col": 9,
-          "row": 1,
+          "row": 7,
           "colSpan": 4,
           "rowSpan": 6
         }
@@ -1766,7 +1660,7 @@
         },
         "a": {
           "col": 1,
-          "row": 3,
+          "row": 5,
           "colSpan": 24,
           "rowSpan": 4
         }
@@ -1964,13 +1858,13 @@
       "expected": {
         "short": {
           "col": 1,
-          "row": 1,
+          "row": 2,
           "colSpan": 12,
           "rowSpan": 1
         },
         "tall": {
           "col": 1,
-          "row": 2,
+          "row": 3,
           "colSpan": 12,
           "rowSpan": 6
         }

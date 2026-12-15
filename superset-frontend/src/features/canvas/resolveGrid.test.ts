@@ -196,9 +196,7 @@ test('a preview leaves untouched neighbours where they are', () => {
     24,
   );
 
-  // Nothing is above it in its columns, so it closes back up to the top, as
-  // the write will leave it; the neighbour it never touched stays put.
-  expect(preview.kpi).toEqual({ col: 1, row: 1, colSpan: 12, rowSpan: 4 });
+  expect(preview.kpi).toEqual({ col: 1, row: 9, colSpan: 12, rowSpan: 4 });
   expect(preview.trend).toEqual(TREND);
 });
 
@@ -220,11 +218,10 @@ test('a preview is skipped when a child has no placement to reason about', () =>
 
 test('an auto-placed sibling is previewed as the server will resolve it', () => {
   // Two full-width auto-placed widgets land at rows 1 and 2. Dragging the
-  // first below the second frees row 1, and the server -- which resolves
-  // from the stored (auto) layouts -- moves the second up into it, with the
-  // first closing up under it. Feeding back the rectangle it currently
-  // occupies would pin it at row 2 in the preview and the layout would jump
-  // after the save.
+  // first to row 3 frees row 1, and the server -- which resolves from the
+  // stored (auto) layouts -- moves the second up into it. Feeding back the
+  // rectangle it currently occupies would pin it at row 2 in the preview and
+  // the layout would jump after the save.
   const layouts = { first: { rowSpan: 1 }, second: { rowSpan: 1 } };
   const placements = {
     first: { col: 1, row: 1, colSpan: 24, rowSpan: 1 },
@@ -240,7 +237,7 @@ test('an auto-placed sibling is previewed as the server will resolve it', () => 
     24,
   );
 
-  expect(preview.first).toEqual({ col: 1, row: 2, colSpan: 24, rowSpan: 1 });
+  expect(preview.first).toEqual({ col: 1, row: 3, colSpan: 24, rowSpan: 1 });
   expect(preview.second).toEqual({ col: 1, row: 1, colSpan: 24, rowSpan: 1 });
 });
 
@@ -291,8 +288,9 @@ test('a widget can be dropped between two others', () => {
 
 test('a widget dropped past every sibling goes last and pushes nobody', () => {
   // The insert-at-the-end path: nothing starts after row 13, so `a` goes to
-  // the back of reading order. The grid then closes up, as the write does:
-  // the others move up into the rows `a` left, and `a` sits under them.
+  // the back of reading order and the others keep the rows they hold. They
+  // are not compacted upwards -- an explicitly placed child is only ever
+  // pushed down.
   const preview = previewGrid(
     ['a', 'b', 'c'],
     STACK,
@@ -302,9 +300,9 @@ test('a widget dropped past every sibling goes last and pushes nobody', () => {
     24,
   );
 
-  expect(preview.b).toEqual({ col: 1, row: 1, colSpan: 24, rowSpan: 4 });
-  expect(preview.c).toEqual({ col: 1, row: 5, colSpan: 24, rowSpan: 4 });
-  expect(preview.a).toEqual({ col: 1, row: 9, colSpan: 24, rowSpan: 4 });
+  expect(preview.b).toEqual({ col: 1, row: 5, colSpan: 24, rowSpan: 4 });
+  expect(preview.c).toEqual({ col: 1, row: 9, colSpan: 24, rowSpan: 4 });
+  expect(preview.a).toEqual({ col: 1, row: 13, colSpan: 24, rowSpan: 4 });
 });
 
 test('a drop onto an auto-placed sibling moves it aside, not down', () => {
@@ -336,7 +334,7 @@ test('a drop onto an auto-placed sibling moves it aside, not down', () => {
 
 test('a side-by-side drop goes ahead of the sibling to its right', () => {
   // Same row, so the column breaks the tie: dropping into the left half puts
-  // the widget ahead of the one already on the right, which is pushed down.
+  // the widget ahead of the one already on the right.
   const pair = {
     left: { col: 1, row: 1, colSpan: 12, rowSpan: 4 },
     right: { col: 13, row: 1, colSpan: 12, rowSpan: 4 },
@@ -352,9 +350,10 @@ test('a side-by-side drop goes ahead of the sibling to its right', () => {
   );
 
   expect(preview.right).toEqual({ col: 1, row: 1, colSpan: 12, rowSpan: 4 });
-  // `left` lost its spot and goes straight down, keeping its column: never
-  // sideways, however much room the row has.
-  expect(preview.left).toEqual({ col: 1, row: 5, colSpan: 12, rowSpan: 4 });
+  // `left` lost its spot, and the row still has room in it, so it takes the
+  // half the dropped widget came from rather than a row of its own. The two
+  // of them have exchanged places without either changing size.
+  expect(preview.left).toEqual({ col: 13, row: 1, colSpan: 12, rowSpan: 4 });
 });
 
 const EXCHANGE = {
@@ -375,8 +374,7 @@ test('a widget swapped into a narrower slot is pulled back onto the grid', () =>
     'narrow',
   );
 
-  // Row 21 was the narrow one's; the grid then closes up under it.
-  expect(placements.wide).toEqual({ col: 1, row: 9, colSpan: 24, rowSpan: 8 });
+  expect(placements.wide).toEqual({ col: 1, row: 21, colSpan: 24, rowSpan: 8 });
   expect(placements.wide.col + placements.wide.colSpan - 1).toBeLessThanOrEqual(
     24,
   );
@@ -391,10 +389,9 @@ test('a widget swapped into a wider slot is left where it lands', () => {
     'wide',
   );
 
-  // Row 13 was the wide one's; nothing is above it now, so it closes up.
   expect(placements.narrow).toEqual({
     col: 1,
-    row: 1,
+    row: 13,
     colSpan: 12,
     rowSpan: 8,
   });

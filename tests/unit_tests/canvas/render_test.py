@@ -92,18 +92,18 @@ def test_layouts_carry_what_placement_is_resolved_from() -> None:
 
     context = render_context(definition, rules, resolver)
 
-    # `fixed` asked for row 1 and `auto` was already there, so it was pushed
-    # down under it.
+    # `fixed` asked for col 1 and `auto` was already there, so it moved aside
+    # into the free half of the same row.
     assert context["placements"]["fixed"] == {
-        "col": 1,
-        "row": 2,
+        "col": 9,
+        "row": 1,
         "colSpan": 8,
         "rowSpan": 1,
     }
     assert context["layouts"] == {
         "auto": {"colSpan": 8},
         # The pushed row, not the row 1 that was asked for.
-        "fixed": {"col": 1, "row": 2, "colSpan": 8},
+        "fixed": {"col": 9, "row": 1, "colSpan": 8},
     }
 
 

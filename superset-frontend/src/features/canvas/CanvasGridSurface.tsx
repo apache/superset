@@ -33,10 +33,10 @@
  * was shown.
  *
  * What a drop *means* is not decided here. `dragStates.ts` reads the gesture
- * -- which cell, when the hand rests on a boundary -- and settles the grid
- * for its answer; this file asks it the same question while the pointer moves
- * and again on release, which is what makes the second sentence above true
- * rather than merely intended.
+ * -- a plain drop, a trade of places, or nothing -- and settles the grid for
+ * its answer; this file asks it the same question while the pointer moves and
+ * again on release, which is what makes the second sentence above true rather
+ * than merely intended.
  */
 
 import {
@@ -445,12 +445,13 @@ const GridItem = styled.div<{
         scale: ${LIFT_SCALE};
         will-change: transform;
         z-index: 2;
+        opacity: 0.9;
         cursor: grabbing;
         /*
-         * Opaque, over everything: it is in the hand, not on the page. A
-         * widget draws no background of its own, so without the fill the
-         * neighbours and the drop block would show through it and it would
-         * read as sliding underneath them.
+         * A widget draws no background of its own, so at less than full
+         * opacity the neighbours and the drop outline show through the one
+         * being dragged and it reads as sliding underneath them. The fill and
+         * the shadow are what make it read as lifted.
          */
         background: ${theme.colorBgContainer};
         box-shadow: ${theme.boxShadowSecondary};
@@ -1126,6 +1127,17 @@ export interface CanvasGridSurfaceProps {
     gesture?: LayoutGesture,
   ) => void;
   /**
+   * Persist two widgets exchanging places, which is what a drop landing
+   * squarely on one widget does.
+   */
+  onSwap: (
+    nodeId: string,
+    placement: GridPlacement,
+    partnerId: string,
+    partnerPlacement: GridPlacement,
+    gesture?: LayoutGesture,
+  ) => void;
+  /**
    * Persist a widget dragged into this grid from another one. `index` is
    * where it belongs in this grid's reading order.
    */
@@ -1159,6 +1171,7 @@ export default function CanvasGridSurface({
   titlesOwnMark = () => false,
   labelOf = nodeId => nodeId,
   onPlace,
+  onSwap,
   onMove,
   onRemove,
   renderNode,
@@ -1431,9 +1444,21 @@ export default function CanvasGridSurface({
       // it cannot be confused with the `move` operation.
       const gesture: LayoutGesture =
         via === 'keyboard' ? 'keyboard' : kind === 'resize' ? 'resize' : 'drag';
+      if (drop.kind === 'swap' && drop.partner) {
+        // Both halves of the exchange, where the grid settled them -- so the
+        // drop holds still instead of jumping while the write is in flight.
+        onSwap(
+          nodeId,
+          chosen.placements[nodeId],
+          drop.partner,
+          chosen.placements[drop.partner],
+          gesture,
+        );
+        return;
+      }
       onPlace(nodeId, drop.target, gesture);
     },
-    [onPlace, placements, gridState],
+    [onPlace, onSwap, placements, gridState],
   );
 
   const begin =

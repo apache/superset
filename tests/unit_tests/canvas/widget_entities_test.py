@@ -406,11 +406,10 @@ def test_publishing_a_draft_resolves_layout_once_per_request(
     the one under test.
 
     Replaying the whole log with a single resolve reaches a different layout
-    from the one the draft showed: drag the first widget below the second,
-    then drop the third onto it, and decided against the layouts as asked for
-    rather than where the first request settled, the third lands first.
-    Driving ``apply_batches`` directly would not notice, since nothing would
-    check that the command actually chooses it.
+    from the one the draft showed: drag a widget over another and back, and
+    the one that was pushed aside returns to where it started instead of
+    staying put. Driving ``apply_batches`` directly would not notice, since
+    nothing would check that the command actually chooses it.
     """
     from superset.canvas.definition.render import render_context
     from superset.commands.canvas.apply_ops import ApplyCanvasOperationsCommand
@@ -423,9 +422,9 @@ def test_publishing_a_draft_resolves_layout_once_per_request(
             "layout": {"col": 1, "row": row, "colSpan": 24, "rowSpan": 2},
         }
 
-    # Three full-width widgets, two rows each, stacked at rows 1, 3 and 5.
-    # Written through the command: a published canvas no longer takes
-    # operations over REST, so the draft is the only way in.
+    # Two full-width widgets, two rows each, stacked at rows 1 and 3. Written
+    # through the command: a published canvas no longer takes operations over
+    # REST, so the draft is the only way in.
     ApplyCanvasOperationsCommand(
         canvas.id,
         canvas.revision,
@@ -437,18 +436,17 @@ def test_publishing_a_draft_resolves_layout_once_per_request(
                     "widgetType": "chart",
                     "layout": {"col": 1, "row": row, "colSpan": 24, "rowSpan": 2},
                 }
-                for node_id, row in (("a", 1), ("b", 3), ("c", 5))
+                for node_id, row in (("a", 1), ("b", 3))
             )
         ),
     ).run()
     session.refresh(canvas)
     revision = canvas.revision
 
-    # Two requests, as a draft records them: 'a' dropped below 'b', then 'c'
-    # dropped onto 'a'.
+    # Two requests, as a draft records them: 'a' dropped onto 'b', then back.
     batches = [
-        OPERATIONS.validate_python([place("a", 4)]),
-        OPERATIONS.validate_python([place("c", 3)]),
+        OPERATIONS.validate_python([place("a", 3)]),
+        OPERATIONS.validate_python([place("a", 1)]),
     ]
     ApplyCanvasOperationsCommand(
         canvas.id,
@@ -462,9 +460,9 @@ def test_publishing_a_draft_resolves_layout_once_per_request(
     placements = render_context(json.loads(canvas.definition))["placements"]
     rows = {node: rect["row"] for node, rect in placements.items()}
 
-    # What the draft showed. Resolving the whole log at once would land 'c'
-    # first, at row 1, and 'b' under it.
-    assert rows == {"a": 5, "b": 1, "c": 3}
+    # What the draft showed: 'b' was pushed aside and stayed there. Resolving
+    # the whole log at once would put it back at row 3.
+    assert rows == {"a": 1, "b": 5}
 
 
 @pytest.mark.parametrize(

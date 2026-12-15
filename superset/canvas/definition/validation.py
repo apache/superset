@@ -34,8 +34,7 @@ were written (``props_nodes``), so a write can't introduce an error but
 never fails over props it didn't touch. Tree integrity is always checked.
 
 Grids named in ``tidy`` have their rows evened out and are compacted upward
-once resolved; those named in ``compact`` -- the grids a write changed the
-layout of -- are compacted without the evening; see ``grid``.
+once resolved; see ``grid``. No other write compacts.
 """
 
 from __future__ import annotations
@@ -136,11 +135,9 @@ class _Validator:
         props_nodes: Iterable[str] | None,
         tidy: Iterable[str] = (),
         shrink: Iterable[str] = (),
-        compact: Iterable[str] = (),
     ) -> None:
         self.raw = raw
         self.tidy = set(tidy)
-        self.compact = set(compact)
         self.shrink = set(shrink)
         self.widget_types = widget_types
         self.resolver = resolver
@@ -465,14 +462,12 @@ class _Validator:
         columns: int,
         tidy: bool,
     ) -> tuple[list[Rect], list[dict[str, Any]]]:
-        """Resolve a grid, compacting or tidying it if a write asked to."""
+        """Resolve a grid, tidying it if a write asked to."""
         # Not a grid holding kept children (``tidy`` false): those resolve
-        # from a layout that is never stored, so neither would hold.
-        if tidy and parent_id in self.tidy:
-            return compact_grid(self._evened(children, layouts, columns), columns)
-        if tidy and parent_id in self.compact:
-            return compact_grid(layouts, columns)
-        return resolve_grid(layouts, columns)
+        # from a layout that is never stored, so tidying would not hold.
+        if not tidy or parent_id not in self.tidy:
+            return resolve_grid(layouts, columns)
+        return compact_grid(self._evened(children, layouts, columns), columns)
 
     def _evened(
         self, children: list[str], layouts: list[dict[str, Any]], columns: int
@@ -485,7 +480,8 @@ class _Validator:
             else SpanLimits()
             for child in children
         ]
-        # Grown in place: a taller row pushes what is under it straight down.
+        # Grown in place: a taller row pushes what is under it straight down,
+        # where ``resolve_grid`` would slide it sideways as it does a drop.
         # Pushed down, a widget can start a row with others, so even out again
         # until nothing changes: heights only grow, so this settles, and a
         # second tidy then finds nothing to do.
@@ -551,7 +547,6 @@ def normalize_definition(
     props_nodes: Iterable[str] | None = None,
     tidy: Iterable[str] = (),
     shrink: Iterable[str] = (),
-    compact: Iterable[str] = (),
 ) -> dict[str, Any]:
     """
     Validate ``raw`` and return the normalized canvas to store.
@@ -559,9 +554,8 @@ def normalize_definition(
     ``strict_nodes`` limits the widget behavior checks to those placements, and
     ``props_nodes`` the props checks; ``None`` checks every placement.
     ``tidy`` names the grids (``"root"`` or a container) to even out and
-    compact, ``compact`` those a write changed the layout of, which compact
-    without the evening, and ``shrink`` the containers a write took content
-    out of, which shrink back to fit.
+    compact, and ``shrink`` the containers a write took content out of, which
+    shrink back to fit.
     Raises ``DefinitionValidationError`` listing every problem found, each
     with a JSON-pointer path into the canvas.
     """
@@ -573,5 +567,4 @@ def normalize_definition(
         props_nodes,
         tidy,
         shrink,
-        compact,
     ).run()

@@ -49,12 +49,13 @@ def test_missing_spans_default_to_full_width_and_one_row() -> None:
     assert rects == [Rect(1, 1, 12, 1), Rect(1, 2, 12, 1)]
 
 
-def test_an_explicit_collision_is_pushed_straight_down_and_is_stored() -> None:
+def test_an_explicit_collision_slides_along_the_row_and_is_stored() -> None:
     """
-    Down, keeping its column, even when the row has room beside it.
+    Aside, not down, while the row has room for it.
 
-    Sideways moved a neighbour a long way for a small gesture, in a direction
-    the hand did not ask for; down is one axis and the least it can move.
+    Pushing it down would send it to a row of its own and leave the space
+    beside it empty, so dropping one widget beside another took a drop and
+    then a drag back.
     """
     rects, stored = resolve_grid(
         [
@@ -64,11 +65,12 @@ def test_an_explicit_collision_is_pushed_straight_down_and_is_stored() -> None:
         24,
     )
 
-    assert rects[1] == Rect(7, 4, 12, 2)
-    assert stored[1] == {"col": 7, "row": 4, "colSpan": 12, "rowSpan": 2}
+    assert rects[1] == Rect(13, 2, 12, 2)
+    assert stored[1] == {"col": 13, "row": 2, "colSpan": 12, "rowSpan": 2}
 
 
-def test_an_explicit_collision_goes_down_past_a_full_row() -> None:
+def test_an_explicit_collision_goes_down_once_the_row_is_full() -> None:
+    """And back to the column it asked for, since that row is clear."""
     rects, stored = resolve_grid(
         [
             {"col": 1, "row": 1, "colSpan": 24, "rowSpan": 4},
