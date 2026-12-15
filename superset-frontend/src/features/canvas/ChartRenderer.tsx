@@ -26,6 +26,7 @@ import {
   SupersetClient,
 } from '@superset-ui/core';
 import AssetChart from 'src/core/charts/AssetChart';
+import { applyDefaultFormData } from 'src/explore/store';
 import { runtimeFilters } from './echarts/chartData';
 import { dataFilters } from './useWidgetRows';
 import { WidgetError, WidgetSkeleton } from './WidgetStates';
@@ -91,23 +92,27 @@ export function chartFilters(
 }
 
 /**
- * The form data the chart is drawn from: its saved params, the identity its
- * record carries, and the canvas's filters as `extra_form_data`, the way a
- * dashboard hands native filters to its charts.
+ * The form data the chart is drawn from: its saved params with the control
+ * panel's defaults filled in, as a dashboard hydrates its charts (a plugin
+ * reads controls the chart never saved, such as a border color), the
+ * identity its record carries, and the canvas's filters as
+ * `extra_form_data`, the way a dashboard hands native filters to its charts.
  */
 export function chartFormData(
   chart: SavedChart,
   filters: QueryObjectFilterClause[],
 ): QueryFormData {
-  const extra =
-    chart.params.extra_form_data &&
-    typeof chart.params.extra_form_data === 'object'
-      ? (chart.params.extra_form_data as Record<string, unknown>)
-      : {};
-  return {
+  const saved = applyDefaultFormData({
     ...chart.params,
     viz_type: chart.vizType,
     datasource: `${chart.datasourceId}__${chart.datasourceType}`,
+  } as Parameters<typeof applyDefaultFormData>[0]);
+  const extra =
+    saved.extra_form_data && typeof saved.extra_form_data === 'object'
+      ? (saved.extra_form_data as Record<string, unknown>)
+      : {};
+  return {
+    ...saved,
     extra_form_data: filters.length ? { ...extra, filters } : extra,
   } as QueryFormData;
 }
