@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""sc-120011: mutating commands refuse externally managed entities.
+"""Mutating commands refuse externally managed entities.
 
 ``is_managed_externally`` marks an entity whose source of truth lives
 outside Superset; an in-app write would be overwritten on the next

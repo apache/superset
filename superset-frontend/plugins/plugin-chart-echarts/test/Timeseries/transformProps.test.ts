@@ -4335,6 +4335,8 @@ test('boundary label alignment is dropped when the orientation moves the time ax
   // The alignments position labels against the left and right edges of a
   // bottom axis. A horizontal chart swaps the axes, so applying them there
   // shifts the first label out of line with the rest (#43428 follow-up).
+  // A line series keeps the alignments on a vertical chart, so it isolates
+  // the orientation check from the bar check below.
   const monthData = [
     { __timestamp: Date.UTC(2003, 4, 1), sales: 100 },
     { __timestamp: Date.UTC(2003, 5, 1), sales: 200 },
@@ -4346,7 +4348,7 @@ test('boundary label alignment is dropped when the orientation moves the time ax
           granularity_sqla: 'ds',
           timeGrainSqla: TimeGranularity.MONTH,
           xAxisTimeFormat: 'smart_date',
-          seriesType: EchartsTimeseriesSeriesType.Bar,
+          seriesType: EchartsTimeseriesSeriesType.Line,
           orientation,
         },
         queriesData: [
@@ -4372,6 +4374,79 @@ test('boundary label alignment is dropped when the orientation moves the time ax
   expect(vertical.axisLabel.showMaxLabel).toBe(true);
   expect(horizontal.axisLabel.showMinLabel).toBe(true);
   expect(horizontal.axisLabel.showMaxLabel).toBe(true);
+});
+
+test('boundary label alignment is skipped for bar series so the first and last labels stay centered under their bars (#46744)', () => {
+  // ECharts pads a time axis so the outer bars fit inside the plot, so a
+  // centered label under the first or last bar has room. The edge
+  // alignments only matter for lines, whose end points sit on the edges.
+  const yearData = Array.from({ length: 6 }, (_, i) => ({
+    __timestamp: Date.UTC(2019 + i, 0, 1),
+    sales: 100 + i,
+  }));
+  const build = (seriesType: EchartsTimeseriesSeriesType) =>
+    transformProps(
+      createTestChartProps({
+        formData: {
+          granularity_sqla: 'ds',
+          timeGrainSqla: TimeGranularity.YEAR,
+          xAxisTimeFormat: 'smart_date',
+          seriesType,
+          orientation: OrientationType.Vertical,
+        },
+        queriesData: [
+          createTestQueryData(yearData, {
+            colnames: ['__timestamp', 'sales'],
+            coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+          }),
+        ],
+      }),
+    ).echartOptions.xAxis as any;
+
+  const bar = build(EchartsTimeseriesSeriesType.Bar);
+  expect(bar.axisLabel.alignMinLabel).toBeUndefined();
+  expect(bar.axisLabel.alignMaxLabel).toBeUndefined();
+  // The first and last dates are still forced to render.
+  expect(bar.axisLabel.showMinLabel).toBe(true);
+  expect(bar.axisLabel.showMaxLabel).toBe(true);
+
+  const line = build(EchartsTimeseriesSeriesType.Line);
+  expect(line.axisLabel.alignMinLabel).toBe('left');
+  expect(line.axisLabel.alignMaxLabel).toBe('right');
+  expect(line.axisLabel.showMinLabel).toBe(true);
+  expect(line.axisLabel.showMaxLabel).toBe(true);
+});
+
+test('boundary label alignment is kept for dense bar series whose buckets are narrower than the boundary labels (#46744)', () => {
+  // A few months of daily bars leave a few px per bucket, while the forced
+  // last label ("Tue 31 Dec 2024") is ~100px wide. Centered, it would run past
+  // the last bar's half-bucket padding and clip again (#39899).
+  const dayData = Array.from({ length: 92 }, (_, i) => ({
+    __timestamp: Date.UTC(2024, 9, 1 + i),
+    sales: 100 + i,
+  }));
+  const xAxis = transformProps(
+    createTestChartProps({
+      formData: {
+        granularity_sqla: 'ds',
+        timeGrainSqla: TimeGranularity.DAY,
+        xAxisTimeFormat: 'smart_date',
+        seriesType: EchartsTimeseriesSeriesType.Bar,
+        orientation: OrientationType.Vertical,
+      },
+      queriesData: [
+        createTestQueryData(dayData, {
+          colnames: ['__timestamp', 'sales'],
+          coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+        }),
+      ],
+    }),
+  ).echartOptions.xAxis as any;
+
+  expect(xAxis.axisLabel.alignMinLabel).toBe('left');
+  expect(xAxis.axisLabel.alignMaxLabel).toBe('right');
+  expect(xAxis.axisLabel.showMinLabel).toBe(true);
+  expect(xAxis.axisLabel.showMaxLabel).toBe(true);
 });
 
 describe('xAxisLabelInterval string "0" is converted to number 0', () => {
@@ -5621,15 +5696,19 @@ test.each([
 });
 
 test.each([
-  [false, { minInterval: 60000, maxInterval: undefined }],
-  [true, { minInterval: 0, maxInterval: 60000 }],
+  [TimeGranularity.MINUTE, false, 60000],
+  [TimeGranularity.MINUTE, true, 60000],
+  [TimeGranularity.QUARTER, false, 3600 * 1000 * 24 * 31 * 3],
+  [TimeGranularity.QUARTER, true, 3600 * 1000 * 24 * 31 * 3],
+  [TimeGranularity.QUARTER_YEAR, false, 3600 * 1000 * 24 * 31 * 3],
+  [TimeGranularity.QUARTER_YEAR, true, 3600 * 1000 * 24 * 31 * 3],
 ])(
-  'derives the x-axis interval from a minute time grain (forceMaxInterval: %s)',
-  (forceMaxInterval, expected) => {
+  'derives the x-axis interval from time grain %s (forceMaxInterval: %s)',
+  (timeGrainSqla, forceMaxInterval, interval) => {
     const queriesData: ChartDataResponseResult[] = [
       createTestQueryData(
         createTestData([{ 'Series A': 1 }, { 'Series A': 2 }], {
-          intervalMs: 60000,
+          intervalMs: interval,
         }),
         {
           colnames: ['Series A', '__timestamp'],
@@ -5642,8 +5721,9 @@ test.each([
       formData: {
         ...baseFormDataHorizontalBar,
         orientation: OrientationType.Vertical,
-        timeGrainSqla: TimeGranularity.MINUTE,
+        timeGrainSqla,
         forceMaxInterval,
+        xAxisLabelRotation: 45,
       },
       queriesData,
     });
@@ -5655,8 +5735,8 @@ test.each([
       maxInterval?: number;
     };
     expect(xAxis.type).toBe('time');
-    expect(xAxis.minInterval).toBe(expected.minInterval);
-    expect(xAxis.maxInterval).toBe(expected.maxInterval);
+    expect(xAxis.minInterval).toBe(forceMaxInterval ? 0 : interval);
+    expect(xAxis.maxInterval).toBe(forceMaxInterval ? interval : undefined);
   },
 );
 
@@ -5993,7 +6073,7 @@ test('keeps the raw name of a series whose verbose display name is already taken
   // every series keeps a distinct name
   expect(new Set(names).size).toBe(3);
   expect([...(legendData ?? [])].sort()).toEqual([...names].sort());
-  // the first claimant of `Sales, PS4` gets it, the other keeps its raw name
+  // one claimant of `Sales, PS4` gets it, the other keeps its raw name
   expect(names.filter(name => name === 'Sales, PS4')).toHaveLength(1);
   const [renamedKey] = labelMap['Sales, PS4'];
   const otherKey = renamedKey === 'sum__sales' ? 'sum__revenue' : 'sum__sales';
@@ -6006,6 +6086,148 @@ test('keeps the raw name of a series whose verbose display name is already taken
     const value = series.find(s => s.name === name)?.data[0][1];
     expect(value).toBe({ sum__sales: 50, sum__revenue: 70, count: 6 }[metric]);
   });
+});
+
+test('picks the same series to keep a shared verbose name whatever the metric order', () => {
+  const metricValues: Record<string, number> = {
+    sum__sales: 50,
+    sum__revenue: 70,
+  };
+  const getNames = (metrics: string[]) => {
+    const keys = metrics.map(metric => `${metric}, PS4`);
+    const { echartOptions, labelMap } = transformProps(
+      createTestChartProps({
+        formData: { metrics, groupby: ['platform'] },
+        queriesData: [
+          createTestQueryData(
+            [
+              {
+                __timestamp: BASE_TIMESTAMP,
+                ...Object.fromEntries(
+                  metrics.map((metric, i) => [keys[i], metricValues[metric]]),
+                ),
+              },
+            ],
+            {
+              label_map: Object.fromEntries(
+                metrics.map((metric, i) => [keys[i], [metric, 'PS4']]),
+              ),
+            },
+          ),
+        ],
+        datasource: {
+          verboseMap: { sum__sales: 'Sales', sum__revenue: 'Sales' },
+        },
+      }),
+    );
+    const names = (echartOptions.series as VerboseNameTestSeries[])
+      .map(s => s.name)
+      .sort();
+    return { names, sharedNameOwner: labelMap['Sales, PS4'] };
+  };
+
+  const forward = getNames(['sum__sales', 'sum__revenue']);
+  const reversed = getNames(['sum__revenue', 'sum__sales']);
+
+  expect(forward.names).toEqual(['Sales, PS4', 'sum__sales, PS4']);
+  expect(forward.sharedNameOwner).toEqual(['sum__revenue', 'PS4']);
+  expect(reversed).toEqual(forward);
+});
+
+test.each([
+  ['a legend state', { legendState: { 'Sales, PS4': true } }, {}],
+  [
+    'a value sort with swapped values',
+    {},
+    { sortSeriesType: 'sum', sortSeriesAscending: true },
+  ],
+])(
+  'picks the same series to keep a shared verbose name across metric orders with %s',
+  (_label, extraProps, extraFormData) => {
+    const getNames = (metrics: string[], values: number[]) => {
+      const keys = metrics.map(metric => `${metric}, PS4`);
+      const { echartOptions, labelMap } = transformProps({
+        ...createTestChartProps({
+          formData: { metrics, groupby: ['platform'], ...extraFormData },
+          queriesData: [
+            createTestQueryData(
+              [
+                {
+                  __timestamp: BASE_TIMESTAMP,
+                  ...Object.fromEntries(keys.map((key, i) => [key, values[i]])),
+                },
+              ],
+              {
+                label_map: Object.fromEntries(
+                  metrics.map((metric, i) => [keys[i], [metric, 'PS4']]),
+                ),
+              },
+            ),
+          ],
+          datasource: {
+            verboseMap: { sum__sales: 'Sales', sum__revenue: 'Sales' },
+          },
+        }),
+        ...extraProps,
+      });
+      const names = (echartOptions.series as VerboseNameTestSeries[])
+        .map(s => s.name)
+        .sort();
+      return { names, sharedNameOwner: labelMap['Sales, PS4'] };
+    };
+
+    // the first metric listed is also the smaller one, so a value sort looks
+    // it up first in both orders
+    const forward = getNames(['sum__sales', 'sum__revenue'], [50, 70]);
+    const reversed = getNames(['sum__revenue', 'sum__sales'], [50, 70]);
+
+    expect(forward.names).toEqual(['Sales, PS4', 'sum__sales, PS4']);
+    expect(forward.sharedNameOwner).toEqual(['sum__revenue', 'PS4']);
+    expect(reversed).toEqual(forward);
+  },
+);
+
+test('a label map key renamed away in the data does not claim a shared verbose name', () => {
+  // the datasource gives `sum__revenue, PS4` a verbose name of its own, so its
+  // data column is renamed and only `sum__sales, PS4` renders as `Sales, PS4`
+  const { echartOptions, labelMap } = transformProps(
+    createTestChartProps({
+      formData: {
+        metrics: ['sum__sales', 'sum__revenue'],
+        groupby: ['platform'],
+      },
+      queriesData: [
+        createTestQueryData(
+          [
+            {
+              __timestamp: BASE_TIMESTAMP,
+              'sum__sales, PS4': 50,
+              'sum__revenue, PS4': 70,
+            },
+          ],
+          {
+            label_map: {
+              'sum__sales, PS4': ['sum__sales', 'PS4'],
+              'sum__revenue, PS4': ['sum__revenue', 'PS4'],
+            },
+          },
+        ),
+      ],
+      datasource: {
+        verboseMap: {
+          sum__sales: 'Sales',
+          sum__revenue: 'Sales',
+          'sum__revenue, PS4': 'Console revenue',
+        },
+      },
+    }),
+  );
+  const names = (echartOptions.series as VerboseNameTestSeries[])
+    .map(s => s.name)
+    .sort();
+
+  expect(names).toEqual(['Console revenue', 'Sales, PS4']);
+  expect(labelMap['Sales, PS4']).toEqual(['sum__sales', 'PS4']);
 });
 
 test('counts a visible series renamed by a metric verbose name in the stacked total', () => {

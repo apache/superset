@@ -262,7 +262,7 @@ test('the banner also defers to the stored mapping the engine refused', () => {
 
 test('a mapping nothing has judged yet says so rather than promising a mirror', () => {
   // `null` is not a refusal: a preview still in flight, or a mapping no chart
-  // has run, must not read as broken. It is not a pass either (SC-130302): a
+  // has run, must not read as broken. It is not a pass either: a
   // transform that only emits NULL clears every static check, and the banner
   // promised a mirror for it until its verdict came back.
   render(
