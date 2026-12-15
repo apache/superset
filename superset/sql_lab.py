@@ -33,6 +33,7 @@ import msgpack
 from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app as app, has_app_context, has_request_context
 from flask_babel import gettext as __
+from sqlalchemy.exc import PendingRollbackError
 
 from superset import (
     db,
@@ -111,6 +112,33 @@ class SqlLabQueryStoppedException(SqlLabException):
     pass
 
 
+def refresh_query_recovering_session(
+    query: Query, attribute_names: Optional[list[str]] = None
+) -> None:
+    """
+    Reload ``query`` from the database, recovering a session left unusable by an
+    earlier connection failure.
+
+    A dropped connection (e.g. an SSL error) mid-transaction leaves the ORM
+    session waiting for a rollback, and the next ``refresh()`` raises
+    ``PendingRollbackError``. That would hide the error being handled, so on
+    ``PendingRollbackError`` only, roll back and retry once. A healthy session is
+    never rolled back, which would discard a ``Query`` that is not yet committed.
+    If the rollback itself fails, the original error is raised.
+    """
+    try:
+        db.session.refresh(query, attribute_names=attribute_names)
+    except PendingRollbackError:
+        try:
+            db.session.rollback()
+        except Exception:  # pylint: disable=broad-except
+            logger.warning(
+                "Failed to roll back session while refreshing query", exc_info=True
+            )
+            raise
+        db.session.refresh(query, attribute_names=attribute_names)
+
+
 def handle_query_error(
     ex: Exception,
     query: Query,
@@ -127,26 +155,10 @@ def handle_query_error(
     """
     payload = payload or {}
 
-    # A connection-level failure (e.g. a dropped SSL connection) can leave the
-    # ORM session in a failed-transaction state, so the refresh() below would
-    # raise PendingRollbackError and mask the original ``ex``. Only roll back
-    # when the session is actually in that state (``is_active`` is False): an
-    # unconditional rollback would discard a not-yet-committed ``Query`` and
-    # make refresh() fail with "not persistent" on the regular error path.
-    # Swallow failures so a connection too broken to roll back doesn't replace
-    # ``ex`` with a new, unrelated exception.
-    if not db.session.is_active:
-        try:
-            db.session.rollback()
-        except Exception:  # pylint: disable=broad-except
-            logger.warning(
-                "Failed to roll back session in handle_query_error", exc_info=True
-            )
-
     with db.session.no_autoflush:
         # The initial read avoids processing an error for an observed stop. The
         # conditional terminal write below also covers stops committed after it.
-        db.session.refresh(query, attribute_names=["status"])
+        refresh_query_recovering_session(query, attribute_names=["status"])
         if query.status == QueryStatus.STOPPED:
             db.session.refresh(query)
             _discard_unreferenced_results(
@@ -683,7 +695,7 @@ def execute_sql_statements(  # noqa: C901
         block_count = len(blocks)
         for i, block in enumerate(blocks):
             # Check if stopped
-            db.session.refresh(query)
+            refresh_query_recovering_session(query)
             if query.status == QueryStatus.STOPPED:
                 payload.update({"status": query.status})
                 return payload

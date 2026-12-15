@@ -3212,6 +3212,43 @@ def test_handle_query_error_rolls_back_inactive_session(
     engine.dispose()
 
 
+def test_handle_query_error_recovers_from_dropped_connection(
+    mocker: MockerFixture,
+    app: SupersetApp,
+    app_context: None,
+    tmp_path: Any,
+) -> None:
+    """
+    A connection that drops mid-transaction leaves the session "active" but
+    unusable until it is rolled back. ``handle_query_error`` must recover and
+    record the original error instead of raising ``PendingRollbackError``.
+    """
+    from superset import sql_lab
+    from superset.models.sql_lab import Query
+
+    engine, session = _handle_query_error_session(mocker, app, tmp_path)
+    query = Query(
+        id=3,
+        client_id="d",
+        database_id=1,
+        sql="SELECT 1",
+        status=QueryStatus.RUNNING,
+    )
+    session.add(query)
+    session.commit()
+
+    session.connection().invalidate()
+
+    payload = sql_lab.handle_query_error(Exception("boom"), query)
+
+    assert payload["status"] == QueryStatus.FAILED
+    assert "boom" in payload["error"]
+    session.expire_all()
+    assert session.get(Query, 3).status == QueryStatus.FAILED
+    session.close()
+    engine.dispose()
+
+
 def test_handle_query_error_keeps_active_session_untouched(
     mocker: MockerFixture,
     app: SupersetApp,
