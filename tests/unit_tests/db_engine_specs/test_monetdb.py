@@ -58,7 +58,7 @@ def test_monetdb_metadata() -> None:
         (
             TimeGrain.QUARTER,
             "CAST(EXTRACT(YEAR FROM ts) || '-' || "
-            "LPAD(CAST((EXTRACT(QUARTER FROM ts) - 1) * 3 + 1 AS VARCHAR), 2, '0') "
+            "LPAD(CAST((EXTRACT(MONTH FROM ts) - 1) / 3 * 3 + 1 AS VARCHAR), 2, '0') "
             "|| '-01' AS DATE)",
         ),
         (TimeGrain.YEAR, "CAST(EXTRACT(YEAR FROM ts) || '-01-01' AS DATE)"),
