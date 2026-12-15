@@ -250,6 +250,129 @@ function reviewersFor(reviewers, labels, skip = []) {
   return [...wanted];
 }
 
+/**
+ * Whether `file` matches `glob`, as actions/labeler reads globs (minimatch
+ * with `dot: true`) for `*`, `?` and `**`. Any other glob syntax counts as a
+ * match, since a hold is the safe answer when unsure.
+ */
+function globMatches(glob, file) {
+  if (/[[\]{}()!+@\\]/.test(glob)) return true;
+  const segments = glob.split('/');
+  let pattern = '^';
+  let needSeparator = false;
+  segments.forEach((segment, index) => {
+    if (segment === '**') {
+      if (index === segments.length - 1) {
+        pattern += needSeparator ? '(?:/.*)?' : '.*';
+      } else {
+        pattern += `${needSeparator ? '/' : ''}(?:[^/]+/)*`;
+        needSeparator = false;
+      }
+      return;
+    }
+    if (needSeparator) pattern += '/';
+    for (const char of segment) {
+      if (char === '*') pattern += '[^/]*';
+      else if (char === '?') pattern += '[^/]';
+      else pattern += char.replace(/[.^$|]/g, '\\$&');
+    }
+    needSeparator = true;
+  });
+  return new RegExp(`${pattern}$`).test(file);
+}
+
+// GitHub's compare API lists at most this many files.
+const COMPARE_FILE_LIMIT = 300;
+
+const REMOVALS_QUERY = `
+  query($owner: String!, $repo: String!, $number: Int!) {
+    repository(owner: $owner, name: $repo) {
+      pullRequest(number: $number) {
+        headRefName
+        headRepository { nameWithOwner }
+        labels(first: 100) { nodes { name } }
+        timelineItems(last: 100, itemTypes: [UNLABELED_EVENT]) {
+          nodes { ... on UnlabeledEvent { createdAt label { name } actor { __typename } } }
+        }
+      }
+    }
+  }`;
+
+/**
+ * The hold labels in `rules` that a person removed from PR `number` and that
+ * no file changed since then brings back, so a full pass leaves them off.
+ * A label stays eligible (the labeler re-adds it as before) when it is on the
+ * PR, was never removed, was last removed by a bot (the labeler itself), or
+ * when any lookup fails: a hold is the safe default.
+ *
+ * The PR head at the removal is the head commit of the latest Wiki Labeler
+ * Trigger run created by then, since GitHub sets that and the time, unlike a
+ * commit's dates. A missing run only moves it earlier, which compares more.
+ */
+async function removedHolds({ github, context, core }, { number, sha, rules }) {
+  const keepOff = [];
+  try {
+    const holds = [...rules.keys()].filter(label => label.toLowerCase().includes('hold'));
+    if (!holds.length) return keepOff;
+    const { owner, repo } = context.repo;
+    const { repository } = await github.graphql(REMOVALS_QUERY, { owner, repo, number });
+    const pr = repository.pullRequest;
+    const onPr = new Set(pr.labels.nodes.map(label => label.name));
+    const removedAt = new Map();
+    for (const event of pr.timelineItems.nodes) {
+      const label = event?.label?.name;
+      if (!label || !holds.includes(label) || onPr.has(label)) continue;
+      // Timeline order: a later removal replaces an earlier one.
+      removedAt.set(label, event.actor?.__typename === 'User' ? event.createdAt : null);
+    }
+
+    const changedSince = new Map();
+    for (const [label, when] of removedAt) {
+      if (!when) continue;
+      try {
+        if (!changedSince.has(when)) {
+          changedSince.set(when, await filesChangedSince({ github, context }, { pr, sha, when }));
+        }
+        const files = changedSince.get(when);
+        if (!files.some(file => rules.get(label).some(glob => globMatches(glob, file)))) {
+          core.info(`Leaving ${label} off #${number}: removed at ${when}, and no file under its paths changed since.`);
+          keepOff.push(label);
+        }
+      } catch (error) {
+        changedSince.set(when, null);
+        core.warning(`Could not tell what changed on #${number} since ${label} was removed (${error.message}); applying it as usual.`);
+      }
+    }
+  } catch (error) {
+    core.warning(`Could not read the label removals on #${number} (${error.message}); applying the hold labels as usual.`);
+    return [];
+  }
+  return keepOff;
+}
+
+/** Files changed between the PR head at `when` and `sha`. Throws when unsure. */
+async function filesChangedSince({ github, context }, { pr, sha, when }) {
+  const { data } = await github.rest.actions.listWorkflowRuns({
+    ...context.repo,
+    workflow_id: 'wiki-labeler-trigger.yml',
+    event: 'pull_request',
+    branch: pr.headRefName,
+    created: `<=${when}`,
+    per_page: 100,
+  });
+  const run = data.workflow_runs.find(each => each.head_repository?.full_name === pr.headRepository?.nameWithOwner);
+  if (!run) throw new Error(`no trigger run found up to ${when}`);
+  if (run.head_sha === sha) return [];
+  const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({
+    ...context.repo,
+    basehead: `${run.head_sha}...${sha}`,
+    per_page: 1,
+  });
+  const files = comparison.files ?? [];
+  if (files.length >= COMPARE_FILE_LIMIT) throw new Error(`${files.length} files changed, more than the compare API lists`);
+  return files.flatMap(file => [file.filename, file.previous_filename].filter(Boolean));
+}
+
 /** Path rules in the shape actions/labeler reads as its configuration. */
 function labelerConfig(rules) {
   const config = {};
@@ -318,8 +441,11 @@ async function labelRosterAuthor({ github, context, core }) {
  * match, so running it on an empty rule set would lift every hold. The
  * labeler leaves alone any label missing from its configuration, so
  * skipping an optional page removes nothing.
+ *
+ * With `pull` ({ number, sha }), leaves out the hold labels `removedHolds`
+ * finds a person took off that PR, so the labeler does not put them back.
  */
-async function writePathConfig({ context, core }, { required = ['holds'], optional = [] } = {}) {
+async function writePathConfig({ github, context, core }, { required = ['holds'], optional = [], pull = null } = {}) {
   const rules = new Map();
   const reviewers = new Map();
   for (const kind of [...optional, ...required]) {
@@ -330,6 +456,11 @@ async function writePathConfig({ context, core }, { required = ['holds'], option
     }
     page.rules.forEach((globs, label) => rules.set(label, globs));
     page.reviewers.forEach((people, label) => reviewers.set(label, people));
+  }
+  if (pull) {
+    for (const label of await removedHolds({ github, context, core }, { ...pull, rules })) {
+      rules.delete(label);
+    }
   }
 
   // JSON is valid YAML, so the labeler reads this file as-is.
@@ -454,6 +585,7 @@ async function lintPages({ github, context, core }, dir) {
 
 module.exports = {
   PAGES,
+  globMatches,
   isReserved,
   labelRosterAuthor,
   labelerConfig,
@@ -463,6 +595,7 @@ module.exports = {
   requestReviews,
   reviewersFor,
   withPayload,
+  removedHolds,
   rosterLabels,
   writePathConfig,
 };
