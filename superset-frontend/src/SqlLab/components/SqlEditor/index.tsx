@@ -490,8 +490,8 @@ const SqlEditor: FC<Props> = ({
     type EditorHandle = editors.EditorHandle;
 
     /**
-     * Find the position of a semicolon in the given direction from a starting position.
-     * Returns the position after the semicolon (for backwards) or at the semicolon (for forwards).
+     * Return the position after the previous or next semicolon.
+     * A semicolon at the cursor ends the current statement.
      */
     const findSemicolon = (
       lines: string[],
@@ -505,7 +505,7 @@ const SqlEditor: FC<Props> = ({
           const lineText = lines[line];
           const searchEnd = line === fromLine ? fromColumn : lineText.length;
           // Search from right to left within the line
-          const idx = lineText.lastIndexOf(';', searchEnd - 1);
+          const idx = lineText.slice(0, searchEnd).lastIndexOf(';');
           if (idx !== -1) {
             // Return position after the semicolon
             return { line, column: idx + 1 };
@@ -515,10 +515,9 @@ const SqlEditor: FC<Props> = ({
         // Search forwards: start from current position going down
         for (let line = fromLine; line < lines.length; line += 1) {
           const lineText = lines[line];
-          const searchStart = line === fromLine ? fromColumn + 1 : 0;
+          const searchStart = line === fromLine ? fromColumn : 0;
           const idx = lineText.indexOf(';', searchStart);
           if (idx !== -1) {
-            // Return position at the semicolon (end of statement)
             return { line, column: idx + 1 };
           }
         }
@@ -608,7 +607,10 @@ const SqlEditor: FC<Props> = ({
             end.column,
           );
           statementLines[0] = statementLines[0].slice(statementStart.column);
-          startQuery(false, CtasEnum.Table, false, statementLines.join('\n'));
+          const statement = statementLines.join('\n');
+          // An empty selection would make Run fall back to the entire editor.
+          if (/^[\s;]*$/.test(statement)) return;
+          startQuery(false, CtasEnum.Table, false, statement);
         },
       },
     ];

@@ -267,6 +267,16 @@ afterEach(async () => {
 test.each([
   {
     sql: 'SELECT 1; SELECT 2;',
+    cursor: { line: 0, column: 8 },
+    expected: 'SELECT 1;',
+  },
+  {
+    sql: 'SELECT 1\n; SELECT 2;',
+    cursor: { line: 1, column: 0 },
+    expected: 'SELECT 1\n;',
+  },
+  {
+    sql: 'SELECT 1; SELECT 2;',
     cursor: { line: 0, column: 14 },
     expected: ' SELECT 2;',
   },
@@ -277,7 +287,7 @@ test.each([
   },
   { sql: '\n\nSELECT 2', cursor: { line: 2, column: 4 }, expected: 'SELECT 2' },
 ])(
-  'current-statement shortcut captures its existing range: $sql',
+  'current-statement shortcut at $cursor.line:$cursor.column captures $expected',
   async ({ sql, cursor, expected }) => {
     mockCursor = cursor;
     setup(sql);
@@ -411,8 +421,8 @@ test.each([
   },
 );
 
-test('current-statement Run still executes directly when warnings are off without changing selection', async () => {
-  const store = setup('SELECT 1; SELECT 2;');
+function setupWithoutWarnings(sql: string) {
+  const store = setup(sql);
   act(() => {
     store.dispatch(
       setDatabases([
@@ -425,6 +435,41 @@ test('current-statement Run still executes directly when warnings are off withou
       ]),
     );
   });
+}
+
+test.each([
+  { sql: 'SELECT 1;\n', cursor: { line: 1, column: 0 }, warnings: true },
+  { sql: 'SELECT 1;\n', cursor: { line: 1, column: 0 }, warnings: false },
+  { sql: 'SELECT 1;', cursor: { line: 0, column: 9 }, warnings: false },
+  { sql: 'SELECT 1;\n  ', cursor: { line: 1, column: 2 }, warnings: true },
+  {
+    sql: 'SELECT 1;; SELECT 2;',
+    cursor: { line: 0, column: 9 },
+    warnings: false,
+  },
+])(
+  'current-statement shortcut ignores an empty statement in "$sql" (warnings=$warnings)',
+  async ({ sql, cursor, warnings }) => {
+    mockCursor = cursor;
+    if (warnings) {
+      setup(sql);
+    } else {
+      setupWithoutWarnings(sql);
+    }
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole('textbox', { name: 'SQL editor' }), {
+        key: 'Enter',
+        ctrlKey: true,
+        shiftKey: true,
+      });
+    });
+    expect(estimates()).toHaveLength(0);
+    expect(executions()).toHaveLength(0);
+  },
+);
+
+test('current-statement Run still executes directly when warnings are off without changing selection', async () => {
+  setupWithoutWarnings('SELECT 1; SELECT 2;');
   mockCursor = { line: 0, column: 14 };
   fireEvent.keyDown(screen.getByRole('textbox', { name: 'SQL editor' }), {
     key: 'Enter',
