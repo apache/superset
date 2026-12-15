@@ -23,8 +23,8 @@ Deprovisioning" admin documentation for the ``beat_schedule`` entry.
 
 Two independent rules decide who is deactivated:
 
-* ``USER_DEPROVISIONING_PROVIDER``: a callable that reports which users the
-  external directory considers deprovisioned.
+* ``USER_DEPROVISIONING_PROVIDER``: an adapter (:class:`UserDeprovisioningProvider`)
+  that reports which users the external system considers deprovisioned.
 * ``USER_DEPROVISIONING_INACTIVE_DAYS``: users who have not logged in for N days.
 
 The decision is made by the pure function :func:`plan`; the task only loads
@@ -35,10 +35,10 @@ users, calls ``plan`` and applies the result. Users are only ever deactivated
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, TypedDict
+from typing import Any, Protocol, TypedDict
 
 from flask import current_app
 
@@ -52,9 +52,25 @@ _METRIC_PREFIX: str = "user_deprovisioning"
 # deprovisioned, ``False`` when still active. An email that is absent is
 # unknown and its user is never touched.
 DeprovisioningStatus = Mapping[str, bool]
-# Receives the lowercase emails of Superset's active users, so a provider can
-# restrict its answer to them.
-DeprovisioningProvider = Callable[[Collection[str]], DeprovisioningStatus]
+
+
+class UserDeprovisioningProvider(Protocol):
+    """Adapter between Superset and the system that knows who left.
+
+    Superset ships no implementation; deployments write one for their identity
+    provider, HR system or SCIM source and set it as
+    ``USER_DEPROVISIONING_PROVIDER``.
+    """
+
+    def statuses(self, emails: Collection[str]) -> DeprovisioningStatus:
+        """Report whether each person is deprovisioned.
+
+        :param emails: lowercase emails of Superset's active users.
+        :returns: ``{email: True}`` for deprovisioned, ``{email: False}`` for
+            still active. Emails left out are unknown and never touched.
+        :raises Exception: any exception aborts the run without changes, so
+            raise rather than return a partial or empty answer.
+        """
 
 
 class UserRecord(TypedDict):
@@ -169,7 +185,7 @@ def deprovision_users() -> dict[str, Any]:
     """Celery entry point. Returns counts; never raises so beat keeps firing."""
     try:
         config = current_app.config
-        provider: DeprovisioningProvider | None = config.get(
+        provider: UserDeprovisioningProvider | None = config.get(
             "USER_DEPROVISIONING_PROVIDER"
         )
         inactive_days: int | None = config.get("USER_DEPROVISIONING_INACTIVE_DAYS")
@@ -181,7 +197,7 @@ def deprovision_users() -> dict[str, Any]:
         status = None
         if provider is not None:
             emails = {u["email"].strip().lower() for u in users if u["active"]}
-            status = provider(emails)
+            status = provider.statuses(emails)
         dry_run: bool = bool(config.get("USER_DEPROVISIONING_DRY_RUN", True))
         decision = plan(
             users,

@@ -33,7 +33,7 @@ import os
 import re
 import sys
 from collections import OrderedDict
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from contextlib import contextmanager
 from datetime import timedelta
 from email.mime.multipart import MIMEMultipart
@@ -84,6 +84,7 @@ if TYPE_CHECKING:
     from superset.models.core import Database
     from superset.models.dashboard import Dashboard
     from superset.models.slice import Slice
+    from superset.tasks.user_deprovisioning import UserDeprovisioningProvider
 
     DialectExtensions = dict[str, Dialects | type[Dialect]]
 
@@ -2200,11 +2201,10 @@ CELERY_BEAT_SCHEDULER_EXPIRES = timedelta(weeks=1)
 # default). Superset only checks the identity provider at login, so this task
 # deactivates (never deletes) users who left the organization. See the "User
 # Deprovisioning" admin documentation for the ``beat_schedule`` entry.
-# ``(emails) -> {email: True if deprovisioned}``; emails it omits are untouched.
-# ``superset.tasks.user_deprovisioning_google.GoogleWorkspaceProvider`` is one.
-USER_DEPROVISIONING_PROVIDER: Callable[[Collection[str]], Mapping[str, bool]] | None = (
-    None
-)
+# An instance of ``superset.tasks.user_deprovisioning.UserDeprovisioningProvider``,
+# i.e. an object with ``statuses(emails) -> {email: True if deprovisioned}``.
+# Superset ships none; emails the adapter omits are untouched.
+USER_DEPROVISIONING_PROVIDER: UserDeprovisioningProvider | None = None
 # Log what would change without changing it. Run this way first.
 USER_DEPROVISIONING_DRY_RUN: bool = True
 # A run that would deactivate more users than this changes nothing and reports

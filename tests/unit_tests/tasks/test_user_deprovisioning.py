@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Unit tests for ``superset.tasks.user_deprovisioning`` and its providers."""
+"""Unit tests for ``superset.tasks.user_deprovisioning``."""
 
 from __future__ import annotations
 
@@ -27,7 +27,6 @@ from flask import Flask
 
 from superset.tasks import user_deprovisioning as module
 from superset.tasks.user_deprovisioning import deprovision_users, plan
-from superset.tasks.user_deprovisioning_google import GoogleWorkspaceProvider
 
 NOW = datetime(2026, 1, 1)
 
@@ -120,11 +119,16 @@ def test_no_rules_no_targets() -> None:
     assert run_plan([user(1)], None).deactivate == []
 
 
+class FakeProvider:
+    def statuses(self, emails: Any) -> dict[str, bool]:
+        return dict.fromkeys(emails, True)
+
+
 @pytest.fixture
 def app() -> Flask:
     flask_app = Flask(__name__)
     flask_app.config.update(
-        USER_DEPROVISIONING_PROVIDER=lambda emails: dict.fromkeys(emails, True),
+        USER_DEPROVISIONING_PROVIDER=FakeProvider(),
         USER_DEPROVISIONING_MAX_PER_RUN=10,
     )
     return flask_app
@@ -164,70 +168,13 @@ def test_task_without_rules_is_noop() -> None:
 
 def test_task_provider_failure_changes_nothing(app: Flask) -> None:
     app.config["USER_DEPROVISIONING_DRY_RUN"] = False
-    app.config["USER_DEPROVISIONING_PROVIDER"] = MagicMock(side_effect=RuntimeError)
+    app.config["USER_DEPROVISIONING_PROVIDER"] = MagicMock(
+        statuses=MagicMock(side_effect=RuntimeError)
+    )
     load, apply, stats = _patched([user(1)])
     with app.app_context(), load, apply as applied, stats:
         assert deprovision_users() == {"failed": 1}
     applied.assert_not_called()
-
-
-def _google_response(body: dict[str, Any]) -> MagicMock:
-    response = MagicMock()
-    response.json.return_value = body
-    return response
-
-
-def test_google_provider_pagination_and_mapping() -> None:
-    pages = [
-        _google_response(
-            {
-                "users": [
-                    {"primaryEmail": "a@example.com", "suspended": True},
-                    {"primaryEmail": "b@example.com", "archived": True},
-                ],
-                "nextPageToken": "t",
-            }
-        ),
-        _google_response(
-            {
-                "users": [
-                    {
-                        "primaryEmail": "c@example.com",
-                        "aliases": ["C.Alias@example.com"],
-                    }
-                ]
-            }
-        ),
-    ]
-    session = MagicMock()
-    session.get.side_effect = pages
-    provider = GoogleWorkspaceProvider({}, ["example.com"])
-    with patch.object(provider, "_session", return_value=session):
-        status = provider(
-            [
-                "a@example.com",
-                "b@example.com",
-                "c.alias@example.com",
-                "gone@example.com",
-                "x@other.org",
-            ]
-        )
-    assert status == {
-        "a@example.com": True,
-        "b@example.com": True,
-        "c.alias@example.com": False,
-        "gone@example.com": True,
-    }
-    assert session.get.call_args_list[1].kwargs["params"]["pageToken"] == "t"
-
-
-def test_google_provider_empty_directory_raises() -> None:
-    session = MagicMock()
-    session.get.return_value = _google_response({})
-    provider = GoogleWorkspaceProvider({}, ["example.com"])
-    with patch.object(provider, "_session", return_value=session):
-        with pytest.raises(RuntimeError):
-            provider(["a@example.com"])
 
 
 def test_apply_deactivates_via_security_manager() -> None:
@@ -247,25 +194,3 @@ def test_apply_deactivates_via_security_manager() -> None:
     orphans.assert_called_once_with(target)
     assert target.active is False
     sm.update_user.assert_called_once_with(target)
-
-
-def test_google_provider_domain_alias_resolves_to_primary_status() -> None:
-    session = MagicMock()
-    session.get.return_value = _google_response(
-        {
-            "users": [
-                {"primaryEmail": "a@example.com", "suspended": True},
-                {"primaryEmail": "b@example.com"},
-            ]
-        }
-    )
-    provider = GoogleWorkspaceProvider({}, ["example.com", "alias.example.org"])
-    with patch.object(provider, "_session", return_value=session):
-        status = provider(
-            ["a@alias.example.org", "b@alias.example.org", "c@alias.example.org"]
-        )
-    assert status == {
-        "a@alias.example.org": True,
-        "b@alias.example.org": False,
-        "c@alias.example.org": True,
-    }
