@@ -121,8 +121,8 @@ class CreateDashboardCommand(BaseCommand):
 Per [SIP-99C](https://github.com/apache/superset/issues/25828), place validation as close to the data layer as practical:
 
 1. **Database constraints first**: enforce uniqueness, foreign keys, and cascades in the database schema whenever possible.
-2. **DAO layer next**: keep data-level checks in the DAO when database constraints alone are not sufficient—in particular, soft-deletable entities (dashboards, charts, datasets) keep an application-level uniqueness check that ignores soft-deleted rows, since a plain `UNIQUE` constraint cannot exclude deleted rows on every supported database.
-3. **Command `validate()` for business rules**: check domain rules such as ownership, access permissions, and cross-entity invariants in `BaseCommand.validate()`. `validate()` should only check conditions and raise errors—do not stash or mutate state on `self`.
+2. **DAO layer next**: keep data-level checks in the DAO when database constraints alone are not sufficient—in particular, soft-deletable entities (dashboards, charts, datasets) keep application-level uniqueness checks in the DAO to handle soft-deleted rows properly (for example, surfacing a restore prompt when a matching archived dataset already exists), since a plain `UNIQUE` constraint cannot express soft-delete semantics across every supported database.
+3. **Command `validate()` for business rules**: check domain rules such as ownership, access permissions, and cross-entity invariants in `BaseCommand.validate()`. For new commands, `validate()` should only check conditions and raise errors—avoid stashing or mutating state on `self` (some existing commands still populate `self._properties` during validation and are being migrated incrementally).
 
 ### Data Access Objects (DAOs)
 

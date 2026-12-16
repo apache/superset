@@ -40,7 +40,7 @@ To ensure consistency the following rules should be adhered to:
 
 4. **There should be a single atomic transaction representing the entirety of the operation**, i.e., when creating a dataset with associated columns and metrics either all the changes succeed when the transaction is committed, or all the changes are undone when the transaction is rolled back. When partial rollback isolation is needed inside an outer transaction, use SQLAlchemy [nested transactions (savepoints)](https://docs.sqlalchemy.org/en/20/orm/session_transaction.html#nested-transaction) via `db.session.begin_nested()`.
 
-5. **The database layer should adopt a "shift left" mentality** i.e., uniqueness/foreign key constraints, relationships, cascades, etc. should all be defined in the database layer rather than being enforced in the application layer. **Exception for soft-deletable entities**: dashboards, charts, and datasets keep an application-level uniqueness check that ignores soft-deleted rows, since a plain `UNIQUE` constraint cannot exclude deleted rows on every supported database (see [SIP-99C](https://github.com/apache/superset/issues/25828)).
+5. **The database layer should adopt a "shift left" mentality** i.e., uniqueness/foreign key constraints, relationships, cascades, etc. should all be defined in the database layer rather than being enforced in the application layer. **Exception for soft-deletable entities**: dashboards, charts, and datasets keep application-level uniqueness checks in the DAO to handle soft-deleted rows properly (for example, surfacing a restore prompt when a matching archived dataset already exists), since a plain `UNIQUE` constraint cannot express soft-delete semantics across every supported database (see [SIP-99C](https://github.com/apache/superset/issues/25828)).
 
 6. **Exception-based validation**: Ask for forgiveness rather than permission. Try to perform the operation and rely on database constraints to verify that the model is acceptable, rather than pre-validating conditions—except where database constraints cannot express the rule (such as soft-deletable uniqueness checks above) or for business rules like ownership and access checks, which live in `BaseCommand.validate()`. See [Where Validation Goes](../backend-style-guidelines.md#where-validation-goes).
 
@@ -56,12 +56,14 @@ To ensure consistency the following rules should be adhered to:
 
 ```python
 from typing import List, Optional, Dict, Any
-from sqlalchemy.orm import Session
+from superset.daos.base import BaseDAO
 from superset.extensions import db
 from superset.models.dashboard import Dashboard
 
-class DashboardDAO:
+class DashboardDAO(BaseDAO[Dashboard]):
     """Data Access Object for Dashboard operations"""
+
+    model_cls = Dashboard
 
     @classmethod
     def find_by_id(cls, dashboard_id: int) -> Optional[Dashboard]:
@@ -91,9 +93,9 @@ class DashboardDAO:
         return dashboard
 
     @classmethod
-    def delete(cls, dashboard: Dashboard) -> None:
-        """Delete a dashboard"""
-        db.session.delete(dashboard)
+    def delete_dashboard(cls, dashboard: Dashboard) -> None:
+        """Delete a dashboard via BaseDAO.delete() to respect soft-delete and ORM events"""
+        cls.delete([dashboard])
 ```
 
 ### Complex DAO Operations
@@ -178,9 +180,12 @@ class DashboardDAO:
 
 ```python
 from sqlalchemy.exc import IntegrityError
+from superset.daos.base import BaseDAO
 from superset.exceptions import DAOCreateFailedError, DAODeleteFailedError
 
-class DashboardDAO:
+class DashboardDAO(BaseDAO[Dashboard]):
+    model_cls = Dashboard
+
     @classmethod
     def create(cls, properties: Dict[str, Any]) -> Dashboard:
         """Create a new dashboard with error handling"""
@@ -193,10 +198,10 @@ class DashboardDAO:
             raise DAOCreateFailedError(str(ex)) from ex
 
     @classmethod
-    def delete(cls, dashboard: Dashboard) -> None:
-        """Delete a dashboard with error handling"""
+    def delete_dashboard(cls, dashboard: Dashboard) -> None:
+        """Delete a dashboard with error handling via BaseDAO.delete()"""
         try:
-            db.session.delete(dashboard)
+            cls.delete([dashboard])
             db.session.flush()
         except IntegrityError as ex:
             raise DAODeleteFailedError(
@@ -341,7 +346,7 @@ def test_dashboard_delete(session):
     session.commit()
     dashboard_id = dashboard.id
 
-    DashboardDAO.delete(dashboard)
+    DashboardDAO.delete([dashboard])
 
     deleted_dashboard = DashboardDAO.find_by_id(dashboard_id)
     assert deleted_dashboard is None
