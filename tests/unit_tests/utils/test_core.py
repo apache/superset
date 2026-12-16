@@ -1462,6 +1462,32 @@ def test_merge_extra_filters():
     assert form_data == expected
 
 
+def test_merge_extra_form_data_append_keys():
+    form_data = {
+        "viz_type": "table",
+        "custom_form_data": {"existing": 1, "groupby": ["country"]},
+        "interactive_groupby": ["country"],
+        "extra_form_data": {
+            "custom_form_data": {"groupby": ["region"]},
+            "interactive_groupby": ["region"],
+            "interactive_highlight": ["region"],
+            "interactive_drilldown": ["city"],
+            "time_range": "Last 7 days",
+        },
+    }
+    merge_extra_form_data(form_data)
+    assert form_data["custom_form_data"] == {
+        "existing": 1,
+        "groupby": ["country", "region"],
+    }
+    assert form_data["interactive_groupby"] == ["country", "region"]
+    assert form_data["interactive_highlight"] == ["region"]
+    assert form_data["interactive_drilldown"] == ["city"]
+    assert form_data["time_range"] == "Last 7 days"
+    assert "extra_form_data" not in form_data
+    assert "key" not in form_data
+
+
 def test_merge_extra_filters_ignores_empty_filters():
     form_data = {
         "extra_filters": [
