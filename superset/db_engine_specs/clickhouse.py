@@ -168,7 +168,7 @@ class ClickHouseBaseEngineSpec(BaseEngineSpec):
         "PT15M": "toDateTime(intDiv(toUInt32(toDateTime({col})), 900)*900)",
         "PT30M": "toDateTime(intDiv(toUInt32(toDateTime({col})), 1800)*1800)",
         "PT1H": "toStartOfHour(toDateTime({col}))",
-        "PT6H": "toDateTime(intDiv(toUInt32(toDateTime({col})), 21600)*21600)",
+        "PT6H": "toStartOfInterval(toDateTime({col}), INTERVAL 6 HOUR)",
         "P1D": "toStartOfDay(toDateTime({col}))",
         "P1W": "toMonday(toDateTime({col}))",
         "P1M": "toStartOfMonth(toDateTime({col}))",
