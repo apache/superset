@@ -5302,7 +5302,7 @@ def test_default_schema_from_engine_marks_connect_failure(
     marks errors via ``mark_database_engine_error`` is never dispatched: the
     first DBAPI connection attempt fails directly inside the pool. Without an
     explicit mark here, ``ChartDataRestApi._get_data_response`` re-raises this
-    as an unhandled 500 instead of the intended 422 (customer DB unreachable).
+    as an unhandled 500 instead of the intended 422 (database unreachable).
     """
     database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
     with database.get_sqla_engine() as engine:
@@ -5322,21 +5322,19 @@ def test_default_schema_from_engine_marks_auth_failure(
     the engine for the default schema is marked as a Database engine error,
     same as the connection-unreachable case above.
 
-    Reproduces SUPERSET-PYTHON-1E3N: a customer's per-workspace DB credentials
-    were rotated/invalid, so the first connection attempt on the cache-key path
-    (``ChartDataRestApi.data`` -> ``query_cache_key`` -> ``get_default_schema``)
-    raised a psycopg2 "password authentication failed" error wrapped by
-    SQLAlchemy as an ``OperationalError``. Like the connection-unreachable
-    variant above, this is raised directly by the connection pool before any
-    ``Connection`` exists, so it must be marked explicitly here or it escapes
-    ``ChartDataRestApi._get_data_response`` as an unhandled 500 instead of the
-    intended 422.
+    Reproduces a rejected-credentials failure: the first connection attempt on
+    the cache-key path (``ChartDataRestApi.data`` -> ``query_cache_key`` ->
+    ``get_default_schema``) raised a psycopg2 "password authentication failed"
+    error wrapped by SQLAlchemy as an ``OperationalError``. Like the
+    connection-unreachable variant above, it must be marked explicitly here or
+    it escapes ``ChartDataRestApi._get_data_response`` as an unhandled 500
+    instead of the intended 422.
     """
     database = Database(id=987655, database_name="analytic", sqlalchemy_uri="sqlite://")
     with database.get_sqla_engine() as engine:
         assert engine.dialect.default_schema_name is None
         orig = psycopg2.OperationalError(
-            'FATAL:  password authentication failed for user "ws__5ad47eb7__main"\n'
+            'FATAL:  password authentication failed for user "analytics_user"\n'
         )
         error = sqlalchemy.exc.OperationalError(statement=None, params=None, orig=orig)
         mocker.patch.object(engine, "raw_connection", side_effect=error)

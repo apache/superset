@@ -2095,10 +2095,9 @@ def test_get_data_response_handles_dbapi_auth_error_on_connect(
     app: SupersetApp,
 ) -> None:
     """
-    Reproduces SUPERSET-PYTHON-1E3N: a marked DBAPIError wrapping a psycopg2
-    "password authentication failed" error (e.g. rotated/invalid per-workspace
-    DB credentials) hit while computing the cache key returns the same generic
-    422 as any other connect-time DBAPIError, instead of escaping as a 500.
+    A marked DBAPIError wrapping a psycopg2 "password authentication failed"
+    error hit while computing the cache key returns the same generic 422 as
+    any other connect-time DBAPIError, instead of escaping as a 500.
     """
     import psycopg2
     from sqlalchemy.exc import OperationalError
@@ -2106,7 +2105,7 @@ def test_get_data_response_handles_dbapi_auth_error_on_connect(
     from superset.databases.error_provenance import _DATABASE_ENGINE_ERROR_MARKER
 
     orig = psycopg2.OperationalError(
-        'FATAL:  password authentication failed for user "ws__5ad47eb7__main"\n'
+        'FATAL:  password authentication failed for user "analytics_user"\n'
     )
     error = OperationalError(statement=None, params=None, orig=orig)
     setattr(error, _DATABASE_ENGINE_ERROR_MARKER, True)  # noqa: B010
@@ -2121,7 +2120,7 @@ def test_get_data_response_handles_dbapi_auth_error_on_connect(
     body = response.get_data(as_text=True)
     assert "There was an error connecting to the database" in body
     assert "password authentication failed" not in body
-    assert "ws__5ad47eb7__main" not in body
+    assert "analytics_user" not in body
 
 
 def test_get_data_response_reraises_unmarked_dbapi_error(app: SupersetApp) -> None:
