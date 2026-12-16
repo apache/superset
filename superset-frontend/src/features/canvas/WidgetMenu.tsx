@@ -19,7 +19,9 @@
 import {
   createContext,
   ReactNode,
+  useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -66,6 +68,7 @@ export const WidgetQueryContext = createContext<
 const LANGUAGES: SupportedLanguage[] = ['sql', 'htmlbars', 'markdown', 'json'];
 const VIEW_QUERY = 'view_query';
 const GROUPS = ['primary', 'secondary', 'context'] as const;
+const NO_KEYS: readonly string[] = Object.freeze([]);
 
 interface ExtensionItem {
   key: string;
@@ -73,8 +76,14 @@ interface ExtensionItem {
   title: string;
 }
 
-/** The items extensions registered for `widgetType`, in menu order. */
-export function useExtensionItems(widgetType?: string): ExtensionItem[][] {
+/**
+ * The items extensions registered for `widgetType`, in menu order: those with
+ * a `when` only while the widget holds that key among `contextKeys`.
+ */
+export function useExtensionItems(
+  widgetType?: string,
+  contextKeys: readonly string[] = NO_KEYS,
+): ExtensionItem[][] {
   const menu = useMenu(WIDGET_MENU_LOCATION);
   const registered = useCommands();
   return useMemo(
@@ -84,6 +93,9 @@ export function useExtensionItems(widgetType?: string): ExtensionItem[][] {
         : GROUPS.map(group =>
             (menu?.[group] ?? []).flatMap((item, index) => {
               if (item.view !== widgetType && item.view !== '*') return [];
+              if (item.when !== undefined && !contextKeys.includes(item.when)) {
+                return [];
+              }
               const command = registered.find(({ id }) => id === item.command);
               // An item whose command isn't registered has nothing to run.
               return command
@@ -97,8 +109,70 @@ export function useExtensionItems(widgetType?: string): ExtensionItem[][] {
                 : [];
             }),
           ).filter(group => group.length > 0),
-    [menu, registered, widgetType],
+    [menu, registered, widgetType, contextKeys],
   );
+}
+
+type MenuContexts = Readonly<
+  Record<string, { widgetType: string; keys: readonly string[] }>
+>;
+
+const sameKeys = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((key, index) => key === b[index]);
+
+/**
+ * The context keys each widget's renderer set with `setMenuContext`, by
+ * placement: each kept with the widget type it was set for, and dropped once
+ * the placement leaves the canvas or changes type, so that a placement id
+ * reused later starts with none.
+ */
+export function useMenuContexts(
+  widgetTypes: Readonly<Record<string, string | undefined>>,
+) {
+  const [contexts, setContexts] = useState<MenuContexts>({});
+  const setters = useRef(new Map<string, (keys: readonly string[]) => void>());
+  useEffect(
+    () =>
+      setContexts(previous => {
+        const kept = Object.entries(previous).filter(
+          ([nodeId, { widgetType }]) => widgetTypes[nodeId] === widgetType,
+        );
+        return kept.length === Object.keys(previous).length
+          ? previous
+          : Object.fromEntries(kept);
+      }),
+    [widgetTypes],
+  );
+  const setterOf = useCallback((nodeId: string, widgetType: string) => {
+    const id = JSON.stringify([nodeId, widgetType]);
+    let setter = setters.current.get(id);
+    if (setter === undefined) {
+      setter = (keys: readonly string[]) =>
+        setContexts(previous => {
+          const current = previous[nodeId];
+          if (
+            current?.widgetType === widgetType &&
+            sameKeys(current.keys, keys)
+          ) {
+            return previous;
+          }
+          return {
+            ...previous,
+            [nodeId]: { widgetType, keys: Object.freeze([...keys]) },
+          };
+        });
+      setters.current.set(id, setter);
+    }
+    return setter;
+  }, []);
+  const keysOf = useCallback(
+    (nodeId: string, widgetType: string) => {
+      const current = contexts[nodeId];
+      return current?.widgetType === widgetType ? current.keys : NO_KEYS;
+    },
+    [contexts],
+  );
+  return { keysOf, setterOf };
 }
 
 export interface WidgetMenuProps {
@@ -221,23 +295,29 @@ export interface HostedWidgetMenuProps {
   widgetType: string;
   /** Containers get no menu; the widgets in them have their own. */
   container: boolean;
+  /** The context keys the widget's renderer set, which items' `when` name. */
+  contextKeys?: readonly string[];
   children: ReactNode;
 }
 
 /**
  * The menu the canvas draws for every widget it places: what the renderer
  * reports through `WidgetQueryContext`, and the extensions' items for the
- * widget's type. A command run from it is told which widget, and reads the
- * rest from `canvas.getWidget`.
+ * widget's type that apply to it. A command run from it is told which widget,
+ * and reads the rest from `canvas.getWidget`.
  */
 export function HostedWidgetMenu({
   widget,
   widgetType,
   container,
+  contextKeys,
   children,
 }: HostedWidgetMenuProps) {
   const [query, setQuery] = useState<WidgetQuery>();
-  const groups = useExtensionItems(container ? undefined : widgetType);
+  const groups = useExtensionItems(
+    container ? undefined : widgetType,
+    contextKeys,
+  );
   const run = (command: string) => {
     commands.executeCommand(command, widget).catch((error: unknown) => {
       logging.error(`Canvas widget menu command "${command}" failed`, error);

@@ -38,7 +38,7 @@ import { useCanvasLogger } from './useCanvasLogger';
 import { LOG_ACTIONS_CANVAS_ERROR } from 'src/logger/LogUtils';
 import { fitPlacements } from './resolveGrid';
 import { setWidgets } from 'src/core/canvas';
-import { HostedWidgetMenu } from './WidgetMenu';
+import { HostedWidgetMenu, useMenuContexts } from './WidgetMenu';
 import { CARD_PADDING_UNITS } from './widgetChrome';
 import WidgetTitleRow from './WidgetTitleRow';
 
@@ -447,6 +447,7 @@ export default function CanvasGrid({
   );
   useEffect(() => setWidgets(placedWidgets), [placedWidgets]);
   useEffect(() => () => setWidgets([]), []);
+  const menuContexts = useMenuContexts(widgetTypes);
 
   // How deeply a grid is nested, so its handles can sit clear of the handles
   // of the widgets inside it: a container's own box starts where its first
@@ -557,6 +558,7 @@ export default function CanvasGrid({
           widget={{ canvasId, nodeId }}
           widgetType={widgetType}
           container={Array.isArray(node.children)}
+          contextKeys={menuContexts.keysOf(nodeId, widgetType)}
         >
           <Renderer
             canvasId={canvasId}
@@ -586,6 +588,7 @@ export default function CanvasGrid({
             colors={sharedColors}
             showTimestamp={display.showTimestamps}
             refreshKey={refreshKeys[nodeId] ?? 0}
+            setMenuContext={menuContexts.setterOf(nodeId, widgetType)}
             childNodes={childNodes}
             renderGrid={options =>
               childGridColumns !== undefined ? (

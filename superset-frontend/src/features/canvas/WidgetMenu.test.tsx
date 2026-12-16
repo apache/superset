@@ -16,10 +16,11 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { renderHook } from '@testing-library/react';
 import { act, render, screen, userEvent } from 'spec/helpers/testing-library';
 import { commands, menus, WIDGET_MENU_LOCATION } from 'src/core';
 import type { Disposable } from 'src/core/models';
-import { HostedWidgetMenu } from './WidgetMenu';
+import { HostedWidgetMenu, useMenuContexts } from './WidgetMenu';
 import WithQuery from './WithQuery';
 
 const widget = { canvasId: 7, nodeId: 'kpi' };
@@ -28,12 +29,12 @@ const widgetType = 'extensions.acme.kpi.kpi';
 const registered: Disposable[] = [];
 afterEach(() => registered.splice(0).forEach(item => item.dispose()));
 
-const register = (id: string, title: string, view: string) => {
+const register = (id: string, title: string, view: string, when?: string) => {
   const run = jest.fn();
   registered.push(
     commands.registerCommand({ id, title }, run),
     menus.registerMenuItem(
-      { view, command: id },
+      { view, command: id, ...(when === undefined ? {} : { when }) },
       WIDGET_MENU_LOCATION,
       'primary',
     ),
@@ -164,4 +165,56 @@ test('an item whose command registers after the menu shows up then', async () =>
 
   await openMenu();
   expect(await screen.findByText('Late')).toBeInTheDocument();
+});
+
+test('an item with a context key shows only while the widget holds that key', async () => {
+  register('acme.kpi.copy', 'Copy value', widgetType, 'acme.kpi.hasValue');
+  register('acme.share', 'Send to chat', '*');
+  const { rerender } = renderMenu();
+
+  await openMenu();
+  expect(await screen.findByText('Send to chat')).toBeInTheDocument();
+  expect(screen.queryByText('Copy value')).toBeNull();
+
+  rerender(
+    <HostedWidgetMenu
+      widget={widget}
+      widgetType={widgetType}
+      container={false}
+      contextKeys={['acme.kpi.hasValue']}
+    >
+      <div>kpi</div>
+    </HostedWidgetMenu>,
+  );
+  await openMenu();
+  expect(await screen.findByText('Copy value')).toBeInTheDocument();
+});
+
+test("a widget's context keys are kept for its type, and dropped once it leaves the canvas or changes type", () => {
+  const { result, rerender } = renderHook(
+    ({ widgetTypes }) => useMenuContexts(widgetTypes),
+    {
+      initialProps: {
+        widgetTypes: { kpi: widgetType, other: 'echarts' } as Record<
+          string,
+          string
+        >,
+      },
+    },
+  );
+  const setKeys = result.current.setterOf('kpi', widgetType);
+  // One setter per widget, so a renderer's effect does not run again for it.
+  expect(result.current.setterOf('kpi', widgetType)).toBe(setKeys);
+
+  act(() => setKeys(['acme.kpi.hasValue']));
+  expect(result.current.keysOf('kpi', widgetType)).toEqual([
+    'acme.kpi.hasValue',
+  ]);
+  expect(result.current.keysOf('kpi', 'echarts')).toEqual([]);
+  expect(result.current.keysOf('other', 'echarts')).toEqual([]);
+
+  // The placement leaves, then a new one takes its id.
+  rerender({ widgetTypes: { other: 'echarts' } });
+  rerender({ widgetTypes: { kpi: widgetType, other: 'echarts' } });
+  expect(result.current.keysOf('kpi', widgetType)).toEqual([]);
 });

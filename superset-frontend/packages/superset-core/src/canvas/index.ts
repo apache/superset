@@ -101,6 +101,13 @@ export interface CanvasWidgetProps {
    * data when it changes. Stays 0 for nodes exempt from refresh.
    */
   refreshKey: number;
+  /**
+   * Sets the context keys this widget holds, replacing the ones set before:
+   * an item at {@link WIDGET_MENU_LOCATION} whose `when` names a key shows on
+   * this widget only while it holds that key. Keys are plain strings; prefix
+   * them with the extension's id. Unset on a host without per-widget menus.
+   */
+  setMenuContext?: (keys: readonly string[]) => void;
 }
 
 /**
@@ -114,6 +121,10 @@ export interface CanvasWidgetProps {
  * The command's `title` is the item's label. `primary` items come first,
  * then `secondary`, then `context`, each group in registration order.
  *
+ * An item that applies to some widgets of its type only names a context key
+ * in `when`. The widget's renderer sets the keys its widget holds with
+ * `setMenuContext`, and the item shows on the widgets that hold its key.
+ *
  * @example
  * ```typescript
  * commands.registerCommand(
@@ -125,6 +136,24 @@ export interface CanvasWidgetProps {
  *   canvas.WIDGET_MENU_LOCATION,
  *   'primary',
  * );
+ * ```
+ *
+ * @example
+ * ```typescript
+ * // Only on the KPIs that have a value to copy, which their renderer knows.
+ * menus.registerMenuItem(
+ *   {
+ *     view: 'extensions.acme.kpi.kpi',
+ *     command: 'acme.kpi.copy',
+ *     when: 'acme.kpi.hasValue',
+ *   },
+ *   canvas.WIDGET_MENU_LOCATION,
+ *   'primary',
+ * );
+ * // In the KPI's renderer:
+ * useEffect(() => {
+ *   setMenuContext?.(value === undefined ? [] : ['acme.kpi.hasValue']);
+ * }, [setMenuContext, value]);
  * ```
  */
 export declare const WIDGET_MENU_LOCATION: 'canvas.widget';

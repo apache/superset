@@ -308,6 +308,29 @@ menus.registerMenuItem(
 );
 ```
 
+An item that applies to only some widgets of its type, such as an action the current user may take on one widget but not another, names a context key in `when`. The widget's renderer sets the keys its widget holds through its `setMenuContext` prop, replacing the ones it set before, and the item shows on the widgets that hold its key. Keys are plain strings; prefix them with your extension's id. They go with the widget when it leaves the canvas.
+
+```typescript
+menus.registerMenuItem(
+  {
+    view: 'extensions.acme.kpi.kpi',
+    command: 'acme.kpi.copy',
+    when: 'acme.kpi.hasValue',
+  },
+  canvas.WIDGET_MENU_LOCATION,
+  'primary',
+);
+
+// In the KPI's renderer, which knows whether it has a value:
+function Kpi({ setMenuContext }: canvas.CanvasWidgetProps) {
+  const value = useKpiValue();
+  useEffect(() => {
+    setMenuContext?.(value === undefined ? [] : ['acme.kpi.hasValue']);
+  }, [setMenuContext, value]);
+  // ...
+}
+```
+
 ### Editors
 
 Extensions can replace Superset's default text editors with custom implementations. This enables enhanced editing experiences using alternative editor frameworks like Monaco, CodeMirror, or custom solutions. When an extension registers an editor for a language, it replaces the default editor in all locations that use that language (SQL Lab, Dashboard Properties, CSS editors, etc.).
