@@ -1229,7 +1229,7 @@ class TestSavedQueryApi(SupersetTestCase):
 
         # import again without overwrite flag: the existing saved query should
         # be rejected with a typed 422 validation error (not a 500), and the
-        # exception must be caught locally by `handle_api_exception` rather
+        # exception must be caught locally by the endpoint rather
         # than escaping to Flask's generic exception-dispatch machinery.
         buf = self.create_saved_query_import()
         form_data = {
