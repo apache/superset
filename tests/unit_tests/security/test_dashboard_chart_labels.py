@@ -390,6 +390,16 @@ DIFFERENTIAL_CHARTS: list[Any] = [
         id="pivot-stored-query",
     ),
     pytest.param(
+        {
+            "groupbyRows": ["region", "city"],
+            "groupbyColumns": ["year"],
+            "metrics": ["SUM(n)"],
+        },
+        None,
+        ({"region", "city", "year"}, {"SUM(n)"}),
+        id="pivot-without-stored-query",
+    ),
+    pytest.param(
         {"groupbyRows": ["category"], "metrics_b": ["cost"]},
         {"queries": [{"columns": "category", "metrics": "cost"}]},
         (set(), set()),

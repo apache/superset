@@ -2138,7 +2138,8 @@ _STORED_METRIC_PARAMS = (
 
 #: Chart params keys that hold the columns/group-bys a chart renders, across
 #: the control names chart types use for them (``entity``/``series`` for
-#: bubble and world map, ``granularity_sqla`` for the temporal axis, etc.).
+#: bubble and world map, ``granularity_sqla`` for the temporal axis,
+#: ``groupbyRows``/``groupbyColumns`` for pivot tables, etc.).
 _STORED_COLUMN_PARAMS = (
     "columns",
     "groupby",
@@ -2148,6 +2149,8 @@ _STORED_COLUMN_PARAMS = (
     "series_columns",
     "x_axis",
     "granularity_sqla",
+    "groupbyRows",
+    "groupbyColumns",
 )
 
 
