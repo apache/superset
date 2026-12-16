@@ -1,0 +1,80 @@
+{
+  "viz_type": "box_plot",
+  "cases": [
+    {
+      "name": "basic",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "box_plot",
+        "columns": [
+          "region"
+        ],
+        "groupby": [
+          "country"
+        ],
+        "metrics": [
+          {
+            "expressionType": "SIMPLE",
+            "column": {
+              "column_name": "num"
+            },
+            "aggregate": "SUM",
+            "label": "SUM(num)"
+          }
+        ],
+        "whiskerOptions": "Tukey",
+        "adhoc_filters": [],
+        "time_range": "No filter"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [],
+          "extras": {
+            "having": "",
+            "where": ""
+          },
+          "applied_time_extras": {},
+          "columns": [
+            "region",
+            "country"
+          ],
+          "metrics": [
+            {
+              "expressionType": "SIMPLE",
+              "column": {
+                "column_name": "num"
+              },
+              "aggregate": "SUM",
+              "label": "SUM(num)"
+            }
+          ],
+          "annotation_layers": [],
+          "series_columns": [
+            "country"
+          ],
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {},
+          "post_processing": [
+            {
+              "operation": "boxplot",
+              "options": {
+                "whisker_type": "tukey",
+                "groupby": [
+                  "country"
+                ],
+                "metrics": [
+                  "SUM(num)"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

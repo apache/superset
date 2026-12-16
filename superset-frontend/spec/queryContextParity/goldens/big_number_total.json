@@ -1,0 +1,76 @@
+{
+  "viz_type": "big_number_total",
+  "cases": [
+    {
+      "name": "basic",
+      "form_data": {
+        "datasource": "7__table",
+        "viz_type": "big_number_total",
+        "metric": {
+          "expressionType": "SIMPLE",
+          "column": {
+            "column_name": "num"
+          },
+          "aggregate": "SUM",
+          "label": "SUM(num)"
+        },
+        "adhoc_filters": [
+          {
+            "expressionType": "SIMPLE",
+            "clause": "WHERE",
+            "subject": "country",
+            "operator": "IN",
+            "comparator": [
+              "US",
+              "CA"
+            ]
+          },
+          {
+            "expressionType": "SQL",
+            "clause": "WHERE",
+            "sqlExpression": "region <> 'Antarctica'"
+          }
+        ],
+        "time_range": "No filter"
+      },
+      "queries": [
+        {
+          "time_range": "No filter",
+          "filters": [
+            {
+              "col": "country",
+              "op": "IN",
+              "val": [
+                "US",
+                "CA"
+              ]
+            }
+          ],
+          "extras": {
+            "having": "",
+            "where": "(region <> 'Antarctica')"
+          },
+          "applied_time_extras": {},
+          "columns": [],
+          "metrics": [
+            {
+              "expressionType": "SIMPLE",
+              "column": {
+                "column_name": "num"
+              },
+              "aggregate": "SUM",
+              "label": "SUM(num)"
+            }
+          ],
+          "annotation_layers": [],
+          "series_limit": 0,
+          "group_others_when_limit_reached": false,
+          "order_desc": true,
+          "url_params": {},
+          "custom_params": {},
+          "custom_form_data": {}
+        }
+      ]
+    }
+  ]
+}
