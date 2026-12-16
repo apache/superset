@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-16 09:48+0530\n"
 "PO-Revision-Date: 2024-05-14 13:30+0900\n"
 "Last-Translator: Yuri Umezaki <bungoume@gmail.com>\n"
 "Language: ja\n"
@@ -367,6 +367,10 @@ msgstr "%(rows)d 行が返されました"
 msgid "%(start)s to %(end)s of %(total)s"
 msgstr "%(total)s のうち %(start)s から %(end)s"
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, fuzzy, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
@@ -397,6 +401,10 @@ msgid "%s %s"
 msgstr "%s %s"
 
 #, python-format
+msgid "%s (%s → %s)"
+msgstr ""
+
+#, python-format
 msgid "%s (Bot installation required)"
 msgstr "%s (ボットのインストールが必要)"
 
@@ -420,6 +428,14 @@ msgstr ""
 #, fuzzy, python-format
 msgid "%s (copy from %s)"
 msgstr "%s（%s からコピー）"
+
+#, python-format
+msgid "%s (missing)"
+msgstr ""
+
+#, python-format
+msgid "%s (now temporal)"
+msgstr ""
 
 #, python-format
 msgid "%s (semantic view, not selectable)"
@@ -1012,9 +1028,6 @@ msgstr "2年前"
 
 msgid "2/98 percentiles"
 msgstr "2/98 パーセンタイル"
-
-msgid "22"
-msgstr "22"
 
 msgid "24 hours"
 msgstr "24時間"
@@ -1657,8 +1670,8 @@ msgstr "アクセストークン"
 msgid "Accessible"
 msgstr ""
 
-msgid "Account"
-msgstr "アカウント"
+msgid "Account identifier"
+msgstr ""
 
 msgid "Action"
 msgstr "操作"
@@ -1761,9 +1774,6 @@ msgstr "新しいタブを追加"
 
 msgid "Add a new tab to create SQL Query"
 msgstr "SQLクエリ作成用の新しいタブを追加"
-
-msgid "Add additional custom parameters"
-msgstr "カスタムパラメーターを追加"
 
 msgid "Add alert"
 msgstr "アラートを追加"
@@ -1997,11 +2007,9 @@ msgid "Added to 1 dashboard"
 msgid_plural "Added to %s dashboards"
 msgstr[0] "%s 個のダッシュボードに追加済み"
 
-msgid "Additional Parameters"
-msgstr "追加パラメーター"
-
-msgid "Additional fields may be required"
-msgstr "追加のフィールドが必要な場合があります"
+#, python-format
+msgid "Added: %s"
+msgstr ""
 
 msgid "Additional information"
 msgstr "追加情報"
@@ -2135,6 +2143,9 @@ msgstr "アラート"
 msgid "Alert \"%(alertName)s\" triggered successfully"
 msgstr "アラート「%(alertName)s」が正常に実行されました"
 
+msgid "Alert History Chart"
+msgstr ""
+
 msgid "Alert Triggered, In Grace Period"
 msgstr "アラート発生(猶予期間中)"
 
@@ -2169,6 +2180,9 @@ msgstr "アラートの最小間隔"
 
 msgid "Alert name"
 msgstr "アラート名"
+
+msgid "Alert name is required"
+msgstr ""
 
 msgid "Alert on grace period"
 msgstr "猶予期間中のアラート"
@@ -2361,6 +2375,9 @@ msgstr ""
 "DDL(データ定義言語：CREATE, DROP, TRUNCATE等)およびDML(データ操作言語：INSERT, UPDATE, "
 "DELETE等)の実行を許可します"
 
+msgid "Allow these addresses in your firewall or network policy."
+msgstr ""
+
 msgid "Allow this database to be explored"
 msgstr "このデータベースの探索を許可"
 
@@ -2450,6 +2467,10 @@ msgstr "エラーが発生しました"
 
 msgid "An error occurred"
 msgstr "エラーが発生しました"
+
+#, python-format
+msgid "An error occurred (status %s)"
+msgstr ""
 
 msgid "An error occurred saving dataset"
 msgstr "データセットの保存中にエラーが発生しました"
@@ -2891,6 +2912,9 @@ msgstr "注釈を削除できませんでした。"
 msgid "Another save is in progress for this dataset. Retry the same request."
 msgstr "このデータセットでは別の保存処理が進行中です。同じリクエストを再試行してください。"
 
+msgid "Another tab at this level already uses this URL name."
+msgstr ""
+
 msgid "Ant Design Theme Editor"
 msgstr "Ant Design テーマエディター"
 
@@ -2913,13 +2937,8 @@ msgstr "これらのテーマを使用しているダッシュボードは、自
 msgid "Any dashboards using this theme will be automatically dissociated from it."
 msgstr "このテーマを使用しているダッシュボードは、自動的に関連付けが解除されます。"
 
-msgid "Any databases that allow connections via SQL Alchemy URIs can be added. "
-msgstr "SQL Alchemy URI経由の接続を許可するデータベースを追加できます。"
-
-msgid ""
-"Any databases that allow connections via SQL Alchemy URIs can be added. "
-"Learn about how to connect a database driver "
-msgstr "SQL Alchemy URI経由の接続を許可するデータベースを追加できます。データベースドライバーの接続方法についての詳細 "
+msgid "Any database with a SQLAlchemy URI can be added."
+msgstr ""
 
 msgid "Application default"
 msgstr "アプリケーションの既定"
@@ -2990,6 +3009,9 @@ msgstr "フィルターを適用"
 
 msgid "Apply metrics on"
 msgstr "メトリクスの適用対象"
+
+msgid "Apply or Discard the changes from \"Sync columns from source\" first."
+msgstr ""
 
 msgid "Apply the level 1 date range to this level's time column."
 msgstr "レベル1の日付範囲をこのレベルの時間列に適用します。"
@@ -3200,9 +3222,6 @@ msgstr "矢印"
 msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
 msgstr "管理者に %(resource)s に対する %(permission)s の付与を依頼してください。"
 
-msgid "Ask the chat to add widgets to it."
-msgstr "チャットにウィジェットの追加を依頼してください。"
-
 msgid "Assign a set of parameters as"
 msgstr "パラメーターセットの割り当て先"
 
@@ -3216,6 +3235,9 @@ msgstr "関連するアラートとレポート"
 
 msgid "Asynchronous query execution"
 msgstr "非同期クエリ実行"
+
+msgid "At least one editor is required"
+msgstr ""
 
 msgid "Athena work group to run queries against"
 msgstr "クエリを実行する Athena ワークグループ"
@@ -3259,6 +3281,9 @@ msgstr "自動更新が %s 秒に設定されました"
 msgid "Auto-detect"
 msgstr "自動検出"
 
+msgid "Auto-select when only one value is available"
+msgstr ""
+
 msgid "Autocomplete"
 msgstr "オートコンプリート"
 
@@ -3267,6 +3292,9 @@ msgstr "オートコンプリートフィルター"
 
 msgid "Autocomplete query predicate"
 msgstr "オートコンプリート クエリ述語"
+
+msgid "Automatic selection cleared: more than one option is available"
+msgstr ""
 
 msgid "Automatically adjust column width based on available space"
 msgstr "利用可能なスペースに基づいて列幅を自動調整"
@@ -3344,6 +3372,9 @@ msgstr "すべてに戻る"
 
 msgid "Back to current"
 msgstr "現在に戻る"
+
+msgid "Back to execution log"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3431,6 +3462,9 @@ msgstr "注意してください。"
 
 msgid "Before"
 msgstr "前"
+
+msgid "Before you save"
+msgstr ""
 
 msgid "Big Number"
 msgstr "ビッグナンバー"
@@ -3778,6 +3812,9 @@ msgstr "計算列"
 msgid "Calculation type"
 msgstr "計算種類"
 
+msgid "Calendar"
+msgstr ""
+
 msgid "Calendar Heatmap"
 msgstr "カレンダーヒートマップ"
 
@@ -3785,6 +3822,9 @@ msgid ""
 "Calendar Heatmap is not yet supported on semantic views. Use a Line or "
 "Bar chart."
 msgstr "カレンダーヒートマップはセマンティックビューではまだサポートされていません。折れ線グラフまたは棒グラフを使用してください。"
+
+msgid "Calendar date picker"
+msgstr ""
 
 msgid "Can not move top level tab into nested tabs"
 msgstr "トップレベルのタブを入れ子になったタブの中に移動することはできません"
@@ -3886,6 +3926,12 @@ msgstr "既定のフォルダー内に入れ子でフォルダーを作成する
 #, python-format
 msgid "Cannot parse time string [%(human_readable)s]"
 msgstr "時間文字列 [%(human_readable)s] を解析できません"
+
+#, python-format
+msgid ""
+"Cannot sort by metric %(metric)s because it is not among the chart's "
+"metrics. Add it to the chart's metrics or change the sort."
+msgstr ""
 
 msgid "Canvas"
 msgstr "キャンバス"
@@ -4097,6 +4143,16 @@ msgstr "時間範囲を変更しました"
 #, fuzzy, python-format
 msgid "Changed time range to '%s'"
 msgstr "時間範囲を '%s' に変更しました"
+
+#, python-format
+msgid "Changed: %s"
+msgstr ""
+
+msgid "Changes discarded"
+msgstr ""
+
+msgid "Changes saved"
+msgstr ""
 
 msgid "Changes saved."
 msgstr "変更を保存しました。"
@@ -4406,6 +4462,9 @@ msgid "Choose a chart or dashboard not both"
 msgstr "チャートまたはダッシュボードのどちらか一方のみを選択してください"
 
 msgid "Choose a data connection to browse schemas, tables, and views."
+msgstr ""
+
+msgid "Choose a database"
 msgstr ""
 
 msgid "Choose a database..."
@@ -4952,6 +5011,15 @@ msgstr "列名"
 msgid "Column name [%s] is duplicated"
 msgstr "列名 [%s] が重複しています"
 
+msgid ""
+"Column or metric used to order the X-axis categories. Pick a dedicated "
+"sort column to control the category order — for example, to drive a "
+"waterfall movement narrative. A column that is not the X-axis or the "
+"breakdown is ordered by its lowest value within each category, so the "
+"sort never changes what the bars aggregate. Leave empty to sort by the "
+"X-axis value."
+msgstr ""
+
 #, python-format
 msgid "Column referenced by aggregate is undefined: %(column)s"
 msgstr "集計で参照されている列が未定義です: %(column)s"
@@ -5168,6 +5236,9 @@ msgstr "%s を設定"
 msgid "Configure Advanced Time Range "
 msgstr "高度な時間範囲設定 "
 
+msgid "Configure Time Range: Calendar..."
+msgstr ""
+
 msgid "Configure Time Range: Current..."
 msgstr "時間範囲設定: 現在..."
 
@@ -5363,6 +5434,10 @@ msgstr "%s 件の @import ルールをインライン CSS に変換しました�
 msgid "Copied"
 msgstr "コピーしました"
 
+#, python-format
+msgid "Copied link to the \"%s\" tab"
+msgstr ""
+
 msgid "Copied to clipboard!"
 msgstr "クリップボードにコピーしました！"
 
@@ -5371,6 +5446,9 @@ msgstr "コピーしました！"
 
 msgid "Copy"
 msgstr "コピー"
+
+msgid "Copy IP addresses"
+msgstr ""
 
 msgid "Copy SELECT statement"
 msgstr "SELECT文をコピー"
@@ -5389,6 +5467,12 @@ msgstr "コードをクリップボードにコピー"
 
 msgid "Copy column name"
 msgstr "列名をコピー"
+
+msgid "Copy link to this tab"
+msgstr ""
+
+msgid "Copy link with current filters"
+msgstr ""
 
 #, python-format
 msgid "Copy of %s"
@@ -5409,17 +5493,14 @@ msgstr "クエリのURLをコピー"
 msgid "Copy query link to your clipboard"
 msgstr "クエリリンクをクリップボードにコピー"
 
+msgid "Copy the HTTP path of your cluster."
+msgstr ""
+
 msgid "Copy the current data"
 msgstr "現在のデータをコピー"
 
 msgid "Copy the identifier of the account you are trying to connect to."
 msgstr "接続先アカウントの識別子をコピーしてください。"
-
-msgid "Copy the name of the HTTP Path of your cluster."
-msgstr "クラスターのHTTPパス名をコピーしてください。"
-
-msgid "Copy the name of the database you are trying to connect to."
-msgstr "接続先データベースの名前をコピーしてください。"
 
 msgid "Copy to Clipboard"
 msgstr "クリップボードにコピー"
@@ -5566,8 +5647,19 @@ msgid ""
 msgstr "どのディメンションが互換性があるかを確認できませんでした。すべてのディメンションを表示しています。"
 
 #, python-format
+msgid "Couldn't connect to %(name)s: %(reason)s"
+msgstr ""
+
+#, python-format
+msgid "Couldn't connect to the database: %(reason)s"
+msgstr ""
+
+#, python-format
 msgid "Couldn't load %s —"
 msgstr "%s を読み込めませんでした —"
+
+msgid "Couldn't validate the selected fields. Check the selection and try again."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -5837,6 +5929,9 @@ msgstr "集計されたヒートマップセルではカスタムフィールド
 
 msgid "Custom time filter plugin"
 msgstr "カスタム時間フィルタープラグイン"
+
+msgid "Custom time presets"
+msgstr ""
 
 msgid "Custom width of the screenshot in pixels"
 msgstr "スクリーンショットの幅(ピクセル単位)"
@@ -6181,6 +6276,9 @@ msgstr "データ検証には、物理カラムと数値のパーティション
 msgid "DataFrame include at least one series"
 msgstr "データフレームには少なくとも1つの系列が必要です"
 
+msgid "DataFrame must include at least one numeric series"
+msgstr ""
+
 msgid "DataFrame must include temporal column"
 msgstr "データフレームには時間列が必要です"
 
@@ -6189,9 +6287,6 @@ msgstr "データベース"
 
 msgid "Database Connections"
 msgstr "データベース接続"
-
-msgid "Database Creation Error"
-msgstr "データベース作成エラー"
 
 msgid "Database connected"
 msgstr "データベースに接続しました"
@@ -6939,6 +7034,12 @@ msgstr "すべての選択を解除"
 msgid "Deselect the items you cannot modify and try again."
 msgstr "変更できないアイテムの選択を解除して再試行してください。"
 
+msgid "Deselected series"
+msgstr ""
+
+msgid "Deselected series opacity"
+msgstr ""
+
 msgid "Design with"
 msgstr "デザインを"
 
@@ -7069,6 +7170,13 @@ msgstr "このデータベースの詳細表示(ドリルスルー)機能を無�
 
 msgid "Discard"
 msgstr "破棄"
+
+#, python-format
+msgid "Discard %s change(s)?"
+msgstr ""
+
+msgid "Discard changes?"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -7263,15 +7371,6 @@ msgstr "下書き"
 
 msgid "Draft dashboard access"
 msgstr "下書きダッシュボードへのアクセス"
-
-msgid "Draft discarded"
-msgstr "下書きを破棄しました"
-
-msgid "Draft published"
-msgstr "下書きを公開しました"
-
-msgid "Draft. Only you can see these changes."
-msgstr "下書きです。これらの変更はあなただけが表示できます。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -7500,10 +7599,6 @@ msgstr ""
 msgid "ERROR"
 msgstr "エラー"
 
-#, python-format
-msgid "ERROR: %s"
-msgstr "エラー: %s"
-
 msgid "Each level needs an id_column"
 msgstr "各レベルには id_column が必要です"
 
@@ -7577,9 +7672,6 @@ msgstr "注釈レイヤーを編集"
 msgid "Edit annotation layer properties"
 msgstr "注釈レイヤーのプロパティを編集"
 
-msgid "Edit canvas"
-msgstr "キャンバスを編集"
-
 msgid "Edit chart"
 msgstr "チャートを編集"
 
@@ -7648,8 +7740,14 @@ msgstr[0] "ウィジェットを %s 件編集しました"
 msgid "Edited widget content"
 msgstr "編集されたウィジェットの内容"
 
+msgid "Editing"
+msgstr ""
+
 msgid "Editing 1 filter:"
 msgstr "1個のフィルターを編集しています:"
+
+msgid "Editing could not be started."
+msgstr ""
 
 msgid "Editor"
 msgstr "編集者"
@@ -7831,6 +7929,9 @@ msgstr "スキーマ内の行展開を有効にする"
 msgid "Enable server side pagination of results (experimental feature)"
 msgstr "サーバーサイドでのページネーションを有効にする (試験的機能)"
 
+msgid "Enable the Highlight button in the legend."
+msgstr ""
+
 msgid "Enables rendering of icons for GeoJSON points"
 msgstr "GeoJSONポイントに対するアイコンの描画を有効にします"
 
@@ -7841,9 +7942,6 @@ msgstr "GeoJSONポイントに対するラベルの描画を有効にします"
 #, fuzzy
 msgid "Encrypted extra field must be a mapping from string keys to values."
 msgstr "暗号化された追加フィールドは、文字列キーから値へのマッピングである必要があります。"
-
-msgid "Encrypted extra fields"
-msgstr "暗号化された追加フィールド"
 
 msgid "End"
 msgstr "終了"
@@ -7920,6 +8018,12 @@ msgstr "データに対して検証する前に、値の変換を入力してく
 msgid "Enter alert name"
 msgstr "アラート名を入力"
 
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
+msgstr ""
+
 msgid "Enter duration in seconds"
 msgstr "所要時間を秒単位で入力"
 
@@ -7944,6 +8048,9 @@ msgstr "レポート名を入力"
 #, fuzzy
 msgid "Enter stored epoch partition keys, not timestamps"
 msgstr "タイムスタンプではなく、保存されているエポックのパーティションキーを入力してください"
+
+msgid "Enter the database passwords to import them."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -7971,9 +8078,6 @@ msgid ""
 "the user's default role."
 msgstr ""
 
-msgid "Enter the unique project id for your database."
-msgstr "データベースの一意なプロジェクトIDを入力してください。"
-
 msgid "Enter the user's email"
 msgstr "ユーザーのメールアドレスを入力"
 
@@ -7989,6 +8093,9 @@ msgstr "ユーザーのパスワードを入力"
 msgid "Enter the user's username"
 msgstr "ユーザーのユーザー名を入力"
 
+msgid "Enter the values that were masked on export to import this database."
+msgstr ""
+
 msgid "Enter theme name"
 msgstr "テーマ名を入力"
 
@@ -7996,6 +8103,10 @@ msgstr "テーマ名を入力"
 #, fuzzy
 msgid "Enter values"
 msgstr "値を入力"
+
+#, python-format
+msgid "Enter your %(dbModelName)s database connection details"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -8348,6 +8459,9 @@ msgstr ""
 "明示的な形式では、すべての値が組み込みの境界に対して検証されます。サポートされている国: "
 "米国、カナダ、オーストラリア、日本、英国。認識されない値や曖昧な値は、空白の領域を表示する代わりにエラーになります。"
 
+msgid "Explicit grain required"
+msgstr ""
+
 msgid "Explore"
 msgstr "探索"
 
@@ -8508,6 +8622,10 @@ msgstr "拡張機能"
 #, fuzzy
 msgid "Extensions are not enabled on this server"
 msgstr "このサーバーでは拡張機能が有効になっていません"
+
+#, python-format
+msgid "Extensions failed to load: %s"
+msgstr ""
 
 msgid "Extent"
 msgstr "範囲"
@@ -8861,6 +8979,12 @@ msgid ""
 "File handling is not supported in this browser. Please use a modern "
 "browser like Chrome or Edge."
 msgstr "このブラウザではファイル操作がサポートされていません。ChromeやEdgeなどの最新ブラウザを使用してください。"
+
+msgid "File name"
+msgstr ""
+
+msgid "File name (optional)"
+msgstr ""
 
 msgid "File settings"
 msgstr "ファイル設定"
@@ -9443,9 +9567,6 @@ msgstr "Googleスプレッドシートの名前とURL"
 msgid "Grace period"
 msgstr "猶予期間"
 
-msgid "Grain"
-msgstr "時間粒度"
-
 msgid "Graph Chart"
 msgstr "関係グラフ"
 
@@ -9516,6 +9637,11 @@ msgid ""
 msgstr ""
 "残りを \"Others\" "
 "としてグループ化することは、セマンティックビューではこのメトリクスに対して計算できません。オフにするか、合計、カウント、最小、または最大のメトリクスを選択してください。"
+
+msgid ""
+"Group remaining as \"Others\" is not supported on this semantic view. "
+"Turn it off to continue."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9644,6 +9770,9 @@ msgstr "高値"
 msgid "Highest value for each period."
 msgstr "各期間の高値。"
 
+msgid "Highlight"
+msgstr ""
+
 msgid "Histogram"
 msgstr "ヒストグラム"
 
@@ -9744,6 +9873,12 @@ msgstr "巨大"
 
 msgid "ID column"
 msgstr "ID 列"
+
+msgid "IP addresses"
+msgstr ""
+
+msgid "IP addresses to allow"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10204,6 +10339,9 @@ msgstr "無効な累積演算子: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "保存済みメトリクスに無効な通貨コードが含まれています"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr "無効なダッシュボード ID: %(id)s"
@@ -10313,6 +10451,12 @@ msgstr "無効なタブID: %(tab_ids)s"
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "カラム %(column)s の時間フィルターの値が無効です"
 
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Invalid time range boundary for resample: %(value)s"
@@ -10393,9 +10537,6 @@ msgstr "問題 1000 - データセットが大きすぎてクエリを実行で�
 
 msgid "Issue 1001 - The database is under an unusual load."
 msgstr "問題 1001 - データベースに異常な負荷がかかっています。"
-
-msgid "It was published, discarded or expired, or it belongs to someone else."
-msgstr "公開されたか、破棄または期限切れになったか、他の誰かのものです。"
 
 msgid ""
 "It won't be removed even if empty. It won't be shown in chart editing "
@@ -10706,6 +10847,9 @@ msgstr "グラフのレイアウト形式"
 msgid "Layout type of tree"
 msgstr "ツリーのレイアウト形式"
 
+msgid "Learn how to connect a database driver"
+msgstr ""
+
 msgid "Least recently modified"
 msgstr "更新日が古い順"
 
@@ -10995,6 +11139,10 @@ msgstr "%(parent)s によってリンク"
 
 msgid "Linked to parent by"
 msgstr "親によってリンク"
+
+#, python-format
+msgid "Links to this tab use ?active_tabs=%s"
+msgstr ""
 
 msgid "List"
 msgstr "一覧"
@@ -12082,17 +12230,27 @@ msgid ""
 " port the instance listens on, or connect with a SQLAlchemy URI instead."
 msgstr ""
 
+msgid "Native"
+msgstr ""
+
+msgid "Native allowed"
+msgstr ""
+
 msgid "Native filter column is required"
 msgstr "ネイティブフィルターの列が必要です"
 
 msgid "Native filter values has no values"
 msgstr "ネイティブフィルターに値がありません"
 
+msgid "Native grain"
+msgstr ""
+
 msgid "Need help? Learn how to connect your database"
 msgstr "お困りですか？データベース接続方法についての詳細"
 
-msgid "Need help? Learn more about"
-msgstr "お困りですか？詳細情報"
+#, python-format
+msgid "Need help? Read the %(dbModelName)s setup guide"
+msgstr ""
 
 msgid "Network Error"
 msgstr "ネットワークエラー"
@@ -12357,6 +12515,11 @@ msgstr "このダッシュボードにはマルチレイヤーdeck.glチャー�
 msgid "No partition column is set."
 msgstr "パーティション列が設定されていません。"
 
+msgid ""
+"No past runs with a numeric value yet. The chart appears once the alert "
+"has run a few times."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "No provider query is available for this run."
@@ -12367,6 +12530,9 @@ msgstr "レコードが見つかりません"
 
 msgid "No results"
 msgstr "結果なし"
+
+msgid "No results for the current filters"
+msgstr ""
 
 msgid "No results found"
 msgstr "結果が見つかりませんでした"
@@ -12443,6 +12609,9 @@ msgstr ""
 msgid "No semantic views were deleted because other assets depend on %s."
 msgstr "他のアセットが %s に依存しているため、セマンティックビューは削除されませんでした。"
 
+msgid "No series available"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "No sort (original order)"
@@ -12518,6 +12687,12 @@ msgstr "なし -> 矢印"
 msgid "None -> None"
 msgstr "なし -> なし"
 
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -12583,6 +12758,14 @@ msgstr "利用不可"
 
 msgid "Not available while editing. Save or discard your changes to export."
 msgstr "編集中は利用できません。エクスポートするには、変更を保存するか破棄してください。"
+
+msgid ""
+"Not available with \"Inverse selection\" or \"Select first filter value "
+"by default\"."
+msgstr ""
+
+msgid "Not available yet"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -12733,6 +12916,9 @@ msgstr "読み込む行数。空のまま(既定)にするとすべての行を�
 msgid "Number of rows to skip at start of file."
 msgstr "ファイルの冒頭で読み飛ばす(スキップする)行数。"
 
+msgid "Number of runs"
+msgstr ""
+
 msgid "Number of split segments on the axis"
 msgstr "軸上の分割セグメント数"
 
@@ -12802,11 +12988,17 @@ msgstr "オフライン"
 msgid "Older history exists but is beyond what can be shown here."
 msgstr "これより古い履歴は存在しますが、ここに表示できる範囲を超えています。"
 
+msgid "Omitted grain"
+msgstr ""
+
 msgid "On Grace"
 msgstr "猶予期間中"
 
 msgid "On dashboards"
 msgstr "ダッシュボード上の表示"
+
+msgid "On semantic views you can sort only by metrics on the chart."
+msgstr ""
 
 msgid ""
 "One or many columns to group by. High cardinality groupings should "
@@ -12954,8 +13146,14 @@ msgstr "面グラフの不透明度。"
 msgid "Opacity of bubbles, 0 means completely transparent, 1 means opaque"
 msgstr "バブルの不透明度(0は完全透明、1は不透明)"
 
+msgid "Opacity of deselected series."
+msgstr ""
+
 msgid "Opacity, expects values between 0 and 100"
 msgstr "不透明度(0から100の間の値)"
+
+msgid "Open AI assistant"
+msgstr ""
 
 msgid "Open Datasource tab"
 msgstr "データソースタブを開く"
@@ -13062,6 +13260,12 @@ msgid ""
 "value, e.g. a per-region quota."
 msgstr "各行自身の値を用いてターゲット目盛りとして描画される任意のメトリクス。地域ごとの割り当てなどに使用します。"
 
+msgid ""
+"Optional metric that scales each arc between the minimum and maximum "
+"width. Rows are grouped by start and end point, plus the dimension and "
+"tooltip columns."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
 msgid ""
@@ -13107,8 +13311,8 @@ msgstr ""
 msgid "Options"
 msgstr "オプション"
 
-msgid "Or choose from a list of other databases we support:"
-msgstr "または、サポートされている他のデータベースから選択:"
+msgid "Or choose from all databases"
+msgstr ""
 
 msgid "Order results by selected columns"
 msgstr "選択した列に基づいて結果を並べ替え"
@@ -13403,7 +13607,7 @@ msgstr "貼り付け"
 msgid "Paste Private Key here"
 msgstr "秘密鍵をここに貼り付けてください"
 
-msgid "Paste a new token into Secure extra and click Finish."
+msgid "Paste a new token into Secure extra and click Save."
 msgstr ""
 
 msgid "Paste content of service credentials JSON file here"
@@ -13411,9 +13615,6 @@ msgstr "サービス認証情報JSONファイルの内容をここに貼り付�
 
 msgid "Paste the shareable Google Sheet URL here"
 msgstr "共有可能なGoogleスプレッドシートのURLをここに貼り付けてください"
-
-msgid "Paste your access token here"
-msgstr "アクセストークンをここに貼り付けてください"
 
 msgid "Path Color"
 msgstr "パスの色"
@@ -13565,9 +13766,6 @@ msgstr "カテゴリー色を定義するためのディメンションを選択
 
 msgid "Pick a name to help you identify this database."
 msgstr "データベースを識別するための名前を付けてください。"
-
-msgid "Pick a nickname for how the database will display in Superset."
-msgstr "Superset内での表示用名称(ニックネーム)を付けてください。"
 
 msgid "Pick a title for you annotation."
 msgstr "注釈のタイトルを入力。"
@@ -14189,7 +14387,13 @@ msgstr "生のエポック変換ではパーティションバケットが指定
 msgid "Raw records"
 msgstr "未加工レコード"
 
+msgid "Re-enter the access token to test this connection"
+msgstr ""
+
 msgid "Re-enter the access token when changing the connection destination."
+msgstr ""
+
+msgid "Re-enter the password to test this connection"
 msgstr ""
 
 msgid ""
@@ -14206,6 +14410,13 @@ msgstr "フィールドを再選択"
 #, fuzzy
 msgid "Re-pick fields for this chart"
 msgstr "このチャートのフィールドを再選択"
+
+msgid "Re-select fields"
+msgstr ""
+
+#, python-format
+msgid "Re-select fields for %s"
+msgstr ""
 
 msgid "Read from the token's exp claim."
 msgstr ""
@@ -14529,6 +14740,10 @@ msgstr "メトリクスを削除しました"
 msgid "Removed filter on '%s'"
 msgstr "'%s' のフィルターを削除しました"
 
+#, python-format
+msgid "Removed: %s"
+msgstr ""
+
 msgid "Rename tab"
 msgstr "タブの名前を変更"
 
@@ -14540,6 +14755,11 @@ msgstr "チャート名を変更しました"
 #, python-format
 msgid "Renamed to “%s”"
 msgstr "「%s」に名前を変更しました"
+
+msgid ""
+"Renaming the tab keeps its URL name. Links that use a previous URL name "
+"keep working."
+msgstr ""
 
 msgid "Render HTML"
 msgstr "HTMLをレンダリング"
@@ -14673,6 +14893,9 @@ msgstr "レポートの最小間隔"
 
 msgid "Report name"
 msgstr "レポート名"
+
+msgid "Report name is required"
+msgstr ""
 
 msgid "Report not yet run"
 msgstr "レポートはまだ実行されていません"
@@ -14932,9 +15155,9 @@ msgid ""
 msgstr "復元すると新しいバージョンが作成されます。既存のバージョン履歴は失われません。"
 
 msgid ""
-"Restoring saves a new version, so no history is lost. Drafts started "
-"before the restore can no longer be published."
-msgstr "復元すると新しいバージョンとして保存されるため、履歴は失われません。復元前に開始した下書きは公開できなくなります。"
+"Restoring saves a new version, so no history is lost. Unsaved changes "
+"made before the restore can no longer be saved."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -15004,6 +15227,9 @@ msgstr "緯度と経度を反転"
 
 msgid "Reverse lat/long "
 msgstr "緯度と経度を反転"
+
+msgid "Review the changes from the source before applying them"
+msgstr ""
 
 msgid "Revoke"
 msgstr "無効化"
@@ -15244,6 +15470,9 @@ msgstr "新しいタブでクエリを実行"
 msgid "Run selection"
 msgstr "選択範囲を実行"
 
+msgid "Run the chart to load series"
+msgstr ""
+
 msgid "Running"
 msgstr "実行中"
 
@@ -15268,6 +15497,9 @@ msgstr "9月"
 
 msgid "SQL"
 msgstr "SQL"
+
+msgid "SQL Editor"
+msgstr ""
 
 msgid "SQL Lab"
 msgstr "SQL Lab"
@@ -15477,6 +15709,9 @@ msgstr "ダッシュボードを保存"
 
 msgid "Save dataset"
 msgstr "データセットを保存"
+
+msgid "Save fields"
+msgstr ""
 
 msgid "Save for this session"
 msgstr "このセッションのみ保存"
@@ -16022,12 +16257,6 @@ msgstr "ダッシュボードを選択"
 msgid "Select database"
 msgstr "データベースを選択"
 
-msgid ""
-"Select databases require additional fields to be completed in the "
-"Advanced tab to successfully connect the database. Learn what "
-"requirements your databases has "
-msgstr "一部のデータベースでは、正常に接続するために「詳細」タブで追加のフィールドを入力する必要があります。データベースの要件を確認してください"
-
 msgid "Select dataset source"
 msgstr "データセットソースを選択"
 
@@ -16149,6 +16378,9 @@ msgstr "スキームを選択"
 msgid "Select semantic views"
 msgstr "セマンティックビューを選択"
 
+msgid "Select series"
+msgstr ""
+
 msgid ""
 "Select shape for computing values. \"FIXED\" sets all zoom levels to the "
 "same size. \"LINEAR\" increases sizes linearly based on specified slope. "
@@ -16206,6 +16438,9 @@ msgstr "固定色を選択"
 msgid "Select the geojson column"
 msgstr "GeoJSON列を選択してください"
 
+msgid "Select the legend series to fade."
+msgstr ""
+
 msgid ""
 "Select the map tile provider. MapLibre is open-source and requires no API"
 " key. Mapbox requires MAPBOX_API_KEY to be configured in Superset."
@@ -16246,6 +16481,9 @@ msgstr "フィルターコントロールで利用可能な時間粒度を選択
 msgid "Selected"
 msgstr "選択済み"
 
+msgid "Selected automatically (only option)"
+msgstr ""
+
 msgid "Selecting a database is required"
 msgstr "データベースの選択は必須です"
 
@@ -16271,13 +16509,6 @@ msgstr "セマンティックキャッシュ"
 
 msgid "Semantic colors"
 msgstr "セマンティックカラー"
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy, python-format
-msgid ""
-"Semantic dimension '%(name)s' has ambiguous variants for grain "
-"'%(grain)s'. Use one dimension per name and grain."
-msgstr "セマンティックディメンション「%(name)s」には、粒度「%(grain)s」に対して曖昧なバリアントがあります。名前と粒度ごとに1つのディメンションを使用してください。"
 
 msgid "Semantic layer"
 msgstr "セマンティックレイヤー"
@@ -16338,6 +16569,15 @@ msgstr "セマンティックビューを更新できませんでした。"
 
 msgid "Semantic view does not exist"
 msgstr "セマンティックビューが存在しません"
+
+msgid "Semantic view fields could not be updated"
+msgstr ""
+
+msgid "Semantic view fields could not be updated. Please try again."
+msgstr ""
+
+msgid "Semantic view fields updated"
+msgstr ""
 
 msgid "Semantic view parameters are invalid."
 msgstr "セマンティックビューパラメーターが無効です。"
@@ -16594,11 +16834,6 @@ msgid "Show %s more change"
 msgid_plural "Show %s more changes"
 msgstr[0] "さらに%s件の変更を表示"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "Show All/Invert buttons in legend"
-msgstr "凡例に「すべて表示」/「選択を反転」ボタンを表示"
-
 msgid "Show Bubbles"
 msgstr "バブルを表示"
 
@@ -16607,6 +16842,9 @@ msgstr "CREATE VIEW 文を表示"
 
 msgid "Show Dashboard"
 msgstr "ダッシュボードを表示"
+
+msgid "Show Highlight button in legend"
+msgstr ""
 
 msgid "Show Labels"
 msgstr "ラベルを表示"
@@ -16671,6 +16909,12 @@ msgstr "スパークラインにY軸を表示します。手動設定されて�
 msgid "Show a draggable slider to control the visible range of the Y-axis."
 msgstr "Y軸の表示範囲を制御するための、ドラッグ可能なスライダーを表示します。"
 
+msgid ""
+"Show a plain date range picker that selects whole days, with the end date"
+" included, instead of all time range options. The default value is still "
+"set with all options."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -16686,6 +16930,9 @@ msgstr "すべて表示"
 
 msgid "Show all columns"
 msgstr "すべての列を表示"
+
+msgid "Show axis labels"
+msgstr ""
 
 msgid "Show axis line ticks"
 msgstr "軸線の目盛りを表示"
@@ -16712,6 +16959,9 @@ msgstr "列の概要を表示"
 
 msgid "Show columns subtotal"
 msgstr "列の小計を表示"
+
+msgid "Show control buttons in legend"
+msgstr ""
 
 msgid "Show empty columns"
 msgstr "空の列を表示"
@@ -16821,6 +17071,9 @@ msgstr "分割線を表示"
 msgid "Show summary"
 msgstr "合計を表示"
 
+msgid "Show the IP addresses to allow"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Show the main ticks on axes."
@@ -16831,8 +17084,8 @@ msgstr "軸の主目盛りを表示します。"
 msgid "Show the numbers along the value axis."
 msgstr "値軸に沿って数値を表示します。"
 
-msgid "Show the published canvas"
-msgstr "公開済みのキャンバスを表示"
+msgid "Show the saved canvas"
+msgstr ""
 
 msgid "Show total"
 msgstr "合計を表示"
@@ -17023,6 +17276,10 @@ msgid ""
 "update them first."
 msgstr "既存の一部のアラート/レポートが新しい設定と競合しています。先にそれらを更新してください。"
 
+#, python-format
+msgid "Some extensions failed to load: %s"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -17171,6 +17428,11 @@ msgstr "データで並ベ替え"
 msgid "Sort by metric"
 msgstr "メトリクスで並べ替える"
 
+msgid ""
+"Sort by must be one of the chart's metrics on this semantic view. Choose "
+"one or clear it."
+msgstr ""
+
 msgid "Sort by original table order"
 msgstr "元のテーブルの順序で並べ替える"
 
@@ -17315,6 +17577,9 @@ msgstr "開始経度と緯度"
 
 msgid "Start Time"
 msgstr "開始時刻"
+
+msgid "Start and end date (end date included)"
+msgstr ""
 
 msgid "Start angle"
 msgstr "開始角度"
@@ -17610,8 +17875,8 @@ msgid ""
 "one."
 msgstr ""
 
-msgid "Supported databases"
-msgstr "サポートされているデータベース"
+msgid "Supported grains"
+msgstr ""
 
 #, python-format
 msgid "Swap %s"
@@ -17706,6 +17971,9 @@ msgstr "タブ名"
 #, python-format
 msgid "Tab schema is invalid, caused by: %(error)s"
 msgstr "タブスキーマが無効です。原因: %(error)s"
+
+msgid "Tab settings"
+msgstr ""
 
 msgid "Tab title"
 msgstr "タブタイトル"
@@ -17889,6 +18157,9 @@ msgstr "Teams の受信者にはアラートのスケジュールが必要です
 msgid "Teams recipients require disabled attachments (NONE format)"
 msgstr "Teams の受信者には添付ファイルの無効化（NONE 形式）が必要です"
 
+msgid "Tell the AI assistant what you want to see."
+msgstr ""
+
 msgid "Template"
 msgstr "テンプレート"
 
@@ -17964,9 +18235,6 @@ msgstr "その変更を保存できませんでした。"
 
 msgid "That change could not be undone."
 msgstr "その変更を元に戻せませんでした。"
-
-msgid "That draft could not be started."
-msgstr "その下書きを開始できませんでした。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -18344,6 +18612,9 @@ msgstr ""
 msgid "The dashboard has been saved"
 msgstr "ダッシュボードを保存しました"
 
+msgid "The dashboard layout (position_json) is not a JSON object"
+msgstr ""
+
 msgid ""
 "The dashboard this report targets was deleted. Restore the dashboard, or "
 "update the report to point at an active dashboard."
@@ -18482,11 +18753,17 @@ msgstr "データソースを読み込めませんでした"
 msgid "The datasource is too large to query."
 msgstr "データソースが大きすぎてクエリを実行できません。"
 
-msgid "The default catalog that should be used for the connection."
-msgstr "接続に使用される既定のカタログ"
+#, python-format
+msgid ""
+"The default datetime column \"%s\" is not a column of this dataset. "
+"Choose another default datetime column."
+msgstr ""
 
-msgid "The default schema that should be used for the connection."
-msgstr "接続に使用される既定のスキーマ"
+#, python-format
+msgid ""
+"The default datetime column \"%s\" will be removed. Choose another "
+"default datetime column."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -18596,20 +18873,14 @@ msgid ""
 "%(columns)s. "
 msgstr "`series_columns` に含まれる以下の項目が `columns` にありません: %(columns)s"
 
-msgid ""
-"The following fields contain sensitive information that was masked during"
-" export. Please provide the values to import this database."
-msgstr "以下のフィールドには、エクスポート時にマスクされた機密情報が含まれています。このデータベースをインポートするには、値を入力してください。"
-
 #, python-format
 msgid ""
 "The following filters have the 'Select first filter value by default'\n"
-"                    option checked and could not be loaded, which is "
-"preventing the dashboard\n"
+"                    or 'Auto-select when only one value is available' "
+"option checked and could not be loaded, which is preventing the dashboard"
+"\n"
 "                    from rendering: %s"
 msgstr ""
-"以下のフィルターは「既定で最初のフィルター値を選択」が有効ですが読み込めなかったため、\n"
-"                    ダッシュボードのレンダリングが妨げられています: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -18711,6 +18982,11 @@ msgid ""
 "The metadata_params in Extra field is not configured correctly. The key "
 "%(key)s is invalid."
 msgstr "「追加設定」フィールド内の metadata_params が正しく設定されていません。キー %(key)s が無効です。"
+
+msgid ""
+"The metadata_params in Extra field must be a mapping from string keys to "
+"values."
+msgstr ""
 
 msgid ""
 "The metadata_params object gets unpacked into the sqlalchemy.MetaData "
@@ -18877,9 +19153,6 @@ msgid ""
 "section of the database configuration is not present in export files, and"
 " should be added manually after the import if it is needed."
 msgstr "以下のデータベースのパスワードは、保存済みクエリと一緒にインポートするために必要です。データベース設定の「Certificate」セクションはエクスポートファイルに含まれないため、必要な場合はインポート後に手動で追加してください。"
-
-msgid "The passwords for the databases below are needed in order to import them."
-msgstr "以下のデータベースをインポートするには、それぞれのパスワードが必要です。"
 
 #. i18n: translate the whole sentence, including the link
 #. text; keep the [text](%(…)s) link syntax, the backticks
@@ -19078,6 +19351,12 @@ msgstr "ロールを正常に複製しました。"
 msgid "The role has been updated successfully."
 msgstr "ロールを正常に更新しました。"
 
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -19219,6 +19498,16 @@ msgstr "送信されたペイロードの形式が正しくありません。"
 
 msgid "The submitted payload has the incorrect schema."
 msgstr "送信されたペイロードのスキーマが正しくありません。"
+
+msgid ""
+"The tab in this link no longer exists, so the dashboard opened on its "
+"first tab."
+msgstr ""
+
+msgid ""
+"The tab in this link no longer exists, so the dashboard opened on the "
+"closest available tab."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -19885,6 +20174,22 @@ msgstr "これらの%(type)sは「アーカイブ」に移動されます。そ�
 msgid "These are the datasets this filter will be applied to."
 msgstr "このフィルターが適用されるデータセットです。"
 
+msgid "These changes are no longer available"
+msgstr ""
+
+msgid ""
+"These changes are no longer available. They were saved, discarded or "
+"expired elsewhere."
+msgstr ""
+
+msgid ""
+"These databases already exist. Overwriting them may lose some of your "
+"work."
+msgstr ""
+
+msgid "They were saved, discarded or expired, or they belong to someone else."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid ""
@@ -20004,11 +20309,13 @@ msgstr "この操作は元に戻せません。"
 msgid "This canvas changed while you were editing, so your change was undone."
 msgstr "編集中にこのキャンバスが変更されたため、あなたの変更は取り消されました。"
 
+msgid ""
+"This canvas changed while you were editing, so your changes couldn't be "
+"saved."
+msgstr ""
+
 msgid "This canvas does not exist, or you do not have access to it"
 msgstr "このキャンバスは存在しないか、アクセス権がありません"
-
-msgid "This canvas is empty"
-msgstr "このキャンバスは空です"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy, python-format
@@ -20032,9 +20339,8 @@ msgid ""
 "up for embedded dashboards. Please contact the dashboard's owner."
 msgstr "このチャートは、そのデータベース接続が埋め込みダッシュボード用に設定されていないため、ここに表示できません。ダッシュボードの所有者に連絡してください。"
 
-#, python-format
-msgid "This chart could not be drawn: %s"
-msgstr "このチャートを描画できませんでした: %s"
+msgid "This chart couldn't be drawn."
+msgstr ""
 
 msgid "This chart has been moved to a different filter scope."
 msgstr "このチャートは別のフィルタースコープへ移動されました。"
@@ -20304,12 +20610,6 @@ msgid ""
 "compatible dimension."
 msgstr "このディメンションは現在の選択と互換性がありません。互換性のあるディメンションを選択してください。"
 
-msgid "This draft is no longer available"
-msgstr "この下書きは利用できなくなりました"
-
-msgid "This draft was published, discarded or expired elsewhere."
-msgstr "この下書きは他の場所で公開、破棄、または期限切れになりました。"
-
 msgid ""
 "This email is already associated with an account. Please choose another "
 "one."
@@ -20375,6 +20675,11 @@ msgstr "このフィルターはまだどのチャートにも適用されてい
 #, python-format
 msgid "This filter might be incompatible with current %s"
 msgstr "このフィルターは現在の %s と互換性がない可能性があります"
+
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
 
 msgid "This folder is currently empty"
 msgstr "このフォルダーは現在空です"
@@ -20463,6 +20768,15 @@ msgstr "これは拡張機能が有効化されていないか、コンテンツ
 msgid "This may be triggered by:"
 msgstr "以下の原因が考えられます:"
 
+msgid ""
+"This metric can only be filtered on whole time periods, such as whole "
+"days or months. Choose a time range that starts and ends on those period "
+"boundaries, for example a calendar range such as \"previous calendar "
+"month\" or \"previous calendar year\", or remove the time range. A filter"
+" with <= or > on a date or time must use >= and < on period starts "
+"instead, for example < 2024-02-01 rather than <= 2024-01-31."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -20527,6 +20841,16 @@ msgstr "このピボットテーブルでは、テーブルごとの従来の集
 
 msgid "This placement has no data binding."
 msgstr "この配置にはデータバインディングがありません。"
+
+msgid ""
+"This query asks for more rows than this semantic provider can return. "
+"Request fewer rows, add filters, or go back to an earlier page."
+msgstr ""
+
+msgid ""
+"This range includes a time of day, so it is not made of whole days. Pick "
+"dates to use whole days."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -20648,6 +20972,12 @@ msgid ""
 "filters or grouping and try again."
 msgstr "このセマンティックプロバイダーは、このクエリをサポートしていません。サポートされていないフィルターやグループ化を削除して、もう一度お試しください。"
 
+msgid ""
+"This semantic view configuration version or its selected fields are no "
+"longer supported. Ask the semantic view's owner to open it, click Re-"
+"select fields and save."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "This semantic view does not support server pagination."
@@ -20739,6 +21069,9 @@ msgstr[0] "原因として以下が考えられます:"
 msgid "This widget is unavailable"
 msgstr "このウィジェットは利用できません"
 
+msgid "This widget's data couldn't be loaded."
+msgstr ""
+
 #, python-format
 msgid "This will abort (stop) the task for all %s subscriber(s)."
 msgstr "これにより、%s 人のすべてのサブスクライバーのタスクが中止（停止）されます。"
@@ -20778,8 +21111,14 @@ msgstr "サムネイル"
 msgid "Thursday"
 msgstr "木曜日"
 
+msgid "Tidy up layout"
+msgstr ""
+
 msgid "Time"
 msgstr "実行日時"
+
+msgid "Time (UTC)"
+msgstr ""
 
 msgid "Time Column"
 msgstr "時間列"
@@ -20982,15 +21321,6 @@ msgid "Title or Slug"
 msgstr "タイトルまたはスラッグ"
 
 msgid ""
-"To begin using your Google Sheets, you need to create a database first. "
-"Databases are used as a way to identify your data so that it can be "
-"queried and visualized. This database will hold all of your individual "
-"Google Sheets you choose to connect here."
-msgstr ""
-"Google "
-"スプレッドシートを使用するには、まずデータベースを作成する必要があります。データベースは、クエリや視覚化を行うデータを識別するために使われます。このデータベースが、ここで接続する個々のスプレッドシートをすべて管理します。"
-
-msgid ""
 "To enable multiple column sorting, hold down the ⇧ Shift key while "
 "clicking the column header."
 msgstr "複数列による並べ替えを有効にするには、Shift キーを押しながら列ヘッダーをクリックしてください。"
@@ -21012,15 +21342,16 @@ msgid "To request access, reach out to the chart owner: %s."
 msgid_plural "To request access, reach out to the chart owners: %s."
 msgstr[0] "アクセスをリクエストするには、チャートの所有者(%s)に連絡してください。"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "Toggle to show/hide the \"All/Invert\" buttons in the legend."
-msgstr "凡例の「すべて/反転」ボタンの表示/非表示を切り替えます。"
+msgid "Toggle to show/hide the All, Invert, and Highlight buttons in the legend."
+msgstr ""
 
 msgid "Token Request URI"
 msgstr "トークンリクエスト URI"
 
 msgid "Tokens expired or expiring soon"
+msgstr ""
+
+msgid "Too many custom time presets"
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -21041,6 +21372,10 @@ msgid ""
 "Too many sub-slices requested. The maximum allowed is %(max)s, but "
 "%(count)s were requested."
 msgstr "要求されたサブスライスの数が多すぎます。許可される最大数は %(max)s ですが、%(count)s が要求されました。"
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -21340,6 +21675,9 @@ msgstr "URLパラメーター"
 
 msgid "URL Slug"
 msgstr "URLスラッグ"
+
+msgid "URL name"
+msgstr ""
 
 msgid "URL parameters"
 msgstr "URLパラメーター"
@@ -21896,6 +22234,10 @@ msgstr "グラデーションを使用"
 msgid "Use instance default"
 msgstr "インスタンスのデフォルトを使用"
 
+#, python-format
+msgid "Use lowercase letters, numbers and single hyphens, up to %s characters."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Use metric definition"
@@ -21910,6 +22252,10 @@ msgstr "単一の値のみを使用してください。"
 msgid "Use scheme colors"
 msgstr "スキームの色を使用"
 
+#, python-format
+msgid "Use suggested slug: %s"
+msgstr ""
+
 msgid "Use the Advanced Analytics options below"
 msgstr "以下の「高度な分析」オプションを使用してください"
 
@@ -21921,6 +22267,9 @@ msgstr "最小単位の行をクエリする場合はこのセクションを使
 
 msgid "Use this to define a static color for all circles"
 msgstr "すべての円に固定色を指定する場合に使用します"
+
+msgid "Use whole seconds in Workers Analytics Engine timestamp filters."
+msgstr ""
 
 msgid ""
 "Used internally to identify the plugin. Should be set to the package name"
@@ -22014,6 +22363,9 @@ msgstr "円を用いてシステム内の異なるステージを通るデータ
 
 msgid "Uses the first 25 values if the dimension has more."
 msgstr "ディメンションに値が25件以上ある場合、最初の25件の値を使用します。"
+
+msgid "Using a firewall?"
+msgstr ""
 
 msgid "Valid SQL expression"
 msgstr "有効なSQL式"
@@ -22382,9 +22734,6 @@ msgstr "%s 個の前提タスクの完了を待機中"
 msgid "Waiting on database..."
 msgstr "データベースの応答を待機中..."
 
-msgid "Want to add a new database?"
-msgstr "新しいデータベースを追加しますか？"
-
 msgid "Warehouse"
 msgstr "倉庫"
 
@@ -22409,9 +22758,6 @@ msgstr "クエリをチェックできませんでした"
 
 msgid "Waterfall Chart"
 msgstr "ウォーターフォールチャート"
-
-msgid "We are unable to connect to your database."
-msgstr "データベースに接続できません。"
 
 msgid "We are working on your query"
 msgstr "クエリを処理中です"
@@ -22577,6 +22923,13 @@ msgstr ""
 "を変更した場合、データセットの保存時に列情報が同期されます。"
 
 msgid ""
+"When the filter has no value and its options narrow to a single value, "
+"for example after a parent filter changes or because of data access "
+"rules, that value is selected automatically. Saved, shared and default "
+"values are never replaced."
+msgstr ""
+
+msgid ""
 "When the secondary temporal columns are filtered, apply the same filter "
 "to the main datetime column."
 msgstr "第2の時間列がフィルタリングされた際に、同じフィルターをメインの日時列にも適用します。"
@@ -22631,6 +22984,11 @@ msgid ""
 "to always show the full label, or Start when labels share a common "
 "prefix."
 msgstr "ツールチップのラベルが長すぎる場合に省略記号を配置する位置です。常にラベル全体を表示するには「オフ」を選択し、ラベルに共通の接頭辞がある場合は「先頭」を選択します。"
+
+msgid ""
+"Whether the X-axis categories are ordered ascending or descending by the "
+"selected sort field."
+msgstr ""
 
 msgid "Whether the progress bar overlaps when there are multiple groups of data"
 msgstr "複数のデータグループがある場合に、プログレスバーを重ねるかどうか"
@@ -22759,6 +23117,9 @@ msgstr "オートコンプリートフィルターのオプション候補を生
 msgid "Whether to show as Nightingale chart."
 msgstr "ナイチンゲール・チャートとして表示するかどうか。"
 
+msgid "Whether to show axis labels on the gauge"
+msgstr ""
+
 msgid ""
 "Whether to show extra controls or not. Extra controls include things like"
 " making multiBar charts stacked or side by side."
@@ -22805,9 +23166,6 @@ msgstr "ひげ / 外れ値のオプション"
 msgid "Why are you downloading this data?"
 msgstr ""
 
-msgid "Why do I need to create a database?"
-msgstr "なぜデータベースを作成する必要があるのですか？"
-
 msgid "Widget could not be created."
 msgstr "ウィジェットを作成できませんでした。"
 
@@ -22823,8 +23181,22 @@ msgstr "ウィジェットのパラメーターが無効です。"
 msgid "Widgets this draft changes were changed since; start a new draft."
 msgstr "この下書きが変更するウィジェットが、その後変更されています。新しい下書きを開始してください。"
 
+msgid "Widgets you changed say this about what they ask of viewers."
+msgstr ""
+
 msgid "Width"
 msgstr "幅"
+
+msgid "Width metric"
+msgstr ""
+
+msgid "Width of the arc with the highest width metric value, in pixels."
+msgstr ""
+
+msgid ""
+"Width of the arc with the lowest width metric value, in pixels. Arcs with"
+" no value use this width."
+msgstr ""
 
 msgid "Width of the confidence interval. Should be between 0 and 1"
 msgstr "信頼区間の幅。0 から 1 の間で指定してください"
@@ -23058,12 +23430,6 @@ msgid ""
 msgstr "既に存在するダッシュボードをインポートしようとしています。上書きすると作業内容の一部が失われる可能性があります。上書きしてもよろしいですか？"
 
 msgid ""
-"You are importing one or more databases that already exist. Overwriting "
-"might cause you to lose some of your work. Are you sure you want to "
-"overwrite?"
-msgstr "既に存在するデータベースをインポートしようとしています。上書きすると作業内容の一部が失われる可能性があります。上書きしてもよろしいですか？"
-
-msgid ""
 "You are importing one or more datasets that already exist. Overwriting "
 "might cause you to lose some of your work. Are you sure you want to "
 "overwrite?"
@@ -23159,6 +23525,9 @@ msgstr "チャート設定のドロップダウンでダッシュボードのリ
 
 msgid "You can't apply cross-filter on this data point."
 msgstr "このデータポイントにはクロスフィルターを適用できません。"
+
+msgid "You can't undo this."
+msgstr ""
 
 msgid ""
 "You cannot delete the last temporal filter as it's used for time range "
@@ -23427,6 +23796,16 @@ msgid ""
 msgstr "あなたはこのタスクから削除されます。タスクは他の %s 人のサブスクライバーのために引き続き実行されます。"
 
 msgid ""
+"You're editing. Only you can see changes until you save. You can also ask"
+" the AI assistant or use MCP to make changes."
+msgstr ""
+
+msgid ""
+"You're editing. Only you can see changes until you save. You can also use"
+" MCP to make changes."
+msgstr ""
+
+msgid ""
 "You've changed datasets. Any controls with data (columns, metrics) that "
 "match this new dataset have been retained."
 msgstr "データセットを変更しました。新しいデータセットと一致するデータ(列、メトリクス)を持つコントロール設定のみ保持されました。"
@@ -23434,8 +23813,14 @@ msgstr "データセットを変更しました。新しいデータセットと
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr "アカウントが有効化されました。登録済みのアカウント情報でサインインできます。"
 
+msgid "Your canvas is empty"
+msgstr ""
+
 msgid "Your changes were accepted but are not live yet."
 msgstr "変更は受け付けられましたが、まだ反映されていません。"
+
+msgid "Your changes were saved, discarded or expired elsewhere."
+msgstr ""
 
 msgid "Your changes will be lost if you leave without saving."
 msgstr "保存せずに離れると、変更内容が失われます。"
@@ -23830,10 +24215,6 @@ msgstr "色の種類"
 msgid "column"
 msgstr "列"
 
-#, python-format
-msgid "connecting to %(dbModelName)s"
-msgstr "%(dbModelName)s に接続中"
-
 msgid "containing"
 msgstr "を含む"
 
@@ -23917,6 +24298,9 @@ msgstr "月の何日か"
 msgid "day of the week"
 msgstr "月の何週か"
 
+msgid "days"
+msgstr ""
+
 msgid "deck.gl 3D Hexagon"
 msgstr "deck.gl 3D ヘキサゴン"
 
@@ -23995,13 +24379,17 @@ msgstr "ドキュメント"
 msgid "dttm"
 msgstr "dttm"
 
-msgid "e.g. ********"
-msgstr "例: ********"
+#, python-format
+msgid "e.g. %(example)s"
+msgstr ""
 
 msgid "e.g. 127.0.0.1"
 msgstr "例: 127.0.0.1"
 
 msgid "e.g. 1433"
+msgstr ""
+
+msgid "e.g. 22"
 msgstr ""
 
 msgid "e.g. 5432"
@@ -24016,11 +24404,11 @@ msgstr ""
 msgid "e.g. AKIAIOSFODNN7EXAMPLE"
 msgstr ""
 
-msgid "e.g. AccountAdmin"
-msgstr "例: AccountAdmin"
-
 msgid "e.g. Analytics"
 msgstr "例: Analytics"
+
+msgid "e.g. analyst"
+msgstr ""
 
 msgid "e.g. compute_wh"
 msgstr "例: compute_wh"
@@ -24037,6 +24425,9 @@ msgstr ""
 msgid "e.g. hive_metastore"
 msgstr "例: hive_metastore"
 
+msgid "e.g. myorg-myaccount"
+msgstr ""
+
 msgid "e.g. param1=value1&param2=value2"
 msgstr "例: param1=value1&param2=value2"
 
@@ -24049,6 +24440,9 @@ msgstr ""
 msgid "e.g. s3://my-bucket/athena-results/"
 msgstr ""
 
+msgid "e.g. schema1,schema2"
+msgstr ""
+
 msgid "e.g. sql/protocolv1/o/12345"
 msgstr "例: sql/protocolv1/o/12345"
 
@@ -24058,11 +24452,14 @@ msgstr ""
 msgid "e.g. world_population"
 msgstr "例: world_population"
 
-msgid "e.g. xy12345.us-east-2.aws"
-msgstr "例: xy12345.us-east-2.aws"
+msgid "e.g. your-project-1234-a1"
+msgstr ""
 
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "例: CI/CDパイプライン、分析スクリプト"
+
+msgid "e.g., Last 5 minutes"
+msgstr ""
 
 msgid "edit mode"
 msgstr "編集モード"
@@ -24115,17 +24512,10 @@ msgstr "展開"
 msgid "extra.dashboard must be an object"
 msgstr "extra.dashboard はオブジェクトである必要があります"
 
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
-msgid "extra.dashboard.position_json is not valid JSON"
-msgstr "extra.dashboard.position_json は有効な JSON ではありません"
-
-# Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
-#, fuzzy
 msgid ""
-"extra.nativeFilters could not be validated: dashboard metadata is not "
-"valid JSON"
-msgstr "extra.nativeFilters を検証できませんでした: ダッシュボードのメタデータが有効な JSON ではありません"
+"extra.nativeFilters could not be validated: dashboard metadata is not a "
+"valid JSON object"
+msgstr ""
 
 msgid "failed"
 msgstr "失敗"
@@ -24188,6 +24578,9 @@ msgstr "こちら"
 
 msgid "hour"
 msgstr "時間"
+
+msgid "hours"
+msgstr ""
 
 msgid "in"
 msgstr "次を含む"
@@ -24316,6 +24709,9 @@ msgstr "分"
 msgid "month"
 msgstr "月"
 
+msgid "month to date"
+msgstr ""
+
 #, python-brace-format
 msgid "more than {max} {name}"
 msgstr "{max} {name} を超過"
@@ -24422,6 +24818,9 @@ msgstr "p95"
 msgid "p99"
 msgstr "p99"
 
+msgid "pages"
+msgstr ""
+
 msgid "pending"
 msgstr "保留中"
 
@@ -24458,6 +24857,9 @@ msgstr "認証を提供する"
 
 msgid "quarter"
 msgstr "四半期"
+
+msgid "quarter to date"
+msgstr ""
 
 msgid "queries"
 msgstr "クエリ"
@@ -24524,6 +24926,9 @@ msgstr "行"
 msgid "rowlevelsecurity"
 msgstr "行レベルセキュリティ"
 
+msgid "rows"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "run as"
@@ -24539,10 +24944,6 @@ msgstr "保存"
 #, fuzzy, python-format
 msgid "schedule \"%s\" runs more often than the minimum interval"
 msgstr "スケジュール \"%s\" が最小間隔より高い頻度で実行されます"
-
-#. do-not-translate
-msgid "schema1,schema2"
-msgstr ""
 
 msgid "seconds"
 msgstr "秒"
@@ -24743,6 +25144,9 @@ msgstr "土曜日締めの週"
 msgid "week starting Sunday"
 msgstr "日曜日始まりの週"
 
+msgid "week to date"
+msgstr ""
+
 msgid "working timeout"
 msgstr "処理タイムアウト"
 
@@ -24761,12 +25165,11 @@ msgstr "y: 各行内で値を正規化します"
 msgid "year"
 msgstr "年"
 
+msgid "year to date"
+msgstr ""
+
 msgid "you do not have permission to edit this dashboard."
 msgstr "このダッシュボードを編集する権限がありません。"
-
-#. do-not-translate
-msgid "your-project-1234-a1"
-msgstr "your-project-1234-a1"
 
 msgid "zoom area"
 msgstr "ズームエリア"
