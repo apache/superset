@@ -1700,6 +1700,7 @@ async def _call_saved_get_data(
     run: Any = None,
     request_extra: dict[str, Any] | None = None,
     cached_form_data: dict[str, Any] | None = None,
+    query_datasource: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from fastmcp import Client
 
@@ -1720,7 +1721,10 @@ async def _call_saved_get_data(
         datasource_type="table",
         datasource=datasource,
         query_context=json.dumps(
-            {"datasource": {"id": 1, "type": "table"}, "queries": []}
+            {
+                "datasource": query_datasource or {"id": 1, "type": "table"},
+                "queries": [],
+            }
         ),
         params=None,
     )
@@ -1820,6 +1824,22 @@ async def test_get_chart_data_explore_state_ignores_saved_chart_labels(
         cached_form_data={**_UNSAVED_TABLE_FORM_DATA, "datasource": "2__table"},
     )
     assert data["columns"][0]["name"] == "sum__net"
+    assert data["columns"][0]["display_name"] == "Sum  Net"
+
+
+@pytest.mark.asyncio
+async def test_get_chart_data_stale_query_context_ignores_saved_chart_labels(
+    mcp_server: Any, mock_auth: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from superset.connectors.sqla.models import SqlaTable
+
+    data = await _call_saved_get_data(
+        monkeypatch,
+        mcp_server,
+        datasource=SqlaTable(),
+        labels={"sum__net": "Net Revenue (USD)"},
+        query_datasource={"id": 2, "type": "table"},
+    )
     assert data["columns"][0]["display_name"] == "Sum  Net"
 
 

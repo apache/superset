@@ -218,7 +218,9 @@ def _summarize_chart_data(
         columns=columns,
         column_labels={
             c: label
-            for c in {*columns, *(c for layer in layers for c in layer.columns)}
+            for c in dict.fromkeys(
+                [*columns, *(c for layer in layers for c in layer.columns)]
+            )
             if (label := result._display_labels.get(c))
         },
         sample_data=sample_data,

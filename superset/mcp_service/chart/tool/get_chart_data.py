@@ -1157,6 +1157,12 @@ async def _get_chart_data(  # noqa: C901
                     error=f"No data available for chart {chart_id}", error_type="NoData"
                 )
 
+            # Saved labels describe the chart's own dataset only.
+            if (str(query_datasource_id), query_datasource_type) != (
+                str(chart_datasource_id),
+                chart_datasource_type,
+            ):
+                display_labels = {}
             # Create rich column metadata from a bounded cross-column sample.
             columns = _build_data_columns(
                 data, raw_columns, query_result.get("coltypes", []), display_labels

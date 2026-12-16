@@ -1207,6 +1207,28 @@ def test_dashboard_data_no_labels_by_default() -> None:
     assert _labelled_summary({}, [{"country": "US"}]).column_labels == {}
 
 
+def test_dashboard_data_column_labels_follow_column_order() -> None:
+    from superset.mcp_service.chart.schemas import ChartQueryResult
+    from superset.mcp_service.dashboard.schemas import GetDashboardDataRequest
+    from superset.mcp_service.dashboard.tool.get_dashboard_data import (
+        _summarize_chart_data,
+    )
+
+    columns = [f"col_{i}" for i in range(12, 0, -1)]
+    layer = ChartQueryResult(
+        query_index=0,
+        columns=columns,
+        data=[dict.fromkeys(columns, 1)],
+        row_count=1,
+        total_rows=1,
+    )
+    result = _chart_data(1, "Wide", viz="mixed_timeseries", query_results=[layer])
+    result._display_labels = {c: c.upper() for c in columns}
+    request = GetDashboardDataRequest(identifier=1, fetch_row_limit=100, sample_rows=5)
+    summary = _summarize_chart_data(result, None, request)
+    assert list(summary.column_labels) == columns
+
+
 def test_dashboard_data_column_labels_cover_every_query_layer() -> None:
     from superset.mcp_service.chart.schemas import ChartQueryResult
     from superset.mcp_service.dashboard.schemas import GetDashboardDataRequest
