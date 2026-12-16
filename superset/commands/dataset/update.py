@@ -16,6 +16,7 @@
 # under the License.
 from __future__ import annotations
 
+import copy
 import logging
 from collections import Counter, deque
 from functools import partial
@@ -141,16 +142,50 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         )
     )
     def run(self) -> Model:
-        self.validate()
-        assert self._model
+        model, properties = self.validate()
         return DatasetDAO.update(
-            self._model,
-            attributes=self._properties,
+            model,
+            attributes=properties,
             preserve_existing_metrics=self._preserve_existing_metrics,
             delete_metric_ids=self._delete_metric_ids,
         )
 
-    def validate(self) -> None:
+    def validate(self) -> tuple[SqlaTable, dict[str, Any]]:  # type: ignore[override]
+        """
+        Return the loaded dataset and the normalized update payload.
+
+        ``run`` uses that pair. The command's own attributes are unchanged
+        when this returns.
+        """
+        return self._validated_model_and_properties()
+
+    def _validated_model_and_properties(self) -> tuple[SqlaTable, dict[str, Any]]:
+        """
+        Normalize a copy of the payload, then restore the command.
+
+        Helpers still read and write ``self._model`` and ``self._properties``
+        (resolved database, catalog, folders, followed column renames). The
+        copy is what ``validate`` returns; the attributes set in ``__init__``
+        are put back before either a result or an error leaves this method.
+        """
+        saved_model = self._model
+        saved_properties = self._properties
+        saved_location_changed = self._location_changed
+        self._properties = copy.deepcopy(saved_properties)
+        self._model = None
+        self._location_changed = None
+        try:
+            self._validate_working_copy()
+            model = self._model
+            properties = self._properties
+            assert model is not None
+            return model, properties
+        finally:
+            self._model = saved_model
+            self._properties = saved_properties
+            self._location_changed = saved_location_changed
+
+    def _validate_working_copy(self) -> None:
         exceptions: list[ValidationError] = []
 
         # Validate/populate model exists
