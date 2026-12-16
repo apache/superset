@@ -42,8 +42,8 @@ def find_chart_uuids(position: dict[str, Any]) -> set[str]:
 
 def find_native_filter_datasets(metadata: dict[str, Any]) -> set[str]:
     uuids: set[str] = set()
-    for native_filter in metadata.get("native_filter_configuration", []):
-        targets = native_filter.get("targets", [])
+    for native_filter in metadata.get("native_filter_configuration") or []:
+        targets = native_filter.get("targets") or []
         for target in targets:
             dataset_uuid = target.get("datasetUuid")
             if dataset_uuid:
