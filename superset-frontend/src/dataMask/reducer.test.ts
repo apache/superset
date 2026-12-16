@@ -186,6 +186,36 @@ test('when a required select holds the NULL option, modifying it keeps that sele
   expect(result['NATIVE_FILTER-1']?.filterState?.value).toEqual([null]);
 });
 
+test('when a range filter is changed to a select, its cleared [null, null] does not survive as a selection', () => {
+  // A stored value only means something to the filter type that wrote it:
+  // read as a select, a range's cleared [null, null] is two <NULL> picks.
+  const initialState: DataMaskStateWithId = {
+    'NATIVE_FILTER-1': {
+      id: 'NATIVE_FILTER-1',
+      ...getInitialDataMask('NATIVE_FILTER-1'),
+      filterState: { value: [null, null] },
+    },
+  };
+
+  const oldFilters = {
+    'NATIVE_FILTER-1': {
+      ...createFilter('NATIVE_FILTER-1', 'col_a', { enableEmptyFilter: true }),
+      filterType: 'filter_range',
+    } as Filter,
+  };
+
+  const modifiedFilter: Filter = {
+    ...createFilter('NATIVE_FILTER-1', 'col_a', { enableEmptyFilter: true }),
+    defaultDataMask: { filterState: { value: ['foo'] } },
+  };
+
+  const action = createModifyAction(modifiedFilter, oldFilters);
+
+  const result = reducer(initialState, action);
+
+  expect(result['NATIVE_FILTER-1']?.filterState?.value).toEqual(['foo']);
+});
+
 // Runtime data from the server can contain null entries in
 // chart_customization_config even though the TS type does not include | null
 // yet. These helpers build HYDRATE_DASHBOARD actions that mirror that reality.

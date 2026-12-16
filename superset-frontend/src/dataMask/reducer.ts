@@ -237,9 +237,14 @@ function updateDataMaskForFilterChanges(
       filter.filterType,
     );
 
+    // A stored value only means something to the filter type that wrote it:
+    // a range's cleared [null, null] would read as two <NULL> picks to a select.
+    const isFilterTypeUnchanged =
+      !prevFilterDef || prevFilterDef.filterType === filter.filterType;
     const shouldPreserveState =
       existingFilter &&
       areTargetsEqual &&
+      isFilterTypeUnchanged &&
       (isRequired || isFirstItem) &&
       (isFirstItem || hasExistingValue);
 
