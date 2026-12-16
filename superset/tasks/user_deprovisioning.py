@@ -96,12 +96,19 @@ def plan(
     min_match_ratio: float,
     excluded_roles: Collection[str],
     protected_usernames: Collection[str] = (),
+    case_insensitive_usernames: bool = True,
 ) -> DeprovisioningPlan:
     """Decide which users to deactivate. Pure: no I/O, no Superset imports.
 
-    :param protected_usernames: accounts Superset runs work as, matched
-        case-insensitively; reported like excluded roles, never deactivated.
+    :param protected_usernames: accounts Superset runs work as; reported like
+        excluded roles, never deactivated.
+    :param case_insensitive_usernames: match ``protected_usernames`` ignoring
+        case, as Flask-AppBuilder does unless ``AUTH_USERNAME_CI`` is off.
     """
+
+    def fold(username: str) -> str:
+        return username.lower() if case_insensitive_usernames else username
+
     result = DeprovisioningPlan()
     active = [u for u in users if u["active"]]
 
@@ -118,11 +125,11 @@ def plan(
     targets = {u["id"] for u in matched if known[u["email"].strip().lower()]}
 
     excluded = {role.lower() for role in excluded_roles}
-    protected = {name.lower() for name in protected_usernames}
+    protected = {fold(name) for name in protected_usernames}
     for user in active:
         if user["id"] not in targets:
             continue
-        if user["username"].lower() in protected or any(
+        if fold(user["username"]) in protected or any(
             role.lower() in excluded for role in user["roles"]
         ):
             result.excluded.append(user["id"])
@@ -209,6 +216,7 @@ def deprovision_users() -> dict[str, Any]:
                 config.get("AUTH_ROLE_ADMIN", "Admin"),
             ],
             protected_usernames=[name for _, name in UserDAO.service_accounts()],
+            case_insensitive_usernames=config.get("AUTH_USERNAME_CI", True),
         )
         # Ids only: emails and names stay out of the logs.
         if decision.abort:

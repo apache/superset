@@ -109,6 +109,18 @@ def test_protected_usernames_are_reported_not_deactivated() -> None:
     assert result.deactivate == [2]
 
 
+def test_protected_usernames_case_sensitive_when_ci_off() -> None:
+    users = [user(1, username="Reports"), user(2, username="reports")]
+    result = run_plan(
+        users,
+        {"u1@example.com": True, "u2@example.com": True},
+        protected_usernames=["reports"],
+        case_insensitive_usernames=False,
+    )
+    assert result.excluded == [2]
+    assert result.deactivate == [1]
+
+
 def test_no_deprovisioned_users_no_targets() -> None:
     assert run_plan([user(1)], {"u1@example.com": False}).deactivate == []
 
