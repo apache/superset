@@ -160,6 +160,7 @@ from superset.jinja_context import (
 )
 from superset.sql.metric_normalization import normalize_custom_metric
 from superset.sql.parse import (
+    is_atomic_expression,
     is_constant_expression,
     sanitize_clause,
     SQLScript,
@@ -423,6 +424,34 @@ def _is_parenthesized(sqla_col: ColumnElement) -> bool:
     return isinstance(sqla_col, Grouping) or (
         isinstance(sqla_col, Label) and isinstance(sqla_col.element, Grouping)
     )
+
+
+def grouped_literal_column(
+    expression: str,
+    type_: Any = None,
+    unwrap_atomic: bool = False,
+    engine: str = "base",
+) -> ColumnElement:
+    """
+    Embed a calculated-column SQL expression wrapped in parentheses.
+
+    The parentheses keep a low-precedence operator inside the expression (a
+    bare ``OR``, or ``+`` next to a ``*`` in a time-grain or epoch template)
+    from leaking into the surrounding SQL. A trailing single-line comment
+    (``--``, ``#``, or Snowflake's ``//``) would otherwise swallow the closing
+    parenthesis (``(... -- x)`` -> unclosed paren), so the expression is ended
+    with a newline when it may contain one.
+
+    With ``unwrap_atomic``, an expression that is already a single operand (a
+    bare column, one function call, or already parenthesized; see
+    ``is_atomic_expression``, parsed with ``engine``'s dialect) is embedded as
+    is, so the time-grain and epoch templates don't render ``DATE((f(ds)))``.
+    """
+    if unwrap_atomic and is_atomic_expression(expression, engine):
+        return literal_column(expression, type_=type_)
+    if any(marker in expression for marker in ("--", "#", "//")):
+        expression = f"{expression}\n"
+    return Grouping(literal_column(expression, type_=type_))
 
 
 def _normalize_mssql_virtual_dataset_sql(
@@ -7484,7 +7513,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if template_processor:
             expression = template_processor.process_template(column["column_name"])
             expression = self._validate_stored_expression(expression)
-            col = sa.literal_column(expression, type_=type_)
+            col = grouped_literal_column(
+                expression,
+                type_=type_,
+                unwrap_atomic=True,
+                engine=self.db_engine_spec.engine,
+            )
 
         time_expr = self.db_engine_spec.get_timestamp_expr(col, None, time_grain)
         return self.make_sqla_column_compatible(time_expr, label)
@@ -7536,16 +7570,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         expression, self.database, self.catalog, self.schema
                     )
             expression = self._validate_stored_expression(expression)
-            if "--" in expression or "#" in expression:
-                # A trailing single-line comment (``--``/``#``) would otherwise
-                # let Grouping's closing paren be swallowed by the comment
-                # (``(... -- x)`` -> unclosed paren); emit it on a new line.
-                expression = f"{expression}\n"
             # Parenthesize calculated-column expressions so a bare boolean
             # operator (e.g. OR) inside the expression cannot leak into the
             # surrounding operator precedence when the column is used in a
             # SELECT/GROUP BY/ORDER BY, series-limit prequery, or JOIN ON.
-            col = Grouping(literal_column(expression, type_=type_))
+            col = grouped_literal_column(expression, type_=type_)
         else:
             col = sa.column(
                 db_engine_spec.prepare_identifier(
@@ -7869,7 +7898,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 # identifier into a table-qualified form that no longer matches
                 # ``columns_by_name`` and is emitted via ``literal_column``
                 # as a single quoted name — breaking drill to detail / samples
-                # queries on nested columns (SC-111745).
+                # queries on nested columns.
                 # The guard fires for every registered physical column, not only
                 # dotted ones; that is intentional — for a plain name like ``id``
                 # the resolved column produces SQL identical to the fallback path.
