@@ -194,16 +194,34 @@ def prophet(  # pylint: disable=too-many-arguments  # noqa: C901
     if len(df) < 2:
         raise InvalidPostProcessingError(_("Forecast requires at least 2 data points"))
 
+    # A series is forecastable when every present value is numeric; NULL
+    # gaps are fine, since Prophet fits around missing ``y`` values.
+    # Requiring all values to be non-null silently dropped any series with
+    # a single missing point. At least two observed values are still
+    # required: Prophet rejects a frame with fewer than two non-NaN rows,
+    # and that rejection would abort the forecast for every other series.
+    # Non-numeric (dimension) columns are skipped: their present values
+    # coerce to NaN.
+    series: list[tuple[str, pd.Series]] = []
+    for column in df.columns:
+        if column == index:
+            continue
+        numeric = pd.to_numeric(df[column], errors="coerce")
+        if (
+            numeric.notna().sum() >= 2
+            and not (numeric.isna() & df[column].notna()).any()
+        ):
+            series.append((column, numeric))
+    if not series:
+        raise InvalidPostProcessingError(
+            _("DataFrame must include at least one numeric series")
+        )
+
     target_df = DataFrame()
 
-    for column in [
-        column
-        for column in df.columns
-        if column != index
-        and pd.to_numeric(df[column], errors="coerce").notnull().all()
-    ]:
+    for column, numeric in series:
         fit_df = _prophet_fit_and_predict(
-            df=df[[index, column]].rename(columns={index: "ds", column: "y"}),
+            df=DataFrame({"ds": df[index], "y": numeric}),
             confidence_interval=confidence_interval,
             yearly_seasonality=_prophet_parse_seasonality(yearly_seasonality),
             weekly_seasonality=_prophet_parse_seasonality(weekly_seasonality),

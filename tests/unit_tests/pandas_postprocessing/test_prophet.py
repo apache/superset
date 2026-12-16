@@ -575,3 +575,92 @@ def test_prophet_forecast_keeps_offset_for_timezone_aware_history() -> None:
         datetime(2022, 3, 31, 15),
         datetime(2022, 4, 30, 15),
     ]
+
+
+def test_prophet_series_with_null_gap_is_forecast():
+    """A numeric series with a NULL gap must not be dropped.
+
+    The column filter used to require every value to be non-null, so one
+    missing point silently removed the whole series from the output (and
+    emptied the result when it was the only series). Prophet itself fits
+    around missing ``y`` values.
+    """
+    if find_spec("prophet") is None:
+        pytest.skip("prophet not installed")
+
+    df = pd.DataFrame(
+        {
+            DTTM_ALIAS: [datetime(2022, month, 1) for month in range(1, 13)],
+            "sales": [
+                10.0,
+                12.0,
+                None,
+                15.0,
+                14.0,
+                18.0,
+                20.0,
+                19.0,
+                22.0,
+                25.0,
+                24.0,
+                28.0,
+            ],
+            "label": ["x"] * 12,
+        }
+    )
+    result = prophet(df=df, time_grain="P1M", periods=2, confidence_interval=0.9)
+
+    assert {"sales", "sales__yhat", "sales__yhat_lower", "sales__yhat_upper"} <= set(
+        result.columns
+    )
+    # The non-numeric dimension column is still skipped.
+    assert not any(column.startswith("label") for column in result.columns)
+    # Historical rows plus the forecast horizon, gap row retained.
+    assert len(result) == 14
+    assert pd.isna(result["sales"].iloc[2])
+
+
+def test_prophet_no_numeric_series_raises():
+    """With no forecastable series, raise instead of returning an empty frame."""
+    df = pd.DataFrame(
+        {
+            DTTM_ALIAS: [datetime(2022, 1, 1), datetime(2022, 2, 1)],
+            "label": ["a", "b"],
+        }
+    )
+    with pytest.raises(InvalidPostProcessingError, match="at least one numeric"):
+        prophet(df=df, time_grain="P1M", periods=2, confidence_interval=0.9)
+
+
+def test_prophet_skips_series_with_single_value():
+    """A series with one observed value is skipped, not forecast.
+
+    Prophet needs at least two non-NaN rows and raises otherwise, which
+    would abort the forecast for every other series in the frame.
+    """
+    if find_spec("prophet") is None:
+        pytest.skip("prophet not installed")
+
+    df = pd.DataFrame(
+        {
+            DTTM_ALIAS: [datetime(2022, month, 1) for month in range(1, 13)],
+            "sales": [float(month) for month in range(12)],
+            "sparse": [None] * 11 + [5.0],
+        }
+    )
+    result = prophet(df=df, time_grain="P1M", periods=2, confidence_interval=0.9)
+
+    assert "sales__yhat" in result.columns
+    assert "sparse__yhat" not in result.columns
+
+
+def test_prophet_only_single_value_series_raises():
+    """When the only series has one observed value, raise the usual error."""
+    df = pd.DataFrame(
+        {
+            DTTM_ALIAS: [datetime(2022, month, 1) for month in range(1, 13)],
+            "sparse": [None] * 11 + [5.0],
+        }
+    )
+    with pytest.raises(InvalidPostProcessingError, match="at least one numeric"):
+        prophet(df=df, time_grain="P1M", periods=2, confidence_interval=0.9)
