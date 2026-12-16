@@ -66,10 +66,10 @@ from superset.utils.core import (
     get_username,
     merge_extra_filters,
 )
-from superset.utils.dates import normalize_time_bound, round_date_bound
+from superset.utils.dates import normalize_time_bound, round_date_bounds_outward
 
 if TYPE_CHECKING:
-    from superset.connectors.sqla.models import SqlaTable
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
     from superset.models.core import Database
     from superset.models.sql_lab import Query
     from superset.security.guest_token import GuestToken
@@ -806,6 +806,23 @@ class ExtraCache:
             filters.append(entry)
         return filters
 
+    def _is_calendar_date_bound(
+        self, time_col: TableColumn | None, target_type: str | None
+    ) -> bool:
+        """Whether the rendered bounds compare as whole calendar days.
+
+        With a table this is the dataset's own check, so a DATE column and
+        a string column stored in a date-only format answer the same way
+        the chart query's time filter reads them. Without one, only the
+        requested target type is known, so it decides on its own.
+        """
+        if self.table:
+            return self.table.is_calendar_date_column(time_col, target_type=target_type)
+        if not self.database or not target_type:
+            return False
+        sql_type = self.database.db_engine_spec.get_sqla_column_type(target_type)
+        return isinstance(sql_type, Date) and not isinstance(sql_type, DateTime)
+
     # pylint: disable=too-many-arguments
     def _normalize_time_filter_bounds(
         self,
@@ -813,8 +830,17 @@ class ExtraCache:
         end: datetime | None,
         column: str | None,
         target_type: str | None,
+        strftime: str | None = None,
     ) -> tuple[datetime | None, datetime | None]:
-        """Normalize explicit offsets while retaining the macro's naive bounds."""
+        """Normalize explicit offsets while retaining the macro's naive bounds.
+
+        Calendar-date bounds round outward to whole days, matching the
+        chart query's time filter, so the rendered literal stays
+        date-typed and keeps every day the range touches. A custom
+        ``strftime`` format is the caller's own rendering of the bounds
+        (and already ignores ``target_type``), so bounds rendered through
+        one are left exactly as given.
+        """
         if self.table:
             time_col = next(
                 (
@@ -827,18 +853,9 @@ class ExtraCache:
             adjusted = self.table.adjust_time_bounds(
                 start, end, time_col, target_type=target_type
             )
-            column_type = target_type or (
-                time_col.type if time_col is not None else None
-            )
-            sql_type = (
-                self.table.db_engine_spec.get_sqla_column_type(column_type)
-                if column_type
-                else None
-            )
-            is_date = isinstance(sql_type, Date) and not isinstance(sql_type, DateTime)
-            # Naive bounds keep their wall clock, but DATE bounds still
-            # round outward to whole days so the rendered literal stays
-            # date-typed and keeps every day the range touches.
+            is_date = self._is_calendar_date_bound(time_col, target_type)
+            # Naive bounds keep their wall clock; only explicit offsets
+            # take the adjusted value.
             start_bound = (
                 adjusted[0]
                 if start is not None and start.utcoffset() is not None
@@ -847,34 +864,19 @@ class ExtraCache:
             end_bound = (
                 adjusted[1] if end is not None and end.utcoffset() is not None else end
             )
-            return (
-                round_date_bound(start_bound, is_end=False)
-                if is_date and start_bound is not None
-                else start_bound,
-                round_date_bound(end_bound, is_end=True)
-                if is_date and end_bound is not None
-                else end_bound,
+        else:
+            is_date = self._is_calendar_date_bound(None, target_type)
+            start_bound = (
+                normalize_time_bound(start, is_date=is_date)
+                if start is not None
+                else None
             )
-        sql_type = (
-            self.database.db_engine_spec.get_sqla_column_type(target_type)
-            if self.database and target_type
-            else None
-        )
-        is_date = isinstance(sql_type, Date) and not isinstance(sql_type, DateTime)
-        start_bound = (
-            normalize_time_bound(start, is_date=is_date) if start is not None else None
-        )
-        end_bound = (
-            normalize_time_bound(end, is_date=is_date) if end is not None else None
-        )
-        return (
-            round_date_bound(start_bound, is_end=False)
-            if is_date and start_bound is not None
-            else start_bound,
-            round_date_bound(end_bound, is_end=True)
-            if is_date and end_bound is not None
-            else end_bound,
-        )
+            end_bound = (
+                normalize_time_bound(end, is_date=is_date) if end is not None else None
+            )
+        if is_date and not strftime:
+            return round_date_bounds_outward(start_bound, end_bound)
+        return start_bound, end_bound
 
     def get_time_filter(
         self,
@@ -898,7 +900,10 @@ class ExtraCache:
             the format of the `from_expr` and `to_expr` properties of the returned
             `TimeFilter` object.
         :param strftime: format using the `strftime` method of `datetime`. When defined
-            `target_type` will be ignored.
+            `target_type` will be ignored, and calendar-date bounds are not
+            rounded outward to whole days; the bounds render exactly as given.
+            Without it, `from_expr` is inclusive and `to_expr` is exclusive:
+            compare with ``>=`` and ``<``.
         :param remove_filter: When set to true, mark the filter as processed,
             removing it from the outer query. Useful when a filter should
             only apply to the inner query.
@@ -940,7 +945,7 @@ class ExtraCache:
             time_range = default
         from_expr, to_expr = self._resolve_since_until(time_range)
         from_expr, to_expr = self._normalize_time_filter_bounds(
-            from_expr, to_expr, column, target_type
+            from_expr, to_expr, column, target_type, strftime
         )
 
         def _format_dttm(dttm: datetime | None) -> str | None:

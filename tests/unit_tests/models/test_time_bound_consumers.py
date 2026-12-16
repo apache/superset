@@ -136,6 +136,13 @@ def test_review_date_columns_preserve_calendar_dates(app: Flask, uri: str) -> No
             datetime.fromisoformat("2024-06-15T12:00:00+08:00"),
             (datetime(2024, 6, 14), datetime(2024, 6, 16)),
         ),
+        # An early-morning offset bound is still its own calendar day, even
+        # though the instant falls on the previous UTC day.
+        (
+            datetime.fromisoformat("2024-06-14T02:00:00+08:00"),
+            datetime.fromisoformat("2024-06-15T02:00:00+08:00"),
+            (datetime(2024, 6, 14), datetime(2024, 6, 16)),
+        ),
     ],
 )
 def test_date_column_bounds_round_outward_to_whole_days(
@@ -176,6 +183,116 @@ def test_jinja_date_filter_bounds_round_outward_and_stay_date_typed(
         )
     assert macro.from_expr == "TO_DATE('2024-06-14', 'YYYY-MM-DD')"
     assert macro.to_expr == "TO_DATE('2024-06-16', 'YYYY-MM-DD')"
+
+
+@pytest.mark.parametrize("uri", ["sqlite://", "d1://account:token@db"])
+def test_partition_mirror_bounds_round_outward_on_sqlite_date(
+    app: Flask, uri: str
+) -> None:
+    """The mirror rounds DATE bounds even where the literal keeps the time.
+
+    SQLite and D1 render an intraday DATE bound with its time of day, so
+    probing the literal alone reads day resolution as second resolution.
+    The chart predicate rounds outward first, and the mirror must probe
+    the same whole days or it drops the start bound's day.
+    """
+    table, col = _dataset(column_type="DATE", uri=uri)
+    with app.app_context():
+        rounded = table._round_bounds_outward(  # pylint: disable=protected-access
+            datetime(2026, 9, 20, 12), datetime(2026, 9, 22, 12), col
+        )
+    assert rounded == (datetime(2026, 9, 20), datetime(2026, 9, 23))
+
+
+@pytest.mark.parametrize("fmt", ["%Y-%m-%d", "%Y%m%d"])
+def test_date_only_string_column_bounds_round_outward(app: Flask, fmt: str) -> None:
+    """A string column stored as whole days rounds like a DATE column."""
+    table, col = _dataset(column_type="VARCHAR", uri="postgresql://")
+    col.python_date_format = fmt
+    with app.app_context():
+        sql = str(
+            table.get_time_filter(
+                col, datetime(2024, 6, 14, 12), datetime(2024, 6, 15, 12)
+            )
+        )
+    assert f"'{datetime(2024, 6, 14).strftime(fmt)}'" in sql
+    assert f"'{datetime(2024, 6, 16).strftime(fmt)}'" in sql
+
+
+def test_date_column_time_grain_bounds_round_outward(app: Flask) -> None:
+    """Graining a DATE column does not change its whole-day bounds."""
+    table, col = _dataset(column_type="DATE", uri="postgresql://")
+    with app.app_context():
+        sql = str(
+            table.get_time_filter(
+                col,
+                datetime(2024, 6, 14, 12),
+                datetime(2024, 6, 15, 12),
+                time_grain="P1D",
+            )
+        )
+    assert "TO_DATE('2024-06-14', 'YYYY-MM-DD')" in sql
+    assert "TO_DATE('2024-06-16', 'YYYY-MM-DD')" in sql
+
+
+def test_date_time_comparison_periods_can_share_boundary_day(
+    app: Flask,
+) -> None:
+    """Adjacent comparison periods keep every touched day, boundary included.
+
+    Pinning the overlap: the main period touches 14-15 June and the
+    preceding period touches 13-14 June, so 14 June belongs to both.
+    Whole-day rounding cannot split that day between them.
+    """
+    table, col = _dataset(column_type="DATE", uri="postgresql://")
+    start, end = datetime(2024, 6, 14, 12), datetime(2024, 6, 15, 12)
+    with app.app_context():
+        main_sql = str(table.get_time_filter(col, start, end))
+        previous_sql = str(
+            table.get_time_filter(
+                col, start - timedelta(days=1), end - timedelta(days=1)
+            )
+        )
+    assert "TO_DATE('2024-06-14', 'YYYY-MM-DD')" in main_sql
+    assert "TO_DATE('2024-06-16', 'YYYY-MM-DD')" in main_sql
+    assert "TO_DATE('2024-06-13', 'YYYY-MM-DD')" in previous_sql
+    assert "TO_DATE('2024-06-15', 'YYYY-MM-DD')" in previous_sql
+
+
+def test_jinja_database_only_date_filter_bounds_round_outward(
+    app: Flask,
+) -> None:
+    """Without a table, the macro's target type alone rounds DATE bounds."""
+    database = Database(database_name="test", sqlalchemy_uri="postgresql://")
+    time_range = "2024-06-14T12:00:00 : 2024-06-15T12:00:00"
+    with app.test_request_context(json={"queries": [{"time_range": time_range}]}):
+        macro = ExtraCache(database=database).get_time_filter(target_type="DATE")
+    assert macro.from_expr == "TO_DATE('2024-06-14', 'YYYY-MM-DD')"
+    assert macro.to_expr == "TO_DATE('2024-06-16', 'YYYY-MM-DD')"
+
+
+def test_jinja_strftime_bounds_are_not_rounded(app: Flask) -> None:
+    """A custom strftime rendering shows the bounds exactly as given."""
+    table, _ = _dataset(column_type="DATE", uri="postgresql://")
+    time_range = "2024-06-14T12:00:00 : 2024-06-15T12:00:00"
+    with app.test_request_context(json={"queries": [{"time_range": time_range}]}):
+        macro = ExtraCache(database=table.database, table=table).get_time_filter(
+            "ts", strftime="%Y-%m-%d"
+        )
+    assert macro.from_expr == "2024-06-14"
+    assert macro.to_expr == "2024-06-15"
+
+
+def test_date_bound_on_last_representable_day_does_not_overflow() -> None:
+    """Rounding up past 9999-12-31 is impossible, so the bound stands."""
+    from superset.utils.dates import round_date_bound
+
+    end = datetime(9999, 12, 31, 12)
+    assert round_date_bound(end, is_end=True) == end
+    assert round_date_bound(end, is_end=False) == datetime(9999, 12, 31)
+    assert round_date_bound(datetime(9999, 12, 31), is_end=True) == datetime(
+        9999, 12, 31
+    )
 
 
 @pytest.mark.parametrize("extra", [None, '{"timezone": "Invalid/Zone"}'])
@@ -457,7 +574,12 @@ def test_review_native_timestamp_precedes_date_string_format(app: Flask) -> None
 def test_review_naive_date_strings_keep_dataset_timezone(
     app: Flask, from_db_extra: bool, timezone_setting: str | None, offset: int
 ) -> None:
-    """Naive date strings use the same dataset adjustments as naive timestamps."""
+    """Naive date strings use the same dataset adjustments as naive timestamps.
+
+    The shifted bounds land mid-day in the stored frame, and whole-day
+    rounding then keeps every day they touch: the end bound admits
+    31 May instead of truncating to it as an exclusive bound.
+    """
     extra = '{"timezone": "' + timezone_setting + '"}' if timezone_setting else None
     table, col = _dataset(
         extra, offset=offset, column_type="VARCHAR", uri="postgresql://"
@@ -473,7 +595,7 @@ def test_review_naive_date_strings_keep_dataset_timezone(
             table.get_time_filter(col, datetime(2024, 5, 1), datetime(2024, 6, 1))
         )
     assert "'2024-04-30'" in sql
-    assert "'2024-05-31'" in sql
+    assert "'2024-06-01'" in sql
 
 
 @pytest.mark.parametrize(
