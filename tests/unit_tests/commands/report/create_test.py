@@ -359,10 +359,6 @@ def _stub_validate_deps(mocker: MockerFixture) -> None:
     """Stub out all DAO and base-class calls inside validate() so the test
     can exercise a single validation branch in isolation."""
     mocker.patch.object(CreateReportScheduleCommand, "_populate_recipients")
-    mocker.patch(
-        "superset.commands.report.create.ReportScheduleDAO.validate_update_uniqueness",
-        return_value=True,
-    )
     mocker.patch.object(CreateReportScheduleCommand, "validate_report_frequency")
     mocker.patch.object(CreateReportScheduleCommand, "validate_chart_dashboard")
     mocker.patch.object(CreateReportScheduleCommand, "_validate_report_extra")
@@ -419,3 +415,31 @@ def test_validate_alert_nonexistent_database(mocker: MockerFixture) -> None:
     assert any(
         isinstance(e, DatabaseNotFoundValidationError) for e in exc.value._exceptions
     )
+
+
+def test_run_integrity_error_raises_name_uniqueness_error(
+    mocker: MockerFixture,
+) -> None:
+    """IntegrityError on flush is translated to ReportScheduleNameUniquenessValidationError."""
+    from sqlalchemy.exc import IntegrityError
+    from superset.commands.report.exceptions import (
+        ReportScheduleNameUniquenessValidationError,
+    )
+
+    mocker.patch.object(CreateReportScheduleCommand, "validate")
+    mocker.patch("superset.commands.report.create.ReportScheduleDAO.create")
+    mock_db = mocker.patch("superset.commands.report.create.db")
+    mock_db.session.flush.side_effect = IntegrityError("dup", {}, Exception("dup"))
+
+    command = CreateReportScheduleCommand(
+        {"type": ReportScheduleType.REPORT, "name": "Dup Report"}
+    )
+    with pytest.raises(ReportScheduleInvalidError) as exc:
+        command.run.__wrapped__(command)
+
+    assert len(exc.value._exceptions) == 1
+    err = exc.value._exceptions[0]
+    assert isinstance(err, ReportScheduleNameUniquenessValidationError)
+    assert err.normalized_messages() == {
+        "name": ['A report named "Dup Report" already exists']
+    }

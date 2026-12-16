@@ -20,8 +20,9 @@ from typing import Any
 
 from flask import g
 from marshmallow import ValidationError
+from sqlalchemy.exc import IntegrityError
 
-from superset import is_feature_enabled
+from superset import db, is_feature_enabled
 from superset.commands.base import CreateMixin
 from superset.commands.report.base import BaseReportScheduleCommand
 from superset.commands.report.exceptions import (
@@ -56,7 +57,19 @@ class CreateReportScheduleCommand(CreateMixin, BaseReportScheduleCommand):
     @transaction(on_error=partial(on_error, reraise=ReportScheduleCreateFailedError))
     def run(self) -> ReportSchedule:
         self.validate()
-        return ReportScheduleDAO.create(attributes=self._properties)
+        try:
+            model = ReportScheduleDAO.create(attributes=self._properties)
+            db.session.flush()
+        except IntegrityError as ex:
+            raise ReportScheduleInvalidError(
+                exceptions=[
+                    ReportScheduleNameUniquenessValidationError(
+                        report_type=self._properties["type"],
+                        name=self._properties["name"],
+                    )
+                ]
+            ) from ex
+        return model
 
     def _populate_recipients(self, exceptions: list[ValidationError]) -> None:
         """
@@ -142,7 +155,6 @@ class CreateReportScheduleCommand(CreateMixin, BaseReportScheduleCommand):
         """  # noqa: E501
         # Required fields
         cron_schedule = self._properties["crontab"]
-        name = self._properties["name"]
         report_type = self._properties["type"]
 
         # Optional fields
@@ -154,14 +166,6 @@ class CreateReportScheduleCommand(CreateMixin, BaseReportScheduleCommand):
 
         # Populate recipients if needed (may add validation errors)
         self._populate_recipients(exceptions)
-
-        # Validate name type uniqueness
-        if not ReportScheduleDAO.validate_update_uniqueness(name, report_type):
-            exceptions.append(
-                ReportScheduleNameUniquenessValidationError(
-                    report_type=report_type, name=name
-                )
-            )
 
         # Validate if DB exists (for alerts)
         if report_type == ReportScheduleType.ALERT:
