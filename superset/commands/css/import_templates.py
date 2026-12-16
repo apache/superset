@@ -55,14 +55,16 @@ class ImportCssTemplatesCommand(BaseCommand):
             list rather than a dict so that files sharing a name are kept.
         """
         self.contents = contents
-        self._configs: list[dict[str, Any]] = []
 
     @transaction(on_error=partial(on_error, reraise=CssTemplateImportError))
     def run(self) -> list[CssTemplate]:
-        self.validate()
-        return [CssTemplateDAO.create(attributes=config) for config in self._configs]
+        configs = self._validate_and_parse_configs()
+        return [CssTemplateDAO.create(attributes=config) for config in configs]
 
     def validate(self) -> None:
+        self._validate_and_parse_configs()
+
+    def _validate_and_parse_configs(self) -> list[dict[str, Any]]:
         if not security_manager.can_access("can_write", "CssTemplate"):
             raise CssTemplateForbiddenError()
 
@@ -94,4 +96,4 @@ class ImportCssTemplatesCommand(BaseCommand):
                 exceptions,
             )
 
-        self._configs = configs
+        return configs

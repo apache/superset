@@ -29,13 +29,18 @@ class ExportCssTemplatesCommand(BaseCommand):
 
     def __init__(self, model_ids: list[int]) -> None:
         self.model_ids = model_ids
-        self._models: list[CssTemplate] = []
 
     def run(self) -> list[CssTemplate]:
-        self.validate()
-        return self._models
+        models = self._load_models()
+        self._validate_models(models)
+        return models
 
     def validate(self) -> None:
-        self._models = CssTemplateDAO.find_by_ids(self.model_ids)
-        if len(self._models) != len(set(self.model_ids)):
+        self._validate_models(self._load_models())
+
+    def _load_models(self) -> list[CssTemplate]:
+        return CssTemplateDAO.find_by_ids(self.model_ids)
+
+    def _validate_models(self, models: list[CssTemplate]) -> None:
+        if len(models) != len(set(self.model_ids)):
             raise CssTemplateNotFoundError()
