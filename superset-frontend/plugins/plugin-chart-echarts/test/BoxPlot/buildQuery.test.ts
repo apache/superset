@@ -80,6 +80,76 @@ describe('BoxPlot buildQuery', () => {
     expect(sqlQuery.series_limit).toBe(2);
   });
 
+  test('marks a grained semantic-view time column as a column reference', () => {
+    const [query] = buildQuery({
+      ...formData,
+      datasource: '5__semantic_view',
+      temporal_columns_lookup: { ds: true },
+    }).queries;
+
+    expect(query.columns).toEqual([
+      {
+        timeGrain: 'P1Y',
+        columnType: 'BASE_AXIS',
+        sqlExpression: 'ds',
+        label: 'ds',
+        expressionType: 'SQL',
+        isColumnReference: true,
+      },
+      'bar',
+    ]);
+  });
+
+  test('marks a grained semantic-view distribute-across column', () => {
+    const [query] = buildQuery({
+      ...formData,
+      columns: ['ds'],
+      datasource: '5__semantic_view',
+      granularity_sqla: undefined,
+      temporal_columns_lookup: { ds: true },
+    }).queries;
+
+    expect(query.columns?.[0]).toMatchObject({
+      sqlExpression: 'ds',
+      timeGrain: 'P1Y',
+      isColumnReference: true,
+    });
+  });
+
+  test('leaves a semantic-view column bare without a grain or temporal lookup', () => {
+    const semantic = { ...formData, datasource: '5__semantic_view' };
+    const [noGrain] = buildQuery({
+      ...semantic,
+      time_grain_sqla: undefined,
+      temporal_columns_lookup: { ds: true },
+    }).queries;
+    const [notTemporal] = buildQuery({
+      ...semantic,
+      temporal_columns_lookup: { other: true },
+    }).queries;
+
+    expect(noGrain.columns).toEqual(['ds', 'bar']);
+    expect(notTemporal.columns).toEqual(['ds', 'bar']);
+  });
+
+  test('keeps the grained time column of an ordinary dataset unchanged', () => {
+    const [query] = buildQuery({
+      ...formData,
+      temporal_columns_lookup: { ds: true },
+    }).queries;
+
+    expect(query.columns).toEqual([
+      {
+        timeGrain: 'P1Y',
+        columnType: 'BASE_AXIS',
+        sqlExpression: 'ds',
+        label: 'ds',
+        expressionType: 'SQL',
+      },
+      'bar',
+    ]);
+  });
+
   test('ranks series by its limit metric without sorting by it', () => {
     // On a semantic view the host refuses an order key that is not one of the
     // query's metrics. Box Plot's "Series limit by" may name any metric, so it

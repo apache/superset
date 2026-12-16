@@ -902,6 +902,16 @@ test('a Test connection failure that lands after an edit is ignored', async () =
   }
 });
 
+/** The connection banner alert; field-level errors also carry role="alert". */
+const findBannerAlert = async () =>
+  waitFor(() => {
+    const banner = document.querySelector<HTMLElement>(
+      '.ant-alert[role="alert"]',
+    );
+    expect(banner).toBeInTheDocument();
+    return banner!;
+  });
+
 // Blur validation (not just Connect) keeps a connection-wide reason, e.g. an
 // access-denied error that names no field.
 test('a connection-wide error on blur shows its reason over field messages', async () => {
@@ -946,7 +956,7 @@ test('a connection-wide error on blur shows its reason over field messages', asy
     await userEvent.type(host, 'db.example.com');
     fireEvent.blur(host);
     // The connection-wide reason wins over a later field error's message.
-    expect(await screen.findByRole('alert')).toHaveTextContent(
+    expect(await findBannerAlert()).toHaveTextContent(
       "Couldn't connect to PostgreSQL: Either the username or the password is wrong.",
     );
   } finally {
@@ -1011,7 +1021,7 @@ test('a wrong password on Connect shows its reason in the form and allows a retr
     });
     await userEvent.click(connect);
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
+    expect(await findBannerAlert()).toHaveTextContent(
       'Couldn\'t connect to PostgreSQL: The password provided for username "postgres" is incorrect.',
     );
     expect(toastTexts(store)).toEqual([]);
@@ -1065,7 +1075,9 @@ test('missing required fields on Connect keep Connect disabled', async () => {
     await userEvent.click(connect);
 
     await waitFor(() => expect(connect).toBeDisabled());
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(
+      document.querySelector('.ant-alert[role="alert"]'),
+    ).not.toBeInTheDocument();
   } finally {
     resourceHook.mockImplementation(previousImplementation);
   }

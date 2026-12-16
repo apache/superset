@@ -1939,8 +1939,8 @@ async def test_ambiguous_column_guidance_reaches_signed_in_caller(
     content = result.structured_content
     assert content["success"] is False
     guidance = (
-        "Physical column reference 'sales' is ambiguous because the dataset "
-        "contains names that differ only by case: 'SALES', 'Sales'. Use the "
+        "Physical column reference 'sales' is ambiguous because it matches "
+        "multiple names that differ only by case: 'SALES', 'Sales'. Use the "
         "exact physical column name."
     )
     if guest:
