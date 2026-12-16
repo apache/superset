@@ -499,6 +499,62 @@ def test_a_time_range_on_a_non_temporal_semantic_view_dimension_is_an_error(
     command.return_value.run.assert_called_once()
 
 
+def test_a_view_selected_under_an_older_version_is_refused_in_plain_words(
+    semantic_view_run: tuple[MagicMock, MagicMock], mocker: MockerFixture
+) -> None:
+    from superset.canvas.data import run_binding, VIEW_VERSION_CHANGED
+
+    load, command = semantic_view_run
+    load.return_value.datasource.implementation = SimpleNamespace(
+        selection_identity_version="v2"
+    )
+
+    with pytest.raises(QueryObjectValidationError, match=VIEW_VERSION_CHANGED):
+        run_binding({"semanticViewId": 4, "metrics": ["revenue"]})
+    with pytest.raises(QueryObjectValidationError, match=VIEW_VERSION_CHANGED):
+        run_binding(
+            {
+                "semanticViewId": 4,
+                "metrics": ["revenue"],
+                "semanticSelectionVersion": "v1",
+            }
+        )
+    command.return_value.run.assert_not_called()
+
+    run_binding(
+        {"semanticViewId": 4, "metrics": ["revenue"], "semanticSelectionVersion": "v2"}
+    )
+    command.return_value.run.assert_called_once()
+
+
+def test_a_view_whose_provider_is_not_installed_is_refused_in_plain_words(
+    semantic_view_run: tuple[MagicMock, MagicMock], mocker: MockerFixture
+) -> None:
+    from superset.canvas.data import run_binding, VIEW_PROVIDER_MISSING
+
+    load, command = semantic_view_run
+    mocker.patch.dict("superset.semantic_layers.registry.registry", {"pg": object()})
+    load.return_value.datasource.semantic_layer = SimpleNamespace(type="gone")
+
+    with pytest.raises(QueryObjectValidationError, match=VIEW_PROVIDER_MISSING):
+        run_binding({"semanticViewId": 4, "metrics": ["revenue"]})
+    command.return_value.run.assert_not_called()
+
+    load.return_value.datasource.semantic_layer = SimpleNamespace(type="pg")
+    run_binding({"semanticViewId": 4, "metrics": ["revenue"]})
+    command.return_value.run.assert_called_once()
+
+
+def test_a_missing_source_says_what_is_missing() -> None:
+    from superset.canvas.query_errors import canvas_query_error
+    from superset.daos.exceptions import DatasourceNotFound
+
+    error = canvas_query_error(DatasourceNotFound())
+
+    assert (error.status, error.reason) == (404, "missing_datasource")
+    assert "no longer exists" in error.message
+
+
 def test_a_semantic_view_is_authorized_before_its_provider_is_asked(
     semantic_view_run: tuple[MagicMock, MagicMock],
 ) -> None:

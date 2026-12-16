@@ -171,7 +171,9 @@ function FilterSelect({
         allowClear
         placeholder={
           fetched.key === optionsKey && fetched.unavailable
-            ? t('Options unavailable: the semantic view has changed')
+            ? t(
+                "This filter's semantic view changed; an editor has to update the filter.",
+              )
             : t('All')
         }
         options={options}

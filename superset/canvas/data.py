@@ -269,6 +269,33 @@ def temporal_columns(datasource: Any) -> set[str]:
     }
 
 
+VIEW_PROVIDER_MISSING = (
+    "This widget's semantic view uses a provider that is not installed here."
+)
+VIEW_VERSION_CHANGED = (
+    "This widget's semantic view changed; an editor has to update the widget."
+)
+
+
+def _check_semantic_view(datasource: Any, payload: dict[str, Any]) -> None:
+    """
+    Refuse, in plain words, what the pipeline would refuse with instructions
+    for Explore and the API, which a canvas viewer can't act on: a view whose
+    provider is gone, or whose members were selected under an older version.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.semantic_layers.registry import registry
+
+    layer = getattr(datasource, "semantic_layer", None)
+    if layer is not None and layer.type not in registry:
+        raise QueryObjectValidationError(VIEW_PROVIDER_MISSING)
+    implementation = getattr(datasource, "implementation", None)
+    current = getattr(implementation, "selection_identity_version", None)
+    given = payload["queries"][0]["extras"].get("semantic_selection_version")
+    if current is not None and given != current:
+        raise QueryObjectValidationError(VIEW_VERSION_CHANGED)
+
+
 def run_binding(
     binding: dict[str, Any],
     runtime_filters: list[RuntimeFilter] | None = None,
@@ -293,6 +320,8 @@ def run_binding(
         authorize_semantic_before_metadata=True
     )
     query_context = schema.load(payload)
+    if query_context.datasource.type == SEMANTIC_VIEW:
+        _check_semantic_view(query_context.datasource, payload)
     command = ChartDataCommand(query_context)
     command.validate()
     noun = source.noun if (source := source_of(binding)) else "dataset"

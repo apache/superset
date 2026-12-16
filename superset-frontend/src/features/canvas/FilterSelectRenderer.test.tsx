@@ -211,7 +211,7 @@ test('says why an outdated semantic view selection has no options', async () => 
 
   await waitFor(() =>
     expect(screen.getByTestId('placeholder')).toHaveTextContent(
-      'the semantic view has changed',
+      "This filter's semantic view changed; an editor has to update the filter.",
     ),
   );
 });
