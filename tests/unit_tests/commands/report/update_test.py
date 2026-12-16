@@ -836,15 +836,17 @@ def test_reenable_checks_filters_on_a_non_object_layout(
 
 
 @pytest.mark.parametrize("json_metadata", ["[]", '"a string"'])
-def test_reenable_accepted_on_non_object_metadata(
+def test_reenable_refused_when_metadata_cannot_confirm_the_filter(
     mocker: MockerFixture,
     json_metadata: str,
 ) -> None:
-    """Metadata of the wrong shape says nothing about which filters exist.
+    """Metadata that cannot confirm the stored filter must not let the toggle pass.
 
-    Delivery reads it the same way and keeps sending, and the toggle submits
-    no new metadata to correct, so refusing here would switch the report off
-    for good. A submitted ``extra`` is still refused over the same metadata.
+    ``native_filter_configuration`` lives in this column, so metadata of the
+    wrong shape leaves the stored filter id unconfirmable. Letting the
+    re-enable through is precisely the reported bug: the report switches on
+    and then delivers the dashboard unfiltered, recording a success. The
+    re-enable is refused rather than silently accepted.
     """
     model = _stale_extra_model(mocker, active=False)
     model.dashboard.json_metadata = json_metadata
@@ -852,7 +854,9 @@ def test_reenable_accepted_on_non_object_metadata(
 
     cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
 
-    cmd.validate()
+    with pytest.raises(ReportScheduleInvalidError) as exc_info:
+        cmd.validate()
+    assert "dashboard metadata" in _get_validation_messages(exc_info)["extra"]
 
 
 def test_reenable_with_null_metadata_reports_the_missing_filter(

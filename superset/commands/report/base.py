@@ -455,9 +455,7 @@ class BaseReportScheduleCommand(BaseCommand):
             # would let a report be switched off and never switched back on, so
             # the tab ids this layout cannot settle are left unchecked while
             # the stored filters below are still validated.
-            self._validate_native_filters(
-                dashboard, dashboard_state, exceptions, revalidating_stored
-            )
+            self._validate_native_filters(dashboard, dashboard_state, exceptions)
             return
         active_tabs = dashboard_state.get("activeTabs") or []
         invalid_tab_ids = set(active_tabs) - set(position_data.keys())
@@ -483,16 +481,13 @@ class BaseReportScheduleCommand(BaseCommand):
                 )
             )
 
-        self._validate_native_filters(
-            dashboard, dashboard_state, exceptions, revalidating_stored
-        )
+        self._validate_native_filters(dashboard, dashboard_state, exceptions)
 
     def _validate_native_filters(  # noqa: C901
         self,
         dashboard: Any,
         dashboard_state: Any,
         exceptions: list[ValidationError],
-        revalidating_stored: bool = False,
     ) -> None:
         native_filters = dashboard_state.get("nativeFilters")
         if not native_filters:
@@ -567,19 +562,21 @@ class BaseReportScheduleCommand(BaseCommand):
                     else None
                 )
                 if not isinstance(filter_config, list):
-                    # Unreadable metadata says nothing about which filters
-                    # exist, so on the re-enable path it cannot be grounds for
-                    # stranding the report -- see the layout check above.
-                    if not revalidating_stored:
-                        exceptions.append(
-                            ValidationError(
-                                _(
-                                    "extra.nativeFilters could not be validated: "
-                                    "dashboard metadata is not a valid JSON object"
-                                ),
-                                "extra",
-                            )
+                    # ``native_filter_configuration`` lives in this column, so
+                    # metadata of the wrong shape leaves the stored filter ids
+                    # unconfirmable. Refusing is required even on the re-enable
+                    # path: accepting would switch the report on and let it
+                    # deliver the dashboard unfiltered while recording a
+                    # success, which is the defect this check exists to stop.
+                    exceptions.append(
+                        ValidationError(
+                            _(
+                                "extra.nativeFilters could not be validated: "
+                                "dashboard metadata is not a valid JSON object"
+                            ),
+                            "extra",
                         )
+                    )
                     break
                 valid_filter_ids = {
                     f["id"]
