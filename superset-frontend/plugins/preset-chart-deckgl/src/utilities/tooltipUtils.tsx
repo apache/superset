@@ -148,7 +148,8 @@ function buildFieldBasedTooltipItems(
 
     if (!label || !fieldName) return;
 
-    let { value } = extractValue(o, fieldName);
+    const extracted = extractValue(o, fieldName);
+    let { value } = extracted;
     // we use an empty string as sentinal for "missing value"
     // but want to keep other falsy values like '0'
     if (value === '' && item.item_type === 'metric') {
@@ -157,13 +158,9 @@ function buildFieldBasedTooltipItems(
 
     if (
       formData.viz_type === 'deck_screengrid' &&
-      value === '' &&
-      Array.isArray(o.object?.points)
+      extracted.allValues.length > 0
     ) {
-      const { allValues } = extractValue(o, fieldName);
-      if (allValues.length > 0) {
-        value = allValues.join(', ');
-      }
+      value = extracted.allValues.join(', ');
     }
 
     if (value !== '') {
