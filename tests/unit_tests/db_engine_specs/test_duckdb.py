@@ -686,3 +686,21 @@ def test_get_table_metadata_foreign_keys(tmp_path: Path) -> None:
         (fk["column_names"], fk["referred_table"], fk["referred_columns"], fk["type"])
         for fk in metadata["foreignKeys"]
     ] == [(["customer_id"], "customers", ["id"], "fk")]
+
+
+def test_pk_with_listed_schema(tmp_path: Path) -> None:
+    """
+    ``get_pk_constraint`` returns the primary key when given a schema from
+    ``get_schema_names()``, which duckdb-engine names ``catalog.schema``.
+    """
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec, get_pk_constraint
+    from superset.sql.parse import Table
+
+    database = _keyed_duckdb_database(tmp_path / "keys.duckdb")
+    with database.get_inspector() as inspector:
+        schemas = DuckDBEngineSpec.get_schema_names(inspector)
+    schema = next(s for s in schemas if s.startswith("keys."))
+
+    primary_key = get_pk_constraint(database, Table("orders", schema))
+
+    assert primary_key["column_names"] == ["id"]
