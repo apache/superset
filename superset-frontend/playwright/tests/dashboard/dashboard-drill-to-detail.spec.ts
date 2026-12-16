@@ -23,7 +23,7 @@
  * the value offered by the context menu at the point hit by rightClickCanvasDatum.
  * Big Number and Big Number with Trendline drill without a datum filter.
  *
- * This suite omits Bar, Area, World Map and Radar.
+ * This suite omits Bar, Area, World Map and Radar, which the Cypress suite skips too.
  */
 import {
   testWithAssets,
