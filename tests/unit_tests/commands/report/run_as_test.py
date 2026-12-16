@@ -117,10 +117,10 @@ def test_create_feature_disabled_drops_run_as_fields(mocker: MockerFixture) -> N
     security_manager = _stub_security(mocker, is_admin=True)
 
     command = _create_command(run_as=2, run_alert_query_as=2)
-    command.validate()
+    properties = command.validate()
 
-    assert "run_as" not in command._properties
-    assert "run_alert_query_as" not in command._properties
+    assert "run_as" not in properties
+    assert "run_alert_query_as" not in properties
     security_manager.get_user_by_id.assert_not_called()
 
 
@@ -129,11 +129,11 @@ def test_create_defaults_run_as_to_current_user(mocker: MockerFixture) -> None:
     _stub_security(mocker, is_admin=True)
 
     command = _create_command()
-    command.validate()
+    properties = command.validate()
 
-    assert command._properties["run_as"] is CURRENT_USER
+    assert properties["run_as"] is CURRENT_USER
     # Reports never carry an alert query executor.
-    assert "run_alert_query_as" not in command._properties
+    assert "run_alert_query_as" not in properties
 
 
 def test_admin_can_create_with_application_default_executor(
@@ -143,10 +143,10 @@ def test_admin_can_create_with_application_default_executor(
     _stub_security(mocker, is_admin=True)
 
     command = _create_command(run_as=None, run_as_type=None)
-    command.validate()
+    properties = command.validate()
 
-    assert command._properties["run_as"] is None
-    assert command._properties["run_as_type"] is None
+    assert properties["run_as"] is None
+    assert properties["run_as_type"] is None
 
 
 def test_non_admin_cannot_create_with_application_default_executor(
@@ -174,10 +174,10 @@ def test_create_alert_defaults_query_executor_to_run_as(
     mocker.patch.object(CreateReportScheduleCommand, "validate_alert_query")
 
     command = _create_command(type=ReportScheduleType.ALERT, database=1, run_as=2)
-    command.validate()
+    properties = command.validate()
 
-    assert command._properties["run_as"] is OTHER_USER
-    assert command._properties["run_alert_query_as"] is None
+    assert properties["run_as"] is OTHER_USER
+    assert properties["run_alert_query_as"] is None
 
 
 def test_create_alert_with_distinct_query_executor(mocker: MockerFixture) -> None:
@@ -191,10 +191,10 @@ def test_create_alert_with_distinct_query_executor(mocker: MockerFixture) -> Non
     command = _create_command(
         type=ReportScheduleType.ALERT, database=1, run_as=1, run_alert_query_as=2
     )
-    command.validate()
+    properties = command.validate()
 
-    assert command._properties["run_as"] is CURRENT_USER
-    assert command._properties["run_alert_query_as"] is OTHER_USER
+    assert properties["run_as"] is CURRENT_USER
+    assert properties["run_alert_query_as"] is OTHER_USER
 
 
 def test_create_non_admin_cannot_impersonate_another_user(
@@ -215,9 +215,9 @@ def test_create_non_admin_may_set_themselves(mocker: MockerFixture) -> None:
     _stub_security(mocker, is_admin=False)
 
     command = _create_command(run_as=1)
-    command.validate()
+    properties = command.validate()
 
-    assert command._properties["run_as"] is CURRENT_USER
+    assert properties["run_as"] is CURRENT_USER
 
 
 def test_create_rejects_missing_or_inactive_user(mocker: MockerFixture) -> None:
@@ -375,12 +375,12 @@ def test_update_feature_disabled_clears_saved_executors(
     _stub_update_deps(mocker, model, is_admin=is_admin, feature_enabled=False)
 
     command = UpdateReportScheduleCommand(1, {"name": "renamed"})
-    command.validate()
+    _, properties = command.validate()
 
-    assert command._properties["run_as"] is None
-    assert command._properties["run_as_type"] is None
-    assert command._properties["run_alert_query_as"] is None
-    assert command._properties["run_alert_query_as_type"] is None
+    assert properties["run_as"] is None
+    assert properties["run_as_type"] is None
+    assert properties["run_alert_query_as"] is None
+    assert properties["run_alert_query_as_type"] is None
 
 
 def test_update_admin_sets_and_clears_run_as(mocker: MockerFixture) -> None:
@@ -388,14 +388,14 @@ def test_update_admin_sets_and_clears_run_as(mocker: MockerFixture) -> None:
     _stub_update_deps(mocker, model, is_admin=True)
 
     command = UpdateReportScheduleCommand(1, {"run_as": 2})
-    command.validate()
-    assert command._properties["run_as"] is OTHER_USER
+    _, properties = command.validate()
+    assert properties["run_as"] is OTHER_USER
 
     # Explicit null reverts to the legacy ALERT_REPORTS_EXECUTORS resolution.
     command = UpdateReportScheduleCommand(1, {"run_as": None})
-    command.validate()
-    assert command._properties["run_as"] is None
-    assert command._properties["run_as_type"] is None
+    _, properties = command.validate()
+    assert properties["run_as"] is None
+    assert properties["run_as_type"] is None
 
 
 def test_update_non_admin_cannot_select_application_default(
@@ -460,6 +460,7 @@ def test_empty_native_filters_do_not_count_as_content_change(
         },
     )
     command.validate()
+    command._model = model
 
     assert command._changed_content_fields() == set()
 
@@ -518,6 +519,7 @@ def test_empty_email_cc_and_bcc_do_not_count_as_recipient_changes(
         },
     )
     command.validate()
+    command._model = model
     assert command._changed_content_fields() == set()
 
 
@@ -551,6 +553,7 @@ def test_empty_cc_and_bcc_do_not_change_non_email_recipients(
         },
     )
     command.validate()
+    command._model = model
     assert command._changed_content_fields() == set()
 
 
@@ -615,6 +618,7 @@ def test_subscription_format_change_requires_takeover(
         command.validate()
 
     assert ReportScheduleRunAsContentForbiddenError in _errors(exc)
+    command._model = model
     assert command._changed_content_fields() == {"report_format"}
 
 
@@ -631,9 +635,9 @@ def test_subscription_format_change_after_takeover(mocker: MockerFixture) -> Non
             "run_as_type": "fixed_user",
         },
     )
-    command.validate()
+    _, properties = command.validate()
 
-    assert command._properties["run_as"] is CURRENT_USER
+    assert properties["run_as"] is CURRENT_USER
 
 
 def test_subscription_unchanged_format_preserves_executor(
@@ -646,10 +650,12 @@ def test_subscription_unchanged_format_preserves_executor(
     command = UpdateReportScheduleCommand(
         1, {"report_format": "PNG", "name": "renamed"}
     )
-    command.validate()
+    _, properties = command.validate()
 
-    assert "run_as" not in command._properties
-    assert "run_as_type" not in command._properties
+    assert "run_as" not in properties
+    assert "run_as_type" not in properties
+    command._model = model
+    command._properties = properties
     assert command._changed_content_fields() == set()
 
 
@@ -773,6 +779,7 @@ def test_non_admin_cannot_switch_other_user_alert_to_report(
         command.validate()
 
     assert ReportScheduleRunAsContentForbiddenError in _errors(exc)
+    command._model = model
     assert command._changed_content_fields() == {"type"}
 
 
@@ -842,8 +849,8 @@ def test_non_admin_can_change_alert_condition_after_selecting_self(
     command = UpdateReportScheduleCommand(
         1, {"run_alert_query_as": CURRENT_USER.id, "sql": "SELECT 2"}
     )
-    command.validate()
-    assert command._properties["run_alert_query_as"] is CURRENT_USER
+    _, properties = command.validate()
+    assert properties["run_alert_query_as"] is CURRENT_USER
 
 
 def test_unchanged_alert_condition_payload_is_allowed(
@@ -874,9 +881,9 @@ def test_update_non_admin_can_change_content_after_taking_over(
     _stub_update_deps(mocker, model, is_admin=False)
 
     command = UpdateReportScheduleCommand(1, {"dashboard": 11, "run_as": 1})
-    command.validate()
+    _, properties = command.validate()
 
-    assert command._properties["run_as"] is CURRENT_USER
+    assert properties["run_as"] is CURRENT_USER
 
 
 def test_update_admin_can_change_content_of_schedule_run_by_other(
@@ -895,9 +902,9 @@ def test_update_report_clears_stale_alert_query_executor(
     _stub_update_deps(mocker, model, is_admin=True)
 
     command = UpdateReportScheduleCommand(1, {"name": "renamed"})
-    command.validate()
+    _, properties = command.validate()
 
-    assert command._properties["run_alert_query_as"] is None
+    assert properties["run_alert_query_as"] is None
 
 
 def test_update_report_rejects_alert_query_executor(mocker: MockerFixture) -> None:
@@ -921,8 +928,8 @@ def test_update_alert_query_executor_is_validated(mocker: MockerFixture) -> None
     assert ReportScheduleRunAsForbiddenError in _errors(exc)
 
     command = UpdateReportScheduleCommand(1, {"run_alert_query_as": 1})
-    command.validate()
-    assert command._properties["run_alert_query_as"] is CURRENT_USER
+    _, properties = command.validate()
+    assert properties["run_alert_query_as"] is CURRENT_USER
 
 
 def test_update_report_rejects_no_attachment_format(mocker: MockerFixture) -> None:
@@ -942,9 +949,9 @@ def test_clear_content_executor_restores_application_default(
     model = _make_model(run_as=OTHER_USER)
     _stub_update_deps(mocker, model, is_admin=True)
     command = UpdateReportScheduleCommand(1, {"run_as": None})
-    command.validate()
-    assert command._properties["run_as_type"] is None
-    assert command._properties["run_as"] is None
+    _, properties = command.validate()
+    assert properties["run_as_type"] is None
+    assert properties["run_as"] is None
 
 
 def test_clear_query_executor_inherits_content(mocker: MockerFixture) -> None:
@@ -955,9 +962,9 @@ def test_clear_query_executor_inherits_content(mocker: MockerFixture) -> None:
     )
     _stub_update_deps(mocker, model, is_admin=True)
     command = UpdateReportScheduleCommand(1, {"run_alert_query_as": None})
-    command.validate()
-    assert command._properties["run_alert_query_as"] is None
-    assert command._properties["run_alert_query_as_type"] is None
+    _, properties = command.validate()
+    assert properties["run_alert_query_as"] is None
+    assert properties["run_alert_query_as_type"] is None
 
 
 @pytest.mark.parametrize("run_as", [OTHER_USER, None])
@@ -993,10 +1000,10 @@ def test_non_admin_can_clear_query_executor_when_content_runs_as_self(
     _stub_update_deps(mocker, model, is_admin=False)
 
     command = UpdateReportScheduleCommand(1, {"run_alert_query_as": None})
-    command.validate()
+    _, properties = command.validate()
 
-    assert command._properties["run_alert_query_as"] is None
-    assert command._properties["run_alert_query_as_type"] is None
+    assert properties["run_alert_query_as"] is None
+    assert properties["run_alert_query_as_type"] is None
 
 
 def test_non_admin_can_clear_query_executor_while_switching_content_to_self(
@@ -1012,10 +1019,10 @@ def test_non_admin_can_clear_query_executor_while_switching_content_to_self(
     command = UpdateReportScheduleCommand(
         1, {"run_as": CURRENT_USER.id, "run_alert_query_as": None}
     )
-    command.validate()
+    _, properties = command.validate()
 
-    assert command._properties["run_as"] is CURRENT_USER
-    assert command._properties["run_alert_query_as"] is None
+    assert properties["run_as"] is CURRENT_USER
+    assert properties["run_alert_query_as"] is None
 
 
 @pytest.mark.parametrize("active", [False, True])
@@ -1123,9 +1130,9 @@ def test_non_admin_takes_over_both_alert_executors_before_content_edit(
             "run_alert_query_as_type": "fixed_user",
         },
     )
-    command.validate()
-    assert command._properties["run_as"] is CURRENT_USER
-    assert command._properties["run_alert_query_as"] is CURRENT_USER
+    _, properties = command.validate()
+    assert properties["run_as"] is CURRENT_USER
+    assert properties["run_alert_query_as"] is CURRENT_USER
 
 
 def test_non_admin_legacy_content_edits_require_explicit_self(
@@ -1134,16 +1141,16 @@ def test_non_admin_legacy_content_edits_require_explicit_self(
     model = _make_model()
     _stub_update_deps(mocker, model, is_admin=False)
     metadata = UpdateReportScheduleCommand(1, {"name": "renamed"})
-    metadata.validate()
-    assert "run_as" not in metadata._properties
+    _, properties = metadata.validate()
+    assert "run_as" not in properties
     with pytest.raises(ReportScheduleInvalidError) as exc:
         UpdateReportScheduleCommand(1, {"dashboard": 11}).validate()
     assert ReportScheduleRunAsContentForbiddenError in _errors(exc)
     own = UpdateReportScheduleCommand(
         1, {"dashboard": 11, "run_as": CURRENT_USER.id, "run_as_type": "fixed_user"}
     )
-    own.validate()
-    assert own._properties["run_as"] is CURRENT_USER
+    _, properties = own.validate()
+    assert properties["run_as"] is CURRENT_USER
 
 
 def test_non_admin_stale_user_with_unset_type_cannot_edit_content(
@@ -1322,9 +1329,9 @@ def test_attachment_free_alert_keeps_supplied_asset_and_validates_access(
         report_format=ReportDataFormat.NONE,
         dashboard=10,
     )
-    command.validate()
-    assert command._properties["dashboard"] is dashboard
-    assert command._properties["report_format"] == ReportDataFormat.NONE
+    properties = command.validate()
+    assert properties["dashboard"] is dashboard
+    assert properties["report_format"] == ReportDataFormat.NONE
     manager.raise_for_access.assert_called_once_with(dashboard=dashboard)
     manager.raise_for_access.side_effect = SupersetSecurityException(
         Mock(message="Access denied")

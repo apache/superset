@@ -468,8 +468,7 @@ def test_same_id_takeover_loser_leaves_the_live_retry_alone(
         )
         send_error = mocker.patch.object(BaseReportState, "send_error")
         command = AsyncExecuteReportScheduleCommand(str(task_id), 1, now)
-        command._model = schedule
-        mocker.patch.object(command, "validate")
+        mocker.patch.object(command, "validate", return_value=schedule)
         with pytest.raises(ReportSchedulePreviousWorkingError):
             command.run()
 

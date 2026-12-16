@@ -3088,7 +3088,6 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
         expected_owner: str | None = None,
     ):
         self._model_id = model_id
-        self._model: Optional[ReportSchedule] = None
         self._scheduled_dttm = scheduled_dttm
         self._execution_id = UUID(task_id)
         self._is_retry = is_retry
@@ -3099,9 +3098,10 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
         report_execution_context: ReportExecutionContext | None = None
         owns_working_state = False
         state_machine: ReportScheduleStateMachine | None = None
+        model: ReportSchedule | None = None
         try:
-            self.validate()
-            if not self._model:
+            model = self.validate()
+            if model is None:
                 raise ReportScheduleExecuteUnexpectedError()
 
             retries_enabled = feature_flag_manager.is_feature_enabled(
@@ -3109,15 +3109,15 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
             )
             if self._is_retry and (
                 not retries_enabled
-                or not self._model.retry_on_failure
-                or self._model.last_state != ReportState.RETRYING
-                or normalize_window(self._model.retry_scheduled_dttm)
+                or not model.retry_on_failure
+                or model.last_state != ReportState.RETRYING
+                or normalize_window(model.retry_scheduled_dttm)
                 != normalize_window(self._scheduled_dttm)
             ):
-                if not retries_enabled or not self._model.retry_on_failure:
+                if not retries_enabled or not model.retry_on_failure:
                     cancelled = cancel_disabled_retry(
                         db.session,
-                        self._model.id,
+                        model.id,
                         self._scheduled_dttm,
                         self._expected_owner,
                         retries_enabled=retries_enabled,
@@ -3136,44 +3136,44 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
                 return
 
             # All scheduled executions share ownership and retry fencing.
-            if _should_build_execution_context(self._model):
+            if _should_build_execution_context(model):
                 # An invocation that enters on WORKING is a duplicate or stale
                 # recovery, not the owner that created the active row. Its state
                 # handler may terminalize a stale execution, but the command
                 # boundary must never infer ownership from a replayed UUID.
-                total_seconds = _execution_budget_seconds(self._model)
+                total_seconds = _execution_budget_seconds(model)
                 deadline = ReportExecutionDeadline(
                     total_seconds=total_seconds,
                     started_at=monotonic_started_at,
                 )
-                dashboard = self._model.dashboard
+                dashboard = model.dashboard
                 expected_chart_count = (
                     len(dashboard.slices)
                     if dashboard is not None and dashboard.slices is not None
-                    else (1 if self._model.chart_id is not None else None)
+                    else (1 if model.chart_id is not None else None)
                 )
                 report_execution_context = ReportExecutionContext(
                     execution_id=self._execution_id,
-                    attempt=self._model.retry_attempt + 1 if self._is_retry else 1,
-                    report_schedule_id=self._model.id,
-                    dashboard_id=self._model.dashboard_id,
-                    chart_id=self._model.chart_id,
+                    attempt=model.retry_attempt + 1 if self._is_retry else 1,
+                    report_schedule_id=model.id,
+                    dashboard_id=model.dashboard_id,
+                    chart_id=model.chart_id,
                     expected_chart_count=expected_chart_count,
                     deadline=deadline,
                     capture_reserve_seconds=float(
                         app.config["ALERT_REPORTS_EXECUTION_CAPTURE_RESERVE_SECONDS"]
                     )
-                    if self._model.type == ReportScheduleType.REPORT
+                    if model.type == ReportScheduleType.REPORT
                     else 0.0,
                     delivery_reserve_seconds=float(
                         app.config["ALERT_REPORTS_EXECUTION_DELIVERY_RESERVE_SECONDS"]
                     )
-                    if self._model.type == ReportScheduleType.REPORT
+                    if model.type == ReportScheduleType.REPORT
                     else 0.0,
                     cleanup_reserve_seconds=float(
                         app.config["ALERT_REPORTS_EXECUTION_CLEANUP_RESERVE_SECONDS"]
                     )
-                    if self._model.type == ReportScheduleType.REPORT
+                    if model.type == ReportScheduleType.REPORT
                     else 0.0,
                 )
                 logger.info(
@@ -3188,12 +3188,12 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
             # Resolve content identity without rejecting an attachment-free alert.
             # Content fetches and AlertCommand validate their respective identities
             # inside the state machine, where failures are logged and terminalized.
-            user, username = get_executor_user(self._model)
+            user, username = get_executor_user(model)
 
             start_time: datetime = naive_utcnow()
             with (
                 override_user(user),
-                override_query_log_context({"report_id": self._model.id}),
+                override_query_log_context({"report_id": model.id}),
             ):
                 # Pre-commit any permalink rows before the state machine's
                 # @transaction() opens. When called inside a transaction,
@@ -3204,9 +3204,9 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
                 # machine's inner call to get_dashboard_urls() hits get_entry()
                 # for the same deterministic UUID and returns the
                 # already-committed row without a second INSERT.
-                if self._model.dashboard_id and user is not None:
+                if model.dashboard_id and user is not None:
                     state = BaseReportState(
-                        self._model,
+                        model,
                         self._scheduled_dttm,
                         self._execution_id,
                         report_execution_context,
@@ -3227,15 +3227,15 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
                                 "report_permalink_precommit_skipped "
                                 "report_schedule_id=%s execution_id=%s "
                                 "reason=%s",
-                                self._model.id,
+                                model.id,
                                 self._execution_id,
                                 type(ex).__name__,
                             )
                 execution_claim = None
-                if self._model.last_state != ReportState.WORKING:
+                if model.last_state != ReportState.WORKING:
                     execution_claim = claim_execution(
                         db.session,
-                        self._model.id,
+                        model.id,
                         str(self._execution_id),
                         self._scheduled_dttm,
                         is_retry=self._is_retry,
@@ -3250,7 +3250,7 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
                     if execution_claim is None:
                         logger.info(
                             "report_execution_not_claimed schedule_id=%s",
-                            self._model.id,
+                            model.id,
                         )
                         return
                     owns_working_state = True
@@ -3263,7 +3263,7 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
                 # asks it whether this run's own takeover matched the row.
                 state_machine = ReportScheduleStateMachine(
                     self._execution_id,
-                    self._model,
+                    model,
                     self._scheduled_dttm,
                     report_execution_context,
                     execution_claim,
@@ -3281,9 +3281,9 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
             took_over = (
                 state_machine is not None and state_machine.took_over_stuck_execution
             )
-            if self._model and (owns_working_state or took_over):
+            if model and (owns_working_state or took_over):
                 persist_owned_report_execution_terminal_error(
-                    self._model.id,
+                    model.id,
                     self._execution_id,
                     str(ex) or type(ex).__name__,
                     type(ex).__name__,
@@ -3298,9 +3298,9 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
             took_over = (
                 state_machine is not None and state_machine.took_over_stuck_execution
             )
-            if self._model and (owns_working_state or took_over):
+            if model and (owns_working_state or took_over):
                 persist_owned_report_execution_terminal_error(
-                    self._model.id,
+                    model.id,
                     self._execution_id,
                     str(ex) or type(ex).__name__,
                     type(ex).__name__,
@@ -3331,15 +3331,16 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
             return replace(context, execution_claimed=True)
         return context
 
-    def validate(self) -> None:
-        # Validate/populate model exists
+    def validate(self) -> ReportSchedule:  # type: ignore[override]
+        """Return the schedule to execute without storing it on the command."""
         logger.info(
             "session is validated: id %s, executionid: %s",
             self._model_id,
             self._execution_id,
         )
-        self._model = (
+        found = (
             db.session.query(ReportSchedule).filter_by(id=self._model_id).one_or_none()
         )
-        if not self._model:
+        if found is None:
             raise ReportScheduleNotFoundError()
+        return found
